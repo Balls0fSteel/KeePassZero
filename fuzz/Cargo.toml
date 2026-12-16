@@ -1,0 +1,69 @@
+[package]
+name = "kpz-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kpz-kdbx = { path = "../crates/kdbx" }
+
+# This directory is its own workspace: the main workspace excludes it.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "outer_header"
+path = "fuzz_targets/outer_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "variant_dictionary"
+path = "fuzz_targets/variant_dictionary.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inner_header"
+path = "fuzz_targets/inner_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hashed_blocks"
+path = "fuzz_targets/hashed_blocks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hmac_blocks"
+path = "fuzz_targets/hmac_blocks.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml"
+path = "fuzz_targets/xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open"
+path = "fuzz_targets/open.rs"
+test = false
+doc = false
+bench = false

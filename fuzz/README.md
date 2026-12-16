@@ -1,0 +1,57 @@
+# Fuzzing
+
+Fuzz targets for the parsers in `kpz-kdbx`. This directory is its own Cargo workspace (the
+main workspace excludes it), so `cargo-fuzz` and a nightly toolchain are needed only here.
+
+## Targets
+
+| Target | Parser |
+|---|---|
+| `outer_header` | `OuterHeader::parse`: signatures, version, header records |
+| `variant_dictionary` | `VariantDictionary::parse`: KDF parameters and public custom data |
+| `inner_header` | `InnerHeader::parse`: inner stream and binaries (KDBX 4) |
+| `hashed_blocks` | `blocks::read_hashed_blocks`: KDBX 3.1 hashed block stream |
+| `hmac_blocks` | `blocks::read_hmac_blocks` with a fixed base key: KDBX 4 block framing |
+| `xml` | `xml::parse`; first input byte picks the inner stream (none, ChaCha20, Salsa20) |
+| `open` | `open` with a fixed password, only when the header asks for a cheap KDF |
+
+The pass criterion for every target is: no panic, no hang, no allocation beyond
+`kpz_kdbx::limits`. Errors are expected and fine.
+
+## Run
+
+```sh
+rustup toolchain install nightly      # once
+cargo install cargo-fuzz              # once
+
+cd fuzz
+nice -n 19 cargo +nightly fuzz run outer_header -- -max_total_time=60
+nice -n 19 cargo +nightly fuzz run xml -- -max_total_time=60 -max_len=65536
+```
+
+List the targets with `cargo +nightly fuzz list`. Crashing inputs land in
+`fuzz/artifacts/<target>/`; minimise one with `cargo +nightly fuzz tmin <target> <file>` and
+turn it into a regression fixture or unit test (never keep a file that contains real data).
+
+## Seed corpus
+
+Useful seeds come from `tests/fixtures/`:
+
+```sh
+mkdir -p corpus/outer_header corpus/open
+cp ../tests/fixtures/*.kdbx corpus/outer_header/
+cp ../tests/fixtures/*.kdbx corpus/open/
+```
+
+`corpus/` and `artifacts/` are ignored by Git. For `xml`, seed with decrypted KDBX XML written
+as `<selector byte><xml>`; for `hashed_blocks` and `hmac_blocks`, seed with valid streams.
+
+## Notes
+
+- `open` is a smoke test for the whole path; the individual targets reach deeper. The KDF
+  runs before the integrity checks, so `open` skips any file whose header asks for more than
+  2,000 AES-KDF rounds or more than 4 MiB, 3 passes or 4 lanes of Argon2.
+- CI runs each target for 30 seconds (`.github/workflows/ci.yml`). Longer runs are done by hand
+  before a release.
+- `cargo check` on stable works for compiling the targets (libfuzzer-sys builds its C++
+  runtime, which needs a C++ compiler), but running them needs nightly and `cargo-fuzz`.

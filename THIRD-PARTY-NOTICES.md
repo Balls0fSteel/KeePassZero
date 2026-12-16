@@ -14,7 +14,7 @@ own dependencies are listed in `Cargo.lock` and checked for licence and advisori
 | `sha2` | MIT OR Apache-2.0 | SHA-256, SHA-512 | RustCrypto |
 | `hmac` | MIT OR Apache-2.0 | HMAC-SHA-256 for header and blocks | RustCrypto |
 | `zeroize` | Apache-2.0 OR MIT | Wiping key material and decrypted data | RustCrypto, standard choice |
-| `flate2` (Rust backend) | MIT OR Apache-2.0 | gzip payload compression | Pure-Rust `miniz_oxide`, no C library |
+| `flate2` (Rust backend) | MIT OR Apache-2.0 | gzip payload compression; KDBX 3.1 attachments (`kpz-core`) | Pure-Rust `miniz_oxide`, no C library |
 | `quick-xml` | MIT | Reading (and in M2 writing) the XML document | Streaming, keeps full control over order and text |
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
 | `rpassword` | Apache-2.0 | `kpz` password prompt without echo | Small, single purpose |
@@ -24,3 +24,33 @@ Development only (never linked into a release build):
 | Crate | Licence | Used for |
 |---|---|---|
 | `keepass` | MIT | Differential test oracle for reading (D3) |
+
+## Test fixtures
+
+Most files in `tests/fixtures/` are test databases and key files copied unchanged from the
+`keepass-rs` project (https://github.com/sseemayer/keepass-rs, `tests/resources/`, commit
+`4abbda8b4c2610695b421f5101098000c1fd349f`), used under its MIT licence below. They are test
+data only and are never part of a build. `tests/fixtures/MANIFEST.md` lists each file and its
+origin; files marked "generated" were made for this project and are not from `keepass-rs`.
+
+    MIT License
+
+    Copyright (c) 2019 Stefan Seemayer
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.

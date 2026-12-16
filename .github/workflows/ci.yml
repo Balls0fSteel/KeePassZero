@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token; nothing here needs more. No secrets are used anywhere in this file.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: fmt, clippy, tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # The toolchain and its components come from rust-toolchain.toml.
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo nextest run --workspace
+
+      # The tests that are #[ignore]d for a debug build (about a million KDF rounds) run in
+      # release mode, where they take seconds.
+      - name: Expensive-KDF tests (release)
+        run: cargo nextest run --workspace --release --run-ignored ignored-only
+
+  deny:
+    name: licences, advisories, bans
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  fuzz:
+    name: fuzz (30 s per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust
+        run: rustup toolchain install nightly --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+
+      - name: Run every target briefly
+        working-directory: fuzz
+        run: |
+          set -eu
+          mkdir -p corpus
+          for target in outer_header variant_dictionary inner_header hashed_blocks hmac_blocks xml open; do
+            mkdir -p "corpus/$target"
+            # Seeds: the fixture databases (headers, and whole files for `open`).
+            case "$target" in
+              outer_header|open) cp ../tests/fixtures/*.kdbx "corpus/$target/" ;;
+            esac
+            cargo +nightly fuzz run "$target" -- -max_total_time=30 -max_len=1048576
+          done
+
+      - name: Keep crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
+  # M2: live interop with `keepassxc-cli`, installed in CI only (nothing is installed on a
+  # developer's machine). Placeholder, to be enabled when the writer exists:
+  #
+  # interop:
+  #   name: interop with keepassxc-cli
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - run: sudo apt-get update && sudo apt-get install -y keepassxc
+  #     - run: rustup show active-toolchain || rustup toolchain install
+  #     - run: cargo test -p kpz-kdbx --test interop -- --ignored
+  #   # Files written by `kpz` must open in `keepassxc-cli` and list the same entries;
+  #   # files written by `keepassxc-cli` must open here. CI logs show only counts and
+  #   # fixture names, never entry content.

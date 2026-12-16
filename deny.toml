@@ -1,0 +1,44 @@
+# cargo-deny configuration (run in CI by the `deny` job; locally: `cargo deny check`).
+# Policy (D17): few dependencies, permissive licences only, no known advisories.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Add an advisory ID here only with a reason and a date, and remove it when fixed:
+ignore = []
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+
+# Our own crates (`publish = false`, PolyForm-Noncommercial-1.0.0) are not checked against
+# the allow list.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+# `*` version requirements are refused, except path dependencies inside the workspace.
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
