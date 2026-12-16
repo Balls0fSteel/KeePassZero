@@ -488,7 +488,10 @@ fn unknown_and_odd_elements_are_kept_in_place() {
     assert_eq!(names(&root.times.as_ref().unwrap().unknown), ["FutureTime"]);
     let e1 = v.entry(&uid(10)).unwrap();
     assert_eq!(names(&e1.unknown), ["FutureEntryThing"]);
-    assert_eq!(e1.unknown[0].attrs, vec![("flag".to_owned(), "1".to_owned())]);
+    assert_eq!(
+        e1.unknown[0].element.attrs,
+        vec![("flag".to_owned(), "1".to_owned())]
+    );
     // A duplicate known element is kept, not merged or dropped.
     let sub = v.group(&uid(2)).unwrap();
     assert_eq!(sub.name(), "Sub Group Name");
@@ -502,8 +505,8 @@ fn unknown_and_odd_elements_are_kept_in_place() {
     assert_eq!((ct.raw(), ct.value()), ("garbage time", None));
 }
 
-fn names(v: &[Element]) -> Vec<&str> {
-    v.iter().map(|e| e.name.as_str()).collect()
+fn names(v: &[crate::model::Unknown]) -> Vec<&str> {
+    v.iter().map(|u| u.element.name.as_str()).collect()
 }
 
 // ------------------------------------------------------------------ field coverage
@@ -864,6 +867,7 @@ fn groups_and_entries() {
             binaries: 2,
             custom_icons: 1,
             deleted_objects: 1,
+            duplicate_uuids: 0,
         }
     );
     let d = &v.deleted_objects()[0];
@@ -1000,4 +1004,325 @@ fn debug_output_has_no_user_content() {
             assert!(!out.contains(secret), "Debug output contains {secret:?}");
         }
     }
+}
+
+// ------------------------------------------------------------------ review fixes
+
+fn mini(group_children: Vec<Element>, meta_children: Vec<Element>) -> Document {
+    let mut g = vec![u("UUID", 1), t("Name", "Root")];
+    g.extend(group_children);
+    Document {
+        root: el(
+            "KeePassFile",
+            vec![el("Meta", meta_children), el("Root", vec![el("Group", g)])],
+        ),
+    }
+}
+
+fn v4_from(doc: Document, binaries: usize) -> Vault {
+    let inner = InnerHeader {
+        stream: InnerStreamKind::ChaCha20,
+        stream_key: SecretBytes::new(vec![1; 64]),
+        binaries: (0..binaries)
+            .map(|i| Binary {
+                flags: 0,
+                data: SecretBytes::new(vec![u8::try_from(i).unwrap(); 3]),
+            })
+            .collect(),
+        unknown: Vec::new(),
+    };
+    Vault::from_parts(header(4, 1), Some(inner), doc).unwrap()
+}
+
+#[test]
+fn sensitive_names_are_hidden_even_when_unprotected() {
+    let doc = mini(
+        vec![el(
+            "Entry",
+            vec![
+                u("UUID", 10),
+                field("Title", "visible title"),
+                field("Password", "plain-pw-value"),
+                field("otp", "otpauth://totp/x?secret=OTPSECRETVALUE"),
+                field("TOTP Seed", "SEEDSECRETVALUE"),
+                field("TOTP Settings", "30;6"),
+                field("TimeOtp-Secret-Base32", "TIMEOTPSECRET"),
+                field("HmacOtp-Secret-Hex", "HMACOTPSECRET"),
+                field("KPEX_PASSKEY_PRIVATE_KEY_PEM", "pem-placeholder-PEMSECRET"),
+            ],
+        )],
+        vec![],
+    );
+    let v = v4_from(doc.clone(), 0);
+    let s = v.entry_snapshot(&uid(10)).unwrap();
+    for name in [
+        "Password",
+        "otp",
+        "TOTP Seed",
+        "TimeOtp-Secret-Base32",
+        "HmacOtp-Secret-Hex",
+        "KPEX_PASSKEY_PRIVATE_KEY_PEM",
+    ] {
+        let f = s.field(name).unwrap();
+        assert!(f.value.is_none(), "{name} value in snapshot");
+        assert!(f.sensitive && !f.protected && f.has_value, "{name} flags");
+        assert!(!v.reveal(&uid(10), name).unwrap().is_empty());
+        assert_eq!(v.entry(&uid(10)).unwrap().plain(name), None);
+    }
+    let settings = s.field("TOTP Settings").unwrap();
+    assert_eq!(settings.value.as_deref(), Some("30;6"));
+    assert!(!settings.sensitive);
+    assert_eq!(s.title.as_deref(), Some("visible title"));
+    assert_eq!(v.reveal(&uid(10), "Password").unwrap().as_str(), "plain-pw-value");
+    // The file's flags are unchanged: the rebuild writes them unprotected, as read.
+    assert_lossless(&doc, &v);
+}
+
+/// Unmodelled elements that come before or between modelled ones of the same name.
+fn order_document() -> Document {
+    let odd_string = el(
+        "String",
+        vec![with_attr(t("Key", "odd"), "x", "1"), t("Value", "v")],
+    );
+    let history = el(
+        "History",
+        vec![
+            t("Entry", "odd history entry"),
+            el("Entry", vec![u("UUID", 10), field("Title", "h1")]),
+            el("Entry", vec![with_attr(u("UUID", 10), "a", "b")]),
+            el("Entry", vec![u("UUID", 10), field("Title", "h2")]),
+        ],
+    );
+    let entry = el(
+        "Entry",
+        vec![
+            u("UUID", 10),
+            odd_string.clone(),
+            field("Title", "first"),
+            odd_string,
+            field("UserName", "second"),
+            el("Binary", vec![t("Key", "no value")]),
+            binref("a.bin", "0"),
+            el(
+                "CustomData",
+                vec![
+                    el("Item", vec![t("Value", "item without key")]),
+                    el("Item", vec![t("Key", "k1"), t("Value", "v1")]),
+                    el(
+                        "Item",
+                        vec![t("Key", "k2"), t("Value", "v2"), t("Key", "dup key")],
+                    ),
+                ],
+            ),
+            history,
+        ],
+    );
+    mini(
+        vec![
+            with_attr(t("Notes", "odd notes"), "q", "1"),
+            t("Notes", "notes"),
+            t("Notes", "duplicate notes"),
+            t("Entry", "odd entry"),
+            entry,
+            t("Group", "odd group"),
+            el("Group", vec![u("UUID", 2), t("Name", "child")]),
+            t("Group", "odd group 2"),
+        ],
+        vec![
+            with_attr(t("Generator", "odd generator"), "z", "1"),
+            t("Generator", "gen"),
+            el(
+                "CustomIcons",
+                vec![
+                    t("Icon", "odd icon"),
+                    el("Icon", vec![u("UUID", 99), t("Data", "AAEC")]),
+                ],
+            ),
+        ],
+    )
+}
+
+#[test]
+fn same_named_siblings_keep_their_order() {
+    let doc = order_document();
+    let v = v4_from(doc.clone(), 1);
+    assert_lossless(&doc, &v);
+    let e = v.entry(&uid(10)).unwrap();
+    // The odd text-only `Entry` is kept; the one with an attribute on its UUID is an entry.
+    assert_eq!(e.history().len(), 3);
+    assert_eq!(e.plain("Title"), Some("first"));
+}
+
+#[test]
+fn wrapped_base64_is_read() {
+    let wrap = |s: &str| {
+        let mut out = String::from("\n  ");
+        for (i, c) in s.chars().enumerate() {
+            if i > 0 && i % 8 == 0 {
+                out.push_str("\r\n\t ");
+            }
+            out.push(c);
+        }
+        out + "\n"
+    };
+    let icon = b"\x89PNG wrapped icon data";
+    let meta = vec![
+        el(
+            "CustomIcons",
+            vec![el(
+                "Icon",
+                vec![u("UUID", 99), t("Data", &wrap(&B64.encode(icon)))],
+            )],
+        ),
+        el(
+            "Binaries",
+            vec![
+                with_attr(
+                    with_attr(t("Binary", &wrap(&B64.encode(gzip(b"wrapped gzip")))), "ID", "0"),
+                    "Compressed",
+                    "True",
+                ),
+                with_attr(t("Binary", &wrap(&B64.encode(b"wrapped plain data"))), "ID", "1"),
+            ],
+        ),
+    ];
+    let doc = mini(
+        vec![el(
+            "Entry",
+            vec![u("UUID", 10), binref("a", "0"), binref("b", "1")],
+        )],
+        meta,
+    );
+    let v = Vault::from_parts(header(3, 1), None, doc.clone()).unwrap();
+    assert_eq!(
+        v.attachment_data(&uid(10), "a").unwrap().as_bytes(),
+        b"wrapped gzip"
+    );
+    assert_eq!(
+        v.attachment_data(&uid(10), "b").unwrap().as_bytes(),
+        b"wrapped plain data"
+    );
+    let icons = v.meta().custom_icons.as_ref().unwrap();
+    assert_eq!(icons.get(&uid(99)).unwrap().data.as_deref(), Some(&icon[..]));
+    assert_lossless(&doc, &v);
+}
+
+#[test]
+fn time_debug_hides_raw_text() {
+    let t = crate::Time::parse("raw-user-content-in-time");
+    assert!(!format!("{t:?}").contains("raw-user-content"));
+    let t = crate::Time::kdbx4(ts(2024, 1, 2));
+    let d = format!("{t:?}");
+    assert!(!d.contains(t.raw()), "{d}");
+    assert!(d.contains("2024-01-02T10:20:30Z"), "{d}");
+}
+
+#[test]
+fn duplicate_uuids_can_be_acted_on_exactly() {
+    let dup = |title: &str, pw: &str, r: &str| {
+        el(
+            "Entry",
+            vec![
+                u("UUID", 10),
+                field("Title", title),
+                pfield("Password", pw),
+                binref("a", r),
+            ],
+        )
+    };
+    let doc = mini(
+        vec![
+            dup("first dup", "pw-one", "0"),
+            el(
+                "Group",
+                vec![u("UUID", 2), t("Name", "g"), dup("second dup", "pw-two", "1")],
+            ),
+        ],
+        vec![],
+    );
+    let v = v4_from(doc, 2);
+    assert_eq!(v.duplicate_uuids(), [uid(10)]);
+    assert_eq!(v.counts().duplicate_uuids, 1);
+    let items = v.entries(true);
+    assert_eq!(items.len(), 2);
+    // UUID lookups give the first match.
+    assert_eq!(v.entry(&uid(10)).unwrap().plain("Title"), Some("first dup"));
+    // Item-based calls act on exactly the entry held.
+    let second = &items[1];
+    assert_eq!(v.snapshot_of(second).title.as_deref(), Some("second dup"));
+    assert_eq!(v.snapshot_of(second).group_path, ["Root", "g"]);
+    assert_eq!(v.reveal_in(second.entry, "Password").unwrap().as_str(), "pw-two");
+    assert_eq!(
+        v.attachment_data_of(second.entry, "a").unwrap().as_bytes(),
+        [1, 1, 1]
+    );
+    assert_eq!(
+        v.attachment_data_of(items[0].entry, "a").unwrap().as_bytes(),
+        [0, 0, 0]
+    );
+    assert_eq!(
+        v.reveal_in(items[0].entry, "Password").unwrap().as_str(),
+        "pw-one"
+    );
+}
+
+fn gzip_zeros(len: usize) -> Vec<u8> {
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let chunk = vec![0u8; 1 << 20];
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(chunk.len());
+        e.write_all(&chunk[..n]).unwrap();
+        left -= n;
+    }
+    e.finish().unwrap()
+}
+
+fn v3_pool_of(parts: &[(&[u8], bool)]) -> Element {
+    el(
+        "Binaries",
+        parts
+            .iter()
+            .enumerate()
+            .map(|(i, (data, compressed))| {
+                let b = with_attr(t("Binary", &B64.encode(data)), "ID", &i.to_string());
+                if *compressed {
+                    with_attr(b, "Compressed", "True")
+                } else {
+                    b
+                }
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn v3_binaries_share_one_budget() {
+    use crate::vault::decode_v3_pool;
+    let over = kpz_kdbx::Error::LimitExceeded("attachments");
+    let plain = [7u8; 40];
+    let zipped = gzip(&[9u8; 40]);
+    let pool = v3_pool_of(&[(&plain, false), (&zipped, true), (&plain, false)]);
+    // Each binary fits the budget on its own; together they do not.
+    assert_eq!(decode_v3_pool(&pool, 119).err(), Some(over.clone()));
+    assert_eq!(decode_v3_pool(&pool, 120).unwrap().len(), 3);
+    // A gzip bomb is cut off at what is left of the budget.
+    let bomb = gzip_zeros(1000);
+    let pool = v3_pool_of(&[(&plain, false), (&bomb, true)]);
+    assert_eq!(decode_v3_pool(&pool, 1039).err(), Some(over));
+    assert_eq!(decode_v3_pool(&pool, 1040).unwrap().len(), 2);
+    // Undecodable data is not over budget, only damaged.
+    let pool = v3_pool_of(&[(b"not gzip", true)]);
+    assert!(decode_v3_pool(&pool, 1).unwrap()[0].data.is_none());
+}
+
+#[test]
+#[ignore = "decodes about 1 GiB; run in release"]
+fn v3_binaries_beyond_max_payload_fail_the_open() {
+    // Two binaries, each under MAX_PAYLOAD, together over it.
+    let each = kpz_kdbx::limits::MAX_PAYLOAD / 2 + (64 << 20);
+    let bomb = gzip_zeros(each);
+    let doc = mini(vec![], vec![v3_pool_of(&[(&bomb, true), (&bomb, true)])]);
+    let err = Vault::from_parts(header(3, 1), None, doc).unwrap_err();
+    assert_eq!(err, kpz_kdbx::Error::LimitExceeded("attachments"));
 }

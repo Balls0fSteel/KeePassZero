@@ -5,6 +5,12 @@
 //! a value that parses, or a composite with no text) and the field is still empty. Anything
 //! else, including a second copy of a known element, goes to the owner's `unknown` list
 //! whole, in document order.
+//!
+//! Each unknown element remembers how many modelled siblings of the same name came before
+//! it ([`Unknown::after`]), so the rebuild puts it back in the same place among them: the
+//! order of same-named siblings (fields, entries, history versions, groups) is kept.
+
+use std::collections::{HashMap, VecDeque};
 
 use kpz_kdbx::xml::{Element, Value};
 
@@ -34,37 +40,111 @@ pub(crate) fn is_composite(e: &Element) -> bool {
     }
 }
 
+/// An element the model does not take, kept whole for the writer.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unknown {
+    pub element: Element,
+    /// How many modelled siblings with the same name came before it in the file.
+    pub after: usize,
+}
+
+impl std::fmt::Debug for Unknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Unknown { <redacted> }")
+    }
+}
+
+/// Collects the outcome of each child while an object is read: modelled (`known`) or kept
+/// (`push`). Every child must go through exactly one of the two.
+#[derive(Default)]
+pub(crate) struct Sink {
+    seen: HashMap<String, usize>,
+    unknown: Vec<Unknown>,
+}
+
+impl Sink {
+    pub fn known(&mut self, name: &str) {
+        match self.seen.get_mut(name) {
+            Some(n) => *n += 1,
+            None => {
+                self.seen.insert(name.to_owned(), 1);
+            }
+        }
+    }
+
+    pub fn push(&mut self, element: Element) {
+        let after = self.seen.get(element.name.as_str()).copied().unwrap_or(0);
+        self.unknown.push(Unknown { element, after });
+    }
+
+    pub fn finish(self) -> Vec<Unknown> {
+        self.unknown
+    }
+}
+
 /// Take `child` into `slot` if the slot is empty and the leaf parses; else keep it unknown.
 pub(crate) fn put<T>(
     slot: &mut Option<T>,
     child: Element,
-    unknown: &mut Vec<Element>,
+    sink: &mut Sink,
     parse: impl FnOnce(&str) -> Option<T>,
 ) {
     if slot.is_none()
         && let Some(v) = plain_text(&child).and_then(parse)
     {
         *slot = Some(v);
+        sink.known(&child.name);
         return;
     }
-    unknown.push(child);
+    sink.push(child);
 }
 
 /// Take a composite `child` into `slot` if empty and it has the expected shape.
 pub(crate) fn put_with<T>(
     slot: &mut Option<T>,
     child: Element,
-    unknown: &mut Vec<Element>,
+    sink: &mut Sink,
     parse: impl FnOnce(Element) -> Result<T, Element>,
 ) {
     if slot.is_some() {
-        unknown.push(child);
+        sink.push(child);
         return;
     }
+    let name = child.name.clone();
     match parse(child) {
-        Ok(v) => *slot = Some(v),
-        Err(child) => unknown.push(child),
+        Ok(v) => {
+            *slot = Some(v);
+            sink.known(&name);
+        }
+        Err(child) => sink.push(child),
     }
+}
+
+/// Add one element of a repeated kind: modelled if `parse` accepts it, else kept.
+pub(crate) fn push_with<T>(
+    list: &mut Vec<T>,
+    child: Element,
+    sink: &mut Sink,
+    parse: impl FnOnce(Element) -> Result<T, Element>,
+) {
+    let name = child.name.clone();
+    match parse(child) {
+        Ok(v) => {
+            list.push(v);
+            sink.known(&name);
+        }
+        Err(child) => sink.push(child),
+    }
+}
+
+/// Strip XML whitespace (wrapped lines) and decode standard base64.
+pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let compact: String = text
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'))
+        .collect();
+    base64::engine::general_purpose::STANDARD.decode(compact).ok()
 }
 
 pub(crate) fn p_string(s: &str) -> Option<String> {
@@ -172,7 +252,42 @@ impl Out {
             self.0.push(e);
         }
     }
-    pub fn unknown(&mut self, unknown: &[Element]) {
-        self.0.extend(unknown.iter().cloned());
+    /// The children: the known ones in the order written, with each unknown element put
+    /// back among its same-named siblings where it was read.
+    pub fn finish(self, unknown: &[Unknown]) -> Vec<Element> {
+        // Per name, the indexes of its unknown elements in reading order (their `after`
+        // values never decrease).
+        let mut queues: HashMap<&str, VecDeque<usize>> = HashMap::new();
+        for (i, u) in unknown.iter().enumerate() {
+            queues.entry(u.element.name.as_str()).or_default().push_back(i);
+        }
+        let mut done = vec![false; unknown.len()];
+        let mut written: HashMap<String, usize> = HashMap::new();
+        let mut out = Vec::with_capacity(self.0.len() + unknown.len());
+        for k in self.0 {
+            let n = written.get(k.name.as_str()).copied().unwrap_or(0);
+            if let Some(q) = queues.get_mut(k.name.as_str()) {
+                while let Some(&i) = q.front() {
+                    let Some(u) = unknown.get(i).filter(|u| u.after <= n) else {
+                        break;
+                    };
+                    q.pop_front();
+                    out.push(u.element.clone());
+                    if let Some(d) = done.get_mut(i) {
+                        *d = true;
+                    }
+                }
+            }
+            *written.entry(k.name.clone()).or_insert(0) += 1;
+            out.push(k);
+        }
+        // The rest, in reading order: after the last same-named known element, or of names
+        // the model does not know at all.
+        for (u, d) in unknown.iter().zip(done) {
+            if !d {
+                out.push(u.element.clone());
+            }
+        }
+        out
     }
 }

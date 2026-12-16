@@ -4,7 +4,8 @@
 //! child elements (`unknown`, in document order). Known leaves are `Option` so that an
 //! element missing from the file stays missing. See [`crate::xmlutil`] for the rule that
 //! decides what is "known". `to_element` rebuilds the tree: known elements in KeePass's
-//! order, then the unknown ones.
+//! order, each unknown element put back among its same-named siblings where it was read
+//! ([`Unknown::after`]), and unknown elements of names the model does not know at the end.
 //!
 //! `Debug` of every type here is redacted: it shows UUIDs and counts, never titles, names,
 //! user names, URLs, notes, custom data or field values.
@@ -14,9 +15,10 @@ use kpz_kdbx::xml::{Element, Value};
 
 use crate::time::Time;
 use crate::uuid::Uuid;
+pub use crate::xmlutil::Unknown;
 use crate::xmlutil::{
-    Attrs, Out, is_composite, leaf, node, p_bool, p_nullable_bool, p_num, p_string, p_time, p_uuid,
-    plain_text, put, put_with,
+    Attrs, Out, Sink, decode_base64, is_composite, leaf, node, p_bool, p_nullable_bool, p_num, p_string,
+    p_time, p_uuid, plain_text, push_with, put, put_with,
 };
 
 macro_rules! redacted_debug {
@@ -46,6 +48,20 @@ redacted_debug!(
     History,
 );
 
+/// Field names that hold secrets whether or not the file protects them: the password,
+/// one-time-password seeds in the forms KeePassXC and KeePass 2.x write (KDBX.md, D14), and
+/// passkey private keys. ASCII case is ignored. `TOTP Settings` (period and digits) is not
+/// secret.
+pub fn is_sensitive_name(name: &str) -> bool {
+    const EXACT: &[&str] = &["Password", "otp", "TOTP Seed", "KPEX_PASSKEY_PRIVATE_KEY_PEM"];
+    const PREFIX: &[&str] = &["TimeOtp-Secret", "HmacOtp-Secret"];
+    EXACT.iter().any(|n| name.eq_ignore_ascii_case(n))
+        || PREFIX.iter().any(|p| {
+            name.get(..p.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(p))
+        })
+}
+
 /// Split a tags string on `,` and `;`, trimmed, empty parts dropped.
 pub fn split_tags(raw: &str) -> Vec<&str> {
     raw.split([',', ';'])
@@ -66,7 +82,7 @@ pub struct Times {
     pub expires: Option<bool>,
     pub usage_count: Option<u64>,
     pub location_changed: Option<Time>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl Times {
@@ -78,8 +94,9 @@ impl Times {
             attrs: e.attrs,
             ..Times::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut t.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "LastModificationTime" => put(&mut t.last_modification_time, c, u, p_time),
                 "CreationTime" => put(&mut t.creation_time, c, u, p_time),
@@ -91,6 +108,7 @@ impl Times {
                 _ => u.push(c),
             }
         }
+        t.unknown = sink.finish();
         Ok(t)
     }
 
@@ -103,8 +121,7 @@ impl Times {
         o.bool("Expires", &self.expires);
         o.num("UsageCount", &self.usage_count);
         o.time("LocationChanged", &self.location_changed);
-        o.unknown(&self.unknown);
-        node("Times", &self.attrs, o.0)
+        node("Times", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -116,7 +133,7 @@ impl Times {
 pub struct CustomData {
     pub attrs: Attrs,
     pub items: Vec<CustomDataItem>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 #[derive(Clone, Default)]
@@ -126,7 +143,7 @@ pub struct CustomDataItem {
     pub value: Option<String>,
     /// KDBX 4.1, database-level items only.
     pub last_modification_time: Option<Time>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl CustomData {
@@ -145,24 +162,22 @@ impl CustomData {
             attrs: e.attrs,
             ..CustomData::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
             if c.name == "Item" {
-                match CustomDataItem::from_element(c) {
-                    Ok(i) => d.items.push(i),
-                    Err(c) => d.unknown.push(c),
-                }
+                push_with(&mut d.items, c, &mut sink, CustomDataItem::from_element);
             } else {
-                d.unknown.push(c);
+                sink.push(c);
             }
         }
+        d.unknown = sink.finish();
         Ok(d)
     }
 
     pub(crate) fn to_element(&self) -> Element {
         let mut o = Out::default();
         o.0.extend(self.items.iter().map(CustomDataItem::to_element));
-        o.unknown(&self.unknown);
-        node("CustomData", &self.attrs, o.0)
+        node("CustomData", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -181,8 +196,9 @@ impl CustomDataItem {
             attrs: e.attrs,
             ..CustomDataItem::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut i.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "Key" => put(&mut key, c, u, p_string),
                 "Value" => put(&mut i.value, c, u, p_string),
@@ -190,6 +206,7 @@ impl CustomDataItem {
                 _ => u.push(c),
             }
         }
+        i.unknown = sink.finish();
         i.key = key.unwrap_or_default();
         Ok(i)
     }
@@ -199,8 +216,7 @@ impl CustomDataItem {
         o.0.push(leaf("Key", self.key.clone()));
         o.text("Value", &self.value);
         o.time("LastModificationTime", &self.last_modification_time);
-        o.unknown(&self.unknown);
-        node("Item", &self.attrs, o.0)
+        node("Item", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -214,7 +230,7 @@ pub struct Field {
     /// Attributes of the `Value` element as read (`Protected="True"` among them).
     pub value_attrs: Attrs,
     pub(crate) value: Value,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl Field {
@@ -231,9 +247,16 @@ impl Field {
                 .any(|(k, v)| k == "Protected" && v.eq_ignore_ascii_case("true"))
     }
 
-    /// The value, unless the field is protected (then use [`Field::reveal`]).
+    /// Protected, or named like a secret (see [`is_sensitive_name`]): its value stays out
+    /// of snapshots and [`Field::plain`] whatever the file's flag says. The flag itself is
+    /// not changed, so a save writes the field as it was read.
+    pub fn is_sensitive(&self) -> bool {
+        self.is_protected() || is_sensitive_name(&self.key)
+    }
+
+    /// The value, unless the field is sensitive (then use [`Field::reveal`]).
     pub fn plain(&self) -> Option<&str> {
-        if self.is_protected() {
+        if self.is_sensitive() {
             return None;
         }
         match &self.value {
@@ -293,16 +316,22 @@ impl Field {
             value: Value::None,
             unknown: Vec::new(),
         };
+        let mut sink = Sink::default();
         for c in e.children {
             match c.name.as_str() {
-                "Key" => f.key = plain_text(&c).unwrap_or_default().to_owned(),
+                "Key" => {
+                    sink.known("Key");
+                    f.key = plain_text(&c).unwrap_or_default().to_owned();
+                }
                 "Value" => {
+                    sink.known("Value");
                     f.value_attrs = c.attrs;
                     f.value = c.value;
                 }
-                _ => f.unknown.push(c),
+                _ => sink.push(c),
             }
         }
+        f.unknown = sink.finish();
         Ok(f)
     }
 
@@ -315,8 +344,7 @@ impl Field {
             value: self.value.clone(),
             children: Vec::new(),
         });
-        o.unknown(&self.unknown);
-        node("String", &self.attrs, o.0)
+        node("String", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -337,7 +365,7 @@ pub struct Attachment {
     pub value_attrs: Attrs,
     /// Text of the `Value` element, normally empty (data lives in the binary pool).
     pub value: Value,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
     /// Index into the vault's binary pool, when the reference resolves.
     pub(crate) pool_index: Option<usize>,
 }
@@ -376,16 +404,22 @@ impl Attachment {
             unknown: Vec::new(),
             pool_index: None,
         };
+        let mut sink = Sink::default();
         for c in e.children {
             match c.name.as_str() {
-                "Key" => a.name = plain_text(&c).unwrap_or_default().to_owned(),
+                "Key" => {
+                    sink.known("Key");
+                    a.name = plain_text(&c).unwrap_or_default().to_owned();
+                }
                 "Value" => {
+                    sink.known("Value");
                     a.value_attrs = c.attrs;
                     a.value = c.value;
                 }
-                _ => a.unknown.push(c),
+                _ => sink.push(c),
             }
         }
+        a.unknown = sink.finish();
         Ok(a)
     }
 
@@ -398,8 +432,7 @@ impl Attachment {
             value: self.value.clone(),
             children: Vec::new(),
         });
-        o.unknown(&self.unknown);
-        node("Binary", &self.attrs, o.0)
+        node("Binary", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -419,7 +452,7 @@ pub struct AutoType {
     pub data_transfer_obfuscation: Option<i64>,
     pub default_sequence: Option<String>,
     pub associations: Vec<AutoTypeAssociation>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 #[derive(Clone, Default)]
@@ -427,7 +460,7 @@ pub struct AutoTypeAssociation {
     pub attrs: Attrs,
     pub window: Option<String>,
     pub keystroke_sequence: Option<String>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl AutoType {
@@ -439,8 +472,9 @@ impl AutoType {
             attrs: e.attrs,
             ..AutoType::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut a.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "Enabled" => put(&mut a.enabled, c, u, p_bool),
                 "DataTransferObfuscation" => put(&mut a.data_transfer_obfuscation, c, u, p_num),
@@ -450,19 +484,23 @@ impl AutoType {
                         attrs: c.attrs,
                         ..AutoTypeAssociation::default()
                     };
+                    let mut sink2 = Sink::default();
                     for cc in c.children {
-                        let u = &mut s.unknown;
+                        let u2 = &mut sink2;
                         match cc.name.as_str() {
-                            "Window" => put(&mut s.window, cc, u, p_string),
-                            "KeystrokeSequence" => put(&mut s.keystroke_sequence, cc, u, p_string),
-                            _ => u.push(cc),
+                            "Window" => put(&mut s.window, cc, u2, p_string),
+                            "KeystrokeSequence" => put(&mut s.keystroke_sequence, cc, u2, p_string),
+                            _ => u2.push(cc),
                         }
                     }
+                    s.unknown = sink2.finish();
                     a.associations.push(s);
+                    u.known("Association");
                 }
                 _ => u.push(c),
             }
         }
+        a.unknown = sink.finish();
         Ok(a)
     }
 
@@ -475,11 +513,9 @@ impl AutoType {
             let mut a = Out::default();
             a.text("Window", &s.window);
             a.text("KeystrokeSequence", &s.keystroke_sequence);
-            a.unknown(&s.unknown);
-            o.0.push(node("Association", &s.attrs, a.0));
+            o.0.push(node("Association", &s.attrs, a.finish(&s.unknown)));
         }
-        o.unknown(&self.unknown);
-        node("AutoType", &self.attrs, o.0)
+        node("AutoType", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -488,7 +524,7 @@ impl AutoType {
 pub struct History {
     pub attrs: Attrs,
     pub entries: Vec<Entry>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 // ---------------------------------------------------------------- Entry
@@ -514,7 +550,7 @@ pub struct Entry {
     pub auto_type: Option<AutoType>,
     pub custom_data: Option<CustomData>,
     pub history: Option<History>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl Entry {
@@ -562,8 +598,9 @@ impl Entry {
             attrs: e.attrs,
             ..Entry::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut x.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "UUID" => put(&mut x.uuid, c, u, p_uuid),
                 "IconID" => put(&mut x.icon_id, c, u, p_num),
@@ -575,14 +612,8 @@ impl Entry {
                 "Tags" => put(&mut x.tags, c, u, p_string),
                 "PreviousParentGroup" => put(&mut x.previous_parent_group, c, u, p_uuid),
                 "Times" => put_with(&mut x.times, c, u, Times::from_element),
-                "String" => match Field::from_element(c) {
-                    Ok(f) => x.fields.push(f),
-                    Err(c) => u.push(c),
-                },
-                "Binary" => match Attachment::from_element(c) {
-                    Ok(a) => x.attachments.push(a),
-                    Err(c) => u.push(c),
-                },
+                "String" => push_with(&mut x.fields, c, u, Field::from_element),
+                "Binary" => push_with(&mut x.attachments, c, u, Attachment::from_element),
                 "AutoType" => put_with(&mut x.auto_type, c, u, AutoType::from_element),
                 "CustomData" => put_with(&mut x.custom_data, c, u, CustomData::from_element),
                 "History" => put_with(&mut x.history, c, u, |h| {
@@ -593,21 +624,21 @@ impl Entry {
                         attrs: h.attrs,
                         ..History::default()
                     };
+                    let mut hsink = Sink::default();
                     for he in h.children {
                         if he.name == "Entry" {
-                            match Entry::from_element(he) {
-                                Ok(old) => hist.entries.push(old),
-                                Err(he) => hist.unknown.push(he),
-                            }
+                            push_with(&mut hist.entries, he, &mut hsink, Entry::from_element);
                         } else {
-                            hist.unknown.push(he);
+                            hsink.push(he);
                         }
                     }
+                    hist.unknown = hsink.finish();
                     Ok(hist)
                 }),
                 _ => u.push(c),
             }
         }
+        x.unknown = sink.finish();
         Ok(x)
     }
 
@@ -630,11 +661,9 @@ impl Entry {
         if let Some(h) = &self.history {
             let mut ho = Out::default();
             ho.0.extend(h.entries.iter().map(Entry::to_element));
-            ho.unknown(&h.unknown);
-            o.0.push(node("History", &h.attrs, ho.0));
+            o.0.push(node("History", &h.attrs, ho.finish(&h.unknown)));
         }
-        o.unknown(&self.unknown);
-        node("Entry", &self.attrs, o.0)
+        node("Entry", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -674,7 +703,7 @@ pub struct Group {
     pub custom_data: Option<CustomData>,
     pub entries: Vec<Entry>,
     pub groups: Vec<Group>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl Group {
@@ -699,8 +728,9 @@ impl Group {
             attrs: e.attrs,
             ..Group::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut g.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "UUID" => put(&mut g.uuid, c, u, p_uuid),
                 "Name" => put(&mut g.name, c, u, p_string),
@@ -716,17 +746,12 @@ impl Group {
                 "PreviousParentGroup" => put(&mut g.previous_parent_group, c, u, p_uuid),
                 "Tags" => put(&mut g.tags, c, u, p_string),
                 "CustomData" => put_with(&mut g.custom_data, c, u, CustomData::from_element),
-                "Entry" => match Entry::from_element(c) {
-                    Ok(x) => g.entries.push(x),
-                    Err(c) => u.push(c),
-                },
-                "Group" => match Group::from_element(c) {
-                    Ok(x) => g.groups.push(x),
-                    Err(c) => u.push(c),
-                },
+                "Entry" => push_with(&mut g.entries, c, u, Entry::from_element),
+                "Group" => push_with(&mut g.groups, c, u, Group::from_element),
                 _ => u.push(c),
             }
         }
+        g.unknown = sink.finish();
         Ok(g)
     }
 
@@ -748,8 +773,7 @@ impl Group {
         o.el(self.custom_data.as_ref().map(CustomData::to_element));
         o.0.extend(self.entries.iter().map(Entry::to_element));
         o.0.extend(self.groups.iter().map(Group::to_element));
-        o.unknown(&self.unknown);
-        node("Group", &self.attrs, o.0)
+        node("Group", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -773,7 +797,7 @@ pub struct MemoryProtection {
     pub protect_password: Option<bool>,
     pub protect_url: Option<bool>,
     pub protect_notes: Option<bool>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl MemoryProtection {
@@ -785,8 +809,9 @@ impl MemoryProtection {
             attrs: e.attrs,
             ..MemoryProtection::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut m.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "ProtectTitle" => put(&mut m.protect_title, c, u, p_bool),
                 "ProtectUserName" => put(&mut m.protect_user_name, c, u, p_bool),
@@ -796,6 +821,7 @@ impl MemoryProtection {
                 _ => u.push(c),
             }
         }
+        m.unknown = sink.finish();
         Ok(m)
     }
 
@@ -806,8 +832,7 @@ impl MemoryProtection {
         o.bool("ProtectPassword", &self.protect_password);
         o.bool("ProtectURL", &self.protect_url);
         o.bool("ProtectNotes", &self.protect_notes);
-        o.unknown(&self.unknown);
-        node("MemoryProtection", &self.attrs, o.0)
+        node("MemoryProtection", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -815,7 +840,7 @@ impl MemoryProtection {
 pub struct CustomIcons {
     pub attrs: Attrs,
     pub icons: Vec<CustomIcon>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 #[derive(Clone, Default)]
@@ -824,11 +849,13 @@ pub struct CustomIcon {
     pub uuid: Option<Uuid>,
     /// Image bytes (PNG in practice), decoded from base64.
     pub data: Option<Vec<u8>>,
+    /// The `Data` text as read, written back while it still matches `data`.
+    pub(crate) data_text: Option<String>,
     /// KDBX 4.1.
     pub name: Option<String>,
     /// KDBX 4.1.
     pub last_modification_time: Option<Time>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl CustomIcons {
@@ -837,7 +864,6 @@ impl CustomIcons {
     }
 
     fn from_element(e: Element) -> Result<Self, Element> {
-        use base64::Engine as _;
         if !is_composite(&e) {
             return Err(e);
         }
@@ -845,29 +871,38 @@ impl CustomIcons {
             attrs: e.attrs,
             ..CustomIcons::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
             if c.name != "Icon" || !is_composite(&c) {
-                s.unknown.push(c);
+                sink.push(c);
                 continue;
             }
             let mut i = CustomIcon {
                 attrs: c.attrs,
                 ..CustomIcon::default()
             };
+            let mut sink2 = Sink::default();
             for cc in c.children {
-                let u = &mut i.unknown;
+                let u = &mut sink2;
                 match cc.name.as_str() {
                     "UUID" => put(&mut i.uuid, cc, u, p_uuid),
-                    "Data" => put(&mut i.data, cc, u, |t| {
-                        base64::engine::general_purpose::STANDARD.decode(t.trim()).ok()
-                    }),
+                    "Data" => {
+                        let text = plain_text(&cc).map(str::to_owned);
+                        put(&mut i.data, cc, u, decode_base64);
+                        if i.data.is_some() && i.data_text.is_none() {
+                            i.data_text = text;
+                        }
+                    }
                     "Name" => put(&mut i.name, cc, u, p_string),
                     "LastModificationTime" => put(&mut i.last_modification_time, cc, u, p_time),
                     _ => u.push(cc),
                 }
             }
+            i.unknown = sink2.finish();
             s.icons.push(i);
+            sink.known("Icon");
         }
+        s.unknown = sink.finish();
         Ok(s)
     }
 
@@ -878,15 +913,18 @@ impl CustomIcons {
             let mut io = Out::default();
             io.uuid("UUID", &i.uuid);
             if let Some(d) = &i.data {
-                io.0.push(leaf("Data", base64::engine::general_purpose::STANDARD.encode(d)));
+                // The text as read (it may be wrapped) while it still decodes to `data`.
+                let text = match &i.data_text {
+                    Some(t) if decode_base64(t).as_ref() == Some(d) => t.clone(),
+                    _ => base64::engine::general_purpose::STANDARD.encode(d),
+                };
+                io.0.push(leaf("Data", text));
             }
             io.text("Name", &i.name);
             io.time("LastModificationTime", &i.last_modification_time);
-            io.unknown(&i.unknown);
-            o.0.push(node("Icon", &i.attrs, io.0));
+            o.0.push(node("Icon", &i.attrs, io.finish(&i.unknown)));
         }
-        o.unknown(&self.unknown);
-        node("CustomIcons", &self.attrs, o.0)
+        node("CustomIcons", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -923,7 +961,7 @@ pub struct Meta {
     /// KDBX 3.1 binary pool, kept as read; decoded into the vault's pool on open.
     pub binaries: Option<Element>,
     pub custom_data: Option<CustomData>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl Meta {
@@ -943,8 +981,9 @@ impl Meta {
             attrs: e.attrs,
             ..Meta::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
-            let u = &mut m.unknown;
+            let u = &mut sink;
             match c.name.as_str() {
                 "Generator" => put(&mut m.generator, c, u, p_string),
                 "HeaderHash" => put(&mut m.header_hash, c, u, p_string),
@@ -979,6 +1018,7 @@ impl Meta {
                 _ => u.push(c),
             }
         }
+        m.unknown = sink.finish();
         Ok(m)
     }
 
@@ -1012,8 +1052,7 @@ impl Meta {
         o.uuid("LastTopVisibleGroup", &self.last_top_visible_group);
         o.el(self.binaries.clone());
         o.el(self.custom_data.as_ref().map(CustomData::to_element));
-        o.unknown(&self.unknown);
-        node("Meta", &self.attrs, o.0)
+        node("Meta", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -1023,7 +1062,7 @@ impl Meta {
 pub struct DeletedObjects {
     pub attrs: Attrs,
     pub objects: Vec<DeletedObject>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 #[derive(Clone, Default)]
@@ -1031,7 +1070,7 @@ pub struct DeletedObject {
     pub attrs: Attrs,
     pub uuid: Option<Uuid>,
     pub deletion_time: Option<Time>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl DeletedObjects {
@@ -1043,25 +1082,30 @@ impl DeletedObjects {
             attrs: e.attrs,
             ..DeletedObjects::default()
         };
+        let mut sink = Sink::default();
         for c in e.children {
             if c.name != "DeletedObject" || !is_composite(&c) {
-                d.unknown.push(c);
+                sink.push(c);
                 continue;
             }
             let mut o = DeletedObject {
                 attrs: c.attrs,
                 ..DeletedObject::default()
             };
+            let mut sink2 = Sink::default();
             for cc in c.children {
-                let u = &mut o.unknown;
+                let u = &mut sink2;
                 match cc.name.as_str() {
                     "UUID" => put(&mut o.uuid, cc, u, p_uuid),
                     "DeletionTime" => put(&mut o.deletion_time, cc, u, p_time),
                     _ => u.push(cc),
                 }
             }
+            o.unknown = sink2.finish();
             d.objects.push(o);
+            sink.known("DeletedObject");
         }
+        d.unknown = sink.finish();
         Ok(d)
     }
 
@@ -1071,11 +1115,9 @@ impl DeletedObjects {
             let mut c = Out::default();
             c.uuid("UUID", &d.uuid);
             c.time("DeletionTime", &d.deletion_time);
-            c.unknown(&d.unknown);
-            o.0.push(node("DeletedObject", &d.attrs, c.0));
+            o.0.push(node("DeletedObject", &d.attrs, c.finish(&d.unknown)));
         }
-        o.unknown(&self.unknown);
-        node("DeletedObjects", &self.attrs, o.0)
+        node("DeletedObjects", &self.attrs, o.finish(&self.unknown))
     }
 }
 
@@ -1087,7 +1129,7 @@ pub struct Root {
     pub attrs: Attrs,
     pub group: Group,
     pub deleted_objects: Option<DeletedObjects>,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 /// The whole `KeePassFile` element.
@@ -1097,7 +1139,7 @@ pub struct KeePassFile {
     /// `Some` when the file has a `Meta` element.
     pub meta: Option<Meta>,
     pub root: Root,
-    pub unknown: Vec<Element>,
+    pub unknown: Vec<Unknown>,
 }
 
 impl KeePassFile {
@@ -1108,20 +1150,23 @@ impl KeePassFile {
         }
         let mut meta = None;
         let mut root_el = None;
-        let mut unknown = Vec::new();
+        let mut sink = Sink::default();
         for c in e.children {
             match c.name.as_str() {
-                "Meta" => put_with(&mut meta, c, &mut unknown, Meta::from_element),
-                "Root" if root_el.is_none() && is_composite(&c) => root_el = Some(c),
-                _ => unknown.push(c),
+                "Meta" => put_with(&mut meta, c, &mut sink, Meta::from_element),
+                "Root" if root_el.is_none() && is_composite(&c) => {
+                    sink.known("Root");
+                    root_el = Some(c);
+                }
+                _ => sink.push(c),
             }
         }
         let root_el = root_el.ok_or(kpz_kdbx::Error::damaged("xml: missing Root"))?;
         let mut group = None;
         let mut deleted = None;
-        let mut root_unknown = Vec::new();
+        let mut root_sink = Sink::default();
         for c in root_el.children {
-            let u = &mut root_unknown;
+            let u = &mut root_sink;
             match c.name.as_str() {
                 "Group" => put_with(&mut group, c, u, Group::from_element),
                 "DeletedObjects" => put_with(&mut deleted, c, u, DeletedObjects::from_element),
@@ -1136,9 +1181,9 @@ impl KeePassFile {
                 attrs: root_el.attrs,
                 group,
                 deleted_objects: deleted,
-                unknown: root_unknown,
+                unknown: root_sink.finish(),
             },
-            unknown,
+            unknown: sink.finish(),
         })
     }
 
@@ -1148,9 +1193,7 @@ impl KeePassFile {
         let mut r = Out::default();
         r.0.push(self.root.group.to_element());
         r.el(self.root.deleted_objects.as_ref().map(DeletedObjects::to_element));
-        r.unknown(&self.root.unknown);
-        o.0.push(node("Root", &self.root.attrs, r.0));
-        o.unknown(&self.unknown);
-        node("KeePassFile", &self.attrs, o.0)
+        o.0.push(node("Root", &self.root.attrs, r.finish(&self.root.unknown)));
+        node("KeePassFile", &self.attrs, o.finish(&self.unknown))
     }
 }

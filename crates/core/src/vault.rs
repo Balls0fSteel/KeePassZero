@@ -3,8 +3,6 @@
 use std::io::Read as _;
 use std::sync::LazyLock;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
 use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::InnerHeader;
 use kpz_kdbx::secret::{SecretBytes, SecretString};
@@ -14,6 +12,7 @@ use kpz_kdbx::{CompositeKey, Kdbx};
 use crate::model::{Attachment, DeletedObject, Entry, Group, KeePassFile, Meta};
 use crate::snapshot::{EntrySnapshot, GroupSnapshot};
 use crate::uuid::Uuid;
+use crate::xmlutil::decode_base64;
 
 static EMPTY_META: LazyLock<Meta> = LazyLock::new(Meta::default);
 
@@ -29,10 +28,10 @@ pub struct Vault {
     v3_pool: Vec<V3Binary>,
 }
 
-struct V3Binary {
-    id: Option<String>,
+pub(crate) struct V3Binary {
+    pub(crate) id: Option<String>,
     /// `None` when the base64 or gzip data does not decode.
-    data: Option<SecretBytes>,
+    pub(crate) data: Option<SecretBytes>,
 }
 
 /// A group with its place in the tree.
@@ -73,6 +72,8 @@ pub struct Counts {
     pub binaries: usize,
     pub custom_icons: usize,
     pub deleted_objects: usize,
+    /// UUIDs used by more than one current entry or group (see [`Vault::duplicate_uuids`]).
+    pub duplicate_uuids: usize,
 }
 
 /// Summary for `kpz info`. Holds no secret and no user content.
@@ -107,7 +108,7 @@ impl Vault {
             &inner_header,
             file.meta.as_ref().and_then(|m| m.binaries.as_ref()),
         ) {
-            (None, Some(binaries)) => decode_v3_pool(binaries),
+            (None, Some(binaries)) => decode_v3_pool(binaries, kpz_kdbx::limits::MAX_PAYLOAD)?,
             _ => Vec::new(),
         };
         let mut vault = Vault {
@@ -234,6 +235,8 @@ impl Vault {
         out
     }
 
+    /// The first group with this UUID, depth-first. UUIDs can repeat in a file (see
+    /// [`Vault::duplicate_uuids`]); a caller holding a [`GroupItem`] already has its group.
     pub fn group(&self, uuid: &Uuid) -> Option<&Group> {
         self.groups()
             .into_iter()
@@ -241,7 +244,9 @@ impl Vault {
             .map(|g| g.group)
     }
 
-    /// A current entry (not a history version) by UUID.
+    /// The first current entry (not a history version) with this UUID, in the order of
+    /// [`Vault::entries`]. UUIDs can repeat in a file (see [`Vault::duplicate_uuids`]): to
+    /// act on an entry found by walking, use the `*_of` / `*_in` calls with that entry.
     pub fn entry(&self, uuid: &Uuid) -> Option<&Entry> {
         self.entry_item(uuid).map(|i| i.entry)
     }
@@ -268,16 +273,56 @@ impl Vault {
             .collect()
     }
 
+    /// Snapshot of the first current entry with this UUID (see [`Vault::entry`]).
     pub fn entry_snapshot(&self, uuid: &Uuid) -> Option<EntrySnapshot> {
         self.entry_item(uuid).map(|i| EntrySnapshot::new(self, &i))
     }
 
-    /// One field's value, protected or not, on explicit request.
+    /// Snapshot of exactly the entry this item holds.
+    pub fn snapshot_of(&self, item: &EntryItem<'_>) -> EntrySnapshot {
+        EntrySnapshot::new(self, item)
+    }
+
+    /// One field's value of the first current entry with this UUID (see
+    /// [`Vault::entry`]), protected or not, on explicit request.
     pub fn reveal(&self, entry: &Uuid, field: &str) -> Option<SecretString> {
         self.entry(entry)?.field(field).map(|f| f.reveal())
     }
 
-    /// The bytes of an attachment of a current entry.
+    /// One field's value of exactly this entry (current or history version), on explicit
+    /// request.
+    pub fn reveal_in(&self, entry: &Entry, field: &str) -> Option<SecretString> {
+        entry.field(field).map(|f| f.reveal())
+    }
+
+    /// The bytes of an attachment of exactly this entry of this vault (current or history
+    /// version).
+    pub fn attachment_data_of(&self, entry: &Entry, name: &str) -> Option<&SecretBytes> {
+        self.binary_data(entry.attachment(name)?)
+    }
+
+    /// UUIDs used by more than one current entry or group (history versions share their
+    /// entry's UUID by design and are not counted), sorted. Kept as read, never repaired.
+    pub fn duplicate_uuids(&self) -> Vec<Uuid> {
+        let mut seen: std::collections::BTreeMap<Uuid, usize> = std::collections::BTreeMap::new();
+        for g in self.groups() {
+            for id in g
+                .group
+                .uuid
+                .iter()
+                .chain(g.group.entries.iter().filter_map(|e| e.uuid.as_ref()))
+            {
+                *seen.entry(*id).or_insert(0) += 1;
+            }
+        }
+        seen.into_iter()
+            .filter(|(_, n)| *n > 1)
+            .map(|(id, _)| id)
+            .collect()
+    }
+
+    /// The bytes of an attachment of the first current entry with this UUID (see
+    /// [`Vault::entry`]).
     pub fn attachment_data(&self, entry: &Uuid, name: &str) -> Option<&SecretBytes> {
         self.binary_data(self.entry(entry)?.attachment(name)?)
     }
@@ -310,6 +355,7 @@ impl Vault {
             binaries: self.binary_count(),
             custom_icons: self.meta().custom_icons.as_ref().map_or(0, |i| i.icons.len()),
             deleted_objects: self.deleted_objects().len(),
+            duplicate_uuids: self.duplicate_uuids().len(),
             ..Counts::default()
         };
         for g in self.groups() {
@@ -338,9 +384,9 @@ impl Vault {
         }
     }
 
-    /// The model back as an element tree: known elements in KeePass's order, then each
-    /// object's unknown elements in the order read. Values (times, protected strings,
-    /// binary references) are written as read. The M2 writer builds on this.
+    /// The model back as an element tree: known elements in KeePass's order, each unknown
+    /// element back in its place among same-named siblings. Values (times, protected
+    /// strings, binary references) are written as read. The M2 writer builds on this.
     pub fn to_document(&self) -> Document {
         Document {
             root: self.file.to_element(),
@@ -371,24 +417,39 @@ fn walk<'a>(
     }
 }
 
-/// Decode `Meta/Binaries` (KDBX 3.1): base64, gzip when `Compressed="True"`, size bounded.
-fn decode_v3_pool(binaries: &Element) -> Vec<V3Binary> {
-    binaries
-        .children_named("Binary")
-        .map(|b| V3Binary {
+/// Decode `Meta/Binaries` (KDBX 3.1): base64 (line wrapping allowed), gzip when
+/// `Compressed="True"`. All decoded binaries together may hold at most `budget` bytes;
+/// beyond that the open fails with `LimitExceeded("attachments")`. A binary that does not
+/// decode is kept as `None` (its attachments are reported damaged).
+pub(crate) fn decode_v3_pool(binaries: &Element, budget: usize) -> kpz_kdbx::Result<Vec<V3Binary>> {
+    let mut left = budget;
+    let mut pool = Vec::new();
+    for b in binaries.children_named("Binary") {
+        let data = decode_v3_binary(b, left)?;
+        if let Some(d) = &data {
+            left = left.saturating_sub(d.len());
+        }
+        pool.push(V3Binary {
             id: b.attr("ID").map(str::to_owned),
-            data: decode_v3_binary(b),
-        })
-        .collect()
+            data,
+        });
+    }
+    Ok(pool)
 }
 
-fn decode_v3_binary(b: &Element) -> Option<SecretBytes> {
+const OVER_BUDGET: kpz_kdbx::Error = kpz_kdbx::Error::LimitExceeded("attachments");
+
+/// `Ok(None)` when the binary does not decode; `Err` when it is larger than `left`.
+fn decode_v3_binary(b: &Element, left: usize) -> kpz_kdbx::Result<Option<SecretBytes>> {
     if !b.children.is_empty() {
-        return None;
+        return Ok(None);
     }
     let stored = SecretBytes::new(match &b.value {
         Value::None => Vec::new(),
-        Value::Text(t) => B64.decode(t.trim()).ok()?,
+        Value::Text(t) => match decode_base64(t) {
+            Some(v) => v,
+            None => return Ok(None),
+        },
         // The XML reader already removed base64 and the inner stream.
         Value::Protected(s) => s.as_str().as_bytes().to_vec(),
         Value::ProtectedBytes(b) => b.as_bytes().to_vec(),
@@ -399,14 +460,22 @@ fn decode_v3_binary(b: &Element) -> Option<SecretBytes> {
     // KeePass writes an empty attachment as an empty element even when it is marked
     // compressed: there is no gzip stream to read, the content is simply empty.
     if !compressed || stored.is_empty() {
-        return Some(stored);
+        return if stored.len() > left {
+            Err(OVER_BUDGET)
+        } else {
+            Ok(Some(stored))
+        };
     }
-    let limit = kpz_kdbx::limits::MAX_PAYLOAD;
     let mut out = SecretBytes::default();
     let mut dec = flate2::read::GzDecoder::new(stored.as_bytes())
-        .take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1));
-    dec.read_to_end(out.as_mut_vec()).ok()?;
-    (out.len() <= limit).then_some(out)
+        .take(u64::try_from(left).unwrap_or(u64::MAX).saturating_add(1));
+    if dec.read_to_end(out.as_mut_vec()).is_err() {
+        return Ok(None);
+    }
+    if out.len() > left {
+        return Err(OVER_BUDGET);
+    }
+    Ok(Some(out))
 }
 
 /// Version and counts only: no names, titles or values.

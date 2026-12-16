@@ -2,9 +2,9 @@
 
 use std::process::ExitCode;
 
-use kpz_core::Vault;
 use kpz_core::snapshot::EntrySnapshot;
 use kpz_core::uuid::Uuid;
+use kpz_core::{Entry, EntryItem, Vault};
 use kpz_kdbx::header::Compression;
 
 use crate::{Args, credentials, exit_code};
@@ -77,6 +77,9 @@ fn info(args: &Args, bytes: &[u8]) -> ExitCode {
     println!("binaries\t{}", c.binaries);
     println!("custom icons\t{}", c.custom_icons);
     println!("deleted objects\t{}", c.deleted_objects);
+    if c.duplicate_uuids > 0 {
+        println!("duplicate uuids\t{}", c.duplicate_uuids);
+    }
     ExitCode::SUCCESS
 }
 
@@ -103,17 +106,17 @@ fn ls(vault: &Vault, all: bool) -> ExitCode {
 }
 
 /// Find an entry by 32-hex-digit UUID, by `Group/Sub/Title` with or without the root
-/// group's name, or by a title alone. More than one match is an error.
-fn find(vault: &Vault, target: &str) -> Result<Uuid, String> {
-    if let Some(id) = Uuid::from_hex(target)
-        && vault.entry(&id).is_some()
-    {
-        return Ok(id);
-    }
-    let matches: Vec<Uuid> = vault
+/// group's name, or by a title alone. More than one match is an error, a duplicated UUID
+/// included (KeePass files can hold one; it is reported, never repaired).
+fn find<'v>(vault: &'v Vault, target: &str) -> Result<EntryItem<'v>, String> {
+    let id = Uuid::from_hex(target);
+    let mut matches: Vec<EntryItem<'v>> = vault
         .entries(true)
         .into_iter()
         .filter(|e| {
+            if id.is_some_and(|id| e.entry.id() == id) {
+                return true;
+            }
             let title = e.entry.field("Title").and_then(|f| f.plain()).unwrap_or("");
             let full = format!("{}/{}", e.path.join("/"), title);
             let without_root = e.path.get(1..).map(|p| p.join("/")).unwrap_or_default();
@@ -124,48 +127,43 @@ fn find(vault: &Vault, target: &str) -> Result<Uuid, String> {
             };
             full == target || short == target || title == target
         })
-        .map(|e| e.entry.id())
         .collect();
-    match matches.as_slice() {
-        [one] => Ok(*one),
-        [] => Err("no such entry".into()),
-        many => Err(format!(
-            "{} entries match; use the UUID from `kpz ls`",
-            many.len()
-        )),
+    match matches.len() {
+        1 => matches.pop().ok_or_else(|| "no such entry".to_owned()),
+        0 => Err("no such entry".into()),
+        n => Err(format!("{n} entries match (a title or a duplicated UUID)")),
     }
 }
 
 fn show(vault: &Vault, target: &str, reveal: bool) -> ExitCode {
-    let id = match find(vault, target) {
-        Ok(id) => id,
+    let item = match find(vault, target) {
+        Ok(item) => item,
         Err(msg) => {
             eprintln!("kpz: {msg}");
             return ExitCode::from(5);
         }
     };
-    let Some(snap) = vault.entry_snapshot(&id) else {
-        eprintln!("kpz: no such entry");
-        return ExitCode::from(5);
-    };
-    print_entry(vault, &snap, reveal);
+    let snap = vault.snapshot_of(&item);
+    print_entry(vault, item.entry, &snap, reveal);
     ExitCode::SUCCESS
 }
 
-fn print_entry(vault: &Vault, s: &EntrySnapshot, reveal: bool) {
+fn print_entry(vault: &Vault, entry: &Entry, s: &EntrySnapshot, reveal: bool) {
     println!("uuid\t{}", s.uuid);
     println!("group\t{}", Esc::line(&s.group_path.join("/")));
     for f in &s.fields {
         let name = Esc::line(&f.name);
-        match (&f.value, f.protected) {
+        // Protected in the file, or secret by its name (an unprotected password, a TOTP seed).
+        let hidden = f.protected || f.sensitive;
+        match (&f.value, hidden) {
             (Some(v), false) => println!("field\t{name}\t{}", Esc::text(v)),
             (_, true) if !f.has_value => println!("field\t{name}\t"),
             (_, true) if reveal => {
                 // Printed straight from the zeroizing value: no plain copy is made.
-                let secret = vault.reveal(&s.uuid, &f.name).unwrap_or_default();
+                let secret = vault.reveal_in(entry, &f.name).unwrap_or_default();
                 println!("field\t{name}\t{}", Esc::text(secret.as_str()));
             }
-            (_, true) => println!("field\t{name}\t(protected; --reveal shows it)"),
+            (_, true) => println!("field\t{name}\t(hidden; --reveal shows it)"),
             (None, false) => println!("field\t{name}\t"),
         }
     }

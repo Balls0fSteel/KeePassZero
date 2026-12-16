@@ -1,7 +1,7 @@
 //! Snapshots for the CLI and later the FFI (D7): plain records without secret values.
 //!
-//! A protected field appears with its name and whether it has a value, never its value or
-//! length; [`crate::Vault::reveal`] fetches it on demand. Unprotected values (titles, user
+//! A sensitive field (protected, or named like a secret) appears with its name and whether
+//! it has a value, never its value or length; [`crate::Vault::reveal`] fetches it on demand. Unprotected values (titles, user
 //! names, URLs) are included, since the UI shows them, but `Debug` redacts them all.
 
 use crate::model::{Entry, Group, split_tags};
@@ -18,9 +18,13 @@ pub const NOTES: &str = "Notes";
 #[derive(Clone, PartialEq, Eq)]
 pub struct FieldInfo {
     pub name: String,
+    /// The file's `Protected` flag, as read.
     pub protected: bool,
+    /// Protected, or named like a secret (`Password`, OTP seeds, passkey keys; see
+    /// [`crate::model::is_sensitive_name`]). Its value is fetched with `reveal`.
+    pub sensitive: bool,
     pub has_value: bool,
-    /// The value of an unprotected field; `None` for a protected one.
+    /// The value of a field that is not sensitive; `None` for a sensitive one.
     pub value: Option<String>,
 }
 
@@ -109,6 +113,7 @@ impl EntrySnapshot {
                 .map(|f| FieldInfo {
                     name: f.name().to_owned(),
                     protected: f.is_protected(),
+                    sensitive: f.is_sensitive(),
                     has_value: !f.is_empty(),
                     value: f.plain().map(str::to_owned),
                 })
@@ -175,6 +180,7 @@ impl std::fmt::Debug for FieldInfo {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FieldInfo")
             .field("protected", &self.protected)
+            .field("sensitive", &self.sensitive)
             .field("has_value", &self.has_value)
             .finish_non_exhaustive()
     }

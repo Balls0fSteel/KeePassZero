@@ -165,7 +165,9 @@ impl std::fmt::Display for Timestamp {
 }
 
 /// One time element as read: the raw text, and its value when it parses.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` shows only the parsed value: the raw text is file content.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Time {
     raw: String,
     value: Option<Timestamp>,
@@ -180,6 +182,15 @@ pub enum TimeEncoding {
     Text,
     /// Neither parses; only the raw text is kept.
     Unparsed,
+}
+
+impl std::fmt::Debug for Time {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.value {
+            Some(ts) => write!(f, "Time({ts})"),
+            None => f.write_str("Time(<unparsed, redacted>)"),
+        }
+    }
 }
 
 impl Time {
