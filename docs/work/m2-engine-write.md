@@ -10,8 +10,9 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
 ## Done when (from the roadmap)
 
 - [x] Round-trip and property tests pass on the whole corpus.
-- [ ] `keepassxc-cli` in CI reads what we write and we read what it writes (blocked: CI
-      runs at the first push; local `keepassxc-cli` is question 4 in PLAN.md).
+- [x] `keepassxc-cli` reads what we write and we read what it writes
+      (`crates/cli/tests/interop.rs`, locally with keepassxc-cli 2.8.0; CI job ready for
+      the first push).
 - [x] A save interrupted at any step leaves the original file intact (store fault injection at every step).
 - [ ] Security review of the engine recorded in `docs/`, findings fixed or listed.
 
@@ -56,7 +57,10 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
 - [x] Independent review (Codex: core; Gemini: writer, store), fixes
 - [ ] Dedicated security review recorded in `docs/`
 - [x] PLAN, CHANGELOG, THIRD-PARTY-NOTICES (getrandom, proptest)
-- [ ] Interop with `keepassxc-cli` both ways; black-box checks (KDF seed, group deletion records); Argon2 default
+- [x] Interop with `keepassxc-cli` both ways; black-box checks (KDF seed: renewed, D18;
+      group deletions: contents recorded too), see docs/KDBX.md
+- [ ] Argon2 default: provisional 64 MiB, 2 iterations, 2 lanes until the AutoFill
+      budget is measured (M6)
 
 ## Findings
 
@@ -73,3 +77,10 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
   Fixed: a group deletion needs the deleting side to have known every object inside.
 - A damaged 3.1 attachment pool is refused on save, attachment edits and merge rather
   than converted with loss.
+- Interop with keepassxc-cli 2.8.0 found two problems, both fixed: several history
+  versions with one modification time (one `kpz create` script edits a new entry many
+  times in one second; KeePassXC called them conflicting), and versions rewritten by
+  KeePassXC (field order, protection flag of an empty password, empty DefaultSequence,
+  tag separator) counted as new in our merge, so history doubled.
+- KeePassXC's `attachment-export --stdout` is lossy for binary data; tests export to a
+  file.

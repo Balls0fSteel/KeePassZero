@@ -1,6 +1,6 @@
 # M1: Engine, read
 
-Status: **nearly done** (started and built 2026-12-16): fuzz runs and a first CI run remain. Context: [ROADMAP.md](../ROADMAP.md), [KDBX.md](../KDBX.md),
+Status: **nearly done** (started and built 2026-12-16): only the first CI run remains (at the first push). Context: [ROADMAP.md](../ROADMAP.md), [KDBX.md](../KDBX.md),
 [ARCHITECTURE.md](../ARCHITECTURE.md), [TESTING.md](../TESTING.md).
 
 ## Goal
@@ -14,8 +14,9 @@ its contents, proven on a corpus of files written by other apps.
 - [x] Wrong credentials give "wrong key"; truncated or altered files give "damaged";
       unknown ciphers, KDFs and versions give "unsupported". No panics.
 - [x] Differential tests against the `keepass` crate pass on the whole corpus.
-- [ ] Fuzz targets exist for each parser (done) and run clean for the agreed time (not run:
-      `cargo-fuzz` and nightly are not installed here; the CI job runs them once pushed).
+- [x] Fuzz targets exist for each parser and run clean for the agreed time: 15 minutes
+      per target (2026-12-17, locally, eight targets in parallel, 34 to 84 million inputs
+      each, no crash, hang or limit breach). Longer runs before a release.
 - [ ] CI is green on macOS and Linux: fmt, clippy, nextest, licence and advisory checks
       (workflow written; fmt, clippy `-D warnings` and nextest pass locally; never pushed).
 - [x] No secret appears in any error, log or debug output (test for it).

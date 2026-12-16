@@ -2,6 +2,26 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-17_000435_1797462275: Interop with KeePassXC, fuzz runs, two merge/history fixes
+
+The owner allowed installing `keepassxc-cli` (Homebrew cask `keepassxc`, 2.8.0), nightly
+Rust and `cargo-fuzz` on the development Mac.
+
+- **Interop tests** (`crates/cli/tests/interop.rs`): KeePassXC reads what we write in
+  three cipher/KDF pairs, with markup characters, tabs, newlines, attachments and tags;
+  we read, upgrade and write back its KDBX 3.1 files; merges work in both directions.
+  They skip themselves without `keepassxc-cli`; a CI job installs it and requires it.
+- **Found and fixed:** a `kpz create` script left several history versions with one
+  modification time (KeePassXC called them conflicting): an edit in the same second as
+  the last change now joins it. Our merge added versions KeePassXC had only rewritten
+  (field order, protection of an empty password, empty `DefaultSequence`, `a;b` tags as
+  `a,b`) to history again: versions now compare by content, not form.
+- **Black box** (in `docs/KDBX.md`): KeePassXC renews the KDF seed on every save and
+  records deletions for everything inside a deleted group. D18: we renew the KDF seed
+  too; the backlog item is closed.
+- **Fuzzing:** a new `xml_roundtrip` target for the writer; all eight targets ran 15
+  minutes each with no finding, which closes M1's fuzz criterion.
+
 ## 2026-12-16_234652_1797461212: M2 engine write and merge, built in a second SWAT push
 
 Built by the orchestrator with workers in parallel: KDBX 4.1 writer (Sonnet), edits and
