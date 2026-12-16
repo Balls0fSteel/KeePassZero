@@ -223,11 +223,35 @@ impl Vault {
         now: Timestamp,
     ) -> Result<(), EditError> {
         // Check everything first: a refused edit changes nothing.
+        if changes.is_empty() {
+            self.entry_mut(entry)?;
+            return Ok(());
+        }
+        let adds_attachment = changes
+            .iter()
+            .any(|c| matches!(c, EntryChange::SetAttachment { .. }));
+        if adds_attachment && !self.pool_convertible() {
+            return Err(EditError::CannotConvertPool);
+        }
         {
             let e: &Entry = self.entry_mut(entry)?;
             let mut fields: Vec<&str> = e.fields.iter().map(|f| f.key.as_str()).collect();
             let mut atts: Vec<&str> = e.attachments.iter().map(|a| a.name.as_str()).collect();
             for c in &changes {
+                let name = match c {
+                    EntryChange::SetField { name, .. } | EntryChange::RemoveField(name) => {
+                        Some((name, &fields))
+                    }
+                    EntryChange::SetAttachment { name, .. } | EntryChange::RemoveAttachment(name) => {
+                        Some((name, &atts))
+                    }
+                    _ => None,
+                };
+                if let Some((name, list)) = name
+                    && list.iter().filter(|n| **n == name.as_str()).count() > 1
+                {
+                    return Err(EditError::AmbiguousName);
+                }
                 match c {
                     EntryChange::SetField { name, .. } => fields.push(name.as_str()),
                     EntryChange::RemoveField(name) => {
@@ -465,7 +489,9 @@ impl Vault {
     /// the bin is enabled).
     fn bin_group(&self) -> Option<Uuid> {
         let id = self.meta().recycle_bin_uuid.and_then(Uuid::non_nil)?;
-        (self.uuid_uses(&id).0 > 0).then_some(id)
+        // A bin that names the root group would make every delete permanent and
+        // "empty the bin" wipe the database: treat it as no bin.
+        (id != self.root_id() && self.uuid_uses(&id).0 > 0).then_some(id)
     }
 
     /// The recycle bin, created under the root group on first use.

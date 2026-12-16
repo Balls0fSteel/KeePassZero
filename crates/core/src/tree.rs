@@ -30,6 +30,11 @@ pub enum EditError {
     NoSuchField,
     /// A standard field (Title, UserName, Password, URL, Notes) cannot be removed.
     StandardField,
+    /// The entry has several fields or attachments of that name.
+    AmbiguousName,
+    /// A KDBX 3.1 binary pool that cannot move to KDBX 4 form without loss (an attachment
+    /// that did not decode, or unknown content in `Meta/Binaries`).
+    CannotConvertPool,
     Kdbx(kpz_kdbx::Error),
 }
 
@@ -43,6 +48,12 @@ impl std::fmt::Display for EditError {
             EditError::IntoOwnSubgroup => f.write_str("a group cannot move into its own subgroup"),
             EditError::NoSuchField => f.write_str("no such field or attachment"),
             EditError::StandardField => f.write_str("standard fields cannot be removed"),
+            EditError::AmbiguousName => {
+                f.write_str("the entry has several fields or attachments of that name")
+            }
+            EditError::CannotConvertPool => {
+                f.write_str("the KDBX 3.1 attachments cannot be converted without loss")
+            }
             EditError::Kdbx(e) => e.fmt(f),
         }
     }
@@ -323,20 +334,70 @@ impl Vault {
         let Some(h) = entry.history.as_mut() else {
             return;
         };
+        // The oldest by modification time goes first, whatever the stored order.
+        fn oldest(h: &History) -> usize {
+            let t = |e: &Entry| {
+                e.times
+                    .as_ref()
+                    .and_then(|t| t.last_modification_time.as_ref())
+                    .and_then(Time::value)
+            };
+            (0..h.entries.len())
+                .min_by_key(|&i| h.entries.get(i).and_then(t))
+                .unwrap_or(0)
+        }
         if let Ok(max) = usize::try_from(max_items) {
             while h.entries.len() > max {
-                h.entries.remove(0);
+                h.entries.remove(oldest(h));
             }
         }
         if let Ok(max) = u64::try_from(max_size) {
             let mut total: u64 = h.entries.iter().map(|e| e.approx_size(self)).sum();
             while total > max && !h.entries.is_empty() {
-                total -= h.entries.remove(0).approx_size(self);
+                total -= h.entries.remove(oldest(h)).approx_size(self);
             }
         }
     }
 
     // ------------------------------------------------------------ binary pool
+
+    /// Whether [`Vault::ensure_kdbx4_pool`] can move this vault's pool to KDBX 4 form
+    /// without losing anything: always for KDBX 4; for 3.1 only when every binary decoded,
+    /// every attachment reference resolved and `Meta/Binaries` holds nothing but plain
+    /// `Binary` elements with `ID`, `Compressed` and `Protected` attributes.
+    pub(crate) fn pool_convertible(&self) -> bool {
+        if self.inner_header.is_some() {
+            return true;
+        }
+        if self.v3_pool.iter().any(|b| b.data.is_none()) {
+            return false;
+        }
+        let plain = self
+            .file
+            .meta
+            .as_ref()
+            .and_then(|m| m.binaries.as_ref())
+            .is_none_or(|b| {
+                b.attrs.is_empty()
+                    && b.children.iter().all(|c| {
+                        c.name == "Binary"
+                            && c.children.is_empty()
+                            && c.attrs
+                                .iter()
+                                .all(|(k, _)| matches!(k.as_str(), "ID" | "Compressed" | "Protected"))
+                    })
+            });
+        fn refs_ok(e: &Entry) -> bool {
+            e.attachments
+                .iter()
+                .all(|a| a.pool_index.is_some() || a.reference().is_none())
+                && e.history.as_ref().is_none_or(|h| h.entries.iter().all(refs_ok))
+        }
+        fn group_ok(g: &Group) -> bool {
+            g.entries.iter().all(refs_ok) && g.groups.iter().all(group_ok)
+        }
+        plain && group_ok(&self.file.root.group)
+    }
 
     /// Bring the binary pool into KDBX 4 form: a KDBX 3.1 vault's `Meta/Binaries` move into
     /// an inner header, attachment references become pool indices. Nothing else changes.
@@ -413,6 +474,9 @@ impl Vault {
             .iter()
             .position(|b| b.data.as_bytes() == data.as_bytes())
         {
+            if let Some(b) = ih.binaries.get_mut(i) {
+                b.flags |= u8::from(protected);
+            }
             return i;
         }
         ih.binaries.push(Binary {

@@ -19,6 +19,9 @@ pub enum SaveError {
     UpgradeNotAllowed,
     /// The saved bytes did not open, or opened to different counts.
     VerifyFailed,
+    /// KDBX 3.1 attachments that cannot be converted to KDBX 4.1 without loss (one did not
+    /// decode, or `Meta/Binaries` holds content we do not know).
+    CannotConvertPool,
     Kdbx(kpz_kdbx::Error),
 }
 
@@ -27,6 +30,9 @@ impl std::fmt::Display for SaveError {
         match self {
             SaveError::UpgradeNotAllowed => f.write_str("saving converts this KDBX 3.1 database to KDBX 4.1"),
             SaveError::VerifyFailed => f.write_str("the saved database did not read back the same"),
+            SaveError::CannotConvertPool => {
+                f.write_str("the KDBX 3.1 attachments cannot be converted to KDBX 4.1 without loss")
+            }
             SaveError::Kdbx(e) => e.fmt(f),
         }
     }
@@ -72,6 +78,9 @@ impl Vault {
         if self.needs_upgrade() && !options.allow_upgrade {
             return Err(SaveError::UpgradeNotAllowed);
         }
+        if !self.pool_convertible() {
+            return Err(SaveError::CannotConvertPool);
+        }
         Ok(kpz_kdbx::save(&self.to_kdbx4(), key, &options.kdbx)?)
     }
 
@@ -116,6 +125,7 @@ impl Vault {
         };
         v.ensure_kdbx4_pool();
         v.drop_unused_binaries();
+        v.refs_from_pool_index();
         times_file(&mut v.file);
         if let Some(m) = v.file.meta.as_mut() {
             m.header_hash = None;
@@ -127,6 +137,17 @@ impl Vault {
         v.header.stream_start_bytes = None;
         v.header.inner_stream = None;
         v
+    }
+
+    /// Write every resolved attachment's `Ref` from its pool index, so a reference can
+    /// never point at another binary than the one the model holds.
+    fn refs_from_pool_index(&mut self) {
+        for_each_attachment(&mut self.file.root.group, &mut |a| {
+            if let Some(i) = a.pool_index {
+                a.value_attrs.retain(|(k, _)| k != "Ref");
+                a.value_attrs.push(("Ref".to_owned(), i.to_string()));
+            }
+        });
     }
 
     /// Drop binaries added since the file was read (index >= `pool_original`) that no
@@ -221,7 +242,7 @@ fn times_custom_data(d: &mut Option<CustomData>) {
     }
 }
 
-fn times_entry(e: &mut Entry) {
+pub(crate) fn times_entry(e: &mut Entry) {
     times_times(&mut e.times);
     times_custom_data(&mut e.custom_data);
     if let Some(h) = &mut e.history {

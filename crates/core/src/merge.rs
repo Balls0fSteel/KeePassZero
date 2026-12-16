@@ -214,6 +214,8 @@ fn comparable(e: &Entry) -> Element {
     for a in &mut c.attachments {
         a.value_attrs.retain(|(k, _)| k != "Ref");
     }
+    // KDBX 3.1 and 4 encode the same instant differently.
+    crate::save::times_entry(&mut c);
     c.to_element()
 }
 
@@ -282,6 +284,12 @@ impl Vault {
     pub fn merge(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
         let _ = now;
         let mut r = MergeReport::default();
+        // Importing an attachment moves a 3.1 pool to KDBX 4 form; refuse up front when
+        // that would lose anything. (Entries cloned before the move keep their pool
+        // index; a save writes every `Ref` from it.)
+        if !self.pool_convertible() {
+            return Err(EditError::CannotConvertPool);
+        }
 
         let ours = Index::of(self);
         let theirs = Index::of(other);
@@ -628,7 +636,21 @@ impl Merger<'_> {
         let id = og.id();
         let from = v.group_parent(&id)?;
         let ours = find_group(v.root(), &id).and_then(|g| loc(g.times.as_ref()));
-        if loc(og.times.as_ref()) <= ours || to == from || v.is_within(&to, &id) {
+        if loc(og.times.as_ref()) <= ours {
+            return Ok(());
+        }
+        if to == from {
+            // Moved away and back: no move here, but the newer time counts (deletions
+            // are judged against it).
+            if let Ok(g) = v.group_mut(&id) {
+                set_location(
+                    &mut g.times,
+                    og.times.as_ref().and_then(|t| t.location_changed.clone()),
+                );
+            }
+            return Ok(());
+        }
+        if v.is_within(&to, &id) {
             return Ok(());
         }
         let mut g = v.take_group(&id)?;
@@ -736,7 +758,15 @@ impl Merger<'_> {
         let id = oe.id();
         let from = v.entry_parent(&id)?;
         let ours = find_entry(v.root(), &id).and_then(|e| loc(e.times.as_ref()));
-        if loc(oe.times.as_ref()) <= ours || to == from {
+        if loc(oe.times.as_ref()) <= ours {
+            return Ok(());
+        }
+        if to == from {
+            let e = v.entry_mut(&id)?;
+            set_location(
+                &mut e.times,
+                oe.times.as_ref().and_then(|t| t.location_changed.clone()),
+            );
             return Ok(());
         }
         let mut e = v.take_entry(&id)?;

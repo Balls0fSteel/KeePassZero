@@ -773,3 +773,93 @@ fn field_value_debug_is_redacted() {
     );
     assert!(!d.contains("Secret Name"));
 }
+
+// ---------------------------------------------------------------- review regressions
+
+#[test]
+fn a_recycle_bin_naming_the_root_group_is_ignored() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.file.meta.as_mut().unwrap().recycle_bin_uuid = Some(root);
+    // Deleting creates a real bin instead of treating the root as one.
+    assert_eq!(v.delete_entry(&e, at(2)).unwrap(), Deletion::MovedToRecycleBin);
+    let bin = v.meta().recycle_bin_uuid.unwrap();
+    assert!(bin != root);
+    v.empty_recycle_bin(at(3)).unwrap();
+    assert!(v.group(&root).is_some());
+}
+
+#[test]
+fn duplicate_field_names_are_refused() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    let dup = v.entry_mut(&e).unwrap();
+    let copy = dup.fields.last().cloned().unwrap();
+    dup.fields.push(copy.clone());
+    let name = copy.name().to_owned();
+    for change in [EntryChange::RemoveField(name.clone()), set(&name, plain("x"))] {
+        assert_eq!(
+            v.edit_entry(&e, vec![change], at(2)),
+            Err(EditError::AmbiguousName)
+        );
+    }
+}
+
+#[test]
+fn an_empty_edit_changes_nothing() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(&e, vec![], at(2)).unwrap();
+    assert!(entry(&v, &e).history().is_empty());
+}
+
+#[test]
+fn history_limits_drop_the_oldest_by_time() {
+    let mut v = new_vault();
+    v.file.meta.as_mut().unwrap().history_max_items = Some(2);
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(&e, vec![set("URL", plain("a"))], at(30)).unwrap();
+    v.edit_entry(&e, vec![set("URL", plain("b"))], at(40)).unwrap();
+    // Stored out of order: newest first.
+    v.entry_mut(&e)
+        .unwrap()
+        .history
+        .as_mut()
+        .unwrap()
+        .entries
+        .reverse();
+    v.edit_entry(&e, vec![set("URL", plain("c"))], at(50)).unwrap();
+    let times: Vec<Option<Timestamp>> = entry(&v, &e)
+        .history()
+        .iter()
+        .map(|h| {
+            h.times
+                .as_ref()
+                .and_then(|t| t.last_modification_time.as_ref())
+                .and_then(Time::value)
+        })
+        .collect();
+    assert!(!times.contains(&Some(at(1))), "the oldest version went first");
+    assert_eq!(times.len(), 2);
+}
+
+#[test]
+fn dedupe_keeps_the_stronger_protection() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(&e, vec![attach("a", b"same")], at(2)).unwrap();
+    let change = EntryChange::SetAttachment {
+        name: "b".to_owned(),
+        data: SecretBytes::new(b"same".to_vec()),
+        protected: true,
+    };
+    v.edit_entry(&e, vec![change], at(3)).unwrap();
+    let ih = v.inner_header.as_ref().unwrap();
+    assert_eq!(ih.binaries.len(), 1);
+    assert!(ih.binaries.iter().all(|b| b.protected()));
+}
