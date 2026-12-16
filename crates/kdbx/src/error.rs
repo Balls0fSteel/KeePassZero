@@ -32,7 +32,10 @@ pub struct Damage(pub &'static str);
 pub enum Unsupported {
     /// A KeePass 1.x (KDB) file.
     Kdb,
-    Version { major: u16, minor: u16 },
+    Version {
+        major: u16,
+        minor: u16,
+    },
     Cipher([u8; 16]),
     Kdf([u8; 16]),
     Compression(u32),

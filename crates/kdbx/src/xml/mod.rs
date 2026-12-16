@@ -25,7 +25,8 @@ pub struct Element {
     pub children: Vec<Element>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `Debug` shows only the kind and length: titles, user names and URLs are not logged.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum Value {
     /// No text (an empty element, or an element with children).
     #[default]
@@ -36,9 +37,22 @@ pub enum Value {
     Protected(SecretString),
 }
 
+impl std::fmt::Debug for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::None => f.write_str("None"),
+            Value::Text(t) => write!(f, "Text(<{} bytes redacted>)", t.len()),
+            Value::Protected(_) => f.write_str("Protected(<redacted>)"),
+        }
+    }
+}
+
 impl Element {
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.attrs
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 
     /// First child with this name.

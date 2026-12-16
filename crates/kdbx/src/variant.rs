@@ -13,7 +13,10 @@ pub enum VariantValue {
     String(String),
     Bytes(Vec<u8>),
     /// A type id we do not know, kept with its raw data.
-    Unknown { kind: u8, data: Vec<u8> },
+    Unknown {
+        kind: u8,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
