@@ -114,10 +114,17 @@ fn changed_inside_after(g: &Group, d: Timestamp) -> bool {
             .any(|c| touched(c.times.as_ref()) > Some(d) || changed_inside_after(c, d))
 }
 
-/// A group deleted at `d` may go: neither it nor anything inside changed after `d`.
-fn group_deletion_wins(g: &Group, d: Option<Timestamp>) -> bool {
+/// A group deleted at `d` may go: neither it nor anything inside changed after `d`, and
+/// the deleting side knew every object inside (`known`: it recorded the object's
+/// deletion or still has it). An object the deleting side never saw (added on the other
+/// side, even before the deletion by the clocks) keeps the group: never lose data (D11).
+fn group_deletion_wins(g: &Group, d: Option<Timestamp>, known: &dyn Fn(&Uuid) -> bool) -> bool {
     match d {
-        Some(d) => deletion_wins(Some(d), touched(g.times.as_ref())) && !changed_inside_after(g, d),
+        Some(d) => {
+            deletion_wins(Some(d), touched(g.times.as_ref()))
+                && !changed_inside_after(g, d)
+                && !any_inside(g, &|id| !known(id))
+        }
         None => false,
     }
 }
@@ -340,7 +347,11 @@ impl Vault {
             if self.uuid_uses(&id) == (1, 0) {
                 m.group_content(self, og, &mut r)?;
                 m.group_location(self, og, target, &mut r)?;
-            } else if parent_gone || group_deletion_wins(og, our_deleted.get(&id).copied()) {
+            } else if parent_gone
+                || group_deletion_wins(og, our_deleted.get(&id).copied(), &|x| {
+                    our_deleted.contains_key(x) || ours.contains(x)
+                })
+            {
                 skipped.insert(id);
             } else {
                 let mut g = og.clone();
@@ -397,7 +408,10 @@ impl Vault {
                 continue;
             };
             let blocked = |x: &Uuid| ambiguous.contains(x) || theirs.contains(x);
-            if !group_deletion_wins(g, their_deleted.get(&id).copied()) || any_inside(g, &blocked) {
+            if !group_deletion_wins(g, their_deleted.get(&id).copied(), &|x| {
+                their_deleted.contains_key(x) || theirs.contains(x)
+            }) || any_inside(g, &blocked)
+            {
                 continue;
             }
             let (groups, entries) = count_tree(g);

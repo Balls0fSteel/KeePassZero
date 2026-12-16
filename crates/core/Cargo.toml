@@ -14,5 +14,8 @@ zeroize.workspace = true
 base64.workspace = true
 flate2.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

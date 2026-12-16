@@ -986,7 +986,11 @@ fn objects_deleted_there_after_our_last_change_go() {
         group(4, "kept: changed inside", 1, 1, vec![entry(24, "new inside", 9)]),
     ]);
     let b = vault_with(
-        document(Vec::new(), &[(20, 5), (21, 5), (2, 5), (4, 5)], Vec::new()),
+        document(
+            Vec::new(),
+            &[(20, 5), (21, 5), (2, 5), (23, 5), (3, 5), (4, 5)],
+            Vec::new(),
+        ),
         &[],
     );
     let r = merge(&mut a, &b);
