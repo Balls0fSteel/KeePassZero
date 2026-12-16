@@ -245,6 +245,9 @@ impl OuterHeader {
             put(&mut out, *id, data)?;
         }
         put(&mut out, ID_END, &[0x0D, 0x0A, 0x0D, 0x0A])?;
+        if out.len() > crate::limits::MAX_HEADER {
+            return Err(Error::LimitExceeded("header"));
+        }
         Ok(out)
     }
 

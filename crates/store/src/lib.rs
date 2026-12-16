@@ -162,38 +162,53 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
     Ok(buf)
 }
 
+/// Backup names start with `kpz-backup-` and 8 hex digits of a hash of the database's
+/// full path, so databases sharing a backup folder never prune each other's backups and
+/// no name of a database appears.
+fn backup_prefix(path: &Path) -> io::Result<String> {
+    let full = fs::canonicalize(path)?;
+    let h = Sha256::digest(full.as_os_str().as_encoded_bytes());
+    let hex: String = h.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    Ok(format!("kpz-backup-{hex}-"))
+}
+
 fn backup(path: &Path, policy: &Backups) -> io::Result<()> {
     fs::create_dir_all(&policy.dir)?;
+    let prefix = backup_prefix(path)?;
     let nanos = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
     let suffix = u16::from_be_bytes(random()?);
-    let name = format!("kpz-backup-{nanos:039}-{suffix:04x}.bak");
-    let (pending, mut dest) = Pending::create(policy.dir.join(name))?;
+    let name = format!("{prefix}{nanos:039}-{suffix:04x}.bak");
+    let new_path = policy.dir.join(&name);
+    let (pending, mut dest) = Pending::create(new_path.clone())?;
     io::copy(&mut File::open(path)?, &mut dest)?;
     dest.sync_all()?;
     drop(dest);
     pending.keep();
 
-    let original = fs::canonicalize(path)?;
     let mut files = Vec::new();
     for entry in fs::read_dir(&policy.dir)? {
         let entry = entry?;
-        let name = entry.file_name();
-        let name = name.as_encoded_bytes();
-        if name.starts_with(b"kpz-backup-")
-            && name.ends_with(b".bak")
-            && entry.file_type()?.is_file()
-            && fs::canonicalize(entry.path())? != original
+        let fname = entry.file_name();
+        let n = fname.as_encoded_bytes();
+        if n.starts_with(prefix.as_bytes())
+            && n.ends_with(b".bak")
+            && entry.path() != new_path
+            && entry.file_type().is_ok_and(|t| t.is_file())
         {
             files.push(entry.path());
         }
     }
     files.sort_unstable();
-    let excess = files.len().saturating_sub(policy.keep);
+    // The new backup always stays (a clock stepping back must not make it the oldest).
+    let excess = files.len().saturating_sub(policy.keep.saturating_sub(1));
     for old in files.into_iter().take(excess) {
-        fs::remove_file(old)?;
+        match fs::remove_file(old) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
     #[cfg(unix)]
     File::open(&policy.dir)?.sync_all()?;
@@ -227,6 +242,15 @@ pub fn save_with_hook(
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> Result<FileIdentity> {
     use Step::*;
+    // A symlinked database is saved where the link points; the link itself stays.
+    let resolved;
+    let path = match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => {
+            resolved = CheckUnchanged.check(fs::canonicalize(path))?;
+            resolved.as_path()
+        }
+        _ => path,
+    };
     let mut start = |step: Step| step.check(hook(step));
     start(CheckUnchanged)?;
     if let Some(id) = expected {
@@ -247,9 +271,6 @@ pub fn save_with_hook(
     start(CreateTemp)?;
     let suffix = u64::from_be_bytes(CreateTemp.check(random())?);
     let (temp, mut file) = CreateTemp.check(Pending::create(dir.join(format!(".kpz-{suffix:016x}.tmp"))))?;
-    if let Some(mode) = &permissions {
-        CreateTemp.check(file.set_permissions(mode.clone()))?;
-    }
     start(WriteTemp)?;
     WriteTemp.check(file.write_all(bytes))?;
     start(SyncTemp)?;
@@ -262,6 +283,10 @@ pub fn save_with_hook(
     if !verify(&written.bytes) || written.bytes != bytes {
         return Err(StoreError::Verify);
     }
+    // Check again before the backup step touches the backup folder.
+    if let Some(id) = expected {
+        check_expected(path, id)?;
+    }
     if let Some(policy) = backups.filter(|p| p.keep > 0 && permissions.is_some()) {
         start(Backup)?;
         Backup.check(backup(path, policy))?;
@@ -271,6 +296,11 @@ pub fn save_with_hook(
     // Verification may take long enough for another app to save.
     if let Some(id) = expected {
         check_expected(path, id)?;
+    }
+    // The original's mode goes on only now: the temporary file stays readable to us
+    // through read-back and verify.
+    if let Some(mode) = &permissions {
+        Replace.check(fs::set_permissions(&temp.0, mode.clone()))?;
     }
     Replace.check(fs::rename(&temp.0, path))?;
     temp.keep();

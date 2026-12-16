@@ -4,7 +4,9 @@
 use crate::error::{Error, Result};
 use crate::limits::MAX_HEADER_FIELD;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `Debug` shows strings and bytes by length only: they can hold a KDF secret (`K`) or
+/// an app's data.
+#[derive(Clone, PartialEq, Eq)]
 pub enum VariantValue {
     U32(u32),
     U64(u64),
@@ -18,6 +20,21 @@ pub enum VariantValue {
         kind: u8,
         data: Vec<u8>,
     },
+}
+
+impl std::fmt::Debug for VariantValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VariantValue::U32(v) => write!(f, "U32({v})"),
+            VariantValue::U64(v) => write!(f, "U64({v})"),
+            VariantValue::Bool(v) => write!(f, "Bool({v})"),
+            VariantValue::I32(v) => write!(f, "I32({v})"),
+            VariantValue::I64(v) => write!(f, "I64({v})"),
+            VariantValue::String(s) => write!(f, "String(<{} bytes>)", s.len()),
+            VariantValue::Bytes(b) => write!(f, "Bytes(<{} bytes>)", b.len()),
+            VariantValue::Unknown { kind, data } => write!(f, "Unknown({kind}, <{} bytes>)", data.len()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

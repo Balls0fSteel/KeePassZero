@@ -368,8 +368,16 @@ enum NumKind {
 
 /// Replace the first item with this key, or append. `first` puts a new item at the front.
 fn set(dict: &mut VariantDictionary, key: &str, value: VariantValue, first: bool) {
-    if let Some(slot) = dict.items.iter_mut().find(|(k, _)| k == key) {
-        slot.1 = value;
+    if let Some(i) = dict.items.iter().position(|(k, _)| k == key) {
+        if let Some(slot) = dict.items.get_mut(i) {
+            slot.1 = value;
+        }
+        // Readers that keep the last of duplicated keys must see the same value.
+        let mut n = 0;
+        dict.items.retain(|(k, _)| {
+            n += 1;
+            n - 1 <= i || k != key
+        });
     } else if first {
         dict.items.insert(0, (key.to_owned(), value));
     } else {
@@ -377,13 +385,12 @@ fn set(dict: &mut VariantDictionary, key: &str, value: VariantValue, first: bool
     }
 }
 
-/// Set a number, keeping the stored integer type when the value fits it.
-fn set_num(dict: &mut VariantDictionary, key: &str, value: u64, default: NumKind) {
-    let wide = VariantValue::U64(value);
-    let narrow = u32::try_from(value).ok().map(VariantValue::U32);
-    let new = match (dict.get(key), default) {
-        (Some(VariantValue::U32(_)), _) | (None, NumKind::U32) => narrow.unwrap_or(wide),
-        _ => wide,
+/// Set a number in the width the format gives it (`P` and `V` are UInt32, `R`, `I` and
+/// `M` UInt64), whatever width the file stored: strict readers check the type.
+fn set_num(dict: &mut VariantDictionary, key: &str, value: u64, width: NumKind) {
+    let new = match width {
+        NumKind::U32 => u32::try_from(value).map_or(VariantValue::U64(value), VariantValue::U32),
+        NumKind::U64 => VariantValue::U64(value),
     };
     set(dict, key, new, false);
 }
@@ -708,12 +715,19 @@ mod tests {
         let out = kdf.to_variant(Some(&base));
         let names = |d: &VariantDictionary| d.items.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
         assert_eq!(names(&out), names(&base));
-        assert_eq!(out.get("I"), Some(&VariantValue::U32(3)));
+        // Known parameters are written in the format's width whatever was stored.
+        assert_eq!(out.get("I"), Some(&VariantValue::U64(3)));
         assert_eq!(out.get("X-extra"), Some(&VariantValue::Bool(true)));
         assert_ne!(out.get("S"), base.get("S"));
         // Unchanged KDF, unchanged dictionary.
         let same = Kdf::from_variant(&base).unwrap();
-        assert_eq!(same.to_variant(Some(&base)), base);
+        let mut expected = base.clone();
+        for (k, v) in &mut expected.items {
+            if k == "I" {
+                *v = VariantValue::U64(3);
+            }
+        }
+        assert_eq!(same.to_variant(Some(&base)), expected);
         // A base of another KDF family is ignored.
         let other = Kdf::Aes {
             seed: [1; 32],

@@ -99,7 +99,12 @@ impl InnerHeader {
         for b in &self.binaries {
             put(out, 3, &[&[b.flags], b.data.as_bytes()])?;
         }
-        for (id, data) in &self.unknown {
+        let records = 3 + self.binaries.len() + self.unknown.len();
+        if records > crate::limits::MAX_INNER_RECORDS {
+            return Err(Error::LimitExceeded("inner header records"));
+        }
+        // Ids 0-3 are the end, stream kind, stream key and binaries: never from `unknown`.
+        for (id, data) in self.unknown.iter().filter(|(id, _)| *id > 3) {
             put(out, *id, &[data.as_bytes()])?;
         }
         put(out, 0, &[])?;
