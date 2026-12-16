@@ -1,0 +1,158 @@
+# Security design
+
+What KeePassZero protects, how, and where the protection ends. Decision numbers refer to
+[DECISIONS.md](DECISIONS.md). To report a vulnerability see [SECURITY.md](../SECURITY.md).
+
+## Threat model
+
+**Protected against:**
+
+- Someone who obtains the database file (stolen device, cloud provider, backup, shared
+  folder): the file is only as weak as its credentials and KDF settings.
+- Someone who modifies the file: KDBX 4 authenticates the header and every block.
+- Malformed or hostile files: parsers reject them without crashing or over-allocating.
+- A locked app: after locking, no key material or decrypted content remains in our memory.
+- Casual exposure while unlocked: clipboard history, screen sharing, a glance at the
+  screen, an unattended unlocked Mac.
+- Loss of data through our own saving, concurrent edits, or another app's unknown fields.
+- Other apps on the system reaching our stored state: sandbox, keychain access groups.
+
+**Not protected against (stated honestly in the user documentation too):**
+
+- Malware or an attacker running as the same user, or with administrator rights, while a
+  database is unlocked. It can read our memory, log keys and capture the screen.
+- A compromised operating system, firmware or hardware.
+- A weak master password. We estimate strength and say so; we do not forbid.
+- Whatever a browser extension or AutoFill target does with a credential after we hand it over.
+- Swift and system frameworks keeping copies of strings we showed or the user typed. We
+  minimise these but cannot wipe them (see Memory).
+
+## Cryptography policy
+
+- Primitives only from audited, widely used crates (RustCrypto family). We implement the
+  KDBX container around them, nothing below it (D3).
+- Randomness from the operating system. Fresh master seed, IV and inner-stream key on every save.
+- Secret comparisons in constant time. Authenticate before decrypting, as KDBX 4 specifies.
+- Defaults for new databases: ChaCha20, Argon2id. Existing databases keep their settings;
+  the app points out weak ones (few AES-KDF rounds, tiny Argon2 memory) and offers to change them.
+- Every length read from a file is bounded before memory is allocated.
+
+## Memory (D12)
+
+- Key material, composite and transformed keys, and decrypted protected fields live in
+  buffers that are zeroized on drop.
+- Protected fields stay encrypted in RAM under a random per-session key and are decrypted
+  only for a `reveal`, a copy, a fill, or a save.
+- Locking drops the vault: keys, XML and snapshots. The UI then holds only the file
+  reference and the unlock form.
+- Core dumps are disabled for the app and the extension. Memory locking (`mlock`) for key
+  buffers is best-effort and belongs to the FFI crate, the only place `unsafe` is allowed.
+- Across the FFI, snapshots carry no secret values (D7). A revealed secret is returned as
+  bytes and held as briefly as the action needs.
+- Limit: a secret shown in a text field or typed by the user exists as a Swift string the
+  runtime may copy. Password fields use the system's secure field; revealed values are
+  cleared from view on lock and on losing focus where practical.
+- Nothing secret is logged (see the hard rules in AGENTS.md). Release builds contain no
+  debug output of entry data; error types cannot carry field values.
+
+## Unlock and quick unlock (D13)
+
+Full unlock takes the credentials the database requires: password, key file, hardware key,
+in any combination the format allows.
+
+Quick unlock (Touch ID, Face ID, Apple Watch where the system offers it):
+
+- A P-256 key is created in the Secure Enclave with access control bound to the current
+  biometric set. Enrolling a new finger or face invalidates it.
+- That key wraps a secret from which the database can be opened; the wrapped blob sits in
+  the keychain, available on this device only and never synced.
+- Which secret is wrapped is an open design item to settle in M4 and M6, see
+  [BACKLOG.md](BACKLOG.md): the composite key works for any future state of the file but
+  still needs the full KDF run; the transformed key skips the KDF, which the AutoFill
+  extension may need to stay inside its memory limit, but is valid only while the file's
+  KDF seed and parameters stay the same.
+- It expires: after a set time since the last full unlock (default to be chosen, days not
+  months), after a set number of failures, and whenever the database's credentials change.
+- The master password is never stored, and quick unlock is off until the user turns it on
+  per database.
+- If the device has no Secure Enclave or no biometrics, the feature is unavailable rather
+  than weakened.
+
+## Locking (D12)
+
+A database locks: on request; after an idle time; when the Mac sleeps, the screen locks,
+the lid closes or the user is switched; when the app quits. Each trigger is a setting with
+a safe default. Locking with unsaved edits saves first (auto-save is the default) and never
+discards silently.
+
+## Clipboard (D12)
+
+- Copied secrets are cleared after a timeout (default 30 seconds, configurable), but only if
+  the clipboard still holds what we put there.
+- The pasteboard item is marked concealed so well-behaved clipboard managers skip it, and
+  restricted to this device so it does not travel through Universal Clipboard.
+- On iOS the same with the pasteboard's local-only and expiration options.
+- The clipboard is also cleared on lock and on quit if it still holds our item.
+
+## Screen (D12)
+
+- Optional setting: exclude the app's windows from screen capture and sharing.
+- Passwords are concealed until revealed; reveal ends on lock. The app switcher snapshot on
+  iOS is blanked.
+
+## Saving (D11)
+
+1. Check whether the file changed since it was read (size, modification time, content hash).
+2. If it did, read and decrypt the newer file and merge it in. A merge that cannot decrypt
+   the newer file (credentials changed elsewhere) stops and asks; it never overwrites.
+3. Serialize, write to a temporary file in the same folder, read it back, decrypt and parse
+   it, and compare entry and group counts with the vault in memory.
+4. Flush to disk and replace the original atomically, through file coordination on Apple platforms.
+5. Keep rolling backups (count configurable) in the app's container, encrypted as they are.
+6. On any failure the original file is untouched and the user is told what happened; the
+   unsaved vault stays open so nothing typed is lost.
+
+Merge follows KeePass's synchronize behaviour: objects match by UUID, the newer
+modification time wins per object, the loser goes into the entry's history, moves follow
+the newer location-changed time, deletions are honoured through deleted-object records.
+
+## AutoFill extension
+
+- Runs in its own process with a tight memory limit. A database whose Argon2 memory setting
+  exceeds what the extension can allocate cannot be opened there by running the KDF; this is
+  why quick unlock may need to wrap the transformed key (above). The limit is measured in
+  M6, and new-database defaults are chosen with it in mind.
+- **Identity store trade-off.** For suggestions above the keyboard and in the password
+  menu, the system keeps a list of record identifiers, service names and user names outside
+  the encrypted database. This is opt-in, explained in plain words, and cleared when turned
+  off or when the database is removed from the app. Without it, AutoFill still works
+  through the extension's own list after unlocking.
+- URL matching is done by registrable domain using an embedded public-suffix list, with
+  exact-host and extra-URL rules; a credential is never offered to a different registrable
+  domain unless the user picks it by hand.
+- Passkeys are matched by relying-party id exactly as WebAuthn requires.
+
+## Browser support (D16)
+
+- Off by default. Turning it on installs the native-messaging manifest, which in a sandbox
+  needs the user to grant the browser's folder once (design spike in [BACKLOG.md](BACKLOG.md)).
+- A browser must be paired per database; the pairing key is stored in that database. Every
+  message after the key exchange is encrypted and authenticated.
+- The socket lives in the app-group container and accepts only local connections; the app
+  shows which browsers are paired and can revoke each.
+- Requests are answered only while the database is unlocked, and by default each new
+  site-to-entry match asks once before it is remembered.
+
+## Supply chain (D17)
+
+- Few dependencies, pinned by `Cargo.lock`, checked for licence and advisories in CI.
+- Updates are reviewed changes, not automatic bumps.
+- Releases are built by CI from a tagged commit; signing material never enters the repo.
+- Fuzzing covers every parser of untrusted bytes: outer header, variant dictionary, block
+  streams, inner header, XML, key files, `otpauth` URIs, browser protocol frames.
+
+## Reviews
+
+- A security review of the engine at the end of M2 and of the whole app in M9, each recorded
+  under `docs/` with findings and fixes.
+- An independent review is worth seeking before 1.0; note it in PLAN.md when the time comes.

@@ -1,0 +1,96 @@
+# Repository instructions
+
+KeePassZero is a free, source-available password manager for KeePass databases (KDBX).
+A Rust core does all format, crypto and model work; each platform gets a native frontend.
+Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
+Noncommercial 1.0.0.
+
+**Status: foundation only.** No program code exists yet. The next task is
+[M1](docs/work/m1-engine-read.md).
+
+## Read first
+
+- [PLAN.md](PLAN.md) whole, and the newest entries of [CHANGELOG.md](CHANGELOG.md).
+- Then only what the task needs:
+
+| Document | Holds |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, crates, Swift packages, processes, repo layout |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Numbered decisions (D1...) with reasons |
+| [docs/KDBX.md](docs/KDBX.md) | File format notes, what we read and write, interop conventions |
+| [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md) | Threat model, memory, clipboard, locking, quick unlock, safe saving |
+| [docs/UX.md](docs/UX.md) | Windows, tabs, layout, shortcuts, Liquid Glass rules |
+| [docs/TESTING.md](docs/TESTING.md) | Test layers, fixtures, interop, fuzzing, how to run |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0-M9 with "done" criteria |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | Open design items and post-1.0 ideas |
+
+## Hard rules
+
+1. **Never lose user data (D4, D11).** A save keeps everything another KeePass app wrote,
+   including fields we do not understand. Every write is verified before it replaces the file.
+2. **Clean room (D5).** KeePass, KeePassXC, KeePassium, KeePassDX and Strongbox are GPL or
+   AGPL. Do not copy, port or paraphrase their source, and do not open it to see "how they
+   did it". Work from the public format documents and from black-box tests against files
+   those apps write. MIT/Apache/BSD code may be read and, with a notice, used.
+3. **No home-made cryptography (D3).** Primitives come from audited crates. We write the
+   container format, not ciphers, hashes or KDFs.
+4. **No secrets in logs, errors, panics, test output or crash reports.** That covers
+   passwords, keys, field values, entry titles, user names, URLs and file paths of databases.
+5. **No network (D1).** Nothing in 1.0 opens a connection. A feature that needs one is
+   opt-in, off by default, and needs a decision entry first.
+6. **Dependencies (D17):** few, permissive licences only, justified in the commit that adds
+   them, listed in `THIRD-PARTY-NOTICES.md` (created with the first dependency).
+7. A decision that changes one of D1-D17 gets a new numbered entry in `docs/DECISIONS.md`;
+   old entries are marked superseded, not rewritten.
+
+## Build, test, run (from M1 on)
+
+Nothing builds yet. These are the conventions the first code must follow:
+
+- Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`; `cargo fmt --check`;
+  `cargo clippy --workspace --all-targets`.
+- Headless test tool: `cargo run -p kpz-cli -- <command>` (bin `kpz`).
+- Apple: `tools/build-xcframework.sh`, then `nice -n 19 xcodebuild test` on the `apple/`
+  project. UI checks run headless; an app that must show a window starts with `open -g` and
+  is quit afterwards.
+- Details and the rules for fixtures: [docs/TESTING.md](docs/TESTING.md).
+
+## Privacy before commits and pushes
+
+- Never commit or push secrets or personal details. Keep account names, real names, e-mail
+  addresses, locations, machine names and addresses, private paths, signing identifiers and
+  unrelated projects out of tracked files and Git metadata.
+- **Real databases never enter the repo.** `.gitignore` blocks `*.kdbx`, `*.kdb`, `*.key`
+  and `*.keyx` everywhere except `tests/fixtures/`. Do not force-add one.
+- **Fixtures are synthetic.** Before committing a database made in another app, decrypt it
+  and read the XML: default user name, database name and description, generator, custom
+  data, attachment names and timestamps can carry the name of the person or machine that
+  made it. Record each fixture in `tests/fixtures/MANIFEST.md`.
+- **Screenshots and recordings** show only the demo database, with metadata stripped. Check
+  window titles, the menu bar, file dialogs and paths in the picture.
+- **Signing:** team ID, bundle ID prefix, provisioning profiles and certificates live in
+  `apple/Config/Local.xcconfig` and the keychain, never in tracked files. The tracked
+  project must build with the values from `Local.xcconfig.example`.
+- **Clock:** tracked files do not name the time zone of the project clock or a machine path.
+- Before committing, review the staged diff, filenames, commit message and Git identities.
+  `tools/privacy-check.sh` runs as a pre-commit, commit-msg and pre-push hook once enabled
+  (`git config core.hooksPath tools/githooks`); it is a net under the review, not a
+  replacement, and is not bypassed with `--no-verify`. Personal strings to block go in `.git/info/privacy-patterns` (never tracked).
+- Before an authorized push, verify the destination and the exact branches and tags, and
+  review every outgoing commit and tag, including messages and intermediate file versions.
+  A later deletion leaves earlier copies in history. Pushing needs the owner's word.
+- Hold any commit or push that might expose sensitive data. Redact first. If unsure, ask
+  without quoting the sensitive value.
+- Commits use the configured Git identity and carry no AI attribution.
+
+## Planning and history
+
+- `PLAN.md` is rewritten in place: current state, next steps, questions for the owner. Keep
+  it under ~150 lines and link out for detail.
+- `CHANGELOG.md` gets an entry per completed change set, newest first, never rewritten.
+  Entries and `PLAN.md`'s `Updated:` line start with `YYYY-MM-DD_HHMMSS_<unix epoch>` on the
+  project clock; event times in prose are UTC.
+- `docs/work/<slug>.md` tracks one multi-session task (goal, done criteria, checklist,
+  decisions, findings); move it to `docs/work/done/` when finished.
+- Open design questions and later ideas go to `docs/BACKLOG.md`, decisions with their
+  reasons to `docs/DECISIONS.md`. Keep decision numbers and milestone numbers stable.

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Enabled with: git config core.hooksPath tools/githooks
+# Shows where the push goes and checks every outgoing commit and annotated tag.
+remote=$1
+url=$(printf '%s' "${2-}" | sed 's#//[^/@]*@#//#')
+check=$(git rev-parse --show-toplevel)/tools/privacy-check.sh
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+tmp=$(mktemp "${TMPDIR:-/tmp}/pre-push.XXXXXX") || exit 2
+trap 'rm -f "$tmp"' EXIT HUP INT TERM
+status=0
+
+echo "privacy-check: pushing to $remote ($url)" >&2
+while read -r lref lsha rref rsha; do
+  if [ "$lsha" = "$zero" ]; then
+    echo "  delete $rref" >&2
+    continue
+  fi
+  echo "  $lref -> $rref" >&2
+  if [ "$(git cat-file -t "$lsha")" = tag ]; then
+    git cat-file -p "$lsha" | sed '1,/^$/d' >"$tmp"
+    "$check" --message "$tmp" </dev/null || status=1
+  fi
+  if [ "$rsha" != "$zero" ] && git cat-file -e "$rsha^{commit}" 2>/dev/null; then
+    git rev-list "$rsha..$lsha"
+  else
+    git rev-list "$lsha" --not --remotes="$remote"
+  fi | "$check" --commits || status=1
+done
+exit $status

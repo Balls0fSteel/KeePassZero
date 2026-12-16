@@ -1,0 +1,46 @@
+# KeePassZero
+
+A free, native password manager for KeePass databases. Apple platforms first, others later.
+
+> **Status: planning.** There is nothing to download or run yet. This repository currently
+> holds the design the app will be built from. Do not trust it with real passwords until a
+> release says you can.
+
+## What it will be
+
+- **Your file, your storage.** KeePassZero opens and saves standard `.kdbx` files (KDBX 3.1
+  and 4.x). Keep them wherever you like and keep using other KeePass apps next to it.
+- **Native.** A Rust core with a native interface per platform. On the Mac that means
+  SwiftUI, window tabs with one database per tab, and Liquid Glass the way the system does it.
+- **Complete, for everyone.** System AutoFill with passkeys, one-time codes, hardware keys
+  and browser-extension support are part of the app, not of a paid tier.
+
+## The "Zero" in the name
+
+- Zero paywalls: every feature is in the one free app.
+- Zero accounts: nothing to sign up for.
+- Zero telemetry: the app does not report anything to anyone.
+- Zero network use by default: 1.0 opens no connections at all.
+
+## Roadmap
+
+Mac app first, then iPhone and iPad, then other platforms on the same core. See
+[docs/ROADMAP.md](docs/ROADMAP.md) for the milestones and
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md). The source is available and free to use, change
+and share for noncommercial purposes. This is a source-available licence, not an OSI
+open-source licence.
+
+## Security
+
+Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md). The design and its
+limits are described in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md).
+
+## Not affiliated
+
+KeePassZero is an independent project. It is not affiliated with or endorsed by KeePass,
+KeePassX, KeePassXC, KeePassium or any other KeePass-compatible application. It shares their
+file format, not their code.

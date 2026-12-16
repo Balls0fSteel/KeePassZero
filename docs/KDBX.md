@@ -1,0 +1,132 @@
+# KDBX: format notes and compatibility
+
+What `kpz-kdbx` must read and write, and the conventions `kpz-core` follows on top. Written
+from public documentation and general knowledge of the format, not from other apps' source
+(D5). Anything marked **verify** must be confirmed against the documents below or against
+files written by other apps before code relies on it.
+
+## Sources
+
+- KeePass help centre: "KDBX 4" and "KDBX 4.1" format pages, and the key-file format page
+  (keepass.info/help/kb/).
+- W. Palant, "Documenting KeePass KDBX4 file format" (2023), an independent description.
+- RFC 6238 / RFC 4226 (TOTP/HOTP), RFC 9106 (Argon2), the WebAuthn specification.
+- Files written by KeePass 2.x, KeePassXC, KeePassium, KeePassDX and Strongbox.
+- The `keepass` crate (MIT) as a differential test oracle and readable reference.
+
+## Compatibility matrix
+
+| | Read | Write |
+|---|---|---|
+| KDBX 4.1 | yes | yes (the only format we write) |
+| KDBX 4.0 | yes | saved as 4.1 |
+| KDBX 3.1 | yes | saved as 4.1, after the user agrees to the upgrade |
+| KDBX 2.x / 3.0, KDB (KeePass 1.x) | no | no (import is a later idea) |
+| Cipher AES-256-CBC | yes | yes |
+| Cipher ChaCha20 | yes | yes (default for new databases) |
+| Cipher Twofish-CBC | yes | yes, only to keep an existing database's choice |
+| KDF Argon2id, Argon2d | yes | yes (Argon2id default) |
+| KDF AES-KDF | yes | yes, only to keep an existing database's choice |
+| Compression gzip / none | yes | yes |
+| Inner stream ChaCha20 | yes | yes |
+| Inner stream Salsa20 | yes | no |
+
+A database keeps its cipher, KDF and parameters unless the user changes them. Unknown
+cipher or KDF identifiers give a clear "unsupported" error, never a guess.
+
+## Container layout (KDBX 4)
+
+1. **Signatures and version:** `0x9AA2D903`, `0xB54BFB67`, then minor and major version
+   (4.1 is `0x00040001`).
+2. **Outer header:** records of id (1 byte), length (4 bytes; 2 bytes in KDBX 3), data:
+   cipher id, compression flags, master seed, encryption IV, KDF parameters and public
+   custom data (both "variant dictionaries"), end of header. KDBX 3 instead carries
+   transform seed and rounds, stream start bytes, and the inner-stream id and key.
+3. **Header check:** SHA-256 of the header bytes, then HMAC-SHA-256 of them. The hash
+   catches damage; the HMAC, keyed from the credentials, catches a wrong key or tampering.
+4. **Payload:** an HMAC block stream. Each block is authenticated before it is decrypted.
+   After decryption and optional gzip: the **inner header** (inner-stream id and key, then
+   attachments as binaries with a flags byte), then the XML document.
+
+KDBX 3.1 differs: no header HMAC, a hashed block stream inside the encryption, stream start
+bytes as the key check, the header hash and attachments inside the XML, times as ISO 8601
+text instead of base64 seconds since year 1.
+
+### Keys
+
+- Each credential part is reduced to 32 bytes; the parts are concatenated in a fixed order
+  (password, key file, then other providers) and hashed with SHA-256 to the composite key.
+- The KDF turns the composite key into the transformed key, using the seed and parameters
+  from the header.
+- Cipher key = SHA-256(master seed, transformed key). The HMAC keys derive from SHA-512 over
+  the same inputs plus a constant, then per block from the block index.
+- Protected fields in the XML are additionally encrypted with the inner random stream, in
+  document order. **The order matters:** reading or writing protected values out of order
+  corrupts them, which is the classic way KDBX writers lose data.
+
+### Key files
+
+All forms other apps accept: XML version 1 (base64 key), XML version 2 (hex key with a
+check hash), a 32-byte file, a 64-hex-character file, and any other file (hashed with
+SHA-256). New key files are written as XML version 2.
+
+### Hardware keys
+
+Challenge-response with HMAC-SHA1: the device's response becomes one more part of the
+composite key. Believed: for KDBX 4 the challenge is the KDF seed, so the response changes
+only when that seed does. **Verify** the challenge, padding and position in the composite
+key black-box against a database KeePassXC protects with a YubiKey, before M7.
+
+## Lossless policy (D4)
+
+- The XML reader keeps every element and attribute it does not model, attached to its
+  parent in order, and the writer puts them back.
+- Known elements are written in the order KeePass writes them; a missing optional element
+  stays missing rather than being written with a default.
+- Kept verbatim: custom data at every level (with modification times), public custom data
+  in the header, unknown header records, custom icons, deleted-object records, entry
+  history, per-entry auto-type settings, binaries that nothing references.
+- Never "repaired" silently: duplicate UUIDs, odd timestamps, unknown icon numbers. Repairs
+  are explicit, reported actions.
+- Tests enforce this: open and save every fixture, then compare the decrypted XML
+  structurally with the original (see [TESTING.md](TESTING.md)).
+
+## Details that are easy to get wrong
+
+- Strings are UTF-8 exactly as entered. No Unicode normalization of passwords.
+- KDBX 4 times are base64 of a 64-bit count of seconds since 0001-01-01 UTC; KDBX 3 uses
+  ISO 8601. Keep the precision we were given.
+- UUIDs are base64 of 16 bytes. A zero UUID means "none".
+- XML: characters that are invalid in XML 1.0 can appear in old files; read leniently,
+  write correctly.
+- "Protect in memory" flags in `Meta` say which standard fields get protected by default;
+  each value's own `Protected` attribute is what the file actually does.
+- KDBX 4.1 added: tags on groups, previous parent group, per-entry quality-check flag,
+  custom icon name and modification time, modification time on custom data items.
+- The master seed and IV are fresh for every save. Whether to also renew the KDF seed on
+  every save is an open item that interacts with quick unlock and hardware keys
+  ([BACKLOG.md](BACKLOG.md)).
+- Size limits on every length field before allocating: headers, blocks, binaries and
+  decompressed output are all attacker-controlled.
+
+## Conventions on top of the format (D14)
+
+All **verify** black-box before use.
+
+| Feature | Convention to follow |
+|---|---|
+| One-time codes | An `otp` entry attribute holding an `otpauth://` URI (what KeePassXC writes). Also read: KeePass 2.x's `TimeOtp-*` attributes and the older `TOTP Seed` / `TOTP Settings` pair. Write back in the form the entry already uses. Steam codes as an encoder option. |
+| Passkeys | Entry attributes with the `KPEX_PASSKEY_` prefix (credential id, private key in PEM, relying party, user name, user handle) as KeePassXC stores them. |
+| Extra URLs | Attributes `KP2A_URL`, `KP2A_URL_1`, ... as used by several apps for additional URLs to match. |
+| Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
+| Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
+| Favourites | KDBX has none. Use a tag, and check what other apps use first. |
+| References and placeholders | `{REF:...}` field references and the common placeholders (`{TITLE}`, `{USERNAME}`, `{URL}`, ...) are resolved for display, copy and AutoFill, and stored unresolved. |
+
+## New databases
+
+Defaults for a database created here: KDBX 4.1, ChaCha20, gzip, Argon2id. The Argon2 memory
+default is chosen in M2 after measuring what the AutoFill extension can afford
+([SECURITY_DESIGN.md](SECURITY_DESIGN.md)); iterations are tuned to a target unlock time on
+the creating machine. Recycle bin on, history limited by count and size as KeePass does.
+`Meta` is written without a default user name, and the generator field names this app.

@@ -1,0 +1,54 @@
+# Real password databases and key material must never be committed.
+# Synthetic test files live under tests/fixtures/ only (see AGENTS.md, Privacy).
+*.kdbx
+*.kdb
+*.key
+*.keyx
+!/tests/fixtures/**/*.kdbx
+!/tests/fixtures/**/*.kdb
+!/tests/fixtures/**/*.key
+!/tests/fixtures/**/*.keyx
+
+# Signing and credentials (local only)
+Local.xcconfig
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+.env
+.env.*
+
+# Rust build output
+/target
+/fuzz/target
+/fuzz/artifacts
+/fuzz/corpus
+
+# Apple build output
+/dist
+.build/
+DerivedData/
+*.xcframework
+xcuserdata/
+*.xcuserstate
+*.xcresult
+
+# Logs and temporary files
+*.log
+*.tmp
+__pycache__/
+
+# Editors, tools and OS
+.DS_Store
+/.idea
+/.vscode
+*.swp
+/.codegraph
+.claude/settings.local.json
+.claude/launch.json
+.claude/worktrees/
+
+# Stray local copies from remote transfers addressed to user@host
+/*@*.*.*/

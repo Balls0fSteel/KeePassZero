@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# Test fixtures and other binary data: never convert line endings
+*.kdbx binary
+*.kdb binary
+*.key binary
+*.keyx binary
+*.png binary
+*.jpg binary
+*.icns binary
+*.gz binary
+
+# Scripts and hooks stay LF and readable in diffs
+*.sh text eol=lf
+tools/githooks/* text eol=lf
