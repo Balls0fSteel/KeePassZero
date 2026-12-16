@@ -2,6 +2,43 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-16_230958_1797458998: M1 engine read, built in one SWAT push
+
+The Rust workspace now reads KeePass databases. Built by an orchestrating agent with five
+workers in parallel worktrees (crypto, container, XML, model, fixtures/tests/CI), each diff
+reviewed and merged by the orchestrator; then an independent review by Gemini (engine)
+and Codex (model, CLI) whose findings were fixed. Details in
+`docs/work/m1-engine-read.md`.
+
+- **Workspace:** edition 2024, toolchain 1.100.1, crates `kpz-kdbx`, `kpz-core`, `kpz-cli`;
+  RustCrypto primitives of the `cipher` 0.5 generation, flate2 (Rust backend), quick-xml,
+  base64, zeroize, rpassword; `keepass` dev-only. Licences and reasons in
+  `THIRD-PARTY-NOTICES.md`.
+- **`kpz-kdbx`:** KDBX 3.1 / 4.0 / 4.1; AES-256, ChaCha20, Twofish; AES-KDF, Argon2d,
+  Argon2id; every key-file form; HMAC and hashed block streams; inner header; lossless XML
+  element tree with protected values decrypted in document order. Typed errors tell wrong
+  key, damaged and unsupported apart and carry no secret content. Limits on every length,
+  on KDF work, XML element count and inner-header records.
+- **`kpz-core`:** read-only `Vault` as an owned typed model; each object keeps what it does
+  not model, so the rebuilt document equals the one read on every fixture (D4).
+  Secret-free snapshots, explicit `reveal`, redacted `Debug`.
+- **`kpz`:** `info`, `ls`, `show` (secrets only with `--reveal`); password from a prompt or
+  stdin only; escaped output; exit codes per error kind.
+- **Fixtures:** 33 files, most from the MIT-licensed keepass-rs test suite (written by
+  KeePass 2.x, KeePassXC, KeePassX), each decrypted and checked for personal details.
+- **Tests:** about 150 (5 more in release), including differential tests against the `keepass` crate,
+  truncation and bit flips at every offset, and no-secret checks of all Debug and error
+  output. fmt, clippy `-D warnings` clean. CI workflow, `deny.toml` and fuzz targets are
+  written but have not run (not pushed; no nightly here).
+- **Found on real files:** KeePass writes an empty attachment as an empty `Binary` marked
+  compressed (was reported damaged); protected KDBX 3.1 binaries need not be UTF-8 (now
+  `Value::ProtectedBytes`); KDBX 3.1 can ask for an unbounded KDF before any check (now
+  capped; cancelling is a backlog item).
+- **Review fixes:** see the commit "Fix engine and CLI findings of the independent
+  review" and the model follow-up.
+- **Left open:** fuzz runs and the first CI run; per-session encryption of protected values
+  in RAM (D12, M3); own KeePassXC fixtures (owner's question on `keepassxc-cli`).
+
 ## 2026-12-16_222047_1797456047: Foundation (M0)
 
 Wrote the design the app will be built from. No program code yet.

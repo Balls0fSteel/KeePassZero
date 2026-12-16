@@ -2,8 +2,8 @@
 
 A free, native password manager for KeePass databases. Apple platforms first, others later.
 
-> **Status: planning.** There is nothing to download or run yet. This repository currently
-> holds the design the app will be built from. Do not trust it with real passwords until a
+> **Status: early development.** The Rust engine reads KeePass databases and a test tool
+> lists their contents; there is no app yet. Do not trust it with real passwords until a
 > release says you can.
 
 ## What it will be

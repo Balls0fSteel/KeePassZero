@@ -1,6 +1,6 @@
 # M1: Engine, read
 
-Status: **not started**. Context: [ROADMAP.md](../ROADMAP.md), [KDBX.md](../KDBX.md),
+Status: **nearly done** (started and built 2026-12-16): fuzz runs and a first CI run remain. Context: [ROADMAP.md](../ROADMAP.md), [KDBX.md](../KDBX.md),
 [ARCHITECTURE.md](../ARCHITECTURE.md), [TESTING.md](../TESTING.md).
 
 ## Goal
@@ -10,51 +10,100 @@ its contents, proven on a corpus of files written by other apps.
 
 ## Done when
 
-- [ ] Every fixture opens with its listed credentials and matches its manifest.
-- [ ] Wrong credentials give "wrong key"; truncated or altered files give "damaged";
+- [x] Every fixture opens with its listed credentials and matches its manifest.
+- [x] Wrong credentials give "wrong key"; truncated or altered files give "damaged";
       unknown ciphers, KDFs and versions give "unsupported". No panics.
-- [ ] Differential tests against the `keepass` crate pass on the whole corpus.
-- [ ] Fuzz targets exist for each parser and run clean for the agreed time.
-- [ ] CI is green on macOS and Linux: fmt, clippy, nextest, licence and advisory checks.
-- [ ] No secret appears in any error, log or debug output (test for it).
+- [x] Differential tests against the `keepass` crate pass on the whole corpus.
+- [ ] Fuzz targets exist for each parser (done) and run clean for the agreed time (not run:
+      `cargo-fuzz` and nightly are not installed here; the CI job runs them once pushed).
+- [ ] CI is green on macOS and Linux: fmt, clippy, nextest, licence and advisory checks
+      (workflow written; fmt, clippy `-D warnings` and nextest pass locally; never pushed).
+- [x] No secret appears in any error, log or debug output (test for it).
 
 ## Checklist
 
 Setup
-- [ ] `Cargo.toml` workspace: edition 2024, resolver 3, workspace lints, release profile;
+- [x] `Cargo.toml` workspace: edition 2024, resolver 3, workspace lints, release profile;
       package metadata without personal details (author name is a question in PLAN.md).
-- [ ] `rust-toolchain.toml`, `rustfmt.toml` (width 110).
-- [ ] `THIRD-PARTY-NOTICES.md` with the first dependencies; note why each was chosen.
-- [ ] GitHub Actions workflow (not pushed without the owner's word).
+- [x] `rust-toolchain.toml`, `rustfmt.toml` (width 110).
+- [x] `THIRD-PARTY-NOTICES.md` with the first dependencies; note why each was chosen.
+- [x] GitHub Actions workflow (not pushed without the owner's word).
 
 `kpz-kdbx`
-- [ ] Signatures, version, outer header for 3.1 and 4.x, variant dictionaries.
-- [ ] Key composition: password, every key-file form; a trait for extra key providers.
-- [ ] KDFs: AES-KDF, Argon2d, Argon2id. Ciphers: AES-256-CBC, ChaCha20, Twofish-CBC.
-- [ ] Header hash and HMAC; HMAC block stream (4.x); hashed block stream (3.1).
-- [ ] gzip; inner header and binaries; inner stream ChaCha20 and Salsa20.
-- [ ] XML reader that already keeps unknown elements in order (the writer in M2 depends on it).
-- [ ] Bounds on every length; zeroized key buffers; typed errors without secret content.
+- [x] Signatures, version, outer header for 3.1 and 4.x, variant dictionaries.
+- [x] Key composition: password, every key-file form; a trait for extra key providers.
+- [x] KDFs: AES-KDF, Argon2d, Argon2id. Ciphers: AES-256-CBC, ChaCha20, Twofish-CBC.
+- [x] Header hash and HMAC; HMAC block stream (4.x); hashed block stream (3.1).
+- [x] gzip; inner header and binaries; inner stream ChaCha20 and Salsa20.
+- [x] XML reader that already keeps unknown elements in order (the writer in M2 depends on it).
+- [x] Bounds on every length; zeroized key buffers; typed errors without secret content.
 
 `kpz-core`
-- [ ] Read-only `Vault`: groups, entries, fields with protection flags, history,
+- [x] Read-only `Vault`: groups, entries, fields with protection flags, history,
       attachments, custom icons, tags, times, custom data, deleted objects, `Meta`.
 
 `kpz-cli`
-- [ ] `kpz info <file>` (format, cipher, KDF, counts), `kpz ls`, `kpz show` (secrets only
+- [x] `kpz info <file>` (format, cipher, KDF, counts), `kpz ls`, `kpz show` (secrets only
       with an explicit flag). Password from a prompt or stdin, never from an argument.
 
 Tests
-- [ ] `tests/fixtures/` and `MANIFEST.md`; KeePassXC and KeePass 2.x files at minimum.
+- [x] `tests/fixtures/` and `MANIFEST.md`; KeePassXC and KeePass 2.x files at minimum.
       Each inspected for personal details before commit.
-- [ ] Vectors for each primitive; fixture, differential and negative tests; fuzz targets.
+- [x] Vectors for each primitive; fixture, differential and negative tests; fuzz targets.
+
+## How the work is split (SWAT push, 2026-12-16)
+
+The orchestrating agent wrote the workspace skeleton with every public interface as a stub
+(commit "Add the Rust workspace skeleton for M1"), then five workers filled disjoint files in
+their own worktrees; the orchestrator reviews each diff, merges, writes `kpz` and runs the
+whole suite.
+
+| Worker | Files | Model |
+|---|---|---|
+| Crypto | `crates/kdbx/src/crypto/*`, `keys.rs` | Sonnet |
+| Container | `variant.rs`, `header.rs`, `blocks.rs`, `inner_header.rs`, `read.rs` | Sonnet |
+| XML | `crates/kdbx/src/xml/*` | Sonnet |
+| Model | `crates/core/**` | Opus |
+| Fixtures, tests, fuzz, CI | `tests/fixtures/**`, `crates/kdbx/tests/**`, `fuzz/**`, `.github/**`, `deny.toml` | Sonnet |
 
 ## Decisions to take here
 
-- Exact crate versions and the toolchain pin.
-- XML library and how unknown content is represented.
-- How fixtures from apps that are not installed here get made (see PLAN.md, questions).
+- ~~Exact crate versions and the toolchain pin.~~ Toolchain 1.100.1; RustCrypto of the
+  `cipher` 0.5 generation (aes 0.9, cbc 0.2, twofish 0.8, chacha20 0.10, salsa20 0.11,
+  argon2 0.6, sha2 0.11, hmac 0.13), flate2 1.1 (Rust backend), quick-xml 0.42, base64
+  0.23, zeroize 1.9; keepass 0.18 dev-only.
+- ~~XML library and how unknown content is represented.~~ quick-xml; `kpz-kdbx` parses into
+  a lossless element tree (`xml::Element`), protected values decrypted in document order
+  into `SecretString`; `kpz-core` builds a typed model whose objects keep the elements they
+  do not model.
+- How fixtures from apps that are not installed here get made: for M1, the MIT-licensed
+  keepass-rs test databases (written by KeePassXC and KeePass 2.x) plus files generated by
+  the keepass crate for gaps. Own KeePassXC fixtures wait for the owner's answer on
+  `keepassxc-cli` (PLAN.md).
 
 ## Findings
 
-(none yet)
+- **Real files open first time.** Every keepass-rs database written by KeePass 2.x,
+  KeePassXC and KeePassX opened with the right credentials, which confirmed black-box: both
+  AES-KDF UUIDs, the Salsa20 inner-stream key as SHA-256 of the stream key (KDBX 3.1),
+  Twofish-CBC, ChaCha20 as outer cipher and inner stream, key files in every form.
+- **KDBX 3.1 has no header check before the KDF.** A corrupted transform-rounds field can
+  ask for billions of AES-KDF rounds: the open is then slow, not wrong (a real file may ask
+  for as much). KDBX 4 checks the header hash first. The damage tests and the `open` fuzz
+  target skip such cases; the app must make a long KDF cancellable (M4).
+- **KeePass writes an empty attachment as an empty `Binary` element marked compressed**
+  (KDBX 3.1). The model treated it as damaged; fixed and tested.
+- **Protected values that are not UTF-8** (a protected binary in KDBX 3.1 `Meta/Binaries`)
+  are kept as `Value::ProtectedBytes` instead of failing the open.
+- **Lossless on real files:** the document rebuilt from the model equals the one read for
+  every fixture, booleans compared by meaning (`false` = `False`, as D4 allows).
+- Argon2 memory that is not a whole number of KiB is rejected as unsupported (the
+  primitive counts KiB, so it could not be honoured exactly).
+- Not done yet (later milestones): protected values are `SecretString`s, not encrypted in
+  RAM under a session key (D12, M3); a growing gunzip buffer can leave unwiped copies of
+  smaller reallocations (noted in `read.rs`).
+- **Fixture gaps:** KDBX 3.1 without compression, custom icons, field references, a large
+  database, fresh KeePassXC 2.7 and KeePassium/Strongbox files. Own KeePassXC fixtures need
+  the owner's answer on `keepassxc-cli` (PLAN.md).
+- **Tooling:** worktrees created by the agent tool start from the remote branch (the licence
+  commit here), not from local `main`; workers fast-forwarded to `main` before starting.

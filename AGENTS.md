@@ -5,8 +5,9 @@ A Rust core does all format, crypto and model work; each platform gets a native 
 Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
 Noncommercial 1.0.0.
 
-**Status: foundation only.** No program code exists yet. The next task is
-[M1](docs/work/m1-engine-read.md).
+**Status: M1 (engine, read) built.** `kpz-kdbx` reads KDBX 3.1 and 4.x, `kpz-core` holds a
+read-only model, `kpz` lists and shows entries. Fuzz runs and a first CI run remain; see
+[PLAN.md](PLAN.md).
 
 ## Read first
 
@@ -43,13 +44,20 @@ Noncommercial 1.0.0.
 7. A decision that changes one of D1-D17 gets a new numbered entry in `docs/DECISIONS.md`;
    old entries are marked superseded, not rewritten.
 
-## Build, test, run (from M1 on)
+## Build, test, run
 
-Nothing builds yet. These are the conventions the first code must follow:
-
-- Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`; `cargo fmt --check`;
-  `cargo clippy --workspace --all-targets`.
-- Headless test tool: `cargo run -p kpz-cli -- <command>` (bin `kpz`).
+- Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`; then the slow-KDF
+  fixtures with `--release --run-ignored ignored-only`; `cargo fmt --all --check`;
+  `cargo clippy --workspace --all-targets -- -D warnings` (CI uses `-D warnings`).
+- Headless test tool: `cargo run -p kpz-cli -- info|ls|show <file> ...` (bin `kpz`);
+  test passwords go in with `--password-stdin`, never as arguments.
+- Fuzzing: `fuzz/` is its own workspace; `cargo +nightly fuzz run <target>` (see
+  `fuzz/README.md`). Neither nightly nor `cargo-fuzz` is installed on the development Mac.
+- Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree), `crates/core`
+  (model), `crates/cli` (`kpz`), `tests/fixtures` (corpus + `MANIFEST.md`); the fixture
+  table the tests use is `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.
+- Gotcha: KDBX 3.1 has no header check before the KDF, so a damaged rounds field costs
+  time, not correctness; tests skip opens whose header asks for an expensive KDF.
 - Apple: `tools/build-xcframework.sh`, then `nice -n 19 xcodebuild test` on the `apple/`
   project. UI checks run headless; an app that must show a window starts with `open -g` and
   is quit afterwards.

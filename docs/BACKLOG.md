@@ -20,6 +20,14 @@ What the Secure Enclave key wraps:
 Likely answer: store both, use the transformed key when the fingerprint matches and
 refresh it after each full unlock. Needs the measurement below and the seed decision.
 
+### Cancelling a long KDF (settle in M3)
+
+UX.md wants a slow KDF to stay cancellable, and a damaged or hostile header can ask for
+minutes of work within the limits (KDBX 3.1 has no header check before the KDF). AES-KDF
+can poll a cancel flag between rounds; the `argon2` crate cannot be interrupted, so the FFI
+needs a cancel token for AES-KDF and a way to abandon an Argon2 run (a worker thread whose
+result is dropped). Decide with the FFI shape in M3.
+
 ### Renewing the KDF seed on save (settle in M2)
 
 A fresh seed on every save is the stronger habit but invalidates a stored transformed key
