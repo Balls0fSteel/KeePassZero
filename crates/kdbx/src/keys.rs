@@ -21,6 +21,7 @@ pub trait KeyPartProvider {
 pub struct CompositeKey {
     password: Option<Key32>,
     key_file: Option<Key32>,
+    /// Reserved when first used, so pushes do not move key parts and leave copies.
     extra: Vec<Key32>,
 }
 
@@ -43,6 +44,13 @@ impl CompositeKey {
 
     /// A further 32-byte part (e.g. a hardware-key response, M7), appended after the others.
     pub fn with_part(mut self, part: Key32) -> Self {
+        if self.extra.capacity() == self.extra.len() {
+            // Grow into a fresh buffer and wipe the old one (a plain push would free it
+            // with the parts still in it).
+            let mut grown = Vec::with_capacity((self.extra.len() * 2).max(4));
+            grown.extend(self.extra.iter().cloned());
+            self.extra = grown;
+        }
         self.extra.push(part);
         self
     }
@@ -140,8 +148,9 @@ fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
     let mut data: Option<Zeroizing<String>> = None;
     let mut hash_attr: Option<String> = None;
     let mut seen_root = false;
-    // Holds raw key-file bytes (the key data among them): wiped on drop.
-    let mut buf = Zeroizing::new(Vec::new());
+    // Holds raw key-file bytes (the key data among them): wiped on drop, and reserved to
+    // the file's size so it never grows (a grown buffer would be freed unwiped).
+    let mut buf = Zeroizing::new(Vec::with_capacity(bytes.len()));
     loop {
         buf.clear();
         let ev = match reader.read_event_into(&mut buf) {
@@ -186,10 +195,25 @@ fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
                 if at([b"KeyFile", b"Meta", b"Version"]) {
                     version = Some(text.trim().to_owned());
                 } else if at([b"KeyFile", b"Key", b"Data"]) {
-                    let d = data.get_or_insert_with(|| Zeroizing::new(String::new()));
+                    let d = data.get_or_insert_with(|| Zeroizing::new(String::with_capacity(bytes.len())));
                     d.push_str(text);
                 }
             }
+            Event::CData(t) => {
+                let in_data = path.len() == 3
+                    && path
+                        .iter()
+                        .zip([&b"KeyFile"[..], b"Key", b"Data"])
+                        .all(|(p, n)| p.as_slice() == n);
+                if in_data {
+                    let text = t.into_inner();
+                    let d = data.get_or_insert_with(|| Zeroizing::new(String::with_capacity(bytes.len())));
+                    d.push_str(&text);
+                }
+            }
+            // An entity reference inside the key data: hex and base64 need none, and
+            // dropping it would give a different key without an error.
+            Event::GeneralRef(_) if path.len() == 3 => return Err(Error::InvalidKeyFile),
             Event::Eof => break,
             _ => {}
         }
@@ -302,6 +326,30 @@ mod tests {
             unhex("5b201555fcc6ce5c9c9d1fcb98b6caf910ffa50c8dc23cce633ab6a1d76f9e98")
         );
         assert_eq!(key_file_part(xml1("!!!").as_bytes()), Err(Error::InvalidKeyFile));
+    }
+
+    #[test]
+    fn xml_key_data_in_cdata_or_with_references() {
+        let b64 = "+7OUdi9ZNonmnljg3WqSbnkQfWp02jQ3/vLQFxLNEHs=";
+        let cdata = xml1(&format!("<![CDATA[{b64}]]>"));
+        assert_eq!(key_file_part(cdata.as_bytes()).unwrap().to_vec(), unhex(KEY));
+        // An entity reference in the data is refused, not dropped (a different key).
+        let with_ref = xml1(&format!("&#43;{}", &b64[1..]));
+        assert_eq!(key_file_part(with_ref.as_bytes()), Err(Error::InvalidKeyFile));
+    }
+
+    #[test]
+    fn many_parts_compose_in_order() {
+        let mut k = CompositeKey::new().with_password(b"p");
+        for i in 0..9u8 {
+            k = k.with_part(Zeroizing::new([i; 32]));
+        }
+        let mut h = Sha256::new();
+        h.update(password_part(b"p").as_slice());
+        for i in 0..9u8 {
+            h.update([i; 32]);
+        }
+        assert_eq!(k.compose().to_vec(), h.finalize().to_vec());
     }
 
     #[test]

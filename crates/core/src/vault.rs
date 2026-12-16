@@ -1,6 +1,5 @@
 //! The read-only vault (M1): an opened database as a typed, lossless model.
 
-use std::io::Read as _;
 use std::sync::LazyLock;
 
 use kpz_kdbx::header::{Compression, OuterHeader, Version};
@@ -474,16 +473,12 @@ fn decode_v3_binary(b: &Element, left: usize) -> kpz_kdbx::Result<Option<SecretB
             Ok(Some(stored))
         };
     }
-    let mut out = SecretBytes::default();
-    let mut dec = flate2::read::GzDecoder::new(stored.as_bytes())
-        .take(u64::try_from(left).unwrap_or(u64::MAX).saturating_add(1));
-    if dec.read_to_end(out.as_mut_vec()).is_err() {
-        return Ok(None);
+    // Decompressed into a buffer that is wiped as it grows.
+    match kpz_kdbx::gunzip(stored.as_bytes(), left) {
+        Ok(out) => Ok(Some(out)),
+        Err(kpz_kdbx::Error::LimitExceeded(_)) => Err(OVER_BUDGET),
+        Err(_) => Ok(None),
     }
-    if out.len() > left {
-        return Err(OVER_BUDGET);
-    }
-    Ok(Some(out))
 }
 
 /// Version and counts only: no names, titles or values.

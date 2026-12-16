@@ -43,6 +43,10 @@ impl Default for SaveOptions {
 /// binary references); values held as `Value::Protected`/`ProtectedBytes` are written
 /// protected.
 pub fn save(kdbx: &Kdbx, key: &CompositeKey, options: &SaveOptions) -> Result<Vec<u8>> {
+    // An empty composite key is SHA-256 of nothing: anyone could open the file.
+    if key.is_empty() {
+        return Err(Error::NoCredentials);
+    }
     let header = &kdbx.header;
 
     // Fresh randomness on every save; nothing is taken over from the file that was read.

@@ -12,9 +12,9 @@ publish.workspace = true
 kpz-kdbx.workspace = true
 zeroize.workspace = true
 base64.workspace = true
-flate2.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 proptest.workspace = true
 
 [lints]

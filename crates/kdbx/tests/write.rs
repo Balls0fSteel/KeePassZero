@@ -415,3 +415,13 @@ fn saved_files_hold_no_plaintext_values() {
         }
     }
 }
+
+#[test]
+fn a_save_without_credentials_is_refused() {
+    let fx = fast_fixture();
+    let k = fx.open().unwrap();
+    assert!(matches!(
+        save(&k, &CompositeKey::new(), &keep()),
+        Err(Error::NoCredentials)
+    ));
+}

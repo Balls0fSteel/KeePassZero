@@ -87,12 +87,30 @@ impl Vault {
     /// Open `bytes` with `key` and check they hold this vault: same counts, same entry and
     /// group UUIDs. For the safe-save sequence (D11).
     ///
-    /// Counts are compared with this vault as a save writes it ([`Vault::to_kdbx4`]):
+    /// Counts, UUIDs, the whole document and the attachments are compared with this vault
+    /// as a save writes it ([`Vault::to_kdbx4`]):
     /// binaries added since the file was read and no longer referenced are not written.
     pub fn verify_saved(&self, bytes: &[u8], key: &CompositeKey) -> Result<(), SaveError> {
         let saved = Vault::open(bytes, key)?;
         let expected = self.converted();
         if saved.counts() != expected.counts() || saved.ids() != expected.ids() {
+            return Err(SaveError::VerifyFailed);
+        }
+        // Content, not only structure: the whole document (every value, history version,
+        // deletion record and element of other apps) and every attachment's bytes and
+        // flags must read back as written.
+        let binaries = |v: &Vault| {
+            v.inner_header
+                .as_ref()
+                .map(|ih| {
+                    ih.binaries
+                        .iter()
+                        .map(|b| (b.flags, b.data.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        if saved.to_document() != expected.to_document() || binaries(&saved) != binaries(&expected) {
             return Err(SaveError::VerifyFailed);
         }
         Ok(())

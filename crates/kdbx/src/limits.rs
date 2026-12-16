@@ -16,8 +16,11 @@ pub const MAX_ARGON2_LANES: u32 = 256;
 /// Most Argon2 passes.
 pub const MAX_ARGON2_ITERATIONS: u64 = 1 << 16;
 /// Most Argon2 work: memory in KiB times passes. 2^32 is about ten times the heaviest
-/// setting other apps offer (4 GiB with 100 passes is about 2^28.6) and still finishes in
-/// minutes, so a hostile header cannot ask for days of work.
+/// setting other apps offer (4 GiB with 100 passes is about 2^28.6). At the limit a
+/// single-threaded run takes on the order of an hour and 4 GiB, so a hostile header cannot
+/// ask for days of work, but it can ask for a lot: apps show the KDF cost and ask before
+/// running an unusually expensive one, and the AutoFill extension has its own lower cap
+/// (SECURITY_DESIGN.md, M4/M6).
 pub const MAX_ARGON2_WORK: u64 = 1 << 32;
 /// Most AES-KDF rounds: several seconds of "1 second" settings made on fast machines, and
 /// about a minute of work at most.

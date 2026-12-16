@@ -35,6 +35,8 @@ pub enum EditError {
     /// A KDBX 3.1 binary pool that cannot move to KDBX 4 form without loss (an attachment
     /// that did not decode, or unknown content in `Meta/Binaries`).
     CannotConvertPool,
+    /// Groups would nest deeper than [`MAX_GROUP_DEPTH`].
+    TooDeep,
     Kdbx(kpz_kdbx::Error),
 }
 
@@ -54,6 +56,7 @@ impl std::fmt::Display for EditError {
             EditError::CannotConvertPool => {
                 f.write_str("the KDBX 3.1 attachments cannot be converted without loss")
             }
+            EditError::TooDeep => f.write_str("groups would nest too deep"),
             EditError::Kdbx(e) => e.fmt(f),
         }
     }
@@ -77,8 +80,9 @@ pub enum FieldValue {
 impl std::fmt::Debug for FieldValue {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            FieldValue::Plain(s) => write!(f, "Plain(<{} bytes>)", s.len()),
-            FieldValue::Protected(s) => write!(f, "Protected(<{} bytes>)", s.len()),
+            // Not even the length: it tells something about a password.
+            FieldValue::Plain(_) => f.write_str("Plain(<redacted>)"),
+            FieldValue::Protected(_) => f.write_str("Protected(<redacted>)"),
         }
     }
 }
@@ -232,6 +236,25 @@ fn find_group_parent_mut<'a>(g: &'a mut Group, id: &Uuid) -> Option<&'a mut Grou
     g.groups.iter_mut().find_map(|c| find_group_parent_mut(c, id))
 }
 
+/// How deep groups may nest below the root through edits. A file nests its XML at most
+/// `kpz_kdbx::limits::MAX_XML_DEPTH` (256) deep; a group at depth d sits at element
+/// depth 3 + d, and an entry's history values five levels below that. 128 leaves room
+/// for elements of other apps inside.
+pub const MAX_GROUP_DEPTH: usize = 128;
+
+/// Depth of `id` below `g` (`g` itself is 0).
+fn depth_of(g: &Group, id: &Uuid) -> Option<usize> {
+    if g.uuid.as_ref() == Some(id) {
+        return Some(0);
+    }
+    g.groups.iter().find_map(|c| depth_of(c, id).map(|d| d + 1))
+}
+
+/// Levels of groups in `g`, `g` included.
+pub(crate) fn height(g: &Group) -> usize {
+    1 + g.groups.iter().map(height).max().unwrap_or(0)
+}
+
 fn contains_group(g: &Group, id: &Uuid) -> bool {
     g.uuid.as_ref() == Some(id) || g.groups.iter().any(|c| contains_group(c, id))
 }
@@ -322,6 +345,11 @@ impl Vault {
     }
 
     /// Whether `group` is `ancestor` or lies inside it.
+    /// Depth of a group below the root (the root is 0).
+    pub(crate) fn group_depth(&self, id: &Uuid) -> Option<usize> {
+        depth_of(&self.file.root.group, id)
+    }
+
     pub(crate) fn is_within(&self, group: &Uuid, ancestor: &Uuid) -> bool {
         self.group(ancestor).is_some_and(|a| contains_group(a, group))
     }

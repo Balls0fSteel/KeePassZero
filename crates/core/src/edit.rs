@@ -167,6 +167,9 @@ impl Vault {
     /// Add a group under `parent`; returns its UUID.
     pub fn add_group(&mut self, parent: &Uuid, name: &str, now: Timestamp) -> Result<Uuid, EditError> {
         self.group_mut(parent)?;
+        if self.group_depth(parent).unwrap_or(0) + 1 > crate::tree::MAX_GROUP_DEPTH {
+            return Err(EditError::TooDeep);
+        }
         let id = Uuid::random()?;
         let g = Group::new(id, name, now);
         self.group_mut(parent)?.groups.push(g);
@@ -374,6 +377,10 @@ impl Vault {
         if from == *to {
             return Ok(());
         }
+        let levels = self.group(group).map_or(1, crate::tree::height);
+        if self.group_depth(to).unwrap_or(0) + levels > crate::tree::MAX_GROUP_DEPTH {
+            return Err(EditError::TooDeep);
+        }
         let mut g = self.take_group(group)?;
         g.times.get_or_insert_with(Times::default).location_changed = Some(Time::kdbx4(now));
         g.previous_parent_group = Some(from);
@@ -475,6 +482,18 @@ impl Vault {
 
     fn settings_changed(&mut self, now: Timestamp) {
         self.meta_mut().settings_changed = Some(Time::kdbx4(now));
+    }
+
+    /// Whether a value set for `field` on `entry` should be protected: the entry's
+    /// current field is, the database protects that standard field, or the name looks
+    /// like a secret ([`crate::model::is_sensitive_name`]). Frontends use this to choose
+    /// between [`FieldValue::Plain`] and [`FieldValue::Protected`] unless the user picked.
+    pub fn should_protect(&self, entry: &Uuid, field: &str) -> bool {
+        self.entry(entry)
+            .and_then(|e| e.field(field))
+            .is_some_and(crate::model::Field::is_protected)
+            || self.protects(field)
+            || crate::model::is_sensitive_name(field)
     }
 
     /// Whether new values of this standard field are protected (Meta/MemoryProtection,

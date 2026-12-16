@@ -23,6 +23,8 @@ pub enum Error {
     LimitExceeded(&'static str),
     /// The operating system's random generator failed (only when saving or creating).
     Rng,
+    /// A save with no password, key file or other key part: the file would open for anyone.
+    NoCredentials,
 }
 
 /// What was found damaged. The string names the place, never the content.
@@ -62,6 +64,7 @@ impl fmt::Display for Error {
             Error::InvalidKeyFile => f.write_str("the key file cannot be read"),
             Error::LimitExceeded(what) => write!(f, "too large: {what}"),
             Error::Rng => f.write_str("the system random generator failed"),
+            Error::NoCredentials => f.write_str("no password, key file or other key part given"),
         }
     }
 }

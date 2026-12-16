@@ -200,10 +200,12 @@ fn decompress(data: SecretBytes, compression: Compression) -> Result<SecretBytes
     }
 }
 
-fn gunzip(data: &[u8], limit: usize) -> Result<SecretBytes> {
+/// Decompress gzip into a buffer that is wiped when it grows or drops; more than `limit`
+/// bytes is [`Error::LimitExceeded`], a bad stream [`Error::Damaged`].
+pub fn gunzip(data: &[u8], limit: usize) -> Result<SecretBytes> {
     let mut decoder = flate2::read::GzDecoder::new(data);
     let mut out = SecretBytes::new(Vec::with_capacity(
-        data.len().saturating_mul(4).clamp(4096, limit),
+        data.len().saturating_mul(4).max(4096).min(limit),
     ));
     let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
     loop {
@@ -260,6 +262,15 @@ mod tests {
             Error::LimitExceeded("payload")
         );
         assert_eq!(gunzip(&bomb, 4 << 20).unwrap().len(), 4 << 20);
+    }
+
+    #[test]
+    fn gunzip_takes_a_small_limit() {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut e, &[7u8; 100]).unwrap();
+        let gz = e.finish().unwrap();
+        assert_eq!(gunzip(&gz, 100).unwrap().len(), 100);
+        assert!(matches!(gunzip(&gz, 99), Err(Error::LimitExceeded(_))));
     }
 
     #[test]

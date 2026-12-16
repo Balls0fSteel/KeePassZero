@@ -21,5 +21,5 @@ pub mod xml;
 
 pub use error::{Damage, Error, Result, Unsupported};
 pub use keys::CompositeKey;
-pub use read::{Kdbx, open, read_header};
+pub use read::{Kdbx, gunzip, open, read_header};
 pub use write::{SaveOptions, save};

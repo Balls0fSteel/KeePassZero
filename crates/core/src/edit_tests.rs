@@ -881,3 +881,36 @@ fn edits_in_the_same_second_join_one_version() {
     assert_eq!(h.len(), 1);
     assert_eq!(v.reveal_in(&h[0], "UserName").unwrap().as_str(), "b");
 }
+
+#[test]
+fn groups_nest_no_deeper_than_a_file_can_hold() {
+    use crate::tree::MAX_GROUP_DEPTH;
+    let mut v = new_vault();
+    let root = v.root_id();
+    let mut g = root;
+    for _ in 0..MAX_GROUP_DEPTH {
+        g = v.add_group(&g, "G", at(1)).unwrap();
+    }
+    assert_eq!(v.add_group(&g, "G", at(1)), Err(EditError::TooDeep));
+    // A two-level group cannot move below depth MAX - 1 either.
+    let a = v.add_group(&root, "A", at(1)).unwrap();
+    v.add_group(&a, "B", at(1)).unwrap();
+    assert_eq!(v.move_group(&a, &g, at(2)), Err(EditError::TooDeep));
+    // The deepest vault edits allow saves and reopens.
+    let key = kpz_kdbx::CompositeKey::new().with_password(b"x");
+    let bytes = v.save(&key, &Default::default()).unwrap();
+    assert!(Vault::open(&bytes, &key).is_ok());
+}
+
+#[test]
+fn should_protect_follows_the_field_the_database_and_the_name() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    assert!(v.should_protect(&e, "Password"));
+    assert!(!v.should_protect(&e, "UserName"));
+    assert!(!v.should_protect(&e, "Extra"));
+    v.edit_entry(&e, vec![set("Extra", secret("x"))], at(2)).unwrap();
+    assert!(v.should_protect(&e, "Extra"));
+    assert!(v.should_protect(&e, "otp"));
+}

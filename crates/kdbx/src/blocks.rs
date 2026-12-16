@@ -199,7 +199,9 @@ pub fn read_hmac_blocks(data: &[u8], base_key: &[u8; 64]) -> Result<Vec<u8>> {
 /// and index, stop at the empty final block, return the concatenated data.
 pub fn read_hashed_blocks(plain: &[u8]) -> Result<SecretBytes> {
     let mut pos = 0usize;
-    let mut out = SecretBytes::default();
+    // The output is never longer than the input: reserve it once, so no grown buffer is
+    // freed with plaintext in it.
+    let mut out = SecretBytes::new(Vec::with_capacity(plain.len().min(MAX_PAYLOAD)));
     let mut index: u32 = 0;
     loop {
         let got_index = take_u32(plain, &mut pos)?;
