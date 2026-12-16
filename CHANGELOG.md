@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-16_231725_1797459445: Author name, push timing, cloud storage item
+
+- Package metadata names the author: `authors = ["Duke Corp 1996"]` in the workspace and
+  the fuzz crate.
+- The owner decided to keep the repository local until something is runnable; the first CI
+  run moves to that push.
+- New open design item in `docs/BACKLOG.md`: cloud storage through file providers
+  (OneDrive, Dropbox, Google Drive, iCloud Drive), to settle in M5 and again for iPhone.
+  Direct provider APIs would need a new decision against D1.
+
 ## 2026-12-16_230958_1797458998: M1 engine read, built in one SWAT push
 
 The Rust workspace now reads KeePass databases. Built by an orchestrating agent with five

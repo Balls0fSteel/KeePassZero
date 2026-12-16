@@ -53,6 +53,25 @@ reach the socket in the app-group container.
 USB HID versus smart-card (CCID) access, which entitlements each needs in the sandbox, and
 which the App Store accepts. NFC and USB-C on iOS for later.
 
+### Cloud storage through file providers (settle in M5, again for iPhone)
+
+Most people keep the database in OneDrive, Dropbox, Google Drive or iCloud Drive and open it
+on several devices. D1 rules out network code in the app, so we reach those services only
+through the system: the provider's own app supplies a File Provider extension, and we open
+the file with a security-scoped bookmark and coordinated reads and writes (ARCHITECTURE.md,
+D11). That path is known to be uneven across providers: files that are not downloaded yet
+or are evicted to save space, a stale local copy served while offline, conflict copies
+instead of a coordinated replace, bookmarks that stop resolving after a provider update,
+and the AutoFill extension (M6) needing the file when the provider's app has not run.
+
+To settle: test the Mac, and later iPhone, against OneDrive, Dropbox and Google Drive as
+well as iCloud Drive (open, edit on two devices, offline, eviction, AutoFill access); show
+plainly when the copy we read may be stale and when the last save reached the provider;
+keep a local cached copy so the database opens offline; merge on external change (D11).
+If a provider still cannot be made reliable, talking to its service directly would be
+network use and needs a new decision against D1 (opt-in, off by default); do not add it
+without one.
+
 ### Distribution (owner's decision, needed by M9, useful by M4)
 
 Mac App Store and TestFlight, or signed direct download, or both. Affects entitlements,

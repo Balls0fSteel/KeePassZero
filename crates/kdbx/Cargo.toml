@@ -2,6 +2,7 @@
 name = "kpz-kdbx"
 description = "KDBX container: header, key composition, KDFs, ciphers, block streams, inner header, XML"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
