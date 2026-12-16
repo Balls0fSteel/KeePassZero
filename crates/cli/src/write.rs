@@ -1,0 +1,318 @@
+//! Commands that write (M2): create, edit, merge, passwd, verify.
+//!
+//! Every save goes through `kpz-store` (D11): written to a temporary file, read back and
+//! checked to open to the same vault, then put in place atomically, with optional rolling
+//! backups. When another app changed the file since it was read, the newer file is merged
+//! in first and the save is tried again.
+
+use std::io::{BufRead, Read};
+use std::path::Path;
+use std::process::ExitCode;
+
+use kpz_core::{MergeReport, NewDatabase, SaveError, Timestamp, Vault, VaultSaveOptions};
+use kpz_kdbx::CompositeKey;
+use kpz_kdbx::crypto::cipher::Cipher;
+use kpz_kdbx::crypto::kdf::Kdf;
+use kpz_kdbx::header::Compression;
+use kpz_store::{Backups, FileIdentity, StoreError};
+use zeroize::Zeroizing;
+
+use crate::{Args, credentials, exit_code};
+
+/// Provisional default for new databases until M2 measures the AutoFill budget
+/// (KDBX.md, "New databases"): Argon2id, 64 MiB, 2 iterations, 2 lanes.
+const DEFAULT_KDF: (u64, u64, u32) = (64 << 20, 2, 2);
+
+pub(crate) fn run(args: &Args) -> ExitCode {
+    let result = match args.command.as_str() {
+        "create" => create(args),
+        "edit" => edit(args),
+        "merge" => merge(args),
+        "passwd" => passwd(args),
+        "verify" => verify(args),
+        _ => Err(Failure::usage()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(f) => {
+            eprintln!("kpz: {}", f.message);
+            f.code
+        }
+    }
+}
+
+/// A message safe to print (no path, no content) and an exit code.
+struct Failure {
+    message: String,
+    code: ExitCode,
+}
+
+impl Failure {
+    fn other(message: impl Into<String>) -> Self {
+        Failure {
+            message: message.into(),
+            code: ExitCode::from(5),
+        }
+    }
+    fn usage() -> Self {
+        Failure {
+            message: "unknown command".into(),
+            code: ExitCode::from(1),
+        }
+    }
+}
+
+impl From<kpz_kdbx::Error> for Failure {
+    fn from(e: kpz_kdbx::Error) -> Self {
+        Failure {
+            message: e.to_string(),
+            code: exit_code(&e),
+        }
+    }
+}
+
+impl From<SaveError> for Failure {
+    fn from(e: SaveError) -> Self {
+        match e {
+            SaveError::Kdbx(k) => k.into(),
+            SaveError::UpgradeNotAllowed => {
+                Failure::other("this is a KDBX 3.1 database; saving converts it to KDBX 4.1 (add --upgrade)")
+            }
+            other => Failure::other(other.to_string()),
+        }
+    }
+}
+
+impl From<StoreError> for Failure {
+    fn from(e: StoreError) -> Self {
+        Failure::other(e.to_string())
+    }
+}
+
+fn now() -> Timestamp {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    Timestamp::from_unix(secs).unwrap_or(Timestamp::YEAR_ONE)
+}
+
+fn backups(args: &Args) -> Option<Backups> {
+    args.backups.as_ref().map(|dir| Backups {
+        dir: dir.clone(),
+        keep: args.keep.unwrap_or(3),
+    })
+}
+
+/// The rest of stdin (after any password lines), as the change script.
+fn read_script() -> Result<Zeroizing<String>, Failure> {
+    let mut s = Zeroizing::new(String::new());
+    std::io::stdin()
+        .lock()
+        .read_to_string(&mut s)
+        .map_err(|_| Failure::other("cannot read the change script from stdin"))?;
+    Ok(s)
+}
+
+/// New credentials: password from the next stdin line (`--password-stdin`) or a prompt
+/// asked twice; `--new-key-file` adds a key file; `--new-no-password` leaves out the
+/// password.
+fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
+    let mut key = CompositeKey::new();
+    if !args.new_no_password {
+        let password: Zeroizing<String> = if args.password_stdin {
+            let mut line = Zeroizing::new(String::new());
+            std::io::stdin()
+                .lock()
+                .read_line(&mut line)
+                .map_err(|_| Failure::other("cannot read the new password from stdin"))?;
+            let t = line.strip_suffix('\n').unwrap_or(&line);
+            Zeroizing::new(t.strip_suffix('\r').unwrap_or(t).to_owned())
+        } else {
+            let a = Zeroizing::new(
+                rpassword::prompt_password("New password: ")
+                    .map_err(|_| Failure::other("cannot read the password"))?,
+            );
+            let b = Zeroizing::new(
+                rpassword::prompt_password("Repeat: ")
+                    .map_err(|_| Failure::other("cannot read the password"))?,
+            );
+            if a != b {
+                return Err(Failure::other("the passwords differ"));
+            }
+            a
+        };
+        key = key.with_password(password.as_bytes());
+    }
+    if let Some(path) = &args.new_key_file {
+        let bytes =
+            Zeroizing::new(std::fs::read(path).map_err(|_| Failure::other("cannot read the key file"))?);
+        key = key.with_key_file(&bytes)?;
+    }
+    if key.is_empty() {
+        return Err(Failure::other("the new credentials are empty"));
+    }
+    Ok(key)
+}
+
+fn parse_cipher(s: Option<&str>) -> Result<Cipher, Failure> {
+    Ok(match s.unwrap_or("chacha20") {
+        "chacha20" => Cipher::ChaCha20,
+        "aes" => Cipher::Aes256Cbc,
+        "twofish" => Cipher::TwofishCbc,
+        _ => return Err(Failure::other("unknown cipher (chacha20, aes, twofish)")),
+    })
+}
+
+/// `argon2id:<MiB>:<iterations>:<lanes>` or `aes:<rounds>`.
+fn parse_kdf(s: Option<&str>) -> Result<Kdf, Failure> {
+    let bad = || Failure::other("bad --kdf (argon2id:<MiB>:<iterations>:<lanes> or aes:<rounds>)");
+    let Some(s) = s else {
+        let (m, i, p) = DEFAULT_KDF;
+        return Ok(Kdf::new_argon2id(m, i, p)?);
+    };
+    let parts: Vec<&str> = s.split(':').collect();
+    match parts.as_slice() {
+        ["argon2id", m, i, p] => {
+            let m: u64 = m.parse().map_err(|_| bad())?;
+            let i: u64 = i.parse().map_err(|_| bad())?;
+            let p: u32 = p.parse().map_err(|_| bad())?;
+            Ok(Kdf::new_argon2id(m.checked_mul(1 << 20).ok_or_else(bad)?, i, p)?)
+        }
+        ["aes", r] => Ok(Kdf::new_aes(r.parse().map_err(|_| bad())?)?),
+        _ => Err(bad()),
+    }
+}
+
+/// Encrypt, then save through `kpz-store`. When the file changed since `identity` was
+/// taken, merge the file as it is now into `vault` and try once more.
+fn save(
+    path: &Path,
+    vault: &mut Vault,
+    key: &CompositeKey,
+    identity: Option<&FileIdentity>,
+    args: &Args,
+) -> Result<(), Failure> {
+    let options = VaultSaveOptions {
+        allow_upgrade: args.upgrade,
+        ..VaultSaveOptions::default()
+    };
+    let backups = backups(args);
+    let mut expected = identity.cloned();
+    for attempt in 0..2 {
+        let bytes = vault.save(key, &options)?;
+        let v: &Vault = vault;
+        match kpz_store::save(path, &bytes, expected.as_ref(), backups.as_ref(), |b| {
+            v.verify_saved(b, key).is_ok()
+        }) {
+            Ok(_) => return Ok(()),
+            Err(StoreError::Changed) if attempt == 0 => {
+                let loaded = kpz_store::load(path)?;
+                let theirs = Vault::open(&loaded.bytes, key)?;
+                let report = vault
+                    .merge(&theirs, now())
+                    .map_err(|e| Failure::other(e.to_string()))?;
+                print_report("merged changes made meanwhile", &report);
+                expected = Some(loaded.identity);
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(Failure::other("the file keeps changing; nothing was saved"))
+}
+
+fn print_report(what: &str, r: &MergeReport) {
+    println!(
+        "{what}\tentries +{} ~{} >{} -{}\tgroups +{} ~{} >{} -{}\thistory +{}",
+        r.entries_added,
+        r.entries_updated,
+        r.entries_moved,
+        r.entries_deleted,
+        r.groups_added,
+        r.groups_updated,
+        r.groups_moved,
+        r.groups_deleted,
+        r.history_added
+    );
+}
+
+fn create(args: &Args) -> Result<(), Failure> {
+    if args.file.exists() {
+        return Err(Failure::other("the file exists; create does not overwrite"));
+    }
+    let key = new_credentials(args)?;
+    let db = NewDatabase {
+        name: "Database".to_owned(),
+        cipher: parse_cipher(args.cipher.as_deref())?,
+        kdf: parse_kdf(args.kdf.as_deref())?,
+        compression: Compression::Gzip,
+    };
+    let now = now();
+    let mut vault = Vault::create(db, now).map_err(|e| Failure::other(e.to_string()))?;
+    if args.script {
+        let script = read_script()?;
+        for line in crate::script::apply(&mut vault, &script, now).map_err(Failure::other)? {
+            println!("{line}");
+        }
+    }
+    save(&args.file, &mut vault, &key, None, args)
+}
+
+fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure> {
+    let loaded = kpz_store::load(&args.file)?;
+    let key = credentials(args).map_err(Failure::other)?;
+    let vault = Vault::open(&loaded.bytes, &key)?;
+    Ok((loaded, key, vault))
+}
+
+fn edit(args: &Args) -> Result<(), Failure> {
+    let (loaded, key, mut vault) = load(args)?;
+    let script = read_script()?;
+    for line in crate::script::apply(&mut vault, &script, now()).map_err(Failure::other)? {
+        println!("{line}");
+    }
+    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+}
+
+fn merge(args: &Args) -> Result<(), Failure> {
+    let (loaded, key, mut vault) = load(args)?;
+    let other_path = args.other.as_ref().ok_or_else(Failure::usage)?;
+    let other_bytes =
+        std::fs::read(other_path).map_err(|_| Failure::other("cannot read the other database file"))?;
+    let other = Vault::open(&other_bytes, &key)?;
+    let report = vault
+        .merge(&other, now())
+        .map_err(|e| Failure::other(e.to_string()))?;
+    print_report("merged", &report);
+    if !report.changed() {
+        return Ok(());
+    }
+    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+}
+
+fn passwd(args: &Args) -> Result<(), Failure> {
+    let (loaded, _old, mut vault) = load(args)?;
+    let key = new_credentials(args)?;
+    vault.credentials_changed(now());
+    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+}
+
+/// Open the file, then save it in memory and check the result reads back the same. Writes
+/// nothing.
+fn verify(args: &Args) -> Result<(), Failure> {
+    let (_loaded, key, vault) = load(args)?;
+    let options = VaultSaveOptions {
+        allow_upgrade: true,
+        ..VaultSaveOptions::default()
+    };
+    let bytes = vault.save(&key, &options)?;
+    vault.verify_saved(&bytes, &key)?;
+    let c = vault.counts();
+    println!("ok\tgroups {}\tentries {}", c.groups, c.entries);
+    if c.duplicate_uuids > 0 {
+        println!("duplicate uuids\t{}", c.duplicate_uuids);
+    }
+    if c.damaged_attachments > 0 {
+        println!("damaged attachments\t{}", c.damaged_attachments);
+    }
+    Ok(())
+}

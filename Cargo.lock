@@ -468,6 +468,7 @@ version = "0.1.0"
 dependencies = [
  "kpz-core",
  "kpz-kdbx",
+ "kpz-store",
  "rpassword",
  "zeroize",
 ]

@@ -108,7 +108,7 @@ fn ls(vault: &Vault, all: bool) -> ExitCode {
 /// Find an entry by 32-hex-digit UUID, by `Group/Sub/Title` with or without the root
 /// group's name, or by a title alone. More than one match is an error, a duplicated UUID
 /// included (KeePass files can hold one; it is reported, never repaired).
-fn find<'v>(vault: &'v Vault, target: &str) -> Result<EntryItem<'v>, String> {
+pub(crate) fn find<'v>(vault: &'v Vault, target: &str) -> Result<EntryItem<'v>, String> {
     let id = Uuid::from_hex(target);
     let mut matches: Vec<EntryItem<'v>> = vault
         .entries(true)

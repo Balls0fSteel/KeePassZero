@@ -4,7 +4,14 @@
 //! kpz info <file>                          format, cipher, KDF; counts when a key is given
 //! kpz ls   <file> [--all]                  groups and entries (no secrets)
 //! kpz show <file> <entry> [--reveal]       one entry; secrets only with --reveal
+//! kpz create <file> [--kdf ..] [--cipher ..] [--script]   new database
+//! kpz edit   <file>                        apply a change script from stdin
+//! kpz merge  <file> <other-file>           merge the other file into this one
+//! kpz passwd <file>                        change the credentials
+//! kpz verify <file>                        open, save in memory, check it reads back
 //! ```
+//!
+//! Writing commands save through `kpz-store` (verified, atomic, optional `--backups`).
 //!
 //! Credentials: the password is read from a prompt without echo, or from the first line of
 //! stdin with `--password-stdin`. It is never taken from an argument. `--key-file <path>`
@@ -15,6 +22,8 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 mod commands;
+mod script;
+mod write;
 
 use std::ffi::OsString;
 use std::io::BufRead;
@@ -28,12 +37,33 @@ const USAGE: &str = "usage:
   kpz info <file> [credentials]
   kpz ls   <file> [--all] [credentials]
   kpz show <file> <entry-uuid-or-path> [--reveal] [credentials]
+  kpz create <file> [new credentials] [--kdf SPEC] [--cipher NAME] [--script]
+  kpz edit   <file> [credentials] [save options]      change script on stdin
+  kpz merge  <file> <other-file> [credentials] [save options]
+  kpz passwd <file> [credentials] [new credentials] [save options]
+  kpz verify <file> [credentials]
 
 credentials:
   (default)          prompt for the password
   --password-stdin   read the password from the first line of stdin
   --key-file <path>  add a key file
-  --no-password      no password part (key file only)";
+  --no-password      no password part (key file only)
+
+new credentials (create, passwd):
+  (default)              prompt twice; with --password-stdin the next stdin line
+  --new-key-file <path>  add a key file
+  --new-no-password      no password part
+
+save options:
+  --backups <dir>    keep rolling backups of the replaced file there
+  --keep <n>         how many backups (default 3)
+  --upgrade          allow saving a KDBX 3.1 database as KDBX 4.1
+
+create:
+  --kdf argon2id:<MiB>:<iterations>:<lanes> | aes:<rounds>
+  --cipher chacha20 | aes | twofish
+  --script           read a change script from stdin after the password
+change script: see `kpz edit`; one tab-separated change per line";
 
 /// Exit codes: 0 ok, 1 usage, 2 wrong key, 3 damaged, 4 unsupported, 5 other error.
 pub(crate) fn exit_code(err: &kpz_kdbx::Error) -> ExitCode {
@@ -57,10 +87,20 @@ pub(crate) struct Args {
     pub password_stdin: bool,
     pub no_password: bool,
     pub key_file: Option<PathBuf>,
+    /// `merge`: the other database.
+    pub other: Option<PathBuf>,
+    pub new_key_file: Option<PathBuf>,
+    pub new_no_password: bool,
+    pub backups: Option<PathBuf>,
+    pub keep: Option<usize>,
+    pub upgrade: bool,
+    pub kdf: Option<String>,
+    pub cipher: Option<String>,
+    pub script: bool,
 }
 
 enum Parsed {
-    Run(Args),
+    Run(Box<Args>),
     Help,
     /// A fixed message: arguments are never echoed (one may be a password typed by mistake).
     Usage(&'static str),
@@ -68,7 +108,7 @@ enum Parsed {
 
 fn parse_args(raw: impl IntoIterator<Item = OsString>) -> Parsed {
     match parse_inner(raw) {
-        Ok(Some(args)) => Parsed::Run(args),
+        Ok(Some(args)) => Parsed::Run(Box::new(args)),
         Ok(None) => Parsed::Help,
         Err(msg) => Parsed::Usage(msg),
     }
@@ -92,6 +132,35 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
             "--password-stdin" => args.password_stdin = true,
             "--no-password" => args.no_password = true,
             "--key-file" => args.key_file = Some(PathBuf::from(it.next().ok_or("--key-file needs a path")?)),
+            "--new-key-file" => {
+                args.new_key_file = Some(PathBuf::from(it.next().ok_or("--new-key-file needs a path")?));
+            }
+            "--new-no-password" => args.new_no_password = true,
+            "--backups" => args.backups = Some(PathBuf::from(it.next().ok_or("--backups needs a folder")?)),
+            "--keep" => {
+                let n = it.next().ok_or("--keep needs a number")?;
+                args.keep = Some(
+                    n.to_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("--keep needs a number")?,
+                );
+            }
+            "--upgrade" => args.upgrade = true,
+            "--script" => args.script = true,
+            "--kdf" => {
+                args.kdf = Some(
+                    it.next()
+                        .and_then(|s| s.into_string().ok())
+                        .ok_or("--kdf needs a value")?,
+                )
+            }
+            "--cipher" => {
+                args.cipher = Some(
+                    it.next()
+                        .and_then(|s| s.into_string().ok())
+                        .ok_or("--cipher needs a value")?,
+                );
+            }
             "-h" | "--help" => return Ok(None),
             t if t == "-p"
                 || t.starts_with("--password")
@@ -110,10 +179,14 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         .into_string()
         .map_err(|_| "unknown command")?;
     args.file = PathBuf::from(pos.next().ok_or("missing file")?);
-    args.target = match pos.next() {
-        Some(t) => Some(t.into_string().map_err(|_| "the entry must be valid UTF-8")?),
-        None => None,
-    };
+    if args.command == "merge" {
+        args.other = Some(PathBuf::from(pos.next().ok_or("merge needs the other file")?));
+    } else {
+        args.target = match pos.next() {
+            Some(t) => Some(t.into_string().map_err(|_| "the entry must be valid UTF-8")?),
+            None => None,
+        };
+    }
     if pos.next().is_some() {
         return Err("too many arguments");
     }
@@ -122,13 +195,21 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         "info" | "ls" => {}
         "show" if args.target.is_none() => return Err("show needs an entry"),
         "show" => {}
+        "create" | "edit" | "passwd" | "verify" if args.target.is_some() => return Err("too many arguments"),
+        "create" | "edit" | "passwd" | "verify" | "merge" => {}
         _ => return Err("unknown command"),
     }
     if args.no_password && args.password_stdin {
         return Err("--no-password and --password-stdin exclude each other");
     }
-    if args.no_password && args.key_file.is_none() {
+    if args.no_password && args.key_file.is_none() && args.command != "create" {
         return Err("--no-password needs --key-file");
+    }
+    if args.new_no_password && args.new_key_file.is_none() {
+        return Err("--new-no-password needs --new-key-file");
+    }
+    if args.command == "create" && (args.no_password || args.key_file.is_some()) {
+        return Err("create takes new credentials (--new-key-file, --new-no-password)");
     }
     Ok(Some(args))
 }
@@ -171,6 +252,12 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if matches!(
+        args.command.as_str(),
+        "create" | "edit" | "merge" | "passwd" | "verify"
+    ) {
+        return write::run(&args);
+    }
     // Paths are not echoed: a database path is private (AGENTS.md, rule 4).
     let bytes = match std::fs::read(&args.file) {
         Ok(b) => b,
@@ -193,7 +280,7 @@ mod tests {
 
     fn run(s: &str) -> Args {
         match p(s) {
-            Parsed::Run(a) => a,
+            Parsed::Run(a) => *a,
             _ => panic!("expected a run"),
         }
     }
