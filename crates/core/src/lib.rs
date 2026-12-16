@@ -19,7 +19,6 @@ mod xmlutil;
 mod edit;
 mod merge;
 mod save;
-#[allow(dead_code)] // M2 skeleton: used by edit, save and merge as they are filled in
 mod tree;
 
 #[cfg(test)]

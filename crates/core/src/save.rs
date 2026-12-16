@@ -1,9 +1,14 @@
 //! Saving a vault (M2): the model back to a KDBX 4.1 container (D4), and the check that
 //! saved bytes open to the same vault (D11, SECURITY_DESIGN.md "Saving" step 3).
 
+use kpz_kdbx::header::Version;
 use kpz_kdbx::{CompositeKey, Kdbx, SaveOptions};
 
-use crate::vault::Vault;
+use crate::edit::GENERATOR;
+use crate::model::{Attachment, CustomData, Entry, Group, KeePassFile, Times};
+use crate::time::Time;
+use crate::uuid::Uuid;
+use crate::vault::{V3Binary, Vault};
 
 /// Why a save was refused or failed. Holds no content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,19 +59,203 @@ impl Vault {
     /// and `Meta/Binaries` removed, `Meta/Generator` naming this app; everything else as
     /// read (D4).
     pub fn to_kdbx4(&self) -> Kdbx {
-        unimplemented!("M2 save")
+        let v = self.converted();
+        Kdbx {
+            document: v.to_document(),
+            header: v.header,
+            inner_header: v.inner_header,
+        }
     }
 
     /// Serialize and encrypt as KDBX 4.1.
     pub fn save(&self, key: &CompositeKey, options: &VaultSaveOptions) -> Result<Vec<u8>, SaveError> {
-        let _ = (key, options);
-        unimplemented!("M2 save")
+        if self.needs_upgrade() && !options.allow_upgrade {
+            return Err(SaveError::UpgradeNotAllowed);
+        }
+        Ok(kpz_kdbx::save(&self.to_kdbx4(), key, &options.kdbx)?)
     }
 
     /// Open `bytes` with `key` and check they hold this vault: same counts, same entry and
     /// group UUIDs. For the safe-save sequence (D11).
+    ///
+    /// Counts are compared with this vault as a save writes it ([`Vault::to_kdbx4`]):
+    /// binaries added since the file was read and no longer referenced are not written.
     pub fn verify_saved(&self, bytes: &[u8], key: &CompositeKey) -> Result<(), SaveError> {
-        let _ = (bytes, key);
-        unimplemented!("M2 save")
+        let saved = Vault::open(bytes, key)?;
+        let expected = self.converted();
+        if saved.counts() != expected.counts() || saved.ids() != expected.ids() {
+            return Err(SaveError::VerifyFailed);
+        }
+        Ok(())
+    }
+
+    /// Group and entry UUIDs (current objects), each list sorted.
+    fn ids(&self) -> (Vec<Option<Uuid>>, Vec<Option<Uuid>>) {
+        let mut groups: Vec<Option<Uuid>> = self.groups().iter().map(|g| g.group.uuid).collect();
+        let mut entries: Vec<Option<Uuid>> = self.entries(true).iter().map(|e| e.entry.uuid).collect();
+        groups.sort();
+        entries.sort();
+        (groups, entries)
+    }
+
+    /// A copy of this vault converted to KDBX 4.1 form (see [`Vault::to_kdbx4`]).
+    fn converted(&self) -> Vault {
+        let mut v = Vault {
+            header: self.header.clone(),
+            inner_header: self.inner_header.clone(),
+            file: self.file.clone(),
+            v3_pool: self
+                .v3_pool
+                .iter()
+                .map(|b| V3Binary {
+                    id: b.id.clone(),
+                    data: b.data.clone(),
+                })
+                .collect(),
+            pool_original: self.pool_original,
+        };
+        v.ensure_kdbx4_pool();
+        v.drop_unused_binaries();
+        times_file(&mut v.file);
+        if let Some(m) = v.file.meta.as_mut() {
+            m.header_hash = None;
+            m.binaries = None;
+            m.generator = Some(GENERATOR.to_owned());
+        }
+        v.header.version = Version { major: 4, minor: 1 };
+        // KDBX 3.1 records that have no place in a 4.1 header.
+        v.header.stream_start_bytes = None;
+        v.header.inner_stream = None;
+        v
+    }
+
+    /// Drop binaries added since the file was read (index >= `pool_original`) that no
+    /// entry or history version refers to, and renumber the references. Binaries present
+    /// when the file was read stay even when unreferenced (D4).
+    fn drop_unused_binaries(&mut self) {
+        let Some(ih) = self.inner_header.as_mut() else {
+            return;
+        };
+        let mut used = vec![false; ih.binaries.len()];
+        for_each_attachment(&mut self.file.root.group, &mut |a| {
+            if let Some(slot) = a.pool_index.and_then(|i| used.get_mut(i)) {
+                *slot = true;
+            }
+        });
+        let mut map: Vec<Option<usize>> = Vec::with_capacity(used.len());
+        let mut next = 0;
+        for (i, u) in used.iter().enumerate() {
+            if *u || i < self.pool_original {
+                map.push(Some(next));
+                next += 1;
+            } else {
+                map.push(None);
+            }
+        }
+        if next == used.len() {
+            return;
+        }
+        let mut i = 0;
+        ih.binaries.retain(|_| {
+            let keep = map.get(i).copied().flatten().is_some();
+            i += 1;
+            keep
+        });
+        for_each_attachment(&mut self.file.root.group, &mut |a| {
+            let Some(new) = a.pool_index.and_then(|i| map.get(i).copied().flatten()) else {
+                return;
+            };
+            if a.pool_index != Some(new) {
+                a.pool_index = Some(new);
+                for (k, v) in &mut a.value_attrs {
+                    if k == "Ref" {
+                        *v = new.to_string();
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn for_each_attachment(g: &mut Group, f: &mut dyn FnMut(&mut Attachment)) {
+    fn entry(e: &mut Entry, f: &mut dyn FnMut(&mut Attachment)) {
+        e.attachments.iter_mut().for_each(&mut *f);
+        if let Some(h) = &mut e.history {
+            for old in &mut h.entries {
+                entry(old, f);
+            }
+        }
+    }
+    for e in &mut g.entries {
+        entry(e, f);
+    }
+    for c in &mut g.groups {
+        for_each_attachment(c, f);
+    }
+}
+
+// ---------------------------------------------------------------- times to KDBX 4 form
+
+/// A parsed time in the KDBX 4 encoding; an unparsed one stays as read.
+fn t4(t: &mut Option<Time>) {
+    if let Some(ts) = t.as_ref().and_then(Time::value) {
+        *t = Some(Time::kdbx4(ts));
+    }
+}
+
+fn times_times(t: &mut Option<Times>) {
+    if let Some(t) = t {
+        t4(&mut t.last_modification_time);
+        t4(&mut t.creation_time);
+        t4(&mut t.last_access_time);
+        t4(&mut t.expiry_time);
+        t4(&mut t.location_changed);
+    }
+}
+
+fn times_custom_data(d: &mut Option<CustomData>) {
+    if let Some(d) = d {
+        for i in &mut d.items {
+            t4(&mut i.last_modification_time);
+        }
+    }
+}
+
+fn times_entry(e: &mut Entry) {
+    times_times(&mut e.times);
+    times_custom_data(&mut e.custom_data);
+    if let Some(h) = &mut e.history {
+        h.entries.iter_mut().for_each(times_entry);
+    }
+}
+
+fn times_group(g: &mut Group) {
+    times_times(&mut g.times);
+    times_custom_data(&mut g.custom_data);
+    g.entries.iter_mut().for_each(times_entry);
+    g.groups.iter_mut().for_each(times_group);
+}
+
+fn times_file(f: &mut KeePassFile) {
+    if let Some(m) = &mut f.meta {
+        t4(&mut m.settings_changed);
+        t4(&mut m.database_name_changed);
+        t4(&mut m.database_description_changed);
+        t4(&mut m.default_user_name_changed);
+        t4(&mut m.master_key_changed);
+        t4(&mut m.recycle_bin_changed);
+        t4(&mut m.entry_templates_group_changed);
+        if let Some(icons) = &mut m.custom_icons {
+            for i in &mut icons.icons {
+                t4(&mut i.last_modification_time);
+            }
+        }
+        times_custom_data(&mut m.custom_data);
+    }
+    times_group(&mut f.root.group);
+    if let Some(d) = &mut f.root.deleted_objects {
+        for o in &mut d.objects {
+            t4(&mut o.deletion_time);
+        }
     }
 }

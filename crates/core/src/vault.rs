@@ -29,7 +29,6 @@ pub struct Vault {
     pub(crate) v3_pool: Vec<V3Binary>,
     /// Pool size when the file was read. Binaries below this index are kept on save even
     /// when nothing refers to them (D4); unreferenced ones added since are dropped.
-    #[allow(dead_code)] // M2 skeleton: read by save
     pub(crate) pool_original: usize,
 }
 
