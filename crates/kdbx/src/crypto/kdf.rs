@@ -1,8 +1,31 @@
 //! Key derivation: AES-KDF (KDBX 3.1 and 4), Argon2d and Argon2id (KDBX 4).
 
-use crate::error::Result;
+use crate::error::{Error, Result, Unsupported};
+use crate::limits::{MAX_ARGON2_LANES, MAX_ARGON2_MEMORY};
 use crate::secret::{Key32, SecretBytes};
-use crate::variant::VariantDictionary;
+use crate::variant::{VariantDictionary, VariantValue};
+use aes::cipher::{BlockCipherEncrypt, KeyInit};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+/// KDF identifiers (`$UUID` in the KDBX 4 `KdfParameters`). KDBX 4 files write the first
+/// AES-KDF id; the second is the one KDBX 3.1 uses and is accepted as the same KDF.
+const UUID_AES_KDBX4: [u8; 16] = [
+    0x7c, 0x02, 0xbb, 0x82, 0x79, 0xa7, 0x4a, 0xc0, 0x92, 0x7d, 0x11, 0x4a, 0x00, 0x64, 0x82, 0x38,
+];
+const UUID_AES_KDBX3: [u8; 16] = [
+    0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea,
+];
+const UUID_ARGON2D: [u8; 16] = [
+    0xef, 0x63, 0x6d, 0xdf, 0x8c, 0x29, 0x44, 0x4b, 0x91, 0xf7, 0xa9, 0xa4, 0x03, 0xe3, 0x0a, 0x0c,
+];
+const UUID_ARGON2ID: [u8; 16] = [
+    0x9e, 0x29, 0x8b, 0x19, 0x56, 0xdb, 0x47, 0x73, 0xb2, 0x3d, 0xfc, 0x3e, 0xc6, 0xf0, 0xa1, 0xe6,
+];
+
+/// Sanity caps for values the limits module does not cover.
+const MAX_AES_ROUNDS: u64 = 1 << 40;
+const MAX_ARGON2_ITERATIONS: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Argon2Kind {
@@ -33,18 +56,407 @@ impl Kdf {
     /// Read the KDBX 4 `KdfParameters` dictionary. Unknown `$UUID` gives `Unsupported::Kdf`;
     /// parameters beyond [`crate::limits`] give `LimitExceeded` or `Unsupported::KdfParameter`.
     pub fn from_variant(dict: &VariantDictionary) -> Result<Self> {
-        let _ = dict;
-        todo!("worker: crypto")
+        let uuid = match dict.get("$UUID") {
+            Some(VariantValue::Bytes(b)) => <[u8; 16]>::try_from(b.as_slice())
+                .map_err(|_| Error::Unsupported(Unsupported::KdfParameter("$UUID")))?,
+            _ => return Err(Error::Unsupported(Unsupported::KdfParameter("$UUID"))),
+        };
+        match uuid {
+            UUID_AES_KDBX4 | UUID_AES_KDBX3 => {
+                let seed = match dict.get("S") {
+                    Some(VariantValue::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice())
+                        .map_err(|_| Error::Unsupported(Unsupported::KdfParameter("S")))?,
+                    _ => return Err(Error::Unsupported(Unsupported::KdfParameter("S"))),
+                };
+                let rounds = get_u64(dict, "R")?;
+                if rounds == 0 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("R")));
+                }
+                if rounds > MAX_AES_ROUNDS {
+                    return Err(Error::LimitExceeded("AES-KDF rounds"));
+                }
+                Ok(Kdf::Aes { seed, rounds })
+            }
+            UUID_ARGON2D | UUID_ARGON2ID => {
+                let kind = if uuid == UUID_ARGON2D {
+                    Argon2Kind::D
+                } else {
+                    Argon2Kind::Id
+                };
+                let salt = match dict.get("S") {
+                    Some(VariantValue::Bytes(b)) => b.clone(),
+                    _ => return Err(Error::Unsupported(Unsupported::KdfParameter("S"))),
+                };
+                if salt.len() < 8 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("S")));
+                }
+                if salt.len() > crate::limits::MAX_HEADER_FIELD {
+                    return Err(Error::LimitExceeded("Argon2 salt"));
+                }
+                let iterations = get_u64(dict, "I")?;
+                if iterations == 0 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("I")));
+                }
+                if iterations > MAX_ARGON2_ITERATIONS {
+                    return Err(Error::LimitExceeded("Argon2 iterations"));
+                }
+                let memory = get_u64(dict, "M")?;
+                if memory > MAX_ARGON2_MEMORY {
+                    return Err(Error::LimitExceeded("Argon2 memory"));
+                }
+                // The argon2 crate counts KiB; a byte count that is not a whole number of
+                // KiB would silently change the result, so it is refused.
+                if memory < 8 * 1024 || memory % 1024 != 0 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("M")));
+                }
+                let parallelism = u32::try_from(get_u64(dict, "P")?)
+                    .map_err(|_| Error::LimitExceeded("Argon2 parallelism"))?;
+                if parallelism == 0 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("P")));
+                }
+                if parallelism > MAX_ARGON2_LANES {
+                    return Err(Error::LimitExceeded("Argon2 parallelism"));
+                }
+                // Each lane needs at least 8 blocks (KiB).
+                if memory / 1024 < u64::from(parallelism) * 8 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("M")));
+                }
+                let version = u32::try_from(get_u64(dict, "V")?)
+                    .map_err(|_| Error::Unsupported(Unsupported::KdfParameter("V")))?;
+                if version != 0x10 && version != 0x13 {
+                    return Err(Error::Unsupported(Unsupported::KdfParameter("V")));
+                }
+                let secret = match dict.get("K") {
+                    None => None,
+                    Some(VariantValue::Bytes(b)) if b.is_empty() => None,
+                    Some(VariantValue::Bytes(b)) => Some(SecretBytes::new(b.clone())),
+                    Some(_) => return Err(Error::Unsupported(Unsupported::KdfParameter("K"))),
+                };
+                let assoc = match dict.get("A") {
+                    None => None,
+                    Some(VariantValue::Bytes(b)) if b.is_empty() => None,
+                    Some(VariantValue::Bytes(b)) => Some(b.clone()),
+                    Some(_) => return Err(Error::Unsupported(Unsupported::KdfParameter("A"))),
+                };
+                Ok(Kdf::Argon2 {
+                    kind,
+                    salt,
+                    iterations,
+                    memory,
+                    parallelism,
+                    version,
+                    secret,
+                    assoc,
+                })
+            }
+            other => Err(Error::Unsupported(Unsupported::Kdf(other))),
+        }
     }
 
     /// Short human description for `kpz info`, e.g. "Argon2id, 64 MiB, 2 iterations, 2 lanes".
     pub fn describe(&self) -> String {
-        todo!("worker: crypto")
+        match self {
+            Kdf::Aes { rounds, .. } => format!("AES-KDF, {rounds} rounds"),
+            Kdf::Argon2 {
+                kind,
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => {
+                let name = match kind {
+                    Argon2Kind::D => "Argon2d",
+                    Argon2Kind::Id => "Argon2id",
+                };
+                let mem = if memory % (1 << 20) == 0 {
+                    format!("{} MiB", memory >> 20)
+                } else {
+                    format!("{} KiB", memory >> 10)
+                };
+                let it = if *iterations == 1 {
+                    "iteration"
+                } else {
+                    "iterations"
+                };
+                let lanes = if *parallelism == 1 { "lane" } else { "lanes" };
+                format!("{name}, {mem}, {iterations} {it}, {parallelism} {lanes}")
+            }
+        }
     }
 
     /// Composite key -> transformed key. CPU and memory heavy; callers run it off the UI thread.
     pub fn transform(&self, composite: &Key32) -> Result<Key32> {
-        let _ = composite;
-        todo!("worker: crypto")
+        match self {
+            Kdf::Aes { seed, rounds } => {
+                let cipher = aes::Aes256::new(&(*seed).into());
+                let (lo, hi) = composite.split_at(16);
+                let mut a = Zeroizing::new([0u8; 16]);
+                let mut b = Zeroizing::new([0u8; 16]);
+                a.copy_from_slice(lo);
+                b.copy_from_slice(hi);
+                for _ in 0..*rounds {
+                    // Both halves are encrypted independently (ECB), `rounds` times.
+                    cipher.encrypt_block((&mut *a).into());
+                    cipher.encrypt_block((&mut *b).into());
+                }
+                let mut h = Sha256::new();
+                h.update(*a);
+                h.update(*b);
+                Ok(Zeroizing::new(h.finalize().into()))
+            }
+            Kdf::Argon2 {
+                kind,
+                salt,
+                iterations,
+                memory,
+                parallelism,
+                version,
+                secret,
+                assoc,
+            } => {
+                let bad = |p| Error::Unsupported(Unsupported::KdfParameter(p));
+                let m_kib = u32::try_from(memory >> 10).map_err(|_| bad("M"))?;
+                let t = u32::try_from(*iterations).map_err(|_| bad("I"))?;
+                let mut pb = argon2::ParamsBuilder::new();
+                pb.m_cost(m_kib).t_cost(t).p_cost(*parallelism).output_len(32);
+                if let Some(a) = assoc {
+                    let data = argon2::AssociatedData::new(a).map_err(|_| bad("A"))?;
+                    pb.data(data);
+                }
+                let params = pb.build().map_err(|_| bad("M"))?;
+                let algorithm = match kind {
+                    Argon2Kind::D => argon2::Algorithm::Argon2d,
+                    Argon2Kind::Id => argon2::Algorithm::Argon2id,
+                };
+                let version = match version {
+                    0x10 => argon2::Version::V0x10,
+                    0x13 => argon2::Version::V0x13,
+                    _ => return Err(bad("V")),
+                };
+                let ctx = match secret {
+                    Some(k) => argon2::Argon2::new_with_secret(k.as_bytes(), algorithm, version, params)
+                        .map_err(|_| bad("K"))?,
+                    None => argon2::Argon2::new(algorithm, version, params),
+                };
+                let mut out = Zeroizing::new([0u8; 32]);
+                ctx.hash_password_into(composite.as_slice(), salt, out.as_mut_slice())
+                    .map_err(|_| Error::LimitExceeded("Argon2 memory"))?;
+                Ok(out)
+            }
+        }
+    }
+}
+
+/// A numeric parameter stored as U64, or as U32 by a lenient writer.
+fn get_u64(dict: &VariantDictionary, key: &'static str) -> Result<u64> {
+    match dict.get(key) {
+        Some(VariantValue::U64(v)) => Ok(*v),
+        Some(VariantValue::U32(v)) => Ok(u64::from(*v)),
+        _ => Err(Error::Unsupported(Unsupported::KdfParameter(key))),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len() / 2)
+            .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
+            .collect()
+    }
+
+    fn composite() -> Key32 {
+        Zeroizing::new(Sha256::digest(b"composite").into())
+    }
+
+    fn dict(items: Vec<(&str, VariantValue)>) -> VariantDictionary {
+        VariantDictionary {
+            version: 0x100,
+            items: items.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+        }
+    }
+
+    fn aes_dict(uuid: [u8; 16], rounds: u64) -> VariantDictionary {
+        dict(vec![
+            ("$UUID", VariantValue::Bytes(uuid.to_vec())),
+            ("R", VariantValue::U64(rounds)),
+            ("S", VariantValue::Bytes((0..32).collect())),
+        ])
+    }
+
+    fn argon_dict(uuid: [u8; 16], m: u64, p: u32, v: u32) -> VariantDictionary {
+        dict(vec![
+            ("$UUID", VariantValue::Bytes(uuid.to_vec())),
+            ("S", VariantValue::Bytes((32..64).collect())),
+            ("P", VariantValue::U32(p)),
+            ("I", VariantValue::U64(2)),
+            ("M", VariantValue::U64(m)),
+            ("V", VariantValue::U32(v)),
+        ])
+    }
+
+    #[test]
+    fn aes_kdf_both_uuids() {
+        for uuid in [UUID_AES_KDBX4, UUID_AES_KDBX3] {
+            let k = Kdf::from_variant(&aes_dict(uuid, 6000)).unwrap();
+            assert_eq!(k.describe(), "AES-KDF, 6000 rounds");
+            let out = k.transform(&composite()).unwrap();
+            assert_eq!(
+                out.to_vec(),
+                unhex("6f2bf1b83a97b99d3cee1d10a25e53dc793eab85099d5c9324b1fc33f3dcee1f")
+            );
+        }
+        let one = Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 1)).unwrap();
+        assert_eq!(
+            one.transform(&composite()).unwrap().to_vec(),
+            unhex("c8a99168a053854c0c557b5eff2b4581d7898307068f5a9d880f06a837ff6407")
+        );
+    }
+
+    #[test]
+    fn aes_kdf_rejects_bad_parameters() {
+        assert_eq!(
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 0)).unwrap_err(),
+            Error::Unsupported(Unsupported::KdfParameter("R"))
+        );
+        assert!(matches!(
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, u64::MAX)),
+            Err(Error::LimitExceeded(_))
+        ));
+        let mut d = aes_dict(UUID_AES_KDBX4, 5);
+        d.items.retain(|(k, _)| k != "S");
+        assert_eq!(
+            Kdf::from_variant(&d).unwrap_err(),
+            Error::Unsupported(Unsupported::KdfParameter("S"))
+        );
+        let mut d = aes_dict(UUID_AES_KDBX4, 5);
+        d.items[2].1 = VariantValue::Bytes(vec![0; 31]);
+        assert!(Kdf::from_variant(&d).is_err());
+    }
+
+    #[test]
+    fn unknown_kdf_uuid() {
+        let id = [7u8; 16];
+        assert_eq!(
+            Kdf::from_variant(&aes_dict(id, 5)).unwrap_err(),
+            Error::Unsupported(Unsupported::Kdf(id))
+        );
+        assert!(Kdf::from_variant(&dict(vec![])).is_err());
+    }
+
+    #[test]
+    fn argon2_matches_independent_implementation() {
+        let cases = [
+            (
+                UUID_ARGON2ID,
+                0x13,
+                "b9c195ee09dbbed45357d3141b36910da150bc50e0aa73176addca22c1ca0b20",
+            ),
+            (
+                UUID_ARGON2D,
+                0x13,
+                "4f79a2e38cd13e5e6166ae2349a3ee74b1253d5922d2b33de4a17f9d02500277",
+            ),
+            (
+                UUID_ARGON2D,
+                0x10,
+                "35ca1c4c0aef941be8c4e438b10a2cd8e05f7e73de19eab6914512e76f63292d",
+            ),
+        ];
+        for (uuid, v, want) in cases {
+            let k = Kdf::from_variant(&argon_dict(uuid, 8 << 20, 2, v)).unwrap();
+            assert_eq!(k.transform(&composite()).unwrap().to_vec(), unhex(want));
+        }
+        let k = Kdf::from_variant(&argon_dict(UUID_ARGON2ID, 8 << 20, 2, 0x13)).unwrap();
+        assert_eq!(k.describe(), "Argon2id, 8 MiB, 2 iterations, 2 lanes");
+        let k = Kdf::from_variant(&argon_dict(UUID_ARGON2D, 8 << 20, 1, 0x13)).unwrap();
+        assert_eq!(k.describe(), "Argon2d, 8 MiB, 2 iterations, 1 lane");
+    }
+
+    fn rfc9106(kind: Argon2Kind) -> Kdf {
+        Kdf::Argon2 {
+            kind,
+            salt: vec![2; 16],
+            iterations: 3,
+            memory: 32 * 1024,
+            parallelism: 4,
+            version: 0x13,
+            secret: Some(SecretBytes::new(vec![3; 8])),
+            assoc: Some(vec![4; 12]),
+        }
+    }
+
+    #[test]
+    fn argon2_rfc9106_vectors_with_secret_and_associated_data() {
+        let pwd: Key32 = Zeroizing::new([1u8; 32]);
+        assert_eq!(
+            rfc9106(Argon2Kind::D).transform(&pwd).unwrap().to_vec(),
+            unhex("512b391b6f1162975371d30919734294f868e3be3984f3c1a13a4db9fabe4acb")
+        );
+        assert_eq!(
+            rfc9106(Argon2Kind::Id).transform(&pwd).unwrap().to_vec(),
+            unhex("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
+        );
+    }
+
+    #[test]
+    fn argon2_variant_optional_secret_and_assoc_are_read() {
+        let mut d = argon_dict(UUID_ARGON2ID, 32 * 1024, 4, 0x13);
+        d.items[1].1 = VariantValue::Bytes(vec![2; 16]);
+        d.items[3].1 = VariantValue::U64(3);
+        d.items.push(("K".into(), VariantValue::Bytes(vec![3; 8])));
+        d.items.push(("A".into(), VariantValue::Bytes(vec![4; 12])));
+        let k = Kdf::from_variant(&d).unwrap();
+        let pwd: Key32 = Zeroizing::new([1u8; 32]);
+        assert_eq!(
+            k.transform(&pwd).unwrap().to_vec(),
+            unhex("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659")
+        );
+    }
+
+    #[test]
+    fn argon2_limits_and_bad_parameters() {
+        let id = UUID_ARGON2ID;
+        assert!(matches!(
+            Kdf::from_variant(&argon_dict(id, MAX_ARGON2_MEMORY + 1024, 2, 0x13)),
+            Err(Error::LimitExceeded(_))
+        ));
+        assert!(Kdf::from_variant(&argon_dict(id, MAX_ARGON2_MEMORY, 2, 0x13)).is_ok());
+        assert!(matches!(
+            Kdf::from_variant(&argon_dict(id, 8 << 20, MAX_ARGON2_LANES + 1, 0x13)),
+            Err(Error::LimitExceeded(_))
+        ));
+        for (m, p, v, name) in [
+            (0, 2, 0x13, "M"),
+            (8 << 20, 0, 0x13, "P"),
+            ((8 << 20) + 1, 2, 0x13, "M"),
+            (8 << 20, 2, 0x12, "V"),
+            (8 << 20, 2, 0, "V"),
+            (8192, 256, 0x13, "M"),
+        ] {
+            assert_eq!(
+                Kdf::from_variant(&argon_dict(id, m, p, v)).unwrap_err(),
+                Error::Unsupported(Unsupported::KdfParameter(name))
+            );
+        }
+        let mut d = argon_dict(id, 8 << 20, 2, 0x13);
+        d.items[3].1 = VariantValue::U64(0);
+        assert_eq!(
+            Kdf::from_variant(&d).unwrap_err(),
+            Error::Unsupported(Unsupported::KdfParameter("I"))
+        );
+        let mut d = argon_dict(id, 8 << 20, 2, 0x13);
+        d.items[1].1 = VariantValue::Bytes(vec![1; 4]);
+        assert!(Kdf::from_variant(&d).is_err());
+    }
+
+    #[test]
+    fn debug_hides_secrets() {
+        let k = rfc9106(Argon2Kind::Id);
+        let s = format!("{k:?}");
+        assert!(s.contains("redacted"));
+        assert!(!s.contains("[3, 3"));
     }
 }
