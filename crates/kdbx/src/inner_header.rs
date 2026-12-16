@@ -1,7 +1,8 @@
 //! KDBX 4 inner header: inner stream kind and key, then binaries (attachments).
 
 use crate::crypto::inner_stream::InnerStreamKind;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::limits::{MAX_HEADER_FIELD, MAX_PAYLOAD};
 use crate::secret::SecretBytes;
 
 #[derive(Debug, Clone)]
@@ -27,11 +28,142 @@ pub struct InnerHeader {
     pub unknown: Vec<(u8, Vec<u8>)>,
 }
 
+/// Raw `(id, data)` records borrowed from the input.
+pub(crate) type RawRecords<'a> = Vec<(u8, &'a [u8])>;
+
+/// Raw inner-header records and the bytes they occupy (including the end record).
+pub(crate) fn parse_records(bytes: &[u8]) -> Result<(RawRecords<'_>, usize)> {
+    let mut pos = 0usize;
+    let mut out = Vec::new();
+    loop {
+        let head = bytes
+            .get(pos..)
+            .and_then(|b| b.get(..5))
+            .ok_or(Error::damaged("inner header: truncated"))?;
+        let (id, len_bytes) = head
+            .split_first()
+            .ok_or(Error::damaged("inner header: truncated"))?;
+        let len_bytes: [u8; 4] = len_bytes
+            .try_into()
+            .map_err(|_| Error::damaged("inner header: truncated"))?;
+        let len = usize::try_from(u32::from_le_bytes(len_bytes))
+            .map_err(|_| Error::LimitExceeded("inner header record"))?;
+        // Binaries may be large; every other record is small.
+        let max = if *id == 3 { MAX_PAYLOAD } else { MAX_HEADER_FIELD };
+        if len > max {
+            return Err(Error::LimitExceeded("inner header record"));
+        }
+        let start = pos + 5;
+        let end = start
+            .checked_add(len)
+            .ok_or(Error::damaged("inner header: truncated"))?;
+        let data = bytes
+            .get(start..end)
+            .ok_or(Error::damaged("inner header: truncated"))?;
+        pos = end;
+        if *id == 0 {
+            return Ok((out, pos));
+        }
+        out.push((*id, data));
+    }
+}
+
 impl InnerHeader {
     /// Parse from the start of the decrypted, decompressed payload. Returns the header and
     /// the number of bytes it occupied; the XML follows.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
-        let _ = bytes;
-        todo!("worker: container")
+        let (records, used) = parse_records(bytes)?;
+        let mut stream = None;
+        let mut stream_key = None;
+        let mut binaries = Vec::new();
+        let mut unknown = Vec::new();
+        for (id, data) in records {
+            match id {
+                1 => {
+                    let b: [u8; 4] = data
+                        .try_into()
+                        .map_err(|_| Error::damaged("inner header: stream id"))?;
+                    stream = Some(InnerStreamKind::from_id(u32::from_le_bytes(b))?);
+                }
+                2 => stream_key = Some(SecretBytes::new(data.to_vec())),
+                3 => {
+                    let (flags, content) =
+                        data.split_first().ok_or(Error::damaged("inner header: binary"))?;
+                    binaries.push(Binary {
+                        flags: *flags,
+                        data: SecretBytes::new(content.to_vec()),
+                    });
+                }
+                other => unknown.push((other, data.to_vec())),
+            }
+        }
+        let header = InnerHeader {
+            stream: stream.ok_or(Error::damaged("inner header: no stream id"))?,
+            stream_key: stream_key.ok_or(Error::damaged("inner header: no stream key"))?,
+            binaries,
+            unknown,
+        };
+        Ok((header, used))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    fn rec(id: u8, data: &[u8]) -> Vec<u8> {
+        let mut v = vec![id];
+        v.extend((data.len() as u32).to_le_bytes());
+        v.extend(data);
+        v
+    }
+
+    fn sample() -> Vec<u8> {
+        let mut v = rec(1, &3u32.to_le_bytes());
+        v.extend(rec(2, &[7; 64]));
+        v.extend(rec(3, &[1, 10, 11]));
+        v.extend(rec(9, &[5]));
+        v.extend(rec(3, &[0]));
+        v.extend(rec(0, &[]));
+        v
+    }
+
+    #[test]
+    fn records_split_in_order() {
+        let mut bytes = sample();
+        let n = bytes.len();
+        bytes.extend(b"<KeePassFile/>");
+        let (recs, used) = parse_records(&bytes).unwrap();
+        assert_eq!(used, n);
+        let ids: Vec<u8> = recs.iter().map(|r| r.0).collect();
+        assert_eq!(ids, [1, 2, 3, 9, 3]);
+        assert_eq!(recs[2].1, &[1, 10, 11]);
+    }
+
+    #[test]
+    fn every_truncation_is_an_error() {
+        let bytes = sample();
+        for n in 0..bytes.len() {
+            assert!(parse_records(&bytes[..n]).is_err(), "prefix {n}");
+        }
+    }
+
+    #[test]
+    fn oversize_record_is_a_limit_error() {
+        let mut bytes = vec![2];
+        bytes.extend(u32::MAX.to_le_bytes());
+        assert!(matches!(parse_records(&bytes), Err(Error::LimitExceeded(_))));
+        let mut bytes = vec![2];
+        bytes.extend(((MAX_HEADER_FIELD + 1) as u32).to_le_bytes());
+        assert!(matches!(parse_records(&bytes), Err(Error::LimitExceeded(_))));
+    }
+
+    #[test]
+    fn length_beyond_data_is_damaged() {
+        let mut bytes = vec![2];
+        bytes.extend(100u32.to_le_bytes());
+        bytes.extend([0; 10]);
+        assert!(matches!(parse_records(&bytes), Err(Error::Damaged(_))));
     }
 }

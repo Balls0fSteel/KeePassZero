@@ -1,7 +1,8 @@
 //! Variant dictionary (KDBX 4): typed key/value records used for KDF parameters and public
 //! custom data. Order and unknown types are kept so a save can write them back (D4).
 
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::limits::MAX_HEADER_FIELD;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VariantValue {
@@ -27,15 +28,207 @@ pub struct VariantDictionary {
     pub items: Vec<(String, VariantValue)>,
 }
 
+/// A bounds-checked cursor over a byte slice.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
+        let end = self
+            .pos
+            .checked_add(n)
+            .ok_or(Error::damaged("variant dictionary: truncated"))?;
+        let out = self
+            .bytes
+            .get(self.pos..end)
+            .ok_or(Error::damaged("variant dictionary: truncated"))?;
+        self.pos = end;
+        Ok(out)
+    }
+
+    fn u8(&mut self) -> Result<u8> {
+        self.take(1)?
+            .first()
+            .copied()
+            .ok_or(Error::damaged("variant dictionary: truncated"))
+    }
+
+    fn u16(&mut self) -> Result<u16> {
+        let b: [u8; 2] = self
+            .take(2)?
+            .try_into()
+            .map_err(|_| Error::damaged("variant dictionary: truncated"))?;
+        Ok(u16::from_le_bytes(b))
+    }
+
+    /// A u32 length, checked against the per-field limit.
+    fn len(&mut self) -> Result<usize> {
+        let b: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| Error::damaged("variant dictionary: truncated"))?;
+        let n = usize::try_from(u32::from_le_bytes(b))
+            .map_err(|_| Error::LimitExceeded("variant dictionary field"))?;
+        if n > MAX_HEADER_FIELD {
+            return Err(Error::LimitExceeded("variant dictionary field"));
+        }
+        Ok(n)
+    }
+}
+
+fn fixed<const N: usize>(data: &[u8]) -> Result<[u8; N]> {
+    data.try_into()
+        .map_err(|_| Error::damaged("variant dictionary: value size"))
+}
+
 impl VariantDictionary {
     /// Parse a whole dictionary. Rejects an unknown major version, truncation, a missing
     /// end marker, and lengths beyond [`crate::limits::MAX_HEADER_FIELD`].
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let _ = bytes;
-        todo!("worker: container")
+        let mut r = Reader { bytes, pos: 0 };
+        let version = r.u16()?;
+        if version >> 8 > 1 {
+            return Err(Error::damaged("variant dictionary: unsupported version"));
+        }
+        let mut items = Vec::new();
+        loop {
+            let kind = r.u8()?;
+            if kind == 0 {
+                break;
+            }
+            let key_len = r.len()?;
+            let key = std::str::from_utf8(r.take(key_len)?)
+                .map_err(|_| Error::damaged("variant dictionary: key encoding"))?
+                .to_owned();
+            let value_len = r.len()?;
+            let data = r.take(value_len)?;
+            let value = match kind {
+                0x04 => VariantValue::U32(u32::from_le_bytes(fixed(data)?)),
+                0x05 => VariantValue::U64(u64::from_le_bytes(fixed(data)?)),
+                0x08 => {
+                    let [b] = fixed::<1>(data)?;
+                    VariantValue::Bool(b != 0)
+                }
+                0x0C => VariantValue::I32(i32::from_le_bytes(fixed(data)?)),
+                0x0D => VariantValue::I64(i64::from_le_bytes(fixed(data)?)),
+                0x18 => VariantValue::String(
+                    std::str::from_utf8(data)
+                        .map_err(|_| Error::damaged("variant dictionary: string encoding"))?
+                        .to_owned(),
+                ),
+                0x42 => VariantValue::Bytes(data.to_vec()),
+                other => VariantValue::Unknown {
+                    kind: other,
+                    data: data.to_vec(),
+                },
+            };
+            items.push((key, value));
+        }
+        Ok(VariantDictionary { version, items })
     }
 
     pub fn get(&self, key: &str) -> Option<&VariantValue> {
         self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+
+    fn rec(kind: u8, key: &str, val: &[u8]) -> Vec<u8> {
+        let mut v = vec![kind];
+        v.extend((key.len() as u32).to_le_bytes());
+        v.extend(key.as_bytes());
+        v.extend((val.len() as u32).to_le_bytes());
+        v.extend(val);
+        v
+    }
+
+    fn dict(recs: &[Vec<u8>]) -> Vec<u8> {
+        let mut v = vec![0x00, 0x01];
+        for r in recs {
+            v.extend(r);
+        }
+        v.push(0);
+        v
+    }
+
+    #[test]
+    fn parses_all_types_in_order() {
+        let bytes = dict(&[
+            rec(0x04, "a", &7u32.to_le_bytes()),
+            rec(0x05, "b", &8u64.to_le_bytes()),
+            rec(0x08, "c", &[1]),
+            rec(0x0C, "d", &(-3i32).to_le_bytes()),
+            rec(0x0D, "e", &(-4i64).to_le_bytes()),
+            rec(0x18, "f", "héllo".as_bytes()),
+            rec(0x42, "g", &[1, 2, 3]),
+            rec(0x99, "h", &[9, 9]),
+        ]);
+        let d = VariantDictionary::parse(&bytes).unwrap();
+        assert_eq!(d.version, 0x0100);
+        let keys: Vec<&str> = d.items.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["a", "b", "c", "d", "e", "f", "g", "h"]);
+        assert_eq!(d.get("a"), Some(&VariantValue::U32(7)));
+        assert_eq!(d.get("b"), Some(&VariantValue::U64(8)));
+        assert_eq!(d.get("c"), Some(&VariantValue::Bool(true)));
+        assert_eq!(d.get("d"), Some(&VariantValue::I32(-3)));
+        assert_eq!(d.get("e"), Some(&VariantValue::I64(-4)));
+        assert_eq!(d.get("f"), Some(&VariantValue::String("héllo".into())));
+        assert_eq!(d.get("g"), Some(&VariantValue::Bytes(vec![1, 2, 3])));
+        assert_eq!(
+            d.get("h"),
+            Some(&VariantValue::Unknown {
+                kind: 0x99,
+                data: vec![9, 9]
+            })
+        );
+        assert_eq!(d.get("zz"), None);
+    }
+
+    #[test]
+    fn empty_dictionary_and_minor_version_bits() {
+        let d = VariantDictionary::parse(&[0x23, 0x01, 0]).unwrap();
+        assert_eq!(d.version, 0x0123);
+        assert!(d.items.is_empty());
+    }
+
+    #[test]
+    fn rejects_new_major_version() {
+        assert!(VariantDictionary::parse(&[0x00, 0x02, 0]).is_err());
+    }
+
+    #[test]
+    fn every_truncation_is_an_error() {
+        let bytes = dict(&[rec(0x04, "abc", &7u32.to_le_bytes()), rec(0x42, "k", &[1, 2])]);
+        for n in 0..bytes.len() {
+            assert!(VariantDictionary::parse(&bytes[..n]).is_err(), "prefix {n}");
+        }
+        assert!(VariantDictionary::parse(&bytes).is_ok());
+    }
+
+    #[test]
+    fn rejects_wrong_fixed_sizes() {
+        for (kind, len) in [(0x04, 3), (0x05, 4), (0x08, 2), (0x0C, 8), (0x0D, 4)] {
+            let bytes = dict(&[rec(kind, "k", &vec![0; len])]);
+            assert!(VariantDictionary::parse(&bytes).is_err(), "kind {kind:#x}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_utf8_and_oversize() {
+        assert!(VariantDictionary::parse(&dict(&[rec(0x18, "k", &[0xFF, 0xFE])])).is_err());
+        let mut bytes = vec![0x00, 0x01, 0x42];
+        bytes.extend(1u32.to_le_bytes());
+        bytes.push(b'k');
+        bytes.extend(u32::MAX.to_le_bytes());
+        assert_eq!(
+            VariantDictionary::parse(&bytes),
+            Err(Error::LimitExceeded("variant dictionary field"))
+        );
     }
 }
