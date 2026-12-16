@@ -1,0 +1,217 @@
+//! Snapshots for the CLI and later the FFI (D7): plain records without secret values.
+//!
+//! A protected field appears with its name and whether it has a value, never its value or
+//! length; [`crate::Vault::reveal`] fetches it on demand. Unprotected values (titles, user
+//! names, URLs) are included, since the UI shows them, but `Debug` redacts them all.
+
+use crate::model::{Entry, Group, split_tags};
+use crate::time::Timestamp;
+use crate::uuid::Uuid;
+use crate::vault::{EntryItem, GroupItem, Vault};
+
+pub const TITLE: &str = "Title";
+pub const USER_NAME: &str = "UserName";
+pub const PASSWORD: &str = "Password";
+pub const URL: &str = "URL";
+pub const NOTES: &str = "Notes";
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct FieldInfo {
+    pub name: String,
+    pub protected: bool,
+    pub has_value: bool,
+    /// The value of an unprotected field; `None` for a protected one.
+    pub value: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct AttachmentInfo {
+    pub name: String,
+    /// Bytes, when the reference resolves.
+    pub size: Option<usize>,
+    pub damaged: bool,
+}
+
+#[derive(Clone)]
+pub struct EntrySnapshot {
+    pub uuid: Uuid,
+    pub group: Uuid,
+    pub group_path: Vec<String>,
+    /// Unprotected values of the standard fields (`None` if missing or protected).
+    pub title: Option<String>,
+    pub user_name: Option<String>,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    /// Every string field, standard and custom, in file order.
+    pub fields: Vec<FieldInfo>,
+    pub attachments: Vec<AttachmentInfo>,
+    pub tags: Vec<String>,
+    pub icon_id: Option<u32>,
+    pub custom_icon: Option<Uuid>,
+    pub foreground_color: Option<String>,
+    pub background_color: Option<String>,
+    pub override_url: Option<String>,
+    pub created: Option<Timestamp>,
+    pub modified: Option<Timestamp>,
+    pub accessed: Option<Timestamp>,
+    /// Set only when the entry expires.
+    pub expires_at: Option<Timestamp>,
+    pub usage_count: Option<u64>,
+    pub history_count: usize,
+    pub in_recycle_bin: bool,
+}
+
+#[derive(Clone)]
+pub struct GroupSnapshot {
+    pub uuid: Uuid,
+    pub parent: Option<Uuid>,
+    pub name: String,
+    pub notes: Option<String>,
+    /// Names from the root group down to this group, inclusive.
+    pub path: Vec<String>,
+    pub depth: usize,
+    pub icon_id: Option<u32>,
+    pub custom_icon: Option<Uuid>,
+    pub tags: Vec<String>,
+    pub entry_count: usize,
+    pub group_count: usize,
+    pub is_recycle_bin: bool,
+    pub in_recycle_bin: bool,
+    pub expires_at: Option<Timestamp>,
+}
+
+fn plain(e: &Entry, name: &str) -> Option<String> {
+    e.plain(name).map(str::to_owned)
+}
+
+fn owned(v: Vec<&str>) -> Vec<String> {
+    v.into_iter().map(str::to_owned).collect()
+}
+
+impl EntrySnapshot {
+    pub(crate) fn new(vault: &Vault, item: &EntryItem<'_>) -> Self {
+        let e = item.entry;
+        let times = e.times.as_ref();
+        let ts = |f: fn(&crate::model::Times) -> Option<&crate::time::Time>| {
+            times.and_then(f).and_then(|t| t.value())
+        };
+        EntrySnapshot {
+            uuid: e.id(),
+            group: item.group.id(),
+            group_path: owned(item.path.clone()),
+            title: plain(e, TITLE),
+            user_name: plain(e, USER_NAME),
+            url: plain(e, URL),
+            notes: plain(e, NOTES),
+            fields: e
+                .fields
+                .iter()
+                .map(|f| FieldInfo {
+                    name: f.name().to_owned(),
+                    protected: f.is_protected(),
+                    has_value: !f.is_empty(),
+                    value: f.plain().map(str::to_owned),
+                })
+                .collect(),
+            attachments: e
+                .attachments
+                .iter()
+                .map(|a| AttachmentInfo {
+                    name: a.name.clone(),
+                    size: vault.binary_data(a).map(|d| d.len()),
+                    damaged: a.is_damaged(),
+                })
+                .collect(),
+            tags: owned(e.tags()),
+            icon_id: e.icon_id,
+            custom_icon: e.custom_icon_uuid.and_then(Uuid::non_nil),
+            foreground_color: e.foreground_color.clone(),
+            background_color: e.background_color.clone(),
+            override_url: e.override_url.clone(),
+            created: ts(|t| t.creation_time.as_ref()),
+            modified: ts(|t| t.last_modification_time.as_ref()),
+            accessed: ts(|t| t.last_access_time.as_ref()),
+            expires_at: e.expiry().and_then(|t| t.value()),
+            usage_count: times.and_then(|t| t.usage_count),
+            history_count: e.history().len(),
+            in_recycle_bin: item.in_recycle_bin,
+        }
+    }
+
+    pub fn field(&self, name: &str) -> Option<&FieldInfo> {
+        self.fields.iter().find(|f| f.name == name)
+    }
+}
+
+impl GroupSnapshot {
+    pub(crate) fn new(item: &GroupItem<'_>, recycle_bin: Option<Uuid>) -> Self {
+        let g: &Group = item.group;
+        let expires_at = g
+            .times
+            .as_ref()
+            .filter(|t| t.expires == Some(true))
+            .and_then(|t| t.expiry_time.as_ref())
+            .and_then(|t| t.value());
+        GroupSnapshot {
+            uuid: g.id(),
+            parent: item.parent.map(Group::id),
+            name: g.name().to_owned(),
+            notes: g.notes.clone(),
+            path: owned(item.path.clone()),
+            depth: item.depth,
+            icon_id: g.icon_id,
+            custom_icon: g.custom_icon_uuid.and_then(Uuid::non_nil),
+            tags: owned(g.tags()),
+            entry_count: g.entries.len(),
+            group_count: g.groups.len(),
+            is_recycle_bin: recycle_bin.is_some() && g.uuid == recycle_bin,
+            in_recycle_bin: item.in_recycle_bin,
+            expires_at,
+        }
+    }
+}
+
+impl std::fmt::Debug for FieldInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FieldInfo")
+            .field("protected", &self.protected)
+            .field("has_value", &self.has_value)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for AttachmentInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AttachmentInfo")
+            .field("size", &self.size)
+            .field("damaged", &self.damaged)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for EntrySnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntrySnapshot")
+            .field("uuid", &self.uuid)
+            .field("fields", &self.fields)
+            .field("attachments", &self.attachments)
+            .field("history_count", &self.history_count)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for GroupSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GroupSnapshot")
+            .field("uuid", &self.uuid)
+            .field("depth", &self.depth)
+            .field("entry_count", &self.entry_count)
+            .field("group_count", &self.group_count)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Split a tags string as KeePass apps write it (`,` or `;` separated).
+pub fn tags(raw: &str) -> Vec<String> {
+    owned(split_tags(raw))
+}

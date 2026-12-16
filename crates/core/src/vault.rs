@@ -1,23 +1,417 @@
-//! Read-only vault (M1). Shape to be designed: groups, entries, fields with protection
-//! flags, history, attachments, custom icons, tags, times, custom data, deleted objects,
-//! `Meta`.
+//! The read-only vault (M1): an opened database as a typed, lossless model.
 
+use std::io::Read as _;
+use std::sync::LazyLock;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use kpz_kdbx::header::{Compression, OuterHeader, Version};
+use kpz_kdbx::inner_header::InnerHeader;
+use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::xml::{Document, Element, Value};
 use kpz_kdbx::{CompositeKey, Kdbx};
 
-#[derive(Debug)]
+use crate::model::{Attachment, DeletedObject, Entry, Group, KeePassFile, Meta};
+use crate::snapshot::{EntrySnapshot, GroupSnapshot};
+use crate::uuid::Uuid;
+
+static EMPTY_META: LazyLock<Meta> = LazyLock::new(Meta::default);
+
+/// An opened database, read-only.
+///
+/// Holds the outer and inner header as read (the M2 writer needs them) and the document
+/// as a typed model ([`KeePassFile`]) in which every element of the XML has a place.
 pub struct Vault {
-    kdbx: Kdbx,
+    header: OuterHeader,
+    inner_header: Option<InnerHeader>,
+    file: KeePassFile,
+    /// KDBX 3.1: binaries decoded from `Meta/Binaries`, in document order.
+    v3_pool: Vec<V3Binary>,
+}
+
+struct V3Binary {
+    id: Option<String>,
+    /// `None` when the base64 or gzip data does not decode.
+    data: Option<SecretBytes>,
+}
+
+/// A group with its place in the tree.
+pub struct GroupItem<'a> {
+    pub group: &'a Group,
+    pub parent: Option<&'a Group>,
+    /// Names from the root group down to this group, inclusive.
+    pub path: Vec<&'a str>,
+    /// 0 for the root group.
+    pub depth: usize,
+    /// The recycle bin itself or a group inside it.
+    pub in_recycle_bin: bool,
+}
+
+/// A current (non-history) entry with its group.
+pub struct EntryItem<'a> {
+    pub entry: &'a Entry,
+    pub group: &'a Group,
+    /// Names from the root group down to the entry's group, inclusive.
+    pub path: Vec<&'a str>,
+    pub in_recycle_bin: bool,
+}
+
+/// Counts over the whole database.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// All groups including the root group and the recycle bin.
+    pub groups: usize,
+    /// Current entries, including those in the recycle bin.
+    pub entries: usize,
+    pub entries_in_recycle_bin: usize,
+    pub history_entries: usize,
+    /// Attachment references of current entries.
+    pub attachments: usize,
+    /// Attachment references (current and history) that do not resolve.
+    pub damaged_attachments: usize,
+    /// Binaries in the pool (inner header for KDBX 4, `Meta/Binaries` for 3.1).
+    pub binaries: usize,
+    pub custom_icons: usize,
+    pub deleted_objects: usize,
+}
+
+/// Summary for `kpz info`. Holds no secret and no user content.
+#[derive(Debug, Clone)]
+pub struct Info {
+    pub version: Version,
+    pub cipher: &'static str,
+    pub kdf: String,
+    pub compression: Compression,
+    pub counts: Counts,
 }
 
 impl Vault {
     /// Open database bytes with the given credentials.
     pub fn open(bytes: &[u8], key: &CompositeKey) -> kpz_kdbx::Result<Self> {
-        let kdbx = kpz_kdbx::open(bytes, key)?;
-        Ok(Vault { kdbx })
+        Self::from_kdbx(kpz_kdbx::open(bytes, key)?)
     }
 
-    /// The container this vault was read from.
-    pub fn kdbx(&self) -> &Kdbx {
-        &self.kdbx
+    pub fn from_kdbx(kdbx: Kdbx) -> kpz_kdbx::Result<Self> {
+        Self::from_parts(kdbx.header, kdbx.inner_header, kdbx.document)
+    }
+
+    /// Build the model from an opened container's parts. Fails only when the document has
+    /// no `Root` or no root group; anything else unusual is kept as read.
+    pub fn from_parts(
+        header: OuterHeader,
+        inner_header: Option<InnerHeader>,
+        document: Document,
+    ) -> kpz_kdbx::Result<Self> {
+        let file = KeePassFile::from_element(document.root)?;
+        let v3_pool = match (
+            &inner_header,
+            file.meta.as_ref().and_then(|m| m.binaries.as_ref()),
+        ) {
+            (None, Some(binaries)) => decode_v3_pool(binaries),
+            _ => Vec::new(),
+        };
+        let mut vault = Vault {
+            header,
+            inner_header,
+            file,
+            v3_pool,
+        };
+        let mut root = std::mem::take(&mut vault.file.root.group);
+        vault.resolve_group(&mut root);
+        vault.file.root.group = root;
+        Ok(vault)
+    }
+
+    fn resolve_group(&self, g: &mut Group) {
+        for e in &mut g.entries {
+            self.resolve_entry(e);
+        }
+        for c in &mut g.groups {
+            self.resolve_group(c);
+        }
+    }
+
+    fn resolve_entry(&self, e: &mut Entry) {
+        for a in &mut e.attachments {
+            a.pool_index = self.resolve_ref(a);
+        }
+        if let Some(h) = &mut e.history {
+            for old in &mut h.entries {
+                self.resolve_entry(old);
+            }
+        }
+    }
+
+    fn resolve_ref(&self, a: &Attachment) -> Option<usize> {
+        let r = a.reference()?.trim();
+        match &self.inner_header {
+            Some(ih) => {
+                let i: usize = r.parse().ok()?;
+                (i < ih.binaries.len()).then_some(i)
+            }
+            None => self
+                .v3_pool
+                .iter()
+                .position(|b| b.data.is_some() && b.id.as_deref().map(str::trim) == Some(r)),
+        }
+    }
+
+    // ------------------------------------------------------------ parts
+
+    pub fn header(&self) -> &OuterHeader {
+        &self.header
+    }
+
+    pub fn inner_header(&self) -> Option<&InnerHeader> {
+        self.inner_header.as_ref()
+    }
+
+    pub fn version(&self) -> Version {
+        self.header.version
+    }
+
+    /// The whole typed document.
+    pub fn file(&self) -> &KeePassFile {
+        &self.file
+    }
+
+    /// `Meta`, or an empty one when the file has none.
+    pub fn meta(&self) -> &Meta {
+        self.file.meta.as_ref().unwrap_or(&EMPTY_META)
+    }
+
+    pub fn root(&self) -> &Group {
+        &self.file.root.group
+    }
+
+    pub fn deleted_objects(&self) -> &[DeletedObject] {
+        self.file
+            .root
+            .deleted_objects
+            .as_ref()
+            .map_or(&[], |d| d.objects.as_slice())
+    }
+
+    /// The recycle bin group's UUID, when enabled and set.
+    pub fn recycle_bin(&self) -> Option<Uuid> {
+        self.meta().recycle_bin()
+    }
+
+    // ------------------------------------------------------------ walking
+
+    /// All groups, depth-first, parents before children, in document order.
+    pub fn groups(&self) -> Vec<GroupItem<'_>> {
+        let mut out = Vec::new();
+        let bin = self.recycle_bin();
+        walk(
+            &self.file.root.group,
+            None,
+            Vec::new(),
+            0,
+            false,
+            bin,
+            &mut |item| out.push(item),
+        );
+        out
+    }
+
+    /// Current entries (not history), in group order.
+    pub fn entries(&self, include_recycle_bin: bool) -> Vec<EntryItem<'_>> {
+        let mut out = Vec::new();
+        for g in self.groups() {
+            if g.in_recycle_bin && !include_recycle_bin {
+                continue;
+            }
+            for e in &g.group.entries {
+                out.push(EntryItem {
+                    entry: e,
+                    group: g.group,
+                    path: g.path.clone(),
+                    in_recycle_bin: g.in_recycle_bin,
+                });
+            }
+        }
+        out
+    }
+
+    pub fn group(&self, uuid: &Uuid) -> Option<&Group> {
+        self.groups()
+            .into_iter()
+            .find(|g| g.group.uuid.as_ref() == Some(uuid))
+            .map(|g| g.group)
+    }
+
+    /// A current entry (not a history version) by UUID.
+    pub fn entry(&self, uuid: &Uuid) -> Option<&Entry> {
+        self.entry_item(uuid).map(|i| i.entry)
+    }
+
+    fn entry_item(&self, uuid: &Uuid) -> Option<EntryItem<'_>> {
+        self.entries(true)
+            .into_iter()
+            .find(|i| i.entry.uuid.as_ref() == Some(uuid))
+    }
+
+    // ------------------------------------------------------------ snapshots and secrets
+
+    /// Snapshots of all groups, depth-first. No secret values.
+    pub fn group_snapshots(&self) -> Vec<GroupSnapshot> {
+        let bin = self.recycle_bin();
+        self.groups().iter().map(|g| GroupSnapshot::new(g, bin)).collect()
+    }
+
+    /// Snapshots of current entries. No secret values.
+    pub fn entry_snapshots(&self, include_recycle_bin: bool) -> Vec<EntrySnapshot> {
+        self.entries(include_recycle_bin)
+            .iter()
+            .map(|i| EntrySnapshot::new(self, i))
+            .collect()
+    }
+
+    pub fn entry_snapshot(&self, uuid: &Uuid) -> Option<EntrySnapshot> {
+        self.entry_item(uuid).map(|i| EntrySnapshot::new(self, &i))
+    }
+
+    /// One field's value, protected or not, on explicit request.
+    pub fn reveal(&self, entry: &Uuid, field: &str) -> Option<SecretString> {
+        self.entry(entry)?.field(field).map(|f| f.reveal())
+    }
+
+    /// The bytes of an attachment of a current entry.
+    pub fn attachment_data(&self, entry: &Uuid, name: &str) -> Option<&SecretBytes> {
+        self.binary_data(self.entry(entry)?.attachment(name)?)
+    }
+
+    /// The bytes an attachment (of any entry or history version of this vault) refers to.
+    pub fn binary_data(&self, a: &Attachment) -> Option<&SecretBytes> {
+        let i = a.pool_index?;
+        match &self.inner_header {
+            Some(ih) => ih.binaries.get(i).map(|b| &b.data),
+            None => self.v3_pool.get(i).and_then(|b| b.data.as_ref()),
+        }
+    }
+
+    /// Number of binaries in the pool.
+    pub fn binary_count(&self) -> usize {
+        match &self.inner_header {
+            Some(ih) => ih.binaries.len(),
+            None => self.v3_pool.len(),
+        }
+    }
+
+    // ------------------------------------------------------------ summary
+
+    pub fn counts(&self) -> Counts {
+        fn damaged(e: &Entry) -> usize {
+            e.attachments.iter().filter(|a| a.is_damaged()).count()
+                + e.history().iter().map(damaged).sum::<usize>()
+        }
+        let mut c = Counts {
+            binaries: self.binary_count(),
+            custom_icons: self.meta().custom_icons.as_ref().map_or(0, |i| i.icons.len()),
+            deleted_objects: self.deleted_objects().len(),
+            ..Counts::default()
+        };
+        for g in self.groups() {
+            c.groups += 1;
+            for e in &g.group.entries {
+                c.entries += 1;
+                if g.in_recycle_bin {
+                    c.entries_in_recycle_bin += 1;
+                }
+                c.history_entries += e.history().len();
+                c.attachments += e.attachments.len();
+                c.damaged_attachments += damaged(e);
+            }
+        }
+        c
+    }
+
+    /// Format, cipher, KDF and counts.
+    pub fn info(&self) -> Info {
+        Info {
+            version: self.header.version,
+            cipher: self.header.cipher.name(),
+            kdf: self.header.kdf.describe(),
+            compression: self.header.compression,
+            counts: self.counts(),
+        }
+    }
+
+    /// The model back as an element tree: known elements in KeePass's order, then each
+    /// object's unknown elements in the order read. Values (times, protected strings,
+    /// binary references) are written as read. The M2 writer builds on this.
+    pub fn to_document(&self) -> Document {
+        Document {
+            root: self.file.to_element(),
+        }
+    }
+}
+
+fn walk<'a>(
+    g: &'a Group,
+    parent: Option<&'a Group>,
+    mut path: Vec<&'a str>,
+    depth: usize,
+    in_bin: bool,
+    bin: Option<Uuid>,
+    f: &mut dyn FnMut(GroupItem<'a>),
+) {
+    path.push(g.name());
+    let in_bin = in_bin || (bin.is_some() && g.uuid == bin);
+    f(GroupItem {
+        group: g,
+        parent,
+        path: path.clone(),
+        depth,
+        in_recycle_bin: in_bin,
+    });
+    for c in &g.groups {
+        walk(c, Some(g), path.clone(), depth + 1, in_bin, bin, f);
+    }
+}
+
+/// Decode `Meta/Binaries` (KDBX 3.1): base64, gzip when `Compressed="True"`, size bounded.
+fn decode_v3_pool(binaries: &Element) -> Vec<V3Binary> {
+    binaries
+        .children_named("Binary")
+        .map(|b| V3Binary {
+            id: b.attr("ID").map(str::to_owned),
+            data: decode_v3_binary(b),
+        })
+        .collect()
+}
+
+fn decode_v3_binary(b: &Element) -> Option<SecretBytes> {
+    if !b.children.is_empty() {
+        return None;
+    }
+    let stored = SecretBytes::new(match &b.value {
+        Value::None => Vec::new(),
+        Value::Text(t) => B64.decode(t.trim()).ok()?,
+        // The XML reader already removed base64 and the inner stream.
+        Value::Protected(s) => s.as_str().as_bytes().to_vec(),
+    });
+    let compressed = b
+        .attr("Compressed")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+    if !compressed {
+        return Some(stored);
+    }
+    let limit = kpz_kdbx::limits::MAX_PAYLOAD;
+    let mut out = SecretBytes::default();
+    let mut dec = flate2::read::GzDecoder::new(stored.as_bytes())
+        .take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1));
+    dec.read_to_end(out.as_mut_vec()).ok()?;
+    (out.len() <= limit).then_some(out)
+}
+
+/// Version and counts only: no names, titles or values.
+impl std::fmt::Debug for Vault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Vault")
+            .field("version", &self.header.version)
+            .field("counts", &self.counts())
+            .finish_non_exhaustive()
     }
 }
