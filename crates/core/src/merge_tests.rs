@@ -1222,3 +1222,42 @@ fn v3_vault_merged_with_v4_moves_the_pool_to_kdbx4_form() {
     // Identical data is stored once.
     assert_eq!(a.binary_count(), 3);
 }
+
+#[test]
+fn a_version_written_differently_by_another_app_is_the_same_version() {
+    // Black-box: KeePassXC rewrites a history version with fields in another order, an
+    // empty password marked protected and an empty DefaultSequence. Same time, same
+    // content: one version, not two.
+    use crate::edit::EntryChange;
+    use crate::tree::FieldValue;
+    let mut a = crate::edit_tests::new_vault();
+    let root = a.root_id();
+    let t = |n: i64| Timestamp(63_800_000_000 + n);
+    let e = a.add_entry(&root, t(1)).unwrap();
+    let set = |v: &str| EntryChange::SetField {
+        name: "UserName".to_owned(),
+        value: FieldValue::Plain(v.to_owned()),
+    };
+    a.entry_mut(&e).unwrap().tags = Some("a;b".to_owned());
+    a.edit_entry(&e, vec![set("one")], t(10)).unwrap();
+    let mut b = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    {
+        let old = &mut b.entry_mut(&e).unwrap().history.as_mut().unwrap().entries[0];
+        old.fields.reverse();
+        old.tags = Some("b , a".to_owned());
+        for f in &mut old.fields {
+            if f.key == "Password" {
+                f.value = Value::Protected(SecretString::new(String::new()));
+                f.value_attrs.push(("Protected".to_owned(), "True".to_owned()));
+            }
+        }
+        old.auto_type
+            .get_or_insert_with(Default::default)
+            .default_sequence = Some(String::new());
+    }
+    b.edit_entry(&e, vec![set("two")], t(20)).unwrap();
+    let r = a.merge(&b, t(30)).unwrap();
+    let h = a.entry(&e).unwrap().history();
+    assert_eq!(h.len(), 2, "the original once, then our version 'one'");
+    assert_eq!(r.history_added, 1);
+}

@@ -376,7 +376,9 @@ fn check_invariants(sim: &Sim) -> Result<(), TestCaseError> {
                     .0
             })
             .collect();
-        prop_assert!(times.windows(2).all(|w| w[0] <= w[1]), "history out of order");
+        // Strictly: versions are told apart by their time (KeePassXC warns about two
+        // history versions with one time and different content).
+        prop_assert!(times.windows(2).all(|w| w[0] < w[1]), "history out of order");
         let cur = e
             .times
             .as_ref()
@@ -388,7 +390,7 @@ fn check_invariants(sim: &Sim) -> Result<(), TestCaseError> {
             .unwrap()
             .0;
         prop_assert!(
-            times.last().is_none_or(|l| *l <= cur),
+            times.last().is_none_or(|l| *l < cur),
             "history newer than the entry"
         );
         for version in std::iter::once(e).chain(hist.iter()) {

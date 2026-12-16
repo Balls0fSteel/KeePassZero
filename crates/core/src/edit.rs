@@ -215,7 +215,9 @@ impl Vault {
         Ok(id)
     }
 
-    /// Apply `changes` to one entry as one edit.
+    /// Apply `changes` to one entry as one edit. The version before goes to history,
+    /// unless the entry was last changed in this same second (`now`): then the edit
+    /// joins that change.
     pub fn edit_entry(
         &mut self,
         entry: &Uuid,
@@ -287,7 +289,18 @@ impl Vault {
             });
         }
         let e = self.entry_mut(entry)?;
-        e.push_history();
+        // Versions of an entry are told apart by their modification time (KDBX stores
+        // seconds; merges in every app match history by it). An edit within the same
+        // second as the last change updates that version in place, so no two versions
+        // ever share a time.
+        let last = e
+            .times
+            .as_ref()
+            .and_then(|t| t.last_modification_time.as_ref())
+            .and_then(Time::value);
+        if last != Some(now) {
+            e.push_history();
+        }
         for c in resolved {
             match c {
                 Resolved::Attachment(name, index) => {

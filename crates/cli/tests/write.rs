@@ -125,6 +125,8 @@ fn create_refuses_an_existing_file() {
 fn edit_keeps_history_and_uses_the_recycle_bin() {
     let dir = TempDir::new();
     let db = create(&dir);
+    // A change in the same second as the last one joins it without a history copy.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let out = kpz(
         &["edit", s(&db), "--password-stdin"],
         &format!("{PW}\nset\tWork/Mail\tUserName\tuser-two\n"),

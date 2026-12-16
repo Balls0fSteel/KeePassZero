@@ -863,3 +863,21 @@ fn dedupe_keeps_the_stronger_protection() {
     assert_eq!(ih.binaries.len(), 1);
     assert!(ih.binaries.iter().all(|b| b.protected()));
 }
+
+#[test]
+fn edits_in_the_same_second_join_one_version() {
+    let mut v = new_vault();
+    let root = v.root_id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(&e, vec![set("Title", plain("a"))], at(1)).unwrap();
+    v.edit_entry(&e, vec![set("UserName", plain("b"))], at(1))
+        .unwrap();
+    assert!(entry(&v, &e).history().is_empty());
+    assert!(field_eq(&v, &e, "UserName", "b"));
+    v.edit_entry(&e, vec![set("UserName", plain("c"))], at(2))
+        .unwrap();
+    v.edit_entry(&e, vec![set("URL", plain("d"))], at(2)).unwrap();
+    let h = entry(&v, &e).history();
+    assert_eq!(h.len(), 1);
+    assert_eq!(v.reveal_in(&h[0], "UserName").unwrap().as_str(), "b");
+}

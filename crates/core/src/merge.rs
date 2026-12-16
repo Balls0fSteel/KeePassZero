@@ -39,7 +39,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kpz_kdbx::xml::Element;
+use kpz_kdbx::xml::{Element, Value};
 
 use crate::model::{DeletedObjects, Entry, Group, History, Meta, Times};
 use crate::time::{Time, Timestamp};
@@ -209,8 +209,22 @@ fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
 
 /// An entry as compared between versions: no history, no access time, usage count or
 /// location, attachments without their pool reference (their bytes are compared apart).
+/// What apps write differently for the same content does not count: the order of fields
+/// and attachments, the protection flag of a field (apps differ, for example, in
+/// whether an empty password is marked protected), and how tags are separated and
+/// ordered (`a;b` and `b,a` are the same tags). Fields compare by name and value.
 fn comparable(e: &Entry) -> Element {
     let mut c = e.clone();
+    let mut tags = e.tags();
+    tags.sort_unstable();
+    tags.dedup();
+    c.tags = (!tags.is_empty()).then(|| tags.join(";"));
+    for f in &mut c.fields {
+        f.value = Value::Protected(f.reveal());
+        f.value_attrs.retain(|(k, _)| k != "Protected");
+    }
+    c.fields.sort_by(|a, b| a.key.cmp(&b.key));
+    c.attachments.sort_by(|a, b| a.name.cmp(&b.name));
     c.history = None;
     c.previous_parent_group = None;
     if let Some(t) = c.times.as_mut() {
@@ -223,16 +237,41 @@ fn comparable(e: &Entry) -> Element {
     }
     // KDBX 3.1 and 4 encode the same instant differently.
     crate::save::times_entry(&mut c);
-    c.to_element()
+    let mut el = c.to_element();
+    drop_empty(&mut el);
+    el
+}
+
+/// Remove empty elements (no attributes, text or children), deepest first: an app may
+/// write `<DefaultSequence/>` where another writes nothing, with the same meaning.
+fn drop_empty(e: &mut Element) {
+    for c in &mut e.children {
+        drop_empty(c);
+    }
+    e.children.retain(|c| {
+        !(c.attrs.is_empty()
+            && c.children.is_empty()
+            && match &c.value {
+                Value::None => true,
+                Value::Text(t) => t.is_empty(),
+                _ => false,
+            })
+    });
+}
+
+fn by_name(e: &Entry) -> Vec<&crate::model::Attachment> {
+    let mut v: Vec<_> = e.attachments.iter().collect();
+    v.sort_by(|x, y| x.name.cmp(&y.name));
+    v
 }
 
 /// Same `LastModificationTime` and same content (attachment bytes included).
 fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
     lmt(a.times.as_ref()) == lmt(b.times.as_ref())
         && a.attachments.len() == b.attachments.len()
-        && a.attachments
-            .iter()
-            .zip(&b.attachments)
+        && by_name(a)
+            .into_iter()
+            .zip(by_name(b))
             .all(|(x, y)| x.name == y.name && va.binary_data(x) == vb.binary_data(y))
         && comparable(a) == comparable(b)
 }

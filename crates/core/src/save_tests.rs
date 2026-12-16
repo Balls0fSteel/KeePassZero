@@ -123,7 +123,8 @@ fn binaries_referenced_only_from_history_are_kept() {
     let root = v.root().id();
     let e = v.add_entry(&root, now()).unwrap();
     v.edit_entry(&e, vec![attach("a", b"first")], now()).unwrap();
-    v.edit_entry(&e, vec![EntryChange::RemoveAttachment("a".to_owned())], now())
+    let later = Timestamp(now().0 + 60);
+    v.edit_entry(&e, vec![EntryChange::RemoveAttachment("a".to_owned())], later)
         .unwrap();
     let back = reopen(&v);
     assert_eq!(back.binary_count(), 1);
