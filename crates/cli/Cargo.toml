@@ -19,5 +19,8 @@ kpz-store.workspace = true
 rpassword.workspace = true
 zeroize.workspace = true
 
+[dev-dependencies]
+getrandom.workspace = true
+
 [lints]
 workspace = true

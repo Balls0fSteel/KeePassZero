@@ -17,13 +17,15 @@ own dependencies are listed in `Cargo.lock` and checked for licence and advisori
 | `flate2` (Rust backend) | MIT OR Apache-2.0 | gzip payload compression; KDBX 3.1 attachments (`kpz-core`) | Pure-Rust `miniz_oxide`, no C library |
 | `quick-xml` | MIT | Reading (and in M2 writing) the XML document | Streaming, keeps full control over order and text |
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
+| `getrandom` | MIT OR Apache-2.0 | OS random generator for seeds, IVs, stream keys, salts, UUIDs (`kpz-kdbx`, `kpz-store`) | The standard thin wrapper over the OS source, already in the RustCrypto tree |
 | `rpassword` | Apache-2.0 | `kpz` password prompt without echo | Small, single purpose |
 
 Development only (never linked into a release build):
 
 | Crate | Licence | Used for |
 |---|---|---|
-| `keepass` | MIT | Differential test oracle for reading (D3) |
+| `keepass` | MIT | Differential test oracle for reading and for files we write (D3) |
+| `proptest` | MIT OR Apache-2.0 | Property tests (random vaults, edit sequences, merge) |
 
 ## Test fixtures
 
