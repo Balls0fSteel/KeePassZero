@@ -9,10 +9,10 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
 
 ## Done when (from the roadmap)
 
-- [ ] Round-trip and property tests pass on the whole corpus.
+- [x] Round-trip and property tests pass on the whole corpus.
 - [ ] `keepassxc-cli` in CI reads what we write and we read what it writes (blocked: CI
       runs at the first push; local `keepassxc-cli` is question 4 in PLAN.md).
-- [ ] A save interrupted at any step leaves the original file intact.
+- [x] A save interrupted at any step leaves the original file intact (store fault injection at every step).
 - [ ] Security review of the engine recorded in `docs/`, findings fixed or listed.
 
 ## Worker split
@@ -46,16 +46,30 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
 ## Checklist
 
 - [x] Skeleton: stubs, shared helpers, work file
-- [ ] KDBX 4.1 writer
-- [ ] Edits, create, save, 3.1 upgrade
-- [ ] Merge
-- [ ] `kpz-store`
-- [ ] Integration: full round trip on every fixture (open, save, reopen, compare)
-- [ ] `kpz create|edit|merge|verify` through `kpz-store`
-- [ ] Property tests (random vaults, edit sequences, merge idempotence)
-- [ ] Independent review, fixes; security review notes in `docs/`
-- [ ] PLAN, CHANGELOG, THIRD-PARTY-NOTICES (getrandom, proptest)
+- [x] KDBX 4.1 writer
+- [x] Edits, create, save, 3.1 upgrade
+- [x] Merge
+- [x] `kpz-store`
+- [x] Integration: full round trip on every fixture (open, save, reopen, compare)
+- [x] `kpz create|edit|merge|passwd|verify` through `kpz-store`
+- [x] Property tests (random vaults, edit sequences, merge idempotence)
+- [x] Independent review (Codex: core; Gemini: writer, store), fixes
+- [ ] Dedicated security review recorded in `docs/`
+- [x] PLAN, CHANGELOG, THIRD-PARTY-NOTICES (getrandom, proptest)
+- [ ] Interop with `keepassxc-cli` both ways; black-box checks (KDF seed, group deletion records); Argon2 default
 
 ## Findings
 
-(Added as the push goes.)
+- Agent worktrees again started from an old commit; each worker fast-forwarded to main
+  first, as briefed.
+- Codex (store) used no measurable share of its weekly limit; Claude weekly 39% → 40%.
+- Codex review of core: 12 findings; 9 fixed (see commit 7d31f8e), 3 listed in PLAN.md
+  known problems (two recycle bins after merge, unknown Meta extensions from the other
+  copy, opaque binary references).
+- Gemini review of writer and store: 9 findings; fixed except the gzip window wipe and
+  strict XML name rules (PLAN.md known problems).
+- Property tests found a data-loss case in merge: an entry added on one copy inside a
+  group the other copy deleted, with the addition earlier by the clocks, was dropped.
+  Fixed: a group deletion needs the deleting side to have known every object inside.
+- A damaged 3.1 attachment pool is refused on save, attachment edits and merge rather
+  than converted with loss.

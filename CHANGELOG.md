@@ -2,6 +2,31 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-16_234652_1797461212: M2 engine write and merge, built in a second SWAT push
+
+Built by the orchestrator with workers in parallel: KDBX 4.1 writer (Sonnet), edits and
+save (Opus), merge (Opus), `kpz-store` (Codex), property tests (Sonnet); the
+orchestrator wrote the skeleton, shared helpers, CLI commands and their tests, then
+integrated and fixed review findings. Reviews: Codex (edit, save, merge), Gemini
+(writer, store). Details in `docs/work/m2-engine-write.md`.
+
+- **Writer:** always KDBX 4.1; fresh master seed, IV and inner-stream key every save;
+  KDF seed renewed by default (switchable); unknown header and inner records, public
+  custom data and unknown KDF items kept (D4); KDF parameter widths normalized.
+- **Model:** create, add/rename/move/delete groups and entries, coarse `edit_entry`
+  (one history copy per edit, limits by time), recycle bin and deletion records, KDF and
+  cipher changes; save converts 3.1 (times, binary pool) only when the user allows the
+  upgrade and only when nothing would be lost.
+- **Merge:** KeePass synchronize semantics from public behaviour (D5); a group deletion
+  never takes objects the deleting side did not know.
+- **Store:** verified atomic save with change detection, per-database rolling backups,
+  symlinks saved at their target; errors name the step only.
+- **`kpz`:** create, edit (change script on stdin), merge, passwd, verify.
+- **Dependencies:** `getrandom` (OS randomness), `proptest` (dev-only).
+- Review fixes include: binary references rewritten from pool indices at save, a
+  recycle bin naming the root group ignored, inner-header ids 0-3 never written from
+  unknown records, duplicate KDF keys collapsed, the Argon2 secret out of `Debug`.
+
 ## 2026-12-16_231725_1797459445: Author name, push timing, cloud storage item
 
 - Package metadata names the author: `authors = ["Duke Corp 1996"]` in the workspace and
