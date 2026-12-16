@@ -16,6 +16,7 @@
 
 mod commands;
 
+use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -45,7 +46,8 @@ pub(crate) fn exit_code(err: &kpz_kdbx::Error) -> ExitCode {
     })
 }
 
-#[derive(Debug, Default)]
+/// Parsed arguments. No `Debug`: it would print paths and entry names.
+#[derive(Default)]
 pub(crate) struct Args {
     pub command: String,
     pub file: PathBuf,
@@ -57,56 +59,78 @@ pub(crate) struct Args {
     pub key_file: Option<PathBuf>,
 }
 
-fn parse_args(raw: impl IntoIterator<Item = String>) -> Result<Args, String> {
+enum Parsed {
+    Run(Args),
+    Help,
+    /// A fixed message: arguments are never echoed (one may be a password typed by mistake).
+    Usage(&'static str),
+}
+
+fn parse_args(raw: impl IntoIterator<Item = OsString>) -> Parsed {
+    match parse_inner(raw) {
+        Ok(Some(args)) => Parsed::Run(args),
+        Ok(None) => Parsed::Help,
+        Err(msg) => Parsed::Usage(msg),
+    }
+}
+
+fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, &'static str> {
+    const NO_PASSWORD_ARGS: &str =
+        "passwords are never taken from arguments; use the prompt or --password-stdin";
     let mut args = Args::default();
-    let mut positional = Vec::new();
+    let mut positional: Vec<OsString> = Vec::new();
     let mut it = raw.into_iter();
     while let Some(a) = it.next() {
-        match a.as_str() {
+        // Paths may be any bytes; options are ASCII.
+        let Some(text) = a.to_str() else {
+            positional.push(a);
+            continue;
+        };
+        match text {
             "--all" => args.all = true,
             "--reveal" => args.reveal = true,
             "--password-stdin" => args.password_stdin = true,
             "--no-password" => args.no_password = true,
-            "--key-file" => {
-                args.key_file = Some(PathBuf::from(it.next().ok_or("--key-file needs a path")?));
+            "--key-file" => args.key_file = Some(PathBuf::from(it.next().ok_or("--key-file needs a path")?)),
+            "-h" | "--help" => return Ok(None),
+            t if t == "-p"
+                || t.starts_with("--password")
+                || (t.starts_with("-p") && !t.starts_with("--")) =>
+            {
+                return Err(NO_PASSWORD_ARGS);
             }
-            "--password" | "-p" => {
-                return Err("passwords are never taken from arguments; use the prompt or \
-                            --password-stdin"
-                    .into());
-            }
-            "-h" | "--help" => return Err(String::new()),
-            s if s.starts_with('-') => return Err(format!("unknown option {s}")),
+            t if t.starts_with('-') => return Err("unknown option"),
             _ => positional.push(a),
         }
     }
     let mut pos = positional.into_iter();
-    args.command = pos.next().ok_or("missing command")?;
+    args.command = pos
+        .next()
+        .ok_or("missing command")?
+        .into_string()
+        .map_err(|_| "unknown command")?;
     args.file = PathBuf::from(pos.next().ok_or("missing file")?);
-    args.target = pos.next();
+    args.target = match pos.next() {
+        Some(t) => Some(t.into_string().map_err(|_| "the entry must be valid UTF-8")?),
+        None => None,
+    };
     if pos.next().is_some() {
-        return Err("too many arguments".into());
+        return Err("too many arguments");
     }
     match args.command.as_str() {
-        "info" | "ls" => {
-            if args.target.is_some() {
-                return Err("too many arguments".into());
-            }
-        }
-        "show" => {
-            if args.target.is_none() {
-                return Err("show needs an entry".into());
-            }
-        }
-        other => return Err(format!("unknown command {other}")),
+        "info" | "ls" if args.target.is_some() => return Err("too many arguments"),
+        "info" | "ls" => {}
+        "show" if args.target.is_none() => return Err("show needs an entry"),
+        "show" => {}
+        _ => return Err("unknown command"),
     }
     if args.no_password && args.password_stdin {
-        return Err("--no-password and --password-stdin exclude each other".into());
+        return Err("--no-password and --password-stdin exclude each other");
     }
     if args.no_password && args.key_file.is_none() {
-        return Err("--no-password needs --key-file".into());
+        return Err("--no-password needs --key-file");
     }
-    Ok(args)
+    Ok(Some(args))
 }
 
 /// Gather credentials as the arguments ask. Key-file paths and contents never reach output.
@@ -135,12 +159,14 @@ pub(crate) fn credentials(args: &Args) -> Result<CompositeKey, String> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args().skip(1)) {
-        Ok(a) => a,
-        Err(msg) => {
-            if !msg.is_empty() {
-                eprintln!("kpz: {msg}");
-            }
+    let args = match parse_args(std::env::args_os().skip(1)) {
+        Parsed::Run(a) => a,
+        Parsed::Help => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Parsed::Usage(msg) => {
+            eprintln!("kpz: {msg}");
             eprintln!("{USAGE}");
             return ExitCode::from(1);
         }
@@ -157,33 +183,79 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
 
-    fn p(s: &str) -> Result<Args, String> {
-        parse_args(s.split_whitespace().map(String::from))
+    fn p(s: &str) -> Parsed {
+        parse_args(s.split_whitespace().map(OsString::from))
+    }
+
+    fn run(s: &str) -> Args {
+        match p(s) {
+            Parsed::Run(a) => a,
+            _ => panic!("expected a run"),
+        }
+    }
+
+    fn usage(s: &str) -> &'static str {
+        match p(s) {
+            Parsed::Usage(m) => m,
+            _ => panic!("expected a usage error"),
+        }
     }
 
     #[test]
     fn parses_commands() {
-        let a = p("ls db.kdbx --all").unwrap();
+        let a = run("ls db.kdbx --all");
         assert_eq!(a.command, "ls");
         assert!(a.all);
-        let a = p("show db.kdbx Work/Mail --reveal --key-file k.keyx").unwrap();
+        let a = run("show db.kdbx Work/Mail --reveal --key-file k.keyx");
         assert_eq!(a.target.as_deref(), Some("Work/Mail"));
         assert!(a.reveal);
         assert!(a.key_file.is_some());
+        assert!(matches!(p("--help"), Parsed::Help));
     }
 
     #[test]
     fn rejects_password_arguments_and_bad_combinations() {
-        assert!(p("info db.kdbx --password x").is_err());
-        assert!(p("info db.kdbx -p x").is_err());
-        assert!(p("info db.kdbx --no-password").is_err());
-        assert!(p("show db.kdbx").is_err());
-        assert!(p("ls db.kdbx extra").is_err());
-        assert!(p("frob db.kdbx").is_err());
-        assert!(p("info db.kdbx --no-password --password-stdin --key-file k").is_err());
+        for s in [
+            "info db.kdbx --password x",
+            "info db.kdbx -p x",
+            "info db.kdbx --password=hunter2",
+            "info db.kdbx -phunter2",
+        ] {
+            assert!(usage(s).contains("never taken from arguments"));
+        }
+        assert!(p("info db.kdbx --no-password").is_usage());
+        assert!(p("show db.kdbx").is_usage());
+        assert!(p("ls db.kdbx extra").is_usage());
+        assert!(p("frob db.kdbx").is_usage());
+        assert!(p("info db.kdbx --no-password --password-stdin --key-file k").is_usage());
+    }
+
+    #[test]
+    fn usage_errors_never_echo_arguments() {
+        for s in [
+            "frob-secret db.kdbx",
+            "info db.kdbx --frob-secret",
+            "ls db.kdbx a-secret",
+        ] {
+            assert!(!usage(s).contains("secret"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_paths_are_accepted() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = vec![OsString::from("ls"), OsString::from_vec(vec![b'd', 0xFF, b'b'])];
+        assert!(matches!(parse_args(raw), Parsed::Run(_)));
+    }
+
+    impl Parsed {
+        fn is_usage(&self) -> bool {
+            matches!(self, Parsed::Usage(_))
+        }
     }
 }

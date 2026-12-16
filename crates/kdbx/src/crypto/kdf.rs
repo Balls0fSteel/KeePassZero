@@ -23,9 +23,18 @@ const UUID_ARGON2ID: [u8; 16] = [
     0x9e, 0x29, 0x8b, 0x19, 0x56, 0xdb, 0x47, 0x73, 0xb2, 0x3d, 0xfc, 0x3e, 0xc6, 0xf0, 0xa1, 0xe6,
 ];
 
-/// Sanity caps for values the limits module does not cover.
-const MAX_AES_ROUNDS: u64 = 1 << 40;
-const MAX_ARGON2_ITERATIONS: u64 = 1 << 20;
+use crate::limits::{MAX_AES_KDF_ROUNDS, MAX_ARGON2_ITERATIONS, MAX_ARGON2_WORK};
+
+/// AES-KDF rounds as both KDBX 3.1 (header) and KDBX 4 (`R`) store them.
+pub(crate) fn check_aes_rounds(rounds: u64) -> Result<()> {
+    if rounds == 0 {
+        return Err(Error::Unsupported(Unsupported::KdfParameter("R")));
+    }
+    if rounds > MAX_AES_KDF_ROUNDS {
+        return Err(Error::LimitExceeded("AES-KDF rounds"));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Argon2Kind {
@@ -69,12 +78,7 @@ impl Kdf {
                     _ => return Err(Error::Unsupported(Unsupported::KdfParameter("S"))),
                 };
                 let rounds = get_u64(dict, "R")?;
-                if rounds == 0 {
-                    return Err(Error::Unsupported(Unsupported::KdfParameter("R")));
-                }
-                if rounds > MAX_AES_ROUNDS {
-                    return Err(Error::LimitExceeded("AES-KDF rounds"));
-                }
+                check_aes_rounds(rounds)?;
                 Ok(Kdf::Aes { seed, rounds })
             }
             UUID_ARGON2D | UUID_ARGON2ID => {
@@ -108,6 +112,9 @@ impl Kdf {
                 // KiB would silently change the result, so it is refused.
                 if memory < 8 * 1024 || memory % 1024 != 0 {
                     return Err(Error::Unsupported(Unsupported::KdfParameter("M")));
+                }
+                if (memory / 1024).saturating_mul(iterations) > MAX_ARGON2_WORK {
+                    return Err(Error::LimitExceeded("Argon2 work"));
                 }
                 let parallelism = u32::try_from(get_u64(dict, "P")?)
                     .map_err(|_| Error::LimitExceeded("Argon2 parallelism"))?;
@@ -450,6 +457,37 @@ mod tests {
         let mut d = argon_dict(id, 8 << 20, 2, 0x13);
         d.items[1].1 = VariantValue::Bytes(vec![1; 4]);
         assert!(Kdf::from_variant(&d).is_err());
+    }
+
+    #[test]
+    fn argon2_total_work_is_capped() {
+        // 4 GiB is allowed, and so are many passes, but not both together.
+        let mut d = argon_dict(UUID_ARGON2ID, MAX_ARGON2_MEMORY, 2, 0x13);
+        d.items[3].1 = VariantValue::U64(1 << 12);
+        assert_eq!(
+            Kdf::from_variant(&d).unwrap_err(),
+            Error::LimitExceeded("Argon2 work")
+        );
+        let mut d = argon_dict(UUID_ARGON2ID, 64 << 20, 2, 0x13);
+        d.items[3].1 = VariantValue::U64(1 << 12);
+        assert!(Kdf::from_variant(&d).is_ok());
+        let mut d = argon_dict(UUID_ARGON2ID, 64 << 20, 2, 0x13);
+        d.items[3].1 = VariantValue::U64(crate::limits::MAX_ARGON2_ITERATIONS + 1);
+        assert!(matches!(Kdf::from_variant(&d), Err(Error::LimitExceeded(_))));
+    }
+
+    #[test]
+    fn aes_rounds_checked_for_both_versions() {
+        assert!(check_aes_rounds(1).is_ok());
+        assert!(check_aes_rounds(crate::limits::MAX_AES_KDF_ROUNDS).is_ok());
+        assert_eq!(
+            check_aes_rounds(0),
+            Err(Error::Unsupported(Unsupported::KdfParameter("R")))
+        );
+        assert_eq!(
+            check_aes_rounds(u64::MAX),
+            Err(Error::LimitExceeded("AES-KDF rounds"))
+        );
     }
 
     #[test]

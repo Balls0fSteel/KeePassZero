@@ -140,7 +140,8 @@ fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
     let mut data: Option<Zeroizing<String>> = None;
     let mut hash_attr: Option<String> = None;
     let mut seen_root = false;
-    let mut buf = Vec::new();
+    // Holds raw key-file bytes (the key data among them): wiped on drop.
+    let mut buf = Zeroizing::new(Vec::new());
     loop {
         buf.clear();
         let ev = match reader.read_event_into(&mut buf) {
@@ -150,6 +151,10 @@ fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
         };
         match ev {
             Event::Start(e) => {
+                // A key file is three levels deep; anything much deeper is not one.
+                if path.len() >= 16 {
+                    return Ok(None);
+                }
                 let name = e.name().as_ref().as_bytes().to_vec();
                 if path.is_empty() {
                     if seen_root || name != b"KeyFile" {
@@ -175,10 +180,12 @@ fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
             }
             Event::Text(t) => {
                 let text: &str = &t;
-                let p: Vec<&[u8]> = path.iter().map(Vec::as_slice).collect();
-                if p == [&b"KeyFile"[..], b"Meta", b"Version"] {
+                let at = |names: [&[u8]; 3]| {
+                    path.len() == 3 && path.iter().zip(names).all(|(p, n)| p.as_slice() == n)
+                };
+                if at([b"KeyFile", b"Meta", b"Version"]) {
                     version = Some(text.trim().to_owned());
-                } else if p == [&b"KeyFile"[..], b"Key", b"Data"] {
+                } else if at([b"KeyFile", b"Key", b"Data"]) {
                     let d = data.get_or_insert_with(|| Zeroizing::new(String::new()));
                     d.push_str(text);
                 }
@@ -389,5 +396,18 @@ mod tests {
         assert_eq!(k.compose().to_vec(), h.finalize().to_vec());
         let dbg = format!("{k:?}");
         assert_eq!(dbg, "CompositeKey { password: true, key_file: false, extra: 1 }");
+    }
+
+    #[test]
+    fn deeply_nested_xml_is_an_ordinary_key_file() {
+        // Not a key file of the XML form: hashed as a whole, and quickly.
+        let mut f = b"<KeyFile>".to_vec();
+        for _ in 0..200_000 {
+            f.extend_from_slice(b"<a>x");
+        }
+        let start = std::time::Instant::now();
+        let k = key_file_part(&f).unwrap();
+        assert_eq!(k.as_slice(), Sha256::digest(&f).as_slice());
+        assert!(start.elapsed().as_secs() < 5);
     }
 }

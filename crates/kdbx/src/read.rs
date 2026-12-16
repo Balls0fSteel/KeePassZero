@@ -3,7 +3,7 @@
 use crate::blocks::{hmac_block_key, read_hashed_blocks, read_hmac_blocks};
 use crate::crypto::cipher::Cipher;
 use crate::crypto::inner_stream::InnerStream;
-use crate::error::{Error, Result};
+use crate::error::{Damage, Error, Result};
 use crate::header::{Compression, OuterHeader};
 use crate::inner_header::InnerHeader;
 use crate::keys::CompositeKey;
@@ -133,9 +133,15 @@ fn open3(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
         .as_ref()
         .ok_or(Error::damaged("header: no inner stream"))?;
 
-    // CBC needs whole 16-byte blocks; anything else is truncation, not a wrong key.
+    // Too short to hold the start bytes (and, for CBC, a padding block), or not whole CBC
+    // blocks: truncation, found before the KDF and never reported as a wrong key.
     let is_cbc = !matches!(header.cipher, Cipher::ChaCha20);
-    if ciphertext.is_empty() || (is_cbc && ciphertext.len() % 16 != 0) {
+    let min = if is_cbc {
+        start_bytes.len() + 16
+    } else {
+        start_bytes.len()
+    };
+    if ciphertext.len() < min || (is_cbc && ciphertext.len() % 16 != 0) {
         return Err(Error::damaged("payload: truncated"));
     }
 
@@ -145,7 +151,7 @@ fn open3(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
     // Without a MAC, a bad padding is how a wrong key shows up.
     let plain = match header.cipher.decrypt(&cipher_key, &header.iv, ciphertext) {
         Ok(p) => p,
-        Err(Error::Damaged(_)) => return Err(Error::WrongKey),
+        Err(Error::Damaged(Damage("padding"))) => return Err(Error::WrongKey),
         Err(e) => return Err(e),
     };
     drop(cipher_key);
@@ -184,25 +190,83 @@ fn open3(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
     })
 }
 
-/// Gunzip when the header says so. Output is capped at [`MAX_PAYLOAD`]; sizes stored in the
-/// stream are never trusted. The result is held in wiped memory (a growing buffer may leave
-/// freed, unwiped copies of earlier, smaller allocations: see SECURITY_DESIGN.md).
+/// Gunzip when the header says so. Sizes stored in the stream are never trusted: output
+/// grows by doubling, never beyond [`MAX_PAYLOAD`], and every outgrown buffer is wiped
+/// before it is freed, so no copy of the plaintext is left behind.
 fn decompress(data: SecretBytes, compression: Compression) -> Result<SecretBytes> {
     match compression {
         Compression::None => Ok(data),
-        Compression::Gzip => {
-            let mut out = SecretBytes::default();
-            let cap = u64::try_from(MAX_PAYLOAD)
-                .map_err(|_| Error::LimitExceeded("payload"))?
-                .saturating_add(1);
-            flate2::read::GzDecoder::new(data.as_bytes())
-                .take(cap)
-                .read_to_end(out.as_mut_vec())
-                .map_err(|_| Error::damaged("gzip"))?;
-            if out.len() > MAX_PAYLOAD {
-                return Err(Error::LimitExceeded("payload"));
-            }
-            Ok(out)
+        Compression::Gzip => gunzip(data.as_bytes(), MAX_PAYLOAD),
+    }
+}
+
+fn gunzip(data: &[u8], limit: usize) -> Result<SecretBytes> {
+    let mut decoder = flate2::read::GzDecoder::new(data);
+    let mut out = SecretBytes::new(Vec::with_capacity(
+        data.len().saturating_mul(4).clamp(4096, limit),
+    ));
+    let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
+    loop {
+        let n = decoder
+            .read(chunk.as_mut_slice())
+            .map_err(|_| Error::damaged("gzip"))?;
+        if n == 0 {
+            return Ok(out);
         }
+        let len = out.len();
+        if len.saturating_add(n) > limit {
+            return Err(Error::LimitExceeded("payload"));
+        }
+        if len + n > out.as_mut_vec().capacity() {
+            // Grow by hand: copy into a larger buffer and let the old one be wiped on drop.
+            let wanted = (len + n).max(len.saturating_mul(2)).min(limit);
+            let mut bigger = Vec::with_capacity(wanted);
+            bigger.extend_from_slice(out.as_bytes());
+            out = SecretBytes::new(bigger);
+        }
+        out.as_mut_vec()
+            .extend_from_slice(chunk.get(..n).unwrap_or_default());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        e.write_all(data).unwrap();
+        e.finish().unwrap()
+    }
+
+    #[test]
+    fn gunzip_round_trip_and_empty() {
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        assert_eq!(
+            gunzip(&gzip(&data), MAX_PAYLOAD).unwrap().as_bytes(),
+            data.as_slice()
+        );
+        assert!(gunzip(&gzip(b""), MAX_PAYLOAD).unwrap().is_empty());
+    }
+
+    #[test]
+    fn gunzip_stops_at_the_limit() {
+        // A small stream that expands far past the limit: refused, without growing past it.
+        let bomb = gzip(&vec![0u8; 4 << 20]);
+        assert_eq!(
+            gunzip(&bomb, 1 << 20).unwrap_err(),
+            Error::LimitExceeded("payload")
+        );
+        assert_eq!(gunzip(&bomb, 4 << 20).unwrap().len(), 4 << 20);
+    }
+
+    #[test]
+    fn gunzip_rejects_garbage() {
+        assert_eq!(
+            gunzip(b"not gzip", MAX_PAYLOAD).unwrap_err(),
+            Error::damaged("gzip")
+        );
     }
 }

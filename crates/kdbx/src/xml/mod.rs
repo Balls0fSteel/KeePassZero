@@ -16,7 +16,8 @@ pub struct Document {
     pub root: Element,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `Debug` shows names, attribute names and value kinds, never attribute values or text.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Element {
     pub name: String,
     /// Attributes in file order, values unescaped.
@@ -40,6 +41,18 @@ pub enum Value {
     /// A protected value whose decrypted bytes are not UTF-8: a protected binary in
     /// `Meta/Binaries` of KDBX 3.1. Kept as bytes so nothing is lost.
     ProtectedBytes(SecretBytes),
+}
+
+impl std::fmt::Debug for Element {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let attrs: Vec<&str> = self.attrs.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("Element")
+            .field("name", &self.name)
+            .field("attrs", &attrs)
+            .field("value", &self.value)
+            .field("children", &self.children)
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for Value {

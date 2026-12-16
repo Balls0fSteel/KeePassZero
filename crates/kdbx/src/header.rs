@@ -189,6 +189,9 @@ impl OuterHeader {
             return Err(Error::damaged("header: master seed size"));
         }
         let iv = require(&records, ID_IV, "header: no iv")?.to_vec();
+        if iv.len() != cipher.iv_len() {
+            return Err(Error::damaged("header: iv size"));
+        }
 
         let mut public_custom_data = None;
         let mut stream_start_bytes = None;
@@ -209,9 +212,13 @@ impl OuterHeader {
                 require(&records, ID_TRANSFORM_ROUNDS, "header: no transform rounds")?,
                 "header: transform rounds",
             )?;
+            crate::crypto::kdf::check_aes_rounds(rounds)?;
             kdf = Kdf::Aes { seed, rounds };
-            stream_start_bytes =
-                Some(require(&records, ID_STREAM_START, "header: no stream start bytes")?.to_vec());
+            let start = require(&records, ID_STREAM_START, "header: no stream start bytes")?;
+            if start.len() != 32 {
+                return Err(Error::damaged("header: stream start bytes size"));
+            }
+            stream_start_bytes = Some(start.to_vec());
             let key = require(&records, ID_STREAM_KEY, "header: no stream key")?;
             let kind = InnerStreamKind::from_id(le_u32(
                 require(&records, ID_INNER_STREAM, "header: no inner stream id")?,

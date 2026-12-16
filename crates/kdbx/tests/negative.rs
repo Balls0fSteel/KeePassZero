@@ -302,3 +302,69 @@ fn trailing_garbage_does_not_panic() {
         }
     }
 }
+
+/// Rebuild a KDBX 3.1 file with one header record replaced (2-byte lengths). The payload is
+/// left as it is; the checks under test fire before it is used.
+fn patch_v3_record(bytes: &[u8], id: u8, value: &[u8]) -> Vec<u8> {
+    let mut out = bytes[..12].to_vec();
+    let mut pos = 12;
+    loop {
+        let rid = bytes[pos];
+        let len = u16::from_le_bytes([bytes[pos + 1], bytes[pos + 2]]) as usize;
+        let data = &bytes[pos + 3..pos + 3 + len];
+        let data = if rid == id { value } else { data };
+        out.push(rid);
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(data);
+        pos += 3 + len;
+        if rid == 0 {
+            break;
+        }
+    }
+    out.extend_from_slice(&bytes[pos..]);
+    out
+}
+
+#[test]
+fn kdbx31_header_values_are_checked_before_the_kdf() {
+    let fx = fixture("k3_aeskdf100_keyfile_arbitrary.kdbx");
+    let bytes = fx.bytes();
+    let key = fx.key();
+    // Sanity: replacing a record with its own value changes nothing.
+    assert!(kpz_kdbx::open(&patch_v3_record(&bytes, 6, &100u64.to_le_bytes()), &key).is_ok());
+
+    let cases: [(u8, Vec<u8>, Error); 5] = [
+        (
+            6,
+            u64::MAX.to_le_bytes().to_vec(),
+            Error::LimitExceeded("AES-KDF rounds"),
+        ),
+        (
+            6,
+            0u64.to_le_bytes().to_vec(),
+            Error::Unsupported(Unsupported::KdfParameter("R")),
+        ),
+        (7, vec![0; 12], Error::damaged("header: iv size")),
+        (9, vec![], Error::damaged("header: stream start bytes size")),
+        (9, vec![0; 64], Error::damaged("header: stream start bytes size")),
+    ];
+    for (id, value, want) in cases {
+        let patched = patch_v3_record(&bytes, id, &value);
+        let start = std::time::Instant::now();
+        assert_eq!(kpz_kdbx::open(&patched, &key).unwrap_err(), want, "record {id}");
+        assert!(start.elapsed().as_secs() < 5, "record {id}: took too long");
+    }
+}
+
+#[test]
+fn kdbx31_short_payload_is_damage_not_a_wrong_key() {
+    let fx = fixture("k3_aeskdf100_keyfile_arbitrary.kdbx");
+    let bytes = fx.bytes();
+    let header = kpz_kdbx::read_header(&bytes).unwrap();
+    // Just the start-bytes block: whole CBC blocks, but no room for anything after it.
+    let cut = &bytes[..header.header_len + 32];
+    assert_eq!(
+        kpz_kdbx::open(cut, &fx.key()).unwrap_err(),
+        Error::damaged("payload: truncated")
+    );
+}

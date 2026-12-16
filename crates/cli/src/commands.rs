@@ -88,10 +88,15 @@ fn ls(vault: &Vault, all: bool) -> ExitCode {
             continue;
         }
         let path = g.path.join("/");
-        println!("group\t{}\t{}", g.group.id(), path);
+        println!("group\t{}\t{}", g.group.id(), Esc::line(&path));
         for e in entries.iter().filter(|e| std::ptr::eq(e.group, g.group)) {
             let title = e.entry.field("Title").and_then(|f| f.plain()).unwrap_or("");
-            println!("entry\t{}\t{}\t{}", e.entry.id(), path, title);
+            println!(
+                "entry\t{}\t{}\t{}",
+                e.entry.id(),
+                Esc::line(&path),
+                Esc::line(title)
+            );
         }
     }
     ExitCode::SUCCESS
@@ -149,30 +154,31 @@ fn show(vault: &Vault, target: &str, reveal: bool) -> ExitCode {
 
 fn print_entry(vault: &Vault, s: &EntrySnapshot, reveal: bool) {
     println!("uuid\t{}", s.uuid);
-    println!("group\t{}", s.group_path.join("/"));
+    println!("group\t{}", Esc::line(&s.group_path.join("/")));
     for f in &s.fields {
-        let shown = match (&f.value, f.protected) {
-            (Some(v), false) => v.clone(),
-            (_, true) if !f.has_value => String::new(),
-            (_, true) if reveal => vault
-                .reveal(&s.uuid, &f.name)
-                .map(|v| v.as_str().to_owned())
-                .unwrap_or_default(),
-            (_, true) => "(protected; --reveal shows it)".to_owned(),
-            (None, false) => String::new(),
-        };
-        // Multi-line values (notes) stay readable but keep one field per line start.
-        println!("field\t{}\t{}", f.name, shown.replace('\n', "\n\t\t"));
+        let name = Esc::line(&f.name);
+        match (&f.value, f.protected) {
+            (Some(v), false) => println!("field\t{name}\t{}", Esc::text(v)),
+            (_, true) if !f.has_value => println!("field\t{name}\t"),
+            (_, true) if reveal => {
+                // Printed straight from the zeroizing value: no plain copy is made.
+                let secret = vault.reveal(&s.uuid, &f.name).unwrap_or_default();
+                println!("field\t{name}\t{}", Esc::text(secret.as_str()));
+            }
+            (_, true) => println!("field\t{name}\t(protected; --reveal shows it)"),
+            (None, false) => println!("field\t{name}\t"),
+        }
     }
     for a in &s.attachments {
+        let name = Esc::line(&a.name);
         match (a.size, a.damaged) {
-            (_, true) => println!("attachment\t{}\tdamaged reference", a.name),
-            (Some(n), false) => println!("attachment\t{}\t{n} bytes", a.name),
-            (None, false) => println!("attachment\t{}", a.name),
+            (_, true) => println!("attachment\t{name}\tdamaged reference"),
+            (Some(n), false) => println!("attachment\t{name}\t{n} bytes"),
+            (None, false) => println!("attachment\t{name}"),
         }
     }
     if !s.tags.is_empty() {
-        println!("tags\t{}", s.tags.join(", "));
+        println!("tags\t{}", Esc::line(&s.tags.join(", ")));
     }
     let time = |label: &str, t: &Option<kpz_core::time::Timestamp>| {
         if let Some(t) = t {
@@ -184,4 +190,55 @@ fn print_entry(vault: &Vault, s: &EntrySnapshot, reveal: bool) {
     time("accessed", &s.accessed);
     time("expires", &s.expires_at);
     println!("history\t{}", s.history_count);
+}
+
+/// Database text written to the terminal. Tabs, line breaks and other control characters
+/// would break the tab-separated records or drive the terminal, so they are escaped
+/// (`\t`, `\r`, `\u{1b}`, ...), and a backslash is doubled. In a value (`text`), a line
+/// break continues on the next line indented by two tabs, so notes stay readable.
+struct Esc<'a> {
+    s: &'a str,
+    multiline: bool,
+}
+
+impl<'a> Esc<'a> {
+    fn line(s: &'a str) -> Self {
+        Esc { s, multiline: false }
+    }
+    fn text(s: &'a str) -> Self {
+        Esc { s, multiline: true }
+    }
+}
+
+impl std::fmt::Display for Esc<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write;
+        for c in self.s.chars() {
+            match c {
+                '\n' if self.multiline => f.write_str("\n\t\t")?,
+                '\\' => f.write_str("\\\\")?,
+                '\t' => f.write_str("\\t")?,
+                '\n' => f.write_str("\\n")?,
+                '\r' => f.write_str("\\r")?,
+                c if c.is_control() => write!(f, "\\u{{{:x}}}", u32::from(c))?,
+                c => f.write_char(c)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Esc;
+
+    #[test]
+    fn escapes_control_characters() {
+        assert_eq!(
+            Esc::line("a\tb\nc\\d\u{1b}[31m").to_string(),
+            "a\\tb\\nc\\\\d\\u{1b}[31m"
+        );
+        assert_eq!(Esc::text("one\ntwo\r").to_string(), "one\n\t\ttwo\\r");
+        assert_eq!(Esc::line("plain ünïcode").to_string(), "plain ünïcode");
+    }
 }

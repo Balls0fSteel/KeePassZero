@@ -24,8 +24,9 @@ pub struct InnerHeader {
     pub stream_key: SecretBytes,
     /// In file order; entries refer to them by index.
     pub binaries: Vec<Binary>,
-    /// Records with ids we do not know, in file order.
-    pub unknown: Vec<(u8, Vec<u8>)>,
+    /// Records with ids we do not know, in file order. Part of the encrypted payload, so
+    /// held as secret bytes.
+    pub unknown: Vec<(u8, SecretBytes)>,
 }
 
 /// Raw `(id, data)` records borrowed from the input.
@@ -64,6 +65,9 @@ pub(crate) fn parse_records(bytes: &[u8]) -> Result<(RawRecords<'_>, usize)> {
         if *id == 0 {
             return Ok((out, pos));
         }
+        if out.len() >= crate::limits::MAX_INNER_RECORDS {
+            return Err(Error::LimitExceeded("inner header records"));
+        }
         out.push((*id, data));
     }
 }
@@ -94,7 +98,7 @@ impl InnerHeader {
                         data: SecretBytes::new(content.to_vec()),
                     });
                 }
-                other => unknown.push((other, data.to_vec())),
+                other => unknown.push((other, SecretBytes::new(data.to_vec()))),
             }
         }
         let header = InnerHeader {
@@ -165,5 +169,34 @@ mod tests {
         bytes.extend(100u32.to_le_bytes());
         bytes.extend([0; 10]);
         assert!(matches!(parse_records(&bytes), Err(Error::Damaged(_))));
+    }
+
+    #[test]
+    fn record_count_is_limited() {
+        // Millions of tiny unknown records would cost far more memory than their bytes.
+        let mut bytes = Vec::new();
+        for _ in 0..=crate::limits::MAX_INNER_RECORDS {
+            bytes.extend_from_slice(&[9, 0, 0, 0, 0]);
+        }
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0]);
+        assert_eq!(
+            parse_records(&bytes).unwrap_err(),
+            Error::LimitExceeded("inner header records")
+        );
+    }
+
+    #[test]
+    fn unknown_records_are_secret_in_debug() {
+        let mut bytes = vec![1, 4, 0, 0, 0, 3, 0, 0, 0, 2, 1, 0, 0, 0, 7];
+        bytes.extend_from_slice(&[9, 3, 0, 0, 0, 0xAB, 0xCD, 0xEF]);
+        bytes.extend_from_slice(&[0, 0, 0, 0, 0]);
+        let (h, _) = InnerHeader::parse(&bytes).unwrap();
+        assert_eq!(h.unknown.len(), 1);
+        assert_eq!(h.unknown[0].1.as_bytes(), [0xAB, 0xCD, 0xEF]);
+        let s = format!("{h:?}");
+        assert!(
+            !s.contains("171") && !s.contains("ab"),
+            "unknown record bytes in Debug"
+        );
     }
 }
