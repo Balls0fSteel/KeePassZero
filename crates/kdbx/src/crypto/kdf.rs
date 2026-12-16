@@ -88,10 +88,75 @@ impl Kdf {
         })
     }
 
-    /// Check the parameters against what [`Kdf::from_variant`] accepts. Implemented by the
-    /// M2 writer (it round-trips through `to_variant`).
+    /// Check the parameters against what [`Kdf::from_variant`] accepts (it round-trips
+    /// through [`Kdf::to_variant`]), so a save never writes a file we would refuse to open.
     pub fn check(&self) -> Result<()> {
+        Kdf::from_variant(&self.to_variant(None)).map(|_| ())
+    }
+
+    /// A fresh random seed (AES-KDF) or salt (Argon2, 32 bytes) for the next save.
+    pub fn renew_seed(&mut self) -> Result<()> {
+        let fresh = crate::crypto::random::bytes::<32>()?;
+        match self {
+            Kdf::Aes { seed, .. } => *seed = fresh,
+            Kdf::Argon2 { salt, .. } => *salt = fresh.to_vec(),
+        }
         Ok(())
+    }
+
+    /// The `KdfParameters` dictionary for a KDBX 4 header.
+    ///
+    /// With `base`, the dictionary this KDF was read from (same KDF family), every item is
+    /// kept in order and the known ones are updated, keeping their stored value types
+    /// (D4). Otherwise a fresh dictionary in the usual order. AES-KDF is always written
+    /// with the KDBX 4 AES id.
+    pub fn to_variant(&self, base: Option<&VariantDictionary>) -> VariantDictionary {
+        let uuid = self.uuid();
+        let mut dict = match base {
+            Some(b) if base_matches(b, &uuid) => b.clone(),
+            _ => VariantDictionary {
+                version: 0x0100,
+                items: Vec::new(),
+            },
+        };
+        set(&mut dict, "$UUID", VariantValue::Bytes(uuid.to_vec()), true);
+        match self {
+            Kdf::Aes { seed, rounds } => {
+                set_num(&mut dict, "R", *rounds, NumKind::U64);
+                set(&mut dict, "S", VariantValue::Bytes(seed.to_vec()), false);
+            }
+            Kdf::Argon2 {
+                salt,
+                iterations,
+                memory,
+                parallelism,
+                version,
+                secret,
+                assoc,
+                ..
+            } => {
+                set(&mut dict, "S", VariantValue::Bytes(salt.clone()), false);
+                set_num(&mut dict, "P", u64::from(*parallelism), NumKind::U32);
+                set_num(&mut dict, "M", *memory, NumKind::U64);
+                set_num(&mut dict, "I", *iterations, NumKind::U64);
+                set_num(&mut dict, "V", u64::from(*version), NumKind::U32);
+                set_optional_bytes(&mut dict, "K", secret.as_ref().map(SecretBytes::as_bytes));
+                set_optional_bytes(&mut dict, "A", assoc.as_deref());
+            }
+        }
+        dict
+    }
+
+    fn uuid(&self) -> [u8; 16] {
+        match self {
+            Kdf::Aes { .. } => UUID_AES_KDBX4,
+            Kdf::Argon2 {
+                kind: Argon2Kind::D, ..
+            } => UUID_ARGON2D,
+            Kdf::Argon2 {
+                kind: Argon2Kind::Id, ..
+            } => UUID_ARGON2ID,
+        }
     }
 
     /// Read the KDBX 4 `KdfParameters` dictionary. Unknown `$UUID` gives `Unsupported::Kdf`;
@@ -281,6 +346,58 @@ impl Kdf {
                 ctx.hash_password_into(composite.as_slice(), salt, out.as_mut_slice())
                     .map_err(|_| Error::LimitExceeded("Argon2 memory"))?;
                 Ok(out)
+            }
+        }
+    }
+}
+
+/// Does `base` describe the same KDF family as `uuid`? (Both AES ids count as AES.)
+fn base_matches(base: &VariantDictionary, uuid: &[u8; 16]) -> bool {
+    let Some(VariantValue::Bytes(b)) = base.get("$UUID") else {
+        return false;
+    };
+    let is_aes = |u: &[u8]| u == UUID_AES_KDBX4 || u == UUID_AES_KDBX3;
+    b.as_slice() == uuid || (is_aes(b) && is_aes(uuid))
+}
+
+#[derive(Clone, Copy)]
+enum NumKind {
+    U32,
+    U64,
+}
+
+/// Replace the first item with this key, or append. `first` puts a new item at the front.
+fn set(dict: &mut VariantDictionary, key: &str, value: VariantValue, first: bool) {
+    if let Some(slot) = dict.items.iter_mut().find(|(k, _)| k == key) {
+        slot.1 = value;
+    } else if first {
+        dict.items.insert(0, (key.to_owned(), value));
+    } else {
+        dict.items.push((key.to_owned(), value));
+    }
+}
+
+/// Set a number, keeping the stored integer type when the value fits it.
+fn set_num(dict: &mut VariantDictionary, key: &str, value: u64, default: NumKind) {
+    let wide = VariantValue::U64(value);
+    let narrow = u32::try_from(value).ok().map(VariantValue::U32);
+    let new = match (dict.get(key), default) {
+        (Some(VariantValue::U32(_)), _) | (None, NumKind::U32) => narrow.unwrap_or(wide),
+        _ => wide,
+    };
+    set(dict, key, new, false);
+}
+
+/// Set a byte-string item that is absent when empty (Argon2 `K` and `A`). A stored empty
+/// item stays as it was.
+fn set_optional_bytes(dict: &mut VariantDictionary, key: &str, value: Option<&[u8]>) {
+    match value {
+        Some(v) => set(dict, key, VariantValue::Bytes(v.to_vec()), false),
+        None => {
+            if matches!(dict.get(key), Some(VariantValue::Bytes(b)) if !b.is_empty())
+                || matches!(dict.get(key), Some(v) if !matches!(v, VariantValue::Bytes(_)))
+            {
+                dict.items.retain(|(k, _)| k != key);
             }
         }
     }
@@ -528,5 +645,115 @@ mod tests {
         let s = format!("{k:?}");
         assert!(s.contains("redacted"));
         assert!(!s.contains("[3, 3"));
+    }
+
+    #[test]
+    fn to_variant_fresh_round_trips() {
+        let aes = Kdf::Aes {
+            seed: [5; 32],
+            rounds: 6000,
+        };
+        let d = aes.to_variant(None);
+        let keys: Vec<&str> = d.items.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["$UUID", "R", "S"]);
+        assert_eq!(
+            d.get("$UUID"),
+            Some(&VariantValue::Bytes(UUID_AES_KDBX4.to_vec()))
+        );
+        assert_eq!(d.version, 0x0100);
+        assert!(matches!(
+            Kdf::from_variant(&d).unwrap(),
+            Kdf::Aes { rounds: 6000, seed } if seed == [5; 32]
+        ));
+
+        let argon = Kdf::Argon2 {
+            kind: Argon2Kind::Id,
+            salt: vec![3; 32],
+            iterations: 2,
+            memory: 8 << 20,
+            parallelism: 2,
+            version: 0x13,
+            secret: Some(SecretBytes::new(vec![1, 2])),
+            assoc: Some(vec![4]),
+        };
+        let d = argon.to_variant(None);
+        let keys: Vec<&str> = d.items.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["$UUID", "S", "P", "M", "I", "V", "K", "A"]);
+        assert_eq!(d.get("P"), Some(&VariantValue::U32(2)));
+        assert_eq!(d.get("M"), Some(&VariantValue::U64(8 << 20)));
+        let back = Kdf::from_variant(&d).unwrap();
+        assert_eq!(back.to_variant(None), d);
+        argon.check().unwrap();
+    }
+
+    #[test]
+    fn to_variant_keeps_base_items_order_and_types() {
+        let mut base = argon_dict(UUID_ARGON2D, 8 << 20, 2, 0x13);
+        base.items.insert(2, ("X-extra".into(), VariantValue::Bool(true)));
+        base.items.push((
+            "Z".into(),
+            VariantValue::Unknown {
+                kind: 0x77,
+                data: vec![1],
+            },
+        ));
+        // Make I a U32 as a lenient writer might.
+        for (k, v) in &mut base.items {
+            if k == "I" {
+                *v = VariantValue::U32(3);
+            }
+        }
+        let mut kdf = Kdf::from_variant(&base).unwrap();
+        kdf.renew_seed().unwrap();
+        let out = kdf.to_variant(Some(&base));
+        let names = |d: &VariantDictionary| d.items.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&out), names(&base));
+        assert_eq!(out.get("I"), Some(&VariantValue::U32(3)));
+        assert_eq!(out.get("X-extra"), Some(&VariantValue::Bool(true)));
+        assert_ne!(out.get("S"), base.get("S"));
+        // Unchanged KDF, unchanged dictionary.
+        let same = Kdf::from_variant(&base).unwrap();
+        assert_eq!(same.to_variant(Some(&base)), base);
+        // A base of another KDF family is ignored.
+        let other = Kdf::Aes {
+            seed: [1; 32],
+            rounds: 10,
+        };
+        assert_eq!(other.to_variant(Some(&base)), other.to_variant(None));
+        // The KDBX 3 AES id is written as the KDBX 4 one.
+        let b3 = aes_dict(UUID_AES_KDBX3, 10);
+        let out = Kdf::from_variant(&b3).unwrap().to_variant(Some(&b3));
+        assert_eq!(
+            out.get("$UUID"),
+            Some(&VariantValue::Bytes(UUID_AES_KDBX4.to_vec()))
+        );
+    }
+
+    #[test]
+    fn check_refuses_what_reading_refuses() {
+        let bad = Kdf::Aes {
+            seed: [0; 32],
+            rounds: 0,
+        };
+        assert!(bad.check().is_err());
+        let bad = Kdf::Argon2 {
+            kind: Argon2Kind::D,
+            salt: vec![0; 4],
+            iterations: 1,
+            memory: 8 << 20,
+            parallelism: 1,
+            version: 0x13,
+            secret: None,
+            assoc: None,
+        };
+        assert!(bad.check().is_err());
+    }
+
+    #[test]
+    fn renew_seed_changes_seed() {
+        let mut k = Kdf::new_aes(10).unwrap();
+        let before = k.to_variant(None);
+        k.renew_seed().unwrap();
+        assert_ne!(before.get("S"), k.to_variant(None).get("S"));
     }
 }

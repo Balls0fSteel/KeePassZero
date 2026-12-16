@@ -17,6 +17,121 @@ pub fn hmac_block_key(base: &[u8; 64], index: u64) -> Zeroizing<[u8; 64]> {
     Zeroizing::new(h.finalize().into())
 }
 
+/// A growing byte buffer for plaintext: when it must grow, the old buffer is wiped (a plain
+/// `Vec` would free it with the secret still inside). Stops taking data beyond
+/// [`MAX_PAYLOAD`] and remembers that it did, so a runaway document never allocates more.
+pub struct SecretSink {
+    buf: Zeroizing<Vec<u8>>,
+    overflow: bool,
+}
+
+impl Default for SecretSink {
+    fn default() -> Self {
+        Self::with_capacity(16 * 1024)
+    }
+}
+
+impl SecretSink {
+    pub fn with_capacity(n: usize) -> Self {
+        SecretSink {
+            buf: Zeroizing::new(Vec::with_capacity(n.min(MAX_PAYLOAD))),
+            overflow: false,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.buf.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf
+    }
+
+    /// `true` when data was refused because the payload limit was reached.
+    pub fn overflowed(&self) -> bool {
+        self.overflow
+    }
+
+    pub fn extend_from_slice(&mut self, data: &[u8]) {
+        if self.overflow {
+            return;
+        }
+        let Some(total) = self
+            .buf
+            .len()
+            .checked_add(data.len())
+            .filter(|t| *t <= MAX_PAYLOAD)
+        else {
+            self.overflow = true;
+            return;
+        };
+        if total > self.buf.capacity() {
+            let wanted = total.max(self.buf.capacity().saturating_mul(2)).min(MAX_PAYLOAD);
+            let mut bigger = Zeroizing::new(Vec::with_capacity(wanted));
+            bigger.extend_from_slice(&self.buf);
+            self.buf = bigger; // the old buffer is wiped as it drops
+        }
+        self.buf.extend_from_slice(data);
+    }
+
+    pub fn push(&mut self, byte: u8) {
+        self.extend_from_slice(&[byte]);
+    }
+
+    pub fn push_str(&mut self, s: &str) {
+        self.extend_from_slice(s.as_bytes());
+    }
+
+    /// The bytes, or `LimitExceeded` when the limit was hit on the way.
+    pub fn finish(self) -> Result<Zeroizing<Vec<u8>>> {
+        if self.overflow {
+            return Err(Error::LimitExceeded("payload"));
+        }
+        Ok(self.buf)
+    }
+}
+
+impl std::io::Write for SecretSink {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.extend_from_slice(data);
+        if self.overflow {
+            return Err(std::io::Error::other("payload limit"));
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Block size the writer uses for the HMAC block stream (1 MiB, as other apps do).
+const WRITE_BLOCK: usize = 1 << 20;
+
+/// Write the KDBX 4 HMAC block stream: blocks of up to 1 MiB, each preceded by its HMAC
+/// and length, then an empty final block. The mirror of [`read_hmac_blocks`].
+pub fn write_hmac_blocks(data: &[u8], base_key: &[u8; 64]) -> Result<Vec<u8>> {
+    let blocks = data.len().div_ceil(WRITE_BLOCK) + 1;
+    let mut out = Vec::with_capacity(data.len() + blocks * 36);
+    for (index, chunk) in (0u64..).zip(data.chunks(WRITE_BLOCK).chain(std::iter::once(&[][..]))) {
+        let size = u32::try_from(chunk.len()).map_err(|_| Error::LimitExceeded("block"))?;
+        let key = hmac_block_key(base_key, index);
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key.as_slice())
+            .map_err(|_| Error::damaged("block hmac"))?;
+        mac.update(&index.to_le_bytes());
+        mac.update(&size.to_le_bytes());
+        mac.update(chunk);
+        out.extend_from_slice(&mac.finalize().into_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    Ok(out)
+}
+
 /// Take `n` bytes at `*pos`, advancing it.
 fn take<'a>(data: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8]> {
     let end = pos
@@ -240,5 +355,38 @@ mod tests {
         let mut v = hashed_block(0, &[]);
         v[4] = 1;
         assert!(read_hashed_blocks(&v).is_err());
+    }
+
+    #[test]
+    fn written_blocks_read_back() {
+        for len in [
+            0usize,
+            1,
+            WRITE_BLOCK - 1,
+            WRITE_BLOCK,
+            WRITE_BLOCK + 1,
+            2 * WRITE_BLOCK + 5,
+        ] {
+            let data: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            let blocks = write_hmac_blocks(&data, &BASE).unwrap();
+            assert_eq!(read_hmac_blocks(&blocks, &BASE).unwrap(), data, "len {len}");
+            // The stream ends with an empty block.
+            assert_eq!(&blocks[blocks.len() - 4..], [0, 0, 0, 0]);
+        }
+        let mut blocks = write_hmac_blocks(b"hello", &BASE).unwrap();
+        blocks[40] ^= 1;
+        assert!(read_hmac_blocks(&blocks, &BASE).is_err());
+    }
+
+    #[test]
+    fn sink_stops_at_the_limit() {
+        let mut s = SecretSink::with_capacity(8);
+        s.extend_from_slice(b"abc");
+        s.extend_from_slice(b"defghijkl");
+        assert_eq!(s.as_bytes(), b"abcdefghijkl");
+        assert!(!s.overflowed());
+        s.extend_from_slice(&vec![0u8; MAX_PAYLOAD]);
+        assert!(s.overflowed());
+        assert_eq!(s.finish().unwrap_err(), Error::LimitExceeded("payload"));
     }
 }

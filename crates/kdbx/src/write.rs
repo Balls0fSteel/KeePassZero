@@ -5,9 +5,19 @@
 //! inner header records, public custom data and unknown `KdfParameters` items are written
 //! back (D4).
 
-use crate::error::Result;
+use crate::blocks::{SecretSink, hmac_block_key, write_hmac_blocks};
+use crate::crypto::inner_stream::{InnerStream, InnerStreamKind};
+use crate::crypto::random;
+use crate::error::{Error, Result};
+use crate::header::Compression;
+use crate::inner_header::InnerHeader;
 use crate::keys::CompositeKey;
 use crate::read::Kdbx;
+use crate::secret::SecretBytes;
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::{Digest, Sha256, Sha512};
+use std::io::Write as _;
+use zeroize::Zeroizing;
 
 /// Choices a save makes.
 #[derive(Debug, Clone)]
@@ -33,6 +43,94 @@ impl Default for SaveOptions {
 /// binary references); values held as `Value::Protected`/`ProtectedBytes` are written
 /// protected.
 pub fn save(kdbx: &Kdbx, key: &CompositeKey, options: &SaveOptions) -> Result<Vec<u8>> {
-    let _ = (kdbx, key, options);
-    unimplemented!("M2 writer")
+    let header = &kdbx.header;
+
+    // Fresh randomness on every save; nothing is taken over from the file that was read.
+    let master_seed = random::bytes::<32>()?;
+    let iv = {
+        let mut iv = vec![0u8; header.cipher.iv_len()];
+        random::fill(&mut iv)?;
+        iv
+    };
+    let stream_key = random::secret::<64>()?;
+
+    let mut kdf = header.kdf.clone();
+    if options.renew_kdf_seed {
+        kdf.renew_seed()?;
+    }
+    kdf.check()?;
+    let kdf_dict = kdf.to_variant(header.kdf_parameters.as_ref());
+
+    let header_bytes = header.to_bytes_kdbx41(&master_seed, &iv, &kdf_dict)?;
+
+    // Payload: inner header, then the XML with its protected values.
+    let mut stream = InnerStream::new(InnerStreamKind::ChaCha20, stream_key.as_slice())?;
+    let mut payload = SecretSink::default();
+    if let Some(inner) = &kdbx.inner_header {
+        inner.write_into(&mut payload, stream_key.as_slice())?;
+    } else {
+        InnerHeader {
+            stream: InnerStreamKind::ChaCha20,
+            stream_key: SecretBytes::default(),
+            binaries: Vec::new(),
+            unknown: Vec::new(),
+        }
+        .write_into(&mut payload, stream_key.as_slice())?;
+    }
+    drop(stream_key);
+    // The XML writer returns its own buffer (wiped on drop), copied in once.
+    let xml = crate::xml::write(&kdbx.document, &mut stream)?;
+    payload.extend_from_slice(&xml);
+    drop(xml);
+    if payload.overflowed() {
+        return Err(Error::LimitExceeded("payload"));
+    }
+    let payload = payload.finish()?;
+
+    let body: Zeroizing<Vec<u8>> = match header.compression {
+        Compression::None => payload,
+        Compression::Gzip => {
+            let mut enc = flate2::write::GzEncoder::new(
+                SecretSink::with_capacity(payload.len() / 2 + 1024),
+                flate2::Compression::default(),
+            );
+            enc.write_all(&payload)
+                .map_err(|_| Error::LimitExceeded("payload"))?;
+            drop(payload);
+            enc.finish()
+                .map_err(|_| Error::LimitExceeded("payload"))?
+                .finish()?
+        }
+    };
+
+    // Keys: transformed key, HMAC base key, cipher key (as the reader derives them).
+    let transformed = kdf.transform(&key.compose())?;
+    let mut h = Sha512::new();
+    h.update(master_seed);
+    h.update(transformed.as_slice());
+    h.update([1u8]);
+    let base: Zeroizing<[u8; 64]> = Zeroizing::new(h.finalize().into());
+    let mut h = Sha256::new();
+    h.update(master_seed);
+    h.update(transformed.as_slice());
+    let cipher_key: Zeroizing<[u8; 32]> = Zeroizing::new(h.finalize().into());
+    drop(transformed);
+
+    let ciphertext = header.cipher.encrypt(&cipher_key, &iv, &body)?;
+    drop(body);
+    drop(cipher_key);
+    let blocks = write_hmac_blocks(&ciphertext, &base)?;
+    drop(ciphertext);
+
+    let header_key = hmac_block_key(&base, u64::MAX);
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(header_key.as_slice())
+        .map_err(|_| Error::damaged("header hmac"))?;
+    mac.update(&header_bytes);
+
+    let mut out = Vec::with_capacity(header_bytes.len() + 64 + blocks.len());
+    out.extend_from_slice(&header_bytes);
+    out.extend_from_slice(&Sha256::digest(&header_bytes));
+    out.extend_from_slice(&mac.finalize().into_bytes());
+    out.extend_from_slice(&blocks);
+    Ok(out)
 }

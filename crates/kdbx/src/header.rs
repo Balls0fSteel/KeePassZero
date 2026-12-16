@@ -185,6 +185,69 @@ impl OuterHeader {
         }
     }
 
+    /// Serialize a KDBX 4.1 outer header: signatures, version 4.1, then cipher,
+    /// compression, `master_seed`, `iv`, `kdf_parameters`, public custom data (when set)
+    /// and the unknown records in order, except the ids only KDBX 3.x uses (5, 6, 8, 9,
+    /// 10), then the end record. Everything but cipher, compression, public custom data
+    /// and unknown records comes from the arguments, not from `self`.
+    pub(crate) fn to_bytes_kdbx41(
+        &self,
+        master_seed: &[u8; 32],
+        iv: &[u8],
+        kdf_parameters: &VariantDictionary,
+    ) -> Result<Vec<u8>> {
+        fn put(out: &mut Vec<u8>, id: u8, data: &[u8]) -> Result<()> {
+            if data.len() > MAX_HEADER_FIELD {
+                return Err(Error::LimitExceeded("header field"));
+            }
+            out.push(id);
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend(data);
+            Ok(())
+        }
+        let mut out = Vec::with_capacity(256);
+        out.extend(SIG1.to_le_bytes());
+        out.extend(SIG2_KDBX.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(4u16.to_le_bytes());
+        put(&mut out, ID_CIPHER, &self.cipher.uuid())?;
+        let compression: u32 = match self.compression {
+            Compression::None => 0,
+            Compression::Gzip => 1,
+        };
+        put(&mut out, ID_COMPRESSION, &compression.to_le_bytes())?;
+        put(&mut out, ID_MASTER_SEED, master_seed)?;
+        put(&mut out, ID_IV, iv)?;
+        put(&mut out, ID_KDF_PARAMS, &kdf_parameters.to_bytes()?)?;
+        if let Some(d) = &self.public_custom_data {
+            put(&mut out, ID_PUBLIC_CUSTOM_DATA, &d.to_bytes()?)?;
+        }
+        const KDBX3_ONLY: [u8; 5] = [
+            ID_TRANSFORM_SEED,
+            ID_TRANSFORM_ROUNDS,
+            ID_STREAM_KEY,
+            ID_STREAM_START,
+            ID_INNER_STREAM,
+        ];
+        const OWN: [u8; 7] = [
+            ID_END,
+            ID_CIPHER,
+            ID_COMPRESSION,
+            ID_MASTER_SEED,
+            ID_IV,
+            ID_KDF_PARAMS,
+            ID_PUBLIC_CUSTOM_DATA,
+        ];
+        for (id, data) in &self.unknown {
+            if KDBX3_ONLY.contains(id) || OWN.contains(id) {
+                continue;
+            }
+            put(&mut out, *id, data)?;
+        }
+        put(&mut out, ID_END, &[0x0D, 0x0A, 0x0D, 0x0A])?;
+        Ok(out)
+    }
+
     /// Parse signatures, version and header records. Gives `NotKdbx` for a foreign file,
     /// `Unsupported::Kdb` for KeePass 1.x, `Unsupported::Version` for KDBX < 3.1 or > 4.x,
     /// `Damaged` for truncation or a missing required record.
@@ -400,5 +463,38 @@ mod tests {
         assert!(le_u32(&[1, 0, 0], "x").is_err());
         assert_eq!(le_u64(&6000u64.to_le_bytes(), "x").unwrap(), 6000);
         assert!(le_u64(&[0; 4], "x").is_err());
+    }
+
+    #[test]
+    fn writes_a_header_the_parser_reads_back() {
+        use crate::crypto::kdf::Kdf;
+        let kdf = Kdf::Aes {
+            seed: [3; 32],
+            rounds: 77,
+        };
+        let mut h = OuterHeader::new_kdbx41(Cipher::TwofishCbc, Compression::None, kdf.clone());
+        h.public_custom_data = Some(VariantDictionary {
+            version: 0x0100,
+            items: vec![("k".into(), crate::variant::VariantValue::U32(1))],
+        });
+        h.unknown = vec![
+            (1, b"comment".to_vec()),
+            (5, vec![1; 32]),
+            (99, vec![8, 9]),
+            (9, vec![2; 32]),
+        ];
+        let bytes = h
+            .to_bytes_kdbx41(&[9; 32], &[4; 16], &kdf.to_variant(None))
+            .unwrap();
+        let back = OuterHeader::parse(&bytes).unwrap();
+        assert_eq!(back.version, Version { major: 4, minor: 1 });
+        assert_eq!(back.cipher, Cipher::TwofishCbc);
+        assert_eq!(back.compression, Compression::None);
+        assert_eq!(back.master_seed, vec![9; 32]);
+        assert_eq!(back.iv, vec![4; 16]);
+        assert_eq!(back.header_len, bytes.len());
+        assert_eq!(back.public_custom_data, h.public_custom_data);
+        assert_eq!(back.unknown, vec![(1, b"comment".to_vec()), (99, vec![8, 9])]);
+        assert!(matches!(back.kdf, Kdf::Aes { rounds: 77, .. }));
     }
 }

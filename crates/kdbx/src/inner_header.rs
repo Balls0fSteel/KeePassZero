@@ -1,5 +1,6 @@
 //! KDBX 4 inner header: inner stream kind and key, then binaries (attachments).
 
+use crate::blocks::SecretSink;
 use crate::crypto::inner_stream::InnerStreamKind;
 use crate::error::{Error, Result};
 use crate::limits::{MAX_HEADER_FIELD, MAX_PAYLOAD};
@@ -72,7 +73,49 @@ pub(crate) fn parse_records(bytes: &[u8]) -> Result<(RawRecords<'_>, usize)> {
     }
 }
 
+fn put(out: &mut SecretSink, id: u8, parts: &[&[u8]]) -> Result<()> {
+    let len: usize = parts.iter().map(|p| p.len()).sum();
+    let max = if id == 3 { MAX_PAYLOAD } else { MAX_HEADER_FIELD };
+    if len > max {
+        return Err(Error::LimitExceeded("inner header record"));
+    }
+    let len = u32::try_from(len).map_err(|_| Error::LimitExceeded("inner header record"))?;
+    out.push(id);
+    out.extend_from_slice(&len.to_le_bytes());
+    for p in parts {
+        out.extend_from_slice(p);
+    }
+    Ok(())
+}
+
 impl InnerHeader {
+    /// Append the KDBX 4 inner header to `out`: stream id (always 3, ChaCha20) and
+    /// `stream_key`, the binaries in order (flags byte, then data), unknown records back
+    /// as read, then the end record. The stored `stream` and `stream_key` of `self` are
+    /// not used: a save passes its fresh key.
+    pub(crate) fn write_into(&self, out: &mut SecretSink, stream_key: &[u8]) -> Result<()> {
+        put(out, 1, &[&InnerStreamKind::ChaCha20.id().to_le_bytes()])?;
+        put(out, 2, &[stream_key])?;
+        for b in &self.binaries {
+            put(out, 3, &[&[b.flags], b.data.as_bytes()])?;
+        }
+        for (id, data) in &self.unknown {
+            put(out, *id, &[data.as_bytes()])?;
+        }
+        put(out, 0, &[])?;
+        if out.overflowed() {
+            return Err(Error::LimitExceeded("payload"));
+        }
+        Ok(())
+    }
+
+    /// Serialize with ChaCha20 and `self.stream_key` (see [`InnerHeader::write_into`]).
+    pub fn to_bytes(&self) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+        let mut out = SecretSink::default();
+        self.write_into(&mut out, self.stream_key.as_bytes())?;
+        out.finish()
+    }
+
     /// Parse from the start of the decrypted, decompressed payload. Returns the header and
     /// the number of bytes it occupied; the XML follows.
     pub fn parse(bytes: &[u8]) -> Result<(Self, usize)> {
@@ -198,5 +241,40 @@ mod tests {
             !s.contains("171") && !s.contains("ab"),
             "unknown record bytes in Debug"
         );
+    }
+
+    #[test]
+    fn to_bytes_round_trips() {
+        let h = InnerHeader {
+            stream: InnerStreamKind::ChaCha20,
+            stream_key: SecretBytes::new(vec![7; 64]),
+            binaries: vec![
+                Binary {
+                    flags: 1,
+                    data: SecretBytes::new(vec![10, 11]),
+                },
+                Binary {
+                    flags: 0,
+                    data: SecretBytes::new(vec![]),
+                },
+            ],
+            unknown: vec![(9, SecretBytes::new(vec![5])), (200, SecretBytes::new(vec![]))],
+        };
+        let bytes = h.to_bytes().unwrap();
+        let (back, used) = InnerHeader::parse(&bytes).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(back.stream, InnerStreamKind::ChaCha20);
+        assert!(back.stream_key == h.stream_key);
+        assert_eq!(back.binaries.len(), 2);
+        assert_eq!(back.binaries[0].flags, 1);
+        assert_eq!(back.binaries[0].data.as_bytes(), [10, 11]);
+        assert_eq!(back.binaries[1].flags, 0);
+        assert!(back.binaries[1].data.is_empty());
+        assert_eq!(back.unknown.len(), 2);
+        assert_eq!(back.unknown[0].0, 9);
+        assert_eq!(back.unknown[1].0, 200);
+        // Byte for byte the same layout as the reader's sample.
+        let again = back.to_bytes().unwrap();
+        assert!(again == bytes);
     }
 }

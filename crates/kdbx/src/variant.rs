@@ -129,6 +129,36 @@ impl VariantDictionary {
         Ok(VariantDictionary { version, items })
     }
 
+    /// Serialize with the stored `version`, items in order and unknown kinds written back
+    /// raw, then the end byte. Fields beyond [`crate::limits::MAX_HEADER_FIELD`] (which a
+    /// read would refuse) give `LimitExceeded`.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        let too_big = || Error::LimitExceeded("variant dictionary field");
+        let mut out = self.version.to_le_bytes().to_vec();
+        for (key, value) in &self.items {
+            let (kind, data): (u8, std::borrow::Cow<'_, [u8]>) = match value {
+                VariantValue::U32(v) => (0x04, v.to_le_bytes().to_vec().into()),
+                VariantValue::U64(v) => (0x05, v.to_le_bytes().to_vec().into()),
+                VariantValue::Bool(v) => (0x08, vec![u8::from(*v)].into()),
+                VariantValue::I32(v) => (0x0C, v.to_le_bytes().to_vec().into()),
+                VariantValue::I64(v) => (0x0D, v.to_le_bytes().to_vec().into()),
+                VariantValue::String(v) => (0x18, v.as_bytes().into()),
+                VariantValue::Bytes(v) => (0x42, v.as_slice().into()),
+                VariantValue::Unknown { kind, data } => (*kind, data.as_slice().into()),
+            };
+            if key.len() > MAX_HEADER_FIELD || data.len() > MAX_HEADER_FIELD {
+                return Err(too_big());
+            }
+            out.push(kind);
+            out.extend((key.len() as u32).to_le_bytes());
+            out.extend(key.as_bytes());
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend(data.iter());
+        }
+        out.push(0);
+        Ok(out)
+    }
+
     pub fn get(&self, key: &str) -> Option<&VariantValue> {
         self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
@@ -188,6 +218,37 @@ mod tests {
             })
         );
         assert_eq!(d.get("zz"), None);
+    }
+
+    #[test]
+    fn to_bytes_round_trips_including_unknown_kinds() {
+        let d = VariantDictionary {
+            version: 0x0123,
+            items: vec![
+                ("a".into(), VariantValue::U32(7)),
+                ("b".into(), VariantValue::U64(u64::MAX)),
+                ("c".into(), VariantValue::Bool(true)),
+                ("d".into(), VariantValue::I32(-3)),
+                ("e".into(), VariantValue::I64(-4)),
+                ("f".into(), VariantValue::String("h\u{e9}llo".into())),
+                ("g".into(), VariantValue::Bytes(vec![1, 2, 3])),
+                (
+                    "h".into(),
+                    VariantValue::Unknown {
+                        kind: 0x99,
+                        data: vec![9, 9],
+                    },
+                ),
+                ("a".into(), VariantValue::Bool(false)),
+            ],
+        };
+        let bytes = d.to_bytes().unwrap();
+        assert_eq!(VariantDictionary::parse(&bytes).unwrap(), d);
+        // And the other way: parse then write gives the same bytes.
+        let src = dict(&[rec(0x04, "a", &7u32.to_le_bytes()), rec(0x77, "z", &[1])]);
+        assert_eq!(VariantDictionary::parse(&src).unwrap().to_bytes().unwrap(), src);
+        let empty = VariantDictionary::default();
+        assert_eq!(empty.to_bytes().unwrap(), [0, 0, 0]);
     }
 
     #[test]

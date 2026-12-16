@@ -3,7 +3,7 @@
 use crate::error::{Error, Result, Unsupported};
 use crate::secret::SecretBytes;
 use aes::cipher::block_padding::Pkcs7;
-use aes::cipher::{BlockModeDecrypt, KeyIvInit, StreamCipher};
+use aes::cipher::{BlockModeDecrypt, BlockModeEncrypt, KeyIvInit, StreamCipher};
 
 /// Cipher UUIDs as registered for KDBX headers (KDBX 4 format description).
 const UUID_AES256: [u8; 16] = [
@@ -77,6 +77,47 @@ impl Cipher {
         }
         Ok(out)
     }
+
+    /// Encrypt the whole payload: PKCS#7 padding for the CBC ciphers (an empty message gives
+    /// one padding block), plain stream for ChaCha20. The IV must have [`Cipher::iv_len`]
+    /// bytes. The result is ciphertext, not secret.
+    pub fn encrypt(self, key: &[u8; 32], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+        if iv.len() != self.iv_len() {
+            return Err(Error::damaged("encryption IV length"));
+        }
+        match self {
+            Cipher::Aes256Cbc => cbc_encrypt::<aes::Aes256>(key, iv, plaintext),
+            Cipher::TwofishCbc => cbc_encrypt::<twofish::Twofish>(key, iv, plaintext),
+            Cipher::ChaCha20 => {
+                let mut c = chacha20::ChaCha20::new_from_slices(key, iv)
+                    .map_err(|_| Error::damaged("encryption IV length"))?;
+                let mut out = plaintext.to_vec();
+                c.apply_keystream(&mut out);
+                Ok(out)
+            }
+        }
+    }
+}
+
+/// CBC encrypt with PKCS#7 padding into a new buffer.
+fn cbc_encrypt<C>(key: &[u8; 32], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
+{
+    let enc =
+        cbc::Encryptor::<C>::new_from_slices(key, iv).map_err(|_| Error::damaged("encryption IV length"))?;
+    let padded = plaintext
+        .len()
+        .checked_add(16)
+        .map(|n| n - n % 16)
+        .ok_or(Error::LimitExceeded("payload"))?;
+    let mut out = vec![0u8; padded];
+    let n = enc
+        .encrypt_padded_b2b::<Pkcs7>(plaintext, &mut out)
+        .map_err(|_| Error::damaged("padding"))?
+        .len();
+    out.truncate(n);
+    Ok(out)
 }
 
 /// CBC decrypt in place, then strip PKCS#7 padding.
@@ -212,5 +253,38 @@ mod tests {
         let ct = unhex("785f9d7daeab37f55847e7d15d0fb7eef0a3fbebb1e29fd1dd50ea3ead16f12ab1");
         let pt = Cipher::ChaCha20.decrypt(&key(), &iv, &ct).unwrap();
         assert_eq!(pt.as_bytes(), b"hello chacha outer cipher payload");
+    }
+
+    #[test]
+    fn encrypt_decrypt_round_trip() {
+        for c in [Cipher::Aes256Cbc, Cipher::TwofishCbc, Cipher::ChaCha20] {
+            let iv: Vec<u8> = (0..c.iv_len() as u8).collect();
+            for len in [0usize, 1, 15, 16, 17, 31, 32, 1000] {
+                let pt: Vec<u8> = (0..len).map(|i| (i * 7) as u8).collect();
+                let ct = c.encrypt(&key(), &iv, &pt).unwrap();
+                if c == Cipher::ChaCha20 {
+                    assert_eq!(ct.len(), len);
+                } else {
+                    assert_eq!(ct.len(), (len / 16 + 1) * 16);
+                }
+                assert_eq!(c.decrypt(&key(), &iv, &ct).unwrap().as_bytes(), pt.as_slice());
+            }
+            assert_eq!(
+                c.encrypt(&key(), &iv[..8], b"x"),
+                Err(Error::damaged("encryption IV length"))
+            );
+        }
+    }
+
+    #[test]
+    fn aes_encrypt_matches_known_answer() {
+        let iv: Vec<u8> = (0..16).collect();
+        let ct = Cipher::Aes256Cbc
+            .encrypt(&key(), &iv, &b"hello cbc payload, 31 bytes....."[..31])
+            .unwrap();
+        assert_eq!(
+            ct,
+            unhex("a7a7fad41e5ac2f3e3ef6f35abef231dc8ab73e32cb0a8787a0b7b37fa17ef0c")
+        );
     }
 }
