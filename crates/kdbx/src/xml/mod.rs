@@ -8,7 +8,7 @@ mod reader;
 
 use crate::crypto::inner_stream::InnerStream;
 use crate::error::Result;
-use crate::secret::SecretString;
+use crate::secret::{SecretBytes, SecretString};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
@@ -37,6 +37,9 @@ pub enum Value {
     /// A value written with `Protected="True"`: base64 in the file, decrypted here. The
     /// `Protected` attribute stays in `attrs` so the writer re-protects it.
     Protected(SecretString),
+    /// A protected value whose decrypted bytes are not UTF-8: a protected binary in
+    /// `Meta/Binaries` of KDBX 3.1. Kept as bytes so nothing is lost.
+    ProtectedBytes(SecretBytes),
 }
 
 impl std::fmt::Debug for Value {
@@ -45,6 +48,7 @@ impl std::fmt::Debug for Value {
             Value::None => f.write_str("None"),
             Value::Text(t) => write!(f, "Text(<{} bytes redacted>)", t.len()),
             Value::Protected(_) => f.write_str("Protected(<redacted>)"),
+            Value::ProtectedBytes(_) => f.write_str("ProtectedBytes(<redacted>)"),
         }
     }
 }

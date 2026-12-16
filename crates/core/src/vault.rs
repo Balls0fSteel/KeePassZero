@@ -391,6 +391,7 @@ fn decode_v3_binary(b: &Element) -> Option<SecretBytes> {
         Value::Text(t) => B64.decode(t.trim()).ok()?,
         // The XML reader already removed base64 and the inner stream.
         Value::Protected(s) => s.as_str().as_bytes().to_vec(),
+        Value::ProtectedBytes(b) => b.as_bytes().to_vec(),
     });
     let compressed = b
         .attr("Compressed")

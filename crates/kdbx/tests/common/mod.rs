@@ -483,6 +483,7 @@ pub fn value_text(v: &Value) -> String {
         Value::None => String::new(),
         Value::Text(t) => t.clone(),
         Value::Protected(s) => s.as_str().to_owned(),
+        Value::ProtectedBytes(b) => String::from_utf8_lossy(b.as_bytes()).into_owned(),
     }
 }
 

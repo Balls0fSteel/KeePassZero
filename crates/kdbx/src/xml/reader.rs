@@ -16,7 +16,7 @@
 
 use crate::error::{Error, Result};
 use crate::limits::MAX_XML_DEPTH;
-use crate::secret::SecretString;
+use crate::secret::{SecretBytes, SecretString};
 use crate::xml::{Document, Element, Value};
 use base64::Engine as _;
 use base64::alphabet;
@@ -153,7 +153,7 @@ fn close(
     let mut el = frame.el;
     if el.children.is_empty() {
         if is_protected(&el) {
-            el.value = Value::Protected(decode_protected(&text, decrypt)?);
+            el.value = decode_protected(&text, decrypt)?;
         } else if !text.is_empty() {
             el.value = Value::Text(text);
         }
@@ -186,10 +186,12 @@ fn is_protected(el: &Element) -> bool {
         .any(|(k, v)| k == "Protected" && v.eq_ignore_ascii_case("true"))
 }
 
-fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8])) -> Result<SecretString> {
+/// Decode, unmask and classify one protected value: UTF-8 text becomes `Protected`, other
+/// bytes (a protected binary in KDBX 3.1) become `ProtectedBytes`.
+fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8])) -> Result<Value> {
     let compact: String = text.chars().filter(|c| !is_xml_ws(*c)).collect();
     if compact.is_empty() {
-        return Ok(SecretString::default());
+        return Ok(Value::Protected(SecretString::default()));
     }
     let mut buf = Zeroizing::new(
         BASE64
@@ -197,8 +199,10 @@ fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8])) -> Result<Se
             .map_err(|_| Error::damaged("protected value"))?,
     );
     decrypt(&mut buf);
-    let s = std::str::from_utf8(&buf).map_err(|_| Error::damaged("protected value"))?;
-    Ok(SecretString::new(s.to_owned()))
+    Ok(match std::str::from_utf8(&buf) {
+        Ok(s) => Value::Protected(SecretString::new(s.to_owned())),
+        Err(_) => Value::ProtectedBytes(SecretBytes::new(buf.to_vec())),
+    })
 }
 
 /// Resolve the name inside `&...;` and append the result.
@@ -383,10 +387,10 @@ mod tests {
             p("<KeePassFile><V Protected=\"True\">!!!</V></KeePassFile>").unwrap_err(),
             Error::damaged("protected value")
         );
-        // 0xFF 0xFE is not UTF-8
-        assert_eq!(
-            p("<KeePassFile><V Protected=\"True\">//4=</V></KeePassFile>").unwrap_err(),
-            Error::damaged("protected value")
+        // 0xFF 0xFE is not UTF-8: kept as bytes (a protected KDBX 3.1 binary).
+        let d = p("<KeePassFile><V Protected=\"True\">//4=</V></KeePassFile>").unwrap();
+        assert!(
+            matches!(&d.root.children[0].value, Value::ProtectedBytes(b) if b.as_bytes() == [0xFF, 0xFE])
         );
     }
 

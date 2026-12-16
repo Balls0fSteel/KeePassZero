@@ -21,7 +21,7 @@ pub(crate) fn plain_text(e: &Element) -> Option<&str> {
     match &e.value {
         Value::None => Some(""),
         Value::Text(t) => Some(t),
-        Value::Protected(_) => None,
+        Value::Protected(_) | Value::ProtectedBytes(_) => None,
     }
 }
 
@@ -30,7 +30,7 @@ pub(crate) fn is_composite(e: &Element) -> bool {
     match &e.value {
         Value::None => true,
         Value::Text(t) => t.trim().is_empty(),
-        Value::Protected(_) => false,
+        Value::Protected(_) | Value::ProtectedBytes(_) => false,
     }
 }
 

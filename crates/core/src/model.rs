@@ -224,7 +224,7 @@ impl Field {
 
     /// Protected in the file (`Protected="True"`) or held as a protected value.
     pub fn is_protected(&self) -> bool {
-        matches!(self.value, Value::Protected(_))
+        matches!(self.value, Value::Protected(_) | Value::ProtectedBytes(_))
             || self
                 .value_attrs
                 .iter()
@@ -239,7 +239,7 @@ impl Field {
         match &self.value {
             Value::Text(t) => Some(t),
             Value::None => Some(""),
-            Value::Protected(_) => None,
+            Value::Protected(_) | Value::ProtectedBytes(_) => None,
         }
     }
 
@@ -248,6 +248,7 @@ impl Field {
             Value::None => true,
             Value::Text(t) => t.is_empty(),
             Value::Protected(s) => s.is_empty(),
+            Value::ProtectedBytes(b) => b.is_empty(),
         }
     }
 
@@ -257,6 +258,7 @@ impl Field {
             Value::None => 0,
             Value::Text(t) => t.len(),
             Value::Protected(s) => s.len(),
+            Value::ProtectedBytes(b) => b.len(),
         }
     }
 
@@ -266,6 +268,9 @@ impl Field {
             Value::None => SecretString::default(),
             Value::Text(t) => SecretString::new(t.clone()),
             Value::Protected(s) => s.clone(),
+            // Not text: a damaged field. Shown with replacement characters; the tree keeps
+            // the exact bytes.
+            Value::ProtectedBytes(b) => SecretString::new(String::from_utf8_lossy(b.as_bytes()).into_owned()),
         }
     }
 
