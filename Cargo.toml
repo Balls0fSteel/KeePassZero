@@ -1,0 +1,60 @@
+[workspace]
+resolver = "3"
+members = ["crates/kdbx", "crates/core", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[workspace.dependencies]
+kpz-kdbx = { path = "crates/kdbx" }
+kpz-core = { path = "crates/core" }
+
+# Primitives (RustCrypto, D3). One `cipher` 0.5 generation across all of them.
+aes = { version = "0.9", features = ["zeroize"] }
+cbc = { version = "0.2", features = ["alloc", "zeroize"] }
+twofish = { version = "0.8", features = ["zeroize"] }
+chacha20 = { version = "0.10", features = ["zeroize"] }
+salsa20 = { version = "0.11", features = ["zeroize"] }
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = "0.11"
+hmac = "0.13"
+zeroize = { version = "1.9", features = ["derive"] }
+
+# Container and XML
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+quick-xml = "0.42"
+base64 = "0.23"
+
+# CLI only
+rpassword = "7.5"
+
+# Tests only: differential oracle (MIT), never a runtime dependency (D3)
+keepass = "0.18"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+opt-level = 3

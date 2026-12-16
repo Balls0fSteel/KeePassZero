@@ -1,0 +1,28 @@
+[package]
+name = "kpz-kdbx"
+description = "KDBX container: header, key composition, KDFs, ciphers, block streams, inner header, XML"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aes.workspace = true
+cbc.workspace = true
+twofish.workspace = true
+chacha20.workspace = true
+salsa20.workspace = true
+argon2.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+zeroize.workspace = true
+flate2.workspace = true
+quick-xml.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+keepass.workspace = true
+
+[lints]
+workspace = true

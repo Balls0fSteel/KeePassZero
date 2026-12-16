@@ -1,0 +1,23 @@
+//! KDBX container format: outer header, key composition, KDFs, ciphers, block streams,
+//! compression, inner header, inner random stream and the XML document.
+//!
+//! Bytes in, bytes out (D6): nothing here touches files, the network or the clock.
+//! Errors never carry secret content (AGENTS.md, rule 4).
+
+#![forbid(unsafe_code)]
+
+pub mod blocks;
+pub mod crypto;
+pub mod error;
+pub mod header;
+pub mod inner_header;
+pub mod keys;
+pub mod limits;
+mod read;
+pub mod secret;
+pub mod variant;
+pub mod xml;
+
+pub use error::{Damage, Error, Result, Unsupported};
+pub use keys::CompositeKey;
+pub use read::{Kdbx, open, read_header};
