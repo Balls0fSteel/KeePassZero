@@ -4,6 +4,8 @@
 //! the M2 writer serializes this tree back. Protected values are decrypted with the inner
 //! stream while parsing, in document order, and held as [`Value::Protected`].
 
+mod reader;
+
 use crate::crypto::inner_stream::InnerStream;
 use crate::error::Result;
 use crate::secret::SecretString;
@@ -79,6 +81,5 @@ impl Element {
 /// base64 in a protected value or a root other than `KeePassFile` give `Damaged`.
 /// Characters invalid in XML 1.0 are read leniently.
 pub fn parse(xml: &[u8], stream: &mut InnerStream) -> Result<Document> {
-    let _ = (xml, stream);
-    todo!("worker: xml")
+    reader::parse_with(xml, &mut |buf| stream.apply(buf))
 }
