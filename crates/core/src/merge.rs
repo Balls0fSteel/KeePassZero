@@ -1,9 +1,50 @@
 //! Merging a newer copy of the database into the open vault (D11; SECURITY_DESIGN.md
 //! "Saving"): KeePass synchronize semantics, worked out from the public behaviour, not
 //! from any GPL source (D5).
+//!
+//! Rules, in the order they run:
+//!
+//! 1. **Matching.** Objects match by UUID. A UUID that several current objects share in
+//!    either vault, that is a group on one side and an entry on the other, or that is
+//!    missing or nil, is never merged by guess: such objects are left as they are and
+//!    counted in [`MergeReport::skipped_ambiguous`].
+//! 2. **Groups** (parents before children). In both: name, notes, icon, flags, tags,
+//!    custom data and unknown elements come from the side with the newer
+//!    `LastModificationTime` (a missing or unparsed time counts as oldest; equal keeps
+//!    ours); no history for groups. The side with the newer `LocationChanged` decides the
+//!    parent, when that parent exists here and the move makes no cycle; a move records
+//!    `PreviousParentGroup`. Only in `other`: added (its parent here, else our root),
+//!    unless our `DeletedObjects` deleted it at or after its last change and nothing
+//!    inside it changed after that; then it and its subtree stay deleted.
+//! 3. **Entries.** In both: the newer `LastModificationTime` gives the current version;
+//!    equal times keep ours. Histories are the union of both, plus the losing current
+//!    version; a version is identified by its `LastModificationTime` and content (access
+//!    times, usage count and location do not count), so the same version is kept once and
+//!    different versions with the same time are both kept. Sorted oldest first, then the
+//!    vault's history limits apply. Location as for groups. Attachments copied from
+//!    `other` have their bytes added to our pool (identical data is shared). Only in
+//!    `other`: added unless our deletion record is at or after its last change.
+//! 4. **Deletions.** An entry only here is removed when `other` deleted it at or after its
+//!    last change (modification or move). A group only here is removed likewise, and only
+//!    when nothing inside it changed after the deletion and nothing inside it still exists
+//!    in `other` (never lose data).
+//! 5. **DeletedObjects:** union; a UUID we already list gets the later time.
+//! 6. **Meta:** name, description, default user name, recycle bin and entry templates
+//!    group follow their newer `*Changed` time; custom icons and custom data items are a
+//!    union by UUID or key, the newer `LastModificationTime` winning where both have one;
+//!    everything else stays ours.
+//!
+//! The merge never stamps a time of its own: every time written comes from one of the two
+//! files, so merging the same file twice changes nothing the second time.
 
-use crate::time::Timestamp;
+use std::collections::{HashMap, HashSet};
+
+use kpz_kdbx::xml::Element;
+
+use crate::model::{DeletedObjects, Entry, Group, History, Meta, Times};
+use crate::time::{Time, Timestamp};
 use crate::tree::EditError;
+use crate::uuid::Uuid;
 use crate::vault::Vault;
 
 /// What a merge changed. Counts only, no content.
@@ -19,20 +60,695 @@ pub struct MergeReport {
     pub groups_deleted: usize,
     /// Older versions added to entry histories.
     pub history_added: usize,
+    /// Deletion records added, or moved to a later time.
+    pub deleted_records: usize,
     pub meta_updated: bool,
+    /// UUIDs (and objects without one in `other`) left alone because they do not name
+    /// exactly one object. Not a change.
+    pub skipped_ambiguous: usize,
 }
 
 impl MergeReport {
+    /// Whether the merge changed the vault (skipped objects are not a change).
     pub fn changed(&self) -> bool {
-        *self != MergeReport::default()
+        MergeReport {
+            skipped_ambiguous: 0,
+            ..self.clone()
+        } != MergeReport::default()
     }
 }
 
+// ------------------------------------------------------------------ small helpers
+
+fn tv(t: Option<&Time>) -> Option<Timestamp> {
+    t.and_then(Time::value)
+}
+
+fn lmt(t: Option<&Times>) -> Option<Timestamp> {
+    tv(t.and_then(|t| t.last_modification_time.as_ref()))
+}
+
+fn loc(t: Option<&Times>) -> Option<Timestamp> {
+    tv(t.and_then(|t| t.location_changed.as_ref()))
+}
+
+/// Last change of any kind: modification or move.
+fn touched(t: Option<&Times>) -> Option<Timestamp> {
+    lmt(t).max(loc(t))
+}
+
+fn set_location(times: &mut Option<Times>, t: Option<Time>) {
+    times.get_or_insert_with(Times::default).location_changed = t;
+}
+
+/// A deletion at `d` wins over an object last changed at `t` (missing counts as oldest).
+fn deletion_wins(d: Option<Timestamp>, t: Option<Timestamp>) -> bool {
+    d.is_some_and(|d| t <= Some(d))
+}
+
+/// Something inside `g` (not `g` itself) changed after `d`.
+fn changed_inside_after(g: &Group, d: Timestamp) -> bool {
+    g.entries.iter().any(|e| touched(e.times.as_ref()) > Some(d))
+        || g.groups
+            .iter()
+            .any(|c| touched(c.times.as_ref()) > Some(d) || changed_inside_after(c, d))
+}
+
+/// A group deleted at `d` may go: neither it nor anything inside changed after `d`.
+fn group_deletion_wins(g: &Group, d: Option<Timestamp>) -> bool {
+    match d {
+        Some(d) => deletion_wins(Some(d), touched(g.times.as_ref())) && !changed_inside_after(g, d),
+        None => false,
+    }
+}
+
+/// Whether any group or entry strictly inside `g` satisfies `f`.
+fn any_inside(g: &Group, f: &dyn Fn(&Uuid) -> bool) -> bool {
+    g.entries.iter().any(|e| f(&e.id())) || g.groups.iter().any(|c| f(&c.id()) || any_inside(c, f))
+}
+
+/// (groups, entries) in `g`, `g` included.
+fn count_tree(g: &Group) -> (usize, usize) {
+    g.groups
+        .iter()
+        .map(count_tree)
+        .fold((1, g.entries.len()), |(a, b), (c, d)| (a + c, b + d))
+}
+
+fn find_entry<'a>(g: &'a Group, id: &Uuid) -> Option<&'a Entry> {
+    g.entries
+        .iter()
+        .find(|e| e.uuid.as_ref() == Some(id))
+        .or_else(|| g.groups.iter().find_map(|c| find_entry(c, id)))
+}
+
+fn find_group<'a>(g: &'a Group, id: &Uuid) -> Option<&'a Group> {
+    if g.uuid.as_ref() == Some(id) {
+        return Some(g);
+    }
+    g.groups.iter().find_map(|c| find_group(c, id))
+}
+
+/// UUIDs of current groups and entries; objects without a (non-nil) UUID are counted.
+#[derive(Default)]
+struct Index {
+    groups: HashSet<Uuid>,
+    entries: HashSet<Uuid>,
+    missing: usize,
+}
+
+impl Index {
+    fn of(v: &Vault) -> Index {
+        fn walk(g: &Group, ix: &mut Index) {
+            match g.uuid.and_then(Uuid::non_nil) {
+                Some(id) => {
+                    ix.groups.insert(id);
+                }
+                None => ix.missing += 1,
+            }
+            for e in &g.entries {
+                match e.uuid.and_then(Uuid::non_nil) {
+                    Some(id) => {
+                        ix.entries.insert(id);
+                    }
+                    None => ix.missing += 1,
+                }
+            }
+            for c in &g.groups {
+                walk(c, ix);
+            }
+        }
+        let mut ix = Index::default();
+        walk(v.root(), &mut ix);
+        ix
+    }
+
+    fn contains(&self, id: &Uuid) -> bool {
+        self.groups.contains(id) || self.entries.contains(id)
+    }
+}
+
+/// Latest parsed deletion time per UUID.
+fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
+    let mut out: HashMap<Uuid, Timestamp> = HashMap::new();
+    for d in v.deleted_objects() {
+        if let (Some(id), Some(t)) = (d.uuid, tv(d.deletion_time.as_ref())) {
+            let slot = out.entry(id).or_insert(t);
+            *slot = (*slot).max(t);
+        }
+    }
+    out
+}
+
+/// An entry as compared between versions: no history, no access time, usage count or
+/// location, attachments without their pool reference (their bytes are compared apart).
+fn comparable(e: &Entry) -> Element {
+    let mut c = e.clone();
+    c.history = None;
+    c.previous_parent_group = None;
+    if let Some(t) = c.times.as_mut() {
+        t.last_access_time = None;
+        t.usage_count = None;
+        t.location_changed = None;
+    }
+    for a in &mut c.attachments {
+        a.value_attrs.retain(|(k, _)| k != "Ref");
+    }
+    c.to_element()
+}
+
+/// Same `LastModificationTime` and same content (attachment bytes included).
+fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
+    lmt(a.times.as_ref()) == lmt(b.times.as_ref())
+        && a.attachments.len() == b.attachments.len()
+        && a.attachments
+            .iter()
+            .zip(&b.attachments)
+            .all(|(x, y)| x.name == y.name && va.binary_data(x) == vb.binary_data(y))
+        && comparable(a) == comparable(b)
+}
+
+/// A group's own properties as an element (children and location left out).
+fn group_shell(g: &mut Group) -> Element {
+    let entries = std::mem::take(&mut g.entries);
+    let groups = std::mem::take(&mut g.groups);
+    let mut c = g.clone();
+    g.entries = entries;
+    g.groups = groups;
+    c.previous_parent_group = None;
+    if let Some(t) = c.times.as_mut() {
+        t.location_changed = None;
+    }
+    c.to_element()
+}
+
+/// One history candidate: a version from this vault or from `other`.
+#[derive(Clone, Copy)]
+enum Version<'a> {
+    Ours(&'a Entry),
+    Theirs(&'a Entry),
+}
+
+impl<'a> Version<'a> {
+    fn entry(self) -> &'a Entry {
+        match self {
+            Version::Ours(e) | Version::Theirs(e) => e,
+        }
+    }
+}
+
+fn same(ours: &Vault, theirs: &Vault, a: Version<'_>, b: Version<'_>) -> bool {
+    let vault = |v: Version<'_>| match v {
+        Version::Ours(_) => ours,
+        Version::Theirs(_) => theirs,
+    };
+    same_version(vault(a), a.entry(), vault(b), b.entry())
+}
+
+fn without_history(e: &Entry) -> Entry {
+    let mut c = e.clone();
+    c.history = None;
+    c
+}
+
+// ------------------------------------------------------------------ the merge
+
 impl Vault {
     /// Merge `other` (typically the file as it is now on disk, changed by another app or
-    /// device) into this vault.
+    /// device) into this vault. See the module documentation for the rules.
+    ///
+    /// `now` is accepted for the interface; the merge takes every time it writes from one
+    /// of the two files.
     pub fn merge(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
-        let _ = (other, now);
-        unimplemented!("M2 merge")
+        let _ = now;
+        let mut r = MergeReport::default();
+
+        let ours = Index::of(self);
+        let theirs = Index::of(other);
+        let mut ambiguous: HashSet<Uuid> = self
+            .duplicate_uuids()
+            .into_iter()
+            .chain(other.duplicate_uuids())
+            .collect();
+        ambiguous.extend(ours.groups.intersection(&theirs.entries).copied());
+        ambiguous.extend(ours.entries.intersection(&theirs.groups).copied());
+        ambiguous.remove(&Uuid::NIL);
+        r.skipped_ambiguous = ambiguous.len() + theirs.missing;
+        ambiguous.insert(Uuid::NIL);
+
+        let our_root = self.root_id();
+        let their_root = other.root_id();
+        let our_deleted = deletions(self);
+        let their_deleted = deletions(other);
+        let m = Merger {
+            other,
+            ambiguous: &ambiguous,
+            our_root,
+            their_root,
+        };
+
+        // 2. Groups, parents before children.
+        if our_root == their_root && !ambiguous.contains(&our_root) {
+            m.group_content(self, other.root(), &mut r)?;
+        }
+        let mut skipped: HashSet<Uuid> = HashSet::new();
+        for item in other.groups() {
+            let Some(parent) = item.parent else {
+                continue; // the root group
+            };
+            let og = item.group;
+            let id = og.id();
+            if ambiguous.contains(&id) || id == our_root || id == their_root {
+                continue;
+            }
+            // Inside a subtree whose deletion here is honoured: what exists here is still
+            // merged but not moved; the rest stays deleted.
+            let parent_gone = skipped.contains(&parent.id());
+            let target = if parent_gone {
+                None
+            } else {
+                m.place(self, &parent.id())
+            };
+            if self.uuid_uses(&id) == (1, 0) {
+                m.group_content(self, og, &mut r)?;
+                m.group_location(self, og, target, &mut r)?;
+            } else if parent_gone || group_deletion_wins(og, our_deleted.get(&id).copied()) {
+                skipped.insert(id);
+            } else {
+                let mut g = og.clone();
+                g.entries.clear();
+                g.groups.clear();
+                self.container_mut(&target.unwrap_or(our_root))?.groups.push(g);
+                r.groups_added += 1;
+            }
+        }
+
+        // 3. Entries.
+        for item in other.entries(true) {
+            let oe = item.entry;
+            let id = oe.id();
+            let pid = item.group.id();
+            if ambiguous.contains(&id) {
+                continue;
+            }
+            let parent_gone = skipped.contains(&pid);
+            let target = if parent_gone { None } else { m.place(self, &pid) };
+            if self.uuid_uses(&id) == (0, 1) {
+                m.entry_content(self, oe, &mut r)?;
+                m.entry_location(self, oe, target, &mut r)?;
+            } else if !parent_gone
+                && !deletion_wins(our_deleted.get(&id).copied(), touched(oe.times.as_ref()))
+            {
+                let e = m.import(self, oe);
+                self.container_mut(&target.unwrap_or(our_root))?.entries.push(e);
+                r.entries_added += 1;
+            }
+        }
+
+        // 4. Deletions made in `other`.
+        let mine: Vec<(Uuid, Option<Timestamp>)> = self
+            .entries(true)
+            .iter()
+            .map(|i| (i.entry.id(), touched(i.entry.times.as_ref())))
+            .collect();
+        for (id, t) in mine {
+            if ambiguous.contains(&id) || theirs.contains(&id) {
+                continue;
+            }
+            if deletion_wins(their_deleted.get(&id).copied(), t) {
+                self.take_entry(&id)?;
+                r.entries_deleted += 1;
+            }
+        }
+        let group_ids: Vec<Uuid> = self.groups().iter().skip(1).map(|g| g.group.id()).collect();
+        for id in group_ids.into_iter().rev() {
+            if ambiguous.contains(&id) || theirs.contains(&id) || id == our_root {
+                continue;
+            }
+            let Some(g) = find_group(self.root(), &id) else {
+                continue;
+            };
+            let blocked = |x: &Uuid| ambiguous.contains(x) || theirs.contains(x);
+            if !group_deletion_wins(g, their_deleted.get(&id).copied()) || any_inside(g, &blocked) {
+                continue;
+            }
+            let (groups, entries) = count_tree(g);
+            self.take_group(&id)?;
+            r.groups_deleted += groups;
+            r.entries_deleted += entries;
+        }
+
+        // 5. Deletion records.
+        r.deleted_records = self.merge_deleted_objects(other);
+
+        // 6. Meta.
+        r.meta_updated = self.merge_meta(other);
+
+        Ok(r)
+    }
+
+    /// The root group for `id` equal to our root's UUID, else the only group with it.
+    fn container_mut(&mut self, id: &Uuid) -> Result<&mut Group, EditError> {
+        if *id == self.root_id() {
+            Ok(&mut self.file.root.group)
+        } else {
+            self.group_mut(id)
+        }
+    }
+
+    fn merge_deleted_objects(&mut self, other: &Vault) -> usize {
+        let mut changes = 0;
+        let mut mine: Option<DeletedObjects> = self.file.root.deleted_objects.take();
+        for rec in other.deleted_objects() {
+            let Some(id) = rec.uuid else {
+                continue;
+            };
+            let objects = mine.as_mut().map(|d| &mut d.objects);
+            let existing = objects.and_then(|o| {
+                o.iter_mut()
+                    .filter(|d| d.uuid == Some(id))
+                    .max_by_key(|d| tv(d.deletion_time.as_ref()))
+            });
+            match existing {
+                Some(d) => {
+                    if tv(rec.deletion_time.as_ref()) > tv(d.deletion_time.as_ref()) {
+                        d.deletion_time = rec.deletion_time.clone();
+                        changes += 1;
+                    }
+                }
+                None => {
+                    mine.get_or_insert_with(DeletedObjects::default)
+                        .objects
+                        .push(rec.clone());
+                    changes += 1;
+                }
+            }
+        }
+        self.file.root.deleted_objects = mine;
+        changes
+    }
+
+    fn merge_meta(&mut self, other: &Vault) -> bool {
+        let Some(om) = other.file.meta.as_ref() else {
+            return false;
+        };
+        let had = self.file.meta.is_some();
+        let mut m: Meta = self.file.meta.take().unwrap_or_default();
+        let mut changed = false;
+
+        macro_rules! newer {
+            ($time:ident: $($field:ident),+) => {
+                if tv(om.$time.as_ref()) > tv(m.$time.as_ref()) {
+                    $(m.$field = om.$field.clone();)+
+                    m.$time = om.$time.clone();
+                    changed = true;
+                }
+            };
+        }
+        newer!(database_name_changed: database_name);
+        newer!(database_description_changed: database_description);
+        newer!(default_user_name_changed: default_user_name);
+        newer!(recycle_bin_changed: recycle_bin_enabled, recycle_bin_uuid);
+        newer!(entry_templates_group_changed: entry_templates_group);
+
+        if let Some(icons) = &om.custom_icons {
+            for icon in &icons.icons {
+                let Some(id) = icon.uuid else {
+                    continue;
+                };
+                let mine = m
+                    .custom_icons
+                    .as_mut()
+                    .and_then(|c| c.icons.iter_mut().find(|x| x.uuid == Some(id)));
+                match mine {
+                    Some(x) => {
+                        if tv(icon.last_modification_time.as_ref()) > tv(x.last_modification_time.as_ref()) {
+                            *x = icon.clone();
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        m.custom_icons
+                            .get_or_insert_with(Default::default)
+                            .icons
+                            .push(icon.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if let Some(data) = &om.custom_data {
+            for item in &data.items {
+                let mine = m
+                    .custom_data
+                    .as_mut()
+                    .and_then(|c| c.items.iter_mut().find(|x| x.key == item.key));
+                match mine {
+                    Some(x) => {
+                        if tv(item.last_modification_time.as_ref()) > tv(x.last_modification_time.as_ref()) {
+                            *x = item.clone();
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        m.custom_data
+                            .get_or_insert_with(Default::default)
+                            .items
+                            .push(item.clone());
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if had || changed {
+            self.file.meta = Some(m);
+        }
+        changed
+    }
+}
+
+/// What every step of one merge needs to know about the two vaults.
+struct Merger<'a> {
+    other: &'a Vault,
+    ambiguous: &'a HashSet<Uuid>,
+    our_root: Uuid,
+    their_root: Uuid,
+}
+
+impl Merger<'_> {
+    /// Our group for a parent in `other`: our root for their root, else the only group
+    /// here with that UUID; `None` when there is none.
+    fn place(&self, v: &Vault, parent: &Uuid) -> Option<Uuid> {
+        if *parent == self.their_root {
+            Some(self.our_root)
+        } else if !self.ambiguous.contains(parent) && v.uuid_uses(parent) == (1, 0) {
+            Some(*parent)
+        } else {
+            None
+        }
+    }
+
+    /// A copy of an entry of `other` (history included) whose attachments refer to our
+    /// pool.
+    fn import(&self, v: &mut Vault, e: &Entry) -> Entry {
+        let mut c = e.clone();
+        self.import_binaries(v, &mut c);
+        c
+    }
+
+    fn import_binaries(&self, v: &mut Vault, e: &mut Entry) {
+        for a in &mut e.attachments {
+            let data = self.other.binary_data(a).cloned();
+            let protected = a.pool_index.is_some_and(|i| {
+                self.other
+                    .inner_header
+                    .as_ref()
+                    .and_then(|ih| ih.binaries.get(i))
+                    .is_some_and(|b| b.flags & 1 != 0)
+            });
+            a.value_attrs.retain(|(k, _)| k != "Ref");
+            a.pool_index = match data {
+                Some(d) => {
+                    let i = v.pool_add(d, protected);
+                    a.value_attrs.push(("Ref".to_owned(), i.to_string()));
+                    Some(i)
+                }
+                // Damaged in `other` already: keep the attachment, with no reference that
+                // could point at a wrong binary here.
+                None => None,
+            };
+        }
+        if let Some(h) = &mut e.history {
+            for old in &mut h.entries {
+                self.import_binaries(v, old);
+            }
+        }
+    }
+
+    fn group_content(&self, v: &mut Vault, og: &Group, r: &mut MergeReport) -> Result<(), EditError> {
+        let sg = v.container_mut(&og.id())?;
+        if lmt(og.times.as_ref()) <= lmt(sg.times.as_ref()) {
+            return Ok(());
+        }
+        let before = group_shell(sg);
+        let keep_location = sg.times.as_ref().and_then(|t| t.location_changed.clone());
+        sg.attrs.clone_from(&og.attrs);
+        sg.name.clone_from(&og.name);
+        sg.notes.clone_from(&og.notes);
+        sg.icon_id = og.icon_id;
+        sg.custom_icon_uuid = og.custom_icon_uuid;
+        sg.is_expanded = og.is_expanded;
+        sg.default_auto_type_sequence
+            .clone_from(&og.default_auto_type_sequence);
+        sg.enable_auto_type = og.enable_auto_type;
+        sg.enable_searching = og.enable_searching;
+        sg.last_top_visible_entry = og.last_top_visible_entry;
+        sg.tags.clone_from(&og.tags);
+        sg.custom_data.clone_from(&og.custom_data);
+        sg.unknown.clone_from(&og.unknown);
+        sg.times.clone_from(&og.times);
+        set_location(&mut sg.times, keep_location);
+        if group_shell(sg) != before {
+            r.groups_updated += 1;
+        }
+        Ok(())
+    }
+
+    fn group_location(
+        &self,
+        v: &mut Vault,
+        og: &Group,
+        target: Option<Uuid>,
+        r: &mut MergeReport,
+    ) -> Result<(), EditError> {
+        let Some(to) = target else {
+            return Ok(());
+        };
+        let id = og.id();
+        let from = v.group_parent(&id)?;
+        let ours = find_group(v.root(), &id).and_then(|g| loc(g.times.as_ref()));
+        if loc(og.times.as_ref()) <= ours || to == from || v.is_within(&to, &id) {
+            return Ok(());
+        }
+        let mut g = v.take_group(&id)?;
+        if !from.is_nil() {
+            g.previous_parent_group = Some(from);
+        }
+        set_location(
+            &mut g.times,
+            og.times.as_ref().and_then(|t| t.location_changed.clone()),
+        );
+        v.container_mut(&to)?.groups.push(g);
+        r.groups_moved += 1;
+        Ok(())
+    }
+
+    fn entry_content(&self, v: &mut Vault, oe: &Entry, r: &mut MergeReport) -> Result<(), EditError> {
+        let id = oe.id();
+        let Some(se) = find_entry(v.root(), &id).cloned() else {
+            return Err(EditError::NoSuchEntry);
+        };
+        let theirs_win = lmt(oe.times.as_ref()) > lmt(se.times.as_ref());
+        let se_bare = without_history(&se);
+        let oe_bare = without_history(oe);
+        let winner = if theirs_win {
+            Version::Theirs(&oe_bare)
+        } else {
+            Version::Ours(&se_bare)
+        };
+
+        // Our history as it is, then each new version not already there.
+        let mut kept: Vec<(Version<'_>, bool)> =
+            se.history().iter().map(|h| (Version::Ours(h), false)).collect();
+        let mut offers: Vec<Version<'_>> = oe.history().iter().map(Version::Theirs).collect();
+        if theirs_win {
+            offers.push(Version::Ours(&se_bare));
+        } else {
+            offers.push(Version::Theirs(&oe_bare));
+        }
+        for offer in offers {
+            let known = same(v, self.other, offer, winner)
+                || kept.iter().any(|(k, _)| same(v, self.other, *k, offer));
+            if !known {
+                kept.push((offer, true));
+            }
+        }
+        if !theirs_win && !kept.iter().any(|(_, new)| *new) {
+            return Ok(());
+        }
+        kept.sort_by_key(|(k, _)| lmt(k.entry().times.as_ref()));
+
+        let mut versions = Vec::with_capacity(kept.len());
+        let mut fresh = Vec::with_capacity(kept.len());
+        for (k, new) in kept {
+            versions.push(match k {
+                Version::Ours(e) => e.clone(),
+                Version::Theirs(e) => self.import(v, e),
+            });
+            fresh.push(new);
+        }
+        let mut current = if theirs_win {
+            let mut c = self.import(v, &oe_bare);
+            c.previous_parent_group = se.previous_parent_group;
+            set_location(
+                &mut c.times,
+                se.times.as_ref().and_then(|t| t.location_changed.clone()),
+            );
+            c
+        } else {
+            se_bare
+        };
+        let shell = se.history.as_ref().or(oe.history.as_ref());
+        current.history = if versions.is_empty() && se.history.is_none() {
+            None
+        } else {
+            Some(History {
+                attrs: shell.map(|h| h.attrs.clone()).unwrap_or_default(),
+                entries: versions,
+                unknown: shell.map(|h| h.unknown.clone()).unwrap_or_default(),
+            })
+        };
+        v.prune_history(&mut current);
+        let left = current.history().len();
+        let added = fresh.iter().rev().take(left).filter(|n| **n).count();
+        if !theirs_win && added == 0 {
+            return Ok(());
+        }
+        *v.entry_mut(&id)? = current;
+        r.history_added += added;
+        if theirs_win {
+            r.entries_updated += 1;
+        }
+        Ok(())
+    }
+
+    fn entry_location(
+        &self,
+        v: &mut Vault,
+        oe: &Entry,
+        target: Option<Uuid>,
+        r: &mut MergeReport,
+    ) -> Result<(), EditError> {
+        let Some(to) = target else {
+            return Ok(());
+        };
+        let id = oe.id();
+        let from = v.entry_parent(&id)?;
+        let ours = find_entry(v.root(), &id).and_then(|e| loc(e.times.as_ref()));
+        if loc(oe.times.as_ref()) <= ours || to == from {
+            return Ok(());
+        }
+        let mut e = v.take_entry(&id)?;
+        if !from.is_nil() {
+            e.previous_parent_group = Some(from);
+        }
+        set_location(
+            &mut e.times,
+            oe.times.as_ref().and_then(|t| t.location_changed.clone()),
+        );
+        v.container_mut(&to)?.entries.push(e);
+        r.entries_moved += 1;
+        Ok(())
     }
 }
