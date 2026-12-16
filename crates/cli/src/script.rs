@@ -6,7 +6,8 @@
 //! add-group      <parent-group>  <name>
 //! rename-group   <group>         <name>
 //! add-entry      <group>         <title>
-//! set            <entry>         <field>  <value>
+//! set            <entry>         <field>  <value>   (protected if the field is, or
+//!                                                    the database or its name says so)
 //! set-protected  <entry>         <field>  <value>
 //! remove-field   <entry>         <field>
 //! attach         <entry>         <name>   <file path>
@@ -82,13 +83,17 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         "set" | "set-protected" => {
             want(3)?;
             let id = entry(vault, arg(0)?)?;
-            let value = unescape(arg(2)?);
-            let value = if *cmd == "set" {
-                FieldValue::Plain(value.to_string())
+            let name = unescape(arg(1)?);
+            let mut value = unescape(arg(2)?);
+            let value = std::mem::take(&mut *value);
+            // `set` keeps a protected field protected and protects what the database or
+            // the name says should be (a password never goes in unprotected by accident).
+            let value = if *cmd == "set-protected" || vault.should_protect(&id, &name) {
+                FieldValue::Protected(SecretString::new(value))
             } else {
-                FieldValue::Protected(SecretString::new(value.to_string()))
+                FieldValue::Plain(value)
             };
-            e(vault.edit_entry(&id, vec![set_field(&unescape(arg(1)?), value)], now))?;
+            e(vault.edit_entry(&id, vec![set_field(&name, value)], now))?;
         }
         "remove-field" => {
             want(2)?;

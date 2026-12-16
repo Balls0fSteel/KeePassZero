@@ -11,7 +11,7 @@
 
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -64,6 +64,8 @@ pub enum StoreError {
     Changed,
     /// The written bytes did not pass `verify`; the original is untouched.
     Verify,
+    /// [`save_new`] found a file at the path; it is untouched.
+    Exists,
 }
 
 impl std::fmt::Display for StoreError {
@@ -72,6 +74,7 @@ impl std::fmt::Display for StoreError {
             Self::Io { step, kind } => write!(f, "{step:?} failed ({kind:?})"),
             Self::Changed => f.write_str("file changed since load"),
             Self::Verify => f.write_str("verification failed"),
+            Self::Exists => f.write_str("the file exists"),
         }
     }
 }
@@ -98,7 +101,13 @@ impl Step {
 }
 
 fn read_file(path: &Path) -> io::Result<Loaded> {
-    let mut file = File::open(path)?;
+    read_handle(&mut File::open(path)?)
+}
+
+/// Read an open file from its start (the temporary file is read back through the handle
+/// that wrote it, so nobody can swap the file in between).
+fn read_handle(file: &mut File) -> io::Result<Loaded> {
+    file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let identity = FileIdentity {
@@ -139,7 +148,7 @@ impl Pending {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
-        let file = options.write(true).create_new(true).open(&path)?;
+        let file = options.read(true).write(true).create_new(true).open(&path)?;
         Ok((Self(path), file))
     }
 
@@ -173,16 +182,32 @@ fn backup_prefix(path: &Path) -> io::Result<String> {
 }
 
 fn backup(path: &Path, policy: &Backups) -> io::Result<()> {
-    fs::create_dir_all(&policy.dir)?;
+    // A new backup folder is private to the user (the backups are encrypted, but their
+    // names and times are nobody else's business).
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&policy.dir)?;
     let prefix = backup_prefix(path)?;
-    let nanos = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let suffix = u16::from_be_bytes(random()?);
-    let name = format!("{prefix}{nanos:039}-{suffix:04x}.bak");
-    let new_path = policy.dir.join(&name);
-    let (pending, mut dest) = Pending::create(new_path.clone())?;
+    // A name collision (a coarse clock and the same random suffix) tries a new name.
+    let mut attempt = 0;
+    let (pending, mut dest, new_path) = loop {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let suffix = u16::from_be_bytes(random()?);
+        let new_path = policy.dir.join(format!("{prefix}{nanos:039}-{suffix:04x}.bak"));
+        match Pending::create(new_path.clone()) {
+            Ok((p, f)) => break (p, f, new_path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 3 => attempt += 1,
+            Err(e) => return Err(e),
+        }
+    };
     io::copy(&mut File::open(path)?, &mut dest)?;
     dest.sync_all()?;
     drop(dest);
@@ -232,6 +257,13 @@ pub fn save(
     save_with_hook(path, bytes, expected, backups, verify, &mut |_| Ok(()))
 }
 
+/// Save a new file: as [`save`], but the final step never replaces anything. When a file
+/// appears at `path` meanwhile (or a dangling link points there), [`StoreError::Exists`]
+/// and that file is untouched. Needs a file system with hard links.
+pub fn save_new(path: &Path, bytes: &[u8], verify: impl FnOnce(&[u8]) -> bool) -> Result<FileIdentity> {
+    save_inner(path, bytes, None, None, verify, &mut |_| Ok(()), true)
+}
+
 #[doc(hidden)]
 pub fn save_with_hook(
     path: &Path,
@@ -241,7 +273,22 @@ pub fn save_with_hook(
     verify: impl FnOnce(&[u8]) -> bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> Result<FileIdentity> {
+    save_inner(path, bytes, expected, backups, verify, hook, false)
+}
+
+fn save_inner(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&FileIdentity>,
+    backups: Option<&Backups>,
+    verify: impl FnOnce(&[u8]) -> bool,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+    no_replace: bool,
+) -> Result<FileIdentity> {
     use Step::*;
+    if no_replace && fs::symlink_metadata(path).is_ok() {
+        return Err(StoreError::Exists);
+    }
     // A symlinked database is saved where the link points; the link itself stays.
     let resolved;
     let path = match fs::symlink_metadata(path) {
@@ -275,10 +322,9 @@ pub fn save_with_hook(
     WriteTemp.check(file.write_all(bytes))?;
     start(SyncTemp)?;
     SyncTemp.check(file.sync_all())?;
-    drop(file);
 
     start(ReadBack)?;
-    let written = ReadBack.check(read_file(&temp.0))?;
+    let written = ReadBack.check(read_handle(&mut file))?;
     start(Verify)?;
     if !verify(&written.bytes) || written.bytes != bytes {
         return Err(StoreError::Verify);
@@ -300,10 +346,19 @@ pub fn save_with_hook(
     // The original's mode goes on only now: the temporary file stays readable to us
     // through read-back and verify.
     if let Some(mode) = &permissions {
-        Replace.check(fs::set_permissions(&temp.0, mode.clone()))?;
+        Replace.check(file.set_permissions(mode.clone()))?;
     }
-    Replace.check(fs::rename(&temp.0, path))?;
-    temp.keep();
+    drop(file);
+    if no_replace {
+        // A link fails when the name exists; the temporary name then goes on drop.
+        match fs::hard_link(&temp.0, path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(StoreError::Exists),
+            r => Replace.check(r)?,
+        }
+    } else {
+        Replace.check(fs::rename(&temp.0, path))?;
+        temp.keep();
+    }
     #[cfg(unix)]
     {
         start(SyncDir)?;

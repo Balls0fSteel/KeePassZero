@@ -258,3 +258,61 @@ fn backups_rotate() {
     }
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 2);
 }
+
+#[test]
+fn end_of_input_is_not_an_empty_password() {
+    let dir = TempDir::new();
+    let db = dir.path("db.kdbx");
+    let out = kpz(&["create", s(&db), "--password-stdin", "--kdf", FAST], "");
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("no new password on stdin"));
+    assert!(!db.exists());
+    let db = create(&dir);
+    let out = kpz(&["ls", s(&db), "--password-stdin"], "");
+    assert!(!out.status.success());
+}
+
+#[test]
+fn set_keeps_a_protected_field_protected() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let edit = |script: &str| {
+        let out = kpz(&["edit", s(&db), "--password-stdin"], &format!("{PW}\n{script}"));
+        assert!(out.status.success(), "edit failed: {}", text(&out.stderr));
+        text(&out.stdout)
+    };
+    edit("set-protected\tWork/Mail\tExtra\tone\n");
+    edit("set\tWork/Mail\tExtra\ttwo\n");
+    let show = text(
+        &kpz(
+            &["show", s(&db), "Work/Mail", "--password-stdin"],
+            &format!("{PW}\n"),
+        )
+        .stdout,
+    );
+    assert!(show.contains("field\tExtra\t(hidden"), "{show}");
+}
+
+#[test]
+fn new_uuids_print_only_after_a_save() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    // A script whose save fails (a 3.1 upgrade is not allowed here) prints nothing.
+    let v3 = dir.path("v3.kdbx");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k3_aeskdf6000_salsa20_pw.kdbx"),
+        &v3,
+    )
+    .unwrap();
+    let out = kpz(
+        &["edit", s(&v3), "--password-stdin"],
+        "demopass\nadd-group\t/\tNew\n",
+    );
+    assert!(!out.status.success());
+    assert!(text(&out.stdout).is_empty(), "printed before saving");
+    let out = kpz(
+        &["edit", s(&db), "--password-stdin"],
+        &format!("{PW}\nadd-group\t/\tNew\n"),
+    );
+    assert!(text(&out.stdout).starts_with("group\t"));
+}

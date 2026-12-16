@@ -219,11 +219,16 @@ pub(crate) fn credentials(args: &Args) -> Result<CompositeKey, String> {
     let mut key = CompositeKey::new();
     if !args.no_password {
         let password: Zeroizing<String> = if args.password_stdin {
-            let mut line = Zeroizing::new(String::new());
-            std::io::stdin()
+            let mut line = Zeroizing::new(String::with_capacity(1024));
+            let n = std::io::stdin()
                 .lock()
                 .read_line(&mut line)
                 .map_err(|_| "cannot read the password from stdin")?;
+            // End of input is not an empty password (that would open or create a file
+            // with none by accident); an empty line is.
+            if n == 0 {
+                return Err("no password on stdin".into());
+            }
             let trimmed = line.strip_suffix('\n').unwrap_or(&line);
             let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
             Zeroizing::new(trimmed.to_owned())

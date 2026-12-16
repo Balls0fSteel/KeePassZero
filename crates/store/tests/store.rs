@@ -1,4 +1,4 @@
-use kpz_store::{Backups, Step, StoreError, identity, load, save, save_with_hook};
+use kpz_store::{Backups, Step, StoreError, identity, load, save, save_new, save_with_hook};
 use std::{fs, io, path::PathBuf};
 
 struct Folder(PathBuf);
@@ -194,5 +194,44 @@ fn fail_each_step() -> Test {
         assert!(fs::read(&path)? == if fail == SyncDir { b"new" } else { b"old" });
         dir.assert_clean()?;
     }
+    Ok(())
+}
+
+#[test]
+fn save_new_never_replaces() -> Test {
+    let dir = Folder::new();
+    let path = dir.0.join("new");
+    let id = save_new(&path, b"made", |d| d == b"made")?;
+    assert!(load(&path)?.bytes == b"made" && id == identity(&path)?);
+    // A file (or a dangling link) already there stays as it is.
+    assert!(matches!(
+        save_new(&path, b"other", |_| true),
+        Err(StoreError::Exists)
+    ));
+    assert!(load(&path)?.bytes == b"made");
+    #[cfg(unix)]
+    {
+        let link = dir.0.join("link");
+        std::os::unix::fs::symlink(dir.0.join("nowhere"), &link)?;
+        assert!(matches!(save_new(&link, b"x", |_| true), Err(StoreError::Exists)));
+        assert!(!dir.0.join("nowhere").exists());
+    }
+    dir.assert_clean()?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_backup_folder_is_private() -> Test {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Folder::new();
+    let path = dir.0.join("db");
+    let id = save(&path, b"one", None, None, |_| true)?;
+    let policy = Backups {
+        dir: dir.0.join("copies"),
+        keep: 2,
+    };
+    save(&path, b"two", Some(&id), Some(&policy), |_| true)?;
+    assert_eq!(fs::metadata(&policy.dir)?.permissions().mode() & 0o777, 0o700);
     Ok(())
 }

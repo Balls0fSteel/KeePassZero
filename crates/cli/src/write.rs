@@ -55,8 +55,11 @@ impl Failure {
         }
     }
     fn usage() -> Self {
+        Failure::bad_usage("unknown command")
+    }
+    fn bad_usage(message: &str) -> Self {
         Failure {
-            message: "unknown command".into(),
+            message: message.into(),
             code: ExitCode::from(1),
         }
     }
@@ -85,6 +88,9 @@ impl From<SaveError> for Failure {
 
 impl From<StoreError> for Failure {
     fn from(e: StoreError) -> Self {
+        if matches!(e, StoreError::Exists) {
+            return Failure::other("the file exists; create does not overwrite");
+        }
         Failure::other(e.to_string())
     }
 }
@@ -120,11 +126,14 @@ fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
     let mut key = CompositeKey::new();
     if !args.new_no_password {
         let password: Zeroizing<String> = if args.password_stdin {
-            let mut line = Zeroizing::new(String::new());
-            std::io::stdin()
+            let mut line = Zeroizing::new(String::with_capacity(1024));
+            let n = std::io::stdin()
                 .lock()
                 .read_line(&mut line)
                 .map_err(|_| Failure::other("cannot read the new password from stdin"))?;
+            if n == 0 {
+                return Err(Failure::other("no new password on stdin"));
+            }
             let t = line.strip_suffix('\n').unwrap_or(&line);
             Zeroizing::new(t.strip_suffix('\r').unwrap_or(t).to_owned())
         } else {
@@ -159,13 +168,13 @@ fn parse_cipher(s: Option<&str>) -> Result<Cipher, Failure> {
         "chacha20" => Cipher::ChaCha20,
         "aes" => Cipher::Aes256Cbc,
         "twofish" => Cipher::TwofishCbc,
-        _ => return Err(Failure::other("unknown cipher (chacha20, aes, twofish)")),
+        _ => return Err(Failure::bad_usage("unknown cipher (chacha20, aes, twofish)")),
     })
 }
 
 /// `argon2id:<MiB>:<iterations>:<lanes>` or `aes:<rounds>`.
 fn parse_kdf(s: Option<&str>) -> Result<Kdf, Failure> {
-    let bad = || Failure::other("bad --kdf (argon2id:<MiB>:<iterations>:<lanes> or aes:<rounds>)");
+    let bad = || Failure::bad_usage("bad --kdf (argon2id:<MiB>:<iterations>:<lanes> or aes:<rounds>)");
     let Some(s) = s else {
         let (m, i, p) = DEFAULT_KDF;
         return Ok(Kdf::new_argon2id(m, i, p)?);
@@ -183,15 +192,24 @@ fn parse_kdf(s: Option<&str>) -> Result<Kdf, Failure> {
     }
 }
 
-/// Encrypt, then save through `kpz-store`. When the file changed since `identity` was
-/// taken, merge the file as it is now into `vault` and try once more.
+/// Encrypt with `key`, then save through `kpz-store`. `identity: None` creates a new file
+/// and never replaces one. When the file changed since `identity` was taken, open it as
+/// it is now with `read_key` (the old credentials for `passwd`), merge it into `vault`
+/// and try once more.
 fn save(
     path: &Path,
     vault: &mut Vault,
     key: &CompositeKey,
+    read_key: &CompositeKey,
     identity: Option<&FileIdentity>,
     args: &Args,
 ) -> Result<(), Failure> {
+    if identity.is_none() {
+        let bytes = vault.save(key, &VaultSaveOptions::default())?;
+        let v: &Vault = vault;
+        kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, key).is_ok())?;
+        return Ok(());
+    }
     let options = VaultSaveOptions {
         allow_upgrade: args.upgrade,
         ..VaultSaveOptions::default()
@@ -207,7 +225,7 @@ fn save(
             Ok(_) => return Ok(()),
             Err(StoreError::Changed) if attempt == 0 => {
                 let loaded = kpz_store::load(path)?;
-                let theirs = Vault::open(&loaded.bytes, key)?;
+                let theirs = Vault::open(&loaded.bytes, read_key)?;
                 let report = vault
                     .merge(&theirs, now())
                     .map_err(|e| Failure::other(e.to_string()))?;
@@ -248,13 +266,17 @@ fn create(args: &Args) -> Result<(), Failure> {
     };
     let now = now();
     let mut vault = Vault::create(db, now).map_err(|e| Failure::other(e.to_string()))?;
+    let mut lines = Vec::new();
     if args.script {
         let script = read_script()?;
-        for line in crate::script::apply(&mut vault, &script, now).map_err(Failure::other)? {
-            println!("{line}");
-        }
+        lines = crate::script::apply(&mut vault, &script, now).map_err(Failure::other)?;
     }
-    save(&args.file, &mut vault, &key, None, args)
+    save(&args.file, &mut vault, &key, &key, None, args)?;
+    // New UUIDs are printed only once they are saved.
+    for line in lines {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure> {
@@ -267,10 +289,12 @@ fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure
 fn edit(args: &Args) -> Result<(), Failure> {
     let (loaded, key, mut vault) = load(args)?;
     let script = read_script()?;
-    for line in crate::script::apply(&mut vault, &script, now()).map_err(Failure::other)? {
+    let lines = crate::script::apply(&mut vault, &script, now()).map_err(Failure::other)?;
+    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)?;
+    for line in lines {
         println!("{line}");
     }
-    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+    Ok(())
 }
 
 fn merge(args: &Args) -> Result<(), Failure> {
@@ -286,14 +310,14 @@ fn merge(args: &Args) -> Result<(), Failure> {
     if !report.changed() {
         return Ok(());
     }
-    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
 }
 
 fn passwd(args: &Args) -> Result<(), Failure> {
-    let (loaded, _old, mut vault) = load(args)?;
+    let (loaded, old, mut vault) = load(args)?;
     let key = new_credentials(args)?;
     vault.credentials_changed(now());
-    save(&args.file, &mut vault, &key, Some(&loaded.identity), args)
+    save(&args.file, &mut vault, &key, &old, Some(&loaded.identity), args)
 }
 
 /// Open the file, then save it in memory and check the result reads back the same. Writes
