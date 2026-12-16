@@ -21,6 +21,8 @@ pub enum Error {
     InvalidKeyFile,
     /// A length or parameter is larger than [`crate::limits`] allows.
     LimitExceeded(&'static str),
+    /// The operating system's random generator failed (only when saving or creating).
+    Rng,
 }
 
 /// What was found damaged. The string names the place, never the content.
@@ -59,6 +61,7 @@ impl fmt::Display for Error {
             Error::Unsupported(u) => write!(f, "unsupported: {u}"),
             Error::InvalidKeyFile => f.write_str("the key file cannot be read"),
             Error::LimitExceeded(what) => write!(f, "too large: {what}"),
+            Error::Rng => f.write_str("the system random generator failed"),
         }
     }
 }

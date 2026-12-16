@@ -36,6 +36,9 @@ pub struct OuterHeader {
     pub iv: Vec<u8>,
     /// KDBX 4: from `KdfParameters`. KDBX 3.1: AES-KDF from transform seed and rounds.
     pub kdf: Kdf,
+    /// KDBX 4: the `KdfParameters` dictionary as read, so a save keeps items it does not
+    /// know (D4). `None` for KDBX 3.1 and for new databases.
+    pub kdf_parameters: Option<VariantDictionary>,
     /// KDBX 4 only, kept verbatim.
     pub public_custom_data: Option<VariantDictionary>,
     /// KDBX 3.1 only.
@@ -163,6 +166,25 @@ fn le_u64(data: &[u8], what: &'static str) -> Result<u64> {
 }
 
 impl OuterHeader {
+    /// Header for a new KDBX 4.1 database. Seeds and the IV are left empty: every save
+    /// generates fresh ones.
+    pub fn new_kdbx41(cipher: Cipher, compression: Compression, kdf: Kdf) -> Self {
+        OuterHeader {
+            version: Version { major: 4, minor: 1 },
+            cipher,
+            compression,
+            master_seed: Vec::new(),
+            iv: Vec::new(),
+            kdf,
+            kdf_parameters: None,
+            public_custom_data: None,
+            stream_start_bytes: None,
+            inner_stream: None,
+            unknown: Vec::new(),
+            header_len: 0,
+        }
+    }
+
     /// Parse signatures, version and header records. Gives `NotKdbx` for a foreign file,
     /// `Unsupported::Kdb` for KeePass 1.x, `Unsupported::Version` for KDBX < 3.1 or > 4.x,
     /// `Damaged` for truncation or a missing required record.
@@ -196,11 +218,13 @@ impl OuterHeader {
         let mut public_custom_data = None;
         let mut stream_start_bytes = None;
         let mut inner_stream = None;
+        let mut kdf_parameters = None;
         let kdf;
         if version.major >= 4 {
             let dict =
                 VariantDictionary::parse(require(&records, ID_KDF_PARAMS, "header: no kdf parameters")?)?;
             kdf = Kdf::from_variant(&dict)?;
+            kdf_parameters = Some(dict);
             if let Some(d) = find(&records, ID_PUBLIC_CUSTOM_DATA) {
                 public_custom_data = Some(VariantDictionary::parse(d)?);
             }
@@ -254,6 +278,7 @@ impl OuterHeader {
             master_seed: master_seed.to_vec(),
             iv,
             kdf,
+            kdf_parameters,
             public_custom_data,
             stream_start_bytes,
             inner_stream,

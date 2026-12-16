@@ -21,11 +21,16 @@ static EMPTY_META: LazyLock<Meta> = LazyLock::new(Meta::default);
 /// Holds the outer and inner header as read (the M2 writer needs them) and the document
 /// as a typed model ([`KeePassFile`]) in which every element of the XML has a place.
 pub struct Vault {
-    header: OuterHeader,
-    inner_header: Option<InnerHeader>,
-    file: KeePassFile,
-    /// KDBX 3.1: binaries decoded from `Meta/Binaries`, in document order.
-    v3_pool: Vec<V3Binary>,
+    pub(crate) header: OuterHeader,
+    pub(crate) inner_header: Option<InnerHeader>,
+    pub(crate) file: KeePassFile,
+    /// KDBX 3.1: binaries decoded from `Meta/Binaries`, in document order. Emptied when
+    /// the pool moves to KDBX 4 form ([`Vault::ensure_kdbx4_pool`]).
+    pub(crate) v3_pool: Vec<V3Binary>,
+    /// Pool size when the file was read. Binaries below this index are kept on save even
+    /// when nothing refers to them (D4); unreferenced ones added since are dropped.
+    #[allow(dead_code)] // M2 skeleton: read by save
+    pub(crate) pool_original: usize,
 }
 
 pub(crate) struct V3Binary {
@@ -111,11 +116,15 @@ impl Vault {
             (None, Some(binaries)) => decode_v3_pool(binaries, kpz_kdbx::limits::MAX_PAYLOAD)?,
             _ => Vec::new(),
         };
+        let pool_original = inner_header
+            .as_ref()
+            .map_or(v3_pool.len(), |ih| ih.binaries.len());
         let mut vault = Vault {
             header,
             inner_header,
             file,
             v3_pool,
+            pool_original,
         };
         let mut root = std::mem::take(&mut vault.file.root.group);
         vault.resolve_group(&mut root);

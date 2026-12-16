@@ -5,6 +5,9 @@
 //! stream while parsing, in document order, and held as [`Value::Protected`].
 
 mod reader;
+mod writer;
+
+pub use writer::write;
 
 use crate::crypto::inner_stream::InnerStream;
 use crate::error::Result;

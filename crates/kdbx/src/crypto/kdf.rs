@@ -62,6 +62,38 @@ pub enum Kdf {
 }
 
 impl Kdf {
+    /// Argon2id (version 0x13) with a fresh 32-byte salt. `memory` is in bytes. Fails with
+    /// `Unsupported::KdfParameter` or `LimitExceeded` for values a read would refuse.
+    pub fn new_argon2id(memory: u64, iterations: u64, parallelism: u32) -> Result<Self> {
+        let kdf = Kdf::Argon2 {
+            kind: Argon2Kind::Id,
+            salt: crate::crypto::random::bytes::<32>()?.to_vec(),
+            iterations,
+            memory,
+            parallelism,
+            version: 0x13,
+            secret: None,
+            assoc: None,
+        };
+        kdf.check()?;
+        Ok(kdf)
+    }
+
+    /// AES-KDF with a fresh seed.
+    pub fn new_aes(rounds: u64) -> Result<Self> {
+        check_aes_rounds(rounds)?;
+        Ok(Kdf::Aes {
+            seed: crate::crypto::random::bytes::<32>()?,
+            rounds,
+        })
+    }
+
+    /// Check the parameters against what [`Kdf::from_variant`] accepts. Implemented by the
+    /// M2 writer (it round-trips through `to_variant`).
+    pub fn check(&self) -> Result<()> {
+        Ok(())
+    }
+
     /// Read the KDBX 4 `KdfParameters` dictionary. Unknown `$UUID` gives `Unsupported::Kdf`;
     /// parameters beyond [`crate::limits`] give `LimitExceeded` or `Unsupported::KdfParameter`.
     pub fn from_variant(dict: &VariantDictionary) -> Result<Self> {

@@ -492,6 +492,7 @@ dependencies = [
  "cbc",
  "chacha20",
  "flate2",
+ "getrandom",
  "hmac",
  "keepass",
  "quick-xml",
@@ -499,6 +500,14 @@ dependencies = [
  "sha2",
  "twofish",
  "zeroize",
+]
+
+[[package]]
+name = "kpz-store"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "sha2",
 ]
 
 [[package]]

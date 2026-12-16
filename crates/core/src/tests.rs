@@ -136,6 +136,7 @@ fn header(major: u16, minor: u16) -> OuterHeader {
             seed: [0; 32],
             rounds: 1,
         },
+        kdf_parameters: None,
         public_custom_data: None,
         stream_start_bytes: None,
         inner_stream: None,
