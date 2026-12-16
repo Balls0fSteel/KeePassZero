@@ -9,6 +9,9 @@
 
 #![forbid(unsafe_code)]
 
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -27,7 +30,7 @@ pub struct Loaded {
 }
 
 /// Rolling backups of the file being replaced.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Backups {
     /// Folder for the backups (created when missing).
     pub dir: PathBuf,
@@ -39,6 +42,8 @@ pub struct Backups {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Step {
+    /// Reading a file for `load` or `identity`.
+    Load,
     CheckUnchanged,
     CreateTemp,
     WriteTemp,
@@ -63,8 +68,19 @@ pub enum StoreError {
 
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let _ = f;
-        unimplemented!("M2 store")
+        match self {
+            Self::Io { step, kind } => write!(f, "{step:?} failed ({kind:?})"),
+            Self::Changed => f.write_str("file changed since load"),
+            Self::Verify => f.write_str("verification failed"),
+        }
+    }
+}
+
+impl std::fmt::Debug for Backups {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Backups")
+            .field("keep", &self.keep)
+            .finish_non_exhaustive()
     }
 }
 
@@ -72,28 +88,125 @@ impl std::error::Error for StoreError {}
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
+impl Step {
+    fn check<T>(self, result: io::Result<T>) -> Result<T> {
+        result.map_err(|e| StoreError::Io {
+            step: self,
+            kind: e.kind(),
+        })
+    }
+}
+
+fn read_file(path: &Path) -> io::Result<Loaded> {
+    let mut file = File::open(path)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let identity = FileIdentity {
+        len: bytes.len() as u64,
+        modified: file.metadata()?.modified().ok(),
+        sha256: Sha256::digest(&bytes).into(),
+    };
+    Ok(Loaded { bytes, identity })
+}
+
 /// Read a file and its identity.
 pub fn load(path: &Path) -> Result<Loaded> {
-    let _ = path;
-    unimplemented!("M2 store")
+    Step::Load.check(read_file(path))
 }
 
 /// The identity of the file as it is now.
 pub fn identity(path: &Path) -> Result<FileIdentity> {
-    let _ = path;
-    unimplemented!("M2 store")
+    Ok(load(path)?.identity)
 }
 
-/// Write `bytes` to `path` safely.
+fn check_expected(path: &Path, expected: &FileIdentity) -> Result<()> {
+    match read_file(path) {
+        Ok(current) if current.identity == *expected => Ok(()),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Step::CheckUnchanged.check(Err(e)),
+        _ => Err(StoreError::Changed),
+    }
+}
+
+// Only arm cleanup after exclusive creation. Never unlink someone else's file
+// on a name collision, or after the temporary name has been released.
+struct Pending(PathBuf);
+
+impl Pending {
+    fn create(path: PathBuf) -> io::Result<(Self, File)> {
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.write(true).create_new(true).open(&path)?;
+        Ok((Self(path), file))
+    }
+
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+fn random<const N: usize>() -> io::Result<[u8; N]> {
+    let mut buf = [0; N];
+    getrandom::fill(&mut buf).map_err(|_| io::ErrorKind::Other)?;
+    Ok(buf)
+}
+
+fn backup(path: &Path, policy: &Backups) -> io::Result<()> {
+    fs::create_dir_all(&policy.dir)?;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let suffix = u16::from_be_bytes(random()?);
+    let name = format!("kpz-backup-{nanos:039}-{suffix:04x}.bak");
+    let (pending, mut dest) = Pending::create(policy.dir.join(name))?;
+    io::copy(&mut File::open(path)?, &mut dest)?;
+    dest.sync_all()?;
+    drop(dest);
+    pending.keep();
+
+    let original = fs::canonicalize(path)?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&policy.dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.as_encoded_bytes();
+        if name.starts_with(b"kpz-backup-")
+            && name.ends_with(b".bak")
+            && entry.file_type()?.is_file()
+            && fs::canonicalize(entry.path())? != original
+        {
+            files.push(entry.path());
+        }
+    }
+    files.sort_unstable();
+    let excess = files.len().saturating_sub(policy.keep);
+    for old in files.into_iter().take(excess) {
+        fs::remove_file(old)?;
+    }
+    #[cfg(unix)]
+    File::open(&policy.dir)?.sync_all()?;
+    Ok(())
+}
+
+/// Write, sync and verify a sibling file before replacing the destination.
+/// An expected identity enables optimistic change detection. Callers must
+/// coordinate concurrent writers for exclusion across the final check and rename.
 ///
-/// 1. When `expected` is given, the file must still have that identity (else `Changed`).
-/// 2. Write a temporary file in the same folder, flush and sync it.
-/// 3. Read it back from disk and pass those bytes to `verify` (else `Verify`).
-/// 4. Copy the current file into the backups and drop the oldest beyond `keep`.
-/// 5. Replace `path` atomically with the temporary file and sync the folder.
-///
-/// On any failure the original file is untouched and the temporary file is removed.
-/// Returns the identity of the new file. `path` need not exist (a new database).
+/// Until rename succeeds, failures leave the original in place and cleanup
+/// is best effort. A SyncDir error means replacement succeeded but durability
+/// of the directory update is uncertain.
 pub fn save(
     path: &Path,
     bytes: &[u8],
@@ -101,6 +214,70 @@ pub fn save(
     backups: Option<&Backups>,
     verify: impl FnOnce(&[u8]) -> bool,
 ) -> Result<FileIdentity> {
-    let _ = (path, bytes, expected, backups, verify);
-    unimplemented!("M2 store")
+    save_with_hook(path, bytes, expected, backups, verify, &mut |_| Ok(()))
+}
+
+#[doc(hidden)]
+pub fn save_with_hook(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<&FileIdentity>,
+    backups: Option<&Backups>,
+    verify: impl FnOnce(&[u8]) -> bool,
+    hook: &mut dyn FnMut(Step) -> io::Result<()>,
+) -> Result<FileIdentity> {
+    use Step::*;
+    let mut start = |step: Step| step.check(hook(step));
+    start(CheckUnchanged)?;
+    if let Some(id) = expected {
+        check_expected(path, id)?;
+    }
+    let permissions = match fs::metadata(path) {
+        Ok(meta) => Some(meta.permissions()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && expected.is_some() => {
+            return Err(StoreError::Changed);
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return CheckUnchanged.check(Err(e)),
+    };
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    start(CreateTemp)?;
+    let suffix = u64::from_be_bytes(CreateTemp.check(random())?);
+    let (temp, mut file) = CreateTemp.check(Pending::create(dir.join(format!(".kpz-{suffix:016x}.tmp"))))?;
+    if let Some(mode) = &permissions {
+        CreateTemp.check(file.set_permissions(mode.clone()))?;
+    }
+    start(WriteTemp)?;
+    WriteTemp.check(file.write_all(bytes))?;
+    start(SyncTemp)?;
+    SyncTemp.check(file.sync_all())?;
+    drop(file);
+
+    start(ReadBack)?;
+    let written = ReadBack.check(read_file(&temp.0))?;
+    start(Verify)?;
+    if !verify(&written.bytes) || written.bytes != bytes {
+        return Err(StoreError::Verify);
+    }
+    if let Some(policy) = backups.filter(|p| p.keep > 0 && permissions.is_some()) {
+        start(Backup)?;
+        Backup.check(backup(path, policy))?;
+    }
+
+    start(Replace)?;
+    // Verification may take long enough for another app to save.
+    if let Some(id) = expected {
+        check_expected(path, id)?;
+    }
+    Replace.check(fs::rename(&temp.0, path))?;
+    temp.keep();
+    #[cfg(unix)]
+    {
+        start(SyncDir)?;
+        SyncDir.check(File::open(dir).and_then(|folder| folder.sync_all()))?;
+    }
+    Ok(written.identity)
 }
