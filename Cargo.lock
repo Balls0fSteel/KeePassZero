@@ -468,6 +468,7 @@ dependencies = [
  "kpz-core",
  "kpz-kdbx",
  "rpassword",
+ "zeroize",
 ]
 
 [[package]]

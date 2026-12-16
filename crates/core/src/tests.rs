@@ -765,6 +765,30 @@ fn attachments_v3() {
 }
 
 #[test]
+fn empty_compressed_v3_binary_is_an_empty_attachment() {
+    // KeePass writes an empty attachment as `<Binary ID="n" Compressed="True"/>`.
+    let mut binaries = v3_binaries();
+    binaries.children.push(with_attr(
+        with_attr(el("Binary", vec![]), "ID", "3"),
+        "Compressed",
+        "True",
+    ));
+    let mut doc = document(false, Some(binaries));
+    let id = uid(10);
+    let entry = doc.root.children[1].children[0]
+        .children
+        .iter_mut()
+        .find(|c| c.name == "Entry")
+        .unwrap();
+    entry.children.push(binref("empty.txt", "3"));
+    let v = Vault::from_parts(header(3, 1), None, doc.clone()).unwrap();
+    let e = v.entry(&id).unwrap();
+    assert!(!e.attachment("empty.txt").unwrap().is_damaged());
+    assert!(v.attachment_data(&id, "empty.txt").unwrap().is_empty());
+    assert_lossless(&doc, &v);
+}
+
+#[test]
 fn times_both_encodings() {
     let v4 = v4_vault();
     let v3 = v3_vault();

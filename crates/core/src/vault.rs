@@ -396,7 +396,9 @@ fn decode_v3_binary(b: &Element) -> Option<SecretBytes> {
     let compressed = b
         .attr("Compressed")
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-    if !compressed {
+    // KeePass writes an empty attachment as an empty element even when it is marked
+    // compressed: there is no gzip stream to read, the content is simply empty.
+    if !compressed || stored.is_empty() {
         return Some(stored);
     }
     let limit = kpz_kdbx::limits::MAX_PAYLOAD;
