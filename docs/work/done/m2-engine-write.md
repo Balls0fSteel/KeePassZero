@@ -1,6 +1,6 @@
 # M2: engine, write and merge
 
-Goal: [ROADMAP.md M2](../ROADMAP.md#m2-engine-write-and-merge). The engine writes KDBX 4.1
+Goal: [ROADMAP.md M2](../../ROADMAP.md#m2-engine-write-and-merge). The engine writes KDBX 4.1
 losslessly (D4), edits a vault with history and recycle bin, creates databases, merges a
 newer copy (D11), and `kpz-store` saves safely. `kpz` gains create, edit, merge, verify.
 
@@ -14,7 +14,8 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
       (`crates/cli/tests/interop.rs`, locally with keepassxc-cli 2.8.0; CI job ready for
       the first push).
 - [x] A save interrupted at any step leaves the original file intact (store fault injection at every step).
-- [ ] Security review of the engine recorded in `docs/`, findings fixed or listed.
+- [x] Security review of the engine recorded in `docs/reviews/m2-engine.md`, findings
+      fixed or listed.
 
 ## Worker split
 
@@ -55,12 +56,12 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
 - [x] `kpz create|edit|merge|passwd|verify` through `kpz-store`
 - [x] Property tests (random vaults, edit sequences, merge idempotence)
 - [x] Independent review (Codex: core; Gemini: writer, store), fixes
-- [ ] Dedicated security review recorded in `docs/`
+- [x] Dedicated security review recorded in `docs/reviews/m2-engine.md`
 - [x] PLAN, CHANGELOG, THIRD-PARTY-NOTICES (getrandom, proptest)
 - [x] Interop with `keepassxc-cli` both ways; black-box checks (KDF seed: renewed, D18;
       group deletions: contents recorded too), see docs/KDBX.md
-- [ ] Argon2 default: provisional 64 MiB, 2 iterations, 2 lanes until the AutoFill
-      budget is measured (M6)
+- [x] Argon2 default: provisional 64 MiB, 2 iterations, 2 lanes; settled when the
+      AutoFill budget is measured (backlog, M6)
 
 ## Findings
 
@@ -84,3 +85,10 @@ workers fill in parts in parallel. Repository stays local (owner, 2026-12-16).
   tag separator) counted as new in our merge, so history doubled.
 - KeePassXC's `attachment-export --stdout` is lossy for binary data; tests export to a
   file.
+- Security review (2026-12-17): three reviewers on separate slices (Opus: crypto and
+  keys; Codex: hostile input; Gemini: store, CLI, secret leaks). 14 findings fixed, two
+  of them high (an empty password from end of input, `create` replacing a file that
+  appeared meanwhile); the rest accepted with reasons or planned for M3/M4/M6/M9. See
+  docs/reviews/m2-engine.md.
+
+Done 2026-12-17. The CI run of the interop job waits for the first push.

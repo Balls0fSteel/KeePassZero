@@ -52,6 +52,9 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
 - Limit: a secret shown in a text field or typed by the user exists as a Swift string the
   runtime may copy. Password fields use the system's secure field; revealed values are
   cleared from view on lock and on losing focus where practical.
+- Limit: the gzip decoder and encoder (`flate2`) keep about 32 KiB of plaintext XML in
+  internal buffers that are freed unwiped. Our own buffers are wiped, including when
+  they grow.
 - Nothing secret is logged (see the hard rules in AGENTS.md). Release builds contain no
   debug output of entry data; error types cannot carry field values.
 
@@ -105,8 +108,10 @@ discards silently.
 1. Check whether the file changed since it was read (size, modification time, content hash).
 2. If it did, read and decrypt the newer file and merge it in. A merge that cannot decrypt
    the newer file (credentials changed elsewhere) stops and asks; it never overwrites.
-3. Serialize, write to a temporary file in the same folder, read it back, decrypt and parse
-   it, and compare entry and group counts with the vault in memory.
+3. Serialize, write to a temporary file in the same folder, read it back through the same
+   handle, decrypt and parse it, and compare it with the vault in memory: counts, UUIDs,
+   the whole document and every attachment. A new file is created without ever replacing
+   one that appeared meanwhile.
 4. Flush to disk and replace the original atomically, through file coordination on Apple platforms.
 5. Keep rolling backups (count configurable) in the app's container, encrypted as they are.
 6. On any failure the original file is untouched and the user is told what happened; the
@@ -154,5 +159,5 @@ the newer location-changed time, deletions are honoured through deleted-object r
 ## Reviews
 
 - A security review of the engine at the end of M2 and of the whole app in M9, each recorded
-  under `docs/` with findings and fixes.
+  under `docs/reviews/` with findings and fixes. M2: [reviews/m2-engine.md](reviews/m2-engine.md).
 - An independent review is worth seeking before 1.0; note it in PLAN.md when the time comes.

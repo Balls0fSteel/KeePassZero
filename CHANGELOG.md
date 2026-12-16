@@ -2,6 +2,33 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-17_002103_1797463263: M2 security review; M2 done
+
+Three reviewers on separate slices, each blind to the others: a Claude Opus subagent
+(crypto wiring, keys, secret hygiene), Codex (hostile input), Gemini (safe saving, CLI,
+secret leaks). Write-up with every finding and its status: `docs/reviews/m2-engine.md`.
+
+- **Fixed, high:** end of input on `--password-stdin` gave an empty password; `kpz
+  create` could replace a file that appeared while it ran (now `kpz_store::save_new`,
+  which ends with a hard link and never replaces).
+- **Fixed, medium:** the engine refuses to save with no credentials; save verification
+  compares the whole document and every attachment; KDBX 3.1 plaintext no longer left in
+  grown buffers; `set` keeps passwords protected; `passwd` merges with the old
+  credentials; read-back and chmod of the temporary file go through its handle; new
+  backup folders are 0700.
+- **Fixed, low:** group nesting limited to 128 levels by edits; CDATA and references in
+  XML key files; further unwiped copies; a panic in `gunzip` with small limits; output
+  and exit-code details of `kpz`.
+- **Accepted:** data after the final HMAC block ignored; two non-constant-time
+  comparisons that reveal nothing; header `Debug` shows data stored in clear; gzip state
+  not wiped; no lock across the final check and rename.
+- **Planned:** session-key encryption of protected values and the remaining plain
+  strings (M3); KDF cost confirmation (M4, M6); warning before upgrading an
+  unauthenticated 3.1 header (M4); memory budgets (M9).
+
+M2 is done: its work file moves to `docs/work/done/`. The interop CI job first runs at
+the first push.
+
 ## 2026-12-17_000435_1797462275: Interop with KeePassXC, fuzz runs, two merge/history fixes
 
 The owner allowed installing `keepassxc-cli` (Homebrew cask `keepassxc`, 2.8.0), nightly

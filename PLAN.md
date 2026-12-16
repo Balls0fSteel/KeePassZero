@@ -4,26 +4,24 @@
 
 ## Now
 
-Updated: 2026-12-17_000435_1797462275
+Updated: 2026-12-17_002103_1797463263
 
-**State:** M1 (read) and M2 (write and merge) are built and tested locally; M2 lacks
-only its dedicated security review. The repository stays local until something is
-runnable (owner, 2026-12-16), so CI first runs at that push. The engine writes KDBX 4.1
-losslessly, edits with history and recycle bin, creates databases, merges a newer copy,
-and `kpz-store` saves verified and atomically; `kpz` has create, edit, merge, passwd and
-verify. 258 tests (7 more in release) pass, incl. property tests and interop with
-keepassxc-cli 2.8.0 both ways; reviewed by Codex and Gemini. Every fuzz
-target ran clean for 15 minutes.
-Details: [M2 work file](docs/work/m2-engine-write.md), [M1 work file](docs/work/m1-engine-read.md).
+**State:** M1 (read) and M2 (write and merge) are done locally; both wait only for
+their first CI run, at the first push (the repository stays local until something is
+runnable, owner 2026-12-16). The engine reads KDBX 3.1/4.x, writes KDBX 4.1 losslessly,
+edits, creates, merges, and `kpz-store` saves verified and atomically; `kpz` covers all
+of it. 269 tests (7 more in release) pass, incl. property tests and interop with
+keepassxc-cli 2.8.0; every fuzz target ran clean for 15 minutes; the engine's security
+review is in [docs/reviews/m2-engine.md](docs/reviews/m2-engine.md).
+Details: [M2 work file](docs/work/done/m2-engine-write.md), [M1 work file](docs/work/m1-engine-read.md).
 
 **Next steps:**
 
-1. Finish M2: a dedicated security review of the engine, recorded in `docs/`, findings
-   fixed or listed (the Codex and Gemini reviews covered correctness first).
-2. Start M3 (search, references, generator, TOTP, FFI surface).
-3. Make fixtures with KeePassXC now that it is installed: KDBX 4 files from the desktop
-   app's defaults, custom icons, passkeys, `otp` attributes (the D14 conventions still
-   marked **verify**).
+1. Start M3 (search, references, generator, TOTP, FFI surface), including the review's
+   M3 items: protected values encrypted in RAM under a session key, and the values
+   still held in ordinary strings.
+2. Make fixtures with KeePassXC: KDBX 4 files from the desktop app's defaults, custom
+   icons, passkeys, `otp` attributes (the D14 conventions still marked **verify**).
 
 **Questions for the owner:**
 
@@ -38,7 +36,7 @@ Details: [M2 work file](docs/work/m2-engine-write.md), [M1 work file](docs/work/
 |---|---|---|
 | M0 | Foundation | done |
 | M1 | Engine: read | built and fuzzed; CI at the first push |
-| M2 | Engine: write and merge | built; security review left |
+| M2 | Engine: write and merge | done; CI at the first push |
 | M3 | Core services and FFI | |
 | M4 | Mac app: read | |
 | M5 | Mac app: edit | |
@@ -57,6 +55,10 @@ the AutoFill extension's memory limit (M6), cloud storage through file providers
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
+
+- Open security items from the M2 review (details there): KDF cost of a hostile file
+  shown and confirmed (M4, M6 for the extension), a warning before upgrading a KDBX 3.1
+  file without `HeaderHash` (M4), memory budgets and iterative traversal (M9).
 
 - Merge (M2): two recycle bins created independently on two copies stay two groups and
   only one is the bin afterwards, so the other's contents show as live; unknown `Meta`
@@ -77,7 +79,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   come from general knowledge and must be confirmed black-box before code relies on them.
 - Tools not installed on the development Mac: `cargo-deny`, `cargo-audit`. CI installs
   its own; `deny.toml` has never been checked.
-- Protected values are zeroized but not yet encrypted in RAM under a session key (D12, M3).
+- Protected values are zeroized but not yet encrypted in RAM under a session key, and
+  unprotected values and custom data sit in ordinary strings (D12, M3).
 - A long KDF cannot be cancelled yet ([backlog](docs/BACKLOG.md), M3).
 - Private vulnerability reporting may not be enabled on the GitHub repository yet;
   SECURITY.md points to it.

@@ -111,12 +111,26 @@ fn backups(args: &Args) -> Option<Backups> {
 
 /// The rest of stdin (after any password lines), as the change script.
 fn read_script() -> Result<Zeroizing<String>, Failure> {
-    let mut s = Zeroizing::new(String::new());
-    std::io::stdin()
-        .lock()
-        .read_to_string(&mut s)
-        .map_err(|_| Failure::other("cannot read the change script from stdin"))?;
-    Ok(s)
+    let fail = || Failure::other("cannot read the change script from stdin");
+    // Read in chunks and grow by hand, so no buffer is freed with values still in it.
+    let mut buf: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(64 * 1024));
+    let mut chunk = Zeroizing::new([0u8; 16 * 1024]);
+    let mut stdin = std::io::stdin().lock();
+    loop {
+        let n = stdin.read(chunk.as_mut_slice()).map_err(|_| fail())?;
+        if n == 0 {
+            break;
+        }
+        let part = chunk.get(..n).unwrap_or_default();
+        if buf.len() + n > buf.capacity() {
+            let mut bigger = Zeroizing::new(Vec::with_capacity((buf.len() + n).max(buf.capacity() * 2)));
+            bigger.extend_from_slice(&buf);
+            buf = bigger;
+        }
+        buf.extend_from_slice(part);
+    }
+    let text = std::str::from_utf8(&buf).map_err(|_| Failure::other("the change script is not UTF-8"))?;
+    Ok(Zeroizing::new(text.to_owned()))
 }
 
 /// New credentials: password from the next stdin line (`--password-stdin`) or a prompt
