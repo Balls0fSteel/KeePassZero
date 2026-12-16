@@ -87,7 +87,7 @@ jobs:
         run: |
           set -eu
           mkdir -p corpus
-          for target in outer_header variant_dictionary inner_header hashed_blocks hmac_blocks xml open; do
+          for target in outer_header variant_dictionary inner_header hashed_blocks hmac_blocks xml xml_roundtrip open; do
             mkdir -p "corpus/$target"
             # Seeds: the fixture databases (headers, and whole files for `open`).
             case "$target" in
@@ -104,17 +104,24 @@ jobs:
           path: fuzz/artifacts
           if-no-files-found: ignore
 
-  # M2: live interop with `keepassxc-cli`, installed in CI only (nothing is installed on a
-  # developer's machine). Placeholder, to be enabled when the writer exists:
-  #
-  # interop:
-  #   name: interop with keepassxc-cli
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - run: sudo apt-get update && sudo apt-get install -y keepassxc
-  #     - run: rustup show active-toolchain || rustup toolchain install
-  #     - run: cargo test -p kpz-kdbx --test interop -- --ignored
-  #   # Files written by `kpz` must open in `keepassxc-cli` and list the same entries;
-  #   # files written by `keepassxc-cli` must open here. CI logs show only counts and
-  #   # fixture names, never entry content.
+  # Live interop with `keepassxc-cli` (crates/cli/tests/interop.rs). The tests skip
+  # themselves without it; here KPZ_REQUIRE_KEEPASSXC makes a missing tool a failure. They
+  # use synthetic test values only.
+  interop:
+    name: interop with keepassxc-cli
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install keepassxc-cli
+        run: sudo apt-get update && sudo apt-get install -y keepassxc
+      - name: Install the pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Interop tests
+        env:
+          KPZ_REQUIRE_KEEPASSXC: "1"
+          QT_QPA_PLATFORM: offscreen
+        run: cargo nextest run -p kpz-cli --test interop

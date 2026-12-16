@@ -28,12 +28,6 @@ can poll a cancel flag between rounds; the `argon2` crate cannot be interrupted,
 needs a cancel token for AES-KDF and a way to abandon an Argon2 run (a worker thread whose
 result is dropped). Decide with the FFI shape in M3.
 
-### Renewing the KDF seed on save (settle in M2)
-
-A fresh seed on every save is the stronger habit but invalidates a stored transformed key
-and, with a hardware key, requires the device at every save. Find out black-box what
-KeePass 2.x and KeePassXC do, then choose and record a decision.
-
 ### AutoFill extension memory limit (measure in M6, estimate in M2)
 
 Measure on real devices how much memory the extension may use on macOS and iOS, and what

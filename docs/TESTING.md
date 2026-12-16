@@ -22,7 +22,7 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
 | Round-trip tests | Open, save, re-open: the model is equal. The decrypted XML of the saved file is structurally equal to the original apart from fields a save must change (D4). |
 | Differential tests | Our reading of each fixture matches the `keepass` crate's (dev-dependency only). |
 | Property tests | Random vaults survive save and open; random edit sequences keep invariants (unique UUIDs, history order, recycle-bin rules); merge is idempotent and does not depend on order where it should not. |
-| Live interop (CI) | Files we write open in `keepassxc-cli` and list the same entries; files it writes open here. Later the same with other apps where they can be scripted. |
+| Live interop | `crates/cli/tests/interop.rs` with `keepassxc-cli` on `PATH` (skipped without it; CI sets `KPZ_REQUIRE_KEEPASSXC=1`): files we write (three cipher/KDF pairs) show the same values and attachments there; files it writes open, upgrade and read back; merges work both ways without KeePassXC reporting conflicts. Observations are in [KDBX.md](KDBX.md). Later the same with other apps where they can be scripted. |
 | Fuzzing | No panic, hang or unbounded allocation on arbitrary bytes, for every parser listed in [SECURITY_DESIGN.md](SECURITY_DESIGN.md). Crashing inputs become regression fixtures. |
 | CLI end-to-end | `kpz` scripts create, edit, merge and verify databases through the same code paths the apps use. |
 | Swift unit tests | View models, the platform layer with fakes for keychain and files, the safe-save sequence including injected failures at every step. |
@@ -60,6 +60,7 @@ flows.
 
 GitHub Actions on macOS and Linux: format, clippy, nextest, licence and advisory checks,
 live interop with an installed `keepassxc-cli`, a short fuzz run. Later: Swift package
-tests and an app build. CI installs its own tools; nothing needs to be installed on a
-developer's machine beyond Rust and Xcode. CI logs must not print fixture contents beyond
+tests and an app build. CI installs its own tools. On a developer's machine Rust and Xcode are enough; with
+`keepassxc-cli` (Homebrew cask `keepassxc`), nightly Rust and `cargo-fuzz` installed, the
+interop tests and fuzz runs work locally too. CI logs must not print fixture contents beyond
 what the manifest already makes public.

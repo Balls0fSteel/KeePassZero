@@ -68,3 +68,10 @@ path = "fuzz_targets/open.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "xml_roundtrip"
+path = "fuzz_targets/xml_roundtrip.rs"
+test = false
+doc = false
+bench = false

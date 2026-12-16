@@ -73,8 +73,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 - Several interop conventions in [docs/KDBX.md](docs/KDBX.md) are marked **verify**; they
   come from general knowledge and must be confirmed black-box before code relies on them.
-- Tools not installed on the development Mac: `keepassxc-cli`, `cargo-deny`, `cargo-audit`,
-  `cargo-fuzz`, nightly Rust. CI installs its own; `deny.toml` has never been checked.
+- Tools not installed on the development Mac: `cargo-deny`, `cargo-audit`. CI installs
+  its own; `deny.toml` has never been checked.
 - Protected values are zeroized but not yet encrypted in RAM under a session key (D12, M3).
 - A long KDF cannot be cancelled yet ([backlog](docs/BACKLOG.md), M3).
 - Private vulnerability reporting may not be enabled on the GitHub repository yet;

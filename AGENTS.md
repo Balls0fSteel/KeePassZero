@@ -41,7 +41,7 @@ read-only model, `kpz` lists and shows entries. Fuzz runs and a first CI run rem
    opt-in, off by default, and needs a decision entry first.
 6. **Dependencies (D17):** few, permissive licences only, justified in the commit that adds
    them, listed in `THIRD-PARTY-NOTICES.md` (created with the first dependency).
-7. A decision that changes one of D1-D17 gets a new numbered entry in `docs/DECISIONS.md`;
+7. A decision that changes one of D1-D18 gets a new numbered entry in `docs/DECISIONS.md`;
    old entries are marked superseded, not rewritten.
 
 ## Build, test, run
@@ -49,10 +49,13 @@ read-only model, `kpz` lists and shows entries. Fuzz runs and a first CI run rem
 - Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`; then the slow-KDF
   fixtures with `--release --run-ignored ignored-only`; `cargo fmt --all --check`;
   `cargo clippy --workspace --all-targets -- -D warnings` (CI uses `-D warnings`).
-- Headless test tool: `cargo run -p kpz-cli -- info|ls|show <file> ...` (bin `kpz`);
-  test passwords go in with `--password-stdin`, never as arguments.
+- Headless test tool: `cargo run -p kpz-cli -- info|ls|show|create|edit|merge|passwd|verify
+  <file> ...` (bin `kpz`); test passwords go in with `--password-stdin`, never as
+  arguments; changes come as a script on stdin.
+- Interop: `crates/cli/tests/interop.rs` runs against `keepassxc-cli` (installed on the
+  development Mac as the Homebrew cask `keepassxc`); it skips itself when the tool is absent.
 - Fuzzing: `fuzz/` is its own workspace; `cargo +nightly fuzz run <target>` (see
-  `fuzz/README.md`). Neither nightly nor `cargo-fuzz` is installed on the development Mac.
+  `fuzz/README.md`). Nightly and `cargo-fuzz` are installed on the development Mac.
 - Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree), `crates/core`
   (model), `crates/cli` (`kpz`), `tests/fixtures` (corpus + `MANIFEST.md`); the fixture
   table the tests use is `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.

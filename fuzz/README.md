@@ -1,6 +1,6 @@
 # Fuzzing
 
-Fuzz targets for the parsers in `kpz-kdbx`. This directory is its own Cargo workspace (the
+Fuzz targets for the parsers and the XML writer in `kpz-kdbx`. This directory is its own Cargo workspace (the
 main workspace excludes it), so `cargo-fuzz` and a nightly toolchain are needed only here.
 
 ## Targets
@@ -13,6 +13,7 @@ main workspace excludes it), so `cargo-fuzz` and a nightly toolchain are needed 
 | `hashed_blocks` | `blocks::read_hashed_blocks`: KDBX 3.1 hashed block stream |
 | `hmac_blocks` | `blocks::read_hmac_blocks` with a fixed base key: KDBX 4 block framing |
 | `xml` | `xml::parse`; first input byte picks the inner stream (none, ChaCha20, Salsa20) |
+| `xml_roundtrip` | `xml::write` on whatever `xml::parse` accepts: the output reads back, and a second write gives the same bytes |
 | `open` | `open` with a fixed password, only when the header asks for a cheap KDF |
 
 The pass criterion for every target is: no panic, no hang, no allocation beyond

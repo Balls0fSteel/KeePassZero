@@ -103,11 +103,39 @@ key black-box against a database KeePassXC protects with a YubiKey, before M7.
   each value's own `Protected` attribute is what the file actually does.
 - KDBX 4.1 added: tags on groups, previous parent group, per-entry quality-check flag,
   custom icon name and modification time, modification time on custom data items.
-- The master seed and IV are fresh for every save. Whether to also renew the KDF seed on
-  every save is an open item that interacts with quick unlock and hardware keys
-  ([BACKLOG.md](BACKLOG.md)).
+- The master seed and IV are fresh for every save. The KDF seed is renewed on every save
+  by default too, as KeePassXC does (observed below); `SaveOptions::renew_kdf_seed` can
+  keep it for quick unlock and hardware keys ([BACKLOG.md](BACKLOG.md)).
+- Times have whole seconds, and apps tell versions of an entry apart by their
+  modification time. We never write two versions of one entry with the same time: an
+  edit within the same second as the last change joins it instead of adding history.
 - Size limits on every length field before allocating: headers, blocks, binaries and
   decompressed output are all attacker-controlled.
+
+## Observed behaviour of other apps (black box)
+
+From running `keepassxc-cli` 2.8.0 against files we write and files it writes; the
+automated checks are `crates/cli/tests/interop.rs`. No source was read (D5).
+
+- **New files:** `db-create` and `import` write KDBX 3.1 with AES-KDF tuned to a target
+  time (at least 100 ms); the desktop app's defaults may differ.
+- **Saving keeps the format and KDF** of a KDBX 4.1 file we wrote, and **renews the KDF
+  seed** (salt) along with the master seed.
+- **Deleting a group for good records a deletion for the group and everything inside**,
+  each subgroup and entry. Our merge rule (a group deletion wins only when the deleting
+  side knew every object inside) therefore lets KeePassXC's group deletions through.
+- **Rewriting a version changes its form, not its content:** fields come out in another
+  order, an empty password is marked protected, an empty `DefaultSequence` element is
+  added, tags `a;b` become `a,b`. Merge compares versions with these differences
+  ignored, so a version KeePassXC rewrote is not added to history a second time.
+- **Merge** identifies history versions by modification time and warns ("conflicting
+  changes") when one time has two contents; it then keeps its own side. A tie between
+  two copies changed in the same second is reported the same way.
+- **Merge re-adds an entry** that the target had deleted for good when the source still
+  has it in the recycle bin (seen once; deletion time later than the source's change).
+  Not something we copy.
+- `attachment-export --stdout` decodes the bytes as text (lossy for binary data);
+  exporting to a file is exact.
 
 ## Conventions on top of the format (D14)
 

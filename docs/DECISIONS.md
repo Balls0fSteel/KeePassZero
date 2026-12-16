@@ -171,3 +171,14 @@ except the FFI crate.
 
 **Why:** every dependency of a password manager is part of its attack surface, and the
 licence must stay clean (D5).
+
+## D18: A save renews the KDF seed
+
+Every save writes a fresh KDF seed (salt) along with the master seed and IV.
+`SaveOptions::renew_kdf_seed` keeps the old seed when a caller must: quick unlock with a
+stored transformed key (M4), a hardware key whose response depends on the seed (M5).
+Those features decide when to keep it; until then nothing does.
+
+**Why:** a fresh seed means a key derived for one copy of the file does not open the next
+one, and it is what KeePassXC does (observed black-box, [KDBX.md](KDBX.md)). KeePass 2.x
+was not checked (it does not run on the development Mac).
