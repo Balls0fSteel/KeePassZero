@@ -31,7 +31,7 @@ public struct EntryTableView: View {
             TableColumn(L("URL"), value: \.url)
             TableColumn(L("Modified"), value: \.modifiedSortKey) { row in
                 if let date = row.modified {
-                    Text(date, format: .dateTime.year().month().day().hour().minute())
+                    Text(date, format: .dateTime.year().month(.abbreviated).day())
                 } else {
                     Text("")
                 }

@@ -59,17 +59,7 @@
         }
       }
     },
-    "Changes in %lld s": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes in %lld s"
-          }
-        }
-      }
-    },
+    "Changes in %lld s": {},
     "Choose Key File…": {
       "extractionState": "manual",
       "localizations": {
@@ -81,6 +71,7 @@
         }
       }
     },
+    "Choose a KeePass database to open.": {},
     "Clear copied passwords after": {
       "extractionState": "manual",
       "localizations": {
@@ -136,17 +127,13 @@
         }
       }
     },
-    "Creating a database is not available yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Creating a database is not available yet."
-          }
-        }
-      }
-    },
+    "Copy Password": {},
+    "Copy URL": {},
+    "Copy User Name": {},
+    "Cut": {},
+    "Database Options": {},
+    "Database options": {},
+    "Delete": {},
     "Enter the password or choose a key file.": {},
     "Entries": {
       "extractionState": "manual",
@@ -159,6 +146,7 @@
         }
       }
     },
+    "Entry": {},
     "Error": {
       "extractionState": "manual",
       "localizations": {
@@ -181,6 +169,7 @@
         }
       }
     },
+    "Find…": {},
     "General": {
       "extractionState": "manual",
       "localizations": {
@@ -258,6 +247,7 @@
         }
       }
     },
+    "Hide Password": {},
     "Hide windows from screenshots and screen sharing": {
       "extractionState": "manual",
       "localizations": {
@@ -269,18 +259,10 @@
         }
       }
     },
-    "Includes password and other protected values when searching.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Includes password and other protected values when searching."
-          }
-        }
-      }
-    },
+    "Includes passwords and other protected values when searching.": {},
     "KeePassZero has no access to this file. Open it again.": {},
+    "Key file: %@": {},
+    "Lets Touch ID unlock this database; it starts after an unlock with the password.": {},
     "Lock": {
       "extractionState": "manual",
       "localizations": {
@@ -292,6 +274,7 @@
         }
       }
     },
+    "Lock All": {},
     "Lock after inactivity": {
       "extractionState": "manual",
       "localizations": {
@@ -347,6 +330,7 @@
         }
       }
     },
+    "Locked": {},
     "Locking": {
       "extractionState": "manual",
       "localizations": {
@@ -376,17 +360,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Never"
-          }
-        }
-      }
-    },
-    "New Database…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New Database…"
           }
         }
       }
@@ -436,6 +409,7 @@
         }
       }
     },
+    "Open": {},
     "Open Database…": {
       "extractionState": "manual",
       "localizations": {
@@ -447,6 +421,7 @@
         }
       }
     },
+    "Open URL": {},
     "Open a KeePass database to begin.": {
       "extractionState": "manual",
       "localizations": {
@@ -458,6 +433,7 @@
         }
       }
     },
+    "Open in New Tab…": {},
     "Opens this database.": {
       "extractionState": "manual",
       "localizations": {
@@ -469,6 +445,7 @@
         }
       }
     },
+    "Open…": {},
     "Optional": {
       "extractionState": "manual",
       "localizations": {
@@ -480,6 +457,7 @@
         }
       }
     },
+    "Optional. Picks a key file to unlock with.": {},
     "Password": {
       "extractionState": "manual",
       "localizations": {
@@ -491,6 +469,7 @@
         }
       }
     },
+    "Paste": {},
     "Privacy": {
       "extractionState": "manual",
       "localizations": {
@@ -603,6 +582,7 @@
         }
       }
     },
+    "Reveal Password": {},
     "Search": {
       "extractionState": "manual",
       "localizations": {
@@ -647,6 +627,7 @@
         }
       }
     },
+    "Select All": {},
     "Select an entry to see its details.": {
       "extractionState": "manual",
       "localizations": {
@@ -680,17 +661,7 @@
         }
       }
     },
-    "Shown on the welcome screen. Turning this off clears the list.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shown on the welcome screen. Turning this off clears the list."
-          }
-        }
-      }
-    },
+    "Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.": {},
     "Smart Lists": {
       "extractionState": "manual",
       "localizations": {
@@ -786,17 +757,6 @@
         }
       }
     },
-    "Unlocking": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unlocking"
-          }
-        }
-      }
-    },
     "Unlocking…": {
       "extractionState": "manual",
       "localizations": {
@@ -808,6 +768,7 @@
         }
       }
     },
+    "Use Touch ID for This Database": {},
     "User Name": {
       "extractionState": "manual",
       "localizations": {
@@ -820,6 +781,6 @@
       }
     },
     "Wrong password or key file.": {},
-    "unlock “\\(displayName)”": {}
+    "unlock “%@”": {}
   }
 }

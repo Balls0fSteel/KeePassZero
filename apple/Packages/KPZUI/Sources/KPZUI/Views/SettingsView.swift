@@ -16,9 +16,11 @@ public struct SettingsView: View {
             Tab(L("General"), systemImage: "gearshape") {
                 Form {
                     Toggle(L("Remember recently opened databases"), isOn: $settings.recentListEnabled)
-                    Text(L("Shown on the welcome screen. Turning this off clears the list."))
+                        .accessibilityHint(Text(L("Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.")))
+                    Text(L("Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)  // the toggle's hint
                 }
                 .formStyle(.grouped)
             }
@@ -68,10 +70,10 @@ struct SecuritySettings: View {
                 }
             }
             Section(L("Privacy")) {
-                Toggle(L("Search protected fields"), isOn: $settings.searchProtected)
-                Text(L("Includes password and other protected values when searching."))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                Toggle(isOn: $settings.searchProtected) {
+                    Text(L("Search protected fields"))
+                    Text(L("Includes passwords and other protected values when searching."))
+                }
                 Toggle(L("Hide windows from screenshots and screen sharing"), isOn: $settings.blockScreenCapture)
             }
         }

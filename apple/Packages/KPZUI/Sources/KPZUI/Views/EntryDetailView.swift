@@ -40,6 +40,8 @@ public struct EntryDetailView: View {
                     }
                 }
                 .padding(20)
+                // Keeps the copy and reveal buttons near their values on a wide pane.
+                .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Color(nsColor: .textBackgroundColor))
@@ -51,6 +53,13 @@ public struct EntryDetailView: View {
                 }
             }
             .animation(.default, value: detail.lastCopy)
+            .onChange(of: detail.lastCopy) {
+                // VoiceOver users do not see the notice: say it.
+                guard let notice = detail.lastCopy else { return }
+                AccessibilityNotification.Announcement(
+                    String(localized: "\(notice.label) copied.", bundle: .module)
+                ).post()
+            }
             // A new model per selected entry: the code timer runs only while it is shown.
             .id(ObjectIdentifier(detail))
             .onAppear { detail.startOneTimeCodeUpdates() }
@@ -183,6 +192,7 @@ struct OneTimeCodeRow: View {
             }
         }
         .padding(.vertical, 10)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -199,6 +209,7 @@ struct TagsRow: View {
                 .textSelection(.enabled)
         }
         .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 }
 

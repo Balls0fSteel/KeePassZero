@@ -1,25 +1,54 @@
 // The Mac app's entry point. Almost everything lives in the packages KPZUI and KPZPlatform;
-// this target wires them into scenes, menus and window tabs.
-// TODO(wave2): one window tab per database (D8), menus and shortcuts (UX.md), lock triggers.
+// this target only installs them: one window per database, tabbed together (D8), the menu
+// commands (UX.md, Keyboard), the Settings window, and the launch and quit hooks (D12).
 
+import AppKit
 import KPZPlatform
 import KPZUI
 import SwiftUI
 
 @main
 struct KeePassZeroApp: App {
-    @State private var app = AppModel(
-        settings: AppSettings(),
-        recents: RecentDatabases(),
-        clipboard: SystemClipboard(),
-        quickUnlock: SecureEnclaveQuickUnlockStore())
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        WindowGroup {
-            RootView(app: app)
+        WindowGroup(id: AppController.windowGroupID, for: UUID.self) { $sessionID in
+            DatabaseWindow(controller: delegate.controller, sessionID: $sessionID)
         }
+        // The app restores its own tabs, locked, from bookmarks (AppController); the
+        // system's window restoration would bring back windows without their sessions.
+        .restorationBehavior(.disabled)
+        .commands {
+            KeePassZeroCommands(controller: delegate.controller)
+        }
+
         Settings {
-            SettingsView(settings: app.settings)
+            SettingsView(settings: delegate.controller.app.settings)
         }
+    }
+}
+
+/// Launch and quit: the lock triggers start at launch; quitting locks every database and
+/// clears the clipboard if it still holds our copy.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let controller = AppController(
+        app: AppModel(
+            settings: AppSettings(),
+            recents: RecentDatabases(),
+            clipboard: SystemClipboard(),
+            quickUnlock: SecureEnclaveQuickUnlockStore()))
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        controller.start()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        controller.prepareForTermination()
+        return .terminateNow
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller.finishTermination()
     }
 }

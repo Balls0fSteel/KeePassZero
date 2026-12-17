@@ -1,9 +1,76 @@
-// The window's content: welcome view with no database, else the session's view.
-// TODO(wave2): one window tab per session (D8); this shows the first session for now.
+// A window's content. In the app each database is its own window, tabbed with the others
+// (D8): `DatabaseWindow` shows one session, or the welcome view when it has none.
 
 import SwiftUI
 
-/// Root of a window.
+#if os(macOS)
+    /// Root of one window of the database `WindowGroup`. `sessionID` is the window's value:
+    /// nil shows the welcome view; the controller sets it when this window takes a session.
+    public struct DatabaseWindow: View {
+        let controller: AppController
+        @Binding var sessionID: UUID?
+
+        /// Identifies this window to the controller.
+        @State private var token = UUID()
+        @FocusState private var searchFocused: Bool
+        @Environment(\.openWindow) private var openWindow
+
+        public init(controller: AppController, sessionID: Binding<UUID?>) {
+            self.controller = controller
+            self._sessionID = sessionID
+        }
+
+        public var body: some View {
+            content
+                .background(
+                    WindowAccessor { [controller, token] window in
+                        controller.attach(window, to: token)
+                    }
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+                )
+                .onAppear {
+                    let openWindow = openWindow
+                    controller.connect(
+                        openWindowForSession: {
+                            openWindow(id: AppController.windowGroupID, value: $0)
+                        },
+                        openEmptyWindow: { openWindow(id: AppController.windowGroupID) })
+                    controller.register(window: token, sessionID: sessionID) { id in
+                        sessionID = id
+                    }
+                    controller.sync()
+                }
+                .onChange(of: sessionID) {
+                    controller.update(window: token, sessionID: sessionID)
+                }
+                .onChange(of: controller.app.sessions.map(\.id)) {
+                    controller.sync()
+                }
+        }
+
+        @ViewBuilder
+        private var content: some View {
+            if let session = controller.session(for: sessionID) {
+                SessionView(session: session, searchFocused: $searchFocused)
+                    // The tab and window title: the database's name, never a path.
+                    .navigationTitle(Text(verbatim: session.displayName))
+                    .focusedSceneValue(\.databaseSession, session)
+                    .onChange(of: session.state) {
+                        controller.sessionStateChanged(session)
+                    }
+            } else {
+                WelcomeView(
+                    app: controller.app, onOpen: { controller.open(urls: $0) },
+                    onOpenRecent: { controller.show(controller.app.open(recent: $0)) })
+                    .navigationTitle(Text(verbatim: "KeePassZero"))
+            }
+        }
+    }
+#endif
+
+/// Root of a window without the app's window wiring (previews, snapshots): the first
+/// session, or the welcome view.
 public struct RootView: View {
     @Bindable var app: AppModel
 
@@ -20,19 +87,47 @@ public struct RootView: View {
     }
 }
 
-/// One database tab: unlock form while locked, library while unlocked.
+/// One database tab: unlock form while locked, library while unlocked. Publishes the
+/// selected entry and the search field to the menu commands.
 public struct SessionView: View {
     @Bindable var session: DatabaseSession
+    var searchFocused: FocusState<Bool>.Binding?
 
-    public init(session: DatabaseSession) {
+    public init(session: DatabaseSession, searchFocused: FocusState<Bool>.Binding? = nil) {
         self.session = session
+        self.searchFocused = searchFocused
     }
 
     public var body: some View {
-        if let library = session.library, session.state == .unlocked {
-            LibraryView(library: library, onLock: { session.lock() })
+        Group {
+            if let library = session.library, session.state == .unlocked {
+                libraryView(library)
+                    .focusedSceneValue(\.entryDetail, library.detail)
+            } else {
+                UnlockView(session: session)
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Menu {
+                    QuickUnlockToggle(session: session)
+                } label: {
+                    Label(L("Database Options"), systemImage: "ellipsis.circle")
+                }
+                .help(Text(L("Database options")))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func libraryView(_ library: LibraryModel) -> some View {
+        let view = LibraryView(library: library, onLock: { session.lock() })
+        if let searchFocused {
+            view
+                .searchFocused(searchFocused)
+                .focusedSceneValue(\.searchFocus, SearchFocusAction { searchFocused.wrappedValue = true })
         } else {
-            UnlockView(session: session)
+            view
         }
     }
 }

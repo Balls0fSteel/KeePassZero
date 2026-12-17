@@ -27,6 +27,7 @@ public struct UnlockView: View {
                     .accessibilityHidden(true)
                 Text(session.displayName)
                     .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Text(L("This database is locked."))
                     .foregroundStyle(.secondary)
             }
@@ -52,6 +53,7 @@ public struct UnlockView: View {
                         Label(L("Unlock with Touch ID"), systemImage: "touchid")
                     }
                     .disabled(form.isBusy)
+                    .help(Text(L("Unlock with Touch ID")))
                 }
             }
 
@@ -69,9 +71,10 @@ public struct UnlockView: View {
 
             HStack(spacing: 12) {
                 if form.isBusy {
+                    // One element for VoiceOver: the text says what the spinner shows.
                     ProgressView()
                         .controlSize(.small)
-                        .accessibilityLabel(Text(L("Unlocking")))
+                        .accessibilityHidden(true)
                     Text(L("Unlocking…"))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -93,7 +96,6 @@ public struct UnlockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             passwordFocused = true
-            session.refreshQuickUnlockButton()  // expiry moves with the clock
         }
         .fileImporter(
             isPresented: $isPickingKeyFile, allowedContentTypes: [.item],
@@ -114,6 +116,7 @@ public struct UnlockView: View {
                     Label(url.lastPathComponent, systemImage: "key")
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .accessibilityLabel(Text(L("Key file: \(url.lastPathComponent)")))
                     Spacer()
                     Button(L("Remove")) { form.keyFileURL = nil }
                         .disabled(form.isBusy)
@@ -121,9 +124,11 @@ public struct UnlockView: View {
                 } else {
                     Button(L("Choose Key File…")) { isPickingKeyFile = true }
                         .disabled(form.isBusy)
+                        .accessibilityHint(Text(L("Optional. Picks a key file to unlock with.")))
                     Spacer()
                     Text(L("Optional"))
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)  // in the button's hint
                 }
             }
             if form.keyFileURL != nil {
