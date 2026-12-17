@@ -45,8 +45,8 @@ Development only (never linked into a release build):
   Frontier Foundation (https://www.eff.org/dice), for passphrases. Licence: Creative
   Commons Attribution 3.0 United States (https://creativecommons.org/licenses/by/3.0/us/).
   Unchanged from the file published in 2016.
-- `crates/core/data/common.txt`, a short list of very common passwords for the strength
-  estimate, was written for this project.
+- `crates/core/data/common.txt`, a list of about 700 common passwords for the strength
+  estimate, was written by hand for this project.
 
 ## Test fixtures
 

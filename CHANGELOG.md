@@ -2,6 +2,40 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-17_223812_1797543492: M3 core services and FFI; M3 done
+
+A SWAT push: Claude subagents, Codex and Gemini built parts in parallel; the orchestrator
+integrated, reviewed every diff and committed per part.
+
+- **Services in `kpz-core`:** search with field prefixes, exclusions and folding; KeePass
+  field references and placeholders with depth, token and output limits; a generator for
+  passwords (rejection sampling) and passphrases (EFF large word list); our own strength
+  estimate (cheapest cover of words, walks, sequences, dates, repeats); HOTP/TOTP and
+  Steam in every convention (`otp` URI, `TimeOtp-*`/`HmacOtp-*`, legacy `TOTP Seed`); URL
+  matching by host and registrable domain (public-suffix list, own punycode, WHATWG IPv4).
+- **Interop:** keepassxc-cli 2.8.0 gives our codes for every convention and resolves our
+  references; for a Steam URI without `digits` it shows 6 characters, we keep Steam's 5.
+- **Sealing (D12):** protected values, and values of fields named like secrets, are held
+  under a per-vault session key (ChaCha20, counter nonces); other values are wiped on drop.
+- **Cancellable KDF:** a `CancelToken` stops open, save, verify and merge; AES-KDF between
+  rounds, Argon2 by abandoning one worker thread at a time.
+- **FFI:** `kpz-ffi` (UniFFI 0.33), `tools/build-xcframework.sh` (macOS universal, iOS,
+  simulator) and the `KPZCore` Swift package; the roadmap acceptance test passes. Secrets
+  cross as `Data` where Swift can keep them so, and incoming secrets are lifted into
+  wiping types.
+- **Decision D19:** MPL-2.0 allowed for unmodified dependencies and data (UniFFI, the
+  public-suffix list).
+- **Reviews:** three blind reviews found 18 issues, all fixed; the worst let an `https`
+  credential be offered to `http:user@host` or a non-web URL, and let hex IPv4 hosts share
+  a "registrable domain". Fixing them turned up a writer bug: text beside child elements
+  was not written, so verification refused to save such a file. Write-up:
+  `docs/reviews/m3-services.md`.
+- **Open:** `lock()` waits for a running save (M4); `mlock` (M4); a larger
+  common-password list needs the owner's word.
+
+415 Rust tests (7 more in release) and 12 Swift tests pass; `otpauth` and `refs` fuzzed 15
+minutes each. The work file moves to `docs/work/done/`.
+
 ## 2026-12-17_002103_1797463263: M2 security review; M2 done
 
 Three reviewers on separate slices, each blind to the others: a Claude Opus subagent

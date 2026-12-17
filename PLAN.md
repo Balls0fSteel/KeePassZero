@@ -4,24 +4,25 @@
 
 ## Now
 
-Updated: 2026-12-17_002103_1797463263
+Updated: 2026-12-17_223812_1797543492
 
-**State:** M1 (read) and M2 (write and merge) are done locally; both wait only for
-their first CI run, at the first push (the repository stays local until something is
-runnable, owner 2026-12-16). The engine reads KDBX 3.1/4.x, writes KDBX 4.1 losslessly,
-edits, creates, merges, and `kpz-store` saves verified and atomically; `kpz` covers all
-of it. 269 tests (7 more in release) pass, incl. property tests and interop with
-keepassxc-cli 2.8.0; every fuzz target ran clean for 15 minutes; the engine's security
-review is in [docs/reviews/m2-engine.md](docs/reviews/m2-engine.md).
-Details: [M2 work file](docs/work/done/m2-engine-write.md), [M1 work file](docs/work/m1-engine-read.md).
+**State:** M3 (core services and FFI) is done locally. On top of the M1/M2 engine, `kpz-core`
+now searches, resolves references and placeholders, generates passwords and passphrases,
+rates strength, makes one-time codes in every convention (agreeing with keepassxc-cli)
+and matches URLs with the public-suffix list. Protected values are sealed in RAM under a
+per-vault session key, a long KDF can be cancelled, and `kpz-ffi` with the `KPZCore`
+Swift package passes the roadmap acceptance test through the XCFramework. 415 Rust tests
+(7 more in release) and 12 Swift tests pass; the new fuzz targets ran clean. Three blind
+reviews and their fixes: [docs/reviews/m3-services.md](docs/reviews/m3-services.md).
+Details: [M3 work file](docs/work/done/m3-core-ffi.md). M1-M3 wait only for their first
+CI run, at the first push.
 
 **Next steps:**
 
-1. Start M3 (search, references, generator, TOTP, FFI surface), including the review's
-   M3 items: protected values encrypted in RAM under a session key, and the values
-   still held in ordinary strings.
-2. Make fixtures with KeePassXC: KDBX 4 files from the desktop app's defaults, custom
-   icons, passkeys, `otp` attributes (the D14 conventions still marked **verify**).
+1. Start M4 (Mac app, read): Xcode project, unlock, tabs, three-column layout, search,
+   copy, lock and auto-lock, Touch ID quick unlock. Settle the quick-unlock secret first
+   ([backlog](docs/BACKLOG.md)).
+2. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.
 
 **Questions for the owner:**
 
@@ -29,6 +30,9 @@ Details: [M2 work file](docs/work/done/m2-engine-write.md), [M1 work file](docs/
    store needs no notarization and iOS needs the store anyway. Useful by M4, needed by M9.
 2. **Bundle ID prefix** for the Apple targets (the author name is set: Duke Corp 1996).
 3. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
+4. **Common-password list:** the strength estimate uses a hand-written list of about 700.
+   A larger list from a permissively licensed source (for example SecLists, MIT) would
+   catch more; it needs a download. Wanted?
 
 ## Milestones
 
@@ -37,7 +41,7 @@ Details: [M2 work file](docs/work/done/m2-engine-write.md), [M1 work file](docs/
 | M0 | Foundation | done |
 | M1 | Engine: read | built and fuzzed; CI at the first push |
 | M2 | Engine: write and merge | done; CI at the first push |
-| M3 | Core services and FFI | |
+| M3 | Core services and FFI | done; CI at the first push |
 | M4 | Mac app: read | |
 | M5 | Mac app: edit | |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | |
@@ -56,7 +60,7 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
 
-- Open security items from the M2 review (details there): KDF cost of a hostile file
+- Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   shown and confirmed (M4, M6 for the extension), a warning before upgrading a KDBX 3.1
   file without `HeaderHash` (M4), memory budgets and iterative traversal (M9).
 
@@ -75,13 +79,17 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - Two copies that change one entry in the same second produce two versions with one
   time after a merge (a true tie; KeePassXC warns about such ties too).
 
-- Several interop conventions in [docs/KDBX.md](docs/KDBX.md) are marked **verify**; they
-  come from general knowledge and must be confirmed black-box before code relies on them.
+- Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked black-box: passkeys, extra
+  URLs, browser-extension data, favourites (before M5/M6/M8), and the hardware-key
+  challenge-response (before M7). One-time codes and references are verified.
 - Tools not installed on the development Mac: `cargo-deny`, `cargo-audit`. CI installs
   its own; `deny.toml` has never been checked.
-- Protected values are zeroized but not yet encrypted in RAM under a session key, and
-  unprotected values and custom data sit in ordinary strings (D12, M3).
-- A long KDF cannot be cancelled yet ([backlog](docs/BACKLOG.md), M3).
+- `lock()` waits for a running save, verify or merge, which hold the vault's lock
+  through the KDF (M4: run the KDF outside the lock or cancel first). A cancelled Argon2
+  run finishes in the background before its key copy is wiped (documented limit).
+- Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
+  their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
+- Best-effort `mlock` of key buffers is not built yet (M4).
 - Private vulnerability reporting may not be enabled on the GitHub repository yet;
   SECURITY.md points to it.
 

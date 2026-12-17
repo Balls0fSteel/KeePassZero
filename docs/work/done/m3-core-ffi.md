@@ -1,20 +1,20 @@
 # M3: core services and FFI
 
-Goal: [ROADMAP.md M3](../ROADMAP.md#m3-core-services-and-ffi). Search, references and
+Goal: [ROADMAP.md M3](../../ROADMAP.md#m3-core-services-and-ffi). Search, references and
 placeholders, password generator and strength estimate, one-time codes in every
 convention, URL matching with the public-suffix list, the `kpz-ffi` UniFFI surface,
 `tools/build-xcframework.sh` and the `KPZCore` Swift package. Also the M2 review's M3
 items: protected values encrypted in RAM under a session key, the values still in plain
-strings, and a cancellable KDF ([BACKLOG.md](../BACKLOG.md)).
+strings, and a cancellable KDF.
 
 Started 2026-12-17 as a SWAT push: the orchestrator writes the skeleton and integrates;
 workers fill in parts in parallel.
 
 ## Done when (from the roadmap)
 
-- [ ] A Swift test opens a fixture through the XCFramework, lists entries, reveals a
-      field and gets a correct one-time code.
-- [ ] No secret appears in any snapshot type (Rust and Swift checks).
+- [x] A Swift test opens a fixture through the XCFramework, lists entries, reveals a
+      field and gets a correct one-time code (`roadmapAcceptanceOnTheCodesFixture`).
+- [x] No secret appears in any snapshot type (Rust and Swift checks).
 
 ## Worker split
 
@@ -44,18 +44,19 @@ URL matching went to Sonnet instead.
 ## Checklist
 
 - [x] Skeleton: D19, targets, workspace deps, `kpz-ffi` shell, stub modules, work file
-- [ ] Session-key sealing
+- [x] Session-key sealing
 - [x] Search, references, placeholders
 - [x] Generator, strength
 - [x] One-time codes, `otpauth` fuzz target
 - [x] URL matching
-- [ ] FFI, `tools/build-xcframework.sh`, `KPZCore`
-- [ ] Cancellable KDF
+- [x] FFI, `tools/build-xcframework.sh`, `KPZCore`
+- [x] Cancellable KDF (open, save, verify, merge; `CancelToken` in Swift)
 - [x] OTP fixture, interop with `keepassxc-cli show --totp`, `kpz totp|search|generate|strength`
-- [ ] Swift acceptance test; no-secret checks of every FFI record
-- [ ] Reviews (Codex: sealing and FFI; Gemini: OTP, references, URL matching; Opus:
-      search and generator), fixes, fuzzing
-- [ ] PLAN, CHANGELOG, THIRD-PARTY-NOTICES, docs
+- [x] Swift acceptance test; no-secret checks of every FFI record
+- [x] Reviews (Opus: search and generator; Gemini: OTP, references, URL matching; Opus
+      again for sealing and FFI after Codex listed only sound points), fixes, fuzzing
+      (`otpauth`, `refs`, 15 minutes each). Write-up: [m3-services.md](../../reviews/m3-services.md)
+- [x] PLAN, CHANGELOG, THIRD-PARTY-NOTICES, docs
 
 ## Findings
 
@@ -74,3 +75,11 @@ URL matching went to Sonnet instead.
 - Privacy hook flagged test data twice (user-info URLs, private IPs): IPs moved to the
   documentation ranges, deliberate `user@host` lines marked.
 
+- Codex had 25% of its week left: it did the generator and strength work and its fixes;
+  its security review of sealing and the FFI only listed sound points, so a blind Opus
+  review was run instead and found eight issues (seven fixed, one for M4).
+- The XML writer dropped text beside child elements; verification caught it on save
+  (no data loss, but such a file could not be saved). Fixed with the review fixes.
+- Strength: a six-word passphrase rates about 82.6 bits (VeryStrong from 80); a word that
+  is also on the common list costs about 3.5 bits less, so such a phrase rates Strong.
+- Done 2026-12-17: 415 Rust tests (7 more in release), 12 Swift tests, fuzzing clean.
