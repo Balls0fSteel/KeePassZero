@@ -92,11 +92,13 @@ public final class AppController {
         watch { settings.idleLockMinutes } onChange: { [weak self] minutes in
             self?.lockTriggers?.idleMinutes = minutes
         }
-        watch { settings.recentListEnabled } onChange: { [weak self] enabled in
+        // The two-way sync compares with the other side, not with the last value seen:
+        // Observations may coalesce a quick off-and-on, and a skipped value lost an update.
+        watch(everyChange: true) { settings.recentListEnabled } onChange: { [weak self] enabled in
             self?.recentListSettingChanged(enabled)
         }
         let recents = app.recents
-        watch { recents.isEnabled } onChange: { [weak self] enabled in
+        watch(everyChange: true) { recents.isEnabled } onChange: { [weak self] enabled in
             guard let self, self.app.settings.recentListEnabled != enabled else { return }
             self.app.settings.recentListEnabled = enabled
         }
@@ -311,7 +313,9 @@ public final class AppController {
     // MARK: Observation
 
     /// Calls `onChange` on the main actor each time `value` changes (not for the first).
+    /// With `everyChange`, it is called for every observed value, equal or not.
     private func watch<Value: Equatable & Sendable>(
+        everyChange: Bool = false,
         _ value: @escaping @MainActor @Sendable () -> Value,
         onChange: @escaping @MainActor (Value) -> Void
     ) {
@@ -322,7 +326,7 @@ public final class AppController {
                 var last = initial
                 for await current in stream {
                     guard !Task.isCancelled else { return }
-                    if current != last {
+                    if everyChange || current != last {
                         last = current
                         onChange(current)
                     }

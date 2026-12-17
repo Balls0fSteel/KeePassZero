@@ -97,6 +97,18 @@ public struct UnlockView: View {
         .onAppear {
             passwordFocused = true
         }
+        .alert(
+            Text(L("Unlock with an unusual key derivation?")),
+            isPresented: Binding(
+                get: { session.unlockForm.unusualCost != nil },
+                set: { if !$0, session.unlockForm.unusualCost != nil { session.declineUnusualCost() } }),
+            presenting: session.unlockForm.unusualCost
+        ) { _ in
+            Button(L("Cancel"), role: .cancel) { session.declineUnusualCost() }
+            Button(L("Unlock Anyway")) { Task { await session.approveUnusualCost() } }
+        } message: { cost in
+            Text(cost.message)
+        }
         .fileImporter(
             isPresented: $isPickingKeyFile, allowedContentTypes: [.item],
             allowsMultipleSelection: false

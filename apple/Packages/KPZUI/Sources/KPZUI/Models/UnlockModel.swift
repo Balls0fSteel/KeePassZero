@@ -22,6 +22,12 @@ public final class UnlockModel {
     public var canQuickUnlock: Bool = false
     /// Why the last attempt failed; nil when it did not (or was cancelled).
     public internal(set) var failure: UnlockFailure?
+    /// Set when the file asks for an unusually expensive key derivation: the form asks the
+    /// user before running it (`DatabaseSession.approveUnusualCost()` or
+    /// `declineUnusualCost()`). A hostile file can ask for an hour or 4 GiB.
+    public internal(set) var unusualCost: UnusualKdfCost?
+    /// The confirmed attempt is a quick unlock.
+    @ObservationIgnored var unusualCostIsQuick = false
 
     /// Set by the session: what `cancel()` does.
     @ObservationIgnored var cancelHandler: (@MainActor () -> Void)?
@@ -37,6 +43,7 @@ public final class UnlockModel {
         rememberKeyFile = false
         errorMessage = nil
         failure = nil
+        unusualCost = nil
         isBusy = false
     }
 
@@ -49,5 +56,31 @@ public final class UnlockModel {
     /// Cancels a running unlock.
     public func cancel() {
         if let cancelHandler { cancelHandler() } else { isBusy = false }
+    }
+}
+
+/// An unusual KDF cost in words the unlock form shows (no secret: header parameters only).
+public struct UnusualKdfCost: Sendable, Equatable {
+    /// Argon2 memory in bytes; 0 for AES-KDF.
+    public var memoryBytes: UInt64
+    /// AES-KDF rounds or Argon2 passes.
+    public var rounds: UInt64
+    /// True for Argon2 (memory and passes), false for AES-KDF (rounds).
+    public var isArgon2: Bool
+    /// What the user approves; a different cost asks again.
+    var key: String
+
+    /// The explanation under the question.
+    public var message: String {
+        if isArgon2 {
+            let memory = ByteCountFormatter.string(
+                fromByteCount: Int64(clamping: memoryBytes), countStyle: .memory)
+            return String(
+                localized: "This database asks for \(memory) of memory and \(rounds) passes to unlock. That can take minutes and slow down this Mac. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.",
+                bundle: .module)
+        }
+        return String(
+            localized: "This database asks for \(rounds) rounds of key derivation to unlock. That can take minutes. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.",
+            bundle: .module)
     }
 }

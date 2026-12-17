@@ -15,17 +15,7 @@
         }
       }
     },
-    "%lld min": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld min"
-          }
-        }
-      }
-    },
+    "%lld min": {},
     "%lld s": {
       "extractionState": "manual",
       "localizations": {
@@ -686,6 +676,8 @@
     },
     "The database could not be opened.": {},
     "The file could not be read.": {},
+    "This database asks for %@ of memory and %lld passes to unlock. That can take minutes and slow down this Mac. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
+    "This database asks for %lld rounds of key derivation to unlock. That can take minutes. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
     "This database is locked.": {
       "extractionState": "manual",
       "localizations": {
@@ -746,6 +738,7 @@
         }
       }
     },
+    "Unlock Anyway": {},
     "Unlock with Touch ID": {
       "extractionState": "manual",
       "localizations": {
@@ -757,6 +750,7 @@
         }
       }
     },
+    "Unlock with an unusual key derivation?": {},
     "Unlocking…": {
       "extractionState": "manual",
       "localizations": {

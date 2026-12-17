@@ -11,7 +11,7 @@ public final class AppSettings {
     public enum Key: String, CaseIterable, Sendable {
         case idleLockMinutes, lockOnSleep, lockOnScreenLock, lockOnUserSwitch
         case clipboardSeconds, recentListEnabled, quickUnlockDays, searchProtected
-        case blockScreenCapture, quickUnlockDatabases
+        case blockScreenCapture, quickUnlockDatabases, approvedKdfCosts
     }
 
     /// Lock after this many minutes without input; 0 turns the idle lock off.
@@ -112,6 +112,21 @@ public final class AppSettings {
     /// again after the next full unlock.
     public func markQuickUnlockRemoved(for id: UUID) {
         if quickUnlockRecords[id] != nil { quickUnlockRecords[id] = 0 }
+    }
+
+    /// True when the user allowed this unusual KDF cost (`cost`, an opaque description of
+    /// the header's KDF parameters) for database `id`. Not secret.
+    public func isKdfCostApproved(_ cost: String, for id: UUID) -> Bool {
+        (defaults.dictionary(forKey: Key.approvedKdfCosts.rawValue)?[id.uuidString] as? String)
+            == cost
+    }
+
+    /// Remembers that the user allowed `cost` for database `id` (one cost per database: a
+    /// different one asks again).
+    public func approveKdfCost(_ cost: String, for id: UUID) {
+        var approved = defaults.dictionary(forKey: Key.approvedKdfCosts.rawValue) ?? [:]
+        approved[id.uuidString] = cost
+        defaults.set(approved, forKey: Key.approvedKdfCosts.rawValue)
     }
 
     /// The quick-unlock lifetime as a time interval (`quickUnlockDays` days).

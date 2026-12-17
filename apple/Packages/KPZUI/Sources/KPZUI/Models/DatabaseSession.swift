@@ -124,6 +124,11 @@ public final class DatabaseSession: Identifiable {
                 let location = try resolveLocation()
                 let bytes = try await files.read(location)
                 try checkCurrent(generation)
+                if let cost = unapprovedUnusualCost(of: bytes) {
+                    unlockForm.password = password  // kept for "Unlock Anyway"
+                    ask(cost, quick: false)
+                    return
+                }
                 let keyData: Data? = if let keyFile { try await files.read(keyFile) } else { nil }
                 try checkCurrent(generation)
                 let credentials = Credentials(
@@ -225,6 +230,10 @@ public final class DatabaseSession: Identifiable {
         do {
             let bytes = try await services.files.read(try resolveLocation())
             try checkCurrent(generation)
+            if let cost = unapprovedUnusualCost(of: bytes) {
+                ask(cost, quick: true)
+                return
+            }
             let material = envelope.material
             let vault = try await offMain {
                 try client.open(bytes: bytes, material: material, cancel: token)
@@ -290,6 +299,38 @@ public final class DatabaseSession: Identifiable {
 
     /// Ends the current attempt, if any: moves the generation on, cancels the core call and
     /// locks a vault whose library was still being built.
+    /// The file's KDF cost when it is unusual and the user has not approved exactly this
+    /// cost for this database (approvals are kept per database: header parameters only).
+    private func unapprovedUnusualCost(of bytes: Data) -> UnusualKdfCost? {
+        guard let cost = try? kdfCost(bytes: bytes), cost.unusual else { return nil }
+        let key = "\(cost.family):\(cost.rounds):\(cost.memoryBytes):\(cost.lanes)"
+        if services.settings.isKdfCostApproved(key, for: id) { return nil }
+        return UnusualKdfCost(
+            memoryBytes: cost.memoryBytes, rounds: cost.rounds,
+            isArgon2: cost.family != .aesKdf, key: key)
+    }
+
+    /// Stops the attempt before the KDF and lets the form ask.
+    private func ask(_ cost: UnusualKdfCost, quick: Bool) {
+        cancelUnlock()
+        unlockForm.unusualCostIsQuick = quick
+        unlockForm.unusualCost = cost
+    }
+
+    /// "Unlock Anyway": remembers the cost for this database and runs the attempt again.
+    public func approveUnusualCost() async {
+        guard let cost = unlockForm.unusualCost else { return }
+        services.settings.approveKdfCost(cost.key, for: id)
+        unlockForm.unusualCost = nil
+        if unlockForm.unusualCostIsQuick { await quickUnlock() } else { await unlock() }
+    }
+
+    /// "Cancel": nothing runs; the password is cleared from the form.
+    public func declineUnusualCost() {
+        unlockForm.unusualCost = nil
+        unlockForm.password = ""
+    }
+
     private func endAttempt() {
         attempt += 1
         cancelToken?.cancel()
