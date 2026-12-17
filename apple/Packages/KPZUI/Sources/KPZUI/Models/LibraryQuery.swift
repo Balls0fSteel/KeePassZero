@@ -12,8 +12,9 @@ struct LibrarySnapshot: Sendable {
     var recycleBinID: String?
 
     /// Reads groups and every entry (recycle bin included). One-time codes are detected by
-    /// field name (no code is computed).
-    static func load(from vault: Vault) throws -> LibrarySnapshot {
+    /// field name (no code is computed). Stops with `VaultError.Cancelled` once `cancel` is
+    /// cancelled or the vault is locked.
+    static func load(from vault: Vault, cancel: CancelToken? = nil) throws -> LibrarySnapshot {
         let info = try vault.info()
         let groupInfos = try vault.groups()
         let summaries = try vault.entries(
@@ -23,6 +24,7 @@ struct LibrarySnapshot: Sendable {
         var rows: [EntryRow] = []
         rows.reserveCapacity(summaries.count)
         for summary in summaries {
+            if cancel?.isCancelled() == true || vault.isLocked() { throw VaultError.Cancelled }
             // TODO(core filter): use a has-one-time-code flag once EntrySummary has one.
             let fieldNames = (try? vault.entry(id: summary.id).fields.map(\.name)) ?? []
             rows.append(

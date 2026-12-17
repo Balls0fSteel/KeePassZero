@@ -58,6 +58,30 @@ import Testing
     #expect(!reread.quickUnlockEnabled(for: two))
 }
 
+/// One registry: the full-unlock dates and the on/off list share a key and agree, and
+/// turning the feature off and on again does not renew the date (D20).
+@MainActor
+@Test func settingsQuickUnlockRegistryKeepsTheFullUnlockDate() {
+    let defaults = freshDefaults()
+    let settings = AppSettings(defaults: defaults)
+    let id = UUID()
+    let fullUnlock = Date(timeIntervalSince1970: 1_700_000_000)
+    settings.setQuickUnlockEnabled(true, for: id)
+    #expect(settings.quickUnlockFullUnlockDate(for: id) == nil)
+    settings.markQuickUnlockStored(for: id, fullUnlock: fullUnlock)
+    settings.setQuickUnlockEnabled(true, for: id)  // again: the date stays
+    #expect(settings.quickUnlockFullUnlockDate(for: id) == fullUnlock)
+    let reread = AppSettings(defaults: defaults)
+    #expect(reread.quickUnlockEnabled(for: id))
+    #expect(reread.quickUnlockFullUnlockDate(for: id) == fullUnlock)
+    #expect(reread.quickUnlockDatabases == [id])
+    reread.markQuickUnlockRemoved(for: id)
+    #expect(reread.quickUnlockEnabled(for: id))
+    #expect(reread.quickUnlockFullUnlockDate(for: id) == nil)
+    reread.setQuickUnlockEnabled(false, for: id)
+    #expect(!AppSettings(defaults: defaults).quickUnlockEnabled(for: id))
+}
+
 // MARK: - Recent list
 
 @MainActor

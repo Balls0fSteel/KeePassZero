@@ -35,13 +35,21 @@ public final class AppSettings {
         didSet { save(.blockScreenCapture, blockScreenCapture) }
     }
 
-    /// The databases (recent-list ids) with quick unlock turned on. Off by default for
-    /// every database (D13); see `quickUnlockEnabled(for:)`.
-    public private(set) var quickUnlockDatabases: Set<UUID> {
+    /// The one per-database quick-unlock registry (D13, D20): which databases (recent-list
+    /// ids) have quick unlock turned on and, for each, the time of the last full unlock
+    /// (password or key file) whose material is stored; 0 means on, nothing stored yet.
+    /// Not secret (ids and dates only); the material is in the `QuickUnlockStore`. Stored
+    /// under `Key.quickUnlockDatabases` as a dictionary of id string to Unix seconds.
+    public private(set) var quickUnlockRecords: [UUID: TimeInterval] {
         didSet {
-            save(.quickUnlockDatabases, quickUnlockDatabases.map(\.uuidString).sorted())
+            var table: [String: Double] = [:]
+            for (id, seconds) in quickUnlockRecords { table[id.uuidString] = seconds }
+            save(.quickUnlockDatabases, table)
         }
     }
+
+    /// The databases with quick unlock turned on. Off by default for every database (D13).
+    public var quickUnlockDatabases: Set<UUID> { Set(quickUnlockRecords.keys) }
 
     @ObservationIgnored private let defaults: UserDefaults
 
@@ -63,23 +71,47 @@ public final class AppSettings {
         quickUnlockDays = int(.quickUnlockDays, 7)
         searchProtected = bool(.searchProtected, false)
         blockScreenCapture = bool(.blockScreenCapture, false)
-        let ids = defaults.stringArray(forKey: Key.quickUnlockDatabases.rawValue) ?? []
-        quickUnlockDatabases = Set(ids.compactMap(UUID.init(uuidString:)))
+        let table = defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
+        var records: [UUID: TimeInterval] = [:]
+        for (key, value) in table {
+            guard let id = UUID(uuidString: key), let seconds = value as? Double else { continue }
+            records[id] = seconds
+        }
+        quickUnlockRecords = records
     }
 
     /// Whether quick unlock is turned on for the database `id`.
     public func quickUnlockEnabled(for id: UUID) -> Bool {
-        quickUnlockDatabases.contains(id)
+        quickUnlockRecords[id] != nil
     }
 
-    /// Turns quick unlock on or off for the database `id`. Turning it off does not remove the
-    /// stored blob; the caller also calls `QuickUnlockStore.remove(for:)` (D20).
+    /// Turns quick unlock on or off for the database `id`. Turning it on keeps the date of
+    /// material already stored; turning it off forgets it. Turning it off does not remove
+    /// the stored blob; the caller also calls `QuickUnlockStore.remove(for:)` (D20).
     public func setQuickUnlockEnabled(_ enabled: Bool, for id: UUID) {
         if enabled {
-            quickUnlockDatabases.insert(id)
+            if quickUnlockRecords[id] == nil { quickUnlockRecords[id] = 0 }
         } else {
-            quickUnlockDatabases.remove(id)
+            quickUnlockRecords[id] = nil
         }
+    }
+
+    /// When the full unlock whose material is stored for `id` happened; nil when quick
+    /// unlock is off or nothing is stored.
+    public func quickUnlockFullUnlockDate(for id: UUID) -> Date? {
+        guard let seconds = quickUnlockRecords[id], seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// Material from the full unlock at `fullUnlock` is stored for `id` (quick unlock on).
+    public func markQuickUnlockStored(for id: UUID, fullUnlock: Date) {
+        quickUnlockRecords[id] = max(1, fullUnlock.timeIntervalSince1970.rounded(.down))
+    }
+
+    /// The material for `id` is gone (expired, refused); quick unlock stays on and is stored
+    /// again after the next full unlock.
+    public func markQuickUnlockRemoved(for id: UUID) {
+        if quickUnlockRecords[id] != nil { quickUnlockRecords[id] = 0 }
     }
 
     /// The quick-unlock lifetime as a time interval (`quickUnlockDays` days).

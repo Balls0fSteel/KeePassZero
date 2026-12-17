@@ -120,9 +120,11 @@ struct FieldRowView: View {
     private var valueView: some View {
         if field.isConcealed {
             if isRevealed {
+                // Not selectable (`FieldRow.isSelectable`): copied only with the clipboard
+                // rules.
                 Text(field.value ?? "")
                     .font(secretFont)
-                    .textSelection(.enabled)
+                    .textSelection(.disabled)
             } else {
                 Text(verbatim: "••••••••••")
                     .font(secretFont)
@@ -165,9 +167,10 @@ struct OneTimeCodeRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(spacing: 10) {
+                // A one-time code is a secret too: copied only with the clipboard rules.
                 Text(grouped)
                     .font(.system(.title3, design: .monospaced))
-                    .textSelection(.enabled)
+                    .textSelection(.disabled)
                 if let left = secondsLeft {
                     // Text and a gauge: the time is never shown by the gauge alone.
                     Gauge(value: Double(min(max(left, 0), 30)), in: 0...30) {

@@ -41,7 +41,8 @@ public final class AppModel {
     @ObservationIgnored let services: SessionServices
     @ObservationIgnored private var triggerTask: Task<Void, Never>?
 
-    /// - Parameter defaults: where per-database preferences (quick unlock on or off) live.
+    /// - Parameter defaults: kept for callers; per-database preferences (quick unlock on or
+    ///   off) live in `settings`.
     public convenience init(
         settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
         quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore = BookmarkStore(),
@@ -71,7 +72,7 @@ public final class AppModel {
         self.services = SessionServices(
             settings: settings, clipboard: clipboard, quickUnlockStore: quickUnlock,
             quickUnlockClient: quickUnlockClient,
-            quickUnlockRegistry: QuickUnlockRegistry(defaults: defaults), files: files, now: now)
+            quickUnlockRegistry: QuickUnlockRegistry(settings: settings), files: files, now: now)
     }
 
     /// A model with in-memory services and its own defaults suite, for previews and tests.
@@ -125,9 +126,9 @@ public final class AppModel {
         return session
     }
 
-    /// Closes a tab: locks and forgets the session.
+    /// Closes a tab: locks and forgets the session; it never unlocks again.
     public func close(_ session: DatabaseSession) {
-        session.lock()
+        session.close()
         sessions.removeAll { $0 === session }
     }
 

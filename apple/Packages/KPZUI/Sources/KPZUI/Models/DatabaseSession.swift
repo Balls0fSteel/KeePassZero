@@ -35,16 +35,32 @@ public final class DatabaseSession: Identifiable {
     public private(set) var bookmark: Data?
     /// Bookmark of the remembered key file, if any (never the file's contents).
     public private(set) var keyFileBookmark: Data?
-    /// Quick unlock is turned on for this database.
-    public private(set) var isQuickUnlockEnabled = false
 
     @ObservationIgnored private let services: SessionServices
     @ObservationIgnored private var vault: Vault?
     @ObservationIgnored private var cancelToken: CancelToken?
-    /// Counts unlock attempts; a result for an older attempt (cancelled, locked) is dropped.
+    /// The generation of the current unlock attempt (password or quick). Lock, cancel,
+    /// turning quick unlock off (for a quick attempt), closing the tab and a newer attempt
+    /// all move it on; a result for an older generation is locked and dropped, and only the
+    /// current attempt writes or deletes quick-unlock material.
     @ObservationIgnored private var attempt = 0
+    /// What kind of attempt is running (nil when none).
+    @ObservationIgnored private var attemptKind: AttemptKind?
+    /// A vault an attempt opened whose library is still being built; locked at once when
+    /// the attempt ends.
+    @ObservationIgnored private var pendingVault: Vault?
+    /// When the last full unlock (password or key file) behind the open vault happened: set
+    /// by a full unlock, taken from the stored envelope by a quick unlock. Quick-unlock
+    /// material is always stored with this date, so its expiry is never renewed (D20).
+    @ObservationIgnored private var fullUnlockAt: Date?
+    /// The tab was closed: the session never unlocks again.
+    @ObservationIgnored private(set) var isClosed = false
     /// Told when the remembered key file changes (the app updates the recent list).
     @ObservationIgnored var onKeyFileBookmarkChange: (@MainActor (DatabaseSession) -> Void)?
+
+    private enum AttemptKind {
+        case password, quick
+    }
 
     /// A session with preview services and no file (previews, snapshots).
     public convenience init(id: UUID = UUID(), displayName: String) {
@@ -68,11 +84,19 @@ public final class DatabaseSession: Identifiable {
         prepareForm()
     }
 
+    /// Quick unlock is turned on for this database (read from the one registry in
+    /// `AppSettings`, so a change made there shows here).
+    public var isQuickUnlockEnabled: Bool { services.quickUnlockRegistry.isEnabled(id) }
+
     /// True when this session shows the file at `url`.
     func refers(to url: URL) -> Bool {
         guard let fileURL else { return false }
         return sameFile(fileURL, url)
     }
+
+    /// Changes whenever an unlock attempt starts or ends, or the session locks: a queued
+    /// request made at one generation is stale at another.
+    var unlockGeneration: Int { attempt }
 
     // MARK: Unlock
 
@@ -87,38 +111,44 @@ public final class DatabaseSession: Identifiable {
     /// Opens the database with a password and optional key file. Runs the KDF off the main
     /// actor; state goes locked -> unlocking -> unlocked, or back to locked with an error in
     /// `unlockForm.errorMessage`. An empty password with a key file means "key file only".
+    /// Cancelling the calling task cancels the attempt.
     public func unlock(password: String, keyFile: URL?) async {
-        guard state == .locked else { return }
         unlockForm.password = ""
+        guard state == .locked, !isClosed, !Task.isCancelled else { return }
         let rememberKeyFile = unlockForm.rememberKeyFile
-        let token = begin()
+        let token = begin(.password)
         let generation = attempt
         let files = services.files
-        do {
-            let location = try resolveLocation()
-            let bytes = try await files.read(location)
-            let keyData: Data? = if let keyFile { try await files.read(keyFile) } else { nil }
-            let credentials = Credentials(
-                password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
-                keyFile: keyData)
-            let vault = try await offMain {
-                try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
+        await withTaskCancellationHandler {
+            do {
+                let location = try resolveLocation()
+                let bytes = try await files.read(location)
+                try checkCurrent(generation)
+                let keyData: Data? = if let keyFile { try await files.read(keyFile) } else { nil }
+                try checkCurrent(generation)
+                let credentials = Credentials(
+                    password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
+                    keyFile: keyData)
+                let vault = try await offMain {
+                    try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
+                }
+                try adopt(vault, generation: generation)
+                try await finish(generation: generation, token: token, quick: false)
+                fullUnlockAt = services.now()
+                updateKeyFileBookmark(keyFile: keyFile, remember: rememberKeyFile)
+                storeQuickUnlockMaterial(vault)
+            } catch {
+                fail(error, generation: generation)
             }
-            try await finish(vault, generation: generation)
-            guard generation == attempt else { return }
-            updateKeyFileBookmark(keyFile: keyFile, remember: rememberKeyFile)
-            storeQuickUnlockMaterial(vault)
-        } catch {
-            fail(error, generation: generation)
+        } onCancel: {
+            token.cancel()
         }
     }
 
     /// Cancels a running unlock (the CancelToken). The form comes back without an error.
     public func cancelUnlock() {
         guard state == .unlocking else { return }
-        cancelToken?.cancel()
-        cancelToken = nil
-        attempt += 1
+        endAttempt()
         state = .locked
         unlockForm.isBusy = false
         unlockForm.show(nil)
@@ -128,33 +158,54 @@ public final class DatabaseSession: Identifiable {
     /// shows the unlock form again. The tab stays.
     public func lock() {
         if state == .unlocking { cancelUnlock() }
-        attempt += 1
+        endAttempt()
         library?.discard()
         library = nil
         vault?.lock()
         vault = nil
+        fullUnlockAt = nil
         if state == .unlocked { services.clipboard.clearIfOurs() }
         state = .locked
         unlockForm.reset()
         prepareForm()
     }
 
+    /// The tab closes: lock, and refuse every later unlock (a queued Touch ID offer, a late
+    /// result).
+    func close() {
+        lock()
+        isClosed = true
+        unlockForm.canQuickUnlock = false
+    }
+
     // MARK: Quick unlock
 
     /// Unlocks with Touch ID (D13). Any failure falls back to the form: a cancelled prompt
-    /// silently, an expired or refused material with a message.
+    /// silently, an expired or refused material with a message. Cancelling the calling task
+    /// cancels the attempt.
     public func quickUnlock() async {
-        guard state == .locked, unlockForm.canQuickUnlock else { return }
-        let token = begin()
+        guard state == .locked, !isClosed, !Task.isCancelled, unlockForm.canQuickUnlock,
+            services.quickUnlockRegistry.isEnabled(id)
+        else { return }
+        let token = begin(.quick)
         let generation = attempt
+        await withTaskCancellationHandler {
+            await runQuickUnlock(token: token, generation: generation)
+        } onCancel: {
+            token.cancel()
+        }
+    }
+
+    private func runQuickUnlock(token: CancelToken, generation: Int) async {
         let store = services.quickUnlockStore
         let client = services.quickUnlockClient
         let blob: Data
         do {
             let reason = String(localized: "unlock “\(displayName)”", bundle: .module)
             blob = try await store.load(for: id, reason: reason)
+            try checkCurrent(generation)
         } catch PlatformError.notFound {
-            forgetQuickUnlockMaterial()
+            if isCurrent(generation) { forgetQuickUnlockMaterial() }
             fail(QuickUnlockError.refused, generation: generation)
             return
         } catch PlatformError.unavailable {
@@ -164,7 +215,6 @@ public final class DatabaseSession: Identifiable {
             fail(error, generation: generation)  // a cancelled prompt shows no message
             return
         }
-        guard generation == attempt else { return }
         guard let envelope = QuickUnlockEnvelope(blob),
             !envelope.isExpired(at: services.now(), days: services.settings.quickUnlockDays)
         else {
@@ -174,19 +224,22 @@ public final class DatabaseSession: Identifiable {
         }
         do {
             let bytes = try await services.files.read(try resolveLocation())
+            try checkCurrent(generation)
             let material = envelope.material
             let vault = try await offMain {
                 try client.open(bytes: bytes, material: material, cancel: token)
             }
+            try adopt(vault, generation: generation)
+            try await finish(generation: generation, token: token, quick: true)
+            // The expiry still counts from the last full unlock (D20).
+            fullUnlockAt = envelope.storedAt
             if client.materialIsStale(after: vault) {
-                // Another save renewed the KDF seed: keep the new transformed key, but the
-                // expiry still counts from the last full unlock (D20).
-                storeQuickUnlockMaterial(vault, storedAt: envelope.storedAt)
+                // Another save renewed the KDF seed: keep the new transformed key.
+                storeQuickUnlockMaterial(vault)
             }
-            try await finish(vault, generation: generation)
         } catch VaultError.WrongKey {
             // The credentials changed since the material was stored.
-            forgetQuickUnlockMaterial()
+            if isCurrent(generation) { forgetQuickUnlockMaterial() }
             fail(QuickUnlockError.refused, generation: generation)
         } catch {
             fail(error, generation: generation)
@@ -194,7 +247,8 @@ public final class DatabaseSession: Identifiable {
     }
 
     /// Turns quick unlock on or off for this database. Turned on while unlocked, the
-    /// material is stored now; while locked, after the next full unlock. Returns whether it
+    /// material is stored now (dated by the last full unlock); while locked, after the next
+    /// full unlock. Turned off, a Touch ID attempt in flight is cancelled. Returns whether it
     /// is on afterwards (off when this device or build cannot do it).
     @discardableResult
     public func setQuickUnlockEnabled(_ enabled: Bool) -> Bool {
@@ -203,10 +257,10 @@ public final class DatabaseSession: Identifiable {
             registry.enable(id)
             if let vault { storeQuickUnlockMaterial(vault) }
         } else {
+            if state == .unlocking, attemptKind == .quick { cancelUnlock() }
             try? services.quickUnlockStore.remove(for: id)
             registry.disable(id)
         }
-        isQuickUnlockEnabled = registry.isEnabled(id)
         refreshQuickUnlockButton()
         return isQuickUnlockEnabled
     }
@@ -222,15 +276,47 @@ public final class DatabaseSession: Identifiable {
         case expired, refused
     }
 
-    /// Starts an attempt: unlocking state, a fresh cancel token.
-    private func begin() -> CancelToken {
-        attempt += 1
+    /// Starts an attempt: a new generation, unlocking state, a fresh cancel token.
+    private func begin(_ kind: AttemptKind) -> CancelToken {
+        endAttempt()
         let token = CancelToken()
         cancelToken = token
+        attemptKind = kind
         state = .unlocking
         unlockForm.isBusy = true
         unlockForm.show(nil)
         return token
+    }
+
+    /// Ends the current attempt, if any: moves the generation on, cancels the core call and
+    /// locks a vault whose library was still being built.
+    private func endAttempt() {
+        attempt += 1
+        cancelToken?.cancel()
+        cancelToken = nil
+        attemptKind = nil
+        pendingVault?.lock()
+        pendingVault = nil
+    }
+
+    /// True while `generation` is the running attempt and its task is not cancelled.
+    private func isCurrent(_ generation: Int) -> Bool {
+        generation == attempt && state == .unlocking && !Task.isCancelled
+    }
+
+    /// Throws when the attempt `generation` has ended (see `isCurrent`).
+    private func checkCurrent(_ generation: Int) throws {
+        guard isCurrent(generation) else { throw CancellationError() }
+    }
+
+    /// Takes the vault an attempt opened: kept as pending while the attempt is current,
+    /// locked at once otherwise.
+    private func adopt(_ vault: Vault, generation: Int) throws {
+        guard isCurrent(generation) else {
+            vault.lock()
+            throw CancellationError()
+        }
+        pendingVault = vault
     }
 
     /// The database file's URL, from the bookmark when there is one.
@@ -247,34 +333,32 @@ public final class DatabaseSession: Identifiable {
         return fileURL
     }
 
-    /// Builds the library (snapshots off the main actor) and shows it, unless the attempt
-    /// was cancelled or the session locked meanwhile.
-    private func finish(_ vault: Vault, generation: Int) async throws {
-        guard generation == attempt else {
-            vault.lock()
-            return
-        }
-        let snapshot: LibrarySnapshot
-        do {
-            snapshot = try await offMain { try LibrarySnapshot.load(from: vault) }
-        } catch {
-            vault.lock()
-            throw error
-        }
-        guard generation == attempt else {
-            vault.lock()
-            return
-        }
+    /// Builds the library for the pending vault (snapshots off the main actor) and shows
+    /// it. Throws when the attempt ended meanwhile (its vault is then locked by
+    /// `endAttempt`), or, for a quick unlock, when quick unlock was turned off.
+    private func finish(generation: Int, token: CancelToken, quick: Bool) async throws {
+        guard let vault = pendingVault else { throw CancellationError() }
+        try checkCurrent(generation)
+        let load = services.loadSnapshot
+        let snapshot = try await offMain { try load(vault, token) }
+        try checkCurrent(generation)
+        guard pendingVault === vault else { throw CancellationError() }
+        if quick, !services.quickUnlockRegistry.isEnabled(id) { throw CancellationError() }
+        pendingVault = nil
         self.vault = vault
         cancelToken = nil
+        attemptKind = nil
         library = LibraryModel(vault: vault, snapshot: snapshot, services: services)
         state = .unlocked
         unlockForm.reset()
     }
 
+    /// The attempt `generation` failed or was cancelled: when it is still the current one,
+    /// it ends (its vault locked) and the form shows why. Results of older attempts are
+    /// dropped silently.
     private func fail(_ error: any Error, generation: Int) {
-        guard generation == attempt else { return }
-        cancelToken = nil
+        guard generation == attempt, state == .unlocking else { return }
+        endAttempt()
         state = .locked
         unlockForm.isBusy = false
         let failure: UnlockFailure? =
@@ -295,7 +379,6 @@ public final class DatabaseSession: Identifiable {
             unlockForm.keyFileURL = resolved.url
             unlockForm.rememberKeyFile = true
         }
-        isQuickUnlockEnabled = services.quickUnlockRegistry.isEnabled(id)
         refreshQuickUnlockButton()
     }
 
@@ -303,7 +386,7 @@ public final class DatabaseSession: Identifiable {
     /// gets focus, before offering Touch ID.
     public func refreshQuickUnlockButton() {
         let registry = services.quickUnlockRegistry
-        guard quickUnlockPossible, let storedAt = registry.storedAt(id) else {
+        guard !isClosed, quickUnlockPossible, let storedAt = registry.storedAt(id) else {
             unlockForm.canQuickUnlock = false
             return
         }
@@ -311,16 +394,16 @@ public final class DatabaseSession: Identifiable {
             storedAt: storedAt, now: services.now(), days: services.settings.quickUnlockDays)
     }
 
-    /// After a full unlock: refresh the material when quick unlock is on (D20).
-    private func storeQuickUnlockMaterial(_ vault: Vault, storedAt: Date? = nil) {
+    /// While unlocked: store the material when quick unlock is on, dated by the last full
+    /// unlock (`fullUnlockAt`), never by now (D20).
+    private func storeQuickUnlockMaterial(_ vault: Vault) {
         let registry = services.quickUnlockRegistry
-        guard registry.isEnabled(id), quickUnlockPossible else { return }
-        let now = storedAt ?? services.now()
+        guard registry.isEnabled(id), quickUnlockPossible, let fullUnlockAt else { return }
         do {
             let material = try services.quickUnlockClient.material(of: vault)
-            let blob = QuickUnlockEnvelope(storedAt: now, material: material).blob
+            let blob = QuickUnlockEnvelope(storedAt: fullUnlockAt, material: material).blob
             try services.quickUnlockStore.store(blob: blob, for: id)
-            registry.markStored(id, at: now)
+            registry.markStored(id, at: fullUnlockAt)
         } catch {
             registry.markRemoved(id)
         }

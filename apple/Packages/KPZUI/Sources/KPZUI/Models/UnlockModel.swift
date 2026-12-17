@@ -28,9 +28,13 @@ public final class UnlockModel {
 
     public init() {}
 
-    /// Clears the password and the error (after an attempt, and on lock).
+    /// Clears the password, the key file choice and the error (after an unlock, and on
+    /// lock). The session fills a remembered key file in again; one the user chose not to
+    /// remember has to be chosen again.
     public func reset() {
         password = ""
+        keyFileURL = nil
+        rememberKeyFile = false
         errorMessage = nil
         failure = nil
         isBusy = false

@@ -24,6 +24,11 @@ public struct FieldRow: Identifiable, Sendable, Equatable, Hashable {
         self.value = value
         self.isConcealed = isConcealed
     }
+
+    /// The value can be selected as text. Never for a concealed field, even revealed: the
+    /// plain text copy would bypass the clipboard rules (D12), so its copy button and the
+    /// Copy command are the only ways to copy it.
+    public var isSelectable: Bool { !isConcealed }
 }
 
 /// The last copy, for the "copied, clears in 30 s" notice.
@@ -70,8 +75,10 @@ public final class EntryDetailModel {
     /// The last copy, for a notice; cleared when the clipboard is.
     public private(set) var lastCopy: CopyNotice?
 
-    @ObservationIgnored private let vault: Vault?
-    @ObservationIgnored private let services: SessionServices?
+    /// Dropped by `discard()`: a detail kept after its entry was deselected, or after a
+    /// lock, can neither read nor copy anything.
+    @ObservationIgnored private var vault: Vault?
+    @ObservationIgnored private var services: SessionServices?
     @ObservationIgnored private var codeTimer: Task<Void, Never>?
     @ObservationIgnored private var noticeTimer: Task<Void, Never>?
 
@@ -255,13 +262,28 @@ public final class EntryDetailModel {
         codeTimer = nil
     }
 
-    /// Drops revealed values, the code and the timers (selection change, lock).
+    /// Drops the vault, every value read from it (revealed or not), the code and the
+    /// timers (selection change, lock).
     func discard() {
         stopOneTimeCodeUpdates()
         noticeTimer?.cancel()
+        noticeTimer = nil
         concealAll()
+        vault = nil
+        services = nil
+        title = ""
+        fields = []
+        revealed = []
+        tags = []
+        groupPath = []
+        attachments = []
+        created = nil
+        modified = nil
+        expires = nil
+        hasOneTimeCode = false
         oneTimeCode = nil
         secondsLeft = nil
+        oneTimeCodePeriod = nil
         lastCopy = nil
     }
 }

@@ -65,6 +65,81 @@ struct FakeQuickUnlockClient: QuickUnlockClient {
     }
 }
 
+/// A quick-unlock store whose `load` (the Touch ID prompt) can be held back, and made to
+/// fail, to catch what happens meanwhile. Open (no waiting) unless `close()` is called.
+final class GatedQuickUnlockStore: QuickUnlockStore {
+    let inner: InMemoryQuickUnlockStore
+    private let state = Mutex<(open: Bool, waiting: Int, loads: Int, failure: PlatformError?)>(
+        (true, 0, 0, nil))
+
+    init(inner: InMemoryQuickUnlockStore) { self.inner = inner }
+
+    /// How many prompts were asked for.
+    var loads: Int { state.withLock { $0.loads } }
+    /// How many prompts are held back now.
+    var waiting: Int { state.withLock { $0.waiting } }
+    func close() { state.withLock { $0.open = false } }
+    /// Lets held prompts go on; with `failure`, the next one fails with it.
+    func open(failing failure: PlatformError? = nil) {
+        state.withLock {
+            $0.open = true
+            $0.failure = failure
+        }
+    }
+
+    var isAvailable: Bool { inner.isAvailable }
+    func store(blob: Data, for id: UUID) throws { try inner.store(blob: blob, for: id) }
+    func remove(for id: UUID) throws { try inner.remove(for: id) }
+    func storedDate(for id: UUID) throws -> Date? { try inner.storedDate(for: id) }
+
+    func load(for id: UUID, reason: String) async throws -> Data {
+        state.withLock {
+            $0.loads += 1
+            $0.waiting += 1
+        }
+        defer { state.withLock { $0.waiting -= 1 } }
+        while !state.withLock({ $0.open }) { try await Task.sleep(for: .milliseconds(5)) }
+        let failure = state.withLock { s -> PlatformError? in
+            defer { s.failure = nil }
+            return s.failure
+        }
+        if let failure { throw failure }
+        return try await inner.load(for: id, reason: reason)
+    }
+}
+
+/// Holds the library snapshot of a freshly opened vault back until `open()` (or until the
+/// vault is locked), to catch a lock, a cancel or a setting change while it is built.
+final class SnapshotGate: Sendable {
+    private let state = Mutex<(vault: Vault?, open: Bool)>((nil, false))
+
+    /// The vault whose snapshot is being built, once it started.
+    var started: Vault? { state.withLock { $0.vault } }
+    func open() { state.withLock { $0.open = true } }
+
+    /// The loader to put in `SessionServices.loadSnapshot`.
+    var loader: @Sendable (Vault, CancelToken?) throws -> LibrarySnapshot {
+        { [self] vault, cancel in
+            state.withLock { $0.vault = vault }
+            let deadline = Date().addingTimeInterval(5)
+            while !state.withLock({ $0.open }), !vault.isLocked(), Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            return try LibrarySnapshot.load(from: vault, cancel: cancel)
+        }
+    }
+}
+
+/// Waits (up to about five seconds) for `value` to be non-nil.
+@MainActor
+func waitFor<T>(_ value: @MainActor () -> T?) async -> T? {
+    for _ in 0..<500 {
+        if let found = value() { return found }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return value()
+}
+
 /// A clock tests move by hand.
 final class TestClock: Sendable {
     private let time: Mutex<Date>
@@ -80,6 +155,8 @@ struct TestApp {
     let app: AppModel
     let clipboard: InMemoryClipboard
     let store: InMemoryQuickUnlockStore
+    /// The store the app uses: `store` behind a gate that can hold the Touch ID prompt.
+    let quickUnlockGate: GatedQuickUnlockStore
     let files: FakeFileAccess
     let clock: TestClock
     let defaults: UserDefaults
@@ -95,13 +172,14 @@ struct TestApp {
         self.defaults = defaults
         clipboard = InMemoryClipboard()
         store = InMemoryQuickUnlockStore(isAvailable: quickUnlockAvailable)
+        quickUnlockGate = GatedQuickUnlockStore(inner: store)
         files = FakeFileAccess()
         let clock = TestClock(now)
         self.clock = clock
         app = AppModel(
             settings: AppSettings(defaults: defaults),
             recents: RecentDatabases(defaults: defaults), clipboard: clipboard,
-            quickUnlock: store, bookmarks: BookmarkStore(), fileReader: FileReader(),
+            quickUnlock: quickUnlockGate, bookmarks: BookmarkStore(), fileReader: FileReader(),
             quickUnlockClient: quickUnlockClient
                 ?? FakeQuickUnlockClient(password: quickUnlockPassword),
             files: files, defaults: defaults, now: { clock.now })

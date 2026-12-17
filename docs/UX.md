@@ -24,7 +24,8 @@ the starting design, to be refined against real builds. Decision numbers refer t
 - A locked tab shows the unlock form in place of its content. Locking never closes a tab.
 - With no database open the window shows the welcome view: Open, Create, and recent
   databases (the recent list can be turned off).
-- Open tabs are restored on launch, locked.
+- Open tabs are restored on launch, locked, while the recent list is on (it keeps only
+  bookmarks and names; turning the list off forgets the open tabs too).
 
 ## Main layout
 
@@ -78,6 +79,7 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 |---|---|
 | Copy password / user name / one-time code | Command-C / Command-B / Option-Command-C |
 | Copy URL / open URL | Command-U / Shift-Command-U |
+| Reveal or hide the password | Shift-Command-R |
 | New entry / new group / new database | Command-N / Shift-Command-N / Option-Command-N |
 | Open database (in a new tab) | Command-O or Command-T |
 | Edit entry / delete entry | Command-E / Command-Delete |
@@ -88,7 +90,9 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 | Password generator | Option-Command-G |
 | Quick Look an attachment | Space |
 
-Command-C copies the password only when no text is selected; otherwise it copies the text.
+Command-C copies the password only when no text is selected; otherwise it copies the text. Revealed
+passwords and other protected values cannot be selected as text, so they only reach the
+clipboard through the copy commands and their clipboard rules.
 
 ## Liquid Glass (D9)
 

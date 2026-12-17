@@ -60,15 +60,7 @@ public struct FileReader: Sendable {
         return try await Self.coordinated(url) { readURL in
             let before = try Self.identity(at: readURL)
             guard before.size <= limit else { throw PlatformError.readFailed }
-            let data: Data
-            do {
-                data = try Data(contentsOf: readURL, options: [.uncached])
-            } catch let error as CocoaError where error.code == .fileReadNoPermission {
-                throw PlatformError.accessDenied
-            } catch {
-                throw PlatformError.readFailed
-            }
-            guard Int64(data.count) == before.size else { throw PlatformError.readFailed }
+            let data = try Self.readExactly(readURL, size: before.size)
             var identity = before
             identity.contentDigest = Data(SHA256.hash(data: data))
             return FileSnapshot(data: data, identity: identity)
@@ -91,6 +83,35 @@ public struct FileReader: Sendable {
     }
 
     // MARK: - Private
+
+    /// Reads exactly `size` bytes from one open handle. Never takes in more than `size + 1`
+    /// bytes, so a file that grows or is replaced after its size was taken cannot exceed
+    /// the limit in memory; any other length is `readFailed`.
+    static func readExactly(_ url: URL, size: Int64) throws -> Data {
+        guard size >= 0, size < Int64(Int.max) else { throw PlatformError.readFailed }
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: url)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            throw PlatformError.accessDenied
+        } catch {
+            throw PlatformError.readFailed
+        }
+        defer { try? handle.close() }
+        var data = Data(capacity: Int(size))
+        let wanted = Int(size) + 1
+        do {
+            while data.count < wanted {
+                let chunk = min(wanted - data.count, 8 * 1024 * 1024)
+                guard let part = try handle.read(upToCount: chunk), !part.isEmpty else { break }
+                data.append(part)
+            }
+        } catch {
+            throw PlatformError.readFailed
+        }
+        guard Int64(data.count) == size else { throw PlatformError.readFailed }
+        return data
+    }
 
     private static func identity(at url: URL) throws -> FileIdentity {
         let values: URLResourceValues

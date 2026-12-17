@@ -39,6 +39,8 @@ public final class AppController {
     @ObservationIgnored private var pending: Set<UUID> = []
     /// Sessions Touch ID was offered for since they last locked.
     @ObservationIgnored private var offeredQuickUnlock: Set<UUID> = []
+    /// Touch ID offers queued or running, by session; cancelled when the tab closes.
+    @ObservationIgnored private var quickUnlockTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var keyCounter = 0
     @ObservationIgnored private var lockTriggers: LockTriggers?
     @ObservationIgnored private var watchers: [Task<Void, Never>] = []
@@ -197,7 +199,10 @@ public final class AppController {
                 return
             }
         #endif
+        // A window already shows it, or one was requested and has not registered yet.
         if slots.values.contains(where: { $0.sessionID == session.id }) { return }
+        if pending.contains(session.id) { return }
+        pending.insert(session.id)
         openWindowForSession?(session.id)
     }
 
@@ -219,6 +224,7 @@ public final class AppController {
         #endif
         guard !isTerminating, let id = slot.sessionID else { return }
         offeredQuickUnlock.remove(id)
+        quickUnlockTasks.removeValue(forKey: id)?.cancel()
         if let session = session(for: id) { app.close(session) }
         saveOpenTabs()
         if app.sessions.isEmpty, slots.isEmpty, let openEmptyWindow {
@@ -239,7 +245,22 @@ public final class AppController {
             !session.unlockForm.isBusy, !offeredQuickUnlock.contains(session.id)
         else { return }
         offeredQuickUnlock.insert(session.id)
-        Task { await session.quickUnlock() }
+        // The offer runs after this call returns: by then the tab may have closed, moved to
+        // another session, or the session may have locked or started another attempt. Any
+        // of those makes it stale.
+        let id = session.id
+        let generation = session.unlockGeneration
+        quickUnlockTasks[id]?.cancel()
+        quickUnlockTasks[id] = Task { [weak self, weak session] in
+            guard let self, let session, !Task.isCancelled,
+                session.unlockGeneration == generation, !session.isClosed,
+                self.slots[token]?.sessionID == id,
+                self.app.sessions.contains(where: { $0 === session })
+            else { return }
+            await session.quickUnlock()
+            // A newer offer cancels this one before replacing it.
+            if !Task.isCancelled { self.quickUnlockTasks[id] = nil }
+        }
     }
 
     /// A session's state changed: once unlocked, the next lock offers Touch ID again.

@@ -30,6 +30,21 @@ import Testing
     #expect(changed.identity.differs(from: snapshot.identity))
 }
 
+/// The read never takes more than the size taken before it: a file longer or shorter than
+/// that (grown or replaced meanwhile) is refused.
+@Test func fileReaderReadsExactlyTheExpectedSize() throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("sample.bin")
+    try Data(repeating: 7, count: 100).write(to: file)
+    #expect(try FileReader.readExactly(file, size: 100).count == 100)
+    #expect(throws: PlatformError.readFailed) { try FileReader.readExactly(file, size: 40) }
+    #expect(throws: PlatformError.readFailed) { try FileReader.readExactly(file, size: 140) }
+    #expect(throws: PlatformError.readFailed) {
+        try FileReader.readExactly(dir.appendingPathComponent("missing"), size: 1)
+    }
+}
+
 @Test func fileIdentityComparison() {
     let date = Date(timeIntervalSince1970: 100)
     let a = FileIdentity(size: 1, modificationDate: date, contentDigest: Data([1]))

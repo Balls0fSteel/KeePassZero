@@ -31,8 +31,10 @@ extension ClipboardService {
     /// `org.nspasteboard.ConcealedType` and `org.nspasteboard.TransientType`, so clipboard
     /// managers neither show nor keep it, and is made with
     /// `NSPasteboard.ContentsOptions.currentHostOnly`, so it stays off Universal Clipboard.
-    /// The pasteboard's change count after the write identifies our copy: a timed clear,
-    /// and `clearIfOurs()`, only clear while the count is unchanged.
+    /// Our copy is identified by two things: the pasteboard's change count right after the
+    /// write, and a private marker type (`copyMarkerType`) holding a random value made for
+    /// that copy. A timed clear, and `clearIfOurs()`, only clear while both still match, so
+    /// content another process wrote in between is never taken for ours.
     @MainActor
     public final class SystemClipboard: ClipboardService {
         /// Marker: the content is secret; clipboard managers should not show or store it.
@@ -41,10 +43,19 @@ extension ClipboardService {
         /// Marker: the content is short-lived; clipboard managers should not record it.
         public static let transientType = NSPasteboard.PasteboardType(
             "org.nspasteboard.TransientType")
+        /// Private marker: a random value per copy, to recognise our own copy.
+        public static let copyMarkerType = NSPasteboard.PasteboardType(
+            "app.keepasszero.copy-marker")
+
+        /// What identifies one copy of ours.
+        struct Ownership: Equatable {
+            var changeCount: Int
+            var marker: Data
+        }
 
         private let pasteboard: NSPasteboard
-        /// The change count right after our last copy; nil when we hold nothing.
-        public private(set) var ownedChangeCount: Int?
+        /// Our last copy; nil when we hold nothing.
+        private var owned: Ownership?
         private var clearTask: Task<Void, Never>?
 
         /// - Parameter pasteboard: `.general` in the app; tests pass
@@ -53,43 +64,56 @@ extension ClipboardService {
             self.pasteboard = pasteboard
         }
 
+        /// The change count right after our last copy; nil when we hold nothing.
+        public var ownedChangeCount: Int? { owned?.changeCount }
+
         public func copy(secret: String, clearAfter: Duration?) {
             clearTask?.cancel()
             clearTask = nil
+            owned = nil
+            let marker = Data(UUID().uuidString.utf8)
             pasteboard.prepareForNewContents(with: .currentHostOnly)
             let item = NSPasteboardItem()
             item.setString(secret, forType: .string)
             item.setData(Data(), forType: Self.concealedType)
             item.setData(Data(), forType: Self.transientType)
-            guard pasteboard.writeObjects([item]) else {
-                ownedChangeCount = nil
-                return
-            }
-            let count = pasteboard.changeCount
-            ownedChangeCount = count
+            item.setData(marker, forType: Self.copyMarkerType)
+            guard pasteboard.writeObjects([item]) else { return }
+            let ownership = Ownership(changeCount: pasteboard.changeCount, marker: marker)
+            // Another process may have written between the write and the count: then the
+            // marker is not ours and we own nothing.
+            guard Self.holds(ownership, in: pasteboard) else { return }
+            owned = ownership
             guard let clearAfter else { return }
             clearTask = Task { [weak self] in
                 try? await Task.sleep(for: clearAfter)
                 guard !Task.isCancelled else { return }
-                self?.clear(ifChangeCount: count)
+                self?.clear(if: ownership)
             }
         }
 
         public func clearIfOurs() {
-            guard let count = ownedChangeCount else { return }
-            clear(ifChangeCount: count)
+            guard let owned else { return }
+            clear(if: owned)
         }
 
         /// True while the pasteboard still holds our last copy.
         public var holdsOurCopy: Bool {
-            ownedChangeCount.map { $0 == pasteboard.changeCount } ?? false
+            owned.map { Self.holds($0, in: pasteboard) } ?? false
         }
 
-        private func clear(ifChangeCount count: Int) {
+        /// True when `pasteboard` holds the copy `ownership` describes: same change count and
+        /// the same marker value.
+        static func holds(_ ownership: Ownership, in pasteboard: NSPasteboard) -> Bool {
+            pasteboard.changeCount == ownership.changeCount
+                && pasteboard.data(forType: copyMarkerType) == ownership.marker
+        }
+
+        private func clear(if ownership: Ownership) {
             clearTask?.cancel()
             clearTask = nil
-            defer { ownedChangeCount = nil }
-            guard ownedChangeCount == count, pasteboard.changeCount == count else { return }
+            defer { owned = nil }
+            guard owned == ownership, Self.holds(ownership, in: pasteboard) else { return }
             pasteboard.clearContents()
         }
     }

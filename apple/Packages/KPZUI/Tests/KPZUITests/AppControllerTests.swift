@@ -226,6 +226,48 @@ private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
         #expect(session.state == .locked)
     }
 
+    /// Opening a database with no empty window asks for one window, not two.
+    @Test func openingWithoutAnEmptyWindowAsksForOneWindow() {
+        let test = TestApp()
+        let controller = AppController(app: test.app, defaults: test.defaults)
+        let windows = FakeWindows()
+        windows.connect(controller)
+        controller.open(urls: [fixtureURL(fastFixture)])
+        let session = try? #require(test.app.sessions.first)
+        #expect(windows.opened == [session?.id].compactMap { $0 })
+        controller.open(urls: [fixtureURL(fastFixture)])
+        #expect(windows.opened.count == 1)
+    }
+
+    /// A Touch ID offer queued when the tab became key is dropped when the session locks
+    /// again, or the tab closes, before it runs.
+    @Test(arguments: [false, true])
+    func aQueuedTouchIDOfferDiesWithALockOrItsTab(closeTab: Bool) async {
+        let test = TestApp()
+        let controller = AppController(app: test.app, defaults: test.defaults)
+        let windows = FakeWindows()
+        windows.connect(controller)
+        let session = await test.unlocked()
+        #expect(session.setQuickUnlockEnabled(true))
+        session.lock()
+        let token = windows.appear(controller)
+        #expect(session.unlockForm.canQuickUnlock)
+
+        controller.windowDidBecomeKey(token)
+        // Before the offer runs:
+        if closeTab { controller.windowWillClose(token) } else { session.lock() }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(session.state == .locked)
+        #expect(test.quickUnlockGate.loads == 0)
+        guard closeTab else { return }
+        // A closed session never unlocks again.
+        #expect(session.isClosed)
+        await session.quickUnlock()
+        session.unlockForm.password = fastPassword
+        await session.unlock()
+        #expect(session.state == .locked)
+    }
+
     @Test func commandCCopiesTextWhenSelectedElseThePassword() {
         let detail = EntryDetailModel(
             entryID: "e1", title: "Demo",

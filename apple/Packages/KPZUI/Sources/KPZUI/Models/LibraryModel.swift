@@ -112,8 +112,9 @@ public final class LibraryModel {
     @ObservationIgnored private var searchMatches: Set<String>?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var searchGeneration = 0
-    @ObservationIgnored private let vault: Vault?
-    @ObservationIgnored private let services: SessionServices?
+    /// Dropped by `discard()` (lock): a library kept by a view after that reads nothing.
+    @ObservationIgnored private var vault: Vault?
+    @ObservationIgnored private var services: SessionServices?
 
     /// A library over fixed rows (previews, snapshots, tests). Search, smart lists and sort
     /// work on the rows; there is no entry detail.
@@ -172,26 +173,36 @@ public final class LibraryModel {
             return
         }
         isSearching = true
-        let includeProtected = services?.settings.searchProtected ?? false
-        let inBin = selection == .smart(.recycleBin)
-        searchTask = Task { [weak self, vault, allRows] in
-            let matches: Set<String>
-            if let vault {
-                let options = SearchOptions(
-                    includeProtected: includeProtected, includeRecycleBin: inBin)
+        if let vault {
+            // The core searches; the row snapshots stay here.
+            let options = SearchOptions(
+                includeProtected: services?.settings.searchProtected ?? false,
+                includeRecycleBin: selection == .smart(.recycleBin))
+            searchTask = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                // The core search cannot be interrupted; a cancelled or stale result is
+                // dropped, and a lock makes the vault refuse further reads.
                 let ids = try? await offMain {
                     try vault.entries(query: query, options: options).map(\.id)
                 }
-                matches = Set(ids ?? [])
-            } else {
-                matches = LibraryFilter.localMatches(allRows, query: query)
+                guard !Task.isCancelled else { return }
+                self?.apply(Set(ids ?? []), generation: generation)
             }
-            // A newer search, or a lock, made this one stale.
-            guard let self, generation == self.searchGeneration else { return }
-            self.searchMatches = matches
-            self.isSearching = false
-            self.recompute()
+        } else {
+            let rows = allRows
+            searchTask = Task { [weak self] in
+                self?.apply(LibraryFilter.localMatches(rows, query: query), generation: generation)
+            }
         }
+    }
+
+    /// Shows the result of search `generation` unless a newer search, or a lock, made it
+    /// stale.
+    private func apply(_ matches: Set<String>, generation: Int) {
+        guard generation == searchGeneration else { return }
+        searchMatches = matches
+        isSearching = false
+        recompute()
     }
 
     private func recompute() {
@@ -205,6 +216,10 @@ public final class LibraryModel {
             rows = LibraryFilter.rows(allRows, for: selection, now: now)
         }
         visibleEntries = rows.sorted(using: sortOrder)
+        // The detail (and its copy and reveal actions) only for an entry still shown.
+        if let selected = selectedEntryID, !visibleEntries.contains(where: { $0.id == selected }) {
+            selectedEntryID = nil
+        }
     }
 
     private func updateDetail() {
@@ -226,5 +241,8 @@ public final class LibraryModel {
         groups = []
         tags = []
         tagCounts = [:]
+        selectedEntryID = nil
+        vault = nil
+        services = nil
     }
 }

@@ -2,6 +2,7 @@
 // One instance per AppModel, shared by its sessions.
 
 import Foundation
+import KPZCore
 import KPZPlatform
 
 /// The services a session and its library use.
@@ -15,6 +16,11 @@ final class SessionServices {
     let files: any DatabaseFileAccess
     /// The current time (tests fix it).
     let now: @Sendable () -> Date
+    /// Reads the library of a freshly opened vault off the main actor (tests slow it down
+    /// to catch a lock or a cancel while it runs).
+    var loadSnapshot: @Sendable (Vault, CancelToken?) throws -> LibrarySnapshot = {
+        try LibrarySnapshot.load(from: $0, cancel: $1)
+    }
 
     init(
         settings: AppSettings, clipboard: any ClipboardService,
@@ -34,11 +40,12 @@ final class SessionServices {
     /// In-memory services over a throwaway defaults suite (previews).
     static func preview() -> SessionServices {
         let defaults = UserDefaults(suiteName: "KPZUI.preview") ?? .standard
+        let settings = AppSettings(defaults: defaults)
         return SessionServices(
-            settings: AppSettings(defaults: defaults), clipboard: InMemoryClipboard(),
+            settings: settings, clipboard: InMemoryClipboard(),
             quickUnlockStore: InMemoryQuickUnlockStore(isAvailable: false),
             quickUnlockClient: CoreQuickUnlockClient(),
-            quickUnlockRegistry: QuickUnlockRegistry(defaults: defaults),
+            quickUnlockRegistry: QuickUnlockRegistry(settings: settings),
             files: PlatformFileAccess(bookmarks: BookmarkStore(), reader: FileReader()),
             now: { .now })
     }
@@ -46,49 +53,36 @@ final class SessionServices {
 
 // MARK: - Quick unlock bookkeeping
 
-/// Which databases have quick unlock turned on, and when each was last unlocked in full.
-/// Not secret (ids and dates only); the material itself is in the `QuickUnlockStore`.
+/// Which databases have quick unlock turned on, and when the full unlock behind each one's
+/// stored material happened. A view over `AppSettings`, which holds the one registry
+/// (`quickUnlockRecords`), so the settings API and the sessions always agree. Not secret
+/// (ids and dates only); the material itself is in the `QuickUnlockStore`.
 @MainActor
 final class QuickUnlockRegistry {
-    private let defaults: UserDefaults
-    private let key: String
+    private let settings: AppSettings
 
-    init(defaults: UserDefaults, key: String = "quickUnlockDatabases") {
-        self.defaults = defaults
-        self.key = key
+    init(settings: AppSettings) {
+        self.settings = settings
     }
 
-    /// id string -> Unix seconds of the last full unlock (0: on, not stored yet).
-    private var table: [String: Double] {
-        get { defaults.dictionary(forKey: key) as? [String: Double] ?? [:] }
-        set { defaults.set(newValue, forKey: key) }
-    }
+    func isEnabled(_ id: UUID) -> Bool { settings.quickUnlockEnabled(for: id) }
 
-    func isEnabled(_ id: UUID) -> Bool { table[id.uuidString] != nil }
+    /// When the full unlock behind the material for `id` happened; nil when off or not
+    /// stored yet.
+    func storedAt(_ id: UUID) -> Date? { settings.quickUnlockFullUnlockDate(for: id) }
 
-    /// When the material for `id` was last stored; nil when off or not stored yet.
-    func storedAt(_ id: UUID) -> Date? {
-        guard let seconds = table[id.uuidString], seconds > 0 else { return nil }
-        return Date(timeIntervalSince1970: seconds)
-    }
+    func enable(_ id: UUID) { settings.setQuickUnlockEnabled(true, for: id) }
 
-    func enable(_ id: UUID) {
-        if table[id.uuidString] == nil { table[id.uuidString] = 0 }
-    }
-
+    /// Material from the full unlock at `date` is stored.
     func markStored(_ id: UUID, at date: Date) {
-        table[id.uuidString] = date.timeIntervalSince1970
+        settings.markQuickUnlockStored(for: id, fullUnlock: date)
     }
 
     /// The material is gone (expired, failed); quick unlock stays on and is stored again
     /// after the next full unlock.
-    func markRemoved(_ id: UUID) {
-        if table[id.uuidString] != nil { table[id.uuidString] = 0 }
-    }
+    func markRemoved(_ id: UUID) { settings.markQuickUnlockRemoved(for: id) }
 
-    func disable(_ id: UUID) {
-        table[id.uuidString] = nil
-    }
+    func disable(_ id: UUID) { settings.setQuickUnlockEnabled(false, for: id) }
 }
 
 /// What goes into the `QuickUnlockStore`: a version byte, the time of the full unlock (so the
