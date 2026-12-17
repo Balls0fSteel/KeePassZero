@@ -15,6 +15,8 @@ main workspace excludes it), so `cargo-fuzz` and a nightly toolchain are needed 
 | `xml` | `xml::parse`; first input byte picks the inner stream (none, ChaCha20, Salsa20) |
 | `xml_roundtrip` | `xml::write` on whatever `xml::parse` accepts: the output reads back, and a second write gives the same bytes |
 | `open` | `open` with a fixed password, only when the header asks for a cheap KDF |
+| `otpauth` | `kpz_core::otp`: `otpauth://` URIs and base32 secrets; a parsed URI writes back and parses to the same settings |
+| `refs` | `Vault::resolve_text` and `resolve` on references and placeholders in two entries: what they pull in stays within `refs::MAX_OUTPUT` |
 
 The pass criterion for every target is: no panic, no hang, no allocation beyond
 `kpz_kdbx::limits`. Errors are expected and fine.

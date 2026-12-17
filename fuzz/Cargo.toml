@@ -83,3 +83,10 @@ path = "fuzz_targets/otpauth.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "refs"
+path = "fuzz_targets/refs.rs"
+test = false
+doc = false
+bench = false

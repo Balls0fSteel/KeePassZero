@@ -381,6 +381,22 @@ pub const FIXTURES: &[Fixture] = &[
         samples: &[],
         slow: false,
     },
+    Fixture {
+        file: "gen_k41_chacha20_argon2id_pw_otp_refs.kdbx",
+        password: Some("fixturepass"),
+        key_file: None,
+        version: (4, 1),
+        cipher: Cipher::ChaCha20,
+        kdf: KdfKind::Argon2id,
+        compression: Compression::Gzip,
+        groups: 2,
+        entries: 6,
+        samples: &[
+            ("RFC 6238 SHA-1", "alice@example.com"), // privacy-check: allow
+            ("Reference", "{REF:U@T:RFC 6238 SHA-1}"),
+        ],
+        slow: false,
+    },
 ];
 
 pub fn fixture_dir() -> PathBuf {
