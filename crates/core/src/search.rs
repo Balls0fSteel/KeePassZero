@@ -3,11 +3,26 @@
 //! Matches title, user name, URL, notes, tags, custom field names and the values of fields
 //! that are not sensitive; sensitive values only when [`SearchOptions::include_protected`]
 //! says so. Query syntax: words (all must match), `"quoted phrases"`, field prefixes
-//! (`title:`, `user:`, `url:`, `notes:`, `tag:`), and `-` to exclude a term. Case and
-//! diacritics are folded.
+//! (`title:`, `user:`/`username:`, `url:`, `notes:`, `tag:`), and `-` to exclude a term
+//! (`-word`, `-title:word`, `-"a phrase"`). A token with an unknown prefix is a plain term.
 //!
-//! Skeleton from the M3 push; the search worker fills it in.
+//! # Folding
+//!
+//! Case and diacritics are folded without extra dependencies: each character is lowercased
+//! with `char::to_lowercase`, combining marks (U+0300 to U+036F) are dropped, and the
+//! letters of Latin-1 Supplement and Latin Extended-A map to their plain Latin letters by a
+//! small table (`é` to `e`, `ø` to `o`, `æ` to `ae`, `œ` to `oe`, `ĳ` to `ij`). So `cafe`
+//! finds `Café`. Limits: no other scripts or Latin Extended-B and later, and `ß`, `ð` and
+//! `þ` stay as they are (`strasse` does not find `Straße`). Matching is by substring on
+//! the folded text, except `tag:` which compares whole tags.
+//!
+//! The vault has no clock (D6): expiry is judged against [`SearchOptions::now`].
 
+use kpz_kdbx::secret::SecretString;
+use zeroize::Zeroizing;
+
+use crate::model::{Entry, Field};
+use crate::time::Timestamp;
 use crate::uuid::Uuid;
 use crate::vault::Vault;
 
@@ -20,13 +35,245 @@ pub struct SearchOptions {
     pub include_recycle_bin: bool,
     /// Leave out entries that have expired (they are returned by default).
     pub exclude_expired: bool,
+    /// The current time, for `exclude_expired`. With `None` no entry counts as expired.
+    pub now: Option<Timestamp>,
+}
+
+/// The field a term is restricted to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    Any,
+    Title,
+    User,
+    Url,
+    Notes,
+    Tag,
+}
+
+#[derive(Clone)]
+struct Term {
+    scope: Scope,
+    negated: bool,
+    /// Folded text.
+    text: String,
+}
+
+/// A parsed search query. `Debug` shows only the number of terms: the text is what the
+/// user typed and may be part of a secret.
+#[derive(Clone)]
+pub struct Query {
+    terms: Vec<Term>,
+}
+
+impl std::fmt::Debug for Query {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Query({} terms)", self.terms.len())
+    }
+}
+
+impl Query {
+    /// Parse the text of a search field. Never fails; an empty text gives an empty query.
+    pub fn parse(text: &str) -> Query {
+        let mut terms = Vec::new();
+        let mut rest = text;
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let mut negated = false;
+            if let Some(after) = rest.strip_prefix('-')
+                && after.chars().next().is_some_and(|c| !c.is_whitespace())
+            {
+                negated = true;
+                rest = after;
+            }
+            let mut scope = Scope::Any;
+            if let Some((word, after)) = rest.split_once(':')
+                && let Some(s) = prefix_scope(word)
+            {
+                scope = s;
+                rest = after;
+            }
+            let raw;
+            if let Some(after) = rest.strip_prefix('"') {
+                let (inner, tail) = after.split_once('"').unwrap_or((after, ""));
+                raw = inner;
+                rest = tail;
+            } else {
+                let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+                let (word, tail) = rest.split_at(end);
+                raw = word;
+                rest = tail;
+            }
+            let mut folded = String::new();
+            fold_into(raw, &mut folded);
+            if !folded.is_empty() {
+                terms.push(Term {
+                    scope,
+                    negated,
+                    text: folded,
+                });
+            }
+        }
+        Query { terms }
+    }
+
+    /// No terms: matches every entry the options allow.
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
+
+    fn matches(&self, entry: &Entry, include_protected: bool, buf: &mut String) -> bool {
+        self.terms
+            .iter()
+            .all(|t| term_matches(entry, t, include_protected, buf) != t.negated)
+    }
+}
+
+fn prefix_scope(word: &str) -> Option<Scope> {
+    const PREFIXES: [(&str, Scope); 6] = [
+        ("title", Scope::Title),
+        ("user", Scope::User),
+        ("username", Scope::User),
+        ("url", Scope::Url),
+        ("notes", Scope::Notes),
+        ("tag", Scope::Tag),
+    ];
+    PREFIXES
+        .iter()
+        .find(|(p, _)| word.eq_ignore_ascii_case(p))
+        .map(|(_, s)| *s)
+}
+
+const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
+
+fn term_matches(entry: &Entry, term: &Term, include_protected: bool, buf: &mut String) -> bool {
+    let needle = term.text.as_str();
+    let named = |name: &str, buf: &mut String| {
+        entry
+            .field(name)
+            .is_some_and(|f| value_contains(f, needle, include_protected, buf))
+    };
+    match term.scope {
+        Scope::Title => named("Title", buf),
+        Scope::User => named("UserName", buf),
+        Scope::Url => named("URL", buf),
+        Scope::Notes => named("Notes", buf),
+        Scope::Tag => entry.tags().iter().any(|t| {
+            buf.clear();
+            fold_into(t, buf);
+            buf.as_str() == needle
+        }),
+        Scope::Any => {
+            for f in &entry.fields {
+                if !STANDARD.contains(&f.key.as_str()) && contains_folded(&f.key, needle, buf) {
+                    return true;
+                }
+                if value_contains(f, needle, include_protected, buf) {
+                    return true;
+                }
+            }
+            entry.tags().iter().any(|t| contains_folded(t, needle, buf))
+        }
+    }
+}
+
+/// Whether the folded value of `f` contains `needle`. Sensitive values are looked at only
+/// when allowed, folded in a wiped buffer.
+fn value_contains(f: &Field, needle: &str, include_protected: bool, buf: &mut String) -> bool {
+    if let Some(p) = f.plain() {
+        return contains_folded(p, needle, buf);
+    }
+    if !include_protected {
+        return false;
+    }
+    let secret: SecretString = f.reveal();
+    let mut local = Zeroizing::new(String::with_capacity(secret.len().saturating_mul(2)));
+    fold_into(secret.as_str(), &mut local);
+    local.contains(needle)
+}
+
+fn contains_folded(hay: &str, needle: &str, buf: &mut String) -> bool {
+    if hay.is_empty() {
+        return false;
+    }
+    buf.clear();
+    fold_into(hay, buf);
+    buf.contains(needle)
+}
+
+/// Append the folded form of `s` (lowercase, no diacritics) to `out`.
+pub(crate) fn fold_into(s: &str, out: &mut String) {
+    for c in s.chars() {
+        if c.is_ascii() {
+            out.push(c.to_ascii_lowercase());
+            continue;
+        }
+        for l in c.to_lowercase() {
+            match base_letters(l) {
+                Some(b) => out.push_str(b),
+                None if ('\u{300}'..='\u{36f}').contains(&l) => {}
+                None => out.push(l),
+            }
+        }
+    }
+}
+
+/// Plain letters for a lowercase Latin-1 Supplement or Latin Extended-A letter.
+fn base_letters(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĳ' => "ij",
+        'ĵ' => "j",
+        'ķ' | 'ĸ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' | 'ŋ' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
 }
 
 impl Vault {
     /// Entries matching `query`, in document order. An empty query matches every entry
-    /// the options allow.
+    /// the options allow. History versions are never results.
     pub fn search(&self, query: &str, options: &SearchOptions) -> Vec<Uuid> {
-        let _ = (query, options);
-        Vec::new()
+        self.search_query(&Query::parse(query), options)
+    }
+
+    /// As [`Vault::search`] with an already parsed query (parse once per keystroke, run
+    /// over several vaults).
+    pub fn search_query(&self, query: &Query, options: &SearchOptions) -> Vec<Uuid> {
+        let mut buf = String::new();
+        let mut out = Vec::new();
+        for item in self.entries(options.include_recycle_bin) {
+            let e = item.entry;
+            let Some(id) = e.uuid else { continue };
+            if options.exclude_expired
+                && let Some(now) = options.now
+                && e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= now)
+            {
+                continue;
+            }
+            if query.matches(e, options.include_protected, &mut buf) {
+                out.push(id);
+            }
+        }
+        out
     }
 }
