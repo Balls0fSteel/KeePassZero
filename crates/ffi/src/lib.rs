@@ -67,8 +67,9 @@ pub use records::{
     SaveOptions, SearchOptions, TagInfo, UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
-    CharsetProfile, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating, Weakness,
-    estimate_strength, generate_password, harden_process, profile_entropy,
+    CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,
+    UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness, estimate_strength,
+    generate_password, harden_process, kdf_cost, profile_entropy,
 };
 pub use vault::Vault;
 

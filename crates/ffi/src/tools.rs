@@ -186,3 +186,72 @@ pub fn harden_process() -> bool {
         false
     }
 }
+
+/// The key-derivation family a database asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KdfFamily {
+    AesKdf,
+    Argon2d,
+    Argon2id,
+}
+
+/// What opening a database will cost before the password is checked: read from the
+/// outer header alone, no key needed. A hostile file can ask for about an hour or 4 GiB
+/// of work before anything is verified (KDBX 3.1 has no header check before the KDF), so
+/// the app shows an unusual cost and asks first (M2 review).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct KdfCost {
+    pub family: KdfFamily,
+    /// AES-KDF rounds, or Argon2 iterations.
+    pub rounds: u64,
+    /// Argon2 memory in bytes; 0 for AES-KDF.
+    pub memory_bytes: u64,
+    /// Argon2 lanes; 0 for AES-KDF.
+    pub lanes: u32,
+    /// Far above what any app's defaults or "one second" settings produce: more than
+    /// [`UNUSUAL_AES_ROUNDS`] AES rounds, more than [`UNUSUAL_ARGON2_MEMORY`] of Argon2
+    /// memory, or more than [`UNUSUAL_ARGON2_WORK`] bytes of memory times iterations.
+    pub unusual: bool,
+}
+
+/// AES-KDF rounds above which the cost is unusual (several seconds on a current Mac).
+pub const UNUSUAL_AES_ROUNDS: u64 = 200_000_000;
+/// Argon2 memory above which the cost is unusual (1 GiB).
+pub const UNUSUAL_ARGON2_MEMORY: u64 = 1 << 30;
+/// Argon2 memory times iterations above which the cost is unusual (16 GiB, e.g. 64 MiB
+/// with 256 iterations).
+pub const UNUSUAL_ARGON2_WORK: u64 = 16 << 30;
+
+/// Reads the KDF a database file asks for, from its outer header only. Errors as `open`
+/// gives them for a file that is not KDBX or whose header is damaged or unsupported.
+#[uniffi::export]
+pub fn kdf_cost(bytes: Vec<u8>) -> Result<KdfCost, VaultError> {
+    use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
+    let header = kpz_kdbx::read_header(&bytes)?;
+    Ok(match header.kdf {
+        Kdf::Aes { rounds, .. } => KdfCost {
+            family: KdfFamily::AesKdf,
+            rounds,
+            memory_bytes: 0,
+            lanes: 0,
+            unusual: rounds > UNUSUAL_AES_ROUNDS,
+        },
+        Kdf::Argon2 {
+            kind,
+            iterations,
+            memory,
+            parallelism,
+            ..
+        } => KdfCost {
+            family: match kind {
+                Argon2Kind::D => KdfFamily::Argon2d,
+                Argon2Kind::Id => KdfFamily::Argon2id,
+            },
+            rounds: iterations,
+            memory_bytes: memory,
+            lanes: parallelism,
+            unusual: memory > UNUSUAL_ARGON2_MEMORY
+                || memory.saturating_mul(iterations) > UNUSUAL_ARGON2_WORK,
+        },
+    })
+}
