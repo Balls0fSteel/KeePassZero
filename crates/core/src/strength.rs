@@ -89,7 +89,7 @@ fn dictionary(part: &[u8], mut offer: impl FnMut(usize, f64, Weakness)) {
             back.reverse();
             for (key, extra) in [(bytes, penalty), (&*back, penalty + 1.)] {
                 if COMMON.binary_search_by(|s| s.as_bytes().cmp(key)).is_ok() {
-                    offer(n, 7. + extra, CommonPassword);
+                    offer(n, (COMMON.len() as f64).log2() + extra, CommonPassword);
                 }
                 if n <= 9 && WORDS.binary_search_by(|s| s.as_bytes().cmp(key)).is_ok() {
                     offer(n, (7776_f64).log2() + extra, DictionaryWord);
@@ -124,15 +124,24 @@ fn runs(part: &[u8], mut offer: impl FnMut(usize, f64, Weakness)) {
             .take_while(|w| matches!(w,[x,y] if y.is_ascii_alphanumeric() && y.wrapping_sub(*x)==step))
             .count();
         for n in 3..=len {
-            offer(n, 7. + (n as f64).log2(), Sequence);
+            offer(n, 6. + (n as f64).log2(), Sequence);
         }
     }
-    // Straight rows, columns and diagonals, in either direction.
+    // Rows, columns, diagonals and alternating rows, in either direction.
     for row in [
         "1234567890-=",
         "qwertyuiop[]",
         "asdfghjkl;'",
         "zxcvbnm,./",
+        "!@#$%^&*()_+",
+        "1q2w3e4r5t6y7u8i9o0p",
+        "q1w2e3r4t5y6u7i8o9p0",
+        "qawsedrftgyhujikolp;",
+        "aqswdefrgthyjukilo;p",
+        "azsxdcfvgbhnjm",
+        "zaxscdvfbnghmj",
+        "1qaz2wsx3edc4rfv5tgb6yhn7ujm",
+        "qwerty123",
         "1qaz",
         "2wsx",
         "3edc",
@@ -168,7 +177,100 @@ fn runs(part: &[u8], mut offer: impl FnMut(usize, f64, Weakness)) {
                 })
                 .count();
             for n in 3..=len {
-                offer(n, 8. + (n as f64).log2(), KeyboardWalk);
+                offer(n, 6. + (n as f64).log2(), KeyboardWalk);
+            }
+        }
+    }
+}
+
+// A period in bytes is also a scalar boundary for an exact UTF-8 repetition.
+// The prefix function tracks the longest proper prefix ending at each byte.
+fn repeated_unit(s: &str) -> Option<(&str, usize)> {
+    let bytes = s.as_bytes();
+    let mut prefix = Zeroizing::new(Vec::with_capacity(bytes.len()));
+    prefix.push(0usize);
+    let mut matched = 0;
+    for byte in bytes.iter().skip(1) {
+        while matched > 0 && bytes.get(matched) != Some(byte) {
+            matched = *prefix.get(matched - 1)?;
+        }
+        matched += usize::from(bytes.get(matched) == Some(byte));
+        prefix.push(matched);
+    }
+    let period = bytes.len() - matched;
+    if matched == 0 || !bytes.len().is_multiple_of(period) {
+        return None;
+    }
+    Some((s.get(..period)?, bytes.len() / period))
+}
+
+fn flag(kind: Weakness) -> u8 {
+    1 << kind as u8
+}
+
+// Each word edge records its end, cost and warning bit.
+type Word = (usize, f64, u8);
+
+// Try separators after each possible first word. Follow only word edges
+// separated by the exact same scalars, including case. This also handles
+// hyphens inside words and separators made of letters.
+fn phrase(chars: &[char], words: &[Vec<Word>]) -> Option<(f64, u8)> {
+    let mut result = None;
+    for &(start, first, kind) in words.first()? {
+        let tail = chars.get(start..)?;
+        for len in 1..=32.min(tail.len().saturating_sub(6) / 2) {
+            let sep = tail.get(..len)?;
+            if words.get(start + len)?.is_empty() {
+                continue;
+            }
+            let cost = sep
+                .iter()
+                .map(|c| match c {
+                    '0'..='9' => 10_f64.log2(),
+                    'a'..='z' | 'A'..='Z' => 26_f64.log2(),
+                    _ if c.is_ascii() => 33_f64.log2(),
+                    _ => 100_f64.log2(),
+                })
+                .sum::<f64>();
+            let mut best = Zeroizing::new(vec![(f64::INFINITY, 0u8); chars.len() + 1]);
+            *best.get_mut(start)? = (first + cost, kind);
+            for i in start..chars.len() - len {
+                let (base, used) = *best.get(i)?;
+                if !base.is_finite() || chars.get(i..i + len) != Some(sep) {
+                    continue;
+                }
+                for &(end, bits, flag) in words.get(i + len)? {
+                    let slot = best.get_mut(end)?;
+                    if base + bits < slot.0 {
+                        *slot = (base + bits, used | flag);
+                    }
+                }
+            }
+            let &(bits, used) = best.last()?;
+            if bits.is_finite() && result.is_none_or(|(old, _)| bits < old) {
+                result = Some((bits, used));
+            }
+        }
+    }
+    result
+}
+
+// Common decorations such as a year, a digit or a final exclamation mark.
+fn decorated(input: &[u8], mut offer: impl FnMut(f64)) {
+    for size in 1..=4.min(input.len()) {
+        for (word, extra) in [input.split_at(input.len() - size), {
+            let (prefix, rest) = input.split_at(size);
+            (rest, prefix)
+        }] {
+            if extra
+                .iter()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_punctuation())
+            {
+                dictionary(word, |n, cost, kind| {
+                    if n == word.len() && kind == CommonPassword {
+                        offer(cost + 2. + 2. * size as f64);
+                    }
+                });
             }
         }
     }
@@ -177,11 +279,20 @@ fn runs(part: &[u8], mut offer: impl FnMut(usize, f64, Weakness)) {
 /// Estimate log2 guesses by finding a cheapest cover of the password.
 /// Each unmatched scalar costs one draw from the combined character classes.
 /// Pattern costs approximate a guesser's lists and simple transformation rules.
-/// Report detected patterns even when a cheaper overlapping match wins.
+/// Only the cheapest cover contributes pattern warnings.
 pub fn estimate(password: &str) -> Strength {
-    // Patterns are searched in the first `MAX_ANALYSED` scalars only (the search grows
-    // faster than linearly); each scalar after them costs a brute-force draw.
-    let total = password.chars().count();
+    // Before capping the pattern search, reduce long exact repetitions.
+    let original = password.chars().count();
+    let (password, copies) = if original > MAX_ANALYSED {
+        repeated_unit(password).unwrap_or((password, 1))
+    } else {
+        (password, 1)
+    };
+    let total = if copies == 1 {
+        original
+    } else {
+        password.chars().count()
+    };
     let n = total.min(MAX_ANALYSED);
     let mut chars = Zeroizing::new(Vec::with_capacity(n));
     let mut lower = Zeroizing::new(Vec::with_capacity(n));
@@ -211,33 +322,41 @@ pub fn estimate(password: &str) -> Strength {
         .sum();
     let brute = f64::from(pool.max(1)).log2();
     let mut weaknesses = Vec::new();
-    if total < 8 {
+    if original < 8 {
         weaknesses.push(Short);
     }
     if classes.count_ones() < 2 {
         weaknesses.push(FewCharacterClasses);
     }
     // best[i] is the least cost of the first i scalars. Each edge moves forward.
-    let mut best = Zeroizing::new(vec![f64::INFINITY; n + 1]);
+    let mut best = Zeroizing::new(vec![(f64::INFINITY, 0u8); n + 1]);
     if let Some(first) = best.first_mut() {
-        *first = 0.;
+        first.0 = 0.;
     }
-    for i in 0..n {
+    let mut words = Zeroizing::new(vec![Vec::new(); n]);
+    for (i, tokens) in words.iter_mut().enumerate() {
         let Some(part) = lower.get(i..) else { break };
-        let Some(&base) = best.get(i) else { break };
+        let Some(&(base, used)) = best.get(i) else { break };
         let Some(rest) = best.get_mut(i + 1..) else { break };
-        if let Some(first) = rest.first_mut() {
-            *first = first.min(base + brute);
+        if let Some(first) = rest.first_mut()
+            && base + brute < first.0
+        {
+            *first = (base + brute, used);
         }
         let mut offer = |len: usize, cost: f64, kind: Weakness| {
-            if let Some(end) = rest.get_mut(len - 1) {
-                *end = end.min(base + cost);
-                if !weaknesses.contains(&kind) {
-                    weaknesses.push(kind);
-                }
+            if let Some(end) = rest.get_mut(len - 1)
+                && base + cost < end.0
+            {
+                *end = (base + cost, used | flag(kind));
             }
         };
-        dictionary(part, &mut offer);
+        if i == 0 {
+            decorated(part, |cost| offer(n, cost, CommonPassword));
+        }
+        dictionary(part, |len, cost, kind| {
+            tokens.push((i + len, cost, flag(kind)));
+            offer(len, cost, kind);
+        });
         runs(part, &mut offer);
         for len in [4, 6, 8] {
             if part.get(..len).is_some_and(date) {
@@ -265,7 +384,30 @@ pub fn estimate(password: &str) -> Strength {
             }
         }
     }
-    let bits = best.last().copied().unwrap_or_default() + (total - n) as f64 * brute;
+    let (mut bits, mut used) = best.last().copied().unwrap_or_default();
+    if let Some((cost, patterns)) = phrase(&chars, &words)
+        && cost < bits
+    {
+        bits = cost;
+        used = patterns;
+    }
+    bits += (total - n) as f64 * brute;
+    if copies > 1 {
+        bits += 2. + (total as f64).log2() + (copies as f64).log2();
+        used |= flag(Repeats);
+    }
+    for kind in [
+        CommonPassword,
+        DictionaryWord,
+        Repeats,
+        Sequence,
+        KeyboardWalk,
+        Date,
+    ] {
+        if used & flag(kind) != 0 {
+            weaknesses.push(kind);
+        }
+    }
     let rating = if bits < 28. {
         Rating::VeryWeak
     } else if bits < 36. {
@@ -319,6 +461,67 @@ mod tests {
         assert!(estimate(&long).bits > estimate(&"a".repeat(300)).bits);
         assert!(start.elapsed() < std::time::Duration::from_secs(2));
         assert!(!format!("{:?}", estimate("sentinel")).contains("sentinel"));
+    }
+
+    #[test]
+    fn common_patterns() {
+        for input in [
+            "1q2w3e4r",
+            "q1w2e3r4",
+            "1qaz2wsx",
+            "!@#$%^&*",
+            "!@#$%^&*()",
+            "zaXSCDvf",
+        ] {
+            let result = estimate(input);
+            assert!(result.rating <= Rating::Weak);
+            assert!(result.weaknesses.contains(&KeyboardWalk));
+        }
+        for input in ["pokemon1", "starwars", "starwars!", "2023password", "p0k3m0n!"] {
+            let result = estimate(input);
+            assert!(result.rating <= Rating::Weak);
+            assert!(result.weaknesses.contains(&CommonPassword));
+        }
+    }
+
+    #[test]
+    fn shared_separator() {
+        let words = ["correct", "horse", "battery", "staple"];
+        let cost: f64 = words.iter().map(|w| estimate(w).bits).sum();
+        for separator in ["-", " ", "::", "🐝"] {
+            let result = estimate(&words.join(separator));
+            assert!(result.rating <= Rating::Fair);
+            let separator_cost = if separator == "::" {
+                2. * 33_f64.log2()
+            } else {
+                estimate(separator).bits
+            };
+            assert!((result.bits - cost - separator_cost).abs() < 0.001);
+            assert!(result.weaknesses.contains(&DictionaryWord));
+        }
+    }
+
+    #[test]
+    fn hyphenated_tokens() {
+        let result = estimate("drop-down-yo-yo-felt-tip");
+        assert!((result.bits - (3. * 7776_f64.log2() + 33_f64.log2())).abs() < 0.001);
+    }
+
+    #[test]
+    fn long_repetitions() {
+        for text in ["a".repeat(275), "🦊🐱".repeat(140)] {
+            let result = estimate(&text);
+            assert_eq!(result.rating, Rating::VeryWeak);
+            assert!(result.weaknesses.contains(&Repeats));
+        }
+        assert!(repeated_unit("abcab").is_none());
+    }
+
+    #[test]
+    fn only_winning_patterns() {
+        let result = estimate("password");
+        assert!(!result.weaknesses.contains(&Repeats));
+        assert!(result.weaknesses.contains(&CommonPassword));
     }
 
     proptest! {
