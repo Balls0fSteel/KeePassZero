@@ -16,7 +16,12 @@ SWIFT_STRICT_CONCURRENCY = complete
 SWIFT_EMIT_LOC_STRINGS = YES
 LOCALIZATION_PREFERS_STRING_CATALOGS = YES
 
-// Sandbox and file access come from App-macOS/KeePassZero.entitlements alone.
+// Sandbox and file access come from the entitlements file alone. Ad-hoc builds use
+// KeePassZero.entitlements; a team-signed build (Local.xcconfig) switches to
+// KeePassZero-Signed.entitlements, which adds the keychain access group the Secure
+// Enclave quick-unlock store needs (it requires a provisioning profile, so an ad-hoc
+// build cannot carry it).
+KPZ_ENTITLEMENTS = App-macOS/KeePassZero.entitlements
 ENABLE_HARDENED_RUNTIME = YES
 DEAD_CODE_STRIPPING = YES
 

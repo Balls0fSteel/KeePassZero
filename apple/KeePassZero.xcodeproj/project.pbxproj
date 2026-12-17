@@ -185,7 +185,7 @@
 		AA0000000000000000000903 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = "App-macOS/KeePassZero.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "$(KPZ_ENTITLEMENTS)";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
@@ -204,7 +204,7 @@
 		AA0000000000000000000904 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = "App-macOS/KeePassZero.entitlements";
+				CODE_SIGN_ENTITLEMENTS = "$(KPZ_ENTITLEMENTS)";
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
