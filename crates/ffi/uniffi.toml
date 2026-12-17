@@ -1,0 +1,7 @@
+# Swift bindings (tools/build-xcframework.sh). The generated Swift file is the `KPZCore`
+# module; the C header and module map form the `KPZCoreFFI` module inside the XCFramework.
+[bindings.swift]
+module_name = "KPZCore"
+ffi_module_name = "KPZCoreFFI"
+ffi_module_filename = "KPZCoreFFI"
+generate_immutable_records = true

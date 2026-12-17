@@ -1,5 +1,53 @@
-//! `kpz-ffi`: the UniFFI surface over `kpz-core` (D7). Synchronous calls, snapshots without
-//! secret values, secrets only through explicit `reveal`. Shell from the M3 skeleton; the
-//! FFI worker fills it in.
+//! `kpz-ffi`: the one surface frontends see, UniFFI bindings over `kpz-core` (D7).
+//!
+//! Shape:
+//!
+//! - **Synchronous.** No async runtime; Swift wraps each [`Vault`] in an actor and calls it
+//!   off the main thread. Opening and saving run the KDF and can take a second or more.
+//! - **Bytes in, bytes out (D6).** `Vault::open` takes the file's bytes, `Vault::save`
+//!   returns new ones; the platform does the I/O and the safe-save steps, calling
+//!   `Vault::verify_saved` on the bytes it read back before replacing the file (D11).
+//! - **No clock.** Every call that changes something or depends on the time takes
+//!   `now_unix` (seconds), so tests are deterministic.
+//! - **Snapshots without secrets.** [`Vault::groups`], [`Vault::entries`] and
+//!   [`Vault::entry`] return plain records the UI can keep; sensitive fields show their
+//!   name and flags only, attachments their size. A secret comes only from an explicit
+//!   call: [`Vault::reveal`], [`Vault::resolve`], [`Vault::attachment`], [`Vault::totp`],
+//!   [`generate_password`].
+//! - **Edits are commands.** [`Vault::apply`] performs one [`Command`] and returns the new
+//!   revision; a refused command changes nothing.
+//! - **Ids** cross as 32 lower-case hex digits (`kpz_core::Uuid`'s `Display`), times as
+//!   `i64` Unix seconds.
+//! - **Errors** are [`VaultError`], variants without data, so no message can carry a
+//!   value, title or path.
+//! - **Locking** ([`Vault::lock`]) drops the decrypted model and the key; later calls give
+//!   `Locked`.
+//!
+//! Limits: bytes that cross into Swift (`Data`, `String`) are copies the Swift runtime
+//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Rust-side
+//! copies of credentials are wiped. Hardware-key credentials (challenge-response) arrive in
+//! M7 as a callback interface; best-effort `mlock` of key buffers is left for M4.
+//!
+//! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Our own
+//! is one `setrlimit` call in [`harden_process`].
+
+mod command;
+mod error;
+mod records;
+mod tools;
+mod vault;
+
+pub use command::{Command, Credentials, EntryEdit};
+pub use error::VaultError;
+pub use records::{
+    ApplyResult, AttachmentInfo, CipherKind, CompressionKind, DeletionKind, EntryDetail, EntrySummary,
+    FieldInfo, GroupInfo, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,
+    SaveOptions, SearchOptions, UrlMatch, VaultInfo,
+};
+pub use tools::{
+    CharsetProfile, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating, Weakness,
+    estimate_strength, generate_password, harden_process, profile_entropy,
+};
+pub use vault::Vault;
 
 uniffi::setup_scaffolding!();

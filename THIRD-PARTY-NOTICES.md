@@ -21,6 +21,13 @@ MPL-2.0 used unmodified (D19). Their own dependencies are listed in `Cargo.lock`
 | `rpassword` | Apache-2.0 | `kpz` password prompt without echo | Small, single purpose |
 | `sha1` | MIT OR Apache-2.0 | HMAC-SHA-1 for one-time codes (RFC 4226/6238 default) | RustCrypto |
 | `psl` | MIT OR Apache-2.0 (code); the embedded public-suffix list is MPL-2.0, unmodified (D19) | Registrable domains for URL matching | Compiles the list into code, no runtime parsing, no network |
+| `uniffi` (and its `uniffi_*` crates) | MPL-2.0, unmodified (D19) | Swift bindings for `kpz-ffi` (D7) | The binding generator D7 chose; proc-macros, no IDL file |
+| `libc` | MIT OR Apache-2.0 | `setrlimit` in `kpz-ffi` to turn core dumps off (D12) | The standard binding to the C library |
+
+Build tools only (`kpz-ffi`'s `bindgen` feature, used by `tools/build-xcframework.sh`;
+never linked into the library): UniFFI's `cli` and `cargo-metadata` features with `clap`
+and its parts, `anstyle`, `strsim`, `cargo_metadata`, `serde_json` and their own
+dependencies, all MIT or Apache-2.0.
 
 Development only (never linked into a release build):
 

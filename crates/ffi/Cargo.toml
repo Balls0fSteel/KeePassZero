@@ -12,10 +12,21 @@ publish.workspace = true
 crate-type = ["lib", "staticlib"]
 name = "kpz_ffi"
 
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+# The Swift binding generator (clap, cargo_metadata, askama, ...): only for the bin, never
+# linked into the library the apps ship.
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
 [dependencies]
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
-uniffi.workspace = true
+uniffi = { workspace = true, features = ["macro-scaffolding"] }
+libc.workspace = true
 
 # The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it, and
 # best-effort memory locking of key buffers lives here. Same clippy set as the workspace.

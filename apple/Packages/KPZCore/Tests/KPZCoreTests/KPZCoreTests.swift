@@ -1,0 +1,251 @@
+// KPZCore through the XCFramework: open a fixture, list, reveal, one-time code, edit,
+// save, reopen, lock, and no secret in any snapshot (ROADMAP M3 "Done when").
+
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import KPZCore
+
+/// The repository's `tests/fixtures`, found from this file's path.
+private func fixture(_ name: String) throws -> Data {
+    var url = URL(filePath: #filePath)
+    // This file, KPZCoreTests, Tests, KPZCore, Packages, apple.
+    for _ in 0..<6 { url.deleteLastPathComponent() }
+    return try Data(contentsOf: url.appending(path: "tests/fixtures/\(name)"))
+}
+
+/// KDBX 4.0, AES-KDF 10 rounds, password `demopass`: one entry `test entry` / `jdoe`
+/// whose password is `hunter2`.
+private let fast = "k40_aeskdf10_aes_pw.kdbx"
+private let fastPassword = "demopass"
+private let fastEntryPassword = "hunter2"
+
+/// 2023-11-14T22:13:20Z.
+private let now = Date(unixSeconds: 1_700_000_000)
+
+private func openFast() throws -> Vault {
+    try Vault.open(bytes: fixture(fast), credentials: .password(fastPassword))
+}
+
+// MARK: - No secrets in snapshots
+
+/// Every `String` and `Data` reachable from `value` (records, arrays, optionals, enums).
+private func leaves(of value: Any) -> [Data] {
+    switch value {
+    case let s as String: return [Data(s.utf8)]
+    case let d as Data: return [d]
+    default:
+        return Mirror(reflecting: value).children.flatMap { leaves(of: $0.value) }
+    }
+}
+
+private func expectNoSecret(
+    _ value: Any, _ secret: String, _ what: String, sourceLocation: SourceLocation = #_sourceLocation
+) {
+    let needle = Data(secret.utf8)
+    let found = leaves(of: value).contains { $0.range(of: needle) != nil }
+    #expect(!found, "\(what) holds the secret", sourceLocation: sourceLocation)
+    #expect(
+        !String(describing: value).contains(secret), "\(what) prints the secret",
+        sourceLocation: sourceLocation)
+}
+
+/// The walk itself must find a secret where one is.
+@Test func leafWalkFindsNestedStrings() {
+    let field = FieldInfo(name: "n", protected: false, sensitive: false, hasValue: true, value: "x-SECRET-x")
+    #expect(leaves(of: [field]).contains { $0.range(of: Data("SECRET".utf8)) != nil })
+}
+
+// MARK: - Tests
+
+@Test func opensListsAndReveals() throws {
+    let vault = try openFast()
+    let info = try vault.info()
+    #expect(info.versionMajor == 4 && info.versionMinor == 0)
+    #expect(info.cipher == .aes256)
+    #expect(info.kdf == .aesKdf(rounds: 10))
+    #expect(info.entryCount == 1)
+
+    let entries = try vault.entries()
+    try #require(entries.count == 1)
+    let entry = entries[0]
+    #expect(entry.title == "test entry")
+    #expect(entry.userName == "jdoe")
+    #expect(entry.hasPassword)
+
+    let detail = try vault.entry(id: entry.id)
+    let password = try #require(detail.fields.first { $0.name == "Password" })
+    #expect(password.sensitive && password.hasValue && password.value == nil)
+
+    #expect(try vault.reveal(id: entry.id, field: "Password") == Data(fastEntryPassword.utf8))
+    #expect(try vault.revealString(id: entry.id, field: "UserName") == "jdoe")
+
+    for (what, value) in [
+        ("info", info as Any), ("groups", try vault.groups()), ("entries", entries), ("detail", detail),
+    ] {
+        expectNoSecret(value, fastEntryPassword, what)
+        expectNoSecret(value, fastPassword, what)
+    }
+}
+
+@Test func wrongPasswordIsWrongKey() throws {
+    #expect(throws: VaultError.WrongKey) {
+        try Vault.open(bytes: fixture(fast), credentials: .password("not it"))
+    }
+    #expect(throws: VaultError.NotKdbx) {
+        try Vault.open(bytes: fixture("bad_random_data.kdbx"), credentials: .password("x"))
+    }
+}
+
+@Test func lockedVaultRefusesCalls() throws {
+    let vault = try openFast()
+    vault.lock()
+    #expect(vault.isLocked())
+    #expect(throws: VaultError.Locked) { try vault.entries() }
+    #expect(throws: VaultError.Locked) { try vault.save() }
+}
+
+@Test func editSaveReopen() throws {
+    let secret = "SENTINEL-7f3a-swift"
+    let vault = try openFast()
+    let root = try vault.info().rootGroupId
+    let id = try #require(try vault.apply(.addEntry(groupId: root), now: now).createdId)
+    let result = try vault.apply(
+        .editEntry(
+            entryId: id,
+            changes: [
+                .setField(name: "Title", value: "Made in Swift", protect: nil),
+                .setField(name: "Password", value: secret, protect: nil),
+                .setField(name: "PIN", value: secret, protect: true),
+                .setAttachment(name: "a.txt", data: Data(secret.utf8), protected: true),
+            ]),
+        now: now)
+    #expect(result.revision == 2)
+    #expect(try vault.revision() == 2)
+
+    let detail = try vault.entry(id: id)
+    #expect(detail.title == "Made in Swift")
+    #expect(detail.created == now.unixSeconds)
+    #expect(detail.fields.first { $0.name == "Password" }?.protected == true)
+    for (what, value) in [
+        ("detail", detail as Any), ("entries", try vault.entries()), ("groups", try vault.groups()),
+        ("info", try vault.info()), ("apply", result),
+    ] {
+        expectNoSecret(value, secret, what)
+    }
+
+    let bytes = try vault.save()
+    try vault.verifySaved(bytes: bytes)
+    let reopened = try Vault.open(bytes: bytes, credentials: .password(fastPassword))
+    #expect(try reopened.entries().count == 2)
+    #expect(try reopened.revealString(id: id, field: "Password") == secret)
+    #expect(try reopened.attachment(id: id, name: "a.txt") == Data(secret.utf8))
+    expectNoSecret(try reopened.entry(id: id), secret, "reopened detail")
+}
+
+@Test func createSaveOpen() throws {
+    let vault = try Vault.create(
+        settings: NewVaultSettings(name: "Swift", kdf: .aesKdf(rounds: 10)),
+        credentials: .password("p"), now: now)
+    let bytes = try vault.save()
+    let info = try Vault.open(bytes: bytes, credentials: .password("p")).info()
+    #expect(info.name == "Swift")
+    #expect(info.cipher == .chaCha20)
+}
+
+// MARK: - One-time codes
+
+/// RFC 6238 TOTP with SHA-1, as an oracle independent of the Rust code.
+private func referenceTotp(secretBase32: String, at time: Int64, digits: Int = 6, period: Int64 = 30)
+    -> String
+{
+    let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+    var bits = 0
+    var value = 0
+    var key = [UInt8]()
+    for c in secretBase32.uppercased() where c != "=" {
+        guard let index = alphabet.firstIndex(of: c) else { continue }
+        value = (value << 5) | index
+        bits += 5
+        if bits >= 8 {
+            key.append(UInt8((value >> (bits - 8)) & 0xFF))
+            bits -= 8
+        }
+    }
+    var counter = UInt64(time / period).bigEndian
+    let message = withUnsafeBytes(of: &counter) { Data($0) }
+    let mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: message, using: SymmetricKey(data: key)))
+    let offset = Int(mac[mac.count - 1] & 0x0F)
+    let number =
+        (UInt32(mac[offset] & 0x7F) << 24) | (UInt32(mac[offset + 1]) << 16)
+        | (UInt32(mac[offset + 2]) << 8) | UInt32(mac[offset + 3])
+    let code = String(number % UInt32(pow(10, Double(digits))))
+    return String(repeating: "0", count: digits - code.count) + code
+}
+
+@Test func referenceTotpMatchesKnownValue() {
+    // Computed independently for the fixture's example secret at `now`.
+    #expect(referenceTotp(secretBase32: "JBSWY3DPEHPK3PXP", at: now.unixSeconds) == "324550")
+}
+
+@Test func oneTimeCodeFromFixture() throws {
+    // KeePassXC file with an `otp` field holding an otpauth:// URI; Argon2d with 64 MiB.
+    let vault = try Vault.open(
+        bytes: fixture("k40_argon2d64m_aes_pw_totp.kdbx"), credentials: .password("test"))
+    let entry = try #require(try vault.entries().first)
+    let otpField = try #require(try vault.entry(id: entry.id).fields.first { $0.name == "otp" })
+    #expect(otpField.sensitive && otpField.value == nil)
+
+    let uri = try vault.revealString(id: entry.id, field: "otp")
+    let secret = try #require(
+        URLComponents(string: uri)?.queryItems?.first { $0.name == "secret" }?.value)
+    let expected = referenceTotp(secretBase32: secret, at: now.unixSeconds)
+
+    let code = try #require(try vault.totp(id: entry.id, at: now))
+    #expect(code.code == expected)
+    #expect(code.period == 30)
+    #expect(code.remaining == 10)
+    expectNoSecret(try vault.entries(), secret, "entries")
+}
+
+/// The M3 acceptance test (ROADMAP): open a fixture through the XCFramework, list
+/// entries, reveal a field, get a correct one-time code in every convention, resolve a
+/// reference; no secret in any snapshot.
+@Test func roadmapAcceptanceOnTheCodesFixture() throws {
+    let vault = try Vault.open(
+        bytes: fixture("gen_k41_chacha20_argon2id_pw_otp_refs.kdbx"),
+        credentials: .password("fixturepass"))
+    let entries = try vault.entries()
+    #expect(entries.count == 6)
+    func id(_ title: String) throws -> String {
+        try #require(entries.first { $0.title == title }).id
+    }
+    let sha1 = try id("RFC 6238 SHA-1")
+    #expect(try vault.revealString(id: sha1, field: "Password") == "sentinel-pw-7Q2x")
+
+    // RFC 6238 Appendix B at T = 59.
+    let t59 = Date(unixSeconds: 59)
+    let expected = [
+        "RFC 6238 SHA-1": "94287082", "KeePass TimeOtp": "94287082",
+        "RFC 6238 SHA-256": "46119246", "Legacy seed": "287082",
+    ]
+    for (title, code) in expected {
+        let otp = try #require(try vault.totp(id: try id(title), at: t59), "\(title)")
+        #expect(otp.code == code, "\(title)")
+        #expect(otp.remaining == 1)
+    }
+    let steam = try #require(try vault.totp(id: try id("Steam"), at: t59))
+    #expect(steam.code.count == 5)
+
+    let reference = try id("Reference")
+    #expect(String(decoding: try vault.resolve(id: reference, field: "Password"), as: UTF8.self)
+        == "sentinel-pw-7Q2x")
+
+    for e in entries {
+        expectNoSecret(try vault.entry(id: e.id), "sentinel-pw-7Q2x", "detail")
+        expectNoSecret(try vault.entry(id: e.id), "GEZDGNBVGY3TQOJQ", "detail")
+    }
+    expectNoSecret(entries, "sentinel-pw-7Q2x", "entries")
+    expectNoSecret(entries, "GEZDGNBVGY3TQOJQ", "entries")
+}

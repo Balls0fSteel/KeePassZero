@@ -1,0 +1,254 @@
+//! Inputs: credentials and the edit commands `Vault.apply` takes. `Debug` never shows a
+//! value, name or key.
+
+use kpz_core::{EntryChange, FieldValue, Timestamp};
+use kpz_kdbx::CompositeKey;
+use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
+use kpz_kdbx::secret::{SecretBytes, SecretString};
+
+use crate::error::VaultError;
+use crate::records::{CipherKind, CompressionKind, KdfSettings};
+
+/// What opens a database. Rust copies the bytes into wiped buffers, hashes them and wipes
+/// them again at once; the Swift `Data` the caller passed is the caller's to drop.
+///
+/// A hardware-key part (challenge-response, D15) comes in M7 as a callback interface the
+/// platform implements; it will be one more optional member here.
+#[derive(Clone, Default, uniffi::Record)]
+pub struct Credentials {
+    /// The password as UTF-8 bytes, exactly as typed (no normalization).
+    #[uniffi(default = None)]
+    pub password: Option<Vec<u8>>,
+    /// The key file's whole contents, in any form KeePass apps accept.
+    #[uniffi(default = None)]
+    pub key_file: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("password", &self.password.is_some())
+            .field("key_file", &self.key_file.is_some())
+            .finish()
+    }
+}
+
+impl Credentials {
+    /// The composite key. The raw bytes are moved into wiped buffers first, so they are
+    /// wiped on every path out of here.
+    pub(crate) fn into_key(self) -> Result<CompositeKey, VaultError> {
+        let password = self.password.map(SecretBytes::new);
+        let key_file = self.key_file.map(SecretBytes::new);
+        let mut key = CompositeKey::new();
+        if let Some(p) = &password {
+            key = key.with_password(p.as_bytes());
+        }
+        if let Some(k) = &key_file {
+            key = key.with_key_file(k.as_bytes())?;
+        }
+        Ok(key)
+    }
+}
+
+/// One change to an entry, mirroring `kpz_core::EntryChange`. A list of them is applied as
+/// one edit: one history copy.
+#[derive(Clone, uniffi::Enum)]
+pub enum EntryEdit {
+    /// Add or replace a string field. `protect`: `nil` lets the vault decide
+    /// (`Vault::should_protect`: the field is protected now, the database protects that
+    /// standard field, or the name looks like a secret).
+    SetField {
+        name: String,
+        value: String,
+        protect: Option<bool>,
+    },
+    /// Remove a custom field (standard fields cannot be removed: set them empty).
+    RemoveField {
+        name: String,
+    },
+    /// Add or replace an attachment.
+    SetAttachment {
+        name: String,
+        data: Vec<u8>,
+        protected: bool,
+    },
+    RemoveAttachment {
+        name: String,
+    },
+    /// The raw tags string (`;` or `,` separated); `nil` removes the element.
+    SetTags {
+        tags: Option<String>,
+    },
+    /// Unix seconds; `nil` clears the expiry.
+    SetExpiry {
+        expires_at: Option<i64>,
+    },
+}
+
+impl std::fmt::Debug for EntryEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            EntryEdit::SetField { .. } => "SetField(<redacted>)",
+            EntryEdit::RemoveField { .. } => "RemoveField(<redacted>)",
+            EntryEdit::SetAttachment { .. } => "SetAttachment(<redacted>)",
+            EntryEdit::RemoveAttachment { .. } => "RemoveAttachment(<redacted>)",
+            EntryEdit::SetTags { .. } => "SetTags(<redacted>)",
+            EntryEdit::SetExpiry { .. } => "SetExpiry(..)",
+        })
+    }
+}
+
+impl EntryEdit {
+    /// The core change; `protect` answers `should_protect` for a field name.
+    pub(crate) fn into_change(self, protect: impl Fn(&str) -> bool) -> Result<EntryChange, VaultError> {
+        Ok(match self {
+            EntryEdit::SetField {
+                name,
+                value,
+                protect: choice,
+            } => {
+                let value = if choice.unwrap_or_else(|| protect(&name)) {
+                    FieldValue::Protected(SecretString::new(value))
+                } else {
+                    FieldValue::Plain(value)
+                };
+                EntryChange::SetField { name, value }
+            }
+            EntryEdit::RemoveField { name } => EntryChange::RemoveField(name),
+            EntryEdit::SetAttachment {
+                name,
+                data,
+                protected,
+            } => EntryChange::SetAttachment {
+                name,
+                data: SecretBytes::new(data),
+                protected,
+            },
+            EntryEdit::RemoveAttachment { name } => EntryChange::RemoveAttachment(name),
+            EntryEdit::SetTags { tags } => EntryChange::SetTags(tags),
+            EntryEdit::SetExpiry { expires_at } => {
+                EntryChange::SetExpiry(expires_at.map(timestamp).transpose()?)
+            }
+        })
+    }
+}
+
+/// One edit for `Vault.apply`. Ids are the 32-hex-digit UUIDs the snapshots carry.
+#[derive(Clone, uniffi::Enum)]
+pub enum Command {
+    AddGroup {
+        parent_id: String,
+        name: String,
+    },
+    RenameGroup {
+        group_id: String,
+        name: String,
+    },
+    MoveGroup {
+        group_id: String,
+        to_parent_id: String,
+    },
+    /// Into the recycle bin when it is enabled, otherwise removed for good.
+    DeleteGroup {
+        group_id: String,
+    },
+    /// A new entry with the five standard fields, empty. Fill it with `EditEntry`.
+    AddEntry {
+        group_id: String,
+    },
+    EditEntry {
+        entry_id: String,
+        changes: Vec<EntryEdit>,
+    },
+    MoveEntry {
+        entry_id: String,
+        to_group_id: String,
+    },
+    DeleteEntry {
+        entry_id: String,
+    },
+    EmptyRecycleBin,
+    /// A new seed comes with the new parameters.
+    SetKdf {
+        kdf: KdfSettings,
+    },
+    SetCipher {
+        cipher: CipherKind,
+    },
+    SetCompression {
+        compression: CompressionKind,
+    },
+    /// New credentials for the next save; records `MasterKeyChanged`.
+    ChangeCredentials {
+        credentials: Credentials,
+    },
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Command::AddGroup { .. } => "AddGroup",
+            Command::RenameGroup { .. } => "RenameGroup",
+            Command::MoveGroup { .. } => "MoveGroup",
+            Command::DeleteGroup { .. } => "DeleteGroup",
+            Command::AddEntry { .. } => "AddEntry",
+            Command::EditEntry { .. } => "EditEntry",
+            Command::MoveEntry { .. } => "MoveEntry",
+            Command::DeleteEntry { .. } => "DeleteEntry",
+            Command::EmptyRecycleBin => "EmptyRecycleBin",
+            Command::SetKdf { .. } => "SetKdf",
+            Command::SetCipher { .. } => "SetCipher",
+            Command::SetCompression { .. } => "SetCompression",
+            Command::ChangeCredentials { .. } => "ChangeCredentials",
+        })
+    }
+}
+
+/// Unix seconds to a KDBX time; years before 1 are refused.
+pub(crate) fn timestamp(unix: i64) -> Result<Timestamp, VaultError> {
+    Timestamp::from_unix(unix)
+        .filter(|t| *t >= Timestamp::YEAR_ONE)
+        .ok_or(VaultError::InvalidArgument)
+}
+
+pub(crate) fn uuid(id: &str) -> Result<kpz_core::Uuid, VaultError> {
+    kpz_core::Uuid::from_hex(id).ok_or(VaultError::InvalidArgument)
+}
+
+/// A KDF with a fresh seed, checked against what a read accepts. Parameters out of range
+/// give `InvalidArgument`.
+pub(crate) fn kdf(settings: KdfSettings) -> Result<Kdf, VaultError> {
+    kdf_inner(settings).map_err(|e| match e {
+        kpz_kdbx::Error::Unsupported(_) | kpz_kdbx::Error::LimitExceeded(_) => VaultError::InvalidArgument,
+        other => other.into(),
+    })
+}
+
+fn kdf_inner(settings: KdfSettings) -> kpz_kdbx::Result<Kdf> {
+    Ok(match settings {
+        KdfSettings::Argon2id {
+            memory,
+            iterations,
+            parallelism,
+        } => Kdf::new_argon2id(memory, iterations, parallelism)?,
+        KdfSettings::Argon2d {
+            memory,
+            iterations,
+            parallelism,
+        } => {
+            let k = Kdf::Argon2 {
+                kind: Argon2Kind::D,
+                salt: kpz_kdbx::crypto::random::bytes::<32>()?.to_vec(),
+                iterations,
+                memory,
+                parallelism,
+                version: 0x13,
+                secret: None,
+                assoc: None,
+            };
+            k.check()?;
+            k
+        }
+        KdfSettings::AesKdf { rounds } => Kdf::new_aes(rounds)?,
+    })
+}

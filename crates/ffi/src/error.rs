@@ -1,0 +1,130 @@
+//! The one error type of the FFI. Variants carry no data: nothing a caller can print holds a
+//! password, key, field value, title, user name, URL or path (AGENTS.md, rule 4).
+
+use kpz_core::generator::GeneratorError;
+use kpz_core::otp::OtpError;
+use kpz_core::{EditError, SaveError};
+
+/// Why a call failed. Swift sees `VaultError` with one case per variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+pub enum VaultError {
+    /// The credentials do not open this database.
+    WrongKey,
+    /// The bytes are not a KeePass database.
+    NotKdbx,
+    /// The file is truncated, altered or internally inconsistent.
+    Damaged,
+    /// A format, cipher, KDF or setting this build does not handle.
+    Unsupported,
+    /// A length or parameter is larger than this build allows.
+    TooLarge,
+    /// The key file is empty or in no known form.
+    InvalidKeyFile,
+    /// No password, key file or other key part was given where one is needed.
+    NoCredentials,
+    /// The vault was locked; open it again.
+    Locked,
+    /// No entry, group, field or attachment with that id or name.
+    NotFound,
+    /// A malformed id, an out-of-range time, or a change the model refuses (moving the
+    /// root group, removing a standard field, ...).
+    InvalidArgument,
+    /// The operation was cancelled (reserved for KDF cancellation).
+    Cancelled,
+    /// The database was read from KDBX 3.1; saving converts it to 4.1 and needs
+    /// `SaveOptions.allowUpgrade`.
+    UpgradeRequired,
+    /// The saved bytes did not read back as the vault: nothing may be written.
+    SaveFailed,
+    /// A failure of the system (random generator) or a bug.
+    Internal,
+}
+
+impl std::fmt::Display for VaultError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            VaultError::WrongKey => "the credentials do not open this database",
+            VaultError::NotKdbx => "not a KeePass database",
+            VaultError::Damaged => "the database is damaged",
+            VaultError::Unsupported => "the database uses something this version does not support",
+            VaultError::TooLarge => "the database is larger than this version allows",
+            VaultError::InvalidKeyFile => "the key file cannot be read",
+            VaultError::NoCredentials => "no password, key file or other key part given",
+            VaultError::Locked => "the database is locked",
+            VaultError::NotFound => "no such entry, group, field or attachment",
+            VaultError::InvalidArgument => "invalid argument",
+            VaultError::Cancelled => "cancelled",
+            VaultError::UpgradeRequired => "saving converts this KDBX 3.1 database to KDBX 4.1",
+            VaultError::SaveFailed => "the saved database did not read back the same",
+            VaultError::Internal => "internal error",
+        })
+    }
+}
+
+impl std::error::Error for VaultError {}
+
+impl From<kpz_kdbx::Error> for VaultError {
+    fn from(e: kpz_kdbx::Error) -> Self {
+        use kpz_kdbx::Error as E;
+        match e {
+            E::WrongKey => VaultError::WrongKey,
+            E::NotKdbx => VaultError::NotKdbx,
+            E::Damaged(_) => VaultError::Damaged,
+            E::Unsupported(_) => VaultError::Unsupported,
+            E::LimitExceeded(_) => VaultError::TooLarge,
+            E::InvalidKeyFile => VaultError::InvalidKeyFile,
+            E::NoCredentials => VaultError::NoCredentials,
+            // `Rng` and any variant added later.
+            _ => VaultError::Internal,
+        }
+    }
+}
+
+impl From<EditError> for VaultError {
+    fn from(e: EditError) -> Self {
+        match e {
+            EditError::NoSuchEntry | EditError::NoSuchGroup | EditError::NoSuchField => VaultError::NotFound,
+            EditError::Ambiguous
+            | EditError::RootGroup
+            | EditError::IntoOwnSubgroup
+            | EditError::StandardField
+            | EditError::AmbiguousName
+            | EditError::TooDeep => VaultError::InvalidArgument,
+            EditError::CannotConvertPool => VaultError::Unsupported,
+            EditError::Kdbx(k) => k.into(),
+            // Variants added later: a refusal of the model.
+            _ => VaultError::InvalidArgument,
+        }
+    }
+}
+
+impl From<SaveError> for VaultError {
+    fn from(e: SaveError) -> Self {
+        match e {
+            SaveError::UpgradeNotAllowed => VaultError::UpgradeRequired,
+            SaveError::VerifyFailed => VaultError::SaveFailed,
+            SaveError::CannotConvertPool => VaultError::Unsupported,
+            SaveError::Kdbx(k) => k.into(),
+            // Variants added later.
+            _ => VaultError::SaveFailed,
+        }
+    }
+}
+
+impl From<OtpError> for VaultError {
+    fn from(e: OtpError) -> Self {
+        match e {
+            OtpError::Unsupported(_) => VaultError::Unsupported,
+            OtpError::Malformed(_) | OtpError::BadTime => VaultError::InvalidArgument,
+        }
+    }
+}
+
+impl From<GeneratorError> for VaultError {
+    fn from(e: GeneratorError) -> Self {
+        match e {
+            GeneratorError::Invalid(_) => VaultError::InvalidArgument,
+            GeneratorError::Random => VaultError::Internal,
+        }
+    }
+}

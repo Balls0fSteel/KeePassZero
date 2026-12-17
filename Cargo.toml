@@ -15,7 +15,6 @@ publish = false
 kpz-kdbx = { path = "crates/kdbx" }
 kpz-core = { path = "crates/core" }
 kpz-store = { path = "crates/store" }
-kpz-ffi = { path = "crates/ffi" }
 
 # Primitives (RustCrypto, D3). One `cipher` 0.5 generation across all of them.
 aes = { version = "0.9", features = ["zeroize"] }
@@ -39,8 +38,12 @@ sha1 = { version = "0.11", features = ["zeroize"] }
 # URL matching: registrable domains from the public-suffix list (D19: list is MPL-2.0)
 psl = "2"
 
-# FFI (D7, D19): UniFFI with proc-macros; the runtime is MPL-2.0, used unmodified
-uniffi = "0.33"
+# FFI (D7, D19): UniFFI with proc-macros; the runtime is MPL-2.0, used unmodified.
+# Default features off: `cargo-metadata` is only for the binding generator (kpz-ffi's
+# `bindgen` feature), not for the library.
+uniffi = { version = "0.33", default-features = false }
+# FFI only: `setrlimit` for `harden_process` (core dumps off, D12)
+libc = "0.2"
 
 # Randomness for seeds, IVs, keys and UUIDs (OS generator)
 getrandom = "0.4"

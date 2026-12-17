@@ -1,0 +1,643 @@
+//! Records the FFI returns: snapshots built from `kpz_core::snapshot`, database info, merge
+//! reports, one-time codes, strength estimates.
+//!
+//! Snapshots carry **no secret values** (D7): a sensitive field appears with its name and
+//! flags only, an attachment with its name and size. Values that are not secret (titles,
+//! user names, URLs, unprotected notes) are included because the UI shows them, but
+//! `Debug` leaves every piece of user content out (AGENTS.md, rule 4).
+
+use kpz_core::snapshot::{AttachmentInfo as CoreAttachment, FieldInfo as CoreField};
+use kpz_core::{EntrySnapshot, GroupSnapshot, Timestamp};
+use kpz_kdbx::crypto::cipher::Cipher;
+use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
+use kpz_kdbx::header::Compression;
+
+pub(crate) fn unix(t: Option<Timestamp>) -> Option<i64> {
+    t.and_then(Timestamp::to_unix)
+}
+
+fn id(u: kpz_core::Uuid) -> String {
+    u.to_string()
+}
+
+/// Redacting `Debug` for records that hold user content: only the listed fields (ids,
+/// numbers, flags) are shown.
+macro_rules! redacted_debug {
+    ($ty:ident { $($field:ident),* $(,)? }) => {
+        impl std::fmt::Debug for $ty {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($ty))
+                    $(.field(stringify!($field), &self.$field))*
+                    .finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+// ------------------------------------------------------------------ entries and groups
+
+/// One string field of an entry. `value` is `None` for a sensitive field; fetch it with
+/// `Vault.reveal`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FieldInfo {
+    pub name: String,
+    /// The file's `Protected` flag.
+    pub protected: bool,
+    /// Protected, or named like a secret (`Password`, one-time-code seeds, passkey keys).
+    pub sensitive: bool,
+    pub has_value: bool,
+    /// The value of a field that is not sensitive.
+    pub value: Option<String>,
+}
+redacted_debug!(FieldInfo {
+    protected,
+    sensitive,
+    has_value
+});
+
+impl From<&CoreField> for FieldInfo {
+    fn from(f: &CoreField) -> Self {
+        FieldInfo {
+            name: f.name.clone(),
+            protected: f.protected,
+            sensitive: f.sensitive,
+            has_value: f.has_value,
+            // Belt and braces: the core already leaves sensitive values out.
+            value: if f.sensitive { None } else { f.value.clone() },
+        }
+    }
+}
+
+/// An attachment's metadata; its bytes come from `Vault.attachment`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AttachmentInfo {
+    pub name: String,
+    /// Bytes, when the reference resolves.
+    pub size: Option<u64>,
+    pub damaged: bool,
+}
+redacted_debug!(AttachmentInfo { size, damaged });
+
+impl From<&CoreAttachment> for AttachmentInfo {
+    fn from(a: &CoreAttachment) -> Self {
+        AttachmentInfo {
+            name: a.name.clone(),
+            size: a.size.and_then(|s| u64::try_from(s).ok()),
+            damaged: a.damaged,
+        }
+    }
+}
+
+/// An entry as a list shows it.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EntrySummary {
+    pub id: String,
+    pub group_id: String,
+    pub title: Option<String>,
+    pub user_name: Option<String>,
+    pub url: Option<String>,
+    pub tags: Vec<String>,
+    pub icon_id: Option<u32>,
+    pub custom_icon_id: Option<String>,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+    /// Unix seconds; set only when the entry expires.
+    pub expires_at: Option<i64>,
+    /// The `Password` field exists and is not empty.
+    pub has_password: bool,
+    pub attachment_count: u32,
+    pub in_recycle_bin: bool,
+}
+redacted_debug!(EntrySummary {
+    id,
+    group_id,
+    has_password,
+    attachment_count,
+    in_recycle_bin
+});
+
+impl From<&EntrySnapshot> for EntrySummary {
+    fn from(s: &EntrySnapshot) -> Self {
+        EntrySummary {
+            id: id(s.uuid),
+            group_id: id(s.group),
+            title: s.title.clone(),
+            user_name: s.user_name.clone(),
+            url: s.url.clone(),
+            tags: s.tags.clone(),
+            icon_id: s.icon_id,
+            custom_icon_id: s.custom_icon.map(id),
+            modified: unix(s.modified),
+            expires_at: unix(s.expires_at),
+            has_password: s.field(kpz_core::snapshot::PASSWORD).is_some_and(|f| f.has_value),
+            attachment_count: u32::try_from(s.attachments.len()).unwrap_or(u32::MAX),
+            in_recycle_bin: s.in_recycle_bin,
+        }
+    }
+}
+
+/// Everything about one entry except secret values.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EntryDetail {
+    pub id: String,
+    pub group_id: String,
+    /// Group names from the root down to the entry's group.
+    pub group_path: Vec<String>,
+    /// Unprotected values of the standard fields (`None` if missing or protected).
+    pub title: Option<String>,
+    pub user_name: Option<String>,
+    pub url: Option<String>,
+    pub notes: Option<String>,
+    /// Every string field, standard and custom, in file order.
+    pub fields: Vec<FieldInfo>,
+    pub attachments: Vec<AttachmentInfo>,
+    pub tags: Vec<String>,
+    pub icon_id: Option<u32>,
+    pub custom_icon_id: Option<String>,
+    pub foreground_color: Option<String>,
+    pub background_color: Option<String>,
+    pub override_url: Option<String>,
+    /// Unix seconds.
+    pub created: Option<i64>,
+    pub modified: Option<i64>,
+    pub accessed: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub usage_count: Option<u64>,
+    pub history_count: u32,
+    pub in_recycle_bin: bool,
+}
+redacted_debug!(EntryDetail {
+    id,
+    group_id,
+    fields,
+    attachments,
+    history_count,
+    in_recycle_bin
+});
+
+impl From<&EntrySnapshot> for EntryDetail {
+    fn from(s: &EntrySnapshot) -> Self {
+        EntryDetail {
+            id: id(s.uuid),
+            group_id: id(s.group),
+            group_path: s.group_path.clone(),
+            title: s.title.clone(),
+            user_name: s.user_name.clone(),
+            url: s.url.clone(),
+            notes: s.notes.clone(),
+            fields: s.fields.iter().map(FieldInfo::from).collect(),
+            attachments: s.attachments.iter().map(AttachmentInfo::from).collect(),
+            tags: s.tags.clone(),
+            icon_id: s.icon_id,
+            custom_icon_id: s.custom_icon.map(id),
+            foreground_color: s.foreground_color.clone(),
+            background_color: s.background_color.clone(),
+            override_url: s.override_url.clone(),
+            created: unix(s.created),
+            modified: unix(s.modified),
+            accessed: unix(s.accessed),
+            expires_at: unix(s.expires_at),
+            usage_count: s.usage_count,
+            history_count: u32::try_from(s.history_count).unwrap_or(u32::MAX),
+            in_recycle_bin: s.in_recycle_bin,
+        }
+    }
+}
+
+/// One group, in tree order from `Vault.groups`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct GroupInfo {
+    pub id: String,
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub notes: Option<String>,
+    /// Names from the root group down to this group, inclusive.
+    pub path: Vec<String>,
+    pub depth: u32,
+    pub icon_id: Option<u32>,
+    pub custom_icon_id: Option<String>,
+    pub tags: Vec<String>,
+    /// Direct children only.
+    pub entry_count: u32,
+    pub group_count: u32,
+    pub is_recycle_bin: bool,
+    pub in_recycle_bin: bool,
+    pub expires_at: Option<i64>,
+}
+redacted_debug!(GroupInfo {
+    id,
+    parent_id,
+    depth,
+    entry_count,
+    group_count,
+    is_recycle_bin
+});
+
+impl From<&GroupSnapshot> for GroupInfo {
+    fn from(g: &GroupSnapshot) -> Self {
+        let n = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        GroupInfo {
+            id: id(g.uuid),
+            parent_id: g.parent.map(id),
+            name: g.name.clone(),
+            notes: g.notes.clone(),
+            path: g.path.clone(),
+            depth: n(g.depth),
+            icon_id: g.icon_id,
+            custom_icon_id: g.custom_icon.map(id),
+            tags: g.tags.clone(),
+            entry_count: n(g.entry_count),
+            group_count: n(g.group_count),
+            is_recycle_bin: g.is_recycle_bin,
+            in_recycle_bin: g.in_recycle_bin,
+            expires_at: unix(g.expires_at),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ database settings
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CipherKind {
+    Aes256,
+    ChaCha20,
+    Twofish,
+}
+
+impl From<Cipher> for CipherKind {
+    fn from(c: Cipher) -> Self {
+        match c {
+            Cipher::Aes256Cbc => CipherKind::Aes256,
+            Cipher::ChaCha20 => CipherKind::ChaCha20,
+            Cipher::TwofishCbc => CipherKind::Twofish,
+        }
+    }
+}
+
+impl From<CipherKind> for Cipher {
+    fn from(c: CipherKind) -> Self {
+        match c {
+            CipherKind::Aes256 => Cipher::Aes256Cbc,
+            CipherKind::ChaCha20 => Cipher::ChaCha20,
+            CipherKind::Twofish => Cipher::TwofishCbc,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CompressionKind {
+    Uncompressed,
+    Gzip,
+}
+
+impl From<Compression> for CompressionKind {
+    fn from(c: Compression) -> Self {
+        match c {
+            Compression::None => CompressionKind::Uncompressed,
+            Compression::Gzip => CompressionKind::Gzip,
+        }
+    }
+}
+
+impl From<CompressionKind> for Compression {
+    fn from(c: CompressionKind) -> Self {
+        match c {
+            CompressionKind::Uncompressed => Compression::None,
+            CompressionKind::Gzip => Compression::Gzip,
+        }
+    }
+}
+
+/// Key derivation parameters. Seeds and salts are not part of it: a new one is drawn
+/// whenever a KDF is set, and on every save (D18).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KdfSettings {
+    Argon2id {
+        /// Bytes.
+        memory: u64,
+        iterations: u64,
+        parallelism: u32,
+    },
+    Argon2d {
+        memory: u64,
+        iterations: u64,
+        parallelism: u32,
+    },
+    AesKdf {
+        rounds: u64,
+    },
+}
+
+impl From<&Kdf> for KdfSettings {
+    fn from(k: &Kdf) -> Self {
+        match k {
+            Kdf::Aes { rounds, .. } => KdfSettings::AesKdf { rounds: *rounds },
+            Kdf::Argon2 {
+                kind,
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => match kind {
+                Argon2Kind::Id => KdfSettings::Argon2id {
+                    memory: *memory,
+                    iterations: *iterations,
+                    parallelism: *parallelism,
+                },
+                Argon2Kind::D => KdfSettings::Argon2d {
+                    memory: *memory,
+                    iterations: *iterations,
+                    parallelism: *parallelism,
+                },
+            },
+        }
+    }
+}
+
+/// Settings for `Vault.create`. Defaults: ChaCha20, gzip, Argon2id with 64 MiB, 2
+/// iterations, 2 lanes (KDBX.md "New databases").
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct NewVaultSettings {
+    /// Database name; also the root group's name.
+    pub name: String,
+    #[uniffi(default = None)]
+    pub cipher: Option<CipherKind>,
+    #[uniffi(default = None)]
+    pub kdf: Option<KdfSettings>,
+    #[uniffi(default = None)]
+    pub compression: Option<CompressionKind>,
+}
+redacted_debug!(NewVaultSettings {
+    cipher,
+    kdf,
+    compression
+});
+
+pub(crate) const DEFAULT_KDF: KdfSettings = KdfSettings::Argon2id {
+    memory: 64 << 20,
+    iterations: 2,
+    parallelism: 2,
+};
+
+/// Database-level facts for the info panel and the settings sheet.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct VaultInfo {
+    pub version_major: u16,
+    pub version_minor: u16,
+    /// Saving writes KDBX 4.1; a 3.1 file needs `SaveOptions.allowUpgrade`.
+    pub needs_upgrade: bool,
+    pub cipher: CipherKind,
+    pub kdf: KdfSettings,
+    pub compression: CompressionKind,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub default_user_name: Option<String>,
+    pub root_group_id: String,
+    pub recycle_bin_id: Option<String>,
+    pub recycle_bin_enabled: bool,
+    pub group_count: u64,
+    pub entry_count: u64,
+    pub entries_in_recycle_bin: u64,
+    pub history_entry_count: u64,
+    pub attachment_count: u64,
+    pub damaged_attachment_count: u64,
+    pub custom_icon_count: u64,
+    pub duplicate_uuid_count: u64,
+}
+redacted_debug!(VaultInfo {
+    version_major,
+    version_minor,
+    needs_upgrade,
+    cipher,
+    kdf,
+    compression,
+    group_count,
+    entry_count,
+});
+
+impl VaultInfo {
+    pub(crate) fn of(v: &kpz_core::Vault) -> Self {
+        let info = v.info();
+        let c = info.counts;
+        let n = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+        let meta = v.meta();
+        VaultInfo {
+            version_major: info.version.major,
+            version_minor: info.version.minor,
+            needs_upgrade: v.needs_upgrade(),
+            cipher: v.header().cipher.into(),
+            kdf: (&v.header().kdf).into(),
+            compression: info.compression.into(),
+            name: meta.database_name.clone(),
+            description: meta.database_description.clone(),
+            default_user_name: meta.default_user_name.clone(),
+            root_group_id: id(v.root().id()),
+            recycle_bin_id: v.recycle_bin().map(id),
+            recycle_bin_enabled: meta.recycle_bin_enabled.unwrap_or(true),
+            group_count: n(c.groups),
+            entry_count: n(c.entries),
+            entries_in_recycle_bin: n(c.entries_in_recycle_bin),
+            history_entry_count: n(c.history_entries),
+            attachment_count: n(c.attachments),
+            damaged_attachment_count: n(c.damaged_attachments),
+            custom_icon_count: n(c.custom_icons),
+            duplicate_uuid_count: n(c.duplicate_uuids),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ results
+
+/// What `Vault.apply` did.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct ApplyResult {
+    /// The vault's revision after the change.
+    pub revision: u64,
+    /// The new entry or group, for `AddEntry` and `AddGroup`.
+    pub created_id: Option<String>,
+    /// For deletes: whether the object went to the recycle bin or was removed.
+    pub deletion: Option<DeletionKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum DeletionKind {
+    MovedToRecycleBin,
+    Removed,
+}
+
+impl From<kpz_core::Deletion> for DeletionKind {
+    fn from(d: kpz_core::Deletion) -> Self {
+        match d {
+            kpz_core::Deletion::MovedToRecycleBin => DeletionKind::MovedToRecycleBin,
+            kpz_core::Deletion::Removed => DeletionKind::Removed,
+        }
+    }
+}
+
+/// What a merge changed. Counts only.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct MergeReport {
+    pub entries_added: u64,
+    pub entries_updated: u64,
+    pub entries_moved: u64,
+    pub entries_deleted: u64,
+    pub groups_added: u64,
+    pub groups_updated: u64,
+    pub groups_moved: u64,
+    pub groups_deleted: u64,
+    pub history_added: u64,
+    pub deleted_records: u64,
+    pub meta_updated: bool,
+    /// Objects left alone because their UUID was not unique.
+    pub skipped_ambiguous: u64,
+    /// Anything changed; the revision moved on.
+    pub changed: bool,
+    pub revision: u64,
+}
+
+impl MergeReport {
+    pub(crate) fn of(r: &kpz_core::MergeReport, revision: u64) -> Self {
+        let n = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
+        MergeReport {
+            entries_added: n(r.entries_added),
+            entries_updated: n(r.entries_updated),
+            entries_moved: n(r.entries_moved),
+            entries_deleted: n(r.entries_deleted),
+            groups_added: n(r.groups_added),
+            groups_updated: n(r.groups_updated),
+            groups_moved: n(r.groups_moved),
+            groups_deleted: n(r.groups_deleted),
+            history_added: n(r.history_added),
+            deleted_records: n(r.deleted_records),
+            meta_updated: r.meta_updated,
+            skipped_ambiguous: n(r.skipped_ambiguous),
+            changed: r.changed(),
+            revision,
+        }
+    }
+}
+
+/// A one-time code. This is a revealed secret, not a snapshot: show or copy it, then drop
+/// it.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OtpCode {
+    pub code: String,
+    /// TOTP: the period and the seconds left in it. HOTP: both 0.
+    pub period: u32,
+    pub remaining: u32,
+}
+redacted_debug!(OtpCode { period, remaining });
+
+/// How closely an entry matched a URL, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum MatchLevel {
+    Exact,
+    Host,
+    Domain,
+}
+
+impl From<kpz_core::urlmatch::MatchLevel> for MatchLevel {
+    fn from(l: kpz_core::urlmatch::MatchLevel) -> Self {
+        use kpz_core::urlmatch::MatchLevel as L;
+        match l {
+            L::Exact => MatchLevel::Exact,
+            L::Host => MatchLevel::Host,
+            L::Domain => MatchLevel::Domain,
+        }
+    }
+}
+
+impl From<MatchLevel> for kpz_core::urlmatch::MatchLevel {
+    fn from(l: MatchLevel) -> Self {
+        use kpz_core::urlmatch::MatchLevel as L;
+        match l {
+            MatchLevel::Exact => L::Exact,
+            MatchLevel::Host => L::Host,
+            MatchLevel::Domain => L::Domain,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UrlMatch {
+    pub entry_id: String,
+    pub level: MatchLevel,
+}
+
+impl From<&kpz_core::UrlMatch> for UrlMatch {
+    fn from(m: &kpz_core::UrlMatch) -> Self {
+        UrlMatch {
+            entry_id: id(m.entry),
+            level: m.level.into(),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ options
+
+/// What `Vault.entries` looks at (see `kpz_core::search`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct SearchOptions {
+    /// Also match the values of sensitive fields.
+    #[uniffi(default = false)]
+    pub include_protected: bool,
+    /// Also return entries inside the recycle bin.
+    #[uniffi(default = false)]
+    pub include_recycle_bin: bool,
+    /// Leave out entries expired at `now_unix` (needs `now_unix`).
+    #[uniffi(default = false)]
+    pub exclude_expired: bool,
+    /// The current time in unix seconds, for `exclude_expired` (the core has no clock, D6).
+    #[uniffi(default = None)]
+    pub now_unix: Option<i64>,
+}
+
+impl From<&SearchOptions> for kpz_core::SearchOptions {
+    fn from(o: &SearchOptions) -> Self {
+        kpz_core::SearchOptions {
+            include_protected: o.include_protected,
+            include_recycle_bin: o.include_recycle_bin,
+            exclude_expired: o.exclude_expired,
+            now: o.now_unix.and_then(kpz_core::Timestamp::from_unix),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
+pub struct MatchOptions {
+    #[uniffi(default = false)]
+    pub include_recycle_bin: bool,
+    /// Require at least this level (`nil`: any match).
+    #[uniffi(default = None)]
+    pub min_level: Option<MatchLevel>,
+}
+
+impl From<&MatchOptions> for kpz_core::MatchOptions {
+    fn from(o: &MatchOptions) -> Self {
+        kpz_core::MatchOptions {
+            include_recycle_bin: o.include_recycle_bin,
+            min_level: o.min_level.map(Into::into),
+        }
+    }
+}
+
+/// Choices for `Vault.save`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SaveOptions {
+    /// Allow writing a database read from KDBX 3.1 (always written as 4.1).
+    #[uniffi(default = false)]
+    pub allow_upgrade: bool,
+    /// Draw a new KDF seed (D18). Leave on unless quick unlock or a hardware key needs
+    /// the old one.
+    #[uniffi(default = true)]
+    pub renew_kdf_seed: bool,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        SaveOptions {
+            allow_upgrade: false,
+            renew_kdf_seed: true,
+        }
+    }
+}
