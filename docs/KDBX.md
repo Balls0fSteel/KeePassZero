@@ -139,17 +139,18 @@ automated checks are `crates/cli/tests/interop.rs`. No source was read (D5).
 
 ## Conventions on top of the format (D14)
 
-All **verify** black-box before use.
+Rows marked **verified** were checked black-box against `keepassxc-cli` 2.8.0
+(`crates/cli/tests/interop.rs`); the rest still need that before code relies on them.
 
 | Feature | Convention to follow |
 |---|---|
-| One-time codes | An `otp` entry attribute holding an `otpauth://` URI (what KeePassXC writes). Also read: KeePass 2.x's `TimeOtp-*` attributes and the older `TOTP Seed` / `TOTP Settings` pair. Write back in the form the entry already uses. Steam codes as an encoder option. |
+| One-time codes | **Verified** (M3). An `otp` entry attribute holding an `otpauth://` URI (KeePassXC). Also read: KeePass 2.x's `TimeOtp-*` and `HmacOtp-*` attributes (secret as UTF-8, hex, base32 or base64) and the older `TOTP Seed` / `TOTP Settings` (`period;digits`, `S` for Steam) pair; precedence in that order. KeePassXC reads all three and gives the same codes as we do. Written back in the entry's own form, or as an `otp` URI when that form cannot express the settings. Steam: `encoder=steam`; without a `digits` parameter KeePassXC shows 6 characters, we show Steam's 5, and we always write `digits=5`. |
 | Passkeys | Entry attributes with the `KPEX_PASSKEY_` prefix (credential id, private key in PEM, relying party, user name, user handle) as KeePassXC stores them. |
 | Extra URLs | Attributes `KP2A_URL`, `KP2A_URL_1`, ... as used by several apps for additional URLs to match. |
 | Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
 | Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
 | Favourites | KDBX has none. Use a tag, and check what other apps use first. |
-| References and placeholders | `{REF:...}` field references and the common placeholders (`{TITLE}`, `{USERNAME}`, `{URL}`, ...) are resolved for display, copy and AutoFill, and stored unresolved. |
+| References and placeholders | **Verified** for `{REF:U@T:..}` / `{REF:P@T:..}` (M3): KeePassXC resolves references we store. `{REF:...}` with every letter of KeePass's help page and the entry, URL-part, group and database placeholders are resolved for display, copy and AutoFill, and stored unresolved. Environment variables, commands, date/time and auto-type key codes are never resolved. Search looks at stored, unresolved text. |
 
 ## New databases
 

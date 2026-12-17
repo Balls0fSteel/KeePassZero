@@ -1,7 +1,7 @@
 # Third-party notices
 
-KeePassZero uses the following crates directly. Each is permissively licensed (D17). Their
-own dependencies are listed in `Cargo.lock` and checked for licence and advisories in CI.
+KeePassZero uses the following crates directly. Each is permissively licensed (D17), or
+MPL-2.0 used unmodified (D19). Their own dependencies are listed in `Cargo.lock` and checked for licence and advisories in CI.
 
 | Crate | Licence | Used for | Why this one |
 |---|---|---|---|
@@ -19,6 +19,8 @@ own dependencies are listed in `Cargo.lock` and checked for licence and advisori
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
 | `getrandom` | MIT OR Apache-2.0 | OS random generator for seeds, IVs, stream keys, salts, UUIDs (`kpz-kdbx`, `kpz-store`) | The standard thin wrapper over the OS source, already in the RustCrypto tree |
 | `rpassword` | Apache-2.0 | `kpz` password prompt without echo | Small, single purpose |
+| `sha1` | MIT OR Apache-2.0 | HMAC-SHA-1 for one-time codes (RFC 4226/6238 default) | RustCrypto |
+| `psl` | MIT OR Apache-2.0 (code); the embedded public-suffix list is MPL-2.0, unmodified (D19) | Registrable domains for URL matching | Compiles the list into code, no runtime parsing, no network |
 
 Development only (never linked into a release build):
 
@@ -26,6 +28,18 @@ Development only (never linked into a release build):
 |---|---|---|
 | `keepass` | MIT | Differential test oracle for reading and for files we write (D3) |
 | `proptest` | MIT OR Apache-2.0 | Property tests (random vaults, edit sequences, merge) |
+
+## Data
+
+- **Public Suffix List** (https://publicsuffix.org), maintained by Mozilla and the
+  community, embedded through the `psl` crate. Licence: Mozilla Public License 2.0
+  (https://mozilla.org/MPL/2.0/). Used unmodified; its source is the list itself.
+- **EFF large word list** (`crates/core/data/eff_large_wordlist.txt`), by the Electronic
+  Frontier Foundation (https://www.eff.org/dice), for passphrases. Licence: Creative
+  Commons Attribution 3.0 United States (https://creativecommons.org/licenses/by/3.0/us/).
+  Unchanged from the file published in 2016.
+- `crates/core/data/common.txt`, a short list of very common passwords for the strength
+  estimate, was written for this project.
 
 ## Test fixtures
 

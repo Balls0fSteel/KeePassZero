@@ -45,16 +45,32 @@ URL matching went to Sonnet instead.
 
 - [x] Skeleton: D19, targets, workspace deps, `kpz-ffi` shell, stub modules, work file
 - [ ] Session-key sealing
-- [ ] Search, references, placeholders
-- [ ] Generator, strength
-- [ ] One-time codes, `otpauth` fuzz target
-- [ ] URL matching
+- [x] Search, references, placeholders
+- [x] Generator, strength
+- [x] One-time codes, `otpauth` fuzz target
+- [x] URL matching
 - [ ] FFI, `tools/build-xcframework.sh`, `KPZCore`
 - [ ] Cancellable KDF
-- [ ] OTP fixture, interop with `keepassxc-cli show --totp`, `kpz totp|search|generate`
+- [x] OTP fixture, interop with `keepassxc-cli show --totp`, `kpz totp|search|generate|strength`
 - [ ] Swift acceptance test; no-secret checks of every FFI record
 - [ ] Reviews (Codex: sealing and FFI; Gemini: OTP, references, URL matching; Opus:
       search and generator), fixes, fuzzing
 - [ ] PLAN, CHANGELOG, THIRD-PARTY-NOTICES, docs
 
 ## Findings
+
+- Usage at the start: Claude weekly 63%, Codex 75% used, Gemini 67% left.
+- URL matching (Sonnet): a stored `https` URL is never offered to an `http` request; an
+  `http` one is offered to `https` at host and domain level. Own punycode, no UTS #46.
+- Generator (Codex): fine as delivered; the orchestrator capped the strength search at
+  256 characters (a pasted megabyte took quadratic time).
+- References (Sonnet): the orchestrator added a token budget (1,024 per call): fields
+  that reference each other ten times over, ten levels deep, ending empty, stayed under
+  the depth and output limits but needed 10^10 steps.
+- OTP (Sonnet): KeePassXC shows 6 characters for a Steam URI without `digits`; we keep
+  Steam's 5 and write `digits=5`. A convention present but broken is an error; the next
+  one is not tried.
+- Search looks at stored text, so a `{REF:..}` naming a title matches that title's words.
+- Privacy hook flagged test data twice (user-info URLs, private IPs): IPs moved to the
+  documentation ranges, deliberate `user@host` lines marked.
+
