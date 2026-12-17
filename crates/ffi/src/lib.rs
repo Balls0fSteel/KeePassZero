@@ -31,16 +31,26 @@
 //!   `Data` in Swift, `SecretString` is `String`): Rust holds them wiped on drop from the
 //!   moment they are lifted, whatever path the call takes.
 //!
+//! - **Quick unlock (D20).** [`Vault::quick_unlock_material`] gives the bytes the app
+//!   wraps with its Secure Enclave key (composite key, transformed key, KDF fingerprint;
+//!   format in the `quick` module); [`Vault::open_with_quick_unlock`] opens with them,
+//!   without a KDF run while the file's KDF is unchanged. [`Vault::unlock_path`] says which.
+//! - **KDF outside the lock.** `save`, `verify_saved` and `merge` run their KDF without
+//!   holding the vault, so [`Vault::lock`] returns at once (and cancels that KDF).
+//!
 //! Limits: bytes that cross into Swift (`Data`, `String`) are copies the Swift runtime
-//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Hardware-key credentials (challenge-response) arrive in
-//! M7 as a callback interface; best-effort `mlock` of key buffers is left for M4.
+//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Hardware-key
+//! credentials (challenge-response) arrive in M7 as a callback interface.
 //!
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Our own
-//! is one `setrlimit` call in [`harden_process`].
+//! is one `setrlimit` call in [`harden_process`] and the `mlock`/`munlock` calls that keep
+//! each vault's keys in a locked page (the `locked` module, best effort).
 
 mod cancel;
 mod command;
 mod error;
+mod locked;
+mod quick;
 mod records;
 mod secret;
 mod tools;
@@ -54,7 +64,7 @@ pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
     ApplyResult, AttachmentInfo, CipherKind, CompressionKind, DeletionKind, EntryDetail, EntrySummary,
     FieldInfo, GroupInfo, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,
-    SaveOptions, SearchOptions, UrlMatch, VaultInfo,
+    SaveOptions, SearchOptions, TagInfo, UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
     CharsetProfile, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating, Weakness,

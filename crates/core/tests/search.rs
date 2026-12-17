@@ -337,3 +337,140 @@ fn snapshots_only_for_hits_in_document_order() {
     // An empty query gives every entry.
     assert_eq!(v.search_snapshots("", &opts()).len(), v.search("", &opts()).len());
 }
+
+// ------------------------------------------------------------------ library filters (M4)
+
+#[test]
+fn group_filter_with_and_without_subgroups() {
+    let mut f = fx();
+    let r = root(&f.v);
+    let work = f.v.add_group(&r, "Work", now()).unwrap();
+    let deep = f.v.add_group(&work, "Deep", now()).unwrap();
+    let w = add(&mut f.v, &work, "W", "", "", "", vec![]);
+    let d = add(&mut f.v, &deep, "D", "", "", "", vec![]);
+    let only = |g: Uuid, sub: bool| SearchOptions {
+        group: Some(g),
+        include_subgroups: sub,
+        ..opts()
+    };
+    assert_eq!(f.v.search("", &only(work, false)), vec![w]);
+    assert_eq!(f.v.search("", &only(work, true)), vec![w, d]);
+    assert_eq!(f.v.search("", &only(r, false)), vec![f.a, f.b, f.c]);
+    assert_eq!(f.v.search("", &only(r, true)).len(), 5);
+    // With a query, and an unknown group.
+    assert_eq!(f.v.search("D", &only(work, true)), vec![d]);
+    assert_eq!(f.v.search("", &only(Uuid([9; 16]), true)), Vec::<Uuid>::new());
+
+    // Group snapshots count entries below them.
+    let snaps = f.v.group_snapshots();
+    let work_snap = snaps.iter().find(|g| g.uuid == work).unwrap();
+    assert_eq!((work_snap.entry_count, work_snap.total_entry_count), (1, 2));
+    assert_eq!(snaps[0].total_entry_count, 5);
+}
+
+#[test]
+fn recycle_bin_contents_through_the_group_filter() {
+    let mut f = fx();
+    f.v.delete_entry(&f.b, now()).unwrap();
+    let bin = f.v.recycle_bin().unwrap();
+    let in_bin = SearchOptions {
+        group: Some(bin),
+        include_subgroups: true,
+        ..opts()
+    };
+    // Without `include_recycle_bin`: naming the bin is enough.
+    assert_eq!(f.v.search("", &in_bin), vec![f.b]);
+    let snap = f.v.search_snapshots("", &in_bin);
+    assert!(snap[0].in_recycle_bin);
+    let bin_group = f.v.group_snapshots().into_iter().find(|g| g.uuid == bin).unwrap();
+    assert!(bin_group.is_recycle_bin && bin_group.in_recycle_bin);
+}
+
+#[test]
+fn otp_passkey_tag_and_expiry_filters() {
+    let mut f = fx();
+    f.v.edit_entry(
+        &f.a,
+        vec![secret("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")],
+        now(),
+    )
+    .unwrap();
+    f.v.edit_entry(
+        &f.c,
+        vec![
+            secret("TimeOtp-Secret-Base32", "JBSWY3DPEHPK3PXP"),
+            secret("KPEX_PASSKEY_PRIVATE_KEY_PEM", "pem"),
+        ],
+        now(),
+    )
+    .unwrap();
+    let otp = SearchOptions {
+        has_otp: true,
+        ..opts()
+    };
+    assert_eq!(f.v.search("", &otp), vec![f.a, f.c]);
+    let pk = SearchOptions {
+        has_passkey: true,
+        ..opts()
+    };
+    assert_eq!(f.v.search("", &pk), vec![f.c]);
+    let snaps = f.v.search_snapshots("", &opts());
+    assert_eq!(
+        snaps
+            .iter()
+            .map(|s| (s.has_otp, s.has_passkey))
+            .collect::<Vec<_>>(),
+        vec![(true, false), (false, false), (true, true)]
+    );
+
+    let tag = |t: &str| SearchOptions {
+        tag: Some(t.to_owned()),
+        ..opts()
+    };
+    assert_eq!(f.v.search("", &tag("WORK")), vec![f.a]);
+    assert_eq!(f.v.search("", &tag("wor")), Vec::<Uuid>::new());
+    assert_eq!(f.v.search("", &tag("social")), vec![f.b]);
+
+    let past = Timestamp::from_unix(1_700_000_000).unwrap();
+    let soon = Timestamp::from_unix(1_800_100_000).unwrap();
+    let later = Timestamp::from_unix(1_900_000_000).unwrap();
+    f.v.edit_entry(&f.a, vec![EntryChange::SetExpiry(Some(past))], now())
+        .unwrap();
+    f.v.edit_entry(&f.b, vec![EntryChange::SetExpiry(Some(soon))], now())
+        .unwrap();
+    f.v.edit_entry(&f.c, vec![EntryChange::SetExpiry(Some(later))], now())
+        .unwrap();
+    let within = SearchOptions {
+        expires_before: Some(Timestamp::from_unix(1_800_000_000 + 7 * 86_400).unwrap()),
+        ..opts()
+    };
+    assert_eq!(f.v.search("", &within), vec![f.a, f.b]);
+}
+
+#[test]
+fn tag_counts() {
+    let mut f = fx();
+    f.v.edit_entry(
+        &f.c,
+        vec![EntryChange::SetTags(Some("work; Finance ;finance".to_owned()))],
+        now(),
+    )
+    .unwrap();
+    let tags: Vec<(String, usize)> =
+        f.v.tag_counts(false)
+            .into_iter()
+            .map(|t| (t.name, t.entries))
+            .collect();
+    assert_eq!(
+        tags,
+        vec![
+            ("finance".to_owned(), 2),
+            ("social".to_owned(), 1),
+            ("Work".to_owned(), 2)
+        ]
+    );
+    f.v.delete_entry(&f.b, now()).unwrap();
+    assert_eq!(f.v.tag_counts(false).len(), 2);
+    assert_eq!(f.v.tag_counts(true).len(), 3);
+    assert!(!format!("{:?}", f.v.tag_counts(true)).contains("social"));
+}

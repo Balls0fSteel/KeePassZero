@@ -287,3 +287,64 @@ private func referenceTotp(secretBase32: String, at time: Int64, digits: Int = 6
     expectNoSecret(try vault.entries(), "SENTINEL-url-pw", "entries")
     #expect(try vault.revealString(id: id, field: "URL") == url)
 }
+
+// MARK: - M4: quick unlock and the library view
+
+@Test func quickUnlockMaterialRoundTrip() throws {
+    let bytes = try fixture(fast)
+    let vault = try Vault.open(bytes: bytes, credentials: .password(fastPassword))
+    #expect(try vault.unlockPath() == .credentials)
+    let material: Data = try vault.quickUnlockMaterial()
+    #expect(material.count == 97 && material.first == 1)
+
+    let quick = try Vault.openWithQuickUnlock(bytes: bytes, material: material)
+    #expect(try quick.unlockPath() == .quickUnlockWithoutKdf)
+    #expect(try quick.entries().map(\.title) == ["test entry"])
+
+    // A save renews the KDF seed: the old material takes the composite path, and the
+    // verified vault hands out fresh material.
+    let saved = try vault.save()
+    try vault.verifySaved(bytes: saved)
+    let fresh = try vault.quickUnlockMaterial()
+    #expect(fresh != material)
+    let slow = try Vault.openWithQuickUnlock(bytes: saved, material: material)
+    #expect(try slow.unlockPath() == .quickUnlockWithKdf)
+    #expect(try slow.quickUnlockMaterial() == fresh)
+
+    #expect(throws: VaultError.WrongKey) {
+        _ = try Vault.openWithQuickUnlock(bytes: bytes, material: Data(repeating: 1, count: 97))
+    }
+    #expect(throws: VaultError.WrongKey) {
+        _ = try Vault.openWithQuickUnlock(bytes: bytes, material: Data())
+    }
+}
+
+@Test func libraryFiltersAndTags() throws {
+    let vault = try Vault.create(
+        settings: NewVaultSettings(name: "Library", kdf: .aesKdf(rounds: 10)),
+        credentials: .password("p"), now: now)
+    let root = try vault.info().rootGroupId
+    let work = try #require(try vault.apply(.addGroup(parentId: root, name: "Work"), now: now).createdId)
+    let id = try #require(try vault.apply(.addEntry(groupId: work), now: now).createdId)
+    try vault.apply(
+        .editEntry(
+            entryId: id,
+            changes: [
+                .setField(name: "otp", value: "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", protect: nil),
+                .setTags(tags: "Finance"),
+                .setExpiry(expiresAt: now.unixSeconds + 86_400),
+            ]),
+        now: now)
+
+    #expect(try vault.entries(options: SearchOptions(groupId: root)).isEmpty)
+    #expect(try vault.entries(options: SearchOptions(groupId: root, includeSubgroups: true)).count == 1)
+    let codes = try vault.entries(options: SearchOptions(hasOtp: true))
+    #expect(codes.map(\.id) == [id] && codes[0].hasOtp)
+    #expect(try vault.entries(options: SearchOptions(tag: "finance")).count == 1)
+    #expect(
+        try vault.entries(options: SearchOptions(expiresBeforeUnix: now.unixSeconds + 7 * 86_400))
+            .count == 1)
+    #expect(try vault.tags().map(\.name) == ["Finance"])
+    let rootInfo = try #require(try vault.groups().first)
+    #expect(rootInfo.totalEntryCount == 1 && rootInfo.entryCount == 0)
+}

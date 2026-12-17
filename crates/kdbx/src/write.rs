@@ -9,6 +9,7 @@ use crate::blocks::{SecretSink, hmac_block_key, write_hmac_blocks};
 use crate::crypto::inner_stream::{InnerStream, InnerStreamKind};
 use crate::crypto::kdf::CancelToken;
 use crate::crypto::random;
+use crate::derived::DerivedKey;
 use crate::error::{Error, Result};
 use crate::header::Compression;
 use crate::inner_header::InnerHeader;
@@ -69,6 +70,23 @@ fn save_with(
     if key.is_empty() {
         return Err(Error::NoCredentials);
     }
+    let mut kdf = kdbx.header.kdf.clone();
+    if options.renew_kdf_seed {
+        kdf.renew_seed()?;
+    }
+    kdf.check()?;
+    let derived = DerivedKey::derive(kdf, key, cancel)?;
+    save_derived(kdbx, &derived)
+}
+
+/// [`save`] with a key derived beforehand ([`DerivedKey::derive`]): the file gets that
+/// key's KDF (seed included, as it is) instead of `kdbx.header.kdf`, and no KDF runs. So
+/// the slow part can run first, without holding anything the save needs. A key derived
+/// from an empty composite key gives `NoCredentials`.
+pub fn save_derived(kdbx: &Kdbx, key: &DerivedKey) -> Result<Vec<u8>> {
+    if key.from_empty {
+        return Err(Error::NoCredentials);
+    }
     let header = &kdbx.header;
 
     // Fresh randomness on every save; nothing is taken over from the file that was read.
@@ -80,10 +98,7 @@ fn save_with(
     };
     let stream_key = random::secret::<64>()?;
 
-    let mut kdf = header.kdf.clone();
-    if options.renew_kdf_seed {
-        kdf.renew_seed()?;
-    }
+    let kdf = key.kdf();
     kdf.check()?;
     let kdf_dict = kdf.to_variant(header.kdf_parameters.as_ref());
 
@@ -129,13 +144,9 @@ fn save_with(
         }
     };
 
-    // Keys: transformed key, HMAC base key, cipher key (as the reader derives them).
-    let composite = key.compose();
-    let transformed = match cancel {
-        Some(c) => kdf.transform_cancellable(&composite, c)?,
-        None => kdf.transform(&composite)?,
-    };
-    drop(composite);
+    // Keys: HMAC base key and cipher key from the transformed key (as the reader derives
+    // them).
+    let transformed = key.transformed();
     let mut h = Sha512::new();
     h.update(master_seed);
     h.update(transformed.as_slice());
@@ -145,7 +156,6 @@ fn save_with(
     h.update(master_seed);
     h.update(transformed.as_slice());
     let cipher_key: Zeroizing<[u8; 32]> = Zeroizing::new(h.finalize().into());
-    drop(transformed);
 
     let ciphertext = header.cipher.encrypt(&cipher_key, &iv, &body)?;
     drop(body);

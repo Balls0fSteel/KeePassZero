@@ -6,7 +6,7 @@ use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::InnerHeader;
 use kpz_kdbx::secret::{Sealed, SecretBytes, SecretString, SessionKey};
 use kpz_kdbx::xml::{Document, Element, Value};
-use kpz_kdbx::{CancelToken, CompositeKey, Kdbx};
+use kpz_kdbx::{CachedKey, CancelToken, CompositeKey, DerivedKey, Kdbx};
 
 use crate::model::{Attachment, DeletedObject, Entry, Group, KeePassFile, Meta};
 use crate::snapshot::{EntrySnapshot, GroupSnapshot};
@@ -98,6 +98,23 @@ pub struct Counts {
     pub duplicate_uuids: usize,
 }
 
+/// What [`Vault::open_with_cache`] opened, and the key it opened it with.
+pub struct OpenedVault {
+    pub vault: Vault,
+    /// The file's KDF and the transformed key that opened it.
+    pub key: DerivedKey,
+    /// The KDF ran (no cached key fitted).
+    pub kdf_ran: bool,
+}
+
+impl std::fmt::Debug for OpenedVault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedVault")
+            .field("kdf_ran", &self.kdf_ran)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Summary for `kpz info`. Holds no secret and no user content.
 #[derive(Debug, Clone)]
 pub struct Info {
@@ -122,6 +139,22 @@ impl Vault {
         cancel: &CancelToken,
     ) -> kpz_kdbx::Result<Self> {
         Self::from_kdbx(kpz_kdbx::open_cancellable(bytes, key, cancel)?)
+    }
+
+    /// [`Vault::open`] that also returns the transformed key and skips the KDF when one of
+    /// `cached` fits the file's KDF (see [`kpz_kdbx::open_with_cache`]).
+    pub fn open_with_cache(
+        bytes: &[u8],
+        key: &CompositeKey,
+        cached: &[CachedKey<'_>],
+        cancel: Option<&CancelToken>,
+    ) -> kpz_kdbx::Result<OpenedVault> {
+        let opened = kpz_kdbx::open_with_cache(bytes, key, cached, cancel)?;
+        Ok(OpenedVault {
+            vault: Self::from_kdbx(opened.kdbx)?,
+            key: opened.key,
+            kdf_ran: opened.kdf_ran,
+        })
     }
 
     pub fn from_kdbx(kdbx: Kdbx) -> kpz_kdbx::Result<Self> {

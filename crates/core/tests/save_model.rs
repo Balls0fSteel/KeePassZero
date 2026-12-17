@@ -332,3 +332,41 @@ fn created_and_edited_vault_saves_and_opens() {
     assert_eq!(back.recycle_bin(), v.recycle_bin());
     same_group(&v, v.root(), &back, back.root(), "created");
 }
+
+// ------------------------------------------------------------------ derived keys (M4)
+
+/// Save with a key derived beforehand, open the result with that key cached (no KDF), and
+/// verify it against the vault.
+#[test]
+fn save_derived_then_verify_opened() {
+    use kpz_kdbx::crypto::kdf::kdf_runs_on_this_thread;
+    use kpz_kdbx::{CachedKey, CompositeKey, DerivedKey};
+
+    let key = CompositeKey::new().with_password(b"demopass");
+    let bytes = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+    )
+    .unwrap();
+    let opened = Vault::open_with_cache(&bytes, &key, &[], None).unwrap();
+    assert!(opened.kdf_ran);
+    let v = opened.vault;
+    v.check_savable(false).unwrap();
+
+    let mut kdf = v.header().kdf.clone();
+    kdf.renew_seed().unwrap();
+    let derived = DerivedKey::derive(kdf, &key, None).unwrap();
+    let runs = kdf_runs_on_this_thread();
+    let saved = v.save_derived(&derived, false).unwrap();
+    let fp = derived.fingerprint();
+    let cached = [CachedKey {
+        fingerprint: &fp,
+        transformed: derived.transformed(),
+    }];
+    let back = Vault::open_with_cache(&saved, &key, &cached, None).unwrap();
+    assert!(!back.kdf_ran);
+    assert_eq!(kdf_runs_on_this_thread(), runs);
+    v.verify_opened(&back.vault).unwrap();
+    v.verify_saved(&saved, &key).unwrap();
+    assert!(format!("{back:?}").starts_with("OpenedVault { kdf_ran: false"));
+}

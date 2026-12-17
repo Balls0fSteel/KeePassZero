@@ -594,8 +594,7 @@ fn no_secret_in_any_record() {
     let everything = SearchOptions {
         include_protected: true,
         include_recycle_bin: true,
-        exclude_expired: false,
-        now_unix: None,
+        ..all()
     };
     assert_clean("search", &v.entries(SECRET.into(), everything).unwrap());
     assert_clean("EntryDetail", &detail);

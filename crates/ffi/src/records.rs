@@ -107,13 +107,19 @@ pub struct EntrySummary {
     pub has_password: bool,
     pub attachment_count: u32,
     pub in_recycle_bin: bool,
+    /// One-time-code settings are present (fetch the code with `Vault.totp`).
+    pub has_otp: bool,
+    /// A passkey is present.
+    pub has_passkey: bool,
 }
 redacted_debug!(EntrySummary {
     id,
     group_id,
     has_password,
     attachment_count,
-    in_recycle_bin
+    in_recycle_bin,
+    has_otp,
+    has_passkey
 });
 
 impl From<&EntrySnapshot> for EntrySummary {
@@ -132,6 +138,8 @@ impl From<&EntrySnapshot> for EntrySummary {
             has_password: s.field(kpz_core::snapshot::PASSWORD).is_some_and(|f| f.has_value),
             attachment_count: u32::try_from(s.attachments.len()).unwrap_or(u32::MAX),
             in_recycle_bin: s.in_recycle_bin,
+            has_otp: s.has_otp,
+            has_passkey: s.has_passkey,
         }
     }
 }
@@ -165,6 +173,8 @@ pub struct EntryDetail {
     pub usage_count: Option<u64>,
     pub history_count: u32,
     pub in_recycle_bin: bool,
+    pub has_otp: bool,
+    pub has_passkey: bool,
 }
 redacted_debug!(EntryDetail {
     id,
@@ -172,7 +182,9 @@ redacted_debug!(EntryDetail {
     fields,
     attachments,
     history_count,
-    in_recycle_bin
+    in_recycle_bin,
+    has_otp,
+    has_passkey
 });
 
 impl From<&EntrySnapshot> for EntryDetail {
@@ -200,6 +212,8 @@ impl From<&EntrySnapshot> for EntryDetail {
             usage_count: s.usage_count,
             history_count: u32::try_from(s.history_count).unwrap_or(u32::MAX),
             in_recycle_bin: s.in_recycle_bin,
+            has_otp: s.has_otp,
+            has_passkey: s.has_passkey,
         }
     }
 }
@@ -220,6 +234,8 @@ pub struct GroupInfo {
     /// Direct children only.
     pub entry_count: u32,
     pub group_count: u32,
+    /// Entries in this group and all its subgroups (history not counted).
+    pub total_entry_count: u32,
     pub is_recycle_bin: bool,
     pub in_recycle_bin: bool,
     pub expires_at: Option<i64>,
@@ -230,6 +246,7 @@ redacted_debug!(GroupInfo {
     depth,
     entry_count,
     group_count,
+    total_entry_count,
     is_recycle_bin
 });
 
@@ -248,11 +265,45 @@ impl From<&GroupSnapshot> for GroupInfo {
             tags: g.tags.clone(),
             entry_count: n(g.entry_count),
             group_count: n(g.group_count),
+            total_entry_count: n(g.total_entry_count),
             is_recycle_bin: g.is_recycle_bin,
             in_recycle_bin: g.in_recycle_bin,
             expires_at: unix(g.expires_at),
         }
     }
+}
+
+/// One tag with the number of entries that carry it, from `Vault.tags`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TagInfo {
+    /// As first written in the file; tags differing only in case or diacritics are one.
+    pub name: String,
+    pub entry_count: u32,
+}
+redacted_debug!(TagInfo { entry_count });
+
+impl From<kpz_core::TagCount> for TagInfo {
+    fn from(t: kpz_core::TagCount) -> Self {
+        TagInfo {
+            name: t.name,
+            entry_count: u32::try_from(t.entries).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ unlocking
+
+/// How a vault was opened (`Vault.unlockPath`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum UnlockPath {
+    /// `open` with credentials, or `create`.
+    Credentials,
+    /// `openWithQuickUnlock` used the stored transformed key: no KDF ran. The stored
+    /// material is still current.
+    QuickUnlockWithoutKdf,
+    /// `openWithQuickUnlock` found the file's KDF changed (another save renewed the seed)
+    /// and ran the KDF on the stored composite key. Store `quickUnlockMaterial()` again.
+    QuickUnlockWithKdf,
 }
 
 // ------------------------------------------------------------------ database settings
@@ -590,16 +641,50 @@ pub struct SearchOptions {
     /// The current time in unix seconds, for `exclude_expired` (the core has no clock, D6).
     #[uniffi(default = None)]
     pub now_unix: Option<i64>,
+    /// Only entries of this group. The recycle bin's entries are included when this is the
+    /// bin or a group inside it (`VaultInfo.recycleBinId`), whatever `include_recycle_bin`
+    /// says. An unknown group gives `NotFound`.
+    #[uniffi(default = None)]
+    pub group_id: Option<String>,
+    /// With `group_id`: also the entries of its subgroups, at any depth.
+    #[uniffi(default = false)]
+    pub include_subgroups: bool,
+    /// Only entries with this tag (whole tag, case and diacritics ignored; see `Vault.tags`).
+    #[uniffi(default = None)]
+    pub tag: Option<String>,
+    /// Only entries with one-time-code settings (the "One-Time Codes" list).
+    #[uniffi(default = false)]
+    pub has_otp: bool,
+    /// Only entries with a passkey (the "Passkeys" list).
+    #[uniffi(default = false)]
+    pub has_passkey: bool,
+    /// Only entries that expire at or before this time, Unix seconds; already expired ones
+    /// included (the "Expiring" list: now plus N days).
+    #[uniffi(default = None)]
+    pub expires_before_unix: Option<i64>,
 }
 
-impl From<&SearchOptions> for kpz_core::SearchOptions {
-    fn from(o: &SearchOptions) -> Self {
-        kpz_core::SearchOptions {
-            include_protected: o.include_protected,
-            include_recycle_bin: o.include_recycle_bin,
-            exclude_expired: o.exclude_expired,
-            now: o.now_unix.and_then(kpz_core::Timestamp::from_unix),
-        }
+impl SearchOptions {
+    /// The core's options; a malformed group id is `InvalidArgument`, an out-of-range time
+    /// too.
+    pub(crate) fn to_core(&self) -> Result<kpz_core::SearchOptions, crate::VaultError> {
+        let group = self.group_id.as_deref().map(crate::command::uuid).transpose()?;
+        let expires_before = self
+            .expires_before_unix
+            .map(crate::command::timestamp)
+            .transpose()?;
+        Ok(kpz_core::SearchOptions {
+            include_protected: self.include_protected,
+            include_recycle_bin: self.include_recycle_bin,
+            exclude_expired: self.exclude_expired,
+            now: self.now_unix.and_then(kpz_core::Timestamp::from_unix),
+            group,
+            include_subgroups: self.include_subgroups,
+            tag: self.tag.clone(),
+            has_otp: self.has_otp,
+            has_passkey: self.has_passkey,
+            expires_before,
+        })
     }
 }
 

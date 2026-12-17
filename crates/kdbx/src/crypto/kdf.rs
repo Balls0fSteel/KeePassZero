@@ -75,19 +75,34 @@ impl Drop for Argon2Slot {
 /// rounds; Argon2 cannot be stopped from inside, so the caller stops waiting for it (see
 /// [`Kdf::transform_cancellable`]). Once cancelled, a token stays cancelled.
 #[derive(Debug, Clone, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
+pub struct CancelToken {
+    flag: Arc<AtomicBool>,
+    /// The flag of another token this one also listens to (see [`CancelToken::or`]).
+    also: Option<Arc<AtomicBool>>,
+}
 
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Cancel this token and its clones. A token made with [`CancelToken::or`] cancels the
+    /// flag it shares with `self` of that call, never the other one.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.flag.store(true, Ordering::Relaxed);
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.flag.load(Ordering::Relaxed) || self.also.as_ref().is_some_and(|a| a.load(Ordering::Relaxed))
+    }
+
+    /// A token that counts as cancelled once `self` or `other` is cancelled. It shares
+    /// `self`'s flag and listens to `other`'s own flag (not to tokens `other` listens to).
+    pub fn or(&self, other: &CancelToken) -> CancelToken {
+        CancelToken {
+            flag: Arc::clone(&self.flag),
+            also: Some(Arc::clone(&other.flag)),
+        }
     }
 
     /// `Err(Cancelled)` once the token is cancelled.
@@ -98,6 +113,23 @@ impl CancelToken {
             Ok(())
         }
     }
+}
+
+thread_local! {
+    /// Key derivations started on this thread (see [`kdf_runs_on_this_thread`]).
+    static KDF_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many key derivations ([`Kdf::transform`], [`Kdf::transform_cancellable`]) were
+/// started on the calling thread. A test hook: it proves that an open with a stored
+/// transformed key skipped the KDF.
+#[doc(hidden)]
+pub fn kdf_runs_on_this_thread() -> u64 {
+    KDF_RUNS.with(std::cell::Cell::get)
+}
+
+fn count_run() {
+    KDF_RUNS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
 /// KDF identifiers (`$UUID` in the KDBX 4 `KdfParameters`). KDBX 4 files write the first
@@ -380,8 +412,64 @@ impl Kdf {
         }
     }
 
+    /// SHA-256 over a fixed encoding of the KDF and every parameter that changes its
+    /// output: family, seed or salt, rounds or iterations, memory, lanes, version, and the
+    /// optional secret and associated data. Equal fingerprints mean the same transformed
+    /// key for the same composite key; any change of seed or parameter changes it. Used to
+    /// tell whether a stored transformed key still fits a file (quick unlock, D13).
+    ///
+    /// Encoding (version 1): the tag `KeePassZero KDF fingerprint 1`, then for AES-KDF
+    /// `0x01`, the 32-byte seed and the rounds (u64 LE); for Argon2 `0x02`, the kind (`0`
+    /// d, `1` id), the version (u32 LE), iterations and memory (u64 LE), lanes (u32 LE),
+    /// then salt, secret and associated data, each as a presence byte, a length (u64 LE)
+    /// and the bytes. The two AES-KDF ids count as one KDF.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(b"KeePassZero KDF fingerprint 1");
+        let bytes = |h: &mut Sha256, b: Option<&[u8]>| match b {
+            Some(b) => {
+                h.update([1u8]);
+                h.update((b.len() as u64).to_le_bytes());
+                h.update(b);
+            }
+            None => h.update([0u8]),
+        };
+        match self {
+            Kdf::Aes { seed, rounds } => {
+                h.update([1u8]);
+                h.update(seed);
+                h.update(rounds.to_le_bytes());
+            }
+            Kdf::Argon2 {
+                kind,
+                salt,
+                iterations,
+                memory,
+                parallelism,
+                version,
+                secret,
+                assoc,
+            } => {
+                h.update([2u8]);
+                h.update([match kind {
+                    Argon2Kind::D => 0u8,
+                    Argon2Kind::Id => 1u8,
+                }]);
+                h.update(version.to_le_bytes());
+                h.update(iterations.to_le_bytes());
+                h.update(memory.to_le_bytes());
+                h.update(parallelism.to_le_bytes());
+                bytes(&mut h, Some(salt));
+                bytes(&mut h, secret.as_ref().map(SecretBytes::as_bytes));
+                bytes(&mut h, assoc.as_deref());
+            }
+        }
+        h.finalize().into()
+    }
+
     /// Composite key -> transformed key. CPU and memory heavy; callers run it off the UI thread.
     pub fn transform(&self, composite: &Key32) -> Result<Key32> {
+        count_run();
         self.derive(composite, None)
     }
 
@@ -399,6 +487,7 @@ impl Kdf {
     /// starts its own. [`argon2_worker_running`] tells whether a worker is alive.
     pub fn transform_cancellable(&self, composite: &Key32, cancel: &CancelToken) -> Result<Key32> {
         cancel.check()?;
+        count_run();
         match self {
             Kdf::Aes { .. } => self.derive(composite, Some(cancel)),
             Kdf::Argon2 { .. } => {

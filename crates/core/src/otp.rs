@@ -749,6 +749,18 @@ fn read_legacy(entry: &Entry) -> Result<Option<OtpSettings>, OtpError> {
     }))
 }
 
+/// Whether `entry` carries one-time-code settings in any convention: a field `otp`,
+/// `TimeOtp-Secret*`, `HmacOtp-Secret*` or `TOTP Seed` with a value. Looks at names and
+/// emptiness only, never at a value (for lists); settings that turn out broken show up
+/// as an error of [`Vault::otp`].
+pub fn has_otp(entry: &Entry) -> bool {
+    entry.fields.iter().any(|f| {
+        let n = f.name();
+        (n == F_OTP || n == F_SEED || n.starts_with(F_TIME_PREFIX) || n.starts_with(F_HMAC_PREFIX))
+            && !f.is_empty()
+    })
+}
+
 /// Read the settings of `entry` (see the module notes for the order).
 pub fn settings_of(entry: &Entry) -> Result<Option<OtpSettings>, OtpError> {
     if let Some(u) = get(entry, F_OTP) {

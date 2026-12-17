@@ -2,7 +2,7 @@
 //! saved bytes open to the same vault (D11, SECURITY_DESIGN.md "Saving" step 3).
 
 use kpz_kdbx::header::Version;
-use kpz_kdbx::{CancelToken, CompositeKey, Kdbx, SaveOptions};
+use kpz_kdbx::{CancelToken, CompositeKey, DerivedKey, Kdbx, SaveOptions};
 
 use crate::edit::GENERATOR;
 use crate::model::{Attachment, CustomData, Entry, Group, KeePassFile, Times};
@@ -89,18 +89,32 @@ impl Vault {
         self.save_with(key, options, Some(cancel))
     }
 
+    /// The refusals of a save that do not depend on the key: `UpgradeNotAllowed` and
+    /// `CannotConvertPool`. Lets a caller fail before it runs the KDF.
+    pub fn check_savable(&self, allow_upgrade: bool) -> Result<(), SaveError> {
+        if self.needs_upgrade() && !allow_upgrade {
+            return Err(SaveError::UpgradeNotAllowed);
+        }
+        if !self.pool_convertible() {
+            return Err(SaveError::CannotConvertPool);
+        }
+        Ok(())
+    }
+
+    /// Serialize and encrypt as KDBX 4.1 with a key derived beforehand (see
+    /// [`kpz_kdbx::save_derived`]): the file gets that key's KDF and seed, and no KDF runs.
+    pub fn save_derived(&self, key: &DerivedKey, allow_upgrade: bool) -> Result<Vec<u8>, SaveError> {
+        self.check_savable(allow_upgrade)?;
+        Ok(kpz_kdbx::save_derived(&self.to_kdbx4(), key)?)
+    }
+
     fn save_with(
         &self,
         key: &CompositeKey,
         options: &VaultSaveOptions,
         cancel: Option<&CancelToken>,
     ) -> Result<Vec<u8>, SaveError> {
-        if self.needs_upgrade() && !options.allow_upgrade {
-            return Err(SaveError::UpgradeNotAllowed);
-        }
-        if !self.pool_convertible() {
-            return Err(SaveError::CannotConvertPool);
-        }
+        self.check_savable(options.allow_upgrade)?;
         let kdbx = self.to_kdbx4();
         Ok(match cancel {
             Some(c) => kpz_kdbx::save_cancellable(&kdbx, key, &options.kdbx, c)?,
@@ -115,7 +129,7 @@ impl Vault {
     /// as a save writes it ([`Vault::to_kdbx4`]):
     /// binaries added since the file was read and no longer referenced are not written.
     pub fn verify_saved(&self, bytes: &[u8], key: &CompositeKey) -> Result<(), SaveError> {
-        self.verify_with(Vault::open(bytes, key)?)
+        self.verify_opened(&Vault::open(bytes, key)?)
     }
 
     /// [`Vault::verify_saved`] whose key derivation stops with
@@ -126,10 +140,12 @@ impl Vault {
         key: &CompositeKey,
         cancel: &CancelToken,
     ) -> Result<(), SaveError> {
-        self.verify_with(Vault::open_cancellable(bytes, key, cancel)?)
+        self.verify_opened(&Vault::open_cancellable(bytes, key, cancel)?)
     }
 
-    fn verify_with(&self, saved: Vault) -> Result<(), SaveError> {
+    /// The check of [`Vault::verify_saved`] on saved bytes the caller opened itself (for
+    /// example with [`Vault::open_with_cache`], with the key the save derived).
+    pub fn verify_opened(&self, saved: &Vault) -> Result<(), SaveError> {
         let expected = self.converted();
         if saved.counts() != expected.counts() || saved.ids() != expected.ids() {
             return Err(SaveError::VerifyFailed);
@@ -148,7 +164,7 @@ impl Vault {
                 })
                 .unwrap_or_default()
         };
-        if saved.to_document() != expected.to_document() || binaries(&saved) != binaries(&expected) {
+        if saved.to_document() != expected.to_document() || binaries(saved) != binaries(&expected) {
             return Err(SaveError::VerifyFailed);
         }
         Ok(())

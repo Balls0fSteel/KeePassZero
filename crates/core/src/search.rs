@@ -43,6 +43,20 @@ pub struct SearchOptions {
     pub exclude_expired: bool,
     /// The current time, for `exclude_expired`. With `None` no entry counts as expired.
     pub now: Option<Timestamp>,
+    /// Only entries of this group (the first group with this UUID). Entries of the recycle
+    /// bin are included when the group is the bin or inside it, whatever
+    /// `include_recycle_bin` says. An unknown UUID matches nothing.
+    pub group: Option<Uuid>,
+    /// With `group`: also the entries of its subgroups, at any depth.
+    pub include_subgroups: bool,
+    /// Only entries with this tag (whole tag; case and diacritics folded, as `tag:`).
+    pub tag: Option<String>,
+    /// Only entries with one-time-code settings ([`crate::otp::has_otp`]).
+    pub has_otp: bool,
+    /// Only entries with a passkey ([`crate::snapshot::has_passkey`]).
+    pub has_passkey: bool,
+    /// Only entries that expire at or before this time (expired ones included).
+    pub expires_before: Option<Timestamp>,
 }
 
 /// The field a term is restricted to.
@@ -294,10 +308,57 @@ impl Vault {
 
     fn search_items(&self, query: &Query, options: &SearchOptions) -> Vec<EntryItem<'_>> {
         let mut buf = Buf::default();
-        let mut out = self.entries(options.include_recycle_bin);
+        // The groups whose entries count, when the options name one.
+        let scope: Option<Vec<*const crate::model::Group>> = options.group.map(|id| {
+            let mut groups = Vec::new();
+            if let Some(g) = self.group(&id) {
+                if options.include_subgroups {
+                    subtree(g, &mut groups);
+                } else {
+                    groups.push(std::ptr::from_ref(g));
+                }
+            }
+            groups
+        });
+        let include_bin = options.include_recycle_bin
+            || options.group.is_some_and(|id| {
+                self.groups()
+                    .iter()
+                    .any(|g| g.group.uuid == Some(id) && g.in_recycle_bin)
+            });
+        let tag = options.tag.as_deref().map(|t| {
+            let mut folded = Zeroizing::new(String::with_capacity(t.len().saturating_mul(2)));
+            fold_into(t.trim(), &mut folded);
+            folded
+        });
+        let mut out = self.entries(include_bin);
         out.retain(|item| {
             let e = item.entry;
             if e.uuid.is_none() {
+                return false;
+            }
+            if let Some(groups) = &scope
+                && !groups.contains(&std::ptr::from_ref(item.group))
+            {
+                return false;
+            }
+            if options.has_otp && !crate::otp::has_otp(e) {
+                return false;
+            }
+            if options.has_passkey && !crate::snapshot::has_passkey(e) {
+                return false;
+            }
+            if let Some(before) = options.expires_before
+                && !e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= before)
+            {
+                return false;
+            }
+            if let Some(tag) = &tag
+                && !e.tags().iter().any(|t| {
+                    refold(t.trim(), &mut buf);
+                    buf.as_str() == tag.as_str()
+                })
+            {
                 return false;
             }
             if options.exclude_expired
@@ -309,6 +370,60 @@ impl Vault {
             query.matches(e, options.include_protected, &mut buf)
         });
         out
+    }
+}
+
+/// `g` and every group below it.
+fn subtree(g: &crate::model::Group, out: &mut Vec<*const crate::model::Group>) {
+    out.push(std::ptr::from_ref(g));
+    for c in &g.groups {
+        subtree(c, out);
+    }
+}
+
+/// One tag and how many entries carry it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TagCount {
+    /// As first written in the file (tags that differ only in case count as one).
+    pub name: String,
+    pub entries: usize,
+}
+
+impl std::fmt::Debug for TagCount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TagCount")
+            .field("entries", &self.entries)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Vault {
+    /// Every tag of the current entries (not history), with the number of entries that
+    /// carry it, sorted by folded name. Tags that fold to the same text (case,
+    /// diacritics) are one tag, named as first seen in document order. Entries in the
+    /// recycle bin count only with `include_recycle_bin`.
+    pub fn tag_counts(&self, include_recycle_bin: bool) -> Vec<TagCount> {
+        let mut found: std::collections::BTreeMap<String, TagCount> = std::collections::BTreeMap::new();
+        for item in self.entries(include_recycle_bin) {
+            let mut seen: Vec<String> = Vec::new();
+            for t in item.entry.tags() {
+                let t = t.trim();
+                let mut key = String::with_capacity(t.len().saturating_mul(2));
+                fold_into(t, &mut key);
+                if key.is_empty() || seen.contains(&key) {
+                    continue;
+                }
+                found
+                    .entry(key.clone())
+                    .and_modify(|c| c.entries = c.entries.saturating_add(1))
+                    .or_insert_with(|| TagCount {
+                        name: t.to_owned(),
+                        entries: 1,
+                    });
+                seen.push(key);
+            }
+        }
+        found.into_values().collect()
     }
 }
 

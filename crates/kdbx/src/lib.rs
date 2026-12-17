@@ -8,6 +8,7 @@
 
 pub mod blocks;
 pub mod crypto;
+pub mod derived;
 pub mod error;
 pub mod header;
 pub mod inner_header;
@@ -20,7 +21,8 @@ pub mod write;
 pub mod xml;
 
 pub use crypto::kdf::{CancelToken, argon2_worker_running};
+pub use derived::{CachedKey, DerivedKey};
 pub use error::{Damage, Error, Result, Unsupported};
 pub use keys::CompositeKey;
-pub use read::{Kdbx, gunzip, open, open_cancellable, read_header};
-pub use write::{SaveOptions, save, save_cancellable};
+pub use read::{Kdbx, Opened, gunzip, open, open_cancellable, open_with_cache, read_header};
+pub use write::{SaveOptions, save, save_cancellable, save_derived};

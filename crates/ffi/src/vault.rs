@@ -4,32 +4,135 @@
 //! makes the object safe to share, it is not a concurrency design. A poisoned mutex (a
 //! panic inside a call, which release builds turn into an abort anyway) gives `Internal`,
 //! never a panic across the FFI; `lock` still clears it.
+//!
+//! **The KDF runs outside the mutex.** `save`, `verify_saved` and `merge` take what they
+//! need under the lock (a copy of the key, the KDF to use), release it, run the KDF and
+//! decrypt or encrypt as far as that needs no vault, then take the lock again. So `lock`
+//! returns at once while a KDF runs; it also cancels that KDF (an internal token every
+//! derivation listens to), and the call returns `Locked` with what it derived wiped.
+//! `save` serializes the vault as it is when it takes the lock the second time (edits made
+//! meanwhile are included); if the credentials or KDF settings changed meanwhile it starts
+//! again.
+//!
+//! **Transformed keys are kept** (D20): the key that opened the file, and the one the last
+//! save used until `verify_saved` accepts its bytes. `verify_saved` and `merge` use them
+//! when the file's KDF fingerprint matches, so a save and its verification run the KDF
+//! once, and quick unlock can store the key (`quick_unlock_material`).
+//!
+//! Key material (composite key, transformed keys) lives in a page locked in RAM where the
+//! system allows ([`crate::locked`]).
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use kpz_kdbx::CompositeKey;
+use kpz_kdbx::crypto::kdf::Kdf;
+use kpz_kdbx::secret::{Key32, SecretBytes};
+use kpz_kdbx::{CachedKey, CompositeKey, DerivedKey};
 
 use crate::cancel::CancelToken;
 use crate::command::{Command, Credentials, EntryEdit, kdf, timestamp, uuid};
 use crate::error::VaultError;
+use crate::locked::{LockedKeys, Slot};
+use crate::quick::Material;
 use crate::records::{
     ApplyResult, DEFAULT_KDF, EntryDetail, EntrySummary, GroupInfo, MatchOptions, MergeReport,
-    NewVaultSettings, OtpCode, SaveOptions, SearchOptions, UrlMatch, VaultInfo,
+    NewVaultSettings, OtpCode, SaveOptions, SearchOptions, TagInfo, UnlockPath, UrlMatch, VaultInfo,
 };
 use crate::records::{CipherKind, CompressionKind};
 
+/// How often `save` starts again when the credentials or KDF settings change while its KDF
+/// runs, before it gives up with `Internal`.
+const SAVE_ATTEMPTS: usize = 3;
+
 struct State {
     vault: kpz_core::Vault,
-    /// The key the next save encrypts with.
-    key: CompositeKey,
+    /// The composite key (always), the file's transformed key (valid with `file_kdf`) and
+    /// the last save's (valid with `pending_kdf`).
+    keys: LockedKeys,
+    /// No password, key file or other part: saving is refused (anyone could open it).
+    key_empty: bool,
+    /// The KDF of the file the `File` key opens. `None` when there is no such file: a new
+    /// vault, or credentials changed and not yet saved and verified.
+    file_kdf: Option<Kdf>,
+    /// The KDF of the bytes the last `save` returned, until `verify_saved` accepts them.
+    pending_kdf: Option<Kdf>,
+    /// The composite key is known to give the `File` key. Not after a quick unlock that
+    /// skipped the KDF: the first save then checks it before it writes anything.
+    composite_checked: bool,
+    /// Moves on when the credentials or the KDF settings change.
+    key_epoch: u64,
     /// Moves on with every change (`apply`, a merge that changed something).
     revision: u64,
+    unlock: UnlockPath,
+}
+
+impl State {
+    fn new(vault: kpz_core::Vault, key: &CompositeKey, unlock: UnlockPath) -> Self {
+        let mut keys = LockedKeys::new();
+        keys.set(Slot::Composite, &key.compose());
+        State {
+            vault,
+            keys,
+            key_empty: key.is_empty(),
+            file_kdf: None,
+            pending_kdf: None,
+            composite_checked: true,
+            key_epoch: 0,
+            revision: 0,
+            unlock,
+        }
+    }
+
+    fn opened(opened: kpz_core::OpenedVault, key: &CompositeKey, unlock: UnlockPath) -> Self {
+        let mut s = State::new(opened.vault, key, unlock);
+        s.keys.set(Slot::File, opened.key.transformed());
+        s.file_kdf = Some(opened.key.kdf().clone());
+        s.composite_checked = opened.kdf_ran;
+        s
+    }
+
+    fn composite(&self) -> CompositeKey {
+        CompositeKey::from_composed(self.keys.get(Slot::Composite))
+    }
+
+    /// Copies of the kept transformed keys with their fingerprints, last save first.
+    fn cached(&self) -> Vec<([u8; 32], Key32)> {
+        let mut out = Vec::with_capacity(2);
+        if let Some(k) = &self.pending_kdf {
+            out.push((k.fingerprint(), self.keys.get(Slot::Pending)));
+        }
+        if let Some(k) = &self.file_kdf {
+            out.push((k.fingerprint(), self.keys.get(Slot::File)));
+        }
+        out
+    }
+}
+
+fn as_cached(keys: &[([u8; 32], Key32)]) -> Vec<CachedKey<'_>> {
+    keys.iter()
+        .map(|(fingerprint, transformed)| CachedKey {
+            fingerprint,
+            transformed,
+        })
+        .collect()
+}
+
+/// What a save takes from the vault before it releases the lock.
+struct SavePlan {
+    kdf: Kdf,
+    composite: Key32,
+    /// The file's key, reusable as it is (no new seed, same KDF).
+    reuse: Option<Key32>,
+    /// The file's KDF and key, when the composite key still has to be checked against it.
+    check: Option<(Kdf, Key32)>,
+    epoch: u64,
 }
 
 /// One open database. Every call after `lock` fails with `Locked`.
 #[derive(uniffi::Object)]
 pub struct Vault {
     state: Mutex<Option<State>>,
+    /// Cancelled by `lock`: every KDF this vault runs listens to it.
+    locked: kpz_kdbx::CancelToken,
 }
 
 impl std::fmt::Debug for Vault {
@@ -41,25 +144,10 @@ impl std::fmt::Debug for Vault {
 }
 
 impl Vault {
-    fn new(vault: kpz_core::Vault, key: CompositeKey) -> Arc<Self> {
+    fn new(state: State) -> Arc<Self> {
         Arc::new(Vault {
-            state: Mutex::new(Some(State {
-                vault,
-                key,
-                revision: 0,
-            })),
-        })
-    }
-
-    /// Open with or without a cancel token.
-    fn open_with(
-        bytes: &[u8],
-        key: &CompositeKey,
-        cancel: Option<&CancelToken>,
-    ) -> Result<kpz_core::Vault, VaultError> {
-        Ok(match cancel {
-            Some(c) => kpz_core::Vault::open_cancellable(bytes, key, &c.0)?,
-            None => kpz_core::Vault::open(bytes, key)?,
+            state: Mutex::new(Some(state)),
+            locked: kpz_kdbx::CancelToken::new(),
         })
     }
 
@@ -76,8 +164,65 @@ impl Vault {
         let mut guard = self.guard()?;
         f(guard.as_mut().ok_or(VaultError::Locked)?)
     }
-}
 
+    /// The token a KDF of this vault listens to: the caller's, and `lock`'s.
+    fn token(&self, cancel: Option<&CancelToken>) -> kpz_kdbx::CancelToken {
+        match cancel {
+            Some(c) => c.0.or(&self.locked),
+            None => self.locked.clone(),
+        }
+    }
+
+    /// A KDF stopped by `lock` reports `Locked`, not `Cancelled`.
+    fn stopped(&self, e: VaultError) -> VaultError {
+        if e == VaultError::Cancelled && self.locked.is_cancelled() {
+            VaultError::Locked
+        } else {
+            e
+        }
+    }
+
+    /// Whether the key material of this vault sits in memory locked against swapping
+    /// (best effort, see `crate::locked`). `false` once locked. Not exported to Swift.
+    pub fn key_memory_locked(&self) -> bool {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.keys.is_locked()))
+            .unwrap_or(false)
+    }
+
+    fn save_plan(&self, options: &SaveOptions) -> Result<SavePlan, VaultError> {
+        self.with(|s| {
+            s.vault.check_savable(options.allow_upgrade)?;
+            if s.key_empty {
+                return Err(VaultError::NoCredentials);
+            }
+            let mut kdf = s.vault.header().kdf.clone();
+            if options.renew_kdf_seed {
+                kdf.renew_seed()?;
+            }
+            kdf.check()?;
+            let file_fits = s
+                .file_kdf
+                .as_ref()
+                .is_some_and(|f| f.fingerprint() == kdf.fingerprint());
+            let check = if s.composite_checked {
+                None
+            } else {
+                let file = s.file_kdf.clone().ok_or(VaultError::Internal)?;
+                Some((file, s.keys.get(Slot::File)))
+            };
+            Ok(SavePlan {
+                reuse: (file_fits && s.composite_checked).then(|| s.keys.get(Slot::File)),
+                kdf,
+                composite: s.keys.get(Slot::Composite),
+                check,
+                epoch: s.key_epoch,
+            })
+        })
+    }
+}
 #[uniffi::export]
 impl Vault {
     /// Decrypt and read `bytes` (a KDBX 3.1 or 4.x file) with `credentials`. Runs the KDF:
@@ -89,8 +234,39 @@ impl Vault {
         cancel: Option<Arc<CancelToken>>,
     ) -> Result<Arc<Self>, VaultError> {
         let key = credentials.into_key()?;
-        let vault = Vault::open_with(&bytes, &key, cancel.as_deref())?;
-        Ok(Vault::new(vault, key))
+        let cancel = cancel.as_deref().map(|c| &c.0);
+        let opened = kpz_core::Vault::open_with_cache(&bytes, &key, &[], cancel)?;
+        Ok(Vault::new(State::opened(opened, &key, UnlockPath::Credentials)))
+    }
+
+    /// Open with quick-unlock material from `quick_unlock_material` (format: the `quick`
+    /// module). When the file's KDF still has the fingerprint in the material, its
+    /// transformed key opens the file and no KDF runs; otherwise the KDF runs on its
+    /// composite key (cancellable as in `open`). `unlock_path` tells which happened; after
+    /// `QuickUnlockWithKdf` store `quick_unlock_material()` again. Material that is
+    /// malformed, from another database or stale (the credentials changed) gives
+    /// `WrongKey`: fall back to the full credentials.
+    #[uniffi::constructor(default(cancel = None))]
+    pub fn open_with_quick_unlock(
+        bytes: Vec<u8>,
+        material: SecretBytes,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<Arc<Self>, VaultError> {
+        let m = Material::parse(material.as_bytes()).ok_or(VaultError::WrongKey)?;
+        drop(material);
+        let key = CompositeKey::from_composed(m.composite.clone());
+        let cached = [CachedKey {
+            fingerprint: &m.fingerprint,
+            transformed: &m.transformed,
+        }];
+        let cancel = cancel.as_deref().map(|c| &c.0);
+        let opened = kpz_core::Vault::open_with_cache(&bytes, &key, &cached, cancel)?;
+        let path = if opened.kdf_ran {
+            UnlockPath::QuickUnlockWithKdf
+        } else {
+            UnlockPath::QuickUnlockWithoutKdf
+        };
+        Ok(Vault::new(State::opened(opened, &key, path)))
     }
 
     /// A new, empty KDBX 4.1 database. Nothing is written until `save`.
@@ -112,7 +288,32 @@ impl Vault {
             compression: settings.compression.unwrap_or(CompressionKind::Gzip).into(),
         };
         let vault = kpz_core::Vault::create(db, now)?;
-        Ok(Vault::new(vault, key))
+        Ok(Vault::new(State::new(vault, &key, UnlockPath::Credentials)))
+    }
+
+    /// How this vault was opened.
+    pub fn unlock_path(&self) -> Result<UnlockPath, VaultError> {
+        self.with(|s| Ok(s.unlock))
+    }
+
+    /// The material quick unlock wraps (D20; format: the `quick` module): the composite
+    /// key, the transformed key of the file on disk and its KDF fingerprint. Wrap it and
+    /// drop the `Data` at once. Refresh the stored copy after a full unlock, after
+    /// `QuickUnlockWithKdf`, and after a save that `verify_saved` accepted (a save draws a
+    /// new KDF seed). `NotFound` while no file matches the key (a new vault, or credentials
+    /// changed and not yet saved); `NoCredentials` for a database without credentials.
+    pub fn quick_unlock_material(&self) -> Result<SecretBytes, VaultError> {
+        self.with(|s| {
+            if s.key_empty {
+                return Err(VaultError::NoCredentials);
+            }
+            let kdf = s.file_kdf.as_ref().ok_or(VaultError::NotFound)?;
+            Ok(Material::encode(
+                &s.keys.get(Slot::Composite),
+                &s.keys.get(Slot::File),
+                &kdf.fingerprint(),
+            ))
+        })
     }
 
     pub fn info(&self) -> Result<VaultInfo, VaultError> {
@@ -126,14 +327,37 @@ impl Vault {
 
     /// Entries matching `query` in document order; an empty query lists every entry (the
     /// recycle bin's only with `include_recycle_bin`).
+    ///
+    /// The options also give the sidebar's lists: one group (`group_id`, optionally with
+    /// `include_subgroups`), the recycle bin (its id as `group_id`), a tag, one-time
+    /// codes, passkeys, and entries expiring before a time.
     pub fn entries(&self, query: String, options: SearchOptions) -> Result<Vec<EntrySummary>, VaultError> {
+        let core = options.to_core()?;
         self.with(|s| {
+            if let Some(g) = &core.group
+                && s.vault.group(g).is_none()
+            {
+                return Err(VaultError::NotFound);
+            }
             // An empty query matches every entry the options allow. Only hits are
             // snapshotted.
             Ok(s.vault
-                .search_snapshots(&query, &(&options).into())
+                .search_snapshots(&query, &core)
                 .iter()
                 .map(EntrySummary::from)
+                .collect())
+        })
+    }
+
+    /// Every tag of the entries with its entry count, sorted by name (case and diacritics
+    /// ignored). Entries in the recycle bin count only with `include_recycle_bin`.
+    #[uniffi::method(default(include_recycle_bin = false))]
+    pub fn tags(&self, include_recycle_bin: bool) -> Result<Vec<TagInfo>, VaultError> {
+        self.with(|s| {
+            Ok(s.vault
+                .tag_counts(include_recycle_bin)
+                .into_iter()
+                .map(TagInfo::from)
                 .collect())
         })
     }
@@ -252,7 +476,10 @@ impl Vault {
                     deletion = Some(v.delete_entry(&uuid(&entry_id)?, now)?);
                 }
                 Command::EmptyRecycleBin => v.empty_recycle_bin(now)?,
-                Command::SetKdf { kdf: settings } => v.set_kdf(kdf(settings)?, now),
+                Command::SetKdf { kdf: settings } => {
+                    v.set_kdf(kdf(settings)?, now);
+                    s.key_epoch = s.key_epoch.wrapping_add(1);
+                }
                 Command::SetCipher { cipher } => v.set_cipher(cipher.into(), now),
                 Command::SetCompression { compression } => v.set_compression(compression.into(), now),
                 Command::ChangeCredentials { credentials } => {
@@ -261,7 +488,15 @@ impl Vault {
                         return Err(VaultError::NoCredentials);
                     }
                     v.credentials_changed(now);
-                    s.key = key;
+                    s.keys.set(Slot::Composite, &key.compose());
+                    s.key_empty = false;
+                    // No file opens with the new key until a save is verified.
+                    s.file_kdf = None;
+                    s.pending_kdf = None;
+                    s.keys.clear(Slot::File);
+                    s.keys.clear(Slot::Pending);
+                    s.composite_checked = true;
+                    s.key_epoch = s.key_epoch.wrapping_add(1);
                 }
             }
             s.revision = s.revision.saturating_add(1);
@@ -275,50 +510,104 @@ impl Vault {
 
     /// Serialize and encrypt as KDBX 4.1. Before the bytes replace a file, write them to a
     /// temporary file, read them back and pass them to `verify_saved` (D11) with no edit in
-    /// between. Cancelling `cancel` ends the key derivation with `Cancelled`.
+    /// between. Cancelling `cancel` ends the key derivation with `Cancelled`; `lock` during
+    /// the save ends it with `Locked`. The KDF runs without holding the vault, so `lock` and
+    /// reads do not wait for it.
     #[uniffi::method(default(cancel = None))]
     pub fn save(
         &self,
         options: SaveOptions,
         cancel: Option<Arc<CancelToken>>,
     ) -> Result<Vec<u8>, VaultError> {
-        self.with(|s| {
-            let opts = kpz_core::VaultSaveOptions {
-                kdbx: kpz_kdbx::SaveOptions {
-                    renew_kdf_seed: options.renew_kdf_seed,
-                },
-                allow_upgrade: options.allow_upgrade,
+        let token = self.token(cancel.as_deref());
+        token.check().map_err(|e| self.stopped(e.into()))?;
+        for _ in 0..SAVE_ATTEMPTS {
+            let plan = self.save_plan(&options)?;
+            // Outside the lock: the KDF runs here.
+            let composite = CompositeKey::from_composed(plan.composite);
+            let checked_now = match plan.check {
+                Some((file_kdf, file_key)) => {
+                    // After a quick unlock that skipped the KDF, prove that the stored
+                    // composite key gives the file's key before writing with it: a wrong
+                    // one would write a file the user's credentials do not open.
+                    let derived = DerivedKey::derive(file_kdf, &composite, Some(&token))
+                        .map_err(|e| self.stopped(e.into()))?;
+                    if derived.transformed().as_slice() != file_key.as_slice() {
+                        return Err(VaultError::WrongKey);
+                    }
+                    true
+                }
+                None => false,
             };
-            Ok(match &cancel {
-                Some(c) => s.vault.save_cancellable(&s.key, &opts, &c.0)?,
-                None => s.vault.save(&s.key, &opts)?,
-            })
-        })
+            let derived = match plan.reuse {
+                Some(key) => DerivedKey::from_parts(plan.kdf, key),
+                None => DerivedKey::derive(plan.kdf, &composite, Some(&token))
+                    .map_err(|e| self.stopped(e.into()))?,
+            };
+            drop(composite);
+            let saved = self.with_mut(|s| {
+                if checked_now {
+                    s.composite_checked = true;
+                }
+                if s.key_epoch != plan.epoch {
+                    // Credentials or KDF settings changed meanwhile: derive again.
+                    return Ok(None);
+                }
+                let bytes = s.vault.save_derived(&derived, options.allow_upgrade)?;
+                s.keys.set(Slot::Pending, derived.transformed());
+                s.pending_kdf = Some(derived.kdf().clone());
+                Ok(Some(bytes))
+            })?;
+            if let Some(bytes) = saved {
+                return Ok(bytes);
+            }
+        }
+        Err(VaultError::Internal)
     }
 
     /// Check that `bytes` (a saved file, read back) open with this vault's key to exactly
     /// this vault. `SaveFailed` when they do not; `Cancelled` when `cancel` stopped the key
-    /// derivation (nothing was checked: the file must not replace the old one).
+    /// derivation (nothing was checked: the file must not replace the old one); `Locked`
+    /// when the vault was locked meanwhile. Bytes from the last `save` open with the key
+    /// that save derived (their KDF fingerprint matches), so no second KDF runs. Once they
+    /// pass, they are the vault's file: `quick_unlock_material` describes them.
     #[uniffi::method(default(cancel = None))]
     pub fn verify_saved(&self, bytes: Vec<u8>, cancel: Option<Arc<CancelToken>>) -> Result<(), VaultError> {
-        self.with(|s| {
-            let result = match &cancel {
-                Some(c) => s.vault.verify_saved_cancellable(&bytes, &s.key, &c.0),
-                None => s.vault.verify_saved(&bytes, &s.key),
-            };
-            result.map_err(|e| match e {
-                kpz_core::SaveError::Kdbx(kpz_kdbx::Error::Cancelled) => VaultError::Cancelled,
+        let token = self.token(cancel.as_deref());
+        token.check().map_err(|e| self.stopped(e.into()))?;
+        let (composite, cached, epoch) = self.with(|s| Ok((s.composite(), s.cached(), s.key_epoch)))?;
+        let opened = kpz_core::Vault::open_with_cache(&bytes, &composite, &as_cached(&cached), Some(&token))
+            .map_err(|e| match e {
+                kpz_kdbx::Error::Cancelled => self.stopped(VaultError::Cancelled),
                 // Bytes that do not open are a failed save, not a wrong password.
+                _ => VaultError::SaveFailed,
+            })?;
+        drop((composite, cached));
+        self.with_mut(|s| {
+            if s.key_epoch != epoch {
+                return Err(VaultError::SaveFailed);
+            }
+            s.vault.verify_opened(&opened.vault).map_err(|e| match e {
                 kpz_core::SaveError::Kdbx(_) => VaultError::SaveFailed,
                 other => other.into(),
-            })
+            })?;
+            s.keys.set(Slot::File, opened.key.transformed());
+            s.file_kdf = Some(opened.key.kdf().clone());
+            s.pending_kdf = None;
+            s.keys.clear(Slot::Pending);
+            if opened.kdf_ran {
+                s.composite_checked = true;
+            }
+            Ok(())
         })
     }
 
     /// Merge another copy of the database (the file as it is now on disk) into this one.
     /// `other_credentials`: `nil` to open it with this vault's key. The key this vault
     /// saves with does not change; use `ChangeCredentials` to adopt new ones. Cancelling
-    /// `cancel` ends the key derivation with `Cancelled` and changes nothing.
+    /// `cancel` ends the key derivation with `Cancelled` and changes nothing. The other
+    /// copy is opened without holding the vault; with this vault's key, a copy whose KDF
+    /// is unchanged opens without running the KDF.
     #[uniffi::method(default(cancel = None))]
     pub fn merge(
         &self,
@@ -329,10 +618,17 @@ impl Vault {
     ) -> Result<MergeReport, VaultError> {
         let now = timestamp(now_unix)?;
         let other_key = other_credentials.map(Credentials::into_key).transpose()?;
+        let token = self.token(cancel.as_deref());
+        token.check().map_err(|e| self.stopped(e.into()))?;
+        let (key, cached) = match other_key {
+            Some(k) => (k, Vec::new()),
+            None => self.with(|s| Ok((s.composite(), s.cached())))?,
+        };
+        let other = kpz_core::Vault::open_with_cache(&other_bytes, &key, &as_cached(&cached), Some(&token))
+            .map_err(|e| self.stopped(e.into()))?;
+        drop((key, cached));
         self.with_mut(|s| {
-            let key = other_key.as_ref().unwrap_or(&s.key);
-            let other = Vault::open_with(&other_bytes, key, cancel.as_deref())?;
-            let report = s.vault.merge(&other, now)?;
+            let report = s.vault.merge(&other.vault, now)?;
             if report.changed() {
                 s.revision = s.revision.saturating_add(1);
             }
@@ -345,8 +641,11 @@ impl Vault {
         self.with(|s| Ok(s.revision))
     }
 
-    /// Drop the decrypted database and the key. Every later call fails with `Locked`.
+    /// Drop the decrypted database and the keys (wiped). Every later call fails with
+    /// `Locked`. Returns at once even while a save, verify or merge runs its KDF: that KDF
+    /// is cancelled and the call returns `Locked`.
     pub fn lock(&self) {
+        self.locked.cancel();
         let mut guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = None;
     }

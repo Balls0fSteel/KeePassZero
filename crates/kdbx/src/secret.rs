@@ -13,6 +13,16 @@ use crate::error::Result;
 /// A 32-byte key, wiped on drop.
 pub type Key32 = Zeroizing<[u8; 32]>;
 
+/// A [`Key32`] holding a copy of `bytes`; `None` unless they are exactly 32 bytes.
+pub fn key32(bytes: &[u8]) -> Option<Key32> {
+    let mut key = Zeroizing::new([0u8; 32]);
+    if bytes.len() != 32 {
+        return None;
+    }
+    key.copy_from_slice(bytes);
+    Some(key)
+}
+
 /// Secret bytes (decrypted payload, binaries, key material). Wiped on drop.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretBytes(Zeroizing<Vec<u8>>);

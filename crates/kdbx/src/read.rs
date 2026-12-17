@@ -4,6 +4,7 @@ use crate::blocks::{hmac_block_key, read_hashed_blocks, read_hmac_blocks};
 use crate::crypto::cipher::Cipher;
 use crate::crypto::inner_stream::InnerStream;
 use crate::crypto::kdf::CancelToken;
+use crate::derived::{CachedKey, DerivedKey};
 use crate::error::{Damage, Error, Result};
 use crate::header::{Compression, OuterHeader};
 use crate::inner_header::InnerHeader;
@@ -39,24 +40,61 @@ pub fn read_header(bytes: &[u8]) -> Result<OuterHeader> {
 /// stream start bytes (`WrongKey`), hashed blocks, gunzip, XML; the header hash stored in
 /// `Meta/HeaderHash` is checked when present (`Damaged`).
 pub fn open(bytes: &[u8], key: &CompositeKey) -> Result<Kdbx> {
-    open_with(bytes, key, None)
+    open_with_cache(bytes, key, &[], None).map(|o| o.kdbx)
 }
 
 /// [`open`] whose key derivation stops with [`Error::Cancelled`] once `cancel` is cancelled
 /// (see [`crate::crypto::kdf::Kdf::transform_cancellable`]). A token cancelled before the
 /// call returns `Cancelled` before any work.
 pub fn open_cancellable(bytes: &[u8], key: &CompositeKey, cancel: &CancelToken) -> Result<Kdbx> {
-    cancel.check()?;
-    open_with(bytes, key, Some(cancel))
+    open_with_cache(bytes, key, &[], Some(cancel)).map(|o| o.kdbx)
 }
 
-fn open_with(bytes: &[u8], key: &CompositeKey, cancel: Option<&CancelToken>) -> Result<Kdbx> {
-    let header = OuterHeader::parse(bytes)?;
-    if header.version.major >= 4 {
-        open4(bytes, key, header, cancel)
-    } else {
-        open3(bytes, key, header, cancel)
+/// What [`open_with_cache`] read, and the key it read it with.
+pub struct Opened {
+    pub kdbx: Kdbx,
+    /// The file's KDF and the transformed key that opened it.
+    pub key: DerivedKey,
+    /// The KDF ran (no cached key fitted the file's KDF).
+    pub kdf_ran: bool,
+}
+
+impl std::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Opened")
+            .field("kdf_ran", &self.kdf_ran)
+            .finish_non_exhaustive()
     }
+}
+
+/// [`open`] that also returns the transformed key, and skips the KDF when one of `cached`
+/// has the fingerprint of the file's KDF (its transformed key is then used as it is: a
+/// wrong one gives `WrongKey`, never a second try with `key`). Otherwise the KDF runs on
+/// `key`, stopping with `Cancelled` once `cancel` is cancelled (a token cancelled before
+/// the call returns `Cancelled` before any work).
+pub fn open_with_cache(
+    bytes: &[u8],
+    key: &CompositeKey,
+    cached: &[CachedKey<'_>],
+    cancel: Option<&CancelToken>,
+) -> Result<Opened> {
+    if let Some(c) = cancel {
+        c.check()?;
+    }
+    let src = KeySource { key, cached, cancel };
+    let header = OuterHeader::parse(bytes)?;
+    let (kdbx, key, kdf_ran) = if header.version.major >= 4 {
+        open4(bytes, header, &src)?
+    } else {
+        open3(bytes, header, &src)?
+    };
+    Ok(Opened { kdbx, key, kdf_ran })
+}
+
+struct KeySource<'a> {
+    key: &'a CompositeKey,
+    cached: &'a [CachedKey<'a>],
+    cancel: Option<&'a CancelToken>,
 }
 
 fn sha256(parts: &[&[u8]]) -> Zeroizing<[u8; 32]> {
@@ -67,25 +105,24 @@ fn sha256(parts: &[&[u8]]) -> Zeroizing<[u8; 32]> {
     Zeroizing::new(h.finalize().into())
 }
 
-/// Composite key -> transformed key through the header's KDF.
-fn transformed_key(
-    header: &OuterHeader,
-    key: &CompositeKey,
-    cancel: Option<&CancelToken>,
-) -> Result<Zeroizing<[u8; 32]>> {
-    let composite = key.compose();
-    match cancel {
-        Some(c) => header.kdf.transform_cancellable(&composite, c),
-        None => header.kdf.transform(&composite),
+/// The transformed key for the header's KDF: a cached one with the same fingerprint, or
+/// the KDF run on the composite key. `true` when the KDF ran.
+fn transformed_key(header: &OuterHeader, src: &KeySource<'_>) -> Result<(DerivedKey, bool)> {
+    let fingerprint = header.kdf.fingerprint();
+    if let Some(c) = src.cached.iter().find(|c| *c.fingerprint == fingerprint) {
+        let key = DerivedKey {
+            kdf: header.kdf.clone(),
+            transformed: c.transformed.clone(),
+            from_empty: src.key.is_empty(),
+        };
+        return Ok((key, false));
     }
+    Ok((DerivedKey::derive(header.kdf.clone(), src.key, src.cancel)?, true))
 }
 
-fn open4(
-    bytes: &[u8],
-    key: &CompositeKey,
-    header: OuterHeader,
-    cancel: Option<&CancelToken>,
-) -> Result<Kdbx> {
+type ReadOutcome = (Kdbx, DerivedKey, bool);
+
+fn open4(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadOutcome> {
     let header_bytes = bytes
         .get(..header.header_len)
         .ok_or(Error::damaged("header: truncated"))?;
@@ -104,7 +141,8 @@ fn open4(
         return Err(Error::damaged("header hash"));
     }
 
-    let transformed = transformed_key(&header, key, cancel)?;
+    let (derived, kdf_ran) = transformed_key(&header, src)?;
+    let transformed = derived.transformed();
 
     // Base HMAC key: SHA-512(master seed || transformed key || 0x01).
     let mut h = Sha512::new();
@@ -122,7 +160,6 @@ fn open4(
 
     let ciphertext = read_hmac_blocks(body, &base)?;
     let cipher_key = sha256(&[&header.master_seed, transformed.as_slice()]);
-    drop(transformed);
     let plain = header.cipher.decrypt(&cipher_key, &header.iv, &ciphertext)?;
     drop(ciphertext);
     drop(cipher_key);
@@ -135,19 +172,15 @@ fn open4(
         .get(used..)
         .ok_or(Error::damaged("inner header: truncated"))?;
     let document = crate::xml::parse(xml, &mut stream)?;
-    Ok(Kdbx {
+    let kdbx = Kdbx {
         header,
         inner_header: Some(inner),
         document,
-    })
+    };
+    Ok((kdbx, derived, kdf_ran))
 }
 
-fn open3(
-    bytes: &[u8],
-    key: &CompositeKey,
-    header: OuterHeader,
-    cancel: Option<&CancelToken>,
-) -> Result<Kdbx> {
+fn open3(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadOutcome> {
     let header_bytes = bytes
         .get(..header.header_len)
         .ok_or(Error::damaged("header: truncated"))?;
@@ -175,9 +208,8 @@ fn open3(
         return Err(Error::damaged("payload: truncated"));
     }
 
-    let transformed = transformed_key(&header, key, cancel)?;
-    let cipher_key = sha256(&[&header.master_seed, transformed.as_slice()]);
-    drop(transformed);
+    let (derived, kdf_ran) = transformed_key(&header, src)?;
+    let cipher_key = sha256(&[&header.master_seed, derived.transformed().as_slice()]);
     // Without a MAC, a bad padding is how a wrong key shows up.
     let plain = match header.cipher.decrypt(&cipher_key, &header.iv, ciphertext) {
         Ok(p) => p,
@@ -213,11 +245,12 @@ fn open3(
         }
     }
 
-    Ok(Kdbx {
+    let kdbx = Kdbx {
         header,
         inner_header: None,
         document,
-    })
+    };
+    Ok((kdbx, derived, kdf_ran))
 }
 
 /// Gunzip when the header says so. Sizes stored in the stream are never trusted: output

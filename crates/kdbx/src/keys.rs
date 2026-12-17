@@ -23,11 +23,24 @@ pub struct CompositeKey {
     key_file: Option<Key32>,
     /// Reserved when first used, so pushes do not move key parts and leave copies.
     extra: Vec<Key32>,
+    /// The result of [`CompositeKey::compose`] from an earlier key (see
+    /// [`CompositeKey::from_composed`]); when set, the parts above are not used.
+    composed: Option<Key32>,
 }
 
 impl CompositeKey {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A key whose [`CompositeKey::compose`] gives `composed`: the value an earlier key
+    /// composed to (quick unlock keeps that, never the password). Such a key is complete:
+    /// parts added to it later are ignored. It counts as not empty.
+    pub fn from_composed(composed: Key32) -> Self {
+        CompositeKey {
+            composed: Some(composed),
+            ..Self::default()
+        }
     }
 
     /// Password as entered: UTF-8 bytes, no normalization.
@@ -61,11 +74,15 @@ impl CompositeKey {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.password.is_none() && self.key_file.is_none() && self.extra.is_empty()
+        self.password.is_none() && self.key_file.is_none() && self.extra.is_empty() && self.composed.is_none()
     }
 
-    /// SHA-256 over the parts in order: password, key file, extra.
+    /// SHA-256 over the parts in order: password, key file, extra (or the value given to
+    /// [`CompositeKey::from_composed`]).
     pub fn compose(&self) -> Key32 {
+        if let Some(c) = &self.composed {
+            return c.clone();
+        }
         let mut h = Sha256::new();
         if let Some(p) = &self.password {
             h.update(p.as_slice());
@@ -82,11 +99,14 @@ impl CompositeKey {
 
 impl std::fmt::Debug for CompositeKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CompositeKey")
-            .field("password", &self.password.is_some())
+        let mut d = f.debug_struct("CompositeKey");
+        d.field("password", &self.password.is_some())
             .field("key_file", &self.key_file.is_some())
-            .field("extra", &self.extra.len())
-            .finish()
+            .field("extra", &self.extra.len());
+        if self.composed.is_some() {
+            d.field("composed", &true);
+        }
+        d.finish()
     }
 }
 
@@ -444,6 +464,19 @@ mod tests {
         assert_eq!(k.compose().to_vec(), h.finalize().to_vec());
         let dbg = format!("{k:?}");
         assert_eq!(dbg, "CompositeKey { password: true, key_file: false, extra: 1 }");
+    }
+
+    #[test]
+    fn from_composed_gives_the_same_key_and_hides_it() {
+        let k = CompositeKey::new().with_password(b"password");
+        let c = CompositeKey::from_composed(k.compose());
+        assert_eq!(c.compose().to_vec(), k.compose().to_vec());
+        assert!(!c.is_empty());
+        let dbg = format!("{c:?}");
+        assert_eq!(
+            dbg,
+            "CompositeKey { password: false, key_file: false, extra: 0, composed: true }"
+        );
     }
 
     #[test]

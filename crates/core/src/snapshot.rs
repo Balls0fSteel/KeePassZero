@@ -20,6 +20,17 @@ pub const USER_NAME: &str = "UserName";
 pub const PASSWORD: &str = "Password";
 pub const URL: &str = "URL";
 pub const NOTES: &str = "Notes";
+/// The field that marks a passkey (KeePassXC's convention, D14).
+pub const PASSKEY_PRIVATE_KEY: &str = "KPEX_PASSKEY_PRIVATE_KEY_PEM";
+
+/// Whether `entry` holds a passkey (a non-empty [`PASSKEY_PRIVATE_KEY`] field). Looks at
+/// the name and emptiness only.
+pub fn has_passkey(entry: &Entry) -> bool {
+    entry
+        .fields
+        .iter()
+        .any(|f| f.name() == PASSKEY_PRIVATE_KEY && !f.is_empty())
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct FieldInfo {
@@ -69,6 +80,10 @@ pub struct EntrySnapshot {
     pub usage_count: Option<u64>,
     pub history_count: usize,
     pub in_recycle_bin: bool,
+    /// One-time-code settings are present ([`crate::otp::has_otp`]).
+    pub has_otp: bool,
+    /// A passkey is present ([`has_passkey`]).
+    pub has_passkey: bool,
 }
 
 #[derive(Clone)]
@@ -83,8 +98,11 @@ pub struct GroupSnapshot {
     pub icon_id: Option<u32>,
     pub custom_icon: Option<Uuid>,
     pub tags: Vec<String>,
+    /// Direct children only.
     pub entry_count: usize,
     pub group_count: usize,
+    /// Entries in this group and all its subgroups.
+    pub total_entry_count: usize,
     pub is_recycle_bin: bool,
     pub in_recycle_bin: bool,
     pub expires_at: Option<Timestamp>,
@@ -205,12 +223,21 @@ impl EntrySnapshot {
             usage_count: times.and_then(|t| t.usage_count),
             history_count: e.history().len(),
             in_recycle_bin: item.in_recycle_bin,
+            has_otp: crate::otp::has_otp(e),
+            has_passkey: has_passkey(e),
         }
     }
 
     pub fn field(&self, name: &str) -> Option<&FieldInfo> {
         self.fields.iter().find(|f| f.name == name)
     }
+}
+
+/// Entries in `g` and all its subgroups (not history).
+fn total_entries(g: &Group) -> usize {
+    g.groups
+        .iter()
+        .fold(g.entries.len(), |n, c| n.saturating_add(total_entries(c)))
 }
 
 impl GroupSnapshot {
@@ -234,6 +261,7 @@ impl GroupSnapshot {
             tags: owned(g.tags()),
             entry_count: g.entries.len(),
             group_count: g.groups.len(),
+            total_entry_count: total_entries(g),
             is_recycle_bin: recycle_bin.is_some() && g.uuid == recycle_bin,
             in_recycle_bin: item.in_recycle_bin,
             expires_at,
@@ -267,6 +295,8 @@ impl std::fmt::Debug for EntrySnapshot {
             .field("fields", &self.fields)
             .field("attachments", &self.attachments)
             .field("history_count", &self.history_count)
+            .field("has_otp", &self.has_otp)
+            .field("has_passkey", &self.has_passkey)
             .finish_non_exhaustive()
     }
 }
@@ -278,6 +308,7 @@ impl std::fmt::Debug for GroupSnapshot {
             .field("depth", &self.depth)
             .field("entry_count", &self.entry_count)
             .field("group_count", &self.group_count)
+            .field("total_entry_count", &self.total_entry_count)
             .finish_non_exhaustive()
     }
 }
