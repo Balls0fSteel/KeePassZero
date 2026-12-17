@@ -215,7 +215,7 @@ fn generate_and_strength() {
     assert!(!s.contains("password\n"), "the password is never printed");
     let out = kpz(&["strength"], Some(&pw));
     assert!(
-        text(&out.stdout).contains("rating\tVery"),
+        text(&out.stdout).contains("rating\tVeryStrong"),
         "a generated password rates high"
     );
     assert!(kpz(&["generate", "extra"], None).status.code() == Some(1));
