@@ -6,8 +6,8 @@ use crate::secret::{Key32, SecretBytes};
 use crate::variant::{VariantDictionary, VariantValue};
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
@@ -16,6 +16,57 @@ const AES_ROUNDS_PER_POLL: u64 = 1 << 16;
 
 /// How often a caller waiting for Argon2 looks at the cancel token.
 const ARGON2_POLL: Duration = Duration::from_millis(50);
+
+/// The one slot for a cancellable Argon2 worker: `true` while a worker thread lives. A
+/// cancelled run abandons its worker, which keeps a copy of the composite key, the Argon2
+/// memory and finally the transformed key until its run ends. Allowing one worker per
+/// process bounds that to one run's worth of memory, however often the user cancels and
+/// retries.
+static ARGON2_SLOT: Mutex<bool> = Mutex::new(false);
+static ARGON2_SLOT_FREED: Condvar = Condvar::new();
+
+/// Test-only count of live workers and the highest count seen.
+#[cfg(test)]
+static LIVE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+static MAX_LIVE_WORKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Is a cancellable Argon2 worker still running? While it is, a copy of a composite key,
+/// Argon2 memory derived from it, or a transformed key may still be in this process's
+/// memory, even after the caller was cancelled and the vault dropped. Once it returns
+/// `false`, the worker has wiped and freed them.
+pub fn argon2_worker_running() -> bool {
+    *ARGON2_SLOT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Holding the Argon2 worker slot. Dropping it (also when the worker panics) frees the slot
+/// and wakes waiting runs.
+struct Argon2Slot;
+
+impl Argon2Slot {
+    /// Waits for the slot, looking at `cancel` every [`ARGON2_POLL`].
+    fn acquire(cancel: &CancelToken) -> Result<Self> {
+        let mut busy = ARGON2_SLOT.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if !*busy {
+                *busy = true;
+                return Ok(Argon2Slot);
+            }
+            cancel.check()?;
+            busy = ARGON2_SLOT_FREED
+                .wait_timeout(busy, ARGON2_POLL)
+                .map(|(guard, _)| guard)
+                .unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+}
+
+impl Drop for Argon2Slot {
+    fn drop(&mut self) {
+        *ARGON2_SLOT.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        ARGON2_SLOT_FREED.notify_all();
+    }
+}
 
 /// A flag that asks a running key derivation to stop. Clones share the flag, so one clone
 /// can be handed to the thread that opens or saves and another kept to cancel it.
@@ -342,22 +393,36 @@ impl Kdf {
     /// at once and abandons the worker, which keeps burning CPU (and holding its memory)
     /// until its run ends, then drops its result. Its buffers, the copy of the composite
     /// key and the result are wiped when dropped.
+    ///
+    /// At most one such worker lives per process: a run that finds an earlier (abandoned)
+    /// worker still busy waits for it to end, still looking at its own token, and only then
+    /// starts its own. [`argon2_worker_running`] tells whether a worker is alive.
     pub fn transform_cancellable(&self, composite: &Key32, cancel: &CancelToken) -> Result<Key32> {
         cancel.check()?;
         match self {
             Kdf::Aes { .. } => self.derive(composite, Some(cancel)),
             Kdf::Argon2 { .. } => {
+                let slot = Argon2Slot::acquire(cancel)?;
                 let kdf = self.clone();
                 let key: Key32 = Zeroizing::new(**composite);
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let worker = std::thread::Builder::new()
                     .name("kpz-argon2".into())
                     .spawn(move || {
+                        // Locals drop in reverse order, also on a panic: the key copy, the
+                        // KDF (salt, secret) and an unsent result are wiped before the slot
+                        // is freed.
+                        let _slot = slot;
+                        #[cfg(test)]
+                        let _live = LiveWorker::new();
+                        let kdf = kdf;
+                        let key = key;
                         // The receiver may be gone (cancelled): the result is then dropped.
                         let _ = tx.send(kdf.derive(&key, None));
                     });
                 if worker.is_err() {
-                    // No thread to be had: run here, without cancellation.
+                    // No thread to be had (the closure and with it the slot are dropped):
+                    // run here, without cancellation.
                     return self.derive(composite, None);
                 }
                 loop {
@@ -442,6 +507,26 @@ impl Kdf {
                 Ok(out)
             }
         }
+    }
+}
+
+/// Test-only marker of a live worker thread, counted in [`LIVE_WORKERS`].
+#[cfg(test)]
+struct LiveWorker;
+
+#[cfg(test)]
+impl LiveWorker {
+    fn new() -> Self {
+        let now = LIVE_WORKERS.fetch_add(1, Ordering::SeqCst) + 1;
+        MAX_LIVE_WORKERS.fetch_max(now, Ordering::SeqCst);
+        LiveWorker
+    }
+}
+
+#[cfg(test)]
+impl Drop for LiveWorker {
+    fn drop(&mut self) {
+        LIVE_WORKERS.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -880,14 +965,74 @@ mod tests {
         assert!(!token.is_cancelled());
     }
 
-    /// AES-KDF with more rounds than any test may run, and Argon2 with 1 GiB and many passes.
+    /// Argon2 with 256 MiB and enough passes to run for seconds.
+    fn heavy_argon2() -> Kdf {
+        let mut argon = argon_dict(UUID_ARGON2ID, 256 << 20, 2, 0x13);
+        argon.items[3].1 = VariantValue::U64(16);
+        Kdf::from_variant(&argon).unwrap()
+    }
+
+    /// AES-KDF with more rounds than any test may run, and a heavy Argon2.
     fn heavy_kdfs() -> [Kdf; 2] {
-        let mut argon = argon_dict(UUID_ARGON2ID, 1 << 30, 2, 0x13);
-        argon.items[3].1 = VariantValue::U64(64);
         [
             Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 50_000_000)).unwrap(),
-            Kdf::from_variant(&argon).unwrap(),
+            heavy_argon2(),
         ]
+    }
+
+    /// Runs `kdf` with a token cancelled from another thread after `after`; returns the
+    /// result and how long the call took after the cancel.
+    fn cancel_after(kdf: &Kdf, after: std::time::Duration) -> (Result<Key32>, std::time::Duration) {
+        let token = CancelToken::new();
+        let remote = token.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(after);
+            remote.cancel();
+            std::time::Instant::now()
+        });
+        let result = kdf.transform_cancellable(&composite(), &token);
+        let returned = std::time::Instant::now();
+        let cancelled_at = canceller.join().unwrap();
+        (result, returned.saturating_duration_since(cancelled_at))
+    }
+
+    fn wait_for_no_worker() {
+        let start = std::time::Instant::now();
+        while argon2_worker_running() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(300));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn at_most_one_argon2_worker_and_waiting_is_cancellable() {
+        let heavy = heavy_argon2();
+        // First run: cancelled, its worker is abandoned and keeps running.
+        let (first, lag) = cancel_after(&heavy, std::time::Duration::from_millis(100));
+        assert_eq!(first, Err(Error::Cancelled));
+        assert!(lag < std::time::Duration::from_secs(1));
+        assert!(argon2_worker_running());
+        // Second run: waits for the first worker, and that wait can itself be cancelled.
+        let (second, lag) = cancel_after(&heavy, std::time::Duration::from_millis(150));
+        assert_eq!(second, Err(Error::Cancelled));
+        assert!(lag < std::time::Duration::from_secs(1));
+        assert!(argon2_worker_running(), "the first worker should still be busy");
+        // A run that is never cancelled waits its turn and gives the right key.
+        let light = rfc9106(Argon2Kind::Id);
+        let expected = light.transform(&composite()).unwrap();
+        let token = CancelToken::new();
+        assert_eq!(
+            light.transform_cancellable(&composite(), &token).unwrap(),
+            expected
+        );
+        // Two cancelled heavy runs in a row, then wait for everything to end.
+        for _ in 0..2 {
+            let (r, _) = cancel_after(&heavy, std::time::Duration::from_millis(100));
+            assert_eq!(r, Err(Error::Cancelled));
+        }
+        wait_for_no_worker();
+        assert_eq!(LIVE_WORKERS.load(Ordering::SeqCst), 0);
+        assert_eq!(MAX_LIVE_WORKERS.load(Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -909,22 +1054,9 @@ mod tests {
     #[test]
     fn cancel_from_another_thread_stops_a_heavy_kdf() {
         for k in heavy_kdfs() {
-            let token = CancelToken::new();
-            let remote = token.clone();
-            let canceller = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                remote.cancel();
-                std::time::Instant::now()
-            });
-            let result = k.transform_cancellable(&composite(), &token);
-            let returned = std::time::Instant::now();
-            let cancelled_at = canceller.join().unwrap();
+            let (result, lag) = cancel_after(&k, std::time::Duration::from_millis(200));
             assert_eq!(result, Err(Error::Cancelled));
-            assert!(
-                returned.duration_since(cancelled_at) < std::time::Duration::from_secs(1),
-                "{}",
-                k.describe()
-            );
+            assert!(lag < std::time::Duration::from_secs(1), "{}", k.describe());
         }
     }
 

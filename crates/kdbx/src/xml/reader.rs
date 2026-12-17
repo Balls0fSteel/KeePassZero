@@ -23,6 +23,7 @@ use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
+use std::borrow::Cow;
 use zeroize::Zeroizing;
 
 const BASE64: GeneralPurpose = GeneralPurpose::new(
@@ -42,6 +43,31 @@ fn is_xml_ws(c: char) -> bool {
 
 fn only_ws(s: &str) -> bool {
     s.chars().all(is_xml_ws)
+}
+
+/// Append `s` to `buf`. When `buf` must grow, the text so far moves into a new, larger
+/// buffer and the old one is wiped as it drops; `String::push_str` would free it unwiped.
+fn push_wiped(buf: &mut Zeroizing<String>, s: &str) {
+    let need = buf.len().saturating_add(s.len());
+    if need > buf.capacity() {
+        let cap = need.max(buf.capacity().saturating_mul(2)).max(64);
+        let mut bigger = Zeroizing::new(String::with_capacity(cap));
+        bigger.push_str(buf);
+        *buf = bigger; // the old buffer is wiped as it drops
+    }
+    buf.push_str(s);
+}
+
+/// Add the text of a text or CDATA event. `xml10_content()` returns a new string when it
+/// normalises line ends; that copy is wiped after use.
+fn add_content(stack: &mut [Frame], s: Cow<'_, str>) -> Result<()> {
+    match s {
+        Cow::Borrowed(b) => add_text(stack, b),
+        Cow::Owned(o) => {
+            let o = Zeroizing::new(o);
+            add_text(stack, &o)
+        }
+    }
 }
 
 struct Frame {
@@ -94,17 +120,12 @@ fn parse_limited(
                 // quick-xml has already checked that the name matches.
                 close(frame, &mut stack, &mut root, decrypt, key)?;
             }
-            Event::Text(t) => {
-                let s = t.xml10_content();
-                add_text(&mut stack, &s)?;
-            }
-            Event::CData(c) => {
-                let s = c.xml10_content();
-                add_text(&mut stack, &s)?;
-            }
+            Event::Text(t) => add_content(&mut stack, t.xml10_content())?,
+            Event::CData(c) => add_content(&mut stack, c.xml10_content())?,
             Event::GeneralRef(r) => {
                 let name = r.borrow().into_inner();
-                let mut buf = Zeroizing::new(String::new());
+                // One character: allocated once at its final size, never grown.
+                let mut buf = Zeroizing::new(String::with_capacity(4));
                 resolve_ref(&name, &mut buf)?;
                 add_text(&mut stack, &buf)?;
             }
@@ -161,7 +182,7 @@ fn open(e: &BytesStart<'_>, stack: &[Frame], root_done: bool) -> Result<Frame> {
 fn add_text(stack: &mut [Frame], s: &str) -> Result<()> {
     match stack.last_mut() {
         Some(f) => {
-            f.text.push_str(s);
+            push_wiped(&mut f.text, s);
             Ok(())
         }
         // Outside the root only whitespace may appear.
@@ -188,7 +209,7 @@ fn close(
     } else {
         let mut mixed = frame.mixed;
         if !only_ws(&text) {
-            mixed.push_str(&text);
+            push_wiped(&mut mixed, &text);
         }
         if !mixed.is_empty() {
             el.value = Value::Text(Text::new(std::mem::take(&mut *mixed)));
@@ -197,9 +218,9 @@ fn close(
     match stack.last_mut() {
         Some(parent) => {
             // Text before this child: whitespace is dropped, anything else is kept.
-            let before = std::mem::take(&mut *parent.text);
+            let before = Zeroizing::new(std::mem::take(&mut *parent.text));
             if !only_ws(&before) {
-                parent.mixed.push_str(&before);
+                push_wiped(&mut parent.mixed, &before);
             }
             parent.el.children.push(el);
         }
@@ -217,15 +238,18 @@ fn is_protected(el: &Element) -> bool {
 /// Decode, unmask, classify and seal one protected value: UTF-8 text becomes `Protected`,
 /// other bytes (a protected binary in KDBX 3.1) become `ProtectedBytes`.
 fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8]), key: &SessionKey) -> Result<Value> {
-    let compact: Zeroizing<String> = Zeroizing::new(text.chars().filter(|c| !is_xml_ws(*c)).collect());
+    // With inner stream "none" the base64 is the plaintext: both buffers are allocated once
+    // at a size they cannot outgrow, and wiped.
+    let mut compact = Zeroizing::new(String::with_capacity(text.len()));
+    compact.extend(text.chars().filter(|c| !is_xml_ws(*c)));
     if compact.is_empty() {
         return Ok(Value::Protected(Sealed::new(key, &[])));
     }
-    let mut buf = Zeroizing::new(
-        BASE64
-            .decode(compact.as_bytes())
-            .map_err(|_| Error::damaged("protected value"))?,
-    );
+    let mut buf = Zeroizing::new(vec![0u8; base64::decoded_len_estimate(compact.len())]);
+    let n = BASE64
+        .decode_slice(compact.as_bytes(), buf.as_mut_slice())
+        .map_err(|_| Error::damaged("protected value"))?;
+    buf.truncate(n);
     decrypt(&mut buf);
     let sealed = Sealed::new(key, &buf);
     Ok(if std::str::from_utf8(&buf).is_ok() {
@@ -359,6 +383,25 @@ mod tests {
         assert_eq!(d.root.children[0].text(), Some("a <b> & \"' AB <raw> & z"));
         let d = ok("<KeePassFile><V>x&#13;y\r\nz</V></KeePassFile>");
         assert_eq!(d.root.children[0].text(), Some("x\ry\nz"));
+    }
+
+    #[test]
+    fn long_values_with_references_and_crlf_read_correctly() {
+        // Many events per value (each reference is one) make the text buffers grow often.
+        let unit = "ab&amp;c\r\nd&#x41;<![CDATA[e\r\nf]]>&lt;g\rh ";
+        let want_unit = "ab&c\ndAe\nf<g\nh ";
+        let xml = format!(
+            "<KeePassFile><V>{}</V>\r\n<W Protected=\"False\">x&amp;\r\ny</W>mixed&amp;\r\n<X/>{}</KeePassFile>",
+            unit.repeat(500),
+            unit.repeat(3),
+        );
+        let d = ok(&xml);
+        assert_eq!(d.root.children[0].text(), Some(want_unit.repeat(500).as_str()));
+        assert_eq!(d.root.children[1].text(), Some("x&\ny"));
+        assert_eq!(
+            d.root.text(),
+            Some(format!("mixed&\n{}", want_unit.repeat(3)).as_str())
+        );
     }
 
     #[test]

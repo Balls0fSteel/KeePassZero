@@ -19,7 +19,7 @@ pub mod variant;
 pub mod write;
 pub mod xml;
 
-pub use crypto::kdf::CancelToken;
+pub use crypto::kdf::{CancelToken, argon2_worker_running};
 pub use error::{Damage, Error, Result, Unsupported};
 pub use keys::CompositeKey;
 pub use read::{Kdbx, gunzip, open, open_cancellable, read_header};
