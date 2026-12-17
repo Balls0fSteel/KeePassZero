@@ -4,6 +4,9 @@
 //!
 //! - **Synchronous.** No async runtime; Swift wraps each [`Vault`] in an actor and calls it
 //!   off the main thread. Opening and saving run the KDF and can take a second or more.
+//! - **Cancellable KDF.** `open`, `save`, `verify_saved` and `merge` take an optional
+//!   [`CancelToken`] (`nil` by default in Swift); cancelling it from another thread ends the
+//!   call with `Cancelled`.
 //! - **Bytes in, bytes out (D6).** `Vault::open` takes the file's bytes, `Vault::save`
 //!   returns new ones; the platform does the I/O and the safe-save steps, calling
 //!   `Vault::verify_saved` on the bytes it read back before replacing the file (D11).
@@ -31,12 +34,14 @@
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Our own
 //! is one `setrlimit` call in [`harden_process`].
 
+mod cancel;
 mod command;
 mod error;
 mod records;
 mod tools;
 mod vault;
 
+pub use cancel::CancelToken;
 pub use command::{Command, Credentials, EntryEdit};
 pub use error::VaultError;
 pub use records::{

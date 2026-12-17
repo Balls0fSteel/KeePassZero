@@ -98,6 +98,20 @@ private func expectNoSecret(
     }
 }
 
+@Test func cancelledTokenStopsTheKdf() throws {
+    let token = CancelToken()
+    let vault = try Vault.open(bytes: fixture(fast), credentials: .password(fastPassword), cancel: token)
+    let bytes = try vault.save(cancel: token)
+    token.cancel()
+    #expect(token.isCancelled())
+    #expect(throws: VaultError.Cancelled) {
+        try Vault.open(bytes: fixture(fast), credentials: .password(fastPassword), cancel: token)
+    }
+    #expect(throws: VaultError.Cancelled) { try vault.save(cancel: token) }
+    #expect(throws: VaultError.Cancelled) { try vault.verifySaved(bytes: bytes, cancel: token) }
+    #expect(throws: VaultError.Cancelled) { try vault.merge(otherBytes: bytes, cancel: token) }
+}
+
 @Test func lockedVaultRefusesCalls() throws {
     let vault = try openFast()
     vault.lock()

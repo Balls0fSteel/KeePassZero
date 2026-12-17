@@ -6,7 +6,7 @@ use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::InnerHeader;
 use kpz_kdbx::secret::{Sealed, SecretBytes, SecretString, SessionKey};
 use kpz_kdbx::xml::{Document, Element, Value};
-use kpz_kdbx::{CompositeKey, Kdbx};
+use kpz_kdbx::{CancelToken, CompositeKey, Kdbx};
 
 use crate::model::{Attachment, DeletedObject, Entry, Group, KeePassFile, Meta};
 use crate::snapshot::{EntrySnapshot, GroupSnapshot};
@@ -112,6 +112,16 @@ impl Vault {
     /// Open database bytes with the given credentials.
     pub fn open(bytes: &[u8], key: &CompositeKey) -> kpz_kdbx::Result<Self> {
         Self::from_kdbx(kpz_kdbx::open(bytes, key)?)
+    }
+
+    /// [`Vault::open`] that stops with [`kpz_kdbx::Error::Cancelled`] once `cancel` is
+    /// cancelled (see [`kpz_kdbx::open_cancellable`]).
+    pub fn open_cancellable(
+        bytes: &[u8],
+        key: &CompositeKey,
+        cancel: &CancelToken,
+    ) -> kpz_kdbx::Result<Self> {
+        Self::from_kdbx(kpz_kdbx::open_cancellable(bytes, key, cancel)?)
     }
 
     pub fn from_kdbx(kdbx: Kdbx) -> kpz_kdbx::Result<Self> {

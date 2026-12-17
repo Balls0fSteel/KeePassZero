@@ -29,7 +29,7 @@ pub enum VaultError {
     /// A malformed id, an out-of-range time, or a change the model refuses (moving the
     /// root group, removing a standard field, ...).
     InvalidArgument,
-    /// The operation was cancelled (reserved for KDF cancellation).
+    /// The key derivation was cancelled through a `CancelToken`.
     Cancelled,
     /// The database was read from KDBX 3.1; saving converts it to 4.1 and needs
     /// `SaveOptions.allowUpgrade`.
@@ -74,6 +74,7 @@ impl From<kpz_kdbx::Error> for VaultError {
             E::LimitExceeded(_) => VaultError::TooLarge,
             E::InvalidKeyFile => VaultError::InvalidKeyFile,
             E::NoCredentials => VaultError::NoCredentials,
+            E::Cancelled => VaultError::Cancelled,
             // `Rng` and any variant added later.
             _ => VaultError::Internal,
         }

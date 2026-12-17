@@ -19,7 +19,8 @@ pub mod variant;
 pub mod write;
 pub mod xml;
 
+pub use crypto::kdf::CancelToken;
 pub use error::{Damage, Error, Result, Unsupported};
 pub use keys::CompositeKey;
-pub use read::{Kdbx, gunzip, open, read_header};
-pub use write::{SaveOptions, save};
+pub use read::{Kdbx, gunzip, open, open_cancellable, read_header};
+pub use write::{SaveOptions, save, save_cancellable};

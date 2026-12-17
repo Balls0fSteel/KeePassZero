@@ -25,6 +25,8 @@ pub enum Error {
     Rng,
     /// A save with no password, key file or other key part: the file would open for anyone.
     NoCredentials,
+    /// The caller cancelled the key derivation (see [`crate::CancelToken`]).
+    Cancelled,
 }
 
 /// What was found damaged. The string names the place, never the content.
@@ -65,6 +67,7 @@ impl fmt::Display for Error {
             Error::LimitExceeded(what) => write!(f, "too large: {what}"),
             Error::Rng => f.write_str("the system random generator failed"),
             Error::NoCredentials => f.write_str("no password, key file or other key part given"),
+            Error::Cancelled => f.write_str("cancelled"),
         }
     }
 }

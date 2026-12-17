@@ -3,6 +3,7 @@
 use crate::blocks::{hmac_block_key, read_hashed_blocks, read_hmac_blocks};
 use crate::crypto::cipher::Cipher;
 use crate::crypto::inner_stream::InnerStream;
+use crate::crypto::kdf::CancelToken;
 use crate::error::{Damage, Error, Result};
 use crate::header::{Compression, OuterHeader};
 use crate::inner_header::InnerHeader;
@@ -38,11 +39,23 @@ pub fn read_header(bytes: &[u8]) -> Result<OuterHeader> {
 /// stream start bytes (`WrongKey`), hashed blocks, gunzip, XML; the header hash stored in
 /// `Meta/HeaderHash` is checked when present (`Damaged`).
 pub fn open(bytes: &[u8], key: &CompositeKey) -> Result<Kdbx> {
+    open_with(bytes, key, None)
+}
+
+/// [`open`] whose key derivation stops with [`Error::Cancelled`] once `cancel` is cancelled
+/// (see [`crate::crypto::kdf::Kdf::transform_cancellable`]). A token cancelled before the
+/// call returns `Cancelled` before any work.
+pub fn open_cancellable(bytes: &[u8], key: &CompositeKey, cancel: &CancelToken) -> Result<Kdbx> {
+    cancel.check()?;
+    open_with(bytes, key, Some(cancel))
+}
+
+fn open_with(bytes: &[u8], key: &CompositeKey, cancel: Option<&CancelToken>) -> Result<Kdbx> {
     let header = OuterHeader::parse(bytes)?;
     if header.version.major >= 4 {
-        open4(bytes, key, header)
+        open4(bytes, key, header, cancel)
     } else {
-        open3(bytes, key, header)
+        open3(bytes, key, header, cancel)
     }
 }
 
@@ -55,12 +68,24 @@ fn sha256(parts: &[&[u8]]) -> Zeroizing<[u8; 32]> {
 }
 
 /// Composite key -> transformed key through the header's KDF.
-fn transformed_key(header: &OuterHeader, key: &CompositeKey) -> Result<Zeroizing<[u8; 32]>> {
+fn transformed_key(
+    header: &OuterHeader,
+    key: &CompositeKey,
+    cancel: Option<&CancelToken>,
+) -> Result<Zeroizing<[u8; 32]>> {
     let composite = key.compose();
-    header.kdf.transform(&composite)
+    match cancel {
+        Some(c) => header.kdf.transform_cancellable(&composite, c),
+        None => header.kdf.transform(&composite),
+    }
 }
 
-fn open4(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> {
+fn open4(
+    bytes: &[u8],
+    key: &CompositeKey,
+    header: OuterHeader,
+    cancel: Option<&CancelToken>,
+) -> Result<Kdbx> {
     let header_bytes = bytes
         .get(..header.header_len)
         .ok_or(Error::damaged("header: truncated"))?;
@@ -79,7 +104,7 @@ fn open4(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
         return Err(Error::damaged("header hash"));
     }
 
-    let transformed = transformed_key(&header, key)?;
+    let transformed = transformed_key(&header, key, cancel)?;
 
     // Base HMAC key: SHA-512(master seed || transformed key || 0x01).
     let mut h = Sha512::new();
@@ -117,7 +142,12 @@ fn open4(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
     })
 }
 
-fn open3(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> {
+fn open3(
+    bytes: &[u8],
+    key: &CompositeKey,
+    header: OuterHeader,
+    cancel: Option<&CancelToken>,
+) -> Result<Kdbx> {
     let header_bytes = bytes
         .get(..header.header_len)
         .ok_or(Error::damaged("header: truncated"))?;
@@ -145,7 +175,7 @@ fn open3(bytes: &[u8], key: &CompositeKey, header: OuterHeader) -> Result<Kdbx> 
         return Err(Error::damaged("payload: truncated"));
     }
 
-    let transformed = transformed_key(&header, key)?;
+    let transformed = transformed_key(&header, key, cancel)?;
     let cipher_key = sha256(&[&header.master_seed, transformed.as_slice()]);
     drop(transformed);
     // Without a MAC, a bad padding is how a wrong key shows up.

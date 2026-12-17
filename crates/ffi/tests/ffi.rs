@@ -14,8 +14,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kpz_ffi::{
-    CipherKind, Command, CompressionKind, Credentials, DeletionKind, EntryEdit, KdfSettings, MatchOptions,
-    NewVaultSettings, SaveOptions, SearchOptions, Vault, VaultError,
+    CancelToken, CipherKind, Command, CompressionKind, Credentials, DeletionKind, EntryEdit, KdfSettings,
+    MatchOptions, NewVaultSettings, SaveOptions, SearchOptions, Vault, VaultError,
 };
 
 /// A fixed time: 2023-11-14T22:13:20Z.
@@ -42,7 +42,7 @@ const FAST_PASSWORD: &str = "demopass";
 const FAST_ENTRY_PASSWORD: &[u8] = b"hunter2";
 
 fn open_fast() -> Arc<Vault> {
-    Vault::open(fixture(FAST), password(FAST_PASSWORD)).unwrap()
+    Vault::open(fixture(FAST), password(FAST_PASSWORD), None).unwrap()
 }
 
 fn all() -> SearchOptions {
@@ -100,20 +100,20 @@ fn opens_lists_and_reveals() {
 
 #[test]
 fn errors_tell_the_cases_apart() {
-    let wrong = Vault::open(fixture(FAST), password("not the password")).unwrap_err();
+    let wrong = Vault::open(fixture(FAST), password("not the password"), None).unwrap_err();
     assert_eq!(wrong, VaultError::WrongKey);
     assert_eq!(
-        Vault::open(fixture("bad_random_data.kdbx"), password("x")).unwrap_err(),
+        Vault::open(fixture("bad_random_data.kdbx"), password("x"), None).unwrap_err(),
         VaultError::NotKdbx
     );
     assert_eq!(
-        Vault::open(fixture("bad_version.kdbx"), password("x")).unwrap_err(),
+        Vault::open(fixture("bad_version.kdbx"), password("x"), None).unwrap_err(),
         VaultError::Unsupported
     );
     let mut cut = fixture(FAST);
     cut.truncate(cut.len() / 2);
     assert_eq!(
-        Vault::open(cut, password(FAST_PASSWORD)).unwrap_err(),
+        Vault::open(cut, password(FAST_PASSWORD), None).unwrap_err(),
         VaultError::Damaged
     );
     let empty_key_file = Credentials {
@@ -121,7 +121,7 @@ fn errors_tell_the_cases_apart() {
         key_file: Some(Vec::new()),
     };
     assert_eq!(
-        Vault::open(fixture(FAST), empty_key_file).unwrap_err(),
+        Vault::open(fixture(FAST), empty_key_file, None).unwrap_err(),
         VaultError::InvalidKeyFile
     );
 
@@ -160,7 +160,10 @@ fn lock_drops_everything() {
     assert_eq!(v.info().unwrap_err(), VaultError::Locked);
     assert_eq!(v.entries(String::new(), all()).unwrap_err(), VaultError::Locked);
     assert_eq!(v.revision().unwrap_err(), VaultError::Locked);
-    assert_eq!(v.save(SaveOptions::default()).unwrap_err(), VaultError::Locked);
+    assert_eq!(
+        v.save(SaveOptions::default(), None).unwrap_err(),
+        VaultError::Locked
+    );
     assert_eq!(
         v.apply(Command::EmptyRecycleBin, NOW).unwrap_err(),
         VaultError::Locked
@@ -243,15 +246,15 @@ fn edit_save_verify_reopen() {
     .unwrap();
     assert_eq!(v.entry(id.clone()).unwrap().group_id, g);
 
-    let bytes = v.save(SaveOptions::default()).unwrap();
-    v.verify_saved(bytes.clone()).unwrap();
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    v.verify_saved(bytes.clone(), None).unwrap();
     assert_eq!(
-        v.verify_saved(fixture(FAST)).unwrap_err(),
+        v.verify_saved(fixture(FAST), None).unwrap_err(),
         VaultError::SaveFailed,
         "other bytes are not this vault"
     );
 
-    let again = Vault::open(bytes, password(FAST_PASSWORD)).unwrap();
+    let again = Vault::open(bytes, password(FAST_PASSWORD), None).unwrap();
     assert_eq!(again.revision().unwrap(), 0);
     assert_eq!(again.entries(String::new(), all()).unwrap().len(), 2);
     assert_eq!(
@@ -327,13 +330,13 @@ fn change_credentials_and_settings() {
         .unwrap_err(),
         VaultError::InvalidArgument
     );
-    let bytes = v.save(SaveOptions::default()).unwrap();
-    v.verify_saved(bytes.clone()).unwrap();
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    v.verify_saved(bytes.clone(), None).unwrap();
     assert_eq!(
-        Vault::open(bytes.clone(), password(FAST_PASSWORD)).unwrap_err(),
+        Vault::open(bytes.clone(), password(FAST_PASSWORD), None).unwrap_err(),
         VaultError::WrongKey
     );
-    let again = Vault::open(bytes, password("new password")).unwrap();
+    let again = Vault::open(bytes, password("new password"), None).unwrap();
     let info = again.info().unwrap();
     assert_eq!((info.version_major, info.version_minor), (4, 1));
     assert_eq!(info.cipher, CipherKind::ChaCha20);
@@ -343,19 +346,27 @@ fn change_credentials_and_settings() {
 
 #[test]
 fn kdbx3_needs_upgrade_to_save() {
-    let v = Vault::open(fixture("k3_aeskdf6000_salsa20_pw.kdbx"), password("demopass")).unwrap();
+    let v = Vault::open(
+        fixture("k3_aeskdf6000_salsa20_pw.kdbx"),
+        password("demopass"),
+        None,
+    )
+    .unwrap();
     assert!(v.info().unwrap().needs_upgrade);
     assert_eq!(
-        v.save(SaveOptions::default()).unwrap_err(),
+        v.save(SaveOptions::default(), None).unwrap_err(),
         VaultError::UpgradeRequired
     );
     let bytes = v
-        .save(SaveOptions {
-            allow_upgrade: true,
-            renew_kdf_seed: true,
-        })
+        .save(
+            SaveOptions {
+                allow_upgrade: true,
+                renew_kdf_seed: true,
+            },
+            None,
+        )
         .unwrap();
-    v.verify_saved(bytes).unwrap();
+    v.verify_saved(bytes, None).unwrap();
 }
 
 #[test]
@@ -368,21 +379,22 @@ fn merge_brings_in_changes() {
         .unwrap()
         .created_id
         .unwrap();
-    let their_bytes = theirs.save(SaveOptions::default()).unwrap();
+    let their_bytes = theirs.save(SaveOptions::default(), None).unwrap();
 
-    let report = mine.merge(their_bytes.clone(), None, NOW).unwrap();
+    let report = mine.merge(their_bytes.clone(), None, NOW, None).unwrap();
     assert_eq!(report.entries_added, 1);
     assert!(report.changed);
     assert_eq!(report.revision, 1);
     assert_eq!(mine.revision().unwrap(), 1);
     mine.entry(id).unwrap();
 
-    let again = mine.merge(their_bytes.clone(), None, NOW).unwrap();
+    let again = mine.merge(their_bytes.clone(), None, NOW, None).unwrap();
     assert!(!again.changed);
     assert_eq!(mine.revision().unwrap(), 1);
 
     assert_eq!(
-        mine.merge(their_bytes, Some(password("wrong")), NOW).unwrap_err(),
+        mine.merge(their_bytes, Some(password("wrong")), NOW, None)
+            .unwrap_err(),
         VaultError::WrongKey
     );
 }
@@ -411,8 +423,8 @@ fn create_needs_credentials_and_valid_time() {
     assert_eq!(info.cipher, CipherKind::ChaCha20);
     assert_eq!(info.compression, CompressionKind::Gzip);
     assert_eq!(v.groups().unwrap().len(), 1);
-    let bytes = v.save(SaveOptions::default()).unwrap();
-    Vault::open(bytes, password("p")).unwrap();
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    Vault::open(bytes, password("p"), None).unwrap();
 }
 
 #[test]
@@ -432,8 +444,8 @@ fn argon2_settings_round_trip() {
         NOW,
     )
     .unwrap();
-    let bytes = v.save(SaveOptions::default()).unwrap();
-    let info = Vault::open(bytes, password("p")).unwrap().info().unwrap();
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    let info = Vault::open(bytes, password("p"), None).unwrap().info().unwrap();
     assert_eq!(
         info.kdf,
         KdfSettings::Argon2d {
@@ -564,9 +576,9 @@ fn no_secret_in_any_record() {
     }
     assert_eq!(detail.history_count, 1);
 
-    let bytes = v.save(SaveOptions::default()).unwrap();
-    let other = Vault::open(bytes.clone(), password(&master)).unwrap();
-    let report = v.merge(bytes, None, NOW + 2).unwrap();
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    let other = Vault::open(bytes.clone(), password(&master), None).unwrap();
+    let report = v.merge(bytes, None, NOW + 2, None).unwrap();
 
     assert_clean("VaultInfo", &v.info().unwrap());
     assert_clean("groups", &v.groups().unwrap());
@@ -619,5 +631,106 @@ fn no_secret_in_any_record() {
     assert!(!text.contains(SECRET) && !text.contains(TITLE));
     for e in [VaultError::WrongKey, VaultError::Damaged, VaultError::SaveFailed] {
         assert!(!e.to_string().contains(SECRET));
+    }
+}
+
+/// A KDBX 3.1 fixture whose AES-KDF rounds are raised to `rounds`. KDBX 3.1 checks nothing
+/// before the KDF, so an open runs all the rounds before it fails with `WrongKey`.
+fn kdbx3_with_rounds(rounds: u64) -> Vec<u8> {
+    let mut bytes = fixture("k3_aeskdf6000_salsa20_pw.kdbx");
+    let mut at = 12;
+    loop {
+        let id = bytes[at];
+        let len = u16::from_le_bytes([bytes[at + 1], bytes[at + 2]]) as usize;
+        assert_ne!(id, 0, "no transform rounds record");
+        if id == 6 {
+            assert_eq!(len, 8);
+            bytes[at + 3..at + 11].copy_from_slice(&rounds.to_le_bytes());
+            return bytes;
+        }
+        at += 3 + len;
+    }
+}
+
+/// Cancel `token` after 200 ms from another thread; returns when it was cancelled.
+fn cancel_later(token: &Arc<CancelToken>) -> std::thread::JoinHandle<std::time::Instant> {
+    let token = Arc::clone(token);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        token.cancel();
+        std::time::Instant::now()
+    })
+}
+
+#[test]
+fn cancelled_token_stops_open_save_verify_and_merge() {
+    let token = Arc::new(CancelToken::new());
+    assert!(!token.is_cancelled());
+    // A token that is never cancelled changes nothing.
+    let v = Vault::open(fixture(FAST), password(FAST_PASSWORD), Some(Arc::clone(&token))).unwrap();
+    let bytes = v.save(SaveOptions::default(), Some(Arc::clone(&token))).unwrap();
+    v.verify_saved(bytes.clone(), Some(Arc::clone(&token))).unwrap();
+    v.merge(bytes.clone(), None, NOW, Some(Arc::clone(&token)))
+        .unwrap();
+
+    token.cancel();
+    assert!(token.is_cancelled());
+    let t = || Some(Arc::clone(&token));
+    assert_eq!(
+        Vault::open(fixture(FAST), password(FAST_PASSWORD), t()).unwrap_err(),
+        VaultError::Cancelled
+    );
+    assert_eq!(
+        v.save(SaveOptions::default(), t()).unwrap_err(),
+        VaultError::Cancelled
+    );
+    assert_eq!(
+        v.verify_saved(bytes.clone(), t()).unwrap_err(),
+        VaultError::Cancelled
+    );
+    let revision = v.revision().unwrap();
+    assert_eq!(v.merge(bytes, None, NOW, t()).unwrap_err(), VaultError::Cancelled);
+    assert_eq!(v.revision().unwrap(), revision);
+    assert_eq!(VaultError::Cancelled.to_string(), "cancelled");
+}
+
+#[test]
+fn cancel_from_another_thread_stops_a_heavy_open() {
+    let heavy = kdbx3_with_rounds(50_000_000);
+    let token = Arc::new(CancelToken::new());
+    let canceller = cancel_later(&token);
+    let result = Vault::open(heavy, password("demopass"), Some(Arc::clone(&token)));
+    let returned = std::time::Instant::now();
+    let cancelled_at = canceller.join().unwrap();
+    assert_eq!(result.unwrap_err(), VaultError::Cancelled);
+    assert!(returned.duration_since(cancelled_at) < std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn cancel_from_another_thread_stops_a_heavy_save() {
+    for kdf in [
+        KdfSettings::AesKdf { rounds: 50_000_000 },
+        KdfSettings::Argon2id {
+            memory: 1 << 30,
+            iterations: 64,
+            parallelism: 2,
+        },
+    ] {
+        let settings = NewVaultSettings {
+            name: "Heavy".into(),
+            cipher: None,
+            kdf: Some(kdf),
+            compression: None,
+        };
+        let v = Vault::create(settings, password("p"), NOW).unwrap();
+        let token = Arc::new(CancelToken::new());
+        let canceller = cancel_later(&token);
+        let result = v.save(SaveOptions::default(), Some(Arc::clone(&token)));
+        let returned = std::time::Instant::now();
+        let cancelled_at = canceller.join().unwrap();
+        assert_eq!(result.unwrap_err(), VaultError::Cancelled);
+        assert!(returned.duration_since(cancelled_at) < std::time::Duration::from_secs(1));
+        // The vault is untouched and still usable.
+        assert!(!v.is_locked());
     }
 }

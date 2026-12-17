@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kpz_kdbx::CompositeKey;
 
+use crate::cancel::CancelToken;
 use crate::command::{Command, Credentials, EntryEdit, kdf, timestamp, uuid};
 use crate::error::VaultError;
 use crate::records::{
@@ -51,6 +52,18 @@ impl Vault {
         })
     }
 
+    /// Open with or without a cancel token.
+    fn open_with(
+        bytes: &[u8],
+        key: &CompositeKey,
+        cancel: Option<&CancelToken>,
+    ) -> Result<kpz_core::Vault, VaultError> {
+        Ok(match cancel {
+            Some(c) => kpz_core::Vault::open_cancellable(bytes, key, &c.0)?,
+            None => kpz_core::Vault::open(bytes, key)?,
+        })
+    }
+
     fn guard(&self) -> Result<MutexGuard<'_, Option<State>>, VaultError> {
         self.state.lock().map_err(|_| VaultError::Internal)
     }
@@ -69,11 +82,15 @@ impl Vault {
 #[uniffi::export]
 impl Vault {
     /// Decrypt and read `bytes` (a KDBX 3.1 or 4.x file) with `credentials`. Runs the KDF:
-    /// call it off the main thread.
-    #[uniffi::constructor]
-    pub fn open(bytes: Vec<u8>, credentials: Credentials) -> Result<Arc<Self>, VaultError> {
+    /// call it off the main thread. Cancelling `cancel` ends it with `Cancelled`.
+    #[uniffi::constructor(default(cancel = None))]
+    pub fn open(
+        bytes: Vec<u8>,
+        credentials: Credentials,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<Arc<Self>, VaultError> {
         let key = credentials.into_key()?;
-        let vault = kpz_core::Vault::open(&bytes, &key)?;
+        let vault = Vault::open_with(&bytes, &key, cancel.as_deref())?;
         Ok(Vault::new(vault, key))
     }
 
@@ -261,8 +278,13 @@ impl Vault {
 
     /// Serialize and encrypt as KDBX 4.1. Before the bytes replace a file, write them to a
     /// temporary file, read them back and pass them to `verify_saved` (D11) with no edit in
-    /// between.
-    pub fn save(&self, options: SaveOptions) -> Result<Vec<u8>, VaultError> {
+    /// between. Cancelling `cancel` ends the key derivation with `Cancelled`.
+    #[uniffi::method(default(cancel = None))]
+    pub fn save(
+        &self,
+        options: SaveOptions,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<Vec<u8>, VaultError> {
         self.with(|s| {
             let opts = kpz_core::VaultSaveOptions {
                 kdbx: kpz_kdbx::SaveOptions {
@@ -270,15 +292,25 @@ impl Vault {
                 },
                 allow_upgrade: options.allow_upgrade,
             };
-            Ok(s.vault.save(&s.key, &opts)?)
+            Ok(match &cancel {
+                Some(c) => s.vault.save_cancellable(&s.key, &opts, &c.0)?,
+                None => s.vault.save(&s.key, &opts)?,
+            })
         })
     }
 
     /// Check that `bytes` (a saved file, read back) open with this vault's key to exactly
-    /// this vault. `SaveFailed` when they do not.
-    pub fn verify_saved(&self, bytes: Vec<u8>) -> Result<(), VaultError> {
+    /// this vault. `SaveFailed` when they do not; `Cancelled` when `cancel` stopped the key
+    /// derivation (nothing was checked: the file must not replace the old one).
+    #[uniffi::method(default(cancel = None))]
+    pub fn verify_saved(&self, bytes: Vec<u8>, cancel: Option<Arc<CancelToken>>) -> Result<(), VaultError> {
         self.with(|s| {
-            s.vault.verify_saved(&bytes, &s.key).map_err(|e| match e {
+            let result = match &cancel {
+                Some(c) => s.vault.verify_saved_cancellable(&bytes, &s.key, &c.0),
+                None => s.vault.verify_saved(&bytes, &s.key),
+            };
+            result.map_err(|e| match e {
+                kpz_core::SaveError::Kdbx(kpz_kdbx::Error::Cancelled) => VaultError::Cancelled,
                 // Bytes that do not open are a failed save, not a wrong password.
                 kpz_core::SaveError::Kdbx(_) => VaultError::SaveFailed,
                 other => other.into(),
@@ -288,17 +320,21 @@ impl Vault {
 
     /// Merge another copy of the database (the file as it is now on disk) into this one.
     /// `other_credentials`: `nil` to open it with this vault's key. The key this vault
-    /// saves with does not change; use `ChangeCredentials` to adopt new ones.
+    /// saves with does not change; use `ChangeCredentials` to adopt new ones. Cancelling
+    /// `cancel` ends the key derivation with `Cancelled` and changes nothing.
+    #[uniffi::method(default(cancel = None))]
     pub fn merge(
         &self,
         other_bytes: Vec<u8>,
         other_credentials: Option<Credentials>,
         now_unix: i64,
+        cancel: Option<Arc<CancelToken>>,
     ) -> Result<MergeReport, VaultError> {
         let now = timestamp(now_unix)?;
         let other_key = other_credentials.map(Credentials::into_key).transpose()?;
         self.with_mut(|s| {
-            let other = kpz_core::Vault::open(&other_bytes, other_key.as_ref().unwrap_or(&s.key))?;
+            let key = other_key.as_ref().unwrap_or(&s.key);
+            let other = Vault::open_with(&other_bytes, key, cancel.as_deref())?;
             let report = s.vault.merge(&other, now)?;
             if report.changed() {
                 s.revision = s.revision.saturating_add(1);

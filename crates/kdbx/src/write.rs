@@ -7,6 +7,7 @@
 
 use crate::blocks::{SecretSink, hmac_block_key, write_hmac_blocks};
 use crate::crypto::inner_stream::{InnerStream, InnerStreamKind};
+use crate::crypto::kdf::CancelToken;
 use crate::crypto::random;
 use crate::error::{Error, Result};
 use crate::header::Compression;
@@ -43,6 +44,27 @@ impl Default for SaveOptions {
 /// binary references); values held as `Value::Protected`/`ProtectedBytes` are written
 /// protected.
 pub fn save(kdbx: &Kdbx, key: &CompositeKey, options: &SaveOptions) -> Result<Vec<u8>> {
+    save_with(kdbx, key, options, None)
+}
+
+/// [`save`] whose key derivation stops with [`Error::Cancelled`] once `cancel` is cancelled
+/// (see [`crate::crypto::kdf::Kdf::transform_cancellable`]).
+pub fn save_cancellable(
+    kdbx: &Kdbx,
+    key: &CompositeKey,
+    options: &SaveOptions,
+    cancel: &CancelToken,
+) -> Result<Vec<u8>> {
+    cancel.check()?;
+    save_with(kdbx, key, options, Some(cancel))
+}
+
+fn save_with(
+    kdbx: &Kdbx,
+    key: &CompositeKey,
+    options: &SaveOptions,
+    cancel: Option<&CancelToken>,
+) -> Result<Vec<u8>> {
     // An empty composite key is SHA-256 of nothing: anyone could open the file.
     if key.is_empty() {
         return Err(Error::NoCredentials);
@@ -108,7 +130,12 @@ pub fn save(kdbx: &Kdbx, key: &CompositeKey, options: &SaveOptions) -> Result<Ve
     };
 
     // Keys: transformed key, HMAC base key, cipher key (as the reader derives them).
-    let transformed = kdf.transform(&key.compose())?;
+    let composite = key.compose();
+    let transformed = match cancel {
+        Some(c) => kdf.transform_cancellable(&composite, c)?,
+        None => kdf.transform(&composite)?,
+    };
+    drop(composite);
     let mut h = Sha512::new();
     h.update(master_seed);
     h.update(transformed.as_slice());

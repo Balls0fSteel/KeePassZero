@@ -2,7 +2,7 @@
 //! saved bytes open to the same vault (D11, SECURITY_DESIGN.md "Saving" step 3).
 
 use kpz_kdbx::header::Version;
-use kpz_kdbx::{CompositeKey, Kdbx, SaveOptions};
+use kpz_kdbx::{CancelToken, CompositeKey, Kdbx, SaveOptions};
 
 use crate::edit::GENERATOR;
 use crate::model::{Attachment, CustomData, Entry, Group, KeePassFile, Times};
@@ -75,13 +75,37 @@ impl Vault {
 
     /// Serialize and encrypt as KDBX 4.1.
     pub fn save(&self, key: &CompositeKey, options: &VaultSaveOptions) -> Result<Vec<u8>, SaveError> {
+        self.save_with(key, options, None)
+    }
+
+    /// [`Vault::save`] whose key derivation stops with
+    /// `SaveError::Kdbx(kpz_kdbx::Error::Cancelled)` once `cancel` is cancelled.
+    pub fn save_cancellable(
+        &self,
+        key: &CompositeKey,
+        options: &VaultSaveOptions,
+        cancel: &CancelToken,
+    ) -> Result<Vec<u8>, SaveError> {
+        self.save_with(key, options, Some(cancel))
+    }
+
+    fn save_with(
+        &self,
+        key: &CompositeKey,
+        options: &VaultSaveOptions,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Vec<u8>, SaveError> {
         if self.needs_upgrade() && !options.allow_upgrade {
             return Err(SaveError::UpgradeNotAllowed);
         }
         if !self.pool_convertible() {
             return Err(SaveError::CannotConvertPool);
         }
-        Ok(kpz_kdbx::save(&self.to_kdbx4(), key, &options.kdbx)?)
+        let kdbx = self.to_kdbx4();
+        Ok(match cancel {
+            Some(c) => kpz_kdbx::save_cancellable(&kdbx, key, &options.kdbx, c)?,
+            None => kpz_kdbx::save(&kdbx, key, &options.kdbx)?,
+        })
     }
 
     /// Open `bytes` with `key` and check they hold this vault: same counts, same entry and
@@ -91,7 +115,21 @@ impl Vault {
     /// as a save writes it ([`Vault::to_kdbx4`]):
     /// binaries added since the file was read and no longer referenced are not written.
     pub fn verify_saved(&self, bytes: &[u8], key: &CompositeKey) -> Result<(), SaveError> {
-        let saved = Vault::open(bytes, key)?;
+        self.verify_with(Vault::open(bytes, key)?)
+    }
+
+    /// [`Vault::verify_saved`] whose key derivation stops with
+    /// `SaveError::Kdbx(kpz_kdbx::Error::Cancelled)` once `cancel` is cancelled.
+    pub fn verify_saved_cancellable(
+        &self,
+        bytes: &[u8],
+        key: &CompositeKey,
+        cancel: &CancelToken,
+    ) -> Result<(), SaveError> {
+        self.verify_with(Vault::open_cancellable(bytes, key, cancel)?)
+    }
+
+    fn verify_with(&self, saved: Vault) -> Result<(), SaveError> {
         let expected = self.converted();
         if saved.counts() != expected.counts() || saved.ids() != expected.ids() {
             return Err(SaveError::VerifyFailed);

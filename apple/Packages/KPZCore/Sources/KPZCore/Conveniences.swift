@@ -1,7 +1,8 @@
 // Small Swift conveniences over the generated bindings (Generated/KPZCore.swift, from
 // tools/build-xcframework.sh). Kept thin: the actor that owns a vault comes with the app
 // (M4). Every call into the core is synchronous and may run a KDF: call it off the main
-// thread.
+// thread. `open`, `save`, `verifySaved` and `merge` take an optional `CancelToken`; cancel
+// it from another thread to end the KDF with `VaultError.Cancelled`.
 
 import Foundation
 
@@ -54,14 +55,17 @@ extension Vault {
     }
 
     public func merge(
-        otherBytes: Data, otherCredentials: Credentials? = nil, now: Date = .now
+        otherBytes: Data, otherCredentials: Credentials? = nil, now: Date = .now,
+        cancel: CancelToken? = nil
     ) throws -> MergeReport {
-        try merge(otherBytes: otherBytes, otherCredentials: otherCredentials, nowUnix: now.unixSeconds)
+        try merge(
+            otherBytes: otherBytes, otherCredentials: otherCredentials, nowUnix: now.unixSeconds,
+            cancel: cancel)
     }
 
     /// `save` with the default options (no KDBX 3.1 upgrade, fresh KDF seed).
-    public func save() throws -> Data {
-        try save(options: SaveOptions())
+    public func save(cancel: CancelToken? = nil) throws -> Data {
+        try save(options: SaveOptions(), cancel: cancel)
     }
 
     /// A revealed field as text. The string is a copy Swift cannot wipe: keep it briefly.

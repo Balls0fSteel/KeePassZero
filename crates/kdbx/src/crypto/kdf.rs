@@ -6,7 +6,48 @@ use crate::secret::{Key32, SecretBytes};
 use crate::variant::{VariantDictionary, VariantValue};
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use zeroize::Zeroizing;
+
+/// AES-KDF rounds between two looks at the cancel token: about a millisecond of work.
+const AES_ROUNDS_PER_POLL: u64 = 1 << 16;
+
+/// How often a caller waiting for Argon2 looks at the cancel token.
+const ARGON2_POLL: Duration = Duration::from_millis(50);
+
+/// A flag that asks a running key derivation to stop. Clones share the flag, so one clone
+/// can be handed to the thread that opens or saves and another kept to cancel it.
+///
+/// A cancelled derivation returns [`Error::Cancelled`]. AES-KDF stops between chunks of
+/// rounds; Argon2 cannot be stopped from inside, so the caller stops waiting for it (see
+/// [`Kdf::transform_cancellable`]). Once cancelled, a token stays cancelled.
+#[derive(Debug, Clone, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// `Err(Cancelled)` once the token is cancelled.
+    pub fn check(&self) -> Result<()> {
+        if self.is_cancelled() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
 
 /// KDF identifiers (`$UUID` in the KDBX 4 `KdfParameters`). KDBX 4 files write the first
 /// AES-KDF id; the second is the one KDBX 3.1 uses and is accepted as the same KDF.
@@ -290,6 +331,51 @@ impl Kdf {
 
     /// Composite key -> transformed key. CPU and memory heavy; callers run it off the UI thread.
     pub fn transform(&self, composite: &Key32) -> Result<Key32> {
+        self.derive(composite, None)
+    }
+
+    /// [`Kdf::transform`] that stops with [`Error::Cancelled`] when `cancel` is cancelled,
+    /// before or during the run.
+    ///
+    /// AES-KDF looks at the token every [`AES_ROUNDS_PER_POLL`] rounds. Argon2 runs on a
+    /// worker thread while this thread looks at the token every 50 ms; on cancel it returns
+    /// at once and abandons the worker, which keeps burning CPU (and holding its memory)
+    /// until its run ends, then drops its result. Its buffers, the copy of the composite
+    /// key and the result are wiped when dropped.
+    pub fn transform_cancellable(&self, composite: &Key32, cancel: &CancelToken) -> Result<Key32> {
+        cancel.check()?;
+        match self {
+            Kdf::Aes { .. } => self.derive(composite, Some(cancel)),
+            Kdf::Argon2 { .. } => {
+                let kdf = self.clone();
+                let key: Key32 = Zeroizing::new(**composite);
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let worker = std::thread::Builder::new()
+                    .name("kpz-argon2".into())
+                    .spawn(move || {
+                        // The receiver may be gone (cancelled): the result is then dropped.
+                        let _ = tx.send(kdf.derive(&key, None));
+                    });
+                if worker.is_err() {
+                    // No thread to be had: run here, without cancellation.
+                    return self.derive(composite, None);
+                }
+                loop {
+                    match rx.recv_timeout(ARGON2_POLL) {
+                        Ok(result) => return result,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => cancel.check()?,
+                        // The worker ended without a result (it panicked, a bug): report
+                        // it as the argon2 crate reports a failed run.
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(Error::LimitExceeded("Argon2 memory"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn derive(&self, composite: &Key32, cancel: Option<&CancelToken>) -> Result<Key32> {
         match self {
             Kdf::Aes { seed, rounds } => {
                 let cipher = aes::Aes256::new(&(*seed).into());
@@ -298,10 +384,18 @@ impl Kdf {
                 let mut b = Zeroizing::new([0u8; 16]);
                 a.copy_from_slice(lo);
                 b.copy_from_slice(hi);
-                for _ in 0..*rounds {
-                    // Both halves are encrypted independently (ECB), `rounds` times.
-                    cipher.encrypt_block((&mut *a).into());
-                    cipher.encrypt_block((&mut *b).into());
+                let mut left = *rounds;
+                while left > 0 {
+                    let n = left.min(AES_ROUNDS_PER_POLL);
+                    for _ in 0..n {
+                        // Both halves are encrypted independently (ECB), `rounds` times.
+                        cipher.encrypt_block((&mut *a).into());
+                        cipher.encrypt_block((&mut *b).into());
+                    }
+                    left -= n;
+                    if let Some(c) = cancel {
+                        c.check()?;
+                    }
                 }
                 let mut h = Sha256::new();
                 h.update(*a);
@@ -761,6 +855,82 @@ mod tests {
             assoc: None,
         };
         assert!(bad.check().is_err());
+    }
+
+    #[test]
+    fn never_cancelled_token_gives_the_same_keys() {
+        let token = CancelToken::new();
+        for k in [
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 6000)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 1)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, AES_ROUNDS_PER_POLL + 1)).unwrap(),
+            Kdf::from_variant(&argon_dict(UUID_ARGON2D, 8 << 20, 2, 0x10)).unwrap(),
+            rfc9106(Argon2Kind::Id),
+        ] {
+            let plain = k.transform(&composite()).unwrap();
+            assert_eq!(k.transform_cancellable(&composite(), &token).unwrap(), plain);
+        }
+        let k = rfc9106(Argon2Kind::D);
+        assert_eq!(
+            k.transform_cancellable(&Zeroizing::new([1u8; 32]), &token)
+                .unwrap()
+                .to_vec(),
+            unhex("512b391b6f1162975371d30919734294f868e3be3984f3c1a13a4db9fabe4acb")
+        );
+        assert!(!token.is_cancelled());
+    }
+
+    /// AES-KDF with more rounds than any test may run, and Argon2 with 1 GiB and many passes.
+    fn heavy_kdfs() -> [Kdf; 2] {
+        let mut argon = argon_dict(UUID_ARGON2ID, 1 << 30, 2, 0x13);
+        argon.items[3].1 = VariantValue::U64(64);
+        [
+            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 50_000_000)).unwrap(),
+            Kdf::from_variant(&argon).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn cancelled_before_start_returns_at_once() {
+        let token = CancelToken::new();
+        let clone = token.clone();
+        clone.cancel();
+        assert!(token.is_cancelled());
+        for k in heavy_kdfs() {
+            let start = std::time::Instant::now();
+            assert_eq!(
+                k.transform_cancellable(&composite(), &token),
+                Err(Error::Cancelled)
+            );
+            assert!(start.elapsed() < std::time::Duration::from_millis(100));
+        }
+    }
+
+    #[test]
+    fn cancel_from_another_thread_stops_a_heavy_kdf() {
+        for k in heavy_kdfs() {
+            let token = CancelToken::new();
+            let remote = token.clone();
+            let canceller = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                remote.cancel();
+                std::time::Instant::now()
+            });
+            let result = k.transform_cancellable(&composite(), &token);
+            let returned = std::time::Instant::now();
+            let cancelled_at = canceller.join().unwrap();
+            assert_eq!(result, Err(Error::Cancelled));
+            assert!(
+                returned.duration_since(cancelled_at) < std::time::Duration::from_secs(1),
+                "{}",
+                k.describe()
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_error_is_static_text() {
+        assert_eq!(Error::Cancelled.to_string(), "cancelled");
     }
 
     #[test]
