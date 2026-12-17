@@ -31,7 +31,7 @@ fn open(args: &Args, bytes: &[u8]) -> Result<Vault, ExitCode> {
     })
 }
 
-fn with_vault(args: &Args, bytes: &[u8], f: impl FnOnce(&Vault) -> ExitCode) -> ExitCode {
+pub(crate) fn with_vault(args: &Args, bytes: &[u8], f: impl FnOnce(&Vault) -> ExitCode) -> ExitCode {
     match open(args, bytes) {
         Ok(v) => f(&v),
         Err(code) => code,
@@ -194,13 +194,13 @@ fn print_entry(vault: &Vault, entry: &Entry, s: &EntrySnapshot, reveal: bool) {
 /// would break the tab-separated records or drive the terminal, so they are escaped
 /// (`\t`, `\r`, `\u{1b}`, ...), and a backslash is doubled. In a value (`text`), a line
 /// break continues on the next line indented by two tabs, so notes stay readable.
-struct Esc<'a> {
+pub(crate) struct Esc<'a> {
     s: &'a str,
     multiline: bool,
 }
 
 impl<'a> Esc<'a> {
-    fn line(s: &'a str) -> Self {
+    pub(crate) fn line(s: &'a str) -> Self {
         Esc { s, multiline: false }
     }
     fn text(s: &'a str) -> Self {

@@ -9,6 +9,10 @@
 //! kpz merge  <file> <other-file>           merge the other file into this one
 //! kpz passwd <file>                        change the credentials
 //! kpz verify <file>                        open, save in memory, check it reads back
+//! kpz search <file> <query> [--protected]  matching entries
+//! kpz totp   <file> <entry> [--at <unix>]  the entry's one-time code
+//! kpz generate [--length n | --words n] ...   a new password
+//! kpz strength                             estimate a password read from stdin
 //! ```
 //!
 //! Writing commands save through `kpz-store` (verified, atomic, optional `--backups`).
@@ -23,6 +27,7 @@
 
 mod commands;
 mod script;
+mod services;
 mod write;
 
 use std::ffi::OsString;
@@ -42,6 +47,11 @@ const USAGE: &str = "usage:
   kpz merge  <file> <other-file> [credentials] [save options]
   kpz passwd <file> [credentials] [new credentials] [save options]
   kpz verify <file> [credentials]
+  kpz search <file> <query> [--protected] [credentials]   (`--` before a query starting with -)
+  kpz totp   <file> <entry> [--at <unix seconds>] [credentials]
+  kpz generate [--length n] [--no-lower] [--no-upper] [--no-digits] [--no-symbols]
+               [--no-lookalikes] [--each-class] | --words n [--separator s]
+  kpz strength                 reads one password line from stdin
 
 credentials:
   (default)          prompt for the password
@@ -97,6 +107,20 @@ pub(crate) struct Args {
     pub kdf: Option<String>,
     pub cipher: Option<String>,
     pub script: bool,
+    /// `search`: also match protected values.
+    pub protected: bool,
+    /// `totp`: the time instead of the clock.
+    pub at: Option<i64>,
+    /// `generate`.
+    pub length: Option<u32>,
+    pub words: Option<u32>,
+    pub separator: Option<String>,
+    pub no_lower: bool,
+    pub no_upper: bool,
+    pub no_digits: bool,
+    pub no_symbols: bool,
+    pub no_lookalikes: bool,
+    pub each_class: bool,
 }
 
 enum Parsed {
@@ -120,7 +144,16 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
     let mut args = Args::default();
     let mut positional: Vec<OsString> = Vec::new();
     let mut it = raw.into_iter();
+    let number = |v: Option<OsString>, msg: &'static str| -> Result<u32, &'static str> {
+        v.and_then(|s| s.into_string().ok())
+            .and_then(|s| s.parse().ok())
+            .ok_or(msg)
+    };
     while let Some(a) = it.next() {
+        if a == "--" {
+            positional.extend(it.by_ref());
+            break;
+        }
         // Paths may be any bytes; options are ASCII.
         let Some(text) = a.to_str() else {
             positional.push(a);
@@ -161,6 +194,30 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
                         .ok_or("--cipher needs a value")?,
                 );
             }
+            "--protected" => args.protected = true,
+            "--at" => {
+                args.at = Some(
+                    it.next()
+                        .and_then(|s| s.into_string().ok())
+                        .and_then(|s| s.parse().ok())
+                        .ok_or("--at needs unix seconds")?,
+                );
+            }
+            "--length" => args.length = Some(number(it.next(), "--length needs a number")?),
+            "--words" => args.words = Some(number(it.next(), "--words needs a number")?),
+            "--separator" => {
+                args.separator = Some(
+                    it.next()
+                        .and_then(|s| s.into_string().ok())
+                        .ok_or("--separator needs a value")?,
+                );
+            }
+            "--no-lower" => args.no_lower = true,
+            "--no-upper" => args.no_upper = true,
+            "--no-digits" => args.no_digits = true,
+            "--no-symbols" => args.no_symbols = true,
+            "--no-lookalikes" => args.no_lookalikes = true,
+            "--each-class" => args.each_class = true,
             "-h" | "--help" => return Ok(None),
             t if t == "-p"
                 || t.starts_with("--password")
@@ -178,6 +235,12 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         .ok_or("missing command")?
         .into_string()
         .map_err(|_| "unknown command")?;
+    if matches!(args.command.as_str(), "generate" | "strength") {
+        if pos.next().is_some() {
+            return Err("too many arguments");
+        }
+        return Ok(Some(args));
+    }
     args.file = PathBuf::from(pos.next().ok_or("missing file")?);
     if args.command == "merge" {
         args.other = Some(PathBuf::from(pos.next().ok_or("merge needs the other file")?));
@@ -195,6 +258,8 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         "info" | "ls" => {}
         "show" if args.target.is_none() => return Err("show needs an entry"),
         "show" => {}
+        "search" | "totp" if args.target.is_none() => return Err("search and totp need a query or an entry"),
+        "search" | "totp" => {}
         "create" | "edit" | "passwd" | "verify" if args.target.is_some() => return Err("too many arguments"),
         "create" | "edit" | "passwd" | "verify" | "merge" => {}
         _ => return Err("unknown command"),
@@ -257,6 +322,9 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    if matches!(args.command.as_str(), "generate" | "strength") {
+        return services::run_without_file(&args);
+    }
     if matches!(
         args.command.as_str(),
         "create" | "edit" | "merge" | "passwd" | "verify"
@@ -271,7 +339,10 @@ fn main() -> ExitCode {
             return ExitCode::from(5);
         }
     };
-    commands::run(&args, &bytes)
+    match args.command.as_str() {
+        "search" | "totp" => services::run(&args, &bytes),
+        _ => commands::run(&args, &bytes),
+    }
 }
 
 #[cfg(test)]

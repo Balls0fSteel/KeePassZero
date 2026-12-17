@@ -145,3 +145,78 @@ fn passwords_are_never_taken_from_arguments() {
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
 }
+
+const OTP_DB: &str = "gen_k41_chacha20_argon2id_pw_otp_refs.kdbx";
+
+#[test]
+fn totp_prints_the_code_at_a_given_time() {
+    let f = fixture(OTP_DB);
+    let out = kpz(
+        &[
+            "totp",
+            f.to_str().unwrap(),
+            "RFC 6238 SHA-1",
+            "--at",
+            "59",
+            "--password-stdin",
+        ],
+        Some("fixturepass\n"),
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "code\t94287082\nremaining\t1\n");
+    let out = kpz(
+        &["totp", f.to_str().unwrap(), "Reference", "--password-stdin"],
+        Some("fixturepass\n"),
+    );
+    assert_eq!(out.status.code(), Some(5));
+    assert!(text(&out.stderr).contains("no one-time code"));
+}
+
+#[test]
+fn search_lists_matches_and_takes_queries_after_double_dash() {
+    let f = fixture(OTP_DB);
+    let out = kpz(
+        &[
+            "search",
+            f.to_str().unwrap(),
+            "--password-stdin",
+            "--",
+            "title:rfc -sha-256",
+        ],
+        Some("fixturepass\n"),
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let s = text(&out.stdout);
+    assert_eq!(s.lines().count(), 1);
+    assert!(s.contains("\tDatabase/Codes\tRFC 6238 SHA-1"));
+    // Protected values only with --protected.
+    let args = |extra: &[&'static str]| {
+        let mut a = vec!["search", f.to_str().unwrap(), "--password-stdin"];
+        a.extend_from_slice(extra);
+        a.push("sentinel-pw");
+        kpz(&a, Some("fixturepass\n"))
+    };
+    assert_eq!(text(&args(&[]).stdout), "");
+    assert_eq!(text(&args(&["--protected"]).stdout).lines().count(), 1);
+}
+
+#[test]
+fn generate_and_strength() {
+    let out = kpz(&["generate", "--length", "32", "--each-class"], None);
+    assert!(out.status.success());
+    let pw = text(&out.stdout);
+    assert_eq!(pw.trim_end().chars().count(), 32);
+    let out = kpz(&["generate", "--words", "5", "--separator", "."], None);
+    assert_eq!(text(&out.stdout).trim_end().split('.').count(), 5);
+    let out = kpz(&["strength"], Some("password\n"));
+    let s = text(&out.stdout);
+    assert!(s.contains("rating\tVeryWeak"), "{s}");
+    assert!(s.contains("CommonPassword"));
+    assert!(!s.contains("password\n"), "the password is never printed");
+    let out = kpz(&["strength"], Some(&pw));
+    assert!(
+        text(&out.stdout).contains("rating\tVery"),
+        "a generated password rates high"
+    );
+    assert!(kpz(&["generate", "extra"], None).status.code() == Some(1));
+}

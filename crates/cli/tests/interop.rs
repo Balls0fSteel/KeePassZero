@@ -418,3 +418,77 @@ fn keepassxc_merges_our_newer_copy_without_conflicts() {
     assert_eq!(pw, "kp\n");
     kpz(&["verify", s(&theirs), "--password-stdin"], "");
 }
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+#[test]
+fn keepassxc_and_we_agree_on_one_time_codes_and_references() {
+    if !have_keepassxc() {
+        return;
+    }
+    let dir = TempDir::new();
+    let db = dir.path("otp.kdbx");
+    let b32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    let b32_512 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNA";
+    let script = format!(
+        "add-entry\t/\tUri\n\
+         set-protected\tUri\totp\totpauth://totp/Ex:a?secret={b32}&issuer=Ex&digits=6\n\
+         add-entry\t/\tUri512\n\
+         set-protected\tUri512\totp\totpauth://totp/Ex:b?secret={b32_512}&algorithm=SHA512&digits=8&period=60\n\
+         add-entry\t/\tTimeOtp\n\
+         set-protected\tTimeOtp\tTimeOtp-Secret-Base32\t{b32}\n\
+         set\tTimeOtp\tTimeOtp-Length\t7\n\
+         add-entry\t/\tLegacy\n\
+         set-protected\tLegacy\tTOTP Seed\t{b32}\n\
+         set\tLegacy\tTOTP Settings\t30;8\n\
+         add-entry\t/\tTarget\n\
+         set\tTarget\tUserName\ttarget-user\n\
+         set\tTarget\tPassword\ttarget-pass\n\
+         add-entry\t/\tRef\n\
+         set\tRef\tUserName\t{{REF:U@T:Target}}\n\
+         set\tRef\tPassword\t{{REF:P@T:Target}}\n"
+    );
+    kpz(
+        &[
+            "create",
+            s(&db),
+            "--password-stdin",
+            "--kdf",
+            "argon2id:1:2:2",
+            "--script",
+        ],
+        &script,
+    );
+    for entry in ["Uri", "Uri512", "TimeOtp", "Legacy"] {
+        // Ask both inside one period; retry once if a period boundary fell in between.
+        let mut agreed = false;
+        for _ in 0..3 {
+            let t0 = unix_now();
+            let theirs = xc_out(&["show", "-q", "-t", s(&db), entry]).trim().to_owned();
+            let ours = kpz(
+                &["totp", s(&db), entry, "--password-stdin", "--at", &t0.to_string()],
+                "",
+            );
+            let ours = ours
+                .lines()
+                .find_map(|l| l.strip_prefix("code\t"))
+                .unwrap()
+                .to_owned();
+            if unix_now() / 30 != t0 / 30 {
+                continue;
+            }
+            assert_eq!(ours, theirs, "{entry}");
+            agreed = true;
+            break;
+        }
+        assert!(agreed, "{entry}: no stable period to compare in");
+    }
+    // KeePassXC resolves the references we store.
+    let shown = xc_out(&["show", "-q", "-a", "UserName", "-a", "Password", s(&db), "Ref"]);
+    assert_eq!(shown.lines().collect::<Vec<_>>(), ["target-user", "target-pass"]);
+}
