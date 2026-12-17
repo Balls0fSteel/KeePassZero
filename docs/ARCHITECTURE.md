@@ -107,18 +107,21 @@ and a few conveniences (`Credentials.password`, `revealString`, calls that take 
 
 ```
 apple/
-  KeePassZero.xcodeproj      thin: targets, entitlements, build phases
+  KeePassZero.xcodeproj      thin, hand-written: one app target, synchronized folder
+                             App-macOS/, local packages, shared scheme
   Config/
-    Base.xcconfig            tracked, no identifiers
+    Base.xcconfig            tracked, no identifiers; ad-hoc signing by default
     Local.xcconfig.example   tracked template
     Local.xcconfig           untracked: team, bundle prefix (D10)
-  App-macOS/                 app entry point, menus, window and tab management
+  App-macOS/                 app entry point, menus, window and tab management,
+                             entitlements (sandbox, user-selected read-only, bookmarks)
   AutoFill/                  credential provider extension
   App-iOS/                   later
   Packages/
     KPZCore/                 generated bindings + XCFramework + Swift conveniences
     KPZPlatform/             OS services (below)
-    KPZUI/                   SwiftUI views and view models shared by Mac and iOS
+    KPZUI/                   SwiftUI views (Views/) and models (Models/) shared by Mac
+                             and iOS; depends on KPZCore and KPZPlatform
 ```
 
 Almost all Swift code lives in the local packages so it builds and tests with

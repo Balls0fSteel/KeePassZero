@@ -11,6 +11,7 @@
 
 # Signing and credentials (local only)
 Local.xcconfig
+/apple/Config/Local.xcconfig
 *.mobileprovision
 *.provisionprofile
 *.p12

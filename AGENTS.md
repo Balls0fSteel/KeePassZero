@@ -68,10 +68,17 @@ run remains (at the first push); next is M4, the Mac app. See [PLAN.md](PLAN.md)
 - Gotcha: KDBX 3.1 has no header check before the KDF, so a damaged rounds field costs
   time, not correctness; tests skip opens whose header asks for an expensive KDF.
 - Apple: `nice -n 19 tools/build-xcframework.sh` (about a minute; `--mac-only` is
-  quicker), then `nice -n 19 swift test` in `apple/Packages/KPZCore`; from M4 also
-  `nice -n 19 xcodebuild test` on the `apple/` project. The XCFramework and the
-  generated bindings are not tracked. UI checks run headless; an app that must show a window starts with `open -g` and
-  is quit afterwards.
+  quicker), then `nice -n 19 swift test` in each of `apple/Packages/KPZCore`,
+  `KPZPlatform` and `KPZUI`. The XCFramework and the generated bindings are not tracked.
+- Mac app: `nice -n 19 xcodebuild -project apple/KeePassZero.xcodeproj -scheme
+  KeePassZero -configuration Debug -derivedDataPath <scratch dir> build` (ad-hoc signed,
+  no team needed; `apple/Config/Local.xcconfig` from the `.example` sets a team). The
+  project is hand-written and uses file-system synchronized groups: new files under
+  `apple/App-macOS/` need no project edit. Code goes in the packages where it can.
+- UI checks run headless. View snapshots: `KPZ_SNAPSHOT_DIR=<dir> swift test` in
+  `KPZUI` writes PNGs there (default: a folder in the temporary directory); see
+  `Tests/KPZUITests/Support/Snapshot.swift` (`.hostingView` mode for List, Table and split
+  views). An app that must show a window starts with `open -g` and is quit afterwards.
 - Details and the rules for fixtures: [docs/TESTING.md](docs/TESTING.md).
 
 ## Privacy before commits and pushes

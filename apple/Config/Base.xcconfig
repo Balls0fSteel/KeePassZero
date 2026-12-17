@@ -1,0 +1,30 @@
+// Build settings shared by every target. Tracked: no team, no personal identifiers.
+// Personal values (team, bundle prefix, signing style) go in Local.xcconfig, which is not
+// tracked; copy Local.xcconfig.example to start one (D10).
+
+PRODUCT_NAME = KeePassZero
+
+// The bundle id is BUNDLE_ID_PREFIX plus the product's own suffix. The placeholder below
+// builds and runs ad-hoc signed; Local.xcconfig replaces it with your own prefix.
+BUNDLE_ID_PREFIX = org.example.keepasszero
+
+MACOSX_DEPLOYMENT_TARGET = 26.0
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+SWIFT_EMIT_LOC_STRINGS = YES
+LOCALIZATION_PREFERS_STRING_CATALOGS = YES
+
+// Sandbox and file access come from App-macOS/KeePassZero.entitlements alone.
+ENABLE_HARDENED_RUNTIME = YES
+DEAD_CODE_STRIPPING = YES
+
+// Ad-hoc signing with no team: builds on any Mac, headless, without an Apple account.
+// Quick unlock reports itself unavailable in such a build (the keychain needs a team).
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+DEVELOPMENT_TEAM =
+
+// Optional, untracked: team, bundle prefix, automatic signing.
+#include? "Local.xcconfig"

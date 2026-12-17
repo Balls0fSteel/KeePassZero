@@ -12,7 +12,18 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
   through the XCFramework, list, reveal, edit and save, get one-time codes, and walk every
   snapshot type with `Mirror` to check that no sentinel secret appears (the M3 acceptance
   test).
-- App and extension: `nice -n 19 xcodebuild test` with a headless destination
+- Mac app: `nice -n 19 xcodebuild -project apple/KeePassZero.xcodeproj -scheme
+  KeePassZero -configuration Debug -derivedDataPath <scratch dir> build`. It builds ad-hoc
+  signed without a team. To check that it starts: `open -g` on the built
+  `KeePassZero.app`, `pgrep -f KeePassZero.app/Contents/MacOS/KeePassZero`, then quit it
+  (kill that pid). App logic lives in the packages and is tested there with `swift test`;
+  the project's scheme has no test bundles of its own yet.
+- View snapshots: `KPZ_SNAPSHOT_DIR=<dir> nice -n 19 swift test` in
+  `apple/Packages/KPZUI` writes each snapshot as `<name>.png` to that folder (default: a
+  folder in the temporary directory). `Snapshot.write` renders with `ImageRenderer` (pure
+  SwiftUI) or, with `mode: .hostingView`, through an `NSHostingView` in a window that is
+  never shown, which also draws List, Table, Form and split views. Snapshots use demo data
+  only.
 - Heavy commands always run at low priority. Tests need no network and must not use it.
 - Tests show no windows. A check that needs the running app starts it in the background
   (`open -g`) and quits it afterwards. Simulators are booted one at a time and shut down.

@@ -1,0 +1,19 @@
+// Your own signing settings. Copy this file to Local.xcconfig in the same folder and fill
+// in the values. Local.xcconfig is not tracked by Git, so your team id stays on your Mac.
+// Without Local.xcconfig the app builds ad-hoc signed ("Sign to Run Locally"), which is
+// enough to run it; quick unlock with Touch ID needs a real team.
+
+// Your Apple developer team id: ten letters and digits. Xcode shows it under
+// Settings > Accounts > (your Apple account) > the team; developer.apple.com shows it
+// under Membership. Leave empty for ad-hoc builds.
+DEVELOPMENT_TEAM =
+
+// The start of every bundle id the app and its extension use, in reverse-DNS form,
+// normally a domain you own, for example com.yourname.keepasszero. Bundle ids must be
+// unique to your team.
+BUNDLE_ID_PREFIX = org.example.keepasszero
+
+// Signing with your team. "Automatic" lets Xcode create and pick certificates and
+// profiles for the team above. Keep the two lines commented out for ad-hoc builds.
+// CODE_SIGN_STYLE = Automatic
+// CODE_SIGN_IDENTITY = Apple Development
