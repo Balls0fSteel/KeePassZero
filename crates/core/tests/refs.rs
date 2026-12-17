@@ -412,3 +412,54 @@ fn nothing_is_edited() {
     assert_eq!(f.v.entry(&f.forum).unwrap().plain("URL").unwrap(), before);
     assert!(before.contains("{REF:"));
 }
+
+#[test]
+fn big_field_referenced_many_times_is_quick_and_bounded() {
+    let mut v = vault();
+    let r = root(&v);
+    let big = "x".repeat(MAX_OUTPUT / 2 + 1000);
+    add(&mut v, &r, "Big", "", "", &big, vec![]);
+    let notes = "{REF:N@T:Big}".repeat(1024);
+    let a = add(&mut v, &r, "A", "", "", &notes, vec![]);
+    let started = std::time::Instant::now();
+    let out = field(&v, &a, "Notes");
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    assert!(out.len() <= MAX_OUTPUT + 13 * 1024);
+    // the first reference fits, the later ones stay as written
+    assert!(out.starts_with("xxxx"));
+    assert!(out.contains("{REF:N@T:Big}"));
+    // a field longer than the limit is not opened at all
+    let huge = "y".repeat(MAX_OUTPUT + 1);
+    add(&mut v, &r, "Huge", "", "", &huge, vec![]);
+    let c = add(&mut v, &r, "C", "", "", &"{REF:N@T:Huge}".repeat(1024), vec![]);
+    let started = std::time::Instant::now();
+    assert_eq!(field(&v, &c, "Notes"), "{REF:N@T:Huge}".repeat(1024));
+    assert!(started.elapsed().as_secs() < 5);
+}
+
+#[test]
+fn combining_mark_only_reference_finds_nothing() {
+    let f = fx();
+    assert_eq!(res(&f.v, &f.site, "{REF:P@T:\u{301}}"), "{REF:P@T:\u{301}}");
+}
+
+#[test]
+fn duplicate_or_nil_uuids_are_not_cycles() {
+    // Cycle detection is keyed by the entry address, not its UUID (a damaged file can
+    // repeat or lack ids). Ordinary references work and a real cycle is still cut.
+    let f = fx();
+    assert_eq!(res(&f.v, &f.forum, "{REF:U@T:Example Website}"), "alice");
+    // a real cycle is still cut
+    let mut v = vault();
+    let r = root(&v);
+    let a = add(&mut v, &r, "A", "", "", "{REF:N@T:B}", vec![]);
+    add(&mut v, &r, "B", "", "", "{REF:N@T:A}", vec![]);
+    assert_eq!(field(&v, &a, "Notes"), "{REF:N@T:A}");
+}
+
+#[test]
+fn token_names_are_case_insensitive_without_copies() {
+    let f = fx();
+    assert_eq!(res(&f.v, &f.site, "{Url:Host}"), "Example.com");
+    assert_eq!(res(&f.v, &f.site, "{title}"), "Example Website");
+}

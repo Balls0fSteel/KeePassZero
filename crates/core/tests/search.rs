@@ -297,3 +297,26 @@ fn many_entries() {
     assert_eq!(v.search("entry 299", &opts()), vec![last.unwrap()]);
     assert_eq!(v.search("entry", &opts()).len(), 300);
 }
+
+#[test]
+fn prefix_then_space_and_long_s() {
+    let f = fx();
+    assert_eq!(
+        f.v.search("title: forum", &opts()),
+        f.v.search("title:forum", &opts())
+    );
+    assert_eq!(
+        f.v.search("-title: forum", &opts()),
+        f.v.search("-title:forum", &opts())
+    );
+    assert_eq!(f.v.search("tag:   work", &opts()), vec![f.a]);
+    // a prefix at the very end is ignored
+    assert_eq!(f.v.search("title:", &opts()), f.v.search("", &opts()));
+    assert_eq!(f.v.search("forum title:", &opts()), f.v.search("forum", &opts()));
+    // U+017F folds to s
+    assert_eq!(
+        f.v.search("stra\u{17f}\u{17f}e", &opts()),
+        f.v.search("strasse", &opts())
+    );
+    assert_eq!(f.v.search("\u{17f}ocial", &opts()), f.v.search("social", &opts()));
+}

@@ -16,7 +16,7 @@
 
 use base64::Engine as _;
 use hmac::{Hmac, KeyInit, Mac};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SecretString, wipe};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use zeroize::{Zeroize, Zeroizing};
@@ -142,7 +142,8 @@ const MAX_PERIOD: u32 = 3600;
 /// Decode RFC 4648 base32: case-insensitive, padding optional, spaces ignored.
 /// `None` for an empty or invalid string.
 pub fn decode_base32(text: &str) -> Option<SecretBytes> {
-    let mut out: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::new());
+    // Reserved up front so the secret bytes never move to a new buffer.
+    let mut out: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(text.len() / 8 * 5 + 5));
     let mut acc: u32 = 0;
     let mut bits = 0u32;
     let mut count = 0usize;
@@ -182,7 +183,7 @@ pub fn decode_base32(text: &str) -> Option<SecretBytes> {
 
 fn encode_base32(bytes: &[u8]) -> Zeroizing<String> {
     const A: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = Zeroizing::new(String::new());
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len().saturating_mul(8) / 5 + 2));
     let mut acc: u32 = 0;
     let mut bits = 0u32;
     for &b in bytes {
@@ -204,7 +205,7 @@ fn encode_base32(bytes: &[u8]) -> Zeroizing<String> {
 }
 
 fn decode_hex(text: &str) -> Option<SecretBytes> {
-    let mut out: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::new());
+    let mut out: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(text.len() / 2 + 1));
     let mut high: Option<u8> = None;
     for c in text.chars() {
         if c == ' ' || c == '\t' {
@@ -223,7 +224,7 @@ fn decode_hex(text: &str) -> Option<SecretBytes> {
 }
 
 fn encode_hex(bytes: &[u8]) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::new());
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len().saturating_mul(2)));
     for b in bytes {
         out.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
         out.push(char::from_digit(u32::from(b & 15), 16).unwrap_or('0'));
@@ -241,12 +242,20 @@ fn decode_base64(text: &str) -> Option<SecretBytes> {
             .with_decode_padding_mode(DecodePaddingMode::Indifferent)
             .with_decode_allow_trailing_bits(true),
     );
-    let clean: Zeroizing<String> = Zeroizing::new(text.chars().filter(|c| *c != ' ' && *c != '\t').collect());
-    let v = LENIENT.decode(clean.as_bytes()).ok()?;
+    let mut clean: Zeroizing<String> = Zeroizing::new(String::with_capacity(text.len()));
+    clean.extend(text.chars().filter(|c| *c != ' ' && *c != '\t'));
+    let mut v: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(clean.len() / 4 * 3 + 3));
+    LENIENT.decode_vec(clean.as_bytes(), &mut v).ok()?;
     if v.is_empty() {
         return None;
     }
-    Some(SecretBytes::new(v))
+    Some(SecretBytes::new(std::mem::take(&mut *v)))
+}
+
+fn encode_base64(bytes: &[u8]) -> Zeroizing<String> {
+    let mut out = Zeroizing::new(String::with_capacity(bytes.len().saturating_add(2) / 3 * 4 + 4));
+    base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut out);
+    out
 }
 
 fn percent_decode(raw: &str) -> Option<Zeroizing<String>> {
@@ -345,7 +354,10 @@ pub fn parse_uri(uri: &str) -> Result<OtpSettings, OtpError> {
         if pair.is_empty() {
             continue;
         }
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        // A segment without `=` carries no value; skip it.
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
         let k = percent_decode(k).ok_or(OtpError::Malformed("bad escape"))?;
         params.push((k.to_ascii_lowercase(), v));
     }
@@ -365,8 +377,12 @@ pub fn parse_uri(uri: &str) -> Result<OtpSettings, OtpError> {
         Some(a) => parse_algorithm(&a)?,
         None => Algorithm::Sha1,
     };
-    let steam =
-        kind_text == "steam" || param("encoder")?.is_some_and(|e| e.trim().eq_ignore_ascii_case("steam"));
+    let steam_encoder = match param("encoder")? {
+        Some(e) if e.trim().eq_ignore_ascii_case("steam") => true,
+        Some(_) => return Err(OtpError::Unsupported("unknown encoder")),
+        None => false,
+    };
+    let steam = kind_text == "steam" || steam_encoder;
     let encoder = if steam {
         match param("digits")? {
             Some(d) => match parse_num::<u8>(&d, "bad digits")? {
@@ -434,7 +450,14 @@ pub fn parse_uri(uri: &str) -> Result<OtpSettings, OtpError> {
 
 /// The `otpauth://` URI for `settings`, as KeePassXC writes it. Holds the secret.
 pub fn to_uri(settings: &OtpSettings) -> SecretString {
-    let mut s = String::from("otpauth://");
+    // Reserved to the upper bound before the secret goes in, so it never reallocates:
+    // fixed text, the label (up to 3 bytes per byte, twice for the issuer), the secret.
+    let cap = 128usize
+        .saturating_add(settings.secret.len().saturating_mul(8) / 5)
+        .saturating_add(settings.issuer.as_ref().map_or(0, |i| i.len().saturating_mul(6)))
+        .saturating_add(settings.account.as_ref().map_or(0, |a| a.len().saturating_mul(3)));
+    let mut s = Zeroizing::new(String::with_capacity(cap));
+    s.push_str("otpauth://");
     s.push_str(match settings.kind {
         OtpKind::Totp { .. } => "totp/",
         OtpKind::Hotp { .. } => "hotp/",
@@ -466,30 +489,32 @@ pub fn to_uri(settings: &OtpSettings) -> SecretString {
         OtpKind::Totp { period } => s.push_str(&format!("&period={period}")),
         OtpKind::Hotp { counter } => s.push_str(&format!("&counter={counter}")),
     }
-    SecretString::new(s)
+    SecretString::new(std::mem::take(&mut *s))
 }
 
 // ------------------------------------------------------------------ the codes
 
 fn mac_bytes(alg: Algorithm, key: &[u8], msg: &[u8]) -> Result<Zeroizing<Vec<u8>>, OtpError> {
     const BAD: OtpError = OtpError::Malformed("bad key");
-    Ok(Zeroizing::new(match alg {
-        Algorithm::Sha1 => {
-            let mut m = Hmac::<Sha1>::new_from_slice(key).map_err(|_| BAD)?;
+    if key.is_empty() {
+        return Err(OtpError::Malformed("empty secret"));
+    }
+    // The finalised digest is copied into a wiped buffer and the stack copy is wiped.
+    macro_rules! mac {
+        ($d:ty) => {{
+            let mut m = Hmac::<$d>::new_from_slice(key).map_err(|_| BAD)?;
             m.update(msg);
-            m.finalize().into_bytes().to_vec()
-        }
-        Algorithm::Sha256 => {
-            let mut m = Hmac::<Sha256>::new_from_slice(key).map_err(|_| BAD)?;
-            m.update(msg);
-            m.finalize().into_bytes().to_vec()
-        }
-        Algorithm::Sha512 => {
-            let mut m = Hmac::<Sha512>::new_from_slice(key).map_err(|_| BAD)?;
-            m.update(msg);
-            m.finalize().into_bytes().to_vec()
-        }
-    }))
+            let mut digest = m.finalize().into_bytes();
+            let v = Zeroizing::new(digest.to_vec());
+            wipe(&mut digest);
+            v
+        }};
+    }
+    Ok(match alg {
+        Algorithm::Sha1 => mac!(Sha1),
+        Algorithm::Sha256 => mac!(Sha256),
+        Algorithm::Sha512 => mac!(Sha512),
+    })
 }
 
 /// RFC 4226 dynamic truncation: a 31-bit value.
@@ -500,11 +525,13 @@ fn truncate(mac: &[u8]) -> Result<u32, OtpError> {
         .ok_or(OtpError::Malformed("short mac"))?;
     let mut b = [0u8; 4];
     b.copy_from_slice(w);
-    Ok(u32::from_be_bytes(b) & 0x7fff_ffff)
+    let v = u32::from_be_bytes(b) & 0x7fff_ffff;
+    b.zeroize();
+    Ok(v)
 }
 
 fn format_code(bin: u32, encoder: Encoder) -> Result<SecretString, OtpError> {
-    let mut out = Zeroizing::new(String::new());
+    let mut out = Zeroizing::new(String::with_capacity(16));
     match encoder {
         Encoder::Digits(d) => {
             let d = check_digits(d)?;
@@ -691,11 +718,7 @@ fn read_legacy(entry: &Entry) -> Result<Option<OtpSettings>, OtpError> {
         return Ok(None);
     };
     let seed_text = seed.as_str().trim();
-    if seed_text.len() >= 10
-        && seed_text
-            .get(..10)
-            .is_some_and(|p| p.eq_ignore_ascii_case("otpauth://"))
-    {
+    if seed_is_uri(entry) {
         let mut s = parse_uri(seed_text)?;
         s.convention = Convention::LegacySeedSettings;
         return Ok(Some(s));
@@ -756,6 +779,28 @@ fn protected(name: &str, v: SecretString) -> EntryChange {
     }
 }
 
+/// Upper bound of the text forms (UTF-8, hex, base32, base64) of the secret.
+fn secret_text_cap(settings: &OtpSettings) -> usize {
+    settings.secret.len().saturating_mul(2).saturating_add(8)
+}
+
+/// The secret as a raw `TimeOtp-Secret` / `HmacOtp-Secret` text, only when that is safe
+/// to store: valid UTF-8, not blank (a blank field reads as absent), no control
+/// characters (XML 1.0 cannot hold them).
+fn raw_text(secret: &SecretBytes) -> Option<&str> {
+    let t = std::str::from_utf8(secret.as_bytes()).ok()?;
+    (!t.trim().is_empty() && !t.chars().any(char::is_control)).then_some(t)
+}
+
+fn seed_is_uri(entry: &Entry) -> bool {
+    get(entry, F_SEED).is_some_and(|s| {
+        s.as_str()
+            .trim()
+            .get(..10)
+            .is_some_and(|p| p.eq_ignore_ascii_case("otpauth://"))
+    })
+}
+
 fn uri_change(settings: &OtpSettings) -> Vec<EntryChange> {
     vec![protected(F_OTP, to_uri(settings))]
 }
@@ -770,12 +815,15 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
         Encoder::Steam | Encoder::SteamLen(_) => None,
     };
     match (settings.convention, settings.kind) {
-        (Convention::KeePassTimeOtp, OtpKind::Totp { period }) if enc_digits.is_some_and(|d| d <= 8) => {
+        (Convention::KeePassTimeOtp, OtpKind::Totp { period })
+            if enc_digits.is_some_and(|d| (6..=8).contains(&d)) =>
+        {
             let digits = enc_digits.unwrap_or(6);
             let mut out = Vec::new();
             // Keep the secret in the form it already has; UTF-8 only when it still is.
             let mut name = F_TIME_PREFIX.to_owned();
-            let mut value: Zeroizing<String> = Zeroizing::new(String::new());
+            let mut value: Zeroizing<String> =
+                Zeroizing::new(String::with_capacity(secret_text_cap(settings)));
             let existing = [
                 (F_TIME_PREFIX, 0u8),
                 ("TimeOtp-Secret-Hex", 1),
@@ -786,9 +834,9 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
             .find(|(n, _)| get(entry, n).is_some());
             let form = existing.map_or(2, |(_, f)| f);
             match form {
-                0 => match std::str::from_utf8(settings.secret.as_bytes()) {
-                    Ok(t) => value.push_str(t),
-                    Err(_) => {
+                0 => match raw_text(&settings.secret) {
+                    Some(t) => value.push_str(t),
+                    None => {
                         out.push(EntryChange::RemoveField(F_TIME_PREFIX.to_owned()));
                         name = format!("{F_TIME_PREFIX}-Base32");
                         value = encode_base32(settings.secret.as_bytes());
@@ -800,9 +848,7 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
                 }
                 3 => {
                     name = format!("{F_TIME_PREFIX}-Base64");
-                    value = Zeroizing::new(
-                        base64::engine::general_purpose::STANDARD.encode(settings.secret.as_bytes()),
-                    );
+                    value = encode_base64(settings.secret.as_bytes());
                 }
                 _ => {
                     name = format!("{F_TIME_PREFIX}-Base32");
@@ -827,7 +873,8 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
         {
             let mut out = Vec::new();
             let mut name = F_HMAC_PREFIX.to_owned();
-            let mut value: Zeroizing<String> = Zeroizing::new(String::new());
+            let mut value: Zeroizing<String> =
+                Zeroizing::new(String::with_capacity(secret_text_cap(settings)));
             let existing = [
                 (F_HMAC_PREFIX, 0u8),
                 ("HmacOtp-Secret-Hex", 1),
@@ -837,9 +884,9 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
             .into_iter()
             .find(|(n, _)| get(entry, n).is_some());
             match existing.map_or(2, |(_, f)| f) {
-                0 => match std::str::from_utf8(settings.secret.as_bytes()) {
-                    Ok(t) => value.push_str(t),
-                    Err(_) => {
+                0 => match raw_text(&settings.secret) {
+                    Some(t) => value.push_str(t),
+                    None => {
                         out.push(EntryChange::RemoveField(F_HMAC_PREFIX.to_owned()));
                         name = format!("{F_HMAC_PREFIX}-Base32");
                         value = encode_base32(settings.secret.as_bytes());
@@ -851,9 +898,7 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
                 }
                 3 => {
                     name = format!("{F_HMAC_PREFIX}-Base64");
-                    value = Zeroizing::new(
-                        base64::engine::general_purpose::STANDARD.encode(settings.secret.as_bytes()),
-                    );
+                    value = encode_base64(settings.secret.as_bytes());
                 }
                 _ => {
                     name = format!("{F_HMAC_PREFIX}-Base32");
@@ -864,18 +909,13 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
             out.push(plain("HmacOtp-Counter", counter.to_string()));
             out
         }
+        // A URI kept in `TOTP Seed` is updated in place, whatever it holds.
+        (Convention::LegacySeedSettings, _) if seed_is_uri(entry) => {
+            vec![protected(F_SEED, to_uri(settings))]
+        }
         (Convention::LegacySeedSettings, OtpKind::Totp { period })
             if settings.algorithm == Algorithm::Sha1 && !matches!(settings.encoder, Encoder::SteamLen(_)) =>
         {
-            let seed_is_uri = get(entry, F_SEED).is_some_and(|s| {
-                s.as_str()
-                    .trim()
-                    .get(..10)
-                    .is_some_and(|p| p.eq_ignore_ascii_case("otpauth://"))
-            });
-            if seed_is_uri {
-                return vec![protected(F_SEED, to_uri(settings))];
-            }
             let digits = match settings.encoder {
                 Encoder::Steam | Encoder::SteamLen(_) => "S".to_owned(),
                 Encoder::Digits(d) => d.to_string(),
@@ -883,7 +923,7 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
             vec![
                 protected(
                     F_SEED,
-                    SecretString::new(String::from(encode_base32(settings.secret.as_bytes()).as_str())),
+                    SecretString::new(std::mem::take(&mut *encode_base32(settings.secret.as_bytes()))),
                 ),
                 plain(F_SETTINGS, format!("{period};{digits}")),
             ]

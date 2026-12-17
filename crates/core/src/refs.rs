@@ -29,7 +29,9 @@
 //!
 //! A resolved value is resolved again, up to [`MAX_DEPTH`] levels. A reference to a field
 //! that is already being resolved (a cycle), a token past the depth limit, and a token
-//! that would grow the result past [`MAX_OUTPUT`] bytes stay as written.
+//! that would grow the result past [`MAX_OUTPUT`] bytes stay as written. The limit is checked
+//! on every write, so a huge field referenced many times costs little; a referenced field
+//! longer than the limit is not opened. The text of the field being resolved is kept whole.
 
 use kpz_kdbx::secret::SecretString;
 use zeroize::Zeroizing;
@@ -61,7 +63,7 @@ impl Vault {
         let e = self.entry(entry)?;
         let raw = e.field(field)?.reveal();
         let mut r = Resolver::new(self);
-        r.stack.push((e.id(), field.to_ascii_lowercase()));
+        r.stack.push((addr(e), field.to_ascii_lowercase()));
         r.expand(e, raw.as_str(), 0);
         Some(r.finish())
     }
@@ -154,29 +156,32 @@ fn parse_token(token: &str) -> Option<Token<'_>> {
             text,
         });
     }
-    let up = token.to_ascii_uppercase();
-    Some(match up.as_str() {
-        "TITLE" => Token::Field(TITLE),
-        "USERNAME" => Token::Field(USER),
-        "URL" => Token::Field(URL),
-        "PASSWORD" => Token::Field(PASSWORD),
-        "NOTES" => Token::Field(NOTES),
-        "UUID" => Token::Uuid,
-        "GROUP" => Token::Group,
-        "GROUP_PATH" => Token::GroupPath,
-        "GROUP_NOTES" => Token::GroupNotes,
-        "DB_NAME" => Token::DbName,
-        "URL:RMVSCM" => Token::Url(UrlPart::RemoveScheme),
-        "URL:SCM" => Token::Url(UrlPart::Scheme),
-        "URL:HOST" => Token::Url(UrlPart::Host),
-        "URL:PORT" => Token::Url(UrlPart::Port),
-        "URL:PATH" => Token::Url(UrlPart::Path),
-        "URL:QUERY" => Token::Url(UrlPart::Query),
-        "URL:USERINFO" => Token::Url(UrlPart::UserInfo),
-        "URL:USERNAME" => Token::Url(UrlPart::UserName),
-        "URL:PASSWORD" => Token::Url(UrlPart::Password),
-        _ => return None,
-    })
+    // Compared in place: the token can be part of a password, so no copy of it is made.
+    let names: [(&str, Token<'static>); 19] = [
+        ("TITLE", Token::Field(TITLE)),
+        ("USERNAME", Token::Field(USER)),
+        ("URL", Token::Field(URL)),
+        ("PASSWORD", Token::Field(PASSWORD)),
+        ("NOTES", Token::Field(NOTES)),
+        ("UUID", Token::Uuid),
+        ("GROUP", Token::Group),
+        ("GROUP_PATH", Token::GroupPath),
+        ("GROUP_NOTES", Token::GroupNotes),
+        ("DB_NAME", Token::DbName),
+        ("URL:RMVSCM", Token::Url(UrlPart::RemoveScheme)),
+        ("URL:SCM", Token::Url(UrlPart::Scheme)),
+        ("URL:HOST", Token::Url(UrlPart::Host)),
+        ("URL:PORT", Token::Url(UrlPart::Port)),
+        ("URL:PATH", Token::Url(UrlPart::Path)),
+        ("URL:QUERY", Token::Url(UrlPart::Query)),
+        ("URL:USERINFO", Token::Url(UrlPart::UserInfo)),
+        ("URL:USERNAME", Token::Url(UrlPart::UserName)),
+        ("URL:PASSWORD", Token::Url(UrlPart::Password)),
+    ];
+    names
+        .into_iter()
+        .find(|(n, _)| token.eq_ignore_ascii_case(n))
+        .map(|(_, t)| t)
 }
 
 fn field_name(letter: u8) -> Option<&'static str> {
@@ -193,23 +198,57 @@ fn field_name(letter: u8) -> Option<&'static str> {
 // ------------------------------------------------------------------ the output buffer
 
 /// A growing string that wipes every buffer it leaves behind.
-struct SecBuf(Zeroizing<String>);
+struct SecBuf {
+    buf: Zeroizing<String>,
+    /// Set when a checked write would pass [`MAX_OUTPUT`] (the write is not made).
+    overflow: bool,
+}
 
 impl SecBuf {
+    fn new() -> Self {
+        SecBuf {
+            buf: Zeroizing::new(String::new()),
+            overflow: false,
+        }
+    }
+
     fn len(&self) -> usize {
-        self.0.len()
+        self.buf.len()
     }
 
     fn push_str(&mut self, s: &str) {
-        let need = self.0.len().saturating_add(s.len());
-        if need > self.0.capacity() {
-            let cap = need.max(self.0.capacity().saturating_mul(2)).max(64);
+        let need = self.buf.len().saturating_add(s.len());
+        if need > self.buf.capacity() {
+            let cap = need.max(self.buf.capacity().saturating_mul(2)).max(64);
             let mut bigger = Zeroizing::new(String::with_capacity(cap));
-            bigger.push_str(&self.0);
-            self.0 = bigger; // the old buffer is wiped as it drops
+            bigger.push_str(&self.buf);
+            self.buf = bigger; // the old buffer is wiped as it drops
         }
-        self.0.push_str(s);
+        self.buf.push_str(s);
     }
+
+    /// Append unless the result would pass [`MAX_OUTPUT`]; then flag the overflow.
+    fn push_checked(&mut self, s: &str) -> bool {
+        if self.overflow || self.buf.len().saturating_add(s.len()) > MAX_OUTPUT {
+            self.overflow = true;
+            return false;
+        }
+        self.push_str(s);
+        true
+    }
+
+    fn truncate(&mut self, len: usize) {
+        self.buf.truncate(len);
+    }
+
+    fn take(&mut self) -> String {
+        std::mem::take(&mut *self.buf)
+    }
+}
+
+/// The address of an entry in the vault: identifies it even when UUIDs repeat or are nil.
+fn addr(e: &Entry) -> usize {
+    std::ptr::from_ref(e) as usize
 }
 
 // ------------------------------------------------------------------ resolving
@@ -217,8 +256,8 @@ impl SecBuf {
 struct Resolver<'v> {
     vault: &'v Vault,
     out: SecBuf,
-    /// Fields being resolved: (entry, lowercase field name).
-    stack: Vec<(Uuid, String)>,
+    /// Fields being resolved: (address of the entry, lowercase field name).
+    stack: Vec<(usize, String)>,
     /// Tokens this call may still resolve ([`MAX_TOKENS`]).
     budget: usize,
 }
@@ -227,42 +266,58 @@ impl<'v> Resolver<'v> {
     fn new(vault: &'v Vault) -> Self {
         Resolver {
             vault,
-            out: SecBuf(Zeroizing::new(String::new())),
+            out: SecBuf::new(),
             stack: Vec::new(),
             budget: MAX_TOKENS,
         }
     }
 
     fn finish(mut self) -> SecretString {
-        SecretString::new(std::mem::take(&mut *self.out.0))
+        SecretString::new(self.out.take())
+    }
+
+    /// Write `piece`. Text of the call's own input (`lit`, depth 0) is never refused; all
+    /// else stops at [`MAX_OUTPUT`]. `false`: the limit was hit, stop expanding.
+    fn put(&mut self, piece: &str, lit: bool) -> bool {
+        if lit {
+            self.out.push_str(piece);
+            true
+        } else {
+            self.out.push_checked(piece)
+        }
     }
 
     /// Append `text` to the output with its tokens resolved in the context of `ctx`.
+    /// Below depth 0 it stops as soon as the output limit is hit (`out.overflow`); the
+    /// caller that went down undoes its part.
     fn expand(&mut self, ctx: &'v Entry, text: &str, depth: usize) {
+        let lit = depth == 0;
         let mut rest = text;
         while let Some(open) = rest.find('{') {
-            self.out.push_str(rest.get(..open).unwrap_or(""));
+            if !self.put(rest.get(..open).unwrap_or(""), lit) {
+                return;
+            }
             let after = rest.get(open + 1..).unwrap_or("");
             let Some(close) = after.find('}') else {
-                self.out.push_str(rest.get(open..).unwrap_or(""));
+                self.put(rest.get(open..).unwrap_or(""), lit);
                 return;
             };
             let token = after.get(..close).unwrap_or("");
             if let Some(inner) = token.rfind('{') {
                 // The first brace cannot start a token: keep the text up to the last one.
-                self.out.push_str(rest.get(open..open + 1 + inner).unwrap_or(""));
+                if !self.put(rest.get(open..open + 1 + inner).unwrap_or(""), lit) {
+                    return;
+                }
                 rest = after.get(inner..).unwrap_or("");
                 continue;
             }
             let handled = depth < MAX_DEPTH && self.token(ctx, token, depth);
-            if !handled {
-                self.out.push_str("{");
-                self.out.push_str(token);
-                self.out.push_str("}");
+            if !handled && !(self.put("{", lit) && self.put(token, lit) && self.put("}", lit)) {
+                return;
             }
             rest = after.get(close + 1..).unwrap_or("");
         }
-        self.out.push_str(rest);
+        self.put(rest, lit);
     }
 
     /// Resolve one token and append the value. `false`: leave the token as written.
@@ -328,10 +383,10 @@ impl<'v> Resolver<'v> {
     }
 
     /// The raw value of a field of `e`, resolved in turn, appended. `false` for a cycle or
-    /// when the result would be too large.
+    /// when the result would be too large (the output is left as it was).
     fn entry_field(&mut self, e: &'v Entry, name: &str, depth: usize) -> bool {
-        let key = (e.id(), name.to_ascii_lowercase());
-        if self.stack.contains(&key) {
+        let key = (addr(e), name.to_ascii_lowercase());
+        if self.stack.contains(&key) || too_long(e, name) {
             return false;
         }
         let raw = e.field(name).map(|f| f.reveal()).unwrap_or_default();
@@ -340,8 +395,9 @@ impl<'v> Resolver<'v> {
         self.stack.push(key);
         self.expand(e, raw.as_str(), depth + 1);
         self.stack.pop();
-        if self.out.len() > MAX_OUTPUT {
-            self.out.0.truncate(mark);
+        if self.out.overflow {
+            self.out.overflow = false;
+            self.out.truncate(mark);
             return false;
         }
         true
@@ -349,24 +405,21 @@ impl<'v> Resolver<'v> {
 
     /// The fully resolved value of a field (for URL parts), without touching the output.
     fn field_value(&mut self, e: &'v Entry, name: &str, depth: usize) -> Option<SecretString> {
+        let key = (addr(e), name.to_ascii_lowercase());
+        if self.stack.contains(&key) || too_long(e, name) {
+            return None;
+        }
         let mut inner = Resolver {
             vault: self.vault,
-            out: SecBuf(Zeroizing::new(String::new())),
+            out: SecBuf::new(),
             stack: std::mem::take(&mut self.stack),
             budget: self.budget,
         };
-        let key = (e.id(), name.to_ascii_lowercase());
-        let ok = !inner.stack.contains(&key);
-        let result = if ok {
-            let raw = e.field(name).map(|f| f.reveal()).unwrap_or_default();
-            inner.stack.push(key);
-            inner.expand(e, raw.as_str(), depth + 1);
-            inner.stack.pop();
-            let s = std::mem::take(&mut *inner.out.0);
-            Some(SecretString::new(s))
-        } else {
-            None
-        };
+        let raw = e.field(name).map(|f| f.reveal()).unwrap_or_default();
+        inner.stack.push(key);
+        inner.expand(e, raw.as_str(), depth + 1);
+        inner.stack.pop();
+        let result = (!inner.out.overflow).then(|| SecretString::new(inner.out.take()));
         self.stack = std::mem::take(&mut inner.stack);
         self.budget = inner.budget;
         result
@@ -388,8 +441,11 @@ impl<'v> Resolver<'v> {
             let id = Uuid::from_hex(text.trim())?;
             return items.into_iter().map(|i| i.entry).find(|e| e.uuid == Some(id));
         }
-        let mut needle = String::new();
+        let mut needle = Zeroizing::new(String::with_capacity(text.len().saturating_mul(2)));
         fold_into(text, &mut needle);
+        if needle.is_empty() {
+            return None; // only combining marks: matches nothing
+        }
         let mut buf = Zeroizing::new(String::new());
         for item in items {
             let e = item.entry;
@@ -424,6 +480,11 @@ fn folded_contains(hay: &str, needle: &str, buf: &mut Zeroizing<String>) -> bool
     let hit = buf.contains(needle);
     buf.zeroize();
     hit
+}
+
+/// Whether a nested field is longer than any result may be (it is not opened).
+fn too_long(e: &Entry, name: &str) -> bool {
+    e.field(name).is_some_and(|f| f.len() > MAX_OUTPUT)
 }
 
 fn uuid_hex(id: &Uuid) -> String {

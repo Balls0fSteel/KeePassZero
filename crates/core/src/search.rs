@@ -3,7 +3,8 @@
 //! Matches title, user name, URL, notes, tags, custom field names and the values of fields
 //! that are not sensitive; sensitive values only when [`SearchOptions::include_protected`]
 //! says so. Query syntax: words (all must match), `"quoted phrases"`, field prefixes
-//! (`title:`, `user:`/`username:`, `url:`, `notes:`, `tag:`), and `-` to exclude a term
+//! (`title:`, `user:`/`username:`, `url:`, `notes:`, `tag:`; whitespace after the colon is
+//! allowed), and `-` to exclude a term
 //! (`-word`, `-title:word`, `-"a phrase"`). A token with an unknown prefix is a plain term.
 //!
 //! # Folding
@@ -54,8 +55,8 @@ enum Scope {
 struct Term {
     scope: Scope,
     negated: bool,
-    /// Folded text.
-    text: String,
+    /// Folded text. Wiped on drop: it is what the user typed.
+    text: Zeroizing<String>,
 }
 
 /// A parsed search query. `Debug` shows only the number of terms: the text is what the
@@ -93,7 +94,8 @@ impl Query {
                 && let Some(s) = prefix_scope(word)
             {
                 scope = s;
-                rest = after;
+                // `title: foo` is `title:foo`; a prefix at the very end is ignored.
+                rest = after.trim_start();
             }
             let raw;
             if let Some(after) = rest.strip_prefix('"') {
@@ -106,7 +108,8 @@ impl Query {
                 raw = word;
                 rest = tail;
             }
-            let mut folded = String::new();
+            // Room for the worst case up front, so the buffer never moves while it holds text.
+            let mut folded = Zeroizing::new(String::with_capacity(raw.len().saturating_mul(2)));
             fold_into(raw, &mut folded);
             if !folded.is_empty() {
                 terms.push(Term {
@@ -239,7 +242,7 @@ fn base_letters(c: char) -> Option<&'static str> {
         'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
         'œ' => "oe",
         'ŕ' | 'ŗ' | 'ř' => "r",
-        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ſ' => "s",
         'ţ' | 'ť' | 'ŧ' => "t",
         'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
         'ŵ' => "w",

@@ -695,3 +695,133 @@ fn vault_entry() -> kpz_core::Entry {
     let (v, e) = vault();
     v.entry(&e).unwrap().clone()
 }
+
+// ------------------------------------------------------------------ review fixes
+
+#[test]
+fn unknown_encoder_is_unsupported_and_bare_segments_are_skipped() {
+    assert!(matches!(
+        parse_uri("otpauth://totp/x?secret=GEZDGNBV&encoder=motp"),
+        Err(OtpError::Unsupported(_))
+    ));
+    let s = parse_uri("otpauth://totp/x?secret=GEZDGNBV&encoder=STEAM").unwrap();
+    assert_eq!(s.encoder, Encoder::Steam);
+    // A segment without `=` is ignored, not read as a key with an empty value.
+    let s = parse_uri("otpauth://totp/x?GEZDGNBV&secret=GEZDGNBV&digits").unwrap();
+    assert_eq!(s.encoder, Encoder::Digits(6));
+    assert!(matches!(
+        parse_uri("otpauth://totp/x?secret"),
+        Err(OtpError::Malformed(_))
+    ));
+}
+
+#[test]
+fn empty_secret_is_malformed() {
+    for kind in [OtpKind::Totp { period: 30 }, OtpKind::Hotp { counter: 0 }] {
+        let s = settings(b"", Algorithm::Sha1, Encoder::Digits(6), kind);
+        assert!(matches!(code(&s, ts(100)), Err(OtpError::Malformed(_))));
+    }
+}
+
+#[test]
+fn raw_secret_is_kept_only_when_it_is_safe() {
+    for (name, prefix, bad) in [
+        ("TimeOtp-Secret", "TimeOtp-Secret", "   "),
+        ("TimeOtp-Secret", "TimeOtp-Secret", "a\u{1}b"),
+        ("HmacOtp-Secret", "HmacOtp-Secret", "   "),
+        ("HmacOtp-Secret", "HmacOtp-Secret", "a\nb"),
+    ] {
+        let (mut v, e) = vault();
+        set(&mut v, &e, &[(name, "abc")]);
+        let mut s = v.otp_settings(&e).unwrap().unwrap();
+        s.secret = SecretBytes::new(bad.as_bytes().to_vec());
+        let ch = changes_for(v.entry(&e).unwrap(), &s);
+        apply(&mut v, &e, ch);
+        let entry = v.entry(&e).unwrap();
+        assert!(entry.field(prefix).is_none(), "{bad:?}");
+        assert!(entry.field(&format!("{prefix}-Base32")).is_some(), "{bad:?}");
+        assert_eq!(
+            v.otp_settings(&e).unwrap().unwrap().secret.as_bytes(),
+            bad.as_bytes()
+        );
+    }
+    // A plain printable secret stays raw.
+    let (mut v, e) = vault();
+    set(&mut v, &e, &[("TimeOtp-Secret", "abc")]);
+    let s = v.otp_settings(&e).unwrap().unwrap();
+    let ch = changes_for(v.entry(&e).unwrap(), &s);
+    apply(&mut v, &e, ch);
+    assert!(v.entry(&e).unwrap().field("TimeOtp-Secret").is_some());
+}
+
+#[test]
+fn timeotp_length_guard_is_6_to_8() {
+    for (digits, fits) in [(5u8, false), (6, true), (8, true), (9, false), (10, false)] {
+        let (mut v, e) = vault();
+        set(&mut v, &e, &[("TimeOtp-Secret", "abc")]);
+        let mut s = v.otp_settings(&e).unwrap().unwrap();
+        s.encoder = Encoder::Digits(digits);
+        let ch = changes_for(v.entry(&e).unwrap(), &s);
+        let has_length = ch
+            .iter()
+            .any(|c| matches!(c, EntryChange::SetField { name, .. } if name == "TimeOtp-Length"));
+        assert_eq!(has_length, fits, "{digits}");
+    }
+}
+
+#[test]
+fn uri_in_legacy_seed_is_updated_in_place() {
+    for uri in [
+        "otpauth://hotp/x?secret=GEZDGNBV&counter=3",
+        "otpauth://totp/x?secret=GEZDGNBV&algorithm=SHA256",
+        "otpauth://totp/x?secret=GEZDGNBV",
+    ] {
+        let (mut v, e) = vault();
+        set(&mut v, &e, &[("TOTP Seed", uri)]);
+        let s = v.otp_settings(&e).unwrap().unwrap();
+        assert_eq!(s.convention, Convention::LegacySeedSettings);
+        let ch = changes_for(v.entry(&e).unwrap(), &s);
+        apply(&mut v, &e, ch);
+        let entry = v.entry(&e).unwrap();
+        assert!(entry.field("otp").is_none(), "{uri}");
+        assert!(entry.field("TOTP Settings").is_none(), "{uri}");
+        let r = v.otp_settings(&e).unwrap().unwrap();
+        assert_eq!((r.kind, r.algorithm), (s.kind, s.algorithm), "{uri}");
+    }
+}
+
+#[test]
+fn encoders_round_trip_through_long_secrets() {
+    // Long enough that a growing buffer would have moved several times.
+    let secret: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+    let mut s = settings(
+        &secret,
+        Algorithm::Sha512,
+        Encoder::Digits(8),
+        OtpKind::Totp { period: 30 },
+    );
+    s.issuer = Some("Issuer \u{e9}".to_owned());
+    s.account = Some("a b@c".to_owned());
+    let back = parse_uri(to_uri(&s).as_str()).unwrap();
+    assert_eq!(back.secret.as_bytes(), &secret[..]);
+    assert_eq!(back.issuer, s.issuer);
+    assert_eq!(back.account, s.account);
+    for (field, name) in [
+        ("TimeOtp-Secret-Hex", "hex"),
+        ("TimeOtp-Secret-Base64", "base64"),
+        ("TimeOtp-Secret-Base32", "base32"),
+    ] {
+        let (mut v, e) = vault();
+        set(&mut v, &e, &[(field, "AA")]);
+        let mut t = v.otp_settings(&e).unwrap().unwrap();
+        t.secret = SecretBytes::new(secret.clone());
+        t.encoder = Encoder::Digits(8);
+        let ch = changes_for(v.entry(&e).unwrap(), &t);
+        apply(&mut v, &e, ch);
+        assert_eq!(
+            v.otp_settings(&e).unwrap().unwrap().secret.as_bytes(),
+            &secret[..],
+            "{name}"
+        );
+    }
+}
