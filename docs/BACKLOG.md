@@ -5,21 +5,6 @@ deleted; what mattered about them goes to CHANGELOG.md or DECISIONS.md.
 
 ## Open design items
 
-### Quick-unlock secret (settle in M4, confirm in M6)
-
-What the Secure Enclave key wraps:
-
-- **Composite key** (hash of the credential parts, before the KDF): survives any later save
-  of the file, but each unlock runs the full KDF. With a hardware key the composite key
-  includes the device's response, which depends on the KDF seed.
-- **Transformed key** (after the KDF) stored with a fingerprint of the KDF seed and
-  parameters: instant unlock and the only way for the AutoFill extension to open a
-  database whose Argon2 memory exceeds the extension's limit; invalid as soon as the seed
-  or parameters change.
-
-Likely answer: store both, use the transformed key when the fingerprint matches and
-refresh it after each full unlock. Needs the measurement below and the seed decision.
-
 ### AutoFill extension memory limit (measure in M6, estimate in M2)
 
 Measure on real devices how much memory the extension may use on macOS and iOS, and what

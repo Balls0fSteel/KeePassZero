@@ -196,3 +196,20 @@ registrable domains every browser uses. Decided by the owner, 2026-12-17. **Turn
 swift-bridge instead of UniFFI (a new FFI choice for a licence detail) and matching
 domains without the list (offers credentials across shared suffixes such as
 `github.io`).
+
+## D20: Quick unlock wraps both the composite and the transformed key
+
+Settles the open item of D13. After a full unlock the app wraps one blob with the Secure
+Enclave key: the composite key, the transformed key (the KDF's output) and a fingerprint of
+the KDF seed and parameters. A quick unlock uses the transformed key when the file's
+fingerprint still matches, which skips the KDF; otherwise it runs the KDF on the composite
+key. The blob is refreshed after every full unlock and every save that changes the seed
+(D18). It expires a set time after the last full unlock (default 7 days), and is removed
+when the credentials change or quick unlock is turned off.
+
+**Why:** the composite key keeps working after any later save by any app; the transformed
+key gives an instant unlock and is the only way the AutoFill extension (M6) can open a
+database whose Argon2 memory exceeds the extension's limit. Both open the same database,
+so wrapping both widens nothing an attacker with the blob and the Secure Enclave key would
+not already have. Decided by the owner, 2026-12-17. **Turned down:** the composite key alone
+(every quick unlock runs the KDF; M6 would have to revisit it).

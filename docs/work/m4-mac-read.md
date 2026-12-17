@@ -19,7 +19,7 @@ worktrees, one writer per file).
 
 ## Decisions in this push
 
-- **D20 (to write): quick-unlock secret.** Owner 2026-12-17: wrap both. One blob holds the
+- **D20: quick-unlock secret** (written in DECISIONS.md). Owner 2026-12-17: wrap both. One blob holds the
   composite key, the transformed key and a fingerprint of the KDF (seed + parameters),
   encrypted to a Secure Enclave P-256 key bound to the current biometric set (ECIES,
   `.eciesEncryptionCofactorVariableIVX963SHA256AESGCM`), stored in the data-protection

@@ -20,8 +20,8 @@ CI run, at the first push.
 **Next steps:**
 
 1. Start M4 (Mac app, read): Xcode project, unlock, tabs, three-column layout, search,
-   copy, lock and auto-lock, Touch ID quick unlock. Settle the quick-unlock secret first
-   ([backlog](docs/BACKLOG.md)).
+   copy, lock and auto-lock, Touch ID quick unlock.
+   In progress: [M4 work file](docs/work/m4-mac-read.md); quick-unlock secret settled (D20).
 2. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.
 
 **Questions for the owner:**
@@ -54,7 +54,7 @@ After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 ## Open design items
 
 Each is described in [docs/BACKLOG.md](docs/BACKLOG.md) and must be settled by the
-milestone named there: the quick-unlock secret (M4/M6),
+milestone named there:
 the AutoFill extension's memory limit (M6), cloud storage through file providers (M5), installing the browser manifest from the
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 

@@ -95,11 +95,9 @@ Quick unlock (Touch ID, Face ID, Apple Watch where the system offers it):
   biometric set. Enrolling a new finger or face invalidates it.
 - That key wraps a secret from which the database can be opened; the wrapped blob sits in
   the keychain, available on this device only and never synced.
-- Which secret is wrapped is an open design item to settle in M4 and M6, see
-  [BACKLOG.md](BACKLOG.md): the composite key works for any future state of the file but
-  still needs the full KDF run; the transformed key skips the KDF, which the AutoFill
-  extension may need to stay inside its memory limit, but is valid only while the file's
-  KDF seed and parameters stay the same.
+- It wraps both the composite key and the transformed key with a fingerprint of the KDF
+  seed and parameters (D20): the transformed key when the fingerprint matches (no KDF
+  run), else the composite key with the full KDF.
 - It expires: after a set time since the last full unlock (default to be chosen, days not
   months), after a set number of failures, and whenever the database's credentials change.
 - The master password is never stored, and quick unlock is off until the user turns it on
