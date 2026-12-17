@@ -20,7 +20,8 @@ let package = Package(
             dependencies: [
                 .product(name: "KPZCore", package: "KPZCore"),
                 .product(name: "KPZPlatform", package: "KPZPlatform"),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .testTarget(
             name: "KPZUITests",

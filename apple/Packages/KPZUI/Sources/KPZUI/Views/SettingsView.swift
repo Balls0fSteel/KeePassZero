@@ -12,11 +12,74 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
-        // TODO(wave1): TabView General / Security with every AppSettings value.
-        Form {
-            Toggle("Lock when the Mac sleeps", isOn: $settings.lockOnSleep)
+        TabView {
+            Tab(L("General"), systemImage: "gearshape") {
+                Form {
+                    Toggle(L("Remember recently opened databases"), isOn: $settings.recentListEnabled)
+                    Text(L("Shown on the welcome screen. Turning this off clears the list."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .formStyle(.grouped)
+            }
+            Tab(L("Security"), systemImage: "lock.shield") {
+                SecuritySettings(settings: settings)
+            }
         }
-        .padding(20)
-        .frame(width: 420)
+        .frame(width: 480, height: 580)
+    }
+}
+
+struct SecuritySettings: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Form {
+            Section(L("Locking")) {
+                Picker(L("Lock after inactivity"), selection: $settings.idleLockMinutes) {
+                    ForEach(Self.options([0, 1, 2, 5, 10, 15, 30, 60], including: settings.idleLockMinutes), id: \.self) { minutes in
+                        if minutes == 0 {
+                            Text(L("Never"))
+                        } else {
+                            Text(LocalizedStringResource("\(minutes) min", bundle: packageBundle))
+                        }
+                    }
+                }
+                Toggle(L("Lock when the Mac sleeps"), isOn: $settings.lockOnSleep)
+                Toggle(L("Lock when the screen locks"), isOn: $settings.lockOnScreenLock)
+                Toggle(L("Lock when another user logs in"), isOn: $settings.lockOnUserSwitch)
+            }
+            Section(L("Clipboard")) {
+                Picker(L("Clear copied passwords after"), selection: $settings.clipboardSeconds) {
+                    ForEach(Self.options([0, 10, 20, 30, 60, 90, 120], including: settings.clipboardSeconds), id: \.self) { seconds in
+                        if seconds == 0 {
+                            Text(L("Never"))
+                        } else {
+                            Text(LocalizedStringResource("\(seconds) s", bundle: packageBundle))
+                        }
+                    }
+                }
+            }
+            Section(L("Quick Unlock")) {
+                Picker(L("Require the password again after"), selection: $settings.quickUnlockDays) {
+                    ForEach(Self.options([1, 3, 7, 14, 30], including: settings.quickUnlockDays), id: \.self) { days in
+                        Text(LocalizedStringResource("\(days) days", bundle: packageBundle))
+                    }
+                }
+            }
+            Section(L("Privacy")) {
+                Toggle(L("Search protected fields"), isOn: $settings.searchProtected)
+                Text(L("Includes password and other protected values when searching."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Toggle(L("Hide windows from screenshots and screen sharing"), isOn: $settings.blockScreenCapture)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    /// The fixed choices, plus the stored value if it is not among them.
+    private static func options(_ base: [Int], including current: Int) -> [Int] {
+        base.contains(current) ? base : (base + [current]).sorted()
     }
 }

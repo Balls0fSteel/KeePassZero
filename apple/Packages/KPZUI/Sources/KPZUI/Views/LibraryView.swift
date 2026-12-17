@@ -5,18 +5,58 @@ import SwiftUI
 /// Sidebar, entry table, detail.
 public struct LibraryView: View {
     @Bindable var library: LibraryModel
+    /// Called by the toolbar's Lock button.
+    var onLock: (() -> Void)?
 
-    public init(library: LibraryModel) {
+    public init(library: LibraryModel, onLock: (() -> Void)? = nil) {
         self.library = library
+        self.onLock = onLock
     }
 
     public var body: some View {
         NavigationSplitView {
             SidebarView(library: library)
+                .navigationSplitViewColumnWidth(min: 160, ideal: 210, max: 320)
         } content: {
             EntryTableView(library: library)
+                .navigationSplitViewColumnWidth(min: 340, ideal: 520)
         } detail: {
-            EntryDetailView(detail: library.detail)
+            EntryDetailView(
+                detail: library.detail,
+                tags: library.visibleEntries.first { $0.id == library.selectedEntryID }?.tags
+                    ?? [])
+        }
+        .searchable(text: $library.searchText, prompt: Text(L("Search")))
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    onLock?()
+                } label: {
+                    Label(L("Lock"), systemImage: "lock")
+                }
+                .help(Text(L("Lock this database")))
+                .disabled(onLock == nil)
+            }
+        }
+    }
+}
+
+extension SmartList {
+    fileprivate var title: LocalizedStringResource {
+        switch self {
+        case .allEntries: L("All Entries")
+        case .oneTimeCodes: L("One-Time Codes")
+        case .expiring: L("Expiring")
+        case .recycleBin: L("Recycle Bin")
+        }
+    }
+
+    fileprivate var symbol: String {
+        switch self {
+        case .allEntries: "tray.full"
+        case .oneTimeCodes: "timer"
+        case .expiring: "calendar.badge.exclamationmark"
+        case .recycleBin: "trash"
         }
     }
 }
@@ -30,49 +70,31 @@ public struct SidebarView: View {
     }
 
     public var body: some View {
-        // TODO(wave1): OutlineGroup of groups, smart lists, tags; selection binding.
         List(selection: $library.selection) {
-            Section("Groups") {
-                ForEach(library.groups) { group in
-                    Text(group.name).tag(SidebarItem.group(group.id))
+            if !library.groups.isEmpty {
+                Section(L("Groups")) {
+                    OutlineGroup(library.groups, children: \.children) { group in
+                        Label(group.name, systemImage: "folder")
+                            .tag(SidebarItem.group(group.id))
+                    }
+                }
+            }
+            Section(L("Smart Lists")) {
+                ForEach(SmartList.allCases, id: \.self) { list in
+                    Label(list.title, systemImage: list.symbol)
+                        .tag(SidebarItem.smart(list))
+                }
+            }
+            if !library.tags.isEmpty {
+                Section(L("Tags")) {
+                    ForEach(library.tags, id: \.self) { tag in
+                        Label(tag, systemImage: "tag")
+                            .tag(SidebarItem.tag(tag))
+                    }
                 }
             }
         }
-    }
-}
-
-/// The sortable entry table.
-public struct EntryTableView: View {
-    @Bindable var library: LibraryModel
-
-    public init(library: LibraryModel) {
-        self.library = library
-    }
-
-    public var body: some View {
-        // TODO(wave1): columns per UX.md, sortOrder, search field, context menu.
-        Table(library.visibleEntries, selection: $library.selectedEntryID) {
-            TableColumn("Title", value: \.title)
-            TableColumn("User Name", value: \.userName)
-        }
-    }
-}
-
-/// The selected entry's fields.
-public struct EntryDetailView: View {
-    var detail: EntryDetailModel?
-
-    public init(detail: EntryDetailModel?) {
-        self.detail = detail
-    }
-
-    public var body: some View {
-        // TODO(wave1): field rows, reveal, copy, one-time code countdown.
-        if let detail {
-            Text(detail.title)
-        } else {
-            Text("No Selection")
-                .foregroundStyle(.secondary)
-        }
+        .listStyle(.sidebar)
+        .accessibilityLabel(Text(L("Groups, smart lists and tags")))
     }
 }

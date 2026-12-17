@@ -30,7 +30,7 @@ public struct SessionView: View {
 
     public var body: some View {
         if let library = session.library, session.state == .unlocked {
-            LibraryView(library: library)
+            LibraryView(library: library, onLock: { session.lock() })
         } else {
             UnlockView(session: session)
         }

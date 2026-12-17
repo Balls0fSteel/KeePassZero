@@ -5,20 +5,132 @@ import SwiftUI
 /// Password, key file, Touch ID, error, progress.
 public struct UnlockView: View {
     @Bindable var session: DatabaseSession
+    /// Called by the Touch ID button; the app wires quick unlock (shown only when the form's
+    /// `canQuickUnlock` is true).
+    var onQuickUnlock: (() -> Void)?
 
-    public init(session: DatabaseSession) {
+    @FocusState private var passwordFocused: Bool
+    @State private var isPickingKeyFile = false
+
+    public init(session: DatabaseSession, onQuickUnlock: (() -> Void)? = nil) {
         self.session = session
+        self.onQuickUnlock = onQuickUnlock
     }
 
     public var body: some View {
-        // TODO(wave1): SecureField (focused), key file picker, Unlock / Cancel, error text,
-        // progress while busy, Touch ID button.
-        VStack(spacing: 12) {
-            Text(session.displayName)
-                .font(.title2)
-            Text("Locked")
-                .foregroundStyle(.secondary)
+        @Bindable var form = session.unlockForm
+        VStack(spacing: 20) {
+            VStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text(session.displayName)
+                    .font(.title2.weight(.semibold))
+                Text(L("This database is locked."))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                SecureField(L("Password"), text: $form.password)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($passwordFocused)
+                    .disabled(form.isBusy)
+                    .onSubmit(unlock)
+                    .accessibilityLabel(Text(L("Password")))
+
+                keyFileRow(form: form)
+
+                if form.canQuickUnlock {
+                    Button {
+                        onQuickUnlock?()
+                    } label: {
+                        Label(L("Unlock with Touch ID"), systemImage: "touchid")
+                    }
+                    .disabled(form.isBusy)
+                }
+            }
+
+            if let message = form.errorMessage {
+                Label {
+                    Text(message)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityLabel(Text(L("Error")))
+                }
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+
+            HStack(spacing: 12) {
+                if form.isBusy {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(Text(L("Unlocking")))
+                    Text(L("Unlocking…"))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(L("Cancel")) {
+                        session.cancelUnlock()
+                    }
+                    .keyboardShortcut(.cancelAction)
+                } else {
+                    Spacer()
+                    Button(L("Unlock"), action: unlock)
+                        .keyboardShortcut(.defaultAction)
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                }
+            }
         }
+        .frame(width: 340)
         .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { passwordFocused = true }
+        .fileImporter(
+            isPresented: $isPickingKeyFile, allowedContentTypes: [.item],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                session.unlockForm.keyFileURL = url
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func keyFileRow(form: UnlockModel) -> some View {
+        @Bindable var form = form
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if let url = form.keyFileURL {
+                    Label(url.lastPathComponent, systemImage: "key")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button(L("Remove")) { form.keyFileURL = nil }
+                        .disabled(form.isBusy)
+                        .accessibilityLabel(Text(L("Remove key file")))
+                } else {
+                    Button(L("Choose Key File…")) { isPickingKeyFile = true }
+                        .disabled(form.isBusy)
+                    Spacer()
+                    Text(L("Optional"))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if form.keyFileURL != nil {
+                Toggle(L("Remember this key file"), isOn: $form.rememberKeyFile)
+                    .disabled(form.isBusy)
+            }
+        }
+    }
+
+    private func unlock() {
+        let form = session.unlockForm
+        guard !form.isBusy, session.state != .unlocking else { return }
+        let password = form.password
+        let keyFile = form.keyFileURL
+        Task { await session.unlock(password: password, keyFile: keyFile) }
     }
 }
