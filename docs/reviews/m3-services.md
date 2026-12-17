@@ -38,10 +38,11 @@ Every finding below was checked against the code before it was fixed. Commits ar
 
 | Item | When |
 |---|---|
-| `lock()` waits for a running save, verify or merge (they hold the vault's mutex through the KDF): run the KDF outside the lock, or have the Swift actor cancel the token before locking. | M4 |
-| Best-effort `mlock` of key buffers. | M4 |
 | UniFFI transfer buffers and Swift's copies of secrets are not wiped; one-time codes and edit values are Swift `String`s. | Accepted (documented in SECURITY_DESIGN.md) |
 | The common-password list is hand-written (about 700 entries). A larger list from a permissive source would need a download and the owner's word. | Owner |
+
+Done in M4: the KDF of a save, verify or merge runs outside the vault's mutex and
+`lock()` cancels it; key material sits in an `mlock`ed page (see SECURITY_DESIGN.md).
 
 ## Checks after the fixes
 

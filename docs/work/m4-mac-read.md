@@ -61,7 +61,7 @@ snapshots; Opus blind: platform security), fixes, docs.
 
 ## Checklist
 
-- [ ] Wave 0 skeleton builds headless
+- [x] Wave 0 skeleton builds headless (01c436b; app starts with `open -g` and quits)
 - [ ] FFI quick-unlock material, KDF outside lock, mlock
 - [ ] KPZPlatform
 - [ ] KPZUI models
@@ -74,5 +74,11 @@ snapshots; Opus blind: platform security), fixes, docs.
 ## Findings
 
 - Usage at the start: Claude weekly 66%, Codex 75% used (resets 2026-12-21).
+- Wave 1 running from 01c436b: Rust/FFI (Opus), KPZPlatform (Opus), KPZUI models (Opus),
+  KPZUI views (Sonnet). Models use a `QuickUnlockClient` protocol until the FFI lands.
+- `ImageRenderer` cannot draw List/Table/NavigationSplitView; the snapshot helper has a
+  `.hostingView` mode (off-screen NSHostingView, `cacheDisplay`).
+- Package tests do not run through `xcodebuild test` on the app scheme; `swift test` per
+  package.
 - Xcode 27.3, macOS SDK 27.3, Swift 6.4.4; one signing identity in the keychain (not used
   by default). No xcodegen, tuist or xcbeautify.

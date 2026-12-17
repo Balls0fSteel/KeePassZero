@@ -79,7 +79,17 @@ calls the core off the main thread. As built:
   read-back copy before it may replace the file (D11); `merge(otherBytes,
   otherCredentials, now, cancel)` returns a report.
 - `vault.lock()` drops all key material and decrypted content; every later call fails
-  with `Locked`.
+  with `Locked`. It returns at once: save, verify and merge run their KDF outside the
+  vault's mutex, and `lock()` cancels it (the call then returns `Locked`).
+- Quick unlock (D20): `vault.quickUnlockMaterial()` (97 bytes, secret), the constructor
+  `Vault.openWithQuickUnlock(bytes, material, cancel)` (no KDF when the file's KDF
+  fingerprint matches) and `vault.unlockPath()` (credentials, quick unlock with or without
+  the KDF) so the app knows when to refresh the material.
+- Library queries: `SearchOptions` filters by `groupId` (with `includeSubgroups`), `tag`,
+  `hasOtp`, `hasPasskey` and `expiresBeforeUnix`; `vault.tags()` gives tags with counts;
+  records carry `hasOtp`, `hasPasskey` and a group's `totalEntryCount`.
+- The vault keeps the transformed key of the file it read and of its last save, so verify
+  reuses the key the save derived and a save that keeps the seed runs no KDF.
 - `Credentials`: password bytes and key-file bytes. The challenge-response part (D15)
   comes in M7 as a callback interface the platform implements.
 - `VaultError` is a flat enum without data (wrong key, not KDBX, damaged, unsupported,

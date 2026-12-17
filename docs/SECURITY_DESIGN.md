@@ -55,8 +55,11 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
 - Locking drops the vault: keys, XML and snapshots. The UI then holds only the file
   reference and the unlock form.
 - Core dumps are disabled for the app and the extension (`hardenProcess()` in the FFI,
-  built in M3). Memory locking (`mlock`) for key buffers is best-effort and belongs to the
-  FFI crate, the only place `unsafe` is allowed; it is planned for M4.
+  built in M3). Each open vault keeps its composite key and transformed keys in one page of
+  its own (16 KiB, aligned), locked with `mlock` where the system allows (a failure is
+  ignored) and wiped before it is unlocked on drop (`crates/ffi/src/locked.rs`, the only
+  crate with `unsafe`). Short-lived copies made during an open or save are wiped but not
+  locked.
 - Across the FFI, snapshots carry no secret values (D7); URLs in snapshots lose the
   password part of their user info. A revealed secret, a generated password and the
   text passed to the strength estimate cross as bytes (Swift `Data`) and are held as
@@ -97,9 +100,20 @@ Quick unlock (Touch ID, Face ID, Apple Watch where the system offers it):
   the keychain, available on this device only and never synced.
 - It wraps both the composite key and the transformed key with a fingerprint of the KDF
   seed and parameters (D20): the transformed key when the fingerprint matches (no KDF
-  run), else the composite key with the full KDF.
-- It expires: after a set time since the last full unlock (default to be chosen, days not
-  months), after a set number of failures, and whenever the database's credentials change.
+  run), else the composite key with the full KDF. The core's material is 97 bytes: a
+  version byte, the composite key, the transformed key and the fingerprint (SHA-256 over a
+  tagged encoding of the KDF family, seed or salt, rounds, memory, lanes, version, secret
+  and associated data; `crates/ffi/src/quick.rs`). The app adds the time of the last full
+  unlock in front, inside the encrypted blob, so the date cannot be moved without Touch ID.
+- A fast quick unlock does not prove the stored composite key. The first save afterwards
+  runs the KDF once on it and refuses to write unless it gives the file's transformed key,
+  so a save can never produce a file the user's credentials do not open.
+- When another app renewed the KDF seed, the composite path opens the file and the
+  material is refreshed; the date of the last full unlock stays as it was.
+- It expires 7 days after the last full unlock (a setting), when the credentials change
+  (the core retires the material), and when the user turns it off. Failed attempts are
+  counted by the system: after its biometric lockout the button gives way to the password
+  form.
 - The master password is never stored, and quick unlock is off until the user turns it on
   per database.
 - If the device has no Secure Enclave or no biometrics, the feature is unavailable rather
