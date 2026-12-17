@@ -62,10 +62,10 @@ snapshots; Opus blind: platform security), fixes, docs.
 ## Checklist
 
 - [x] Wave 0 skeleton builds headless (01c436b; app starts with `open -g` and quits)
-- [ ] FFI quick-unlock material, KDF outside lock, mlock
-- [ ] KPZPlatform
-- [ ] KPZUI models
-- [ ] KPZUI views + snapshots
+- [x] FFI quick-unlock material, KDF outside lock, mlock (ac7055d)
+- [x] KPZPlatform (43d4145)
+- [x] KPZUI models (43d4145; quick unlock wired to the core)
+- [x] KPZUI views + snapshots (1cdd76d)
 - [ ] App wiring, menus, tabs, settings
 - [ ] Reviews and fixes
 - [ ] Hand-check instructions for the owner (Touch ID, sleep, screen lock, VoiceOver)
@@ -74,7 +74,10 @@ snapshots; Opus blind: platform security), fixes, docs.
 ## Findings
 
 - Usage at the start: Claude weekly 66%, Codex 75% used (resets 2026-12-21).
-- Wave 1 running from 01c436b: Rust/FFI (Opus), KPZPlatform (Opus), KPZUI models (Opus),
+- Wave 2 running from 43d4145: app wiring (Opus: tabs, menus, locking, screen capture,
+  settings, accessibility), Codex security review of KPZPlatform + models, Gemini UI
+  review of snapshots.
+- Wave 1 (done) ran from 01c436b: Rust/FFI (Opus), KPZPlatform (Opus), KPZUI models (Opus),
   KPZUI views (Sonnet). Models use a `QuickUnlockClient` protocol until the FFI lands.
 - `ImageRenderer` cannot draw List/Table/NavigationSplitView; the snapshot helper has a
   `.hostingView` mode (off-screen NSHostingView, `cacheDisplay`).
@@ -82,3 +85,64 @@ snapshots; Opus blind: platform security), fixes, docs.
   package.
 - Xcode 27.3, macOS SDK 27.3, Swift 6.4.4; one signing identity in the keychain (not used
   by default). No xcodegen, tuist or xcbeautify.
+- Idle time: `CGEventSource.secondsSinceLastEventType` with `.null` measures time since a
+  null event, not user input; the store uses `CGEventType(rawValue: ~0)` (any input).
+- Universal Clipboard: `NSPasteboard.prepareForNewContents(with: .currentHostOnly)`.
+- Without a team the keychain answers a read with "not found" but a delete of a missing
+  item with -34018 (missing entitlement); the store probes with a delete.
+- This Mac has no Touch ID sensor paired: Touch ID can only be checked by the owner with
+  a Touch ID keyboard and a team in `Local.xcconfig`.
+
+## Hand checks for the owner
+
+The app in M4 can only read: the sandbox gives it read-only access to the files you pick,
+so trying it with your real databases cannot change them. For a first try, the test
+databases in `tests/fixtures/` work too: `k40_aeskdf10_aes_pw.kdbx` (password `demopass`)
+and `gen_k41_chacha20_argon2id_pw_otp_refs.kdbx` (password `fixturepass`, one-time codes).
+
+**Build and start the app** (Terminal, in the repository folder):
+
+1. `tools/build-xcframework.sh --mac-only` (about a minute).
+2. `xcodebuild -project apple/KeePassZero.xcodeproj -scheme KeePassZero -configuration
+   Debug -derivedDataPath build/m4 build`
+3. `open build/m4/Build/Products/Debug/KeePassZero.app`
+
+Or open `apple/KeePassZero.xcodeproj` in Xcode and press Command-R.
+
+**Signing, only needed for Touch ID.** Apple lets an app use the Secure Enclave (the chip
+behind Touch ID) only when the app is signed by a developer team. The build above is
+signed "ad hoc": it runs on this Mac but has no team, so Touch ID stays off and says why.
+To give it your team, once:
+
+1. Open Xcode > Settings > Accounts, press +, choose Apple ID and sign in. A free Apple
+   account is enough for apps on your own Mac. Your name appears with a team under it
+   ("Personal Team" for a free account).
+2. Find the team ID: ten letters and digits. Xcode shows it when you select the team in
+   that list (or developer.apple.com > Account > Membership for a paid account).
+3. In `apple/Config/`, copy `Local.xcconfig.example` to `Local.xcconfig` (that file is
+   ignored by Git, so your team ID never enters the repository). Fill in:
+   `DEVELOPMENT_TEAM = <your team ID>`, `BUNDLE_ID_PREFIX = com.<your name>.keepasszero`,
+   and remove the `//` in front of the two `CODE_SIGN_...` lines.
+4. Build again (step 2 above, adding `-allowProvisioningUpdates`, or Command-R in Xcode).
+   Xcode makes the certificate and profile for your Mac by itself.
+5. Touch ID needs a Mac with a Touch ID sensor or a Magic Keyboard with Touch ID.
+
+**Checks** (write the date, macOS version and result next to each):
+
+| # | Check | Steps | Result |
+|---|---|---|---|
+| 1 | Tabs | Open two databases with Command-O: two tabs, titled with the file name, a lock symbol while locked. Open the first again: its tab is selected, no new tab. Command-W closes a tab; after the last one the welcome window returns. | |
+| 2 | Restore | With two tabs open, quit (Command-Q) and start again: both come back locked. Settings > General > "Remember recently opened databases" off, quit, start: none come back. | |
+| 3 | Keyboard | Unlock, select an entry. Command-C then paste elsewhere: the password. Select text in the notes, Command-C: that text. Command-B user name, Command-U URL, Option-Command-C one-time code, Shift-Command-U opens the URL, Shift-Command-R reveals, Command-F search, Command-L lock, Shift-Command-L lock all. Command-V still pastes into the password field. | |
+| 4 | Clipboard | Copy a password: the notice says it clears in 30 s; after 30 s the clipboard is empty. Copy, then copy something else yourself: it is not cleared. Copy and quit: empty. A nearby iPhone does not get it (Universal Clipboard); a clipboard manager does not keep it. | |
+| 5 | Sleep | Unlock, Apple menu > Sleep, wake: locked. | |
+| 6 | Screen lock | Unlock, Control-Command-Q, log back in: locked. Same with the screen saver starting. | |
+| 7 | User switch | Unlock, switch to another user from the menu bar, come back: locked. | |
+| 8 | Idle | Settings: lock after 1 minute. Leave the Mac alone for about 75 s: locked. | |
+| 9 | Screen capture | Settings > Security > "Hide windows from screenshots": Shift-Command-5 shows the window blank. | |
+| 10 | Touch ID, ad hoc | Without a team: File > "Use Touch ID for This Database" is off and says why. | |
+| 11 | Touch ID, signed | With a team: turn it on, lock, click the tab: Touch ID is offered. Cancel: the password form stays. Unlock with Touch ID: instant. After 7 days (or set 1 day and change the clock): the password is asked. Enrol a new finger: Touch ID no longer opens it. | |
+| 12 | Recent list | Quit, move the database file in Finder, start: the recent entry still opens it. | |
+| 13 | VoiceOver | Command-F5, move through welcome, unlock form, sidebar, table, detail, settings: every control is announced with a name; the tab says "Locked"; copying says "Password copied". | |
+| 14 | Full Keyboard Access | System Settings > Accessibility > Keyboard > Full Keyboard Access on; Tab reaches every control. | |
+| 15 | Dark sidebar | In dark mode the sidebar text is light (headless renders draw it dark; check on screen). | |
