@@ -72,6 +72,7 @@ fn write_element(
     let leaf = el.children.is_empty();
     let marked = el.attrs.iter().any(|(k, v)| is_protected_attr(k, v));
     let protected = leaf && (marked || matches!(el.value, Value::Protected(_) | Value::ProtectedBytes(_)));
+    // Sealed values are opened one at a time, into buffers wiped on drop (D12).
 
     indent(out, depth);
     out.push(b'<');
@@ -90,8 +91,7 @@ fn write_element(
 
     if protected {
         let mut data: Zeroizing<Vec<u8>> = match &el.value {
-            Value::Protected(s) => Zeroizing::new(s.as_str().as_bytes().to_vec()),
-            Value::ProtectedBytes(b) => Zeroizing::new(b.as_bytes().to_vec()),
+            Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => s.open(),
             Value::Text(t) => Zeroizing::new(t.as_bytes().to_vec()),
             Value::None => Zeroizing::new(Vec::new()),
         };
@@ -112,6 +112,13 @@ fn write_element(
         Value::Text(t) if !t.is_empty() => {
             out.push(b'>');
             escape_text(t, out);
+            close_tag(el, out);
+        }
+        Value::SealedText(s) if !s.is_empty() => {
+            let plain = s.open();
+            out.push(b'>');
+            // Sealed text is UTF-8 by construction; anything else is written with U+FFFD.
+            escape_text(&String::from_utf8_lossy(&plain), out);
             close_tag(el, out);
         }
         _ => out.push_str("/>\n"),
@@ -209,7 +216,7 @@ fn escape(s: &str, out: &mut SecretSink, attr: bool) {
 mod tests {
     use super::*;
     use crate::crypto::inner_stream::InnerStreamKind;
-    use crate::secret::{SecretBytes, SecretString};
+    use crate::secret::{Sealed, SessionKey};
 
     fn stream() -> InnerStream {
         InnerStream::new(InnerStreamKind::ChaCha20, &[7u8; 64]).unwrap()
@@ -298,7 +305,9 @@ mod tests {
 
     #[test]
     fn protected_values_use_the_stream_in_document_order() {
-        let secret = |s: &str| Value::Protected(SecretString::new(s.into()));
+        let key = SessionKey::new().unwrap();
+        let secret = |s: &str| Value::protected(&key, s);
+        let bin = || Value::ProtectedBytes(Sealed::new(&key, &[0xFF, 0x00, 0xFE]));
         let doc = Document {
             root: el(
                 "KeePassFile",
@@ -312,12 +321,7 @@ mod tests {
                     el("Empty", &[("Protected", "True")], secret(""), vec![]),
                     // Protected by attribute only: the text is protected too.
                     el("C", &[("Protected", "true")], Value::Text("third".into()), vec![]),
-                    el(
-                        "Bin",
-                        &[("Protected", "True")],
-                        Value::ProtectedBytes(SecretBytes::new(vec![0xFF, 0x00, 0xFE])),
-                        vec![],
-                    ),
+                    el("Bin", &[("Protected", "True")], bin(), vec![]),
                 ],
             ),
         };
@@ -337,10 +341,35 @@ mod tests {
         assert_eq!(kids[2].attrs.last().unwrap().0, "Protected");
         assert_eq!(kids[3].value, secret(""));
         assert_eq!(kids[4].value, secret("third"));
-        assert_eq!(
-            kids[5].value,
-            Value::ProtectedBytes(SecretBytes::new(vec![0xFF, 0x00, 0xFE]))
-        );
+        assert_eq!(kids[5].value, bin());
+    }
+
+    #[test]
+    fn sealed_text_is_written_plain_unless_marked() {
+        let key = SessionKey::new().unwrap();
+        let sealed = || Value::SealedText(Sealed::text(&key, "a<b"));
+        let doc = Document {
+            root: el(
+                "KeePassFile",
+                &[],
+                Value::None,
+                vec![
+                    el("P", &[], sealed(), vec![]),
+                    el("Q", &[("Protected", "True")], sealed(), vec![]),
+                    el("E", &[], Value::SealedText(Sealed::text(&key, "")), vec![]),
+                ],
+            ),
+        };
+        let bytes = write(&doc, &mut stream()).unwrap();
+        let s = std::str::from_utf8(&bytes).unwrap();
+        assert!(s.contains("<P>a&lt;b</P>"));
+        assert!(s.contains("<E/>"));
+        assert_eq!(s.matches("a&lt;b").count(), 1);
+        let back = crate::xml::parse(&bytes, &mut stream()).unwrap();
+        // Written as text, it reads back as text and compares equal to the sealed form.
+        assert!(matches!(back.root.children[0].value, Value::Text(_)));
+        assert_eq!(back.root.children[0].value, sealed());
+        assert_eq!(back.root.children[1].value, Value::protected(&key, "a<b"));
     }
 
     #[test]

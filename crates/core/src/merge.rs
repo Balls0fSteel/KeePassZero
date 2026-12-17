@@ -36,9 +36,15 @@
 //!
 //! The merge never stamps a time of its own: every time written comes from one of the two
 //! files, so merging the same file twice changes nothing the second time.
+//!
+//! Secrets (D12): objects copied from `other` carry values sealed under `other`'s session
+//! key. Before [`Vault::merge`] returns, successful or not, the whole model is brought back
+//! under this vault's key ([`crate::model::KeePassFile::seal`]), so nothing in this vault
+//! depends on `other`'s key afterwards. Comparisons open sealed values into wiped buffers.
 
 use std::collections::{HashMap, HashSet};
 
+use kpz_kdbx::secret::{Sealed, SessionKey};
 use kpz_kdbx::xml::{Element, Value};
 
 use crate::model::{DeletedObjects, Entry, Group, History, Meta, Times};
@@ -212,15 +218,16 @@ fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
 /// What apps write differently for the same content does not count: the order of fields
 /// and attachments, the protection flag of a field (apps differ, for example, in
 /// whether an empty password is marked protected), and how tags are separated and
-/// ordered (`a;b` and `b,a` are the same tags). Fields compare by name and value.
-fn comparable(e: &Entry) -> Element {
+/// ordered (`a;b` and `b,a` are the same tags). Fields compare by name and value (every
+/// value sealed under `key` for the comparison, so the protection flag does not count).
+fn comparable(e: &Entry, key: &SessionKey) -> Element {
     let mut c = e.clone();
     let mut tags = e.tags();
     tags.sort_unstable();
     tags.dedup();
     c.tags = (!tags.is_empty()).then(|| tags.join(";"));
     for f in &mut c.fields {
-        f.value = Value::Protected(f.reveal());
+        f.value = Value::Protected(Sealed::text(key, f.reveal().as_str()));
         f.value_attrs.retain(|(k, _)| k != "Protected");
     }
     c.fields.sort_by(|a, b| a.key.cmp(&b.key));
@@ -273,7 +280,7 @@ fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
             .into_iter()
             .zip(by_name(b))
             .all(|(x, y)| x.name == y.name && va.binary_data(x) == vb.binary_data(y))
-        && comparable(a) == comparable(b)
+        && comparable(a, &va.key) == comparable(b, &va.key)
 }
 
 /// A group's own properties as an element (children and location left out).
@@ -328,6 +335,14 @@ impl Vault {
     /// `now` is accepted for the interface; the merge takes every time it writes from one
     /// of the two files.
     pub fn merge(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
+        let result = self.merge_from(other, now);
+        // Everything taken from `other` under our key (D12), also after a refused step.
+        let key = self.key.clone();
+        self.file.seal(&key);
+        result
+    }
+
+    fn merge_from(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
         let _ = now;
         let mut r = MergeReport::default();
         // Importing an attachment moves a 3.1 pool to KDBX 4 form; refuse up front when

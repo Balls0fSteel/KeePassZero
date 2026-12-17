@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use kpz_kdbx::secret::Text;
 use kpz_kdbx::xml::{Element, Value};
 
 use crate::time::Time;
@@ -27,7 +28,7 @@ pub(crate) fn plain_text(e: &Element) -> Option<&str> {
     match &e.value {
         Value::None => Some(""),
         Value::Text(t) => Some(t),
-        Value::Protected(_) | Value::ProtectedBytes(_) => None,
+        Value::Protected(_) | Value::ProtectedBytes(_) | Value::SealedText(_) => None,
     }
 }
 
@@ -36,7 +37,7 @@ pub(crate) fn is_composite(e: &Element) -> bool {
     match &e.value {
         Value::None => true,
         Value::Text(t) => t.trim().is_empty(),
-        Value::Protected(_) | Value::ProtectedBytes(_) => false,
+        Value::Protected(_) | Value::ProtectedBytes(_) | Value::SealedText(_) => false,
     }
 }
 
@@ -140,15 +141,22 @@ pub(crate) fn push_with<T>(
 /// Strip XML whitespace (wrapped lines) and decode standard base64.
 pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
-    let compact: String = text
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'))
-        .collect();
-    base64::engine::general_purpose::STANDARD.decode(compact).ok()
+    let compact: zeroize::Zeroizing<String> = zeroize::Zeroizing::new(
+        text.chars()
+            .filter(|c| !matches!(c, ' ' | '\t' | '\r' | '\n'))
+            .collect(),
+    );
+    base64::engine::general_purpose::STANDARD
+        .decode(compact.as_bytes())
+        .ok()
 }
 
 pub(crate) fn p_string(s: &str) -> Option<String> {
     Some(s.to_owned())
+}
+
+pub(crate) fn p_text(s: &str) -> Option<Text> {
+    Some(Text::from(s))
 }
 
 pub(crate) fn p_uuid(s: &str) -> Option<Uuid> {
@@ -186,15 +194,10 @@ pub(crate) fn p_num<T: std::str::FromStr>(s: &str) -> Option<T> {
 // ---- writing back (used by `to_document`, the base of the M2 writer) ----
 
 pub(crate) fn leaf(name: &str, text: impl Into<String>) -> Element {
-    let text = text.into();
     Element {
         name: name.to_owned(),
         attrs: Vec::new(),
-        value: if text.is_empty() {
-            Value::None
-        } else {
-            Value::Text(text)
-        },
+        value: Value::text(text),
         children: Vec::new(),
     }
 }
@@ -217,9 +220,9 @@ pub(crate) fn bool_text(b: bool) -> &'static str {
 pub(crate) struct Out(pub Vec<Element>);
 
 impl Out {
-    pub fn text(&mut self, name: &str, v: &Option<String>) {
+    pub fn text<S: AsRef<str>>(&mut self, name: &str, v: &Option<S>) {
         if let Some(v) = v {
-            self.0.push(leaf(name, v.clone()));
+            self.0.push(leaf(name, v.as_ref()));
         }
     }
     pub fn uuid(&mut self, name: &str, v: &Option<Uuid>) {

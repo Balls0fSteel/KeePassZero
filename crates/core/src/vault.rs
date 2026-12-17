@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::InnerHeader;
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{Sealed, SecretBytes, SecretString, SessionKey};
 use kpz_kdbx::xml::{Document, Element, Value};
 use kpz_kdbx::{CompositeKey, Kdbx};
 
@@ -15,10 +15,27 @@ use crate::xmlutil::decode_base64;
 
 static EMPTY_META: LazyLock<Meta> = LazyLock::new(Meta::default);
 
-/// An opened database, read-only.
+/// An opened database.
 ///
 /// Holds the outer and inner header as read (the M2 writer needs them) and the document
 /// as a typed model ([`KeePassFile`]) in which every element of the XML has a place.
+///
+/// # Secrets in memory (D12)
+///
+/// The vault owns a random session key. **Invariant:** every sealed value in the model
+/// (protected values, and the values of fields named like secrets, wherever they sit:
+/// fields, history versions, attachments, elements of other apps, KDBX 3.1
+/// `Meta/Binaries`) is sealed under this vault's key, and a field's value is sealed
+/// exactly when the field is sensitive ([`crate::model::Field::is_sensitive`]). Other
+/// decrypted text sits in buffers wiped on drop. Plaintext of a sealed value exists only
+/// for the moment it is used: [`crate::model::Field::reveal`], comparisons in a merge,
+/// and the writer during a save, each in a buffer wiped on drop.
+///
+/// Where values enter the vault, the invariant is restored: on open the whole model is
+/// brought under the key ([`Vault::from_parts`]); edits seal new values under it; a merge
+/// re-seals everything taken from the other vault before it returns. Dropping the vault
+/// (locking) drops the key; clones of entries taken out of it keep the key alive until
+/// they are dropped too.
 pub struct Vault {
     pub(crate) header: OuterHeader,
     pub(crate) inner_header: Option<InnerHeader>,
@@ -29,6 +46,8 @@ pub struct Vault {
     /// Pool size when the file was read. Binaries below this index are kept on save even
     /// when nothing refers to them (D4); unreferenced ones added since are dropped.
     pub(crate) pool_original: usize,
+    /// The session key every sealed value in `file` is sealed under (D12).
+    pub(crate) key: SessionKey,
 }
 
 pub(crate) struct V3Binary {
@@ -101,12 +120,19 @@ impl Vault {
 
     /// Build the model from an opened container's parts. Fails only when the document has
     /// no `Root` or no root group; anything else unusual is kept as read.
+    ///
+    /// The vault makes its own session key and brings every value of the document under
+    /// it (see the invariant on [`Vault`]): values the reader sealed are opened into wiped
+    /// buffers and sealed again, so no two vaults share a key, not even one built from
+    /// another's [`Vault::to_document`].
     pub fn from_parts(
         header: OuterHeader,
         inner_header: Option<InnerHeader>,
         document: Document,
     ) -> kpz_kdbx::Result<Self> {
-        let file = KeePassFile::from_element(document.root)?;
+        let key = SessionKey::new()?;
+        let mut file = KeePassFile::from_element(document.root)?;
+        file.seal(&key);
         let v3_pool = match (
             &inner_header,
             file.meta.as_ref().and_then(|m| m.binaries.as_ref()),
@@ -123,6 +149,7 @@ impl Vault {
             file,
             v3_pool,
             pool_original,
+            key,
         };
         let mut root = std::mem::take(&mut vault.file.root.group);
         vault.resolve_group(&mut root);
@@ -288,6 +315,12 @@ impl Vault {
     /// Snapshot of exactly the entry this item holds.
     pub fn snapshot_of(&self, item: &EntryItem<'_>) -> EntrySnapshot {
         EntrySnapshot::new(self, item)
+    }
+
+    /// Whether `value` is sealed under this vault's session key (for checks of the
+    /// invariant on [`Vault`]).
+    pub fn seals(&self, value: &Sealed) -> bool {
+        value.key().same(&self.key)
     }
 
     /// One field's value of the first current entry with this UUID (see
@@ -458,8 +491,11 @@ fn decode_v3_binary(b: &Element, left: usize) -> kpz_kdbx::Result<Option<SecretB
             None => return Ok(None),
         },
         // The XML reader already removed base64 and the inner stream.
-        Value::Protected(s) => s.as_str().as_bytes().to_vec(),
-        Value::ProtectedBytes(b) => b.as_bytes().to_vec(),
+        Value::Protected(s) | Value::ProtectedBytes(s) => std::mem::take(&mut *s.open()),
+        Value::SealedText(s) => match decode_base64(s.open_string().as_str()) {
+            Some(v) => v,
+            None => return Ok(None),
+        },
     });
     let compressed = b
         .attr("Compressed")

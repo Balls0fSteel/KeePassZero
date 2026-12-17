@@ -9,8 +9,12 @@
 //!
 //! `Debug` of every type here is redacted: it shows UUIDs and counts, never titles, names,
 //! user names, URLs, notes, custom data or field values.
+//!
+//! Secrets in memory (D12): see [`crate::vault::Vault`] for the sealing invariant. In
+//! short, every sealed value in the model is sealed under the vault's session key, and a
+//! field's value is sealed exactly when the field is sensitive ([`Field::is_sensitive`]).
 
-use kpz_kdbx::secret::SecretString;
+use kpz_kdbx::secret::{Sealed, SecretString, SessionKey, Text};
 use kpz_kdbx::xml::{Element, Value};
 
 use crate::time::Time;
@@ -18,7 +22,7 @@ use crate::uuid::Uuid;
 pub use crate::xmlutil::Unknown;
 use crate::xmlutil::{
     Attrs, Out, Sink, decode_base64, is_composite, leaf, node, p_bool, p_nullable_bool, p_num, p_string,
-    p_time, p_uuid, plain_text, push_with, put, put_with,
+    p_text, p_time, p_uuid, plain_text, push_with, put, put_with,
 };
 
 macro_rules! redacted_debug {
@@ -140,7 +144,8 @@ pub struct CustomData {
 pub struct CustomDataItem {
     pub attrs: Attrs,
     pub key: String,
-    pub value: Option<String>,
+    /// Wiped on drop: plugin data such as browser keys.
+    pub value: Option<Text>,
     /// KDBX 4.1, database-level items only.
     pub last_modification_time: Option<Time>,
     pub unknown: Vec<Unknown>,
@@ -201,7 +206,7 @@ impl CustomDataItem {
             let u = &mut sink;
             match c.name.as_str() {
                 "Key" => put(&mut key, c, u, p_string),
-                "Value" => put(&mut i.value, c, u, p_string),
+                "Value" => put(&mut i.value, c, u, p_text),
                 "LastModificationTime" => put(&mut i.last_modification_time, c, u, p_time),
                 _ => u.push(c),
             }
@@ -223,6 +228,11 @@ impl CustomDataItem {
 // ---------------------------------------------------------------- Entry parts
 
 /// One string field of an entry (`<String><Key/><Value/></String>`).
+///
+/// Invariant (D12): the value is sealed ([`Value::Protected`], [`Value::ProtectedBytes`]
+/// or [`Value::SealedText`], under the vault's session key) exactly when the field is
+/// sensitive; other fields hold [`Value::Text`] or [`Value::None`]. A sensitive field
+/// that is empty may hold `None`. [`Field::reveal`] opens a sealed value on demand.
 #[derive(Clone)]
 pub struct Field {
     pub attrs: Attrs,
@@ -262,39 +272,49 @@ impl Field {
         match &self.value {
             Value::Text(t) => Some(t),
             Value::None => Some(""),
-            Value::Protected(_) | Value::ProtectedBytes(_) => None,
+            Value::Protected(_) | Value::ProtectedBytes(_) | Value::SealedText(_) => None,
         }
     }
 
+    /// Whether the value is empty (a sealed value is not opened).
     pub fn is_empty(&self) -> bool {
-        match &self.value {
-            Value::None => true,
-            Value::Text(t) => t.is_empty(),
-            Value::Protected(s) => s.is_empty(),
-            Value::ProtectedBytes(b) => b.is_empty(),
-        }
+        self.value.is_empty()
     }
 
-    /// Byte length of the value.
+    /// Byte length of the value (a sealed value is not opened).
     pub fn len(&self) -> usize {
-        match &self.value {
-            Value::None => 0,
-            Value::Text(t) => t.len(),
-            Value::Protected(s) => s.len(),
-            Value::ProtectedBytes(b) => b.len(),
-        }
+        self.value.len()
     }
 
-    /// A copy of the value, protected or not, in a zeroizing container.
+    /// A copy of the value, protected or not, in a zeroizing container. A sealed value is
+    /// opened here, on demand.
     pub fn reveal(&self) -> SecretString {
         match &self.value {
             Value::None => SecretString::default(),
-            Value::Text(t) => SecretString::new(t.clone()),
-            Value::Protected(s) => s.clone(),
-            // Not text: a damaged field. Shown with replacement characters; the tree keeps
-            // the exact bytes.
-            Value::ProtectedBytes(b) => SecretString::new(String::from_utf8_lossy(b.as_bytes()).into_owned()),
+            Value::Text(t) => SecretString::new(t.as_str().to_owned()),
+            // `ProtectedBytes` is not text: a damaged field. Shown with replacement
+            // characters; the tree keeps the exact bytes.
+            Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => s.open_string(),
         }
+    }
+
+    /// The sealed value, when the field holds one (D12; for checks, never plaintext).
+    pub fn sealed(&self) -> Option<&Sealed> {
+        self.value.sealed()
+    }
+
+    /// Bring the value into the invariant form under `key`: sealed exactly when the field
+    /// is sensitive, sealed values under `key`.
+    pub(crate) fn seal(&mut self, key: &SessionKey) {
+        let sensitive = self.is_sensitive();
+        match &self.value {
+            Value::Text(t) if sensitive => self.value = Value::SealedText(Sealed::text(key, t)),
+            Value::SealedText(s) if !sensitive => {
+                self.value = Value::Text(Text::from(s.open_string().as_str()));
+            }
+            _ => self.value.reseal(key),
+        }
+        seal_unknown(&mut self.unknown, key);
     }
 
     fn from_element(e: Element) -> Result<Self, Element> {
@@ -1195,5 +1215,103 @@ impl KeePassFile {
         r.el(self.root.deleted_objects.as_ref().map(DeletedObjects::to_element));
         o.0.push(node("Root", &self.root.attrs, r.finish(&self.root.unknown)));
         node("KeePassFile", &self.attrs, o.finish(&self.unknown))
+    }
+}
+
+// ---------------------------------------------------------------- sealing (D12)
+
+fn seal_unknown(unknown: &mut [Unknown], key: &SessionKey) {
+    for u in unknown {
+        u.element.reseal(key);
+    }
+}
+
+fn seal_custom_data(d: &mut Option<CustomData>, key: &SessionKey) {
+    if let Some(d) = d {
+        seal_unknown(&mut d.unknown, key);
+        for i in &mut d.items {
+            seal_unknown(&mut i.unknown, key);
+        }
+    }
+}
+
+fn seal_times(t: &mut Option<Times>, key: &SessionKey) {
+    if let Some(t) = t {
+        seal_unknown(&mut t.unknown, key);
+    }
+}
+
+impl Entry {
+    /// Every value of the entry and its history into the sealing invariant under `key`
+    /// (see [`Field::seal`]); values sealed under another key are sealed again.
+    pub(crate) fn seal(&mut self, key: &SessionKey) {
+        seal_times(&mut self.times, key);
+        for f in &mut self.fields {
+            f.seal(key);
+        }
+        for a in &mut self.attachments {
+            a.value.reseal(key);
+            seal_unknown(&mut a.unknown, key);
+        }
+        if let Some(a) = &mut self.auto_type {
+            seal_unknown(&mut a.unknown, key);
+            for s in &mut a.associations {
+                seal_unknown(&mut s.unknown, key);
+            }
+        }
+        seal_custom_data(&mut self.custom_data, key);
+        if let Some(h) = &mut self.history {
+            seal_unknown(&mut h.unknown, key);
+            for e in &mut h.entries {
+                e.seal(key);
+            }
+        }
+        seal_unknown(&mut self.unknown, key);
+    }
+}
+
+impl Group {
+    /// The group, its entries and its subgroups into the sealing invariant under `key`.
+    pub(crate) fn seal(&mut self, key: &SessionKey) {
+        seal_times(&mut self.times, key);
+        seal_custom_data(&mut self.custom_data, key);
+        for e in &mut self.entries {
+            e.seal(key);
+        }
+        for g in &mut self.groups {
+            g.seal(key);
+        }
+        seal_unknown(&mut self.unknown, key);
+    }
+}
+
+impl KeePassFile {
+    /// The whole document into the sealing invariant under `key`.
+    pub(crate) fn seal(&mut self, key: &SessionKey) {
+        if let Some(m) = &mut self.meta {
+            if let Some(p) = &mut m.memory_protection {
+                seal_unknown(&mut p.unknown, key);
+            }
+            if let Some(icons) = &mut m.custom_icons {
+                seal_unknown(&mut icons.unknown, key);
+                for i in &mut icons.icons {
+                    seal_unknown(&mut i.unknown, key);
+                }
+            }
+            if let Some(b) = &mut m.binaries {
+                b.reseal(key);
+            }
+            seal_custom_data(&mut m.custom_data, key);
+            seal_unknown(&mut m.unknown, key);
+        }
+        self.root.group.seal(key);
+        if let Some(d) = &mut self.root.deleted_objects {
+            seal_unknown(&mut d.unknown, key);
+            for o in &mut d.objects {
+                seal_unknown(&mut o.unknown, key);
+            }
+        }
+        seal_unknown(&mut self.root.unknown, key);
+        seal_unknown(&mut self.unknown, key);
     }
 }

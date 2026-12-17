@@ -914,3 +914,114 @@ fn should_protect_follows_the_field_the_database_and_the_name() {
     assert!(v.should_protect(&e, "Extra"));
     assert!(v.should_protect(&e, "otp"));
 }
+
+// ---------------------------------------------------------------- sealing (D12)
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// The sealing invariant of [`Vault`], checked over the whole model: every sealed value is
+/// under this vault's key, a field's value is sealed exactly when the field is sensitive,
+/// and `sentinel` appears neither in plain text nor in any ciphertext.
+pub(crate) fn assert_sealed(v: &Vault, sentinel: &str) {
+    let doc = v.to_document();
+    let mut n = 0;
+    doc.root.for_each_value(&mut |value| match value {
+        Value::Text(t) => assert!(!t.contains(sentinel), "plaintext sentinel in the model"),
+        _ => {
+            if let Some(s) = value.sealed() {
+                n += 1;
+                assert!(s.key().same(&v.key), "sealed under another key");
+                assert!(v.seals(s));
+                assert!(!contains(s.ciphertext(), sentinel.as_bytes()));
+            }
+        }
+    });
+    assert!(n > 0, "nothing sealed");
+    fn fields(e: &Entry, key: &kpz_kdbx::secret::SessionKey) {
+        for f in &e.fields {
+            match f.sealed() {
+                Some(s) => {
+                    assert!(f.is_sensitive(), "a plain field is sealed");
+                    assert!(s.key().same(key));
+                }
+                None => assert!(!f.is_sensitive() || f.is_empty(), "a sensitive field is plain"),
+            }
+        }
+        e.history().iter().for_each(|h| fields(h, key));
+    }
+    for item in v.entries(true) {
+        fields(item.entry, &v.key);
+    }
+    assert!(!format!("{v:?}").contains(sentinel));
+}
+
+#[test]
+fn edits_and_history_keep_secrets_sealed() {
+    let mut v = new_vault();
+    let root = v.root().id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(
+        &e,
+        vec![
+            set("Title", plain("title")),
+            set("Password", secret("SENTINEL-pw-one")),
+            // Named like a secret but given as plain: written unprotected, held sealed.
+            set("otp", plain("otpauth://SENTINEL-seed")),
+            set("PIN", secret("SENTINEL-pin")),
+        ],
+        at(10),
+    )
+    .unwrap();
+    v.edit_entry(&e, vec![set("Password", secret("SENTINEL-pw-two"))], at(20))
+        .unwrap();
+    assert_sealed(&v, "SENTINEL");
+
+    let check = |v: &Vault| {
+        assert!(field_eq(v, &e, "Password", "SENTINEL-pw-two"));
+        assert!(field_eq(v, &e, "otp", "otpauth://SENTINEL-seed"));
+        assert!(field_eq(v, &e, "PIN", "SENTINEL-pin"));
+        let cur = entry(v, &e);
+        let otp = cur.field("otp").unwrap();
+        assert!(!otp.is_protected() && otp.is_sensitive() && otp.plain().is_none());
+        assert!(matches!(otp.value, Value::SealedText(_)));
+        assert_eq!(otp.len(), "otpauth://SENTINEL-seed".len());
+        assert_eq!(cur.plain("Title"), Some("title"));
+        // The history copy holds the earlier value, sealed under the same key.
+        let old = cur.history().last().unwrap();
+        assert_eq!(v.reveal_in(old, "Password").unwrap().as_str(), "SENTINEL-pw-one");
+        assert_sealed(v, "SENTINEL");
+    };
+    check(&v);
+
+    // Saved and read back (a new vault with its own key): same values, still sealed.
+    let key = kpz_kdbx::CompositeKey::new().with_password(b"x");
+    let bytes = v.save(&key, &crate::save::VaultSaveOptions::default()).unwrap();
+    v.verify_saved(&bytes, &key).unwrap();
+    let back = Vault::open(&bytes, &key).unwrap();
+    assert!(!back.key.same(&v.key));
+    check(&back);
+    // The unprotected secret stays unprotected in the file.
+    let saved = back.entry(&e).unwrap().field("otp").unwrap();
+    assert!(!saved.value_attrs.iter().any(|(k, _)| k == "Protected"));
+
+    // A field renamed away from a secret name gets plain again when sealed anew.
+    let mut f = entry(&v, &e).field("otp").unwrap().clone();
+    f.key = "note".to_owned();
+    f.seal(&v.key);
+    assert_eq!(f.plain(), Some("otpauth://SENTINEL-seed"));
+}
+
+#[test]
+fn reveal_after_the_source_vault_is_gone() {
+    // A value copied out keeps its key alive; it opens correctly after the vault drops.
+    let mut v = new_vault();
+    let root = v.root().id();
+    let e = v.add_entry(&root, at(1)).unwrap();
+    v.edit_entry(&e, vec![set("Password", secret("SENTINEL-x"))], at(2))
+        .unwrap();
+    let f = entry(&v, &e).field("Password").unwrap().clone();
+    drop(v);
+    assert_eq!(f.reveal().as_str(), "SENTINEL-x");
+}

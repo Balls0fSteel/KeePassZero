@@ -481,9 +481,10 @@ pub struct Flat {
 pub fn value_text(v: &Value) -> String {
     match v {
         Value::None => String::new(),
-        Value::Text(t) => t.clone(),
-        Value::Protected(s) => s.as_str().to_owned(),
-        Value::ProtectedBytes(b) => String::from_utf8_lossy(b.as_bytes()).into_owned(),
+        Value::Text(t) => t.as_str().to_owned(),
+        Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => {
+            s.open_string().as_str().to_owned()
+        }
     }
 }
 

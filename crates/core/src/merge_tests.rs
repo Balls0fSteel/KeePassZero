@@ -18,7 +18,7 @@ use kpz_kdbx::crypto::inner_stream::InnerStreamKind;
 use kpz_kdbx::crypto::kdf::Kdf;
 use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::{Binary, InnerHeader};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SessionKey};
 use kpz_kdbx::xml::{Document, Element, Value};
 
 use crate::merge::MergeReport;
@@ -45,7 +45,7 @@ fn t(name: &str, text: &str) -> Element {
         value: if text.is_empty() {
             Value::None
         } else {
-            Value::Text(text.to_owned())
+            Value::Text(text.into())
         },
         children: Vec::new(),
     }
@@ -105,7 +105,7 @@ fn pfield(key: &str, secret: &str) -> Element {
             Element {
                 name: "Value".to_owned(),
                 attrs: vec![("Protected".to_owned(), "True".to_owned())],
-                value: Value::Protected(SecretString::new(secret.to_owned())),
+                value: Value::protected(&SessionKey::new().unwrap(), secret),
                 children: Vec::new(),
             },
         ],
@@ -1241,13 +1241,14 @@ fn a_version_written_differently_by_another_app_is_the_same_version() {
     a.entry_mut(&e).unwrap().tags = Some("a;b".to_owned());
     a.edit_entry(&e, vec![set("one")], t(10)).unwrap();
     let mut b = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    let bkey = b.key.clone();
     {
         let old = &mut b.entry_mut(&e).unwrap().history.as_mut().unwrap().entries[0];
         old.fields.reverse();
         old.tags = Some("b , a".to_owned());
         for f in &mut old.fields {
             if f.key == "Password" {
-                f.value = Value::Protected(SecretString::new(String::new()));
+                f.value = Value::protected(&bkey, "");
                 f.value_attrs.push(("Protected".to_owned(), "True".to_owned()));
             }
         }
@@ -1260,4 +1261,81 @@ fn a_version_written_differently_by_another_app_is_the_same_version() {
     let h = a.entry(&e).unwrap().history();
     assert_eq!(h.len(), 2, "the original once, then our version 'one'");
     assert_eq!(r.history_added, 1);
+}
+
+// ------------------------------------------------------------------ sealing (D12)
+
+#[test]
+fn merge_reseals_values_from_the_other_vault() {
+    use crate::edit_tests::{assert_sealed, new_vault};
+    use crate::time::Time;
+    use crate::{EntryChange, FieldValue};
+    let pw = |s: &str| EntryChange::SetField {
+        name: "Password".to_owned(),
+        value: FieldValue::Protected(kpz_kdbx::secret::SecretString::new(s.to_owned())),
+    };
+    let t = |n: i64| Timestamp(63_800_000_000 + n);
+    let mut a = new_vault();
+    let root = a.root().id();
+    let e = a.add_entry(&root, t(1)).unwrap();
+    a.edit_entry(&e, vec![pw("SENTINEL-ours")], t(10)).unwrap();
+    let mut b = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    assert!(!a.key.same(&b.key), "each vault has its own key");
+    b.edit_entry(&e, vec![pw("SENTINEL-theirs")], t(20)).unwrap();
+    let added = b.add_entry(&root, t(21)).unwrap();
+    b.edit_entry(
+        &added,
+        vec![
+            pw("SENTINEL-new"),
+            EntryChange::SetField {
+                name: "TOTP Seed".to_owned(),
+                value: FieldValue::Plain("SENTINEL-seed".to_owned()),
+            },
+        ],
+        t(22),
+    )
+    .unwrap();
+    // An element of another app holding a protected value, in a group.
+    let bkey = b.key.clone();
+    b.group_mut(&root).unwrap().unknown.push(crate::model::Unknown {
+        element: Element {
+            name: "Plugin".to_owned(),
+            attrs: vec![("Protected".to_owned(), "True".to_owned())],
+            value: Value::protected(&bkey, "SENTINEL-plugin"),
+            children: Vec::new(),
+        },
+        after: 0,
+    });
+    if let Some(t) = b.group_mut(&root).unwrap().times.as_mut() {
+        t.last_modification_time = Some(Time::kdbx4(Timestamp(63_800_000_030)));
+    }
+
+    a.merge(&b, t(40)).unwrap();
+    drop(b);
+    drop(bkey);
+    assert_sealed(&a, "SENTINEL");
+    assert_eq!(a.reveal(&e, "Password").unwrap().as_str(), "SENTINEL-theirs");
+    let old = a.entry(&e).unwrap().history();
+    assert!(
+        old.iter()
+            .any(|h| a.reveal_in(h, "Password").unwrap().as_str() == "SENTINEL-ours")
+    );
+    assert_eq!(a.reveal(&added, "Password").unwrap().as_str(), "SENTINEL-new");
+    assert_eq!(a.reveal(&added, "TOTP Seed").unwrap().as_str(), "SENTINEL-seed");
+    let plugin = a
+        .root()
+        .unknown
+        .iter()
+        .find(|u| u.element.name == "Plugin")
+        .unwrap();
+    assert!(a.seals(plugin.element.value.sealed().unwrap()));
+    assert_eq!(
+        plugin.element.value,
+        Value::protected(&kpz_kdbx::secret::SessionKey::new().unwrap(), "SENTINEL-plugin")
+    );
+    // Merging the same again changes nothing and stays sealed.
+    let again = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    let r = a.merge(&again, t(50)).unwrap();
+    assert!(!r.changed());
+    assert_sealed(&a, "SENTINEL");
 }

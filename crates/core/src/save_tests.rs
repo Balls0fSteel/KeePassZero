@@ -209,7 +209,7 @@ fn unknown_elements_stay_verbatim() {
     let odd = Element {
         name: "FutureThing".to_owned(),
         attrs: vec![("a".to_owned(), "b".to_owned())],
-        value: Value::Text("2024-01-02T03:04:05Z".to_owned()),
+        value: Value::Text("2024-01-02T03:04:05Z".into()),
         children: Vec::new(),
     };
     v.file.root.group.unknown.push(crate::model::Unknown {

@@ -17,7 +17,7 @@ use kpz_kdbx::crypto::inner_stream::InnerStreamKind;
 use kpz_kdbx::crypto::kdf::Kdf;
 use kpz_kdbx::header::{Compression, OuterHeader, Version};
 use kpz_kdbx::inner_header::{Binary, InnerHeader};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SessionKey};
 use kpz_kdbx::xml::{Document, Element, Value};
 
 use crate::time::{Civil, TimeEncoding, Timestamp};
@@ -42,7 +42,7 @@ fn t(name: &str, text: &str) -> Element {
         value: if text.is_empty() {
             Value::None
         } else {
-            Value::Text(text.to_owned())
+            Value::Text(text.into())
         },
         children: Vec::new(),
     }
@@ -76,7 +76,7 @@ fn pfield(key: &str, secret: &str) -> Element {
             Element {
                 name: "Value".to_owned(),
                 attrs: vec![("Protected".to_owned(), "True".to_owned())],
-                value: Value::Protected(SecretString::new(secret.to_owned())),
+                value: Value::protected(&SessionKey::new().unwrap(), secret),
                 children: Vec::new(),
             },
         ],
@@ -890,7 +890,7 @@ fn recycle_bin_disabled_counts_nothing_as_binned() {
         .iter_mut()
         .find(|c| c.name == "RecycleBinEnabled")
         .unwrap();
-    rb.value = Value::Text("False".to_owned());
+    rb.value = Value::Text("False".into());
     let v = Vault::from_parts(header(4, 1), None, doc).unwrap();
     assert_eq!(v.recycle_bin(), None);
     assert_eq!(v.entries(false).len(), 4);

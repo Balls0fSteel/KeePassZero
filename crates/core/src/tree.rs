@@ -6,7 +6,7 @@
 
 use kpz_kdbx::crypto::inner_stream::InnerStreamKind;
 use kpz_kdbx::inner_header::{Binary, InnerHeader};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{Sealed, SecretBytes, SecretString, SessionKey, Text};
 use kpz_kdbx::xml::Value;
 
 use crate::model::{Attachment, Entry, Field, Group, History, Times};
@@ -119,8 +119,9 @@ impl Times {
 }
 
 impl Field {
-    /// A new field. An empty plain value is written as an empty `Value` element.
-    pub(crate) fn new(name: &str, value: FieldValue) -> Field {
+    /// A new field, its value sealed under `key` when sensitive (D12). An empty plain
+    /// value is written as an empty `Value` element.
+    pub(crate) fn new(name: &str, value: FieldValue, key: &SessionKey) -> Field {
         let mut f = Field {
             attrs: Vec::new(),
             key: name.to_owned(),
@@ -128,22 +129,25 @@ impl Field {
             value: Value::None,
             unknown: Vec::new(),
         };
-        f.set(value);
+        f.set(value, key);
         f
     }
 
     /// Replace the value; the `Protected` attribute follows the new value's kind, other
-    /// attributes of the `Value` element are kept.
-    pub(crate) fn set(&mut self, value: FieldValue) {
+    /// attributes of the `Value` element are kept. A protected value, or any value of a
+    /// field named like a secret, is sealed under `key` (D12); the plaintext given is
+    /// wiped when dropped here.
+    pub(crate) fn set(&mut self, value: FieldValue, key: &SessionKey) {
         self.value_attrs.retain(|(k, _)| k != "Protected");
         self.value = match value {
             FieldValue::Plain(s) if s.is_empty() => Value::None,
-            FieldValue::Plain(s) => Value::Text(s),
+            FieldValue::Plain(s) => Value::Text(Text::new(s)),
             FieldValue::Protected(s) => {
                 self.value_attrs.push(("Protected".to_owned(), "True".to_owned()));
-                Value::Protected(s)
+                Value::Protected(Sealed::text(key, s.as_str()))
             }
         };
+        self.seal(key);
     }
 }
 

@@ -36,7 +36,7 @@ fn normalize(e: &Element) -> Element {
                     .iter()
                     .any(|b| t.eq_ignore_ascii_case(b)) =>
             {
-                Value::Text(t.to_ascii_lowercase())
+                Value::text(t.to_ascii_lowercase())
             }
             v => v.clone(),
         },
@@ -70,6 +70,7 @@ fn first_difference(a: &Element, b: &Element, path: &str) -> Option<String> {
             Value::Text(t) => format!("text({} bytes)", t.len()),
             Value::Protected(_) => "protected".to_owned(),
             Value::ProtectedBytes(_) => "protected bytes".to_owned(),
+            Value::SealedText(_) => "sealed text".to_owned(),
         };
         return Some(format!(
             "{here}: value differs {} vs {}",
@@ -142,6 +143,8 @@ fn check(fx: &Fixture) {
         }
     }
 
+    check_sealed(&vault, name);
+
     // Debug output of the vault and its snapshots holds no user content.
     let debug = format!("{vault:?} {:?} {:#?}", vault.counts(), vault.info());
     let mut forbidden: Vec<String> = Vec::new();
@@ -161,6 +164,50 @@ fn check(fx: &Fixture) {
             "{name}: Debug output holds user content (length {})",
             f.len()
         );
+    }
+}
+
+/// D12: every sealed value in the vault is sealed under its key, every sensitive field
+/// holds its value sealed (no plaintext), other fields hold none, and no ciphertext holds
+/// the plaintext of a sensitive value.
+fn check_sealed(vault: &Vault, name: &str) {
+    let doc = vault.to_document();
+    let mut sealed = Vec::new();
+    doc.root.for_each_value(&mut |v| {
+        if let Some(s) = v.sealed() {
+            sealed.push(s.clone());
+        }
+    });
+    assert!(
+        sealed.iter().all(|s| vault.seals(s)),
+        "{name}: a value is sealed under another key"
+    );
+    let mut secrets = Vec::new();
+    for item in vault.entries(true) {
+        for e in std::iter::once(item.entry).chain(item.entry.history()) {
+            for f in &e.fields {
+                if f.is_sensitive() {
+                    assert!(
+                        f.is_empty() || f.sealed().is_some(),
+                        "{name}: a sensitive field holds plaintext"
+                    );
+                    if f.len() >= 4 {
+                        secrets.push(f.reveal());
+                    }
+                } else {
+                    assert!(f.sealed().is_none(), "{name}: a plain field is sealed");
+                }
+            }
+        }
+    }
+    for s in &secrets {
+        let needle = s.as_str().as_bytes();
+        for c in &sealed {
+            assert!(
+                !c.ciphertext().windows(needle.len()).any(|w| w == needle),
+                "{name}: a ciphertext holds a plaintext secret"
+            );
+        }
     }
 }
 

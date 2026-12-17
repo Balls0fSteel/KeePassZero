@@ -151,6 +151,7 @@ impl Vault {
             unknown: Vec::new(),
         };
         Ok(Vault {
+            key: kpz_kdbx::secret::SessionKey::new()?,
             header: OuterHeader::new_kdbx41(db.cipher, db.compression, db.kdf),
             inner_header: Some(InnerHeader {
                 stream: InnerStreamKind::ChaCha20,
@@ -187,6 +188,7 @@ impl Vault {
     pub fn add_entry(&mut self, group: &Uuid, now: Timestamp) -> Result<Uuid, EditError> {
         self.group_mut(group)?;
         let id = Uuid::random()?;
+        let key = self.key.clone();
         let fields = STANDARD_FIELDS
             .iter()
             .map(|name| {
@@ -195,7 +197,7 @@ impl Vault {
                 } else {
                     FieldValue::Plain(String::new())
                 };
-                Field::new(name, value)
+                Field::new(name, value, &key)
             })
             .collect();
         let entry = Entry {
@@ -291,6 +293,7 @@ impl Vault {
                 other => Resolved::Other(other),
             });
         }
+        let key = self.key.clone();
         let e = self.entry_mut(entry)?;
         // Versions of an entry are told apart by their modification time (KDBX stores
         // seconds; merges in every app match history by it). An edit within the same
@@ -319,8 +322,8 @@ impl Vault {
                 }
                 Resolved::Other(EntryChange::SetField { name, value }) => {
                     match e.fields.iter_mut().find(|f| f.key == name) {
-                        Some(f) => f.set(value),
-                        None => e.fields.push(Field::new(&name, value)),
+                        Some(f) => f.set(value, &key),
+                        None => e.fields.push(Field::new(&name, value, &key)),
                     }
                 }
                 Resolved::Other(EntryChange::RemoveField(name)) => {

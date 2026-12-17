@@ -140,6 +140,7 @@ impl Vault {
                 })
                 .collect(),
             pool_original: self.pool_original,
+            key: self.key.clone(),
         };
         v.ensure_kdbx4_pool();
         v.drop_unused_binaries();

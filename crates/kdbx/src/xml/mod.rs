@@ -2,7 +2,9 @@
 //!
 //! Every element and attribute is kept, in order, whether or not the model understands it;
 //! the M2 writer serializes this tree back. Protected values are decrypted with the inner
-//! stream while parsing, in document order, and held as [`Value::Protected`].
+//! stream while parsing, in document order, and at once sealed under a session key
+//! ([`Value::Protected`], D12): no protected value is held as plaintext in the tree. Other
+//! text is held in [`Text`], wiped on drop.
 
 mod reader;
 mod writer;
@@ -11,8 +13,9 @@ pub use writer::write;
 
 use crate::crypto::inner_stream::InnerStream;
 use crate::error::Result;
-use crate::secret::{SecretBytes, SecretString};
+use crate::secret::{Sealed, SessionKey, Text};
 
+/// Equality compares the trees ([`Value`] equality: what would be written).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     /// The `KeePassFile` element.
@@ -32,19 +35,97 @@ pub struct Element {
 }
 
 /// `Debug` shows only the kind and length: titles, user names and URLs are not logged.
-#[derive(Clone, Default, PartialEq, Eq)]
+///
+/// Equality means "written the same": [`Value::Text`] and [`Value::SealedText`] with the
+/// same text are equal; sealed values compare by plaintext whatever key they are under.
+#[derive(Clone, Default)]
 pub enum Value {
     /// No text (an empty element, or an element with children).
     #[default]
     None,
-    Text(String),
-    /// A value written with `Protected="True"`: base64 in the file, decrypted here. The
-    /// `Protected` attribute stays in `attrs` so the writer re-protects it.
-    Protected(SecretString),
+    /// Plain text, wiped on drop.
+    Text(Text),
+    /// A value written with `Protected="True"`: base64 in the file, unmasked and sealed
+    /// here (UTF-8 text). The `Protected` attribute stays in `attrs` so the writer
+    /// re-protects it.
+    Protected(Sealed),
     /// A protected value whose decrypted bytes are not UTF-8: a protected binary in
     /// `Meta/Binaries` of KDBX 3.1. Kept as bytes so nothing is lost.
-    ProtectedBytes(SecretBytes),
+    ProtectedBytes(Sealed),
+    /// Text that the file stores unprotected but that is held sealed in memory: the value
+    /// of a field named like a secret (a password saved unprotected by another app). The
+    /// reader never produces it; the writer writes it as plain text (or protected, when
+    /// the element carries `Protected="True"`).
+    SealedText(Sealed),
 }
+
+impl Value {
+    /// Plain text (`None` when empty).
+    pub fn text(s: impl Into<String>) -> Value {
+        let s = s.into();
+        if s.is_empty() {
+            Value::None
+        } else {
+            Value::Text(Text::new(s))
+        }
+    }
+
+    /// A protected text value sealed under `key`.
+    pub fn protected(key: &SessionKey, plain: &str) -> Value {
+        Value::Protected(Sealed::text(key, plain))
+    }
+
+    /// The sealed value, if this is one of the sealed kinds.
+    pub fn sealed(&self) -> Option<&Sealed> {
+        match self {
+            Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => Some(s),
+            Value::None | Value::Text(_) => None,
+        }
+    }
+
+    /// Byte length of the value (sealed values are not opened).
+    pub fn len(&self) -> usize {
+        match self {
+            Value::None => 0,
+            Value::Text(t) => t.len(),
+            Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => s.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Re-seal a sealed value under `key` (a no-op when it already is).
+    pub fn reseal(&mut self, key: &SessionKey) {
+        match self {
+            Value::Protected(s) | Value::ProtectedBytes(s) | Value::SealedText(s) => {
+                if !s.key().same(key) {
+                    *s = s.reseal(key);
+                }
+            }
+            Value::None | Value::Text(_) => {}
+        }
+    }
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::None, Value::None) => true,
+            (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Protected(a), Value::Protected(b))
+            | (Value::ProtectedBytes(a), Value::ProtectedBytes(b))
+            | (Value::SealedText(a), Value::SealedText(b)) => a == b,
+            (Value::Text(t), Value::SealedText(s)) | (Value::SealedText(s), Value::Text(t)) => {
+                t.len() == s.len() && *s.open() == *t.as_bytes()
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Value {}
 
 impl std::fmt::Debug for Element {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,6 +146,7 @@ impl std::fmt::Debug for Value {
             Value::Text(t) => write!(f, "Text(<{} bytes redacted>)", t.len()),
             Value::Protected(_) => f.write_str("Protected(<redacted>)"),
             Value::ProtectedBytes(_) => f.write_str("ProtectedBytes(<redacted>)"),
+            Value::SealedText(_) => f.write_str("SealedText(<redacted>)"),
         }
     }
 }
@@ -87,19 +169,42 @@ impl Element {
         self.children.iter().filter(move |c| c.name == name)
     }
 
-    /// Plain text of a leaf (`None` for protected or empty values).
+    /// Plain text of a leaf (`None` for protected, sealed or empty values).
     pub fn text(&self) -> Option<&str> {
         match &self.value {
             Value::Text(t) => Some(t),
             _ => None,
         }
     }
+
+    /// Re-seal every sealed value in this element and below under `key`.
+    pub fn reseal(&mut self, key: &SessionKey) {
+        self.value.reseal(key);
+        for c in &mut self.children {
+            c.reseal(key);
+        }
+    }
+
+    /// Call `f` for every value in this element and below, depth-first.
+    pub fn for_each_value(&self, f: &mut dyn FnMut(&Value)) {
+        f(&self.value);
+        for c in &self.children {
+            c.for_each_value(f);
+        }
+    }
 }
 
 /// Parse the XML of a KDBX payload. Protected values are decrypted with `stream` in
-/// document order. Malformed XML, nesting beyond [`crate::limits::MAX_XML_DEPTH`], invalid
+/// document order and sealed under a new [`SessionKey`] (the same one for the whole
+/// document). Malformed XML, nesting beyond [`crate::limits::MAX_XML_DEPTH`], invalid
 /// base64 in a protected value or a root other than `KeePassFile` give `Damaged`.
 /// Characters invalid in XML 1.0 are read leniently.
 pub fn parse(xml: &[u8], stream: &mut InnerStream) -> Result<Document> {
-    reader::parse_with(xml, &mut |buf| stream.apply(buf))
+    let key = SessionKey::new()?;
+    parse_sealed(xml, stream, &key)
+}
+
+/// [`parse`], sealing protected values under `key`.
+pub fn parse_sealed(xml: &[u8], stream: &mut InnerStream, key: &SessionKey) -> Result<Document> {
+    reader::parse_with(xml, &mut |buf| stream.apply(buf), key)
 }

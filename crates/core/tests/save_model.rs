@@ -47,7 +47,7 @@ fn normalize(e: &Element) -> Element {
                     .iter()
                     .any(|b| t.eq_ignore_ascii_case(b)) =>
             {
-                Value::Text(t.to_ascii_lowercase())
+                Value::text(t.to_ascii_lowercase())
             }
             v => v.clone(),
         },

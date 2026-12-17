@@ -16,14 +16,14 @@
 
 use crate::error::{Error, Result};
 use crate::limits::{MAX_XML_DEPTH, MAX_XML_ELEMENTS};
-use crate::secret::{SecretBytes, SecretString};
+use crate::secret::{Sealed, SessionKey, Text};
 use crate::xml::{Document, Element, Value};
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::reader::Reader;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
@@ -50,15 +50,25 @@ struct Frame {
     /// value's base64 is its plaintext.
     text: Zeroizing<String>,
     /// Non-whitespace text segments seen between children.
-    mixed: String,
+    mixed: Zeroizing<String>,
 }
 
-/// Parse `xml`; `decrypt` unmasks one protected value in place and is called in document order.
-pub(super) fn parse_with(xml: &[u8], decrypt: &mut dyn FnMut(&mut [u8])) -> Result<Document> {
-    parse_limited(xml, decrypt, MAX_XML_ELEMENTS)
+/// Parse `xml`; `decrypt` unmasks one protected value in place and is called in document
+/// order; protected values are sealed under `key`.
+pub(super) fn parse_with(
+    xml: &[u8],
+    decrypt: &mut dyn FnMut(&mut [u8]),
+    key: &SessionKey,
+) -> Result<Document> {
+    parse_limited(xml, decrypt, MAX_XML_ELEMENTS, key)
 }
 
-fn parse_limited(xml: &[u8], decrypt: &mut dyn FnMut(&mut [u8]), max_elements: usize) -> Result<Document> {
+fn parse_limited(
+    xml: &[u8],
+    decrypt: &mut dyn FnMut(&mut [u8]),
+    max_elements: usize,
+    key: &SessionKey,
+) -> Result<Document> {
     // A UTF-8 byte order mark before the declaration is allowed by XML.
     let xml = xml.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(xml);
     let mut reader = Reader::from_reader(xml);
@@ -77,12 +87,12 @@ fn parse_limited(xml: &[u8], decrypt: &mut dyn FnMut(&mut [u8]), max_elements: u
             Event::Empty(e) => {
                 elements = count_element(elements, max_elements)?;
                 let frame = open(&e, &stack, root.is_some())?;
-                close(frame, &mut stack, &mut root, decrypt)?;
+                close(frame, &mut stack, &mut root, decrypt, key)?;
             }
             Event::End(_) => {
                 let frame = stack.pop().ok_or_else(xml_err)?;
                 // quick-xml has already checked that the name matches.
-                close(frame, &mut stack, &mut root, decrypt)?;
+                close(frame, &mut stack, &mut root, decrypt, key)?;
             }
             Event::Text(t) => {
                 let s = t.xml10_content();
@@ -94,7 +104,7 @@ fn parse_limited(xml: &[u8], decrypt: &mut dyn FnMut(&mut [u8]), max_elements: u
             }
             Event::GeneralRef(r) => {
                 let name = r.borrow().into_inner();
-                let mut buf = String::new();
+                let mut buf = Zeroizing::new(String::new());
                 resolve_ref(&name, &mut buf)?;
                 add_text(&mut stack, &buf)?;
             }
@@ -144,7 +154,7 @@ fn open(e: &BytesStart<'_>, stack: &[Frame], root_done: bool) -> Result<Frame> {
             children: Vec::new(),
         },
         text: Zeroizing::new(String::new()),
-        mixed: String::new(),
+        mixed: Zeroizing::new(String::new()),
     })
 }
 
@@ -165,14 +175,13 @@ fn close(
     stack: &mut [Frame],
     root: &mut Option<Element>,
     decrypt: &mut dyn FnMut(&mut [u8]),
+    key: &SessionKey,
 ) -> Result<()> {
-    let text = std::mem::take(&mut *frame.text);
+    let text = Text::new(std::mem::take(&mut *frame.text));
     let mut el = frame.el;
     if el.children.is_empty() {
         if is_protected(&el) {
-            el.value = decode_protected(&text, decrypt)?;
-            let mut text = text;
-            text.zeroize();
+            el.value = decode_protected(&text, decrypt, key)?;
         } else if !text.is_empty() {
             el.value = Value::Text(text);
         }
@@ -182,7 +191,7 @@ fn close(
             mixed.push_str(&text);
         }
         if !mixed.is_empty() {
-            el.value = Value::Text(mixed);
+            el.value = Value::Text(Text::new(std::mem::take(&mut *mixed)));
         }
     }
     match stack.last_mut() {
@@ -205,12 +214,12 @@ fn is_protected(el: &Element) -> bool {
         .any(|(k, v)| k == "Protected" && v.eq_ignore_ascii_case("true"))
 }
 
-/// Decode, unmask and classify one protected value: UTF-8 text becomes `Protected`, other
-/// bytes (a protected binary in KDBX 3.1) become `ProtectedBytes`.
-fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8])) -> Result<Value> {
+/// Decode, unmask, classify and seal one protected value: UTF-8 text becomes `Protected`,
+/// other bytes (a protected binary in KDBX 3.1) become `ProtectedBytes`.
+fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8]), key: &SessionKey) -> Result<Value> {
     let compact: Zeroizing<String> = Zeroizing::new(text.chars().filter(|c| !is_xml_ws(*c)).collect());
     if compact.is_empty() {
-        return Ok(Value::Protected(SecretString::default()));
+        return Ok(Value::Protected(Sealed::new(key, &[])));
     }
     let mut buf = Zeroizing::new(
         BASE64
@@ -218,9 +227,11 @@ fn decode_protected(text: &str, decrypt: &mut dyn FnMut(&mut [u8])) -> Result<Va
             .map_err(|_| Error::damaged("protected value"))?,
     );
     decrypt(&mut buf);
-    Ok(match std::str::from_utf8(&buf) {
-        Ok(s) => Value::Protected(SecretString::new(s.to_owned())),
-        Err(_) => Value::ProtectedBytes(SecretBytes::new(buf.to_vec())),
+    let sealed = Sealed::new(key, &buf);
+    Ok(if std::str::from_utf8(&buf).is_ok() {
+        Value::Protected(sealed)
+    } else {
+        Value::ProtectedBytes(sealed)
     })
 }
 
@@ -296,8 +307,12 @@ mod tests {
         }
     }
 
+    fn key() -> SessionKey {
+        SessionKey::new().unwrap()
+    }
+
     fn p(xml: &str) -> Result<Document> {
-        parse_with(xml.as_bytes(), &mut |_| {})
+        parse_with(xml.as_bytes(), &mut |_| {}, &key())
     }
 
     fn ok(xml: &str) -> Document {
@@ -368,11 +383,11 @@ mod tests {
              <Value Protected=\"True\">{p4}</Value></Entry></Root></KeePassFile>"
         );
         let mut dec = Counter(7);
-        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b)).unwrap();
+        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b), &key()).unwrap();
         let mut got = Vec::new();
         fn walk(e: &Element, out: &mut Vec<String>) {
             if let Value::Protected(s) = &e.value {
-                out.push(s.as_str().to_owned());
+                out.push(s.open_string().as_str().to_owned());
             }
             e.children.iter().for_each(|c| walk(c, out));
         }
@@ -383,11 +398,30 @@ mod tests {
     }
 
     #[test]
+    fn protected_values_are_sealed_under_the_key() {
+        let k = key();
+        let mut ks = Counter(3);
+        let p1 = enc("SENTINEL-sealed-value", &mut ks);
+        let xml = format!("<KeePassFile><V Protected=\"True\">{p1}</V><W>plain</W></KeePassFile>");
+        let mut dec = Counter(3);
+        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b), &k).unwrap();
+        let s = match &d.root.children[0].value {
+            Value::Protected(s) => s,
+            v => unreachable!("not sealed: {v:?}"),
+        };
+        assert!(s.key().same(&k));
+        assert!(!s.ciphertext().windows(8).any(|w| w == b"SENTINEL"));
+        assert_eq!(&*s.open(), b"SENTINEL-sealed-value");
+        assert!(matches!(&d.root.children[1].value, Value::Text(t) if &**t == "plain"));
+    }
+
+    #[test]
     fn unprotected_value_not_decrypted() {
         let mut n = 0;
         let d = parse_with(
             b"<KeePassFile><V Protected=\"False\">QUJD</V></KeePassFile>",
             &mut |_| n += 1,
+            &key(),
         )
         .unwrap();
         assert_eq!(n, 0);
@@ -397,7 +431,7 @@ mod tests {
     #[test]
     fn unpadded_base64_ok() {
         let d = ok("<KeePassFile><V Protected=\"True\">YWJjZA</V></KeePassFile>");
-        assert!(matches!(&d.root.children[0].value, Value::Protected(s) if s.as_str() == "abcd"));
+        assert!(matches!(&d.root.children[0].value, Value::Protected(s) if *s.open() == *b"abcd"));
     }
 
     #[test]
@@ -408,9 +442,7 @@ mod tests {
         );
         // 0xFF 0xFE is not UTF-8: kept as bytes (a protected KDBX 3.1 binary).
         let d = p("<KeePassFile><V Protected=\"True\">//4=</V></KeePassFile>").unwrap();
-        assert!(
-            matches!(&d.root.children[0].value, Value::ProtectedBytes(b) if b.as_bytes() == [0xFF, 0xFE])
-        );
+        assert!(matches!(&d.root.children[0].value, Value::ProtectedBytes(b) if *b.open() == [0xFF, 0xFE]));
     }
 
     #[test]
@@ -432,7 +464,7 @@ mod tests {
             Error::damaged("xml")
         );
         assert!(p("<KeePassFile/>\n<!-- end -->\n").is_ok());
-        assert!(parse_with(&[0xff, 0xfe, 0x3c], &mut |_| {}).is_err());
+        assert!(parse_with(&[0xff, 0xfe, 0x3c], &mut |_| {}, &key()).is_err());
     }
 
     #[test]
@@ -475,7 +507,7 @@ mod tests {
             "<KeePassFile><Title>MyBankTitle</Title><P Protected=\"True\">{secret}</P></KeePassFile>"
         );
         let mut dec = Counter(0);
-        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b)).unwrap();
+        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b), &key()).unwrap();
         let dbg = format!("{d:?}");
         assert!(!dbg.contains("MyBankTitle"));
         assert!(!dbg.contains("hunter2"));
@@ -501,21 +533,21 @@ mod tests {
         }
         xml.push_str("</Root></KeePassFile>");
         let mut dec = Counter(1);
-        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b)).unwrap();
+        let d = parse_with(xml.as_bytes(), &mut |b| dec.apply(b), &key()).unwrap();
         let entries = &d.root.children[0].children;
         assert_eq!(entries.len(), 20_000);
         let last = &entries[19_999].children[2].children[1];
-        assert!(matches!(&last.value, Value::Protected(s) if s.as_str() == "pw19999"));
+        assert!(matches!(&last.value, Value::Protected(s) if *s.open() == *b"pw19999"));
         assert_eq!(entries[5].children[1].children[1].text(), Some("t5"));
     }
 
     #[test]
     fn element_count_is_limited() {
         let xml = format!("<KeePassFile>{}</KeePassFile>", "<a/>".repeat(9));
-        assert!(parse_limited(xml.as_bytes(), &mut |_| {}, 10).is_ok());
+        assert!(parse_limited(xml.as_bytes(), &mut |_| {}, 10, &key()).is_ok());
         let xml = format!("<KeePassFile>{}</KeePassFile>", "<a/>".repeat(10));
         assert_eq!(
-            parse_limited(xml.as_bytes(), &mut |_| {}, 10).unwrap_err(),
+            parse_limited(xml.as_bytes(), &mut |_| {}, 10, &key()).unwrap_err(),
             Error::LimitExceeded("xml elements")
         );
     }
@@ -525,6 +557,7 @@ mod tests {
         let d = parse_with(
             b"\xEF\xBB\xBF<?xml version=\"1.0\"?><KeePassFile><A>x</A></KeePassFile>",
             &mut |_| {},
+            &key(),
         )
         .unwrap();
         assert_eq!(d.root.children[0].text(), Some("x"));
