@@ -29,10 +29,9 @@ Details: [M4 work file](docs/work/m4-mac-read.md).
 **Questions for the owner:**
 
 1. **Distribution:** Mac App Store and TestFlight, signed direct download, or both? The
-   store needs no notarization and iOS needs the store anyway. Needed by M9. Known
-   (2026-12-18): releases are signed with a friend's Apple developer team, whose name
-   is shown as the seller or signer; its team ID stays in the untracked
-   `Local.xcconfig`. Pick that team before the first release: quick-unlock keychain
+   store needs no notarization and iOS needs the store anyway. Needed by M9. Settled
+   (2026-12-18): releases use a designated developer team. The account
+   holder appears as seller. The team ID stays in the untracked `Local.xcconfig`. Pick that team before the first release: quick-unlock keychain
    items belong to the signing team, so changing it later turns Touch ID off for users
    until they unlock with the password again.
 2. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
