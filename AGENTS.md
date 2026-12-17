@@ -5,11 +5,13 @@ A Rust core does all format, crypto and model work; each platform gets a native 
 Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
 Noncommercial 1.0.0.
 
-**Status: M3 (core services and FFI) built.** `kpz-kdbx` reads KDBX 3.1/4.x and writes 4.1,
-`kpz-core` edits, merges, searches, resolves references, generates and rates passwords,
-makes one-time codes and matches URLs, `kpz-store` saves safely, `kpz` drives it all, and
-`kpz-ffi` with the `KPZCore` Swift package is the surface the apps will use. A first CI
-run remains (at the first push); next is M4, the Mac app. See [PLAN.md](PLAN.md).
+**Status: M4 (Mac app, read) built; the owner's hand checks are pending.** `kpz-kdbx`
+reads KDBX 3.1/4.x and writes 4.1, `kpz-core` edits, merges, searches, resolves
+references, generates and rates passwords, makes one-time codes and matches URLs,
+`kpz-store` saves safely, `kpz` drives it all, and `kpz-ffi` with the `KPZCore` Swift
+package is the surface the apps use. The Mac app (`apple/`) opens, unlocks, browses and
+copies read-only, in tabs, with locking and Touch ID quick unlock. A first CI run remains
+(at the first push); next is M5, editing. See [PLAN.md](PLAN.md).
 
 ## Read first
 

@@ -66,10 +66,11 @@ snapshots; Opus blind: platform security), fixes, docs.
 - [x] KPZPlatform (43d4145)
 - [x] KPZUI models (43d4145; quick unlock wired to the core)
 - [x] KPZUI views + snapshots (1cdd76d)
-- [ ] App wiring, menus, tabs, settings
-- [ ] Reviews and fixes
-- [ ] Hand-check instructions for the owner (Touch ID, sleep, screen lock, VoiceOver)
-- [ ] D20, PLAN, CHANGELOG, ARCHITECTURE, TESTING, AGENTS
+- [x] App wiring, menus, tabs, settings (b3f8e7d)
+- [x] Reviews and fixes (Gemini UI review: b3f8e7d; Codex security review, 15 findings: 6489f12; unusual KDF cost asked first: db36f6a, 4a91754)
+- [x] Hand-check instructions for the owner (below)
+- [x] D20, PLAN, CHANGELOG, ARCHITECTURE, SECURITY_DESIGN, UX, AGENTS
+- [ ] Owner's hand checks (table below); then mark M4 done and move this file to done/
 
 ## Findings
 

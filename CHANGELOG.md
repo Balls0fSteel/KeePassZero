@@ -2,6 +2,43 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_000241_1797548561: M4 Mac app, read; built, hand checks pending
+
+A SWAT push: Claude workers (Opus, one Sonnet) built the parts in parallel worktrees,
+Codex and Gemini reviewed; the orchestrator merged, reviewed and committed each part.
+
+- **Project:** hand-written `apple/KeePassZero.xcodeproj` (synchronized folders, local
+  packages), `Config/Base.xcconfig` with ad-hoc signing and no team, optional untracked
+  `Local.xcconfig` (D10); App Sandbox with read-only user-selected files and app-scoped
+  bookmarks. New packages `KPZPlatform` (OS services) and `KPZUI` (models and views).
+- **App:** native window tabs per database (D8), restore locked, welcome view, unlock form
+  (password, key file, cancel, Touch ID), three columns with groups, smart lists, tags,
+  sortable table and detail (reveal, copy, one-time code countdown), search as you type,
+  menus and shortcuts from UX.md, settings, accessibility labels; strings in a catalog.
+- **Security:** clipboard concealed, transient, this Mac only, cleared only while ours
+  (change count plus a random marker); locking on sleep, screen lock, screen saver, user
+  switch, idle and quit; optional screen-capture block; revealed values not selectable.
+- **Quick unlock (D20):** Secure Enclave key bound to the current biometric set, blob in
+  a this-device-only keychain item; material of composite key, transformed key and KDF
+  fingerprint; no KDF when the fingerprint matches; expiry counts from the last full
+  unlock only; the first save after a fast unlock proves the stored composite key.
+- **Core and FFI:** the KDF of save, verify and merge runs outside the vault mutex and
+  `lock()` cancels it; key material in an `mlock`ed page; library filters (group,
+  subgroups, tag, one-time codes, passkeys, expiry), tag counts; `kdf_cost`, and the app
+  asks before an unusually expensive KDF (M2 review item).
+- **Reviews:** Gemini on the view renders (ellipses, dates, settings footer, detail
+  width); Codex security review of the platform, models and wiring: 15 findings, all
+  real, all fixed with tests (attempt generations end every stale unlock; one
+  quick-unlock registry; no expiry renewal; no selectable secrets; detail dropped when
+  hidden; bounded file reads). A settings-sync race found by repeated test runs fixed.
+- **Checks:** 445 Rust tests (7 more in release), fmt, clippy; Swift tests 14 (KPZCore),
+  33 (KPZPlatform), 61 (KPZUI, eight runs clean); headless app build and a start with
+  `open -g`. Touch ID, sleep and screen-lock locking and VoiceOver need the owner's hand
+  checks (work file), including a one-time signing setup for Touch ID.
+- **Found on the way:** `CGEventSource` idle time with `.null` measures null events, not
+  input; `codex exec` waits on stdin unless it is closed; `ImageRenderer` cannot draw
+  List, Table or split views (snapshots use an off-screen `NSHostingView`).
+
 ## 2026-12-17_223812_1797543492: M3 core services and FFI; M3 done
 
 A SWAT push: Claude subagents, Codex and Gemini built parts in parallel; the orchestrator

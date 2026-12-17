@@ -4,33 +4,34 @@
 
 ## Now
 
-Updated: 2026-12-17_223812_1797543492
+Updated: 2026-12-18_000241_1797548561
 
-**State:** M3 (core services and FFI) is done locally. On top of the M1/M2 engine, `kpz-core`
-now searches, resolves references and placeholders, generates passwords and passphrases,
-rates strength, makes one-time codes in every convention (agreeing with keepassxc-cli)
-and matches URLs with the public-suffix list. Protected values are sealed in RAM under a
-per-vault session key, a long KDF can be cancelled, and `kpz-ffi` with the `KPZCore`
-Swift package passes the roadmap acceptance test through the XCFramework. 415 Rust tests
-(7 more in release) and 12 Swift tests pass; the new fuzz targets ran clean. Three blind
-reviews and their fixes: [docs/reviews/m3-services.md](docs/reviews/m3-services.md).
-Details: [M3 work file](docs/work/done/m3-core-ffi.md). M1-M3 wait only for their first
-CI run, at the first push.
+**State:** M4 (Mac app, read) is built; it is done once the owner's hand checks pass. The
+app (`apple/KeePassZero.xcodeproj`, sandboxed, read-only file access) opens databases in
+native window tabs, unlocks with a password and key file (cancellable, asking before an
+unusually expensive KDF), shows the three-column library with smart lists, tags and
+search, copies with the clipboard rules, locks on sleep, screen lock, user switch, idle
+and quit, restores tabs locked, and offers Touch ID quick unlock (D20) in a team-signed
+build. Rust: quick-unlock material, the KDF outside the vault lock, `mlock`, library
+filters, `kdf_cost`. 445 Rust tests (7 more in release), 14 + 33 + 61 Swift tests pass;
+the app builds headless and starts. A Codex security review found 15 issues, all fixed.
+Details: [M4 work file](docs/work/m4-mac-read.md).
 
 **Next steps:**
 
-1. Start M4 (Mac app, read): Xcode project, unlock, tabs, three-column layout, search,
-   copy, lock and auto-lock, Touch ID quick unlock.
-   In progress: [M4 work file](docs/work/m4-mac-read.md); quick-unlock secret settled (D20).
-2. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.
+1. **Owner:** run the M4 hand checks in the [work file](docs/work/m4-mac-read.md#hand-checks-for-the-owner)
+   (tabs, keyboard, clipboard, sleep and screen lock, Touch ID with a team, VoiceOver).
+   Touch ID needs a one-time signing setup; the steps are there.
+2. Then M5 (Mac app, edit): editing, safe save through file coordination, history,
+   generator UI, database settings.
+3. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.
 
 **Questions for the owner:**
 
 1. **Distribution:** Mac App Store and TestFlight, signed direct download, or both? The
-   store needs no notarization and iOS needs the store anyway. Useful by M4, needed by M9.
-2. **Bundle ID prefix** for the Apple targets (the author name is set: Duke Corp 1996).
-3. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
-4. **Common-password list:** the strength estimate uses a hand-written list of about 700.
+   store needs no notarization and iOS needs the store anyway. Needed by M9.
+2. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
+3. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
    catch more; it needs a download. Wanted?
 
@@ -42,7 +43,7 @@ CI run, at the first push.
 | M1 | Engine: read | built and fuzzed; CI at the first push |
 | M2 | Engine: write and merge | done; CI at the first push |
 | M3 | Core services and FFI | done; CI at the first push |
-| M4 | Mac app: read | |
+| M4 | Mac app: read | built; owner's hand checks pending |
 | M5 | Mac app: edit | |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | |
 | M7 | Hardware keys | |
@@ -61,8 +62,9 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 ## Known problems
 
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
-  shown and confirmed (M4, M6 for the extension), a warning before upgrading a KDBX 3.1
-  file without `HeaderHash` (M4), memory budgets and iterative traversal (M9).
+  confirmed in the extension (M6; the app asks since M4), a warning before upgrading a
+  KDBX 3.1 file without `HeaderHash` (M5, with saving), memory budgets and iterative
+  traversal (M9).
 
 - Merge (M2): two recycle bins created independently on two copies stay two groups and
   only one is the bin afterwards, so the other's contents show as live; unknown `Meta`
@@ -84,12 +86,15 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   challenge-response (before M7). One-time codes and references are verified.
 - Tools not installed on the development Mac: `cargo-deny`, `cargo-audit`. CI installs
   its own; `deny.toml` has never been checked.
-- `lock()` waits for a running save, verify or merge, which hold the vault's lock
-  through the KDF (M4: run the KDF outside the lock or cancel first). A cancelled Argon2
-  run finishes in the background before its key copy is wiped (documented limit).
+- A cancelled Argon2 run finishes in the background before its key copy is wiped
+  (documented limit). A search in the core cannot be cancelled (a lock makes the vault
+  refuse further reads).
+- Mac app gaps: Find Next/Previous (Command-G) is not built; package tests do not run
+  through `xcodebuild test` (use `swift test` per package); headless snapshots cannot
+  draw toolbars, the settings tab bar or the sidebar's vibrancy; CI does not build the
+  app yet.
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
-- Best-effort `mlock` of key buffers is not built yet (M4).
 - Private vulnerability reporting may not be enabled on the GitHub repository yet;
   SECURITY.md points to it.
 

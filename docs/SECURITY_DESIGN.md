@@ -134,6 +134,19 @@ discards silently.
   restricted to this device so it does not travel through Universal Clipboard.
 - On iOS the same with the pasteboard's local-only and expiration options.
 - The clipboard is also cleared on lock and on quit if it still holds our item.
+- "Still ours" is the pasteboard's change count plus a private marker type with a random
+  value written with each copy, both checked before clearing.
+- Revealed passwords and other protected values cannot be selected as text, so they reach
+  the clipboard only through the copy commands, under these rules.
+
+## Expensive key derivations
+
+A file can ask for up to about an hour or 4 GiB of KDF work before anything is checked
+(KDBX 3.1 has no header check before the KDF; a KDBX 4 header hash needs no key either).
+Before unlocking, the app reads the KDF from the header (`kdf_cost`) and, when it is
+unusual (more than 200 million AES rounds, more than 1 GiB of Argon2 memory, or more than
+16 GiB of memory times passes), says what it costs and asks. The answer is kept per
+database for exactly that cost. Any running KDF can be cancelled.
 
 ## Screen (D12)
 
