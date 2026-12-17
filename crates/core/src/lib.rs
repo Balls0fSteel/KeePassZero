@@ -9,9 +9,15 @@
 
 #![forbid(unsafe_code)]
 
+pub mod generator;
 pub mod model;
+pub mod otp;
+pub mod refs;
+pub mod search;
 pub mod snapshot;
+pub mod strength;
 pub mod time;
+pub mod urlmatch;
 pub mod uuid;
 pub mod vault;
 mod xmlutil;
@@ -31,11 +37,16 @@ mod save_tests;
 mod tests;
 
 pub use edit::{Deletion, EntryChange, NewDatabase};
+pub use generator::Profile;
 pub use merge::MergeReport;
 pub use model::{Attachment, Entry, Field, Group, Meta};
+pub use otp::{OtpCode, OtpSettings};
 pub use save::{SaveError, VaultSaveOptions};
+pub use search::SearchOptions;
 pub use snapshot::{EntrySnapshot, GroupSnapshot};
+pub use strength::Strength;
 pub use time::{Time, Timestamp};
 pub use tree::{EditError, FieldValue};
+pub use urlmatch::{MatchOptions, UrlMatch};
 pub use uuid::Uuid;
 pub use vault::{Counts, EntryItem, GroupItem, Info, Vault};

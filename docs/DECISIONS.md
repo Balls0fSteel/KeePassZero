@@ -182,3 +182,17 @@ Those features decide when to keep it; until then nothing does.
 **Why:** a fresh seed means a key derived for one copy of the file does not open the next
 one, and it is what KeePassXC does (observed black-box, [KDBX.md](KDBX.md)). KeePass 2.x
 was not checked (it does not run on the development Mac).
+
+## D19: MPL-2.0 for unmodified dependencies and data
+
+D17 allows permissive licences only. Two things M3 needs are MPL-2.0: the UniFFI runtime
+(D7) and Mozilla's public-suffix list (URL matching). They are allowed when used
+unmodified, listed in `THIRD-PARTY-NOTICES.md` and in `deny.toml`. If we ever change such a
+file, that file's changes are published under MPL-2.0 as its licence asks.
+
+**Why:** MPL-2.0 is copyleft per file, so it does not reach our own code or our licence;
+UniFFI is the binding generator D7 chose and the public-suffix list is the one source for
+registrable domains every browser uses. Decided by the owner, 2026-12-17. **Turned down:**
+swift-bridge instead of UniFFI (a new FFI choice for a licence detail) and matching
+domains without the list (offers credentials across shared suffixes such as
+`github.io`).

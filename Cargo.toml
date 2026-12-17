@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kdbx", "crates/core", "crates/store", "crates/cli"]
+members = ["crates/kdbx", "crates/core", "crates/store", "crates/ffi", "crates/cli"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -15,6 +15,7 @@ publish = false
 kpz-kdbx = { path = "crates/kdbx" }
 kpz-core = { path = "crates/core" }
 kpz-store = { path = "crates/store" }
+kpz-ffi = { path = "crates/ffi" }
 
 # Primitives (RustCrypto, D3). One `cipher` 0.5 generation across all of them.
 aes = { version = "0.9", features = ["zeroize"] }
@@ -31,6 +32,15 @@ zeroize = { version = "1.9", features = ["derive"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 quick-xml = "0.42"
 base64 = "0.23"
+
+# One-time codes (HOTP/TOTP with SHA-1, RFC 4226)
+sha1 = { version = "0.11", features = ["zeroize"] }
+
+# URL matching: registrable domains from the public-suffix list (D19: list is MPL-2.0)
+psl = "2"
+
+# FFI (D7, D19): UniFFI with proc-macros; the runtime is MPL-2.0, used unmodified
+uniffi = "0.33"
 
 # Randomness for seeds, IVs, keys and UUIDs (OS generator)
 getrandom = "0.4"

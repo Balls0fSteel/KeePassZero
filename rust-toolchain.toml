@@ -2,3 +2,5 @@
 channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "minimal"
+# Apple slices of the XCFramework (tools/build-xcframework.sh).
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"]
