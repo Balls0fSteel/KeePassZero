@@ -12,6 +12,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 kpz-kdbx = { path = "../crates/kdbx" }
+kpz-core = { path = "../crates/core" }
 
 # This directory is its own workspace: the main workspace excludes it.
 [workspace]
@@ -72,6 +73,13 @@ bench = false
 [[bin]]
 name = "xml_roundtrip"
 path = "fuzz_targets/xml_roundtrip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "otpauth"
+path = "fuzz_targets/otpauth.rs"
 test = false
 doc = false
 bench = false
