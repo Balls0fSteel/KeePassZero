@@ -263,3 +263,27 @@ private func referenceTotp(secretBase32: String, at time: Int64, digits: Int = 6
     expectNoSecret(entries, "sentinel-pw-7Q2x", "entries")
     expectNoSecret(entries, "GEZDGNBVGY3TQOJQ", "entries")
 }
+
+@Test func generatorAndStrengthUseData() throws {
+    let profile = PasswordProfile.charset(
+        profile: CharsetProfile(
+            length: 24, lower: true, upper: true, digits: true, symbols: false, include: "",
+            exclude: "", excludeLookalikes: false, eachClass: true))
+    let password: Data = try generatePassword(profile: profile)
+    #expect(password.count == 24)
+    #expect(estimateStrength(password: password).bits > 100)
+    #expect(estimateStrength(password: Data("password".utf8)).rating == .veryWeak)
+}
+
+@Test func urlPasswordStaysOutOfSnapshots() throws {
+    let vault = try openFast()
+    let root = try vault.info().rootGroupId
+    let id = try #require(try vault.apply(.addEntry(groupId: root), now: now).createdId)
+    let url = "https://alice:SENTINEL-url-pw@example.com/"  // privacy-check: allow
+    try vault.apply(
+        .editEntry(entryId: id, changes: [.setField(name: "URL", value: url, protect: nil)]),
+        now: now)
+    #expect(try vault.entry(id: id).url == "https://alice@example.com/")  // privacy-check: allow
+    expectNoSecret(try vault.entries(), "SENTINEL-url-pw", "entries")
+    #expect(try vault.revealString(id: id, field: "URL") == url)
+}

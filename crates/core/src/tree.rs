@@ -72,7 +72,9 @@ impl From<kpz_kdbx::Error> for EditError {
 
 /// A field value to store.
 pub enum FieldValue {
-    Plain(String),
+    /// Unprotected text, wiped on drop (it can still be a password the user chose to
+    /// keep unprotected).
+    Plain(Text),
     /// Written with `Protected="True"`.
     Protected(SecretString),
 }
@@ -141,7 +143,7 @@ impl Field {
         self.value_attrs.retain(|(k, _)| k != "Protected");
         self.value = match value {
             FieldValue::Plain(s) if s.is_empty() => Value::None,
-            FieldValue::Plain(s) => Value::Text(Text::new(s)),
+            FieldValue::Plain(s) => Value::Text(s),
             FieldValue::Protected(s) => {
                 self.value_attrs.push(("Protected".to_owned(), "True".to_owned()));
                 Value::Protected(Sealed::text(key, s.as_str()))

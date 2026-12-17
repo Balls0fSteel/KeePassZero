@@ -61,7 +61,7 @@ fn set(v: &mut Vault, e: &Uuid, fields: &[(&str, &str)]) {
         .iter()
         .map(|(n, val)| EntryChange::SetField {
             name: (*n).to_owned(),
-            value: FieldValue::Plain((*val).to_owned()),
+            value: FieldValue::Plain((*val).into()),
         })
         .collect();
     v.edit_entry(e, ch, ts(1_800_000_001)).unwrap();

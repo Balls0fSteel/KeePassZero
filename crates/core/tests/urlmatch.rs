@@ -430,7 +430,7 @@ fn vault() -> Vault {
 fn set(name: &str, value: &str) -> EntryChange {
     EntryChange::SetField {
         name: name.to_owned(),
-        value: FieldValue::Plain(value.to_owned()),
+        value: FieldValue::Plain(value.into()),
     }
 }
 

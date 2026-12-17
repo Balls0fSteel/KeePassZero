@@ -5,7 +5,6 @@
 //! panic inside a call, which release builds turn into an abort anyway) gives `Internal`,
 //! never a panic across the FFI; `lock` still clears it.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kpz_kdbx::CompositeKey;
@@ -129,15 +128,13 @@ impl Vault {
     /// recycle bin's only with `include_recycle_bin`).
     pub fn entries(&self, query: String, options: SearchOptions) -> Result<Vec<EntrySummary>, VaultError> {
         self.with(|s| {
-            // An empty query matches every entry the options allow.
-            let hits = s.vault.search(&query, &(&options).into());
-            let all: HashMap<kpz_core::Uuid, EntrySummary> = s
-                .vault
-                .entry_snapshots(true)
+            // An empty query matches every entry the options allow. Only hits are
+            // snapshotted.
+            Ok(s.vault
+                .search_snapshots(&query, &(&options).into())
                 .iter()
-                .map(|e| (e.uuid, EntrySummary::from(e)))
-                .collect();
-            Ok(hits.iter().filter_map(|id| all.get(id).cloned()).collect())
+                .map(EntrySummary::from)
+                .collect())
         })
     }
 

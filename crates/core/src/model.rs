@@ -1220,9 +1220,48 @@ impl KeePassFile {
 
 // ---------------------------------------------------------------- sealing (D12)
 
+/// Elements of other apps (and shapes the model does not take) into the invariant: sealed
+/// values under `key`, and the text of a `String` element whose `Key` names a secret
+/// sealed too ([`seal_odd_fields`]).
 fn seal_unknown(unknown: &mut [Unknown], key: &SessionKey) {
     for u in unknown {
         u.element.reseal(key);
+        seal_odd_fields(&mut u.element, key);
+    }
+}
+
+/// A `String` element kept whole because its shape is odd (two `Value`s, a `Key` with an
+/// attribute, stray text) still holds a secret when a `Key` of it names one
+/// ([`is_sensitive_name`]): every text in it except the `Key`s is sealed as
+/// [`Value::SealedText`], which the writer writes back as the same plain text. Other
+/// elements are searched for such `String`s at any depth.
+fn seal_odd_fields(e: &mut Element, key: &SessionKey) {
+    let secret = e.name == "String"
+        && e.children
+            .iter()
+            .any(|c| c.name == "Key" && c.text().is_some_and(is_sensitive_name));
+    if !secret {
+        for c in &mut e.children {
+            seal_odd_fields(c, key);
+        }
+        return;
+    }
+    seal_text(&mut e.value, key);
+    for c in e.children.iter_mut().filter(|c| c.name != "Key") {
+        seal_all_text(c, key);
+    }
+}
+
+fn seal_all_text(e: &mut Element, key: &SessionKey) {
+    seal_text(&mut e.value, key);
+    for c in &mut e.children {
+        seal_all_text(c, key);
+    }
+}
+
+fn seal_text(v: &mut Value, key: &SessionKey) {
+    if let Value::Text(t) = v {
+        *v = Value::SealedText(Sealed::text(key, t));
     }
 }
 

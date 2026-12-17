@@ -33,7 +33,7 @@ fn vault() -> Vault {
 fn plain(name: &str, v: &str) -> EntryChange {
     EntryChange::SetField {
         name: name.to_owned(),
-        value: FieldValue::Plain(v.to_owned()),
+        value: FieldValue::Plain(v.into()),
     }
 }
 
@@ -319,4 +319,21 @@ fn prefix_then_space_and_long_s() {
         f.v.search("strasse", &opts())
     );
     assert_eq!(f.v.search("\u{17f}ocial", &opts()), f.v.search("social", &opts()));
+}
+
+#[test]
+fn snapshots_only_for_hits_in_document_order() {
+    let mut v = vault();
+    let r = root(&v);
+    let long = format!("{}needle", "Notes text. ".repeat(200));
+    let a = add(&mut v, &r, "Alpha needle", "u", "", "", vec![]);
+    let _b = add(&mut v, &r, "Beta", "u", "", "short", vec![]);
+    let c = add(&mut v, &r, "Gamma", "u", "", &long, vec![]);
+    let snaps = v.search_snapshots("needle", &opts());
+    let ids: Vec<Uuid> = snaps.iter().map(|s| s.uuid).collect();
+    assert_eq!(ids, vec![a, c]);
+    assert_eq!(ids, v.search("needle", &opts()));
+    assert_eq!(snaps[0].title.as_deref(), Some("Alpha needle"));
+    // An empty query gives every entry.
+    assert_eq!(v.search_snapshots("", &opts()).len(), v.search("", &opts()).len());
 }

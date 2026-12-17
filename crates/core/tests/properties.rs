@@ -254,7 +254,7 @@ fn to_change(c: &Ch) -> EntryChange {
     match c {
         Ch::Plain(i, s) => EntryChange::SetField {
             name: FIELD_NAMES[*i].to_owned(),
-            value: FieldValue::Plain(s.clone()),
+            value: FieldValue::Plain(s.as_str().into()),
         },
         Ch::Protected(i, s) => EntryChange::SetField {
             name: FIELD_NAMES[*i].to_owned(),

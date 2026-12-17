@@ -19,7 +19,7 @@ fn set(name: &str, value: FieldValue) -> EntryChange {
 }
 
 fn plain(name: &str, v: &str) -> EntryChange {
-    set(name, FieldValue::Plain(v.to_owned()))
+    set(name, FieldValue::Plain(v.into()))
 }
 
 fuzz_target!(|data: &[u8]| {

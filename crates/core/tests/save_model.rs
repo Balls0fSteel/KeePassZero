@@ -301,7 +301,7 @@ fn created_and_edited_vault_saves_and_opens() {
         vec![
             EntryChange::SetField {
                 name: "Title".to_owned(),
-                value: FieldValue::Plain("Title text".to_owned()),
+                value: FieldValue::Plain("Title text".into()),
             },
             EntryChange::SetField {
                 name: "Password".to_owned(),

@@ -2,7 +2,10 @@
 // tools/build-xcframework.sh). Kept thin: the actor that owns a vault comes with the app
 // (M4). Every call into the core is synchronous and may run a KDF: call it off the main
 // thread. `open`, `save`, `verifySaved` and `merge` take an optional `CancelToken`; cancel
-// it from another thread to end the KDF with `VaultError.Cancelled`.
+// it from another thread to end the KDF with `VaultError.Cancelled`. `SecretBytes` and
+// `SecretString` in the bindings are `Data` and `String`; the core holds them in buffers
+// it wipes. `generatePassword` gives `Data` and `estimateStrength` takes it, so a password
+// need not become a Swift `String` until it is shown.
 
 import Foundation
 

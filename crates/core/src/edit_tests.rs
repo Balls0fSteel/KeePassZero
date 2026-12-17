@@ -46,7 +46,7 @@ pub(crate) fn new_vault() -> Vault {
 }
 
 fn plain(s: &str) -> FieldValue {
-    FieldValue::Plain(s.to_owned())
+    FieldValue::Plain(s.into())
 }
 
 fn secret(s: &str) -> FieldValue {

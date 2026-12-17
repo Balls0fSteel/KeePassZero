@@ -26,9 +26,13 @@
 //! - **Locking** ([`Vault::lock`]) drops the decrypted model and the key; later calls give
 //!   `Locked`.
 //!
+//! - **Secrets in** (credentials, field values and attachment bytes of edits) and the
+//!   generator's output are UniFFI custom types over wiping containers (`SecretBytes` is
+//!   `Data` in Swift, `SecretString` is `String`): Rust holds them wiped on drop from the
+//!   moment they are lifted, whatever path the call takes.
+//!
 //! Limits: bytes that cross into Swift (`Data`, `String`) are copies the Swift runtime
-//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Rust-side
-//! copies of credentials are wiped. Hardware-key credentials (challenge-response) arrive in
+//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Hardware-key credentials (challenge-response) arrive in
 //! M7 as a callback interface; best-effort `mlock` of key buffers is left for M4.
 //!
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Our own
@@ -38,12 +42,15 @@ mod cancel;
 mod command;
 mod error;
 mod records;
+mod secret;
 mod tools;
 mod vault;
 
 pub use cancel::CancelToken;
 pub use command::{Command, Credentials, EntryEdit};
 pub use error::VaultError;
+/// The wiping containers secrets cross the FFI in (see the `secret` module).
+pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
     ApplyResult, AttachmentInfo, CipherKind, CompressionKind, DeletionKind, EntryDetail, EntrySummary,
     FieldInfo, GroupInfo, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,

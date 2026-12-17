@@ -33,7 +33,7 @@ fn vault() -> Vault {
 fn plain(name: &str, v: &str) -> EntryChange {
     EntryChange::SetField {
         name: name.to_owned(),
-        value: FieldValue::Plain(v.to_owned()),
+        value: FieldValue::Plain(v.into()),
     }
 }
 

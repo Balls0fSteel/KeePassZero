@@ -80,7 +80,18 @@ fn write_element(
     write_attrs(el, protected, out)?;
 
     if !leaf {
-        out.push_str(">\n");
+        out.push(b'>');
+        // Text kept beside the children (see the reader): right after the start tag, so it
+        // reads back the same.
+        match &el.value {
+            Value::Text(t) if !t.is_empty() => escape_text(t, out),
+            Value::SealedText(s) if !s.is_empty() => {
+                let plain = s.open();
+                escape_text(&String::from_utf8_lossy(&plain), out);
+            }
+            _ => {}
+        }
+        out.push(b'\n');
         for child in &el.children {
             write_element(child, depth + 1, out, stream, elements)?;
         }
@@ -283,6 +294,26 @@ mod tests {
             ),
         };
         assert!(round_trip(&doc) == doc);
+    }
+
+    #[test]
+    fn text_beside_children_round_trips() {
+        // As the reader keeps it: trimmed segments joined with a newline.
+        let doc = Document {
+            root: el(
+                "KeePassFile",
+                &[],
+                Value::Text("stray & odd\nsecond".into()),
+                vec![text("A", "x"), el("B", &[], Value::None, vec![])],
+            ),
+        };
+        let once = write(&doc, &mut stream()).unwrap();
+        let back = crate::xml::parse(&once, &mut stream()).unwrap();
+        assert!(back == doc);
+        assert_eq!(write(&back, &mut stream()).unwrap(), once);
+        // What another writer might produce reads to the same value.
+        let other = b"<KeePassFile>\n  stray &amp; odd  <A>x</A>\n second \n<B/></KeePassFile>";
+        assert!(crate::xml::parse(other, &mut stream()).unwrap() == doc);
     }
 
     #[test]

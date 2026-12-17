@@ -4,13 +4,14 @@
 use kpz_core::{EntryChange, FieldValue, Timestamp};
 use kpz_kdbx::CompositeKey;
 use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 
 use crate::error::VaultError;
 use crate::records::{CipherKind, CompressionKind, KdfSettings};
 
-/// What opens a database. Rust copies the bytes into wiped buffers, hashes them and wipes
-/// them again at once; the Swift `Data` the caller passed is the caller's to drop.
+/// What opens a database. The bytes are lifted straight into wiped buffers
+/// ([`crate::secret`]), so they are wiped however the call ends; the Swift `Data` the
+/// caller passed is the caller's to drop.
 ///
 /// A hardware-key part (challenge-response, D15) comes in M7 as a callback interface the
 /// platform implements; it will be one more optional member here.
@@ -18,10 +19,10 @@ use crate::records::{CipherKind, CompressionKind, KdfSettings};
 pub struct Credentials {
     /// The password as UTF-8 bytes, exactly as typed (no normalization).
     #[uniffi(default = None)]
-    pub password: Option<Vec<u8>>,
+    pub password: Option<SecretBytes>,
     /// The key file's whole contents, in any form KeePass apps accept.
     #[uniffi(default = None)]
-    pub key_file: Option<Vec<u8>>,
+    pub key_file: Option<SecretBytes>,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -34,16 +35,13 @@ impl std::fmt::Debug for Credentials {
 }
 
 impl Credentials {
-    /// The composite key. The raw bytes are moved into wiped buffers first, so they are
-    /// wiped on every path out of here.
+    /// The composite key. The raw bytes are wiped when `self` drops, on every path.
     pub(crate) fn into_key(self) -> Result<CompositeKey, VaultError> {
-        let password = self.password.map(SecretBytes::new);
-        let key_file = self.key_file.map(SecretBytes::new);
         let mut key = CompositeKey::new();
-        if let Some(p) = &password {
+        if let Some(p) = &self.password {
             key = key.with_password(p.as_bytes());
         }
-        if let Some(k) = &key_file {
+        if let Some(k) = &self.key_file {
             key = key.with_key_file(k.as_bytes())?;
         }
         Ok(key)
@@ -51,7 +49,8 @@ impl Credentials {
 }
 
 /// One change to an entry, mirroring `kpz_core::EntryChange`. A list of them is applied as
-/// one edit: one history copy.
+/// one edit: one history copy. Values and attachment bytes are wiped on drop from the
+/// moment they are lifted ([`crate::secret`]), also when the edit is refused.
 #[derive(Clone, uniffi::Enum)]
 pub enum EntryEdit {
     /// Add or replace a string field. `protect`: `nil` lets the vault decide
@@ -59,7 +58,7 @@ pub enum EntryEdit {
     /// standard field, or the name looks like a secret).
     SetField {
         name: String,
-        value: String,
+        value: SecretString,
         protect: Option<bool>,
     },
     /// Remove a custom field (standard fields cannot be removed: set them empty).
@@ -69,7 +68,7 @@ pub enum EntryEdit {
     /// Add or replace an attachment.
     SetAttachment {
         name: String,
-        data: Vec<u8>,
+        data: SecretBytes,
         protected: bool,
     },
     RemoveAttachment {
@@ -108,9 +107,9 @@ impl EntryEdit {
                 protect: choice,
             } => {
                 let value = if choice.unwrap_or_else(|| protect(&name)) {
-                    FieldValue::Protected(SecretString::new(value))
+                    FieldValue::Protected(value)
                 } else {
-                    FieldValue::Plain(value)
+                    FieldValue::Plain(Text::from(value.as_str()))
                 };
                 EntryChange::SetField { name, value }
             }
@@ -121,7 +120,7 @@ impl EntryEdit {
                 protected,
             } => EntryChange::SetAttachment {
                 name,
-                data: SecretBytes::new(data),
+                data,
                 protected,
             },
             EntryEdit::RemoveAttachment { name } => EntryChange::RemoveAttachment(name),

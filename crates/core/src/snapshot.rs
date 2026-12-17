@@ -3,6 +3,12 @@
 //! A sensitive field (protected, or named like a secret) appears with its name and whether
 //! it has a value, never its value or length; [`crate::Vault::reveal`] fetches it on demand. Unprotected values (titles, user
 //! names, URLs) are included, since the UI shows them, but `Debug` redacts them all.
+//!
+//! A URL can carry a password in its user info (`https://alice:pw@host/`). Snapshots drop
+//! that part from the `URL` field, the override URL and the extra URL fields (`KP2A_URL*`),
+//! keeping the user name (`https://alice@host/`); `reveal` still gives the stored value.
+
+use std::borrow::Cow;
 
 use crate::model::{Entry, Group, split_tags};
 use crate::time::Timestamp;
@@ -88,6 +94,62 @@ fn plain(e: &Entry, name: &str) -> Option<String> {
     e.plain(name).map(str::to_owned)
 }
 
+/// Fields whose values are URLs: `URL` and the extra URLs (`KP2A_URL`, `KP2A_URL_1`, ...).
+fn is_url_field(name: &str) -> bool {
+    name == URL || name.starts_with("KP2A_URL")
+}
+
+/// A field's value as a snapshot shows it: URLs without a password.
+fn shown(name: &str, value: &str) -> String {
+    if is_url_field(name) {
+        without_password(value).into_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+/// `url` with the password part of its user info removed: `https://alice:pw@host/` gives
+/// `https://alice@host/`, and so does `alice:pw@host` without a scheme. The user info is
+/// what comes before the last `@` of the authority (after `://`, or from the start when
+/// there is none), which ends at the first `/`, `?` or `#`. Opaque URIs that put a `:`
+/// before an `@` for other reasons (`mailto:alice@host`) are left alone.
+pub fn without_password(url: &str) -> Cow<'_, str> {
+    const OPAQUE: [&str; 8] = ["mailto", "tel", "sms", "sip", "sips", "xmpp", "news", "urn"];
+    // `://` counts only after a scheme (`https`, `ftp`, `web+x`), not later in the text
+    // (`alice:pw@host/?next=https://...`).
+    let is_scheme = |s: &str| {
+        s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    };
+    let start = match url.find("://").filter(|&i| url.get(..i).is_some_and(is_scheme)) {
+        Some(i) => i.saturating_add(3),
+        None => {
+            let scheme = url.split(':').next().unwrap_or_default();
+            if OPAQUE.iter().any(|o| scheme.eq_ignore_ascii_case(o)) {
+                return Cow::Borrowed(url);
+            }
+            0
+        }
+    };
+    let Some(after) = url.get(start..) else {
+        return Cow::Borrowed(url);
+    };
+    let authority = after.split(['/', '?', '#']).next().unwrap_or_default();
+    let Some(at) = authority.rfind('@') else {
+        return Cow::Borrowed(url);
+    };
+    let Some(colon) = authority.get(..at).and_then(|info| info.find(':')) else {
+        return Cow::Borrowed(url);
+    };
+    let (Some(head), Some(tail)) = (
+        url.get(..start.saturating_add(colon)),
+        url.get(start.saturating_add(at)..),
+    ) else {
+        return Cow::Borrowed(url);
+    };
+    Cow::Owned(format!("{head}{tail}"))
+}
+
 fn owned(v: Vec<&str>) -> Vec<String> {
     v.into_iter().map(str::to_owned).collect()
 }
@@ -105,7 +167,7 @@ impl EntrySnapshot {
             group_path: owned(item.path.clone()),
             title: plain(e, TITLE),
             user_name: plain(e, USER_NAME),
-            url: plain(e, URL),
+            url: e.plain(URL).map(|u| shown(URL, u)),
             notes: plain(e, NOTES),
             fields: e
                 .fields
@@ -115,7 +177,7 @@ impl EntrySnapshot {
                     protected: f.is_protected(),
                     sensitive: f.is_sensitive(),
                     has_value: !f.is_empty(),
-                    value: f.plain().map(str::to_owned),
+                    value: f.plain().map(|v| shown(f.name(), v)),
                 })
                 .collect(),
             attachments: e
@@ -132,7 +194,10 @@ impl EntrySnapshot {
             custom_icon: e.custom_icon_uuid.and_then(Uuid::non_nil),
             foreground_color: e.foreground_color.clone(),
             background_color: e.background_color.clone(),
-            override_url: e.override_url.clone(),
+            override_url: e
+                .override_url
+                .as_deref()
+                .map(|u| without_password(u).into_owned()),
             created: ts(|t| t.creation_time.as_ref()),
             modified: ts(|t| t.last_modification_time.as_ref()),
             accessed: ts(|t| t.last_access_time.as_ref()),

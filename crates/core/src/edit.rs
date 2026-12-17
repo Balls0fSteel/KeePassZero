@@ -10,7 +10,7 @@ use kpz_kdbx::crypto::inner_stream::InnerStreamKind;
 use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
 use kpz_kdbx::header::{Compression, OuterHeader};
 use kpz_kdbx::inner_header::InnerHeader;
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 use kpz_kdbx::xml::Value;
 
 use crate::model::{
@@ -195,7 +195,7 @@ impl Vault {
                 let value = if self.protects(name) {
                     FieldValue::Protected(SecretString::default())
                 } else {
-                    FieldValue::Plain(String::new())
+                    FieldValue::Plain(Text::default())
                 };
                 Field::new(name, value, &key)
             })

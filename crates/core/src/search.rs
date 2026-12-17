@@ -20,12 +20,17 @@
 //! The vault has no clock (D6): expiry is judged against [`SearchOptions::now`].
 
 use kpz_kdbx::secret::SecretString;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::model::{Entry, Field};
+use crate::snapshot::EntrySnapshot;
 use crate::time::Timestamp;
 use crate::uuid::Uuid;
-use crate::vault::Vault;
+use crate::vault::{EntryItem, Vault};
+
+/// The folding buffer: plaintext of titles, notes and the like passes through it, so it is
+/// wiped before each use and on drop, and never grows while it holds text (see [`refold`]).
+type Buf = Zeroizing<String>;
 
 /// What a search looks at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -127,7 +132,7 @@ impl Query {
         self.terms.is_empty()
     }
 
-    fn matches(&self, entry: &Entry, include_protected: bool, buf: &mut String) -> bool {
+    fn matches(&self, entry: &Entry, include_protected: bool, buf: &mut Buf) -> bool {
         self.terms
             .iter()
             .all(|t| term_matches(entry, t, include_protected, buf) != t.negated)
@@ -151,9 +156,9 @@ fn prefix_scope(word: &str) -> Option<Scope> {
 
 const STANDARD: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
 
-fn term_matches(entry: &Entry, term: &Term, include_protected: bool, buf: &mut String) -> bool {
+fn term_matches(entry: &Entry, term: &Term, include_protected: bool, buf: &mut Buf) -> bool {
     let needle = term.text.as_str();
-    let named = |name: &str, buf: &mut String| {
+    let named = |name: &str, buf: &mut Buf| {
         entry
             .field(name)
             .is_some_and(|f| value_contains(f, needle, include_protected, buf))
@@ -164,8 +169,7 @@ fn term_matches(entry: &Entry, term: &Term, include_protected: bool, buf: &mut S
         Scope::Url => named("URL", buf),
         Scope::Notes => named("Notes", buf),
         Scope::Tag => entry.tags().iter().any(|t| {
-            buf.clear();
-            fold_into(t, buf);
+            refold(t, buf);
             buf.as_str() == needle
         }),
         Scope::Any => {
@@ -184,7 +188,7 @@ fn term_matches(entry: &Entry, term: &Term, include_protected: bool, buf: &mut S
 
 /// Whether the folded value of `f` contains `needle`. Sensitive values are looked at only
 /// when allowed, folded in a wiped buffer.
-fn value_contains(f: &Field, needle: &str, include_protected: bool, buf: &mut String) -> bool {
+fn value_contains(f: &Field, needle: &str, include_protected: bool, buf: &mut Buf) -> bool {
     if let Some(p) = f.plain() {
         return contains_folded(p, needle, buf);
     }
@@ -192,18 +196,29 @@ fn value_contains(f: &Field, needle: &str, include_protected: bool, buf: &mut St
         return false;
     }
     let secret: SecretString = f.reveal();
-    let mut local = Zeroizing::new(String::with_capacity(secret.len().saturating_mul(2)));
-    fold_into(secret.as_str(), &mut local);
-    local.contains(needle)
+    contains_folded(secret.as_str(), needle, buf)
 }
 
-fn contains_folded(hay: &str, needle: &str, buf: &mut String) -> bool {
+fn contains_folded(hay: &str, needle: &str, buf: &mut Buf) -> bool {
     if hay.is_empty() {
         return false;
     }
-    buf.clear();
-    fold_into(hay, buf);
+    refold(hay, buf);
     buf.contains(needle)
+}
+
+/// Wipe `buf` and fill it with the folded form of `hay`. Room for the worst case (twice
+/// the length: a lowercase letter takes at most 1.5 times the bytes, see [`fold_into`]) is
+/// made while the buffer is wiped and empty, so it never moves while it holds text and no
+/// copy is freed unwiped.
+fn refold(hay: &str, buf: &mut Buf) {
+    buf.zeroize();
+    let need = hay.len().saturating_mul(2);
+    if buf.capacity() < need {
+        // The old allocation was wiped above; dropping it here leaves nothing behind.
+        **buf = String::with_capacity(need);
+    }
+    fold_into(hay, buf);
 }
 
 /// Append the folded form of `s` (lowercase, no diacritics) to `out`.
@@ -262,21 +277,72 @@ impl Vault {
     /// As [`Vault::search`] with an already parsed query (parse once per keystroke, run
     /// over several vaults).
     pub fn search_query(&self, query: &Query, options: &SearchOptions) -> Vec<Uuid> {
-        let mut buf = String::new();
-        let mut out = Vec::new();
-        for item in self.entries(options.include_recycle_bin) {
+        self.search_items(query, options)
+            .iter()
+            .filter_map(|i| i.entry.uuid)
+            .collect()
+    }
+
+    /// As [`Vault::search`], with a snapshot of each hit (and only of the hits), in document
+    /// order. Entries that share a UUID each get their own snapshot.
+    pub fn search_snapshots(&self, query: &str, options: &SearchOptions) -> Vec<EntrySnapshot> {
+        self.search_items(&Query::parse(query), options)
+            .iter()
+            .map(|i| self.snapshot_of(i))
+            .collect()
+    }
+
+    fn search_items(&self, query: &Query, options: &SearchOptions) -> Vec<EntryItem<'_>> {
+        let mut buf = Buf::default();
+        let mut out = self.entries(options.include_recycle_bin);
+        out.retain(|item| {
             let e = item.entry;
-            let Some(id) = e.uuid else { continue };
+            if e.uuid.is_none() {
+                return false;
+            }
             if options.exclude_expired
                 && let Some(now) = options.now
                 && e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= now)
             {
-                continue;
+                return false;
             }
-            if query.matches(e, options.include_protected, &mut buf) {
-                out.push(id);
-            }
-        }
+            query.matches(e, options.include_protected, &mut buf)
+        });
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use super::*;
+
+    /// [`refold`] reserves twice the input: no character may fold to more than twice its
+    /// bytes, or the buffer would move while it holds text.
+    #[test]
+    fn folding_never_more_than_doubles() {
+        let mut out = String::new();
+        let mut utf8 = [0u8; 4];
+        for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+            out.clear();
+            let s: &str = c.encode_utf8(&mut utf8);
+            fold_into(s, &mut out);
+            assert!(out.len() <= s.len() * 2, "U+{:04X}", c as u32);
+        }
+    }
+
+    #[test]
+    fn refold_keeps_its_buffer_once_large_enough() {
+        let mut buf = Buf::default();
+        refold("ÀBC", &mut buf);
+        assert_eq!(buf.as_str(), "abc");
+        let cap = buf.capacity();
+        let ptr = buf.as_ptr();
+        refold("x", &mut buf);
+        assert_eq!(buf.as_str(), "x");
+        assert_eq!((buf.capacity(), buf.as_ptr()), (cap, ptr));
+        refold(&"É".repeat(100), &mut buf);
+        assert_eq!(buf.as_str(), "e".repeat(100));
     }
 }

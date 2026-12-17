@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use kpz_ffi::{
     CancelToken, CipherKind, Command, CompressionKind, Credentials, DeletionKind, EntryEdit, KdfSettings,
-    MatchOptions, NewVaultSettings, SaveOptions, SearchOptions, Vault, VaultError,
+    MatchOptions, NewVaultSettings, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault, VaultError,
 };
 
 /// A fixed time: 2023-11-14T22:13:20Z.
@@ -28,9 +28,17 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|_| panic!("fixture {name} missing"))
 }
 
+fn text(s: &str) -> SecretString {
+    SecretString::new(s.to_owned())
+}
+
+fn bytes(b: &[u8]) -> SecretBytes {
+    SecretBytes::new(b.to_vec())
+}
+
 fn password(p: &str) -> Credentials {
     Credentials {
-        password: Some(p.as_bytes().to_vec()),
+        password: Some(bytes(p.as_bytes())),
         key_file: None,
     }
 }
@@ -118,7 +126,7 @@ fn errors_tell_the_cases_apart() {
     );
     let empty_key_file = Credentials {
         password: None,
-        key_file: Some(Vec::new()),
+        key_file: Some(bytes(b"")),
     };
     assert_eq!(
         Vault::open(fixture(FAST), empty_key_file, None).unwrap_err(),
@@ -193,17 +201,17 @@ fn edit_save_verify_reopen() {
                 changes: vec![
                     EntryEdit::SetField {
                         name: "Title".into(),
-                        value: "Added through the FFI".into(),
+                        value: text("Added through the FFI"),
                         protect: None,
                     },
                     EntryEdit::SetField {
                         name: "Password".into(),
-                        value: "s3cret-value".into(),
+                        value: text("s3cret-value"),
                         protect: None,
                     },
                     EntryEdit::SetAttachment {
                         name: "note.txt".into(),
-                        data: b"attached".to_vec(),
+                        data: bytes(b"attached"),
                         protected: false,
                     },
                     EntryEdit::SetExpiry {
@@ -526,28 +534,28 @@ fn no_secret_in_any_record() {
                 changes: vec![
                     EntryEdit::SetField {
                         name: "Title".into(),
-                        value: TITLE.into(),
+                        value: text(TITLE),
                         protect: None,
                     },
                     EntryEdit::SetField {
                         name: "Password".into(),
-                        value: SECRET.into(),
+                        value: text(SECRET),
                         protect: None,
                     },
                     // Named like a secret: protected without being asked.
                     EntryEdit::SetField {
                         name: "otp".into(),
-                        value: format!("otpauth://totp/x?secret={OTP_SEED}&label={SECRET}"),
+                        value: format!("otpauth://totp/x?secret={OTP_SEED}&label={SECRET}").into(),
                         protect: None,
                     },
                     EntryEdit::SetField {
                         name: "PIN".into(),
-                        value: SECRET.into(),
+                        value: text(SECRET),
                         protect: Some(true),
                     },
                     EntryEdit::SetAttachment {
                         name: "key.txt".into(),
-                        data: SECRET.as_bytes().to_vec(),
+                        data: bytes(SECRET.as_bytes()),
                         protected: true,
                     },
                 ],
@@ -561,7 +569,7 @@ fn no_secret_in_any_record() {
             entry_id: id.clone(),
             changes: vec![EntryEdit::SetField {
                 name: "Password".into(),
-                value: format!("{SECRET}-2"),
+                value: format!("{SECRET}-2").into(),
                 protect: None,
             }],
         },
@@ -621,7 +629,7 @@ fn no_secret_in_any_record() {
         entry_id: id,
         changes: vec![EntryEdit::SetField {
             name: TITLE.into(),
-            value: SECRET.into(),
+            value: text(SECRET),
             protect: None,
         }],
     };
@@ -733,4 +741,224 @@ fn cancel_from_another_thread_stops_a_heavy_save() {
         // The vault is untouched and still usable.
         assert!(!v.is_locked());
     }
+}
+
+// ------------------------------------------------------------------ secrets on the way in
+
+/// Secrets arrive in wiping containers (`SecretBytes`, `SecretString`) straight from the
+/// wire, so a call that fails early drops them wiped. Wiping cannot be observed here; these
+/// check that each early-error path still gives the right error and changes nothing.
+#[test]
+fn early_errors_with_secrets_in_hand() {
+    let settings = NewVaultSettings {
+        name: "New".into(),
+        cipher: None,
+        kdf: Some(KdfSettings::AesKdf { rounds: 10 }),
+        compression: None,
+    };
+    // create: the time is checked before the credentials are used.
+    assert_eq!(
+        Vault::create(settings, password(SECRET), i64::MAX).unwrap_err(),
+        VaultError::InvalidArgument
+    );
+
+    let v = open_fast();
+    let bytes_now = v.save(SaveOptions::default(), None).unwrap();
+    // merge: the time is checked before the other credentials are used.
+    assert_eq!(
+        v.merge(bytes_now, Some(password(SECRET)), i64::MAX, None)
+            .unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    let id = v.entries(String::new(), all()).unwrap()[0].id.clone();
+    let edit = |entry_id: String, last: Option<EntryEdit>| Command::EditEntry {
+        entry_id,
+        changes: [
+            EntryEdit::SetField {
+                name: "Password".into(),
+                value: text(SECRET),
+                protect: None,
+            },
+            EntryEdit::SetAttachment {
+                name: "s.bin".into(),
+                data: bytes(SECRET.as_bytes()),
+                protected: true,
+            },
+        ]
+        .into_iter()
+        .chain(last)
+        .collect(),
+    };
+    // apply: invalid time, unknown id, a later change that does not convert, an edit the
+    // vault refuses.
+    assert_eq!(
+        v.apply(edit(id.clone(), None), i64::MAX).unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    assert_eq!(
+        v.apply(edit("not hex".into(), None), NOW).unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    let bad_expiry = EntryEdit::SetExpiry {
+        expires_at: Some(i64::MAX),
+    };
+    assert_eq!(
+        v.apply(edit(id.clone(), Some(bad_expiry)), NOW).unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    let refused = EntryEdit::RemoveField { name: "Title".into() };
+    assert_eq!(
+        v.apply(edit(id.clone(), Some(refused)), NOW).unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    assert_eq!(
+        v.apply(
+            Command::ChangeCredentials {
+                credentials: password(SECRET)
+            },
+            i64::MAX
+        )
+        .unwrap_err(),
+        VaultError::InvalidArgument
+    );
+    assert_eq!(v.revision().unwrap(), 0, "nothing changed");
+    assert_eq!(
+        v.reveal(id.clone(), "Password".into()).unwrap(),
+        FAST_ENTRY_PASSWORD
+    );
+    // apply on a locked vault.
+    v.lock();
+    assert_eq!(v.apply(edit(id, None), NOW).unwrap_err(), VaultError::Locked);
+}
+
+/// The custom types lift from and lower to the same wire form as plain `Data`/`String`.
+#[test]
+fn secret_types_cross_the_wire_as_bytes_and_strings() {
+    use uniffi::{Lift, Lower};
+    let c = Credentials {
+        password: Some(bytes(b"pw")),
+        key_file: Some(bytes(&[0, 1, 2])),
+    };
+    let buf = <Credentials as Lower<kpz_ffi::UniFfiTag>>::lower(c);
+    let back = <Credentials as Lift<kpz_ffi::UniFfiTag>>::try_lift(buf).unwrap();
+    assert_eq!(back.password.unwrap().as_bytes(), b"pw");
+    assert_eq!(back.key_file.unwrap().as_bytes(), [0, 1, 2]);
+    // A record is its fields written in order.
+    let mut plain = Vec::new();
+    <Option<Vec<u8>> as Lower<kpz_ffi::UniFfiTag>>::write(Some(b"pw".to_vec()), &mut plain);
+    <Option<Vec<u8>> as Lower<kpz_ffi::UniFfiTag>>::write(Some(vec![0, 1, 2]), &mut plain);
+    let custom = wire(Credentials {
+        password: Some(bytes(b"pw")),
+        key_file: Some(bytes(&[0, 1, 2])),
+    });
+    assert_eq!(plain, custom);
+}
+
+#[test]
+fn generator_and_strength_take_and_give_bytes() {
+    use kpz_ffi::{CharsetProfile, PasswordProfile, StrengthRating, estimate_strength, generate_password};
+    let profile = PasswordProfile::Charset {
+        profile: CharsetProfile {
+            length: 24,
+            lower: true,
+            upper: true,
+            digits: true,
+            symbols: false,
+            include: String::new(),
+            exclude: String::new(),
+            exclude_lookalikes: false,
+            each_class: true,
+        },
+    };
+    let pw = generate_password(profile).unwrap();
+    assert_eq!(pw.len(), 24);
+    assert!(pw.as_bytes().iter().all(u8::is_ascii_alphanumeric));
+    assert!(estimate_strength(pw).bits > 100.0);
+    assert_eq!(
+        estimate_strength(bytes(b"password")).rating,
+        StrengthRating::VeryWeak
+    );
+    // Not UTF-8: estimated with replacement characters, no panic.
+    let odd = estimate_strength(bytes(&[0xff, 0xfe, b'a']));
+    assert!(odd.bits >= 0.0);
+}
+
+#[test]
+fn urls_cross_without_password_and_reveal_keeps_it() {
+    let v = open_fast();
+    let root = v.info().unwrap().root_group_id;
+    let id = v
+        .apply(Command::AddEntry { group_id: root }, NOW)
+        .unwrap()
+        .created_id
+        .unwrap();
+    let url = format!("https://alice:{SECRET}@example.com/x"); // privacy-check: allow
+    v.apply(
+        Command::EditEntry {
+            entry_id: id.clone(),
+            changes: vec![
+                EntryEdit::SetField {
+                    name: "URL".into(),
+                    value: text(&url),
+                    protect: None,
+                },
+                EntryEdit::SetField {
+                    name: "KP2A_URL_1".into(),
+                    value: text(&format!("alice:{SECRET}@example.org")), // privacy-check: allow
+                    protect: None,
+                },
+            ],
+        },
+        NOW,
+    )
+    .unwrap();
+    let detail = v.entry(id.clone()).unwrap();
+    assert_eq!(detail.url.as_deref(), Some("https://alice@example.com/x")); // privacy-check: allow
+    let extra = detail.fields.iter().find(|f| f.name == "KP2A_URL_1").unwrap();
+    assert_eq!(extra.value.as_deref(), Some("alice@example.org")); // privacy-check: allow
+    assert_clean("detail", &detail);
+    let list = v.entries(String::new(), all()).unwrap();
+    let summary = list.iter().find(|s| s.id == id).unwrap();
+    assert_eq!(summary.url.as_deref(), Some("https://alice@example.com/x")); // privacy-check: allow
+    assert_clean("summary", summary);
+    assert_eq!(v.reveal(id, "URL".into()).unwrap(), url.as_bytes());
+}
+
+#[test]
+fn entries_returns_only_hits_in_order() {
+    let v = open_fast();
+    let root = v.info().unwrap().root_group_id;
+    let mut ids = Vec::new();
+    for title in ["Needle one", "Other", "Needle two"] {
+        let id = v
+            .apply(
+                Command::AddEntry {
+                    group_id: root.clone(),
+                },
+                NOW,
+            )
+            .unwrap()
+            .created_id
+            .unwrap();
+        v.apply(
+            Command::EditEntry {
+                entry_id: id.clone(),
+                changes: vec![EntryEdit::SetField {
+                    name: "Title".into(),
+                    value: text(title),
+                    protect: None,
+                }],
+            },
+            NOW,
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    let hits: Vec<String> = v
+        .entries("needle".into(), all())
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(hits, vec![ids[0].clone(), ids[2].clone()]);
 }

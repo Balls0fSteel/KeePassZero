@@ -28,7 +28,7 @@ use std::path::PathBuf;
 
 use kpz_core::uuid::Uuid;
 use kpz_core::{EntryChange, FieldValue, Timestamp, Vault};
-use kpz_kdbx::secret::{SecretBytes, SecretString};
+use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 use zeroize::Zeroizing;
 
 /// Apply every line of `script` to `vault`. Stops at the first failing line; the error
@@ -76,7 +76,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
             want(2)?;
             let g = group(vault, arg(0)?)?;
             let id = vault.add_entry(&g, now).map_err(|e| e.to_string())?;
-            let title = FieldValue::Plain(unescape(arg(1)?).to_string());
+            let title = FieldValue::Plain(Text::from(unescape(arg(1)?).as_str()));
             e(vault.edit_entry(&id, vec![set_field("Title", title)], now))?;
             out.push(format!("entry\t{id}"));
         }
@@ -91,7 +91,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
             let value = if *cmd == "set-protected" || vault.should_protect(&id, &name) {
                 FieldValue::Protected(SecretString::new(value))
             } else {
-                FieldValue::Plain(value)
+                FieldValue::Plain(Text::new(value))
             };
             e(vault.edit_entry(&id, vec![set_field(&name, value)], now))?;
         }

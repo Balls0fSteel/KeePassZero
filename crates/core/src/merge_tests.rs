@@ -1236,7 +1236,7 @@ fn a_version_written_differently_by_another_app_is_the_same_version() {
     let e = a.add_entry(&root, t(1)).unwrap();
     let set = |v: &str| EntryChange::SetField {
         name: "UserName".to_owned(),
-        value: FieldValue::Plain(v.to_owned()),
+        value: FieldValue::Plain(v.into()),
     };
     a.entry_mut(&e).unwrap().tags = Some("a;b".to_owned());
     a.edit_entry(&e, vec![set("one")], t(10)).unwrap();
@@ -1289,7 +1289,7 @@ fn merge_reseals_values_from_the_other_vault() {
             pw("SENTINEL-new"),
             EntryChange::SetField {
                 name: "TOTP Seed".to_owned(),
-                value: FieldValue::Plain("SENTINEL-seed".to_owned()),
+                value: FieldValue::Plain("SENTINEL-seed".into()),
             },
         ],
         t(22),

@@ -2,6 +2,7 @@
 
 use kpz_core::generator::{self, CharsetProfile as CoreCharset, PassphraseProfile as CorePassphrase};
 use kpz_core::strength;
+use kpz_kdbx::secret::{SecretBytes, SecretString};
 
 use crate::error::VaultError;
 
@@ -77,12 +78,13 @@ impl From<PasswordProfile> for generator::Profile {
     }
 }
 
-/// A new password for `profile`. `InvalidArgument` when the profile leaves no characters
-/// or cannot be satisfied.
+/// A new password for `profile`, as UTF-8 bytes (Swift `Data`): the caller decides how
+/// briefly it lives as a Swift `String`. `InvalidArgument` when the profile leaves no
+/// characters or cannot be satisfied.
 #[uniffi::export]
-pub fn generate_password(profile: PasswordProfile) -> Result<String, VaultError> {
+pub fn generate_password(profile: PasswordProfile) -> Result<SecretBytes, VaultError> {
     let secret = generator::generate(&profile.into())?;
-    Ok(secret.as_str().to_owned())
+    Ok(SecretBytes::new(secret.as_str().as_bytes().to_vec()))
 }
 
 /// Bits of entropy a password from `profile` carries.
@@ -121,11 +123,20 @@ pub struct StrengthEstimate {
     pub weaknesses: Vec<Weakness>,
 }
 
-/// Estimate the strength of `password`. We estimate and say so; we do not forbid.
+/// Estimate the strength of `password` (UTF-8 bytes; anything else is read with U+FFFD
+/// for the bad sequences). We estimate and say so; we do not forbid.
 #[uniffi::export]
-pub fn estimate_strength(password: String) -> StrengthEstimate {
-    let password = kpz_kdbx::secret::SecretString::new(password);
-    let s = strength::estimate(password.as_str());
+pub fn estimate_strength(password: SecretBytes) -> StrengthEstimate {
+    let lossy;
+    let text = match std::str::from_utf8(password.as_bytes()) {
+        Ok(t) => t,
+        Err(_) => {
+            // `into_owned` moves the one repaired copy into a wiped container.
+            lossy = SecretString::new(String::from_utf8_lossy(password.as_bytes()).into_owned());
+            lossy.as_str()
+        }
+    };
+    let s = strength::estimate(text);
     StrengthEstimate {
         bits: s.bits,
         rating: match s.rating {

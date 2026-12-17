@@ -16,7 +16,7 @@
 
 use base64::Engine as _;
 use hmac::{Hmac, KeyInit, Mac};
-use kpz_kdbx::secret::{SecretBytes, SecretString, wipe};
+use kpz_kdbx::secret::{SecretBytes, SecretString, Text, wipe};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
 use zeroize::{Zeroize, Zeroizing};
@@ -768,7 +768,7 @@ pub fn settings_of(entry: &Entry) -> Result<Option<OtpSettings>, OtpError> {
 fn plain(name: &str, v: impl Into<String>) -> EntryChange {
     EntryChange::SetField {
         name: name.to_owned(),
-        value: FieldValue::Plain(v.into()),
+        value: FieldValue::Plain(Text::new(v.into())),
     }
 }
 

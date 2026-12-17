@@ -5,8 +5,9 @@
 //!   a literal `\r\n` or `\r` reads as `\n`; `&#13;` stays `\r`).
 //! - An element with child elements gets `Value::None`. Whitespace-only text around the
 //!   children is dropped. Non-whitespace text mixed with children is not expected in KDBX;
-//!   it is kept (the non-whitespace-only segments concatenated, in order) as the element's
-//!   `Value::Text` instead of failing.
+//!   it is kept as the element's `Value::Text` instead of failing: each segment trimmed of
+//!   XML whitespace, the segments joined with `\n` in order. The writer puts that text
+//!   right after the start tag, so it reads back the same.
 //! - Character references to characters that XML 1.0 forbids (`&#x1;`) are decoded to the
 //!   character as it is. References to code points that are not Unicode scalar values
 //!   (surrogates, beyond U+10FFFF) become U+FFFD. Raw control characters in the input are
@@ -43,6 +44,20 @@ fn is_xml_ws(c: char) -> bool {
 
 fn only_ws(s: &str) -> bool {
     s.chars().all(is_xml_ws)
+}
+
+/// Add one segment of text that stands beside child elements to `mixed`: trimmed of XML
+/// whitespace, after a `\n` when `mixed` already holds text. Whitespace-only segments add
+/// nothing.
+fn push_segment(mixed: &mut Zeroizing<String>, segment: &str) {
+    let t = segment.trim_matches(is_xml_ws);
+    if t.is_empty() {
+        return;
+    }
+    if !mixed.is_empty() {
+        push_wiped(mixed, "\n");
+    }
+    push_wiped(mixed, t);
 }
 
 /// Append `s` to `buf`. When `buf` must grow, the text so far moves into a new, larger
@@ -208,9 +223,7 @@ fn close(
         }
     } else {
         let mut mixed = frame.mixed;
-        if !only_ws(&text) {
-            push_wiped(&mut mixed, &text);
-        }
+        push_segment(&mut mixed, &text);
         if !mixed.is_empty() {
             el.value = Value::Text(Text::new(std::mem::take(&mut *mixed)));
         }
@@ -219,9 +232,7 @@ fn close(
         Some(parent) => {
             // Text before this child: whitespace is dropped, anything else is kept.
             let before = Zeroizing::new(std::mem::take(&mut *parent.text));
-            if !only_ws(&before) {
-                push_wiped(&mut parent.mixed, &before);
-            }
+            push_segment(&mut parent.mixed, &before);
             parent.el.children.push(el);
         }
         None => *root = Some(el),
@@ -400,14 +411,14 @@ mod tests {
         assert_eq!(d.root.children[1].text(), Some("x&\ny"));
         assert_eq!(
             d.root.text(),
-            Some(format!("mixed&\n{}", want_unit.repeat(3)).as_str())
+            Some(format!("mixed&\n{}", want_unit.repeat(3).trim_end()).as_str())
         );
     }
 
     #[test]
     fn mixed_content_kept_as_value() {
         let d = ok("<KeePassFile>  hi <A/> there\n <B/>\n</KeePassFile>");
-        assert_eq!(d.root.text(), Some("  hi  there\n "));
+        assert_eq!(d.root.text(), Some("hi\nthere"));
         assert_eq!(d.root.children.len(), 2);
     }
 
