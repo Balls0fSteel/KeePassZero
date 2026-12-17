@@ -15,17 +15,31 @@
 //!   gets the best level over all its URLs.
 //! - **IP addresses, `localhost`, single-label hosts, bare public suffixes** have no
 //!   registrable domain: they match by exact host only, and an IP never matches a name.
+//!   A host whose last label is a number (all digits, or `0x` and hex digits) is an IPv4
+//!   address as the WHATWG URL Standard reads it (`192.0.0x2.1`, `3221225985`,
+//!   `0300.0.2.1` are all `192.0.2.1`); it is turned into dotted form, or refused when it
+//!   is not a valid address (`example.0x1`).
 //! - **Ports.** A missing port means the default of the scheme (80 for `http`, 443 for
 //!   `https`). A stored URL without scheme and port matches any port only when the
 //!   request has no scheme either.
+//! - **Paths** lose their dot segments (`.`, `..`, also as `%2e`) before the prefix test,
+//!   so `/app1/../app2` is `/app2`. A `\` counts as a `/`.
 //! - **Schemes.** A stored URL without scheme matches `http` and `https` requests (and a
 //!   request without scheme, which is what AutoFill passes: a bare domain). A stored
 //!   `https` URL is **never** offered to an `http` request, at any level: a page that was
 //!   downgraded (or an attacker's plain-HTTP copy of the site) must not receive a
 //!   credential that was saved for the encrypted site. A stored `http` URL is offered to an
 //!   `https` request at `Host` and `Domain` level (a site that moved to HTTPS keeps its old
-//!   entry; the transport only got safer) but not at `Exact`. Other schemes (`ftp`, `ws`,
-//!   ...) match only themselves. The user can still pick an entry by hand in the UI.
+//!   entry; the transport only got safer) but not at `Exact`. For a request without
+//!   scheme, a stored `https` URL can reach `Exact`, a stored `http` URL at most `Host`
+//!   (so it never ranks with or above `https`). Other schemes (`ftp`, `ws`, `ssh`, ...)
+//!   match only themselves, never a request without scheme. The user can still pick an
+//!   entry by hand in the UI.
+//! - **Scheme forms.** A known scheme followed by `:` is never read as `user:pw@host`:
+//!   `http:user@example.com` and `mailto:...` have no host. A network scheme must be
+//!   followed by `//`. A stored URL may be written `user@host` without scheme; a request
+//!   without scheme that carries user info (`sip:alice@example.com`) is refused, so an
+//!   unknown `scheme:user@host` cannot pose as a bare domain.
 //!
 //! # Limits
 //!
@@ -112,8 +126,11 @@ fn is_scheme(s: &str) -> bool {
 fn looks_like_port(post: &str) -> bool {
     let digits = post.chars().take_while(char::is_ascii_digit).count();
     let rest = post.get(digits..).unwrap_or("");
-    digits > 0 && (rest.is_empty() || rest.starts_with(['/', '?', '#']))
+    digits > 0 && (rest.is_empty() || rest.starts_with(['/', '?', '#', '\\']))
 }
+
+/// Characters that end the authority (WHATWG treats `\` as `/` for web schemes).
+const AUTHORITY_END: [char; 4] = ['/', '?', '#', '\\'];
 
 /// Split off a scheme. `None`: not a network URL. `Some((scheme, authority_and_rest))`.
 fn split_scheme(s: &str) -> Option<(Option<String>, &str)> {
@@ -124,19 +141,23 @@ fn split_scheme(s: &str) -> Option<(Option<String>, &str)> {
         && is_scheme(pre)
     {
         let lower = pre.to_ascii_lowercase();
+        let network = NETWORK_SCHEMES.contains(&lower.as_str());
         if let Some(auth) = post.strip_prefix("//") {
-            return NETWORK_SCHEMES
-                .contains(&lower.as_str())
-                .then_some((Some(lower), auth));
+            return network.then_some((Some(lower), auth));
+        }
+        // A known scheme is never re-read as `user:pw@host`: `http:user@example.com`,
+        // `mailto:`, `javascript:`, `data:`, ...
+        if network || OPAQUE_SCHEMES.contains(&lower.as_str()) {
+            return None;
         }
         if looks_like_port(post) {
             return Some((None, s)); // `example.com:8443/x`
         }
-        let authority = post.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.contains('@') && !OPAQUE_SCHEMES.contains(&lower.as_str()) {
+        let authority = post.split(AUTHORITY_END).next().unwrap_or("");
+        if authority.contains('@') {
             return Some((None, s)); // `user:pw@host`
         }
-        return None; // `mailto:`, `javascript:`, `data:`, ...
+        return None;
     }
     Some((None, s))
 }
@@ -155,15 +176,26 @@ fn parse_port(p: &str) -> Option<Option<u16>> {
     }
 }
 
-fn parse(url: &str) -> Option<Parsed> {
+/// Which side a URL comes from. Stored URLs are read leniently (`user@host` without
+/// scheme); a request without scheme must not carry user info.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Stored,
+    Request,
+}
+
+fn parse(url: &str, side: Side) -> Option<Parsed> {
     let s = url.trim();
     if s.is_empty() || s.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let (scheme, rest) = split_scheme(s)?;
-    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let end = rest.find(AUTHORITY_END).unwrap_or(rest.len());
     let auth = rest.get(..end)?;
     let tail = rest.get(end..)?;
+    if side == Side::Request && scheme.is_none() && auth.contains('@') {
+        return None; // `sip:alice@example.com` must not pose as `example.com`
+    }
     // The last `@` ends the user info (`good.com@evil.com` is the host `evil.com`). // privacy-check: allow
     let hostport = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
 
@@ -193,8 +225,43 @@ fn parse(url: &str) -> Option<Parsed> {
         scheme,
         host,
         port,
-        path,
+        path: remove_dot_segments(&path),
     })
+}
+
+/// 1 for a `.` segment, 2 for `..` (also written with `%2e`), else 0.
+fn dot_segment(seg: &str) -> u8 {
+    match seg.to_ascii_lowercase().as_str() {
+        "." | "%2e" => 1,
+        ".." | ".%2e" | "%2e." | "%2e%2e" => 2,
+        _ => 0,
+    }
+}
+
+/// Remove `.` and `..` segments (RFC 3986 section 5.2.4, as the WHATWG path parser does
+/// it). `path` starts with `/`; so does the result. `..` never climbs above the root.
+fn remove_dot_segments(path: &str) -> String {
+    let segs: Vec<&str> = path.strip_prefix('/').unwrap_or(path).split('/').collect();
+    let n = segs.len();
+    let mut out: Vec<&str> = Vec::with_capacity(n);
+    for (i, seg) in segs.into_iter().enumerate() {
+        let last = i + 1 == n;
+        match dot_segment(seg) {
+            0 => out.push(seg),
+            kind => {
+                if kind == 2 {
+                    out.pop();
+                }
+                if last {
+                    out.push(""); // `/a/..` is `/`, `/a/.` is `/a/`
+                }
+            }
+        }
+    }
+    let mut s = String::with_capacity(path.len());
+    s.push('/');
+    s.push_str(&out.join("/"));
+    s
 }
 
 /// Lower-case, strip one trailing dot, convert to ASCII (punycode), validate. IPv4
@@ -255,11 +322,65 @@ fn normalize_host(raw: &str) -> Option<String> {
     if out.len() > 253 {
         return None;
     }
-    let last = out.rsplit('.').next().unwrap_or("");
-    if !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()) {
-        return out.parse::<Ipv4Addr>().ok().map(|ip| ip.to_string());
+    if ends_in_number(&out) {
+        return parse_ipv4(&out).map(|ip| ip.to_string());
     }
     Some(out)
+}
+
+/// WHATWG URL Standard, "ends in a number": the last label is all ASCII digits or an
+/// IPv4 number (`0x` plus hex digits, ...). Such a host is an IPv4 address or invalid.
+fn ends_in_number(host: &str) -> bool {
+    let last = host.rsplit('.').next().unwrap_or("");
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())) || ipv4_number(last).is_some()
+}
+
+/// WHATWG "IPv4 number parser": decimal, octal after a leading `0`, hex after `0x`.
+/// `0x` alone is 0. `None` on failure or on a value too large for any IPv4 part.
+fn ipv4_number(s: &str) -> Option<u64> {
+    if s.is_empty() {
+        return None;
+    }
+    let (digits, radix) = if let Some(r) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        (r, 16)
+    } else if s.len() >= 2
+        && let Some(r) = s.strip_prefix('0')
+    {
+        (r, 8)
+    } else {
+        (s, 10)
+    };
+    if digits.is_empty() {
+        return Some(0);
+    }
+    if !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    // Too large for u64 is too large for any part: failure either way.
+    u64::from_str_radix(digits, radix).ok()
+}
+
+/// WHATWG "IPv4 parser": one to four parts; all but the last at most 255, the last
+/// filling the remaining bytes (`192.0.513` is `192.0.2.1`). The trailing empty label is
+/// already gone (`normalize_host` strips one trailing dot and refuses empty labels).
+fn parse_ipv4(host: &str) -> Option<Ipv4Addr> {
+    let nums = host.split('.').map(ipv4_number).collect::<Option<Vec<u64>>>()?;
+    if nums.len() > 4 {
+        return None;
+    }
+    let (last, init) = nums.split_last()?;
+    if init.iter().any(|&n| n > 255) {
+        return None;
+    }
+    let spare_bytes = 4 - u32::try_from(init.len()).ok()?;
+    if *last >= 256u64.checked_pow(spare_bytes)? {
+        return None;
+    }
+    let mut value = *last;
+    for (i, &n) in (0u32..).zip(init) {
+        value |= n << (8 * (3 - i));
+    }
+    u32::try_from(value).ok().map(Ipv4Addr::from)
 }
 
 // ---------------------------------------------------------------- punycode
@@ -352,7 +473,7 @@ fn punycode_encode(input: &str) -> Option<String> {
 /// dotted form, IPv6 addresses in brackets, compressed (`[::1]`). `None` for
 /// non-network schemes, empty or malformed hosts and percent-encoded hosts.
 pub fn host_of(url: &str) -> Option<String> {
-    parse(url).map(|p| p.host)
+    parse(url, Side::Stored).map(|p| p.host)
 }
 
 /// The registrable domain (public suffix plus one label) of `host`, in ASCII form;
@@ -392,7 +513,8 @@ fn level_of(stored: &Parsed, req: &Parsed) -> Option<MatchLevel> {
         (Some("http"), Some("https")) => (true, false),
         (Some(_), Some(_)) => (false, false),
         (None, Some(b)) => (web(b), web(b)),
-        (Some(_), None) => (true, true),
+        // A bare-domain request (AutoFill): web schemes only; `http` at most `Host`.
+        (Some(a), None) => (web(a), a == "https"),
         (None, None) => (true, true),
     };
     if !compatible {
@@ -464,7 +586,7 @@ impl Vault {
     /// (`KP2A_URL`, `KP2A_URL_1`, ...); ignores history, and the recycle bin unless
     /// `options.include_recycle_bin`. A URL without a usable host gives no matches.
     pub fn match_url(&self, url: &str, options: &MatchOptions) -> Vec<UrlMatch> {
-        let Some(req) = parse(url) else {
+        let Some(req) = parse(url, Side::Request) else {
             return Vec::new();
         };
         let floor = options.min_level.unwrap_or(MatchLevel::Domain);
@@ -484,7 +606,7 @@ impl Vault {
                         secret.as_str()
                     }
                 };
-                if let Some(stored) = parse(value)
+                if let Some(stored) = parse(value, Side::Stored)
                     && let Some(l) = level_of(&stored, &req)
                 {
                     best = Some(best.map_or(l, |b| b.min(l)));

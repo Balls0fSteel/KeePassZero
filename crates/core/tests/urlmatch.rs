@@ -72,9 +72,19 @@ fn host_of_table() {
         ("http://[::1", None),
         ("http://[zzz]/", None),
         ("http://[::1]x", None),
-        ("http://1.2.3/", None),
         ("http://999.1.1.1/", None),
-        ("http://12345", None),
+        ("http://192.0.2.1.5/", None),
+        ("http://192.0.2.08/", None),
+        // Not a number (`g`), so a name, as in browsers.
+        ("http://192.0.2.0xg/", Some("192.0.2.0xg")),
+        ("http://192.0.2.256/", None),
+        ("http://192.0.65536/", None),
+        ("http://4294967296/", None),
+        ("http://99999999999999999999999/", None),
+        ("http://example.0x1/", None),
+        ("http://evil.0.0x1/", None),
+        ("http://example.123/", None),
+        ("http://example.0x/", None),
         ("a@b@", None),
         ("https://ex<ample.com", None),
         ("https://exa\u{0}mple.com", None),
@@ -83,6 +93,267 @@ fn host_of_table() {
     for (input, want) in cases {
         assert_eq!(host_of(input).as_deref(), *want, "input {input:?}");
     }
+}
+
+#[test]
+fn ipv4_forms_follow_whatwg() {
+    // Every spelling a browser reads as 192.0.2.1 comes back in dotted form.
+    for input in [
+        "http://192.0.2.1/",
+        "http://192.0.2.0x1/",
+        "http://192.0.2.0X1/",
+        "http://0xc0.0.2.1/",
+        "http://0300.0.02.01/",
+        "http://0300.0x0.002.1/",
+        "http://192.0.513/",
+        "http://192.513/",
+        "http://3221225985/",
+        "http://0xc0000201/",
+        "http://030000001001/",
+        "http://192.0.2.1./",
+        "192.0.2.0x1",
+    ] {
+        assert_eq!(host_of(input).as_deref(), Some("192.0.2.1"), "input {input:?}");
+    }
+    assert_eq!(host_of("http://0x/").as_deref(), Some("0.0.0.0"));
+    assert_eq!(host_of("http://198.51.100.0x/").as_deref(), Some("198.51.100.0"));
+    for input in [
+        "192.0.2.0x1",
+        "0xc0.0.2.1",
+        "3221225985",
+        "example.0x1",
+        "a.b.0x1",
+    ] {
+        assert_eq!(registrable_domain(input), None, "input {input:?}");
+    }
+}
+
+#[test]
+fn hex_and_short_ipv4_match_only_the_same_address() {
+    use MatchLevel::Exact;
+    // Review finding 3: a hex last label used to pass as a name with the registrable
+    // domain `0.0x1`, so one address's credential went to another.
+    assert_eq!(level_for("http://192.0.2.0x1", "http://198.51.100.0x1"), None);
+    assert_eq!(level_for("http://192.0.2.0x1", "http://203.0.113.0x1"), None);
+    assert_eq!(level_for("http://192.0.2.0x1", "http://evil.0.0x1"), None);
+    assert_eq!(level_for("http://192.0.2.0x1", "http://evil.2.0x1"), None);
+    assert_eq!(level_for("http://example.0x1", "http://evil.example.0x1"), None);
+    // The same address in other spellings is the same host.
+    assert_eq!(level_for("http://192.0.2.0x1", "http://192.0.2.1/"), Some(Exact));
+    assert_eq!(level_for("http://192.0.2.1", "http://3221225985/"), Some(Exact));
+    assert_eq!(level_for("http://0300.0.2.1", "http://192.0.513/"), Some(Exact));
+    assert_eq!(level_for("http://192.0.2.1", "http://192.0.2.2"), None);
+}
+
+#[test]
+fn known_scheme_is_never_user_info() {
+    // Review finding 1: `http:user@example.com` was read as user info `http:user` on a
+    // bare domain, so an https credential went to plain http (and to `ftp:`, `sip:`).
+    for input in [
+        "http:user@example.com/login", // privacy-check: allow
+        "HTTPS:user@example.com",      // privacy-check: allow
+        "ftp:x@example.com",           // privacy-check: allow
+        "ws:x@example.com",            // privacy-check: allow
+        "ssh:x@example.com",           // privacy-check: allow
+        "mailto:x@example.com",        // privacy-check: allow
+        "file:x@example.com",          // privacy-check: allow
+        "http:example.com",
+        "https:example.com/login",
+        "http:\\example.com",
+    ] {
+        assert_eq!(host_of(input), None, "input {input:?}");
+    }
+    // Unknown scheme: a stored URL is read leniently as `user:pw@host`.
+    assert_eq!(host_of("sip:alice@example.com").as_deref(), Some("example.com")); // privacy-check: allow
+    assert_eq!(host_of("user:pw@example.com").as_deref(), Some("example.com")); // privacy-check: allow
+    for req in [
+        "http:user@example.com/login", // privacy-check: allow
+        "ftp:x@example.com",           // privacy-check: allow
+        "sip:alice@example.com",       // privacy-check: allow
+        "xmpp:alice@example.com",      // privacy-check: allow
+        "acct:alice@example.com",      // privacy-check: allow
+        "ws:x@example.com",            // privacy-check: allow
+        "https:example.com",
+    ] {
+        assert_eq!(level_for("https://example.com", req), None, "request {req:?}");
+        assert_eq!(level_for("example.com", req), None, "request {req:?}");
+    }
+}
+
+#[test]
+fn requests_without_scheme_carry_no_user_info() {
+    use MatchLevel::Exact;
+    for req in [
+        "user@example.com",         // privacy-check: allow
+        "user:pw@example.com",      // privacy-check: allow
+        "//user@example.com/",      // privacy-check: allow
+        "good.example@example.com", // privacy-check: allow
+    ] {
+        assert_eq!(level_for("https://example.com", req), None, "request {req:?}");
+    }
+    // With a scheme, user info is fine and the host decides.
+    assert_eq!(
+        level_for("https://example.com", "https://user@example.com/"), // privacy-check: allow
+        Some(Exact)
+    );
+    // Stored side stays lenient: users type `user@host`.
+    assert_eq!(level_for("user@example.com", "https://example.com/"), Some(Exact)); // privacy-check: allow
+    assert_eq!(level_for("user@example.com", "example.com"), Some(Exact)); // privacy-check: allow
+}
+
+#[test]
+fn non_web_schemes_never_match_a_bare_domain() {
+    use MatchLevel::{Exact, Host};
+    // Review finding 2.
+    for stored in [
+        "ssh://example.com",
+        "ftp://example.com",
+        "ftps://example.com",
+        "sftp://example.com",
+        "ws://example.com",
+        "wss://example.com",
+        "ssh://example.com:22",
+    ] {
+        assert_eq!(level_for(stored, "example.com"), None, "stored {stored:?}");
+        assert_eq!(level_for(stored, "www.example.com"), None, "stored {stored:?}");
+        assert_eq!(level_for(stored, "example.com:22"), None, "stored {stored:?}");
+    }
+    // https may be Exact for a bare domain; http at most Host, below https.
+    assert_eq!(level_for("https://example.com", "example.com"), Some(Exact));
+    assert_eq!(level_for("http://example.com", "example.com"), Some(Host));
+    assert_eq!(level_for("http://example.com/x", "example.com"), Some(Host));
+    let (v, ids) = with_urls(&["http://example.com", "https://example.com"]);
+    assert_eq!(levels(&v, "example.com"), vec![(ids[1], Exact), (ids[0], Host)]);
+}
+
+#[test]
+fn backslash_ends_the_authority() {
+    use MatchLevel::Exact;
+    // Review finding 7.
+    for input in [
+        "example.com:\\@evil.example", // privacy-check: allow
+        "http:\\@evil.example",        // privacy-check: allow
+        "https:\\example.com",
+    ] {
+        assert_eq!(host_of(input), None, "input {input:?}");
+    }
+    for input in [
+        "https://example.com\\@evil.example", // privacy-check: allow
+        "example.com\\@evil.example",         // privacy-check: allow
+    ] {
+        assert_eq!(host_of(input).as_deref(), Some("example.com"), "input {input:?}");
+    }
+    assert_eq!(host_of("example.com:8443\\x").as_deref(), Some("example.com"));
+    for req in [
+        "example.com:\\@evil.example", // privacy-check: allow
+        "http:\\@evil.example",        // privacy-check: allow
+    ] {
+        assert_eq!(level_for("https://example.com", req), None, "request {req:?}");
+        assert_eq!(level_for("https://evil.example", req), None, "request {req:?}");
+    }
+    assert_eq!(
+        level_for("https://example.com/a", "https://example.com\\a\\b"),
+        Some(Exact)
+    );
+}
+
+#[test]
+fn dot_segments_are_removed_before_the_path_test() {
+    use MatchLevel::{Exact, Host};
+    // Review finding 11.
+    let cases: &[(&str, &str, MatchLevel)] = &[
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/../app2",
+            Host,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/%2e%2e/app2",
+            Host,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/%2E./app2",
+            Host,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/.%2e/app2",
+            Host,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1\\..\\app2",
+            Host,
+        ),
+        ("https://example.com/app1", "https://example.com/app1/..", Host),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/x/../../app2",
+            Host,
+        ),
+        ("https://example.com/app1", "https://example.com/app1/./x", Exact),
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/%2e/x",
+            Exact,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/app2/../app1/x",
+            Exact,
+        ),
+        (
+            "https://example.com/app1",
+            "https://example.com/../../app1",
+            Exact,
+        ),
+        (
+            "https://example.com/app1/../app2",
+            "https://example.com/app2/x",
+            Exact,
+        ),
+        (
+            "https://example.com/app1/../app2",
+            "https://example.com/app1/x",
+            Host,
+        ),
+        ("https://example.com/app1/.", "https://example.com/app1/x", Exact),
+        // Not dot segments: names that only contain dots.
+        (
+            "https://example.com/app1",
+            "https://example.com/app1/.../x",
+            Exact,
+        ),
+        ("https://example.com/app1", "https://example.com/app1/..x", Exact),
+    ];
+    for (stored, req, want) in cases {
+        assert_eq!(
+            level_for(stored, req),
+            Some(*want),
+            "stored {stored:?}, request {req:?}"
+        );
+    }
+    let exact_only = |stored: &str, req: &str| {
+        let (v, _) = with_urls(&[stored]);
+        v.match_url(
+            req,
+            &MatchOptions {
+                include_recycle_bin: false,
+                min_level: Some(MatchLevel::Exact),
+            },
+        )
+        .len()
+    };
+    assert_eq!(
+        exact_only("https://example.com/app1", "https://example.com/app1/../app2"),
+        0
+    );
+    assert_eq!(
+        exact_only("https://example.com/app1", "https://example.com/app1/ok"),
+        1
+    );
 }
 
 #[test]
