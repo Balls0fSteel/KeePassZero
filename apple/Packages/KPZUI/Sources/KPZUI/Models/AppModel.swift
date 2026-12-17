@@ -5,6 +5,23 @@ import Foundation
 import KPZPlatform
 import Observation
 
+/// What the app keeps to reopen a tab after a relaunch (locked, UX.md). No secrets.
+public struct RestorableSession: Codable, Sendable, Equatable, Identifiable {
+    public var id: UUID
+    public var displayName: String
+    /// Bookmark of the database file.
+    public var bookmark: Data
+    /// Bookmark of the remembered key file, if any.
+    public var keyFileBookmark: Data?
+
+    public init(id: UUID, displayName: String, bookmark: Data, keyFileBookmark: Data? = nil) {
+        self.id = id
+        self.displayName = displayName
+        self.bookmark = bookmark
+        self.keyFileBookmark = keyFileBookmark
+    }
+}
+
 /// Everything the window and the menus need. One per app.
 @MainActor
 @Observable
@@ -21,10 +38,29 @@ public final class AppModel {
     @ObservationIgnored public let bookmarks: BookmarkStore
     @ObservationIgnored public let fileReader: FileReader
 
-    public init(
+    @ObservationIgnored let services: SessionServices
+    @ObservationIgnored private var triggerTask: Task<Void, Never>?
+
+    /// - Parameter defaults: where per-database preferences (quick unlock on or off) live.
+    public convenience init(
         settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
         quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore = BookmarkStore(),
-        fileReader: FileReader = FileReader()
+        fileReader: FileReader = FileReader(), defaults: UserDefaults = .standard
+    ) {
+        self.init(
+            settings: settings, recents: recents, clipboard: clipboard, quickUnlock: quickUnlock,
+            bookmarks: bookmarks, fileReader: fileReader,
+            quickUnlockClient: CoreQuickUnlockClient(),
+            files: PlatformFileAccess(bookmarks: bookmarks, reader: fileReader),
+            defaults: defaults, now: { .now })
+    }
+
+    /// The full initializer: tests pass fakes for files, quick unlock and the clock.
+    init(
+        settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
+        quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore, fileReader: FileReader,
+        quickUnlockClient: any QuickUnlockClient, files: any DatabaseFileAccess,
+        defaults: UserDefaults, now: @escaping @Sendable () -> Date
     ) {
         self.settings = settings
         self.recents = recents
@@ -32,6 +68,10 @@ public final class AppModel {
         self.quickUnlock = quickUnlock
         self.bookmarks = bookmarks
         self.fileReader = fileReader
+        self.services = SessionServices(
+            settings: settings, clipboard: clipboard, quickUnlockStore: quickUnlock,
+            quickUnlockClient: quickUnlockClient,
+            quickUnlockRegistry: QuickUnlockRegistry(defaults: defaults), files: files, now: now)
     }
 
     /// A model with in-memory services and its own defaults suite, for previews and tests.
@@ -41,25 +81,47 @@ public final class AppModel {
             settings: AppSettings(defaults: defaults),
             recents: RecentDatabases(defaults: defaults),
             clipboard: InMemoryClipboard(),
-            quickUnlock: InMemoryQuickUnlockStore(isAvailable: false))
+            quickUnlock: InMemoryQuickUnlockStore(isAvailable: false),
+            defaults: defaults)
     }
+
+    // MARK: Opening
 
     /// Opens the database at `url` (picked by the user) in a new session, locked, or
     /// returns the session that already shows it (UX.md: opening it again selects its tab).
+    /// Makes a bookmark and records the file in the recent list when that is on.
     @discardableResult
     public func open(url: URL) -> DatabaseSession {
-        // TODO(wave1): bookmark, record in recents, match an open session by file identity.
-        let session = DatabaseSession(displayName: url.deletingPathExtension().lastPathComponent)
-        sessions.append(session)
+        if let open = sessions.first(where: { $0.refers(to: url) }) { return open }
+        let bookmark = services.files.makeBookmark(for: url)
+        let known = recents.items.first { recent in
+            guard let resolved = try? services.files.resolve(recent.bookmark) else {
+                return false
+            }
+            return sameFile(resolved.url, url)
+        }
+        if let known, let open = sessions.first(where: { $0.id == known.id }) { return open }
+        let session = DatabaseSession(
+            id: known?.id ?? UUID(), displayName: url.deletingPathExtension().lastPathComponent,
+            fileURL: url, bookmark: bookmark, keyFileBookmark: known?.keyFileBookmark,
+            services: services)
+        add(session)
+        record(session)
         return session
     }
 
-    /// Opens a recent database from its bookmark.
+    /// Opens a recent database from its bookmark (or selects its tab).
     @discardableResult
     public func open(recent: RecentDatabase) -> DatabaseSession {
-        // TODO(wave1): resolve the bookmark, refresh it if stale.
-        let session = DatabaseSession(id: recent.id, displayName: recent.displayName)
-        sessions.append(session)
+        if let open = sessions.first(where: { $0.id == recent.id }) { return open }
+        let url = try? services.files.resolve(recent.bookmark).url
+        if let url, let open = sessions.first(where: { $0.refers(to: url) }) { return open }
+        let session = DatabaseSession(
+            id: recent.id, displayName: recent.displayName, fileURL: url,
+            bookmark: recent.bookmark, keyFileBookmark: recent.keyFileBookmark,
+            services: services)
+        add(session)
+        record(session)
         return session
     }
 
@@ -69,8 +131,82 @@ public final class AppModel {
         sessions.removeAll { $0 === session }
     }
 
+    // MARK: Locking
+
     /// Locks every open database (Shift-Command-L, lock triggers).
     public func lockAll() {
         for session in sessions { session.lock() }
+    }
+
+    /// Locks everything when `reason` is a trigger the settings turn on.
+    public func handle(_ reason: LockReason) {
+        let lock: Bool =
+            switch reason {
+            case .sleep: settings.lockOnSleep
+            case .screenLocked: settings.lockOnScreenLock
+            case .sessionResigned: settings.lockOnUserSwitch
+            case .idle: settings.idleLockMinutes > 0
+            case .quit: true
+            }
+        if lock { lockAll() }
+    }
+
+    /// Listens to `triggers` until `stopObserving()` (one consumer of its stream).
+    public func observe(_ triggers: LockTriggers) {
+        triggerTask?.cancel()
+        let reasons = triggers.reasons
+        triggerTask = Task { [weak self] in
+            for await reason in reasons {
+                guard let self else { return }
+                self.handle(reason)
+            }
+        }
+    }
+
+    public func stopObserving() {
+        triggerTask?.cancel()
+        triggerTask = nil
+    }
+
+    // MARK: Restoring tabs
+
+    /// The open tabs as the app saves them at quit (only those with a bookmark).
+    public var restorableSessions: [RestorableSession] {
+        sessions.compactMap { session in
+            guard let bookmark = session.bookmark else { return nil }
+            return RestorableSession(
+                id: session.id, displayName: session.displayName, bookmark: bookmark,
+                keyFileBookmark: session.keyFileBookmark)
+        }
+    }
+
+    /// Reopens saved tabs, locked. Tabs already open are skipped.
+    public func restore(_ saved: [RestorableSession]) {
+        for item in saved where !sessions.contains(where: { $0.id == item.id }) {
+            let url = try? services.files.resolve(item.bookmark).url
+            if let url, sessions.contains(where: { $0.refers(to: url) }) { continue }
+            add(
+                DatabaseSession(
+                    id: item.id, displayName: item.displayName, fileURL: url,
+                    bookmark: item.bookmark, keyFileBookmark: item.keyFileBookmark,
+                    services: services))
+        }
+    }
+
+    // MARK: Internals
+
+    private func add(_ session: DatabaseSession) {
+        session.onKeyFileBookmarkChange = { [weak self] in self?.record($0) }
+        sessions.append(session)
+    }
+
+    /// Records or refreshes the session in the recent list (when the list is on).
+    private func record(_ session: DatabaseSession) {
+        guard settings.recentListEnabled, recents.isEnabled, let bookmark = session.bookmark
+        else { return }
+        recents.record(
+            RecentDatabase(
+                id: session.id, displayName: session.displayName, bookmark: bookmark,
+                keyFileBookmark: session.keyFileBookmark, lastOpened: services.now()))
     }
 }

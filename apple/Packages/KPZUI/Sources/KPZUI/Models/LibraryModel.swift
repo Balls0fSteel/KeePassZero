@@ -2,6 +2,7 @@
 // the visible entries and the selection (UX.md, Main layout).
 
 import Foundation
+import KPZCore
 import Observation
 
 /// One row of the entry table. No secret values (D7 snapshots).
@@ -15,11 +16,18 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
     public var expires: Date?
     public var tags: [String]
     public var hasOneTimeCode: Bool
+    /// The group the entry is in.
+    public var groupID: String
+    /// That group's name (the Group column).
+    public var groupName: String
+    /// In the recycle bin (shown only in the Recycle Bin smart list).
+    public var inRecycleBin: Bool
 
     public init(
         id: String, title: String, userName: String = "", url: String = "",
         modified: Date? = nil, expires: Date? = nil, tags: [String] = [],
-        hasOneTimeCode: Bool = false
+        hasOneTimeCode: Bool = false, groupID: String = "", groupName: String = "",
+        inRecycleBin: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -29,6 +37,9 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
         self.expires = expires
         self.tags = tags
         self.hasOneTimeCode = hasOneTimeCode
+        self.groupID = groupID
+        self.groupName = groupName
+        self.inRecycleBin = inRecycleBin
     }
 }
 
@@ -63,28 +74,157 @@ public enum SidebarItem: Sendable, Hashable {
 @MainActor
 @Observable
 public final class LibraryModel {
-    /// Root groups (the database's root group's children, or the root itself).
+    /// The sidebar tree: the root group and its sub-groups (recycle bin left out).
     public var groups: [GroupNode]
-    /// Every tag used in the database, sorted.
+    /// Every tag used outside the recycle bin, sorted.
     public var tags: [String]
-    public var selection: SidebarItem? = .smart(.allEntries)
-    /// The toolbar search field.
-    public var searchText: String = ""
+    /// How many entries carry each tag.
+    public private(set) var tagCounts: [String: Int]
+    public var selection: SidebarItem? = .smart(.allEntries) {
+        didSet {
+            guard selection != oldValue else { return }
+            if searchText.isEmpty { recompute() } else { scheduleSearch() }
+        }
+    }
+    /// The toolbar search field. Searching covers the whole database (UX.md, Search), or
+    /// the recycle bin while it is selected.
+    public var searchText: String = "" {
+        didSet { if searchText != oldValue { scheduleSearch() } }
+    }
     /// Table sort order (Table's `sortOrder` binding).
-    public var sortOrder: [KeyPathComparator<EntryRow>] = [KeyPathComparator(\EntryRow.title)]
+    public var sortOrder: [KeyPathComparator<EntryRow>] = [KeyPathComparator(\EntryRow.title)] {
+        didSet { recompute() }
+    }
     /// The rows the table shows for the current selection, search and sort.
     public private(set) var visibleEntries: [EntryRow]
     /// The selected entry.
-    public var selectedEntryID: EntryRow.ID?
+    public var selectedEntryID: EntryRow.ID? {
+        didSet { if selectedEntryID != oldValue { updateDetail() } }
+    }
     /// The detail of the selected entry.
     public private(set) var detail: EntryDetailModel?
+    /// True while a search runs in the core.
+    public private(set) var isSearching = false
 
-    /// A library over fixed rows (previews, snapshots, tests).
+    /// Every entry, recycle bin included (snapshots, no secrets).
+    @ObservationIgnored private var allRows: [EntryRow]
+    /// Ids matching `searchText`; nil while the search field is empty.
+    @ObservationIgnored private var searchMatches: Set<String>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var searchGeneration = 0
+    @ObservationIgnored private let vault: Vault?
+    @ObservationIgnored private let services: SessionServices?
+
+    /// A library over fixed rows (previews, snapshots, tests). Search, smart lists and sort
+    /// work on the rows; there is no entry detail.
     public init(groups: [GroupNode] = [], tags: [String] = [], entries: [EntryRow] = []) {
         self.groups = groups
-        self.tags = tags
-        self.visibleEntries = entries
-        // TODO(wave1): built from a vault snapshot; recompute visibleEntries when
-        // selection, searchText or sortOrder change; detail follows selectedEntryID.
+        self.allRows = entries
+        let counts = LibraryFilter.tagCounts(entries)
+        self.tagCounts = counts
+        self.tags = tags.isEmpty ? Self.sortedTags(counts) : tags
+        self.visibleEntries = []
+        self.vault = nil
+        self.services = nil
+        recompute()
+    }
+
+    /// The library of an unlocked vault.
+    init(vault: Vault, snapshot: LibrarySnapshot, services: SessionServices) {
+        self.vault = vault
+        self.services = services
+        self.groups = snapshot.groups
+        self.allRows = snapshot.rows
+        let counts = LibraryFilter.tagCounts(snapshot.rows)
+        self.tagCounts = counts
+        self.tags = Self.sortedTags(counts)
+        self.visibleEntries = []
+        recompute()
+    }
+
+    private static func sortedTags(_ counts: [String: Int]) -> [String] {
+        counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Selects the entry with `id` (and shows its detail).
+    public func select(entry id: EntryRow.ID?) {
+        selectedEntryID = id
+    }
+
+    /// Runs the search for the current `searchText` now and waits for it. The search field
+    /// starts the same work by itself; tests and "find next" await this.
+    public func refreshSearch() async {
+        scheduleSearch()
+        await searchTask?.value
+    }
+
+    /// Starts a search for the current text; an older one still running is dropped.
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        searchGeneration += 1
+        let generation = searchGeneration
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            searchTask = nil
+            searchMatches = nil
+            isSearching = false
+            recompute()
+            return
+        }
+        isSearching = true
+        let includeProtected = services?.settings.searchProtected ?? false
+        let inBin = selection == .smart(.recycleBin)
+        searchTask = Task { [weak self, vault, allRows] in
+            let matches: Set<String>
+            if let vault {
+                let options = SearchOptions(
+                    includeProtected: includeProtected, includeRecycleBin: inBin)
+                let ids = try? await offMain {
+                    try vault.entries(query: query, options: options).map(\.id)
+                }
+                matches = Set(ids ?? [])
+            } else {
+                matches = LibraryFilter.localMatches(allRows, query: query)
+            }
+            // A newer search, or a lock, made this one stale.
+            guard let self, generation == self.searchGeneration else { return }
+            self.searchMatches = matches
+            self.isSearching = false
+            self.recompute()
+        }
+    }
+
+    private func recompute() {
+        let now = services?.now() ?? .now
+        let rows: [EntryRow]
+        if let matches = searchMatches, !searchText.isEmpty {
+            rows = LibraryFilter.searchScope(allRows, for: selection).filter {
+                matches.contains($0.id)
+            }
+        } else {
+            rows = LibraryFilter.rows(allRows, for: selection, now: now)
+        }
+        visibleEntries = rows.sorted(using: sortOrder)
+    }
+
+    private func updateDetail() {
+        detail?.discard()
+        detail = nil
+        guard let id = selectedEntryID, let vault, let services else { return }
+        detail = EntryDetailModel(vault: vault, entryID: id, services: services)
+    }
+
+    /// Drops every snapshot and revealed value (lock).
+    func discard() {
+        searchTask?.cancel()
+        searchGeneration += 1
+        detail?.discard()
+        detail = nil
+        allRows = []
+        searchMatches = nil
+        visibleEntries = []
+        groups = []
+        tags = []
+        tagCounts = [:]
     }
 }

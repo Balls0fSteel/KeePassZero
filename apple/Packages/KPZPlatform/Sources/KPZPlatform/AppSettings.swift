@@ -11,7 +11,7 @@ public final class AppSettings {
     public enum Key: String, CaseIterable, Sendable {
         case idleLockMinutes, lockOnSleep, lockOnScreenLock, lockOnUserSwitch
         case clipboardSeconds, recentListEnabled, quickUnlockDays, searchProtected
-        case blockScreenCapture
+        case blockScreenCapture, quickUnlockDatabases
     }
 
     /// Lock after this many minutes without input; 0 turns the idle lock off.
@@ -35,6 +35,14 @@ public final class AppSettings {
         didSet { save(.blockScreenCapture, blockScreenCapture) }
     }
 
+    /// The databases (recent-list ids) with quick unlock turned on. Off by default for
+    /// every database (D13); see `quickUnlockEnabled(for:)`.
+    public private(set) var quickUnlockDatabases: Set<UUID> {
+        didSet {
+            save(.quickUnlockDatabases, quickUnlockDatabases.map(\.uuidString).sorted())
+        }
+    }
+
     @ObservationIgnored private let defaults: UserDefaults
 
     /// Reads the settings from `defaults`; missing keys take the defaults.
@@ -55,6 +63,28 @@ public final class AppSettings {
         quickUnlockDays = int(.quickUnlockDays, 7)
         searchProtected = bool(.searchProtected, false)
         blockScreenCapture = bool(.blockScreenCapture, false)
+        let ids = defaults.stringArray(forKey: Key.quickUnlockDatabases.rawValue) ?? []
+        quickUnlockDatabases = Set(ids.compactMap(UUID.init(uuidString:)))
+    }
+
+    /// Whether quick unlock is turned on for the database `id`.
+    public func quickUnlockEnabled(for id: UUID) -> Bool {
+        quickUnlockDatabases.contains(id)
+    }
+
+    /// Turns quick unlock on or off for the database `id`. Turning it off does not remove the
+    /// stored blob; the caller also calls `QuickUnlockStore.remove(for:)` (D20).
+    public func setQuickUnlockEnabled(_ enabled: Bool, for id: UUID) {
+        if enabled {
+            quickUnlockDatabases.insert(id)
+        } else {
+            quickUnlockDatabases.remove(id)
+        }
+    }
+
+    /// The quick-unlock lifetime as a time interval (`quickUnlockDays` days).
+    public var quickUnlockMaxAge: TimeInterval {
+        TimeInterval(max(0, quickUnlockDays)) * 24 * 60 * 60
     }
 
     /// The clipboard delay as a Duration, or nil when clearing is off.

@@ -5,8 +5,8 @@ import SwiftUI
 /// Password, key file, Touch ID, error, progress.
 public struct UnlockView: View {
     @Bindable var session: DatabaseSession
-    /// Called by the Touch ID button; the app wires quick unlock (shown only when the form's
-    /// `canQuickUnlock` is true).
+    /// Replaces what the Touch ID button does (previews); nil runs the session's quick
+    /// unlock. The button shows only when the form's `canQuickUnlock` is true.
     var onQuickUnlock: (() -> Void)?
 
     @FocusState private var passwordFocused: Bool
@@ -43,7 +43,11 @@ public struct UnlockView: View {
 
                 if form.canQuickUnlock {
                     Button {
-                        onQuickUnlock?()
+                        if let onQuickUnlock {
+                            onQuickUnlock()
+                        } else {
+                            Task { await session.quickUnlock() }
+                        }
                     } label: {
                         Label(L("Unlock with Touch ID"), systemImage: "touchid")
                     }
@@ -87,7 +91,10 @@ public struct UnlockView: View {
         .frame(width: 340)
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { passwordFocused = true }
+        .onAppear {
+            passwordFocused = true
+            session.refreshQuickUnlockButton()  // expiry moves with the clock
+        }
         .fileImporter(
             isPresented: $isPickingKeyFile, allowedContentTypes: [.item],
             allowsMultipleSelection: false

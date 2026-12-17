@@ -17,8 +17,14 @@ public final class UnlockModel {
     public var errorMessage: String?
     /// True while the KDF runs.
     public var isBusy: Bool = false
-    /// Touch ID button shown (quick unlock on and available for this database).
+    /// Touch ID button shown (quick unlock on and available for this database). Kept
+    /// current by the session.
     public var canQuickUnlock: Bool = false
+    /// Why the last attempt failed; nil when it did not (or was cancelled).
+    public internal(set) var failure: UnlockFailure?
+
+    /// Set by the session: what `cancel()` does.
+    @ObservationIgnored var cancelHandler: (@MainActor () -> Void)?
 
     public init() {}
 
@@ -26,12 +32,18 @@ public final class UnlockModel {
     public func reset() {
         password = ""
         errorMessage = nil
+        failure = nil
         isBusy = false
+    }
+
+    /// Shows `failure` (nil clears the message).
+    func show(_ failure: UnlockFailure?) {
+        self.failure = failure
+        errorMessage = failure?.message
     }
 
     /// Cancels a running unlock.
     public func cancel() {
-        // TODO(wave1): forward to the session's cancelUnlock().
-        isBusy = false
+        if let cancelHandler { cancelHandler() } else { isBusy = false }
     }
 }

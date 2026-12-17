@@ -29,17 +29,20 @@ public struct RecentDatabase: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
-/// The ordered recent list (newest first), persisted in UserDefaults.
+/// The ordered recent list (newest first), persisted in UserDefaults as JSON.
 @MainActor
 @Observable
 public final class RecentDatabases {
     /// The list, newest first. Empty while disabled.
     public private(set) var items: [RecentDatabase] = []
 
-    /// When false nothing is stored and the stored list is cleared.
+    /// When false nothing is stored and the stored list is cleared. Turning it on again
+    /// starts with an empty list.
     public var isEnabled: Bool {
         didSet {
-            // TODO(wave1): persist; clear items and the stored list when turned off.
+            guard isEnabled != oldValue else { return }
+            defaults.set(isEnabled, forKey: enabledKey)
+            if !isEnabled { clear() }
         }
     }
 
@@ -48,34 +51,74 @@ public final class RecentDatabases {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let key: String
+    @ObservationIgnored private var enabledKey: String { key + ".enabled" }
 
     /// - Parameters:
     ///   - defaults: where the list lives (tests pass their own suite).
     ///   - key: the UserDefaults key.
     ///   - limit: the most entries kept.
+    ///   - isEnabled: used when nothing is stored yet; a stored choice wins (the app keeps
+    ///     it in step with `AppSettings.recentListEnabled`).
     public init(
         defaults: UserDefaults = .standard, key: String = "recentDatabases", limit: Int = 10,
         isEnabled: Bool = true
     ) {
         self.defaults = defaults
         self.key = key
-        self.limit = limit
-        self.isEnabled = isEnabled
-        // TODO(wave1): load items from defaults (JSON), drop undecodable data quietly.
+        self.limit = max(0, limit)
+        let enabled = defaults.object(forKey: key + ".enabled") as? Bool ?? isEnabled
+        self.isEnabled = enabled
+        guard enabled else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        // Undecodable data (an older format, damage) is dropped quietly: the list is a
+        // convenience, and the bookmarks in it can be made again by opening the file.
+        if let data = defaults.data(forKey: key),
+            let decoded = try? JSONDecoder().decode([RecentDatabase].self, from: data)
+        {
+            items = Array(decoded.prefix(self.limit))
+        }
+    }
+
+    /// The entry with `id`, if any.
+    public func item(id: UUID) -> RecentDatabase? {
+        items.first { $0.id == id }
     }
 
     /// Adds or moves `database` to the top (matched by id), trims to `limit`, persists.
+    /// Does nothing while disabled.
     public func record(_ database: RecentDatabase) {
-        // TODO(wave1): implement and persist.
+        guard isEnabled else { return }
+        var list = items.filter { $0.id != database.id }
+        list.insert(database, at: 0)
+        items = Array(list.prefix(limit))
+        save()
+    }
+
+    /// Replaces the stored bookmark of an entry (after `BookmarkStore.refreshIfStale`),
+    /// keeping its place in the list.
+    public func updateBookmark(id: UUID, bookmark: Data) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].bookmark = bookmark
+        save()
     }
 
     /// Removes one entry.
     public func remove(id: UUID) {
-        // TODO(wave1): implement and persist.
+        let before = items.count
+        items.removeAll { $0.id == id }
+        if items.count != before { save() }
     }
 
     /// Removes every entry.
     public func clear() {
-        // TODO(wave1): implement and persist.
+        items = []
+        defaults.removeObject(forKey: key)
+    }
+
+    private func save() {
+        guard isEnabled, let data = try? JSONEncoder().encode(items) else { return }
+        defaults.set(data, forKey: key)
     }
 }

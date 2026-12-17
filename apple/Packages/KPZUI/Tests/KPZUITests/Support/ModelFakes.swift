@@ -1,0 +1,119 @@
+// Fakes and fixtures for the model tests: files read directly, bookmarks as paths, quick
+// unlock "material" that is the password (test only), a settable clock.
+
+import Foundation
+import KPZCore
+import KPZPlatform
+import Synchronization
+
+@testable import KPZUI
+
+/// The repository's `tests/fixtures`, found from this file's path.
+func fixtureURL(_ name: String) -> URL {
+    var url = URL(filePath: #filePath)
+    // This file, Support, KPZUITests, Tests, KPZUI, Packages, apple.
+    for _ in 0..<7 { url.deleteLastPathComponent() }
+    return url.appending(path: "tests/fixtures/\(name)")
+}
+
+/// KDBX 4.0, AES-KDF 10 rounds: entry `test entry` / `jdoe`, password `hunter2`.
+let fastFixture = "k40_aeskdf10_aes_pw.kdbx"
+let fastPassword = "demopass"
+/// KDBX 4.1, one-time codes with the RFC 6238 seeds, references.
+let otpFixture = "gen_k41_chacha20_argon2id_pw_otp_refs.kdbx"
+let otpPassword = "fixturepass"
+/// Two entries and one in the recycle bin.
+let binFixture = "k40_argon2d_aes_pw_recyclebin.kdbx"
+
+/// Reads files directly; a bookmark is the file's path.
+final class FakeFileAccess: DatabaseFileAccess {
+    private let state = Mutex<(reads: Int, delay: Duration?)>((0, nil))
+
+    var reads: Int { state.withLock { $0.reads } }
+
+    /// Every read waits this long first (to catch an unlock in flight).
+    func setDelay(_ delay: Duration?) { state.withLock { $0.delay = delay } }
+
+    func read(_ url: URL) async throws -> Data {
+        let delay = state.withLock { s -> Duration? in
+            s.reads += 1
+            return s.delay
+        }
+        if let delay { try await Task.sleep(for: delay) }
+        return try Data(contentsOf: url)
+    }
+
+    func makeBookmark(for url: URL) -> Data? { Data(url.path.utf8) }
+
+    func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
+        ResolvedBookmark(url: URL(filePath: String(decoding: bookmark, as: UTF8.self)), isStale: false)
+    }
+}
+
+/// Quick unlock against the real core, with the password standing in for the material.
+struct FakeQuickUnlockClient: QuickUnlockClient {
+    var password: String
+    var isSupported: Bool { true }
+
+    func material(of vault: Vault) throws -> Data { Data(("material:" + password).utf8) }
+
+    func open(bytes: Data, material: Data, cancel: CancelToken?) throws -> Vault {
+        let text = String(decoding: material, as: UTF8.self)
+        guard text.hasPrefix("material:") else { throw VaultError.WrongKey }
+        return try Vault.open(
+            bytes: bytes, credentials: .password(String(text.dropFirst(9))), cancel: cancel)
+    }
+}
+
+/// A clock tests move by hand.
+final class TestClock: Sendable {
+    private let time: Mutex<Date>
+    init(_ date: Date) { time = Mutex(date) }
+    var now: Date { time.withLock { $0 } }
+    func set(_ date: Date) { time.withLock { $0 = date } }
+    func advance(days: Double) { time.withLock { $0 = $0.addingTimeInterval(days * 86_400) } }
+}
+
+/// An app model over fakes and a fresh defaults suite.
+@MainActor
+struct TestApp {
+    let app: AppModel
+    let clipboard: InMemoryClipboard
+    let store: InMemoryQuickUnlockStore
+    let files: FakeFileAccess
+    let clock: TestClock
+    let defaults: UserDefaults
+
+    init(
+        quickUnlockPassword: String = fastPassword, quickUnlockAvailable: Bool = true,
+        quickUnlockClient: (any QuickUnlockClient)? = nil,
+        now: Date = Date(unixSeconds: 1_700_000_000)
+    ) {
+        let suite = "KPZUITests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defaults.removePersistentDomain(forName: suite)
+        self.defaults = defaults
+        clipboard = InMemoryClipboard()
+        store = InMemoryQuickUnlockStore(isAvailable: quickUnlockAvailable)
+        files = FakeFileAccess()
+        let clock = TestClock(now)
+        self.clock = clock
+        app = AppModel(
+            settings: AppSettings(defaults: defaults),
+            recents: RecentDatabases(defaults: defaults), clipboard: clipboard,
+            quickUnlock: store, bookmarks: BookmarkStore(), fileReader: FileReader(),
+            quickUnlockClient: quickUnlockClient
+                ?? FakeQuickUnlockClient(password: quickUnlockPassword),
+            files: files, defaults: defaults, now: { clock.now })
+    }
+
+    /// Opens and unlocks a fixture; returns the session.
+    func unlocked(_ name: String = fastFixture, password: String = fastPassword) async
+        -> DatabaseSession
+    {
+        let session = app.open(url: fixtureURL(name))
+        session.unlockForm.password = password
+        await session.unlock()
+        return session
+    }
+}

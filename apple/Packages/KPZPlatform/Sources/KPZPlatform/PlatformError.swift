@@ -18,6 +18,8 @@ public enum PlatformError: Error, Sendable, Equatable {
     case notFound
     /// The user cancelled (for example the Touch ID prompt).
     case cancelled
+    /// Biometric authentication failed (the prompt gave up after failed attempts).
+    case authenticationFailed
     /// The keychain or the Secure Enclave reported an error.
     case keychainFailed
     /// Not built yet (wave-0 stub).

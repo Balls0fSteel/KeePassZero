@@ -5,7 +5,7 @@ import SwiftUI
 /// The selected entry's fields: copy and reveal per field, one-time code, notes, tags.
 public struct EntryDetailView: View {
     var detail: EntryDetailModel?
-    /// The entry's tags (from the table row; the detail model carries none).
+    /// Tags to show instead of the model's (previews); empty means the model's tags.
     var tags: [String]
 
     public init(detail: EntryDetailModel?, tags: [String] = []) {
@@ -34,14 +34,27 @@ public struct EntryDetailView: View {
                             copy: { detail.copyOneTimeCode() })
                         Divider()
                     }
-                    if !tags.isEmpty {
-                        TagsRow(tags: tags)
+                    let shownTags = tags.isEmpty ? detail.tags : tags
+                    if !shownTags.isEmpty {
+                        TagsRow(tags: shownTags)
                     }
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Color(nsColor: .textBackgroundColor))
+            .overlay(alignment: .bottom) {
+                if let notice = detail.lastCopy {
+                    CopyNoticeView(notice: notice)
+                        .padding(.bottom, 16)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.default, value: detail.lastCopy)
+            // A new model per selected entry: the code timer runs only while it is shown.
+            .id(ObjectIdentifier(detail))
+            .onAppear { detail.startOneTimeCodeUpdates() }
+            .onDisappear { detail.stopOneTimeCodeUpdates() }
         } else {
             ContentUnavailableView(
                 L("No Entry Selected"), systemImage: "key",
@@ -186,5 +199,30 @@ struct TagsRow: View {
                 .textSelection(.enabled)
         }
         .padding(.vertical, 10)
+    }
+}
+
+/// "Password copied. Clears in 30 s." The one custom surface allowed by D9.
+struct CopyNoticeView: View {
+    let notice: CopyNotice
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Label {
+                if let clearsAt = notice.clearsAt {
+                    let seconds = max(0, Int(clearsAt.timeIntervalSince(context.date).rounded(.up)))
+                    Text(L("\(notice.label) copied. Clears in \(seconds) s."))
+                } else {
+                    Text(L("\(notice.label) copied."))
+                }
+            } icon: {
+                Image(systemName: "doc.on.clipboard").accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .capsule)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }

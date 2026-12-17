@@ -1,0 +1,170 @@
+// The seams between the models and the outside: reading files (KPZPlatform), running core
+// calls off the main actor, quick-unlock material (FFI, D20) and the words for failures.
+// Tests replace the file access, the quick-unlock client and the clock with fakes.
+
+import Foundation
+import KPZCore
+import KPZPlatform
+
+// MARK: - Off the main actor
+
+/// Runs a synchronous core call on a background thread. `Vault` is thread-safe behind its
+/// own mutex, so any task may call it; the KDF and searches must not block the main actor.
+func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+    try await Task.detached(priority: .userInitiated) { try body() }.value
+}
+
+// MARK: - Files
+
+/// How the models reach files: bookmarks and coordinated reads.
+protocol DatabaseFileAccess: Sendable {
+    /// Reads a whole file (database or key file), opening security-scoped access around it.
+    func read(_ url: URL) async throws -> Data
+    /// A bookmark for a file the user picked; nil when the system refuses one.
+    func makeBookmark(for url: URL) -> Data?
+    /// Resolves a stored bookmark.
+    func resolve(_ bookmark: Data) throws -> ResolvedBookmark
+}
+
+/// The real access: `BookmarkStore` and `FileReader` from KPZPlatform.
+struct PlatformFileAccess: DatabaseFileAccess {
+    var bookmarks: BookmarkStore
+    var reader: FileReader
+
+    func read(_ url: URL) async throws -> Data {
+        // A URL from the open panel or a resolved bookmark is security-scoped; others
+        // (tests, files inside the container) are readable without it.
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return try await reader.read(url).data
+    }
+
+    func makeBookmark(for url: URL) -> Data? {
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return try? bookmarks.makeBookmark(for: url)
+    }
+
+    func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
+        try bookmarks.resolve(bookmark)
+    }
+}
+
+/// True when two URLs name the same file: the same file-system object where the system can
+/// tell, else the same resolved path.
+func sameFile(_ a: URL, _ b: URL) -> Bool {
+    let pathA = a.standardizedFileURL.resolvingSymlinksInPath().path
+    let pathB = b.standardizedFileURL.resolvingSymlinksInPath().path
+    if pathA == pathB { return true }
+    let key: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+    guard let idA = try? a.resourceValues(forKeys: key).fileResourceIdentifier,
+        let idB = try? b.resourceValues(forKeys: key).fileResourceIdentifier
+    else { return false }
+    return idA.isEqual(idB)
+}
+
+// MARK: - Quick unlock material (D20)
+
+/// The core side of quick unlock: the secret material of an unlocked vault, and opening a
+/// file from it. Kept behind this protocol so tests use a fake and the FFI can change.
+protocol QuickUnlockClient: Sendable {
+    /// False while the core offers no quick-unlock material (then the feature is hidden).
+    var isSupported: Bool { get }
+    /// The material to keep for `vault` (composite key, transformed key, KDF fingerprint).
+    /// Secret: it goes straight to the `QuickUnlockStore`.
+    func material(of vault: Vault) throws -> Data
+    /// Opens `bytes` with `material`. Runs the KDF only when the file's KDF changed.
+    func open(bytes: Data, material: Data, cancel: CancelToken?) throws -> Vault
+    /// True when `vault`, opened with `open(bytes:material:cancel:)`, had to run the KDF
+    /// because the file's KDF changed: the stored material should be refreshed.
+    func materialIsStale(after vault: Vault) -> Bool
+}
+
+extension QuickUnlockClient {
+    func materialIsStale(after vault: Vault) -> Bool { false }
+}
+
+/// The binding to the core: `quickUnlockMaterial()` and `Vault.openWithQuickUnlock` (D20).
+struct CoreQuickUnlockClient: QuickUnlockClient {
+    var isSupported: Bool { true }
+
+    func material(of vault: Vault) throws -> Data {
+        try vault.quickUnlockMaterial()
+    }
+
+    func open(bytes: Data, material: Data, cancel: CancelToken?) throws -> Vault {
+        try Vault.openWithQuickUnlock(bytes: bytes, material: material, cancel: cancel)
+    }
+
+    func materialIsStale(after vault: Vault) -> Bool {
+        (try? vault.unlockPath()) == .quickUnlockWithKdf
+    }
+}
+
+// MARK: - Failures in words
+
+/// Why an unlock failed, in words the user can act on (UX.md, Unlock form). No case carries
+/// data, so a message never holds a path, a name or a secret.
+public enum UnlockFailure: Sendable, Equatable {
+    case wrongKey
+    case invalidKeyFile
+    case noCredentials
+    case notKeePass
+    case damaged
+    case unsupported
+    case tooLarge
+    case noAccess
+    case unreadable
+    case quickUnlockExpired
+    case quickUnlockFailed
+    case other
+
+    /// The text the unlock form shows.
+    public var message: String {
+        switch self {
+        case .wrongKey: String(localized: "Wrong password or key file.", bundle: .module)
+        case .invalidKeyFile: String(localized: "This key file cannot be used.", bundle: .module)
+        case .noCredentials: String(localized: "Enter the password or choose a key file.", bundle: .module)
+        case .notKeePass: String(localized: "This is not a KeePass database.", bundle: .module)
+        case .damaged: String(localized: "This file is damaged.", bundle: .module)
+        case .unsupported: String(localized: "This format is not supported.", bundle: .module)
+        case .tooLarge: String(localized: "This database is too large to open.", bundle: .module)
+        case .noAccess:
+            String(localized: "KeePassZero has no access to this file. Open it again.", bundle: .module)
+        case .unreadable: String(localized: "The file could not be read.", bundle: .module)
+        case .quickUnlockExpired:
+            String(localized: "Quick unlock has expired. Enter the password.", bundle: .module)
+        case .quickUnlockFailed:
+            String(localized: "Quick unlock did not work. Enter the password.", bundle: .module)
+        case .other: String(localized: "The database could not be opened.", bundle: .module)
+        }
+    }
+
+    /// The failure for `error`; nil when the user cancelled (no message then).
+    static func from(_ error: any Error) -> UnlockFailure? {
+        if let error = error as? VaultError {
+            switch error {
+            case .WrongKey: return .wrongKey
+            case .InvalidKeyFile: return .invalidKeyFile
+            case .NoCredentials: return .noCredentials
+            case .NotKdbx: return .notKeePass
+            case .Damaged: return .damaged
+            case .Unsupported, .UpgradeRequired: return .unsupported
+            case .TooLarge: return .tooLarge
+            case .Cancelled: return nil
+            default: return .other
+            }
+        }
+        if let error = error as? PlatformError {
+            switch error {
+            case .accessDenied, .bookmarkFailed: return .noAccess
+            case .readFailed, .notFound: return .unreadable
+            case .cancelled: return nil
+            default: return .other
+            }
+        }
+        if error is CancellationError { return nil }
+        if (error as NSError).domain == NSCocoaErrorDomain { return .unreadable }
+        return .other
+    }
+}

@@ -21,10 +21,7 @@ public struct LibraryView: View {
             EntryTableView(library: library)
                 .navigationSplitViewColumnWidth(min: 340, ideal: 520)
         } detail: {
-            EntryDetailView(
-                detail: library.detail,
-                tags: library.visibleEntries.first { $0.id == library.selectedEntryID }?.tags
-                    ?? [])
+            EntryDetailView(detail: library.detail)
         }
         .searchable(text: $library.searchText, prompt: Text(L("Search")))
         .toolbar {

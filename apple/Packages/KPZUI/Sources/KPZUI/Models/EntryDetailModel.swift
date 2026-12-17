@@ -2,6 +2,8 @@
 // copied with the clipboard rules, one-time code with its countdown.
 
 import Foundation
+import KPZCore
+import KPZPlatform
 import Observation
 
 /// One field row in the detail column.
@@ -24,6 +26,21 @@ public struct FieldRow: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
+/// The last copy, for the "copied, clears in 30 s" notice.
+public struct CopyNotice: Sendable, Equatable, Identifiable {
+    public var id: UUID
+    /// What was copied ("Password", "User Name", "One-Time Code", ...).
+    public var label: String
+    /// When the clipboard is cleared; nil when clearing is off.
+    public var clearsAt: Date?
+
+    public init(id: UUID = UUID(), label: String, clearsAt: Date?) {
+        self.id = id
+        self.label = label
+        self.clearsAt = clearsAt
+    }
+}
+
 /// Detail of one entry.
 @MainActor
 @Observable
@@ -33,30 +50,218 @@ public final class EntryDetailModel {
     public private(set) var fields: [FieldRow]
     /// Fields currently revealed.
     public private(set) var revealed: Set<FieldRow.ID> = []
+    /// The entry's tags.
+    public private(set) var tags: [String]
+    /// Group names from the root down to the entry's group.
+    public private(set) var groupPath: [String] = []
+    /// Attachment names.
+    public private(set) var attachments: [String] = []
+    public private(set) var created: Date?
+    public private(set) var modified: Date?
+    public private(set) var expires: Date?
+    /// True when the entry has one-time-code settings.
+    public private(set) var hasOneTimeCode: Bool = false
     /// The current one-time code, when the entry has one.
     public private(set) var oneTimeCode: String?
     /// Seconds until the code changes.
     public private(set) var secondsLeft: Int?
+    /// The code's period in seconds (30 for most); nil for counter-based codes.
+    public private(set) var oneTimeCodePeriod: Int?
+    /// The last copy, for a notice; cleared when the clipboard is.
+    public private(set) var lastCopy: CopyNotice?
 
-    public init(entryID: String, title: String, fields: [FieldRow] = []) {
+    @ObservationIgnored private let vault: Vault?
+    @ObservationIgnored private let services: SessionServices?
+    @ObservationIgnored private var codeTimer: Task<Void, Never>?
+    @ObservationIgnored private var noticeTimer: Task<Void, Never>?
+
+    /// A detail over fixed rows (previews, snapshots). Reveal only toggles; copies do
+    /// nothing.
+    public init(entryID: String, title: String, fields: [FieldRow] = [], tags: [String] = []) {
         self.entryID = entryID
         self.title = title
         self.fields = fields
+        self.tags = tags
+        self.vault = nil
+        self.services = nil
     }
 
-    /// Shows or hides a concealed field's value (fetched with `vault.reveal` on demand).
+    /// The detail of entry `entryID` from an unlocked vault; nil when it cannot be read.
+    init?(vault: Vault, entryID: String, services: SessionServices) {
+        guard let detail = try? vault.entry(id: entryID) else { return nil }
+        self.entryID = entryID
+        self.vault = vault
+        self.services = services
+        self.title = detail.title ?? ""
+        self.fields = Self.rows(detail.fields)
+        self.tags = detail.tags
+        self.groupPath = detail.groupPath
+        self.attachments = detail.attachments.map(\.name)
+        self.created = detail.created.map(Date.init(unixSeconds:))
+        self.modified = detail.modified.map(Date.init(unixSeconds:))
+        self.expires = detail.expiresAt.map(Date.init(unixSeconds:))
+        self.hasOneTimeCode = hasOneTimeCodeField(detail.fields.map(\.name))
+        if hasOneTimeCode { refreshOneTimeCode() }
+    }
+
+    /// Standard keys and the labels shown for them, in display order.
+    static let standardLabels: [(key: String, label: String)] = [
+        ("UserName", String(localized: "User Name", bundle: .module)),
+        ("Password", String(localized: "Password", bundle: .module)),
+        ("URL", String(localized: "URL", bundle: .module)),
+    ]
+
+    /// Rows for the detail column: user name, password, URL, then custom fields in file
+    /// order, then notes. The title is the header, not a row; one-time-code settings show as
+    /// the code. Empty fields are left out.
+    static func rows(_ fields: [FieldInfo]) -> [FieldRow] {
+        func row(_ field: FieldInfo, label: String) -> FieldRow {
+            let concealed = field.protected || field.sensitive
+            return FieldRow(
+                id: field.name, label: label, value: concealed ? nil : field.value,
+                isConcealed: concealed)
+        }
+        let byName = Dictionary(fields.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        var out: [FieldRow] = []
+        for (key, label) in standardLabels {
+            if let field = byName[key], field.hasValue { out.append(row(field, label: label)) }
+        }
+        let standard: Set<String> = ["Title", "UserName", "Password", "URL", "Notes"]
+        for field in fields
+        where !standard.contains(field.name) && field.hasValue
+            && !hasOneTimeCodeField([field.name]) && field.name != "TOTP Settings"
+            && !field.name.hasPrefix("TimeOtp-") && !field.name.hasPrefix("HmacOtp-")
+        {
+            out.append(row(field, label: field.name))
+        }
+        if let notes = byName["Notes"], notes.hasValue {
+            out.append(row(notes, label: String(localized: "Notes", bundle: .module)))
+        }
+        return out
+    }
+
+    // MARK: Reveal
+
+    /// Shows or hides a concealed field's value. Showing fetches it with `vault.reveal`;
+    /// hiding forgets it.
     public func reveal(_ field: FieldRow.ID) {
-        // TODO(wave1): fetch the value; forget it again when hidden.
-        if revealed.contains(field) { revealed.remove(field) } else { revealed.insert(field) }
+        if revealed.contains(field) {
+            hide(field)
+            return
+        }
+        guard let index = fields.firstIndex(where: { $0.id == field }) else { return }
+        if let vault {
+            guard fields[index].isConcealed,
+                let value = try? vault.revealString(id: entryID, field: field)
+            else { return }
+            fields[index].value = value
+        }
+        revealed.insert(field)
     }
 
-    /// Copies a field's value with the clipboard rules (concealed, cleared after the delay).
+    /// Hides one field again.
+    public func hide(_ field: FieldRow.ID) {
+        revealed.remove(field)
+        if vault != nil, let index = fields.firstIndex(where: { $0.id == field }),
+            fields[index].isConcealed
+        {
+            fields[index].value = nil
+        }
+    }
+
+    /// Hides every revealed field (selection change, lock, losing focus).
+    public func concealAll() {
+        for field in revealed { hide(field) }
+    }
+
+    // MARK: Copy
+
+    /// Copies a field's value (references resolved) with the clipboard rules: concealed,
+    /// this device only, cleared after `AppSettings.clipboardClearAfter`.
     public func copy(_ field: FieldRow.ID) {
-        // TODO(wave1): vault.resolve, ClipboardService.copy(secret:clearAfter:).
+        guard let vault, let services,
+            let value = try? vault.resolve(id: entryID, field: field)
+        else { return }
+        let label = fields.first { $0.id == field }?.label ?? field
+        put(value, label: label, services: services)
     }
 
-    /// Copies the current one-time code.
+    /// Command-C.
+    public func copyPassword() { copy("Password") }
+    /// Command-B.
+    public func copyUserName() { copy("UserName") }
+    /// Command-U.
+    public func copyURL() { copy("URL") }
+
+    /// Copies the current one-time code (Option-Command-C).
     public func copyOneTimeCode() {
-        // TODO(wave1)
+        guard let vault, let services,
+            let code = try? vault.totp(id: entryID, at: services.now())
+        else { return }
+        put(Data(code.code.utf8), label: String(localized: "One-Time Code", bundle: .module), services: services)
+    }
+
+    private func put(_ value: Data, label: String, services: SessionServices) {
+        let clearAfter = services.settings.clipboardClearAfter
+        services.clipboard.copy(secret: value, clearAfter: clearAfter)
+        let clearsAt = clearAfter.map { services.now().addingTimeInterval(Self.seconds($0)) }
+        lastCopy = CopyNotice(label: label, clearsAt: clearsAt)
+        noticeTimer?.cancel()
+        if let clearAfter {
+            noticeTimer = Task { [weak self] in
+                try? await Task.sleep(for: clearAfter)
+                guard !Task.isCancelled else { return }
+                self?.lastCopy = nil
+            }
+        }
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let parts = duration.components
+        return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+    }
+
+    // MARK: One-time code
+
+    /// Reads the code for the current time.
+    public func refreshOneTimeCode() {
+        guard let vault, let services, hasOneTimeCode,
+            let code = try? vault.totp(id: entryID, at: services.now())
+        else {
+            oneTimeCode = nil
+            secondsLeft = nil
+            return
+        }
+        oneTimeCode = code.code
+        oneTimeCodePeriod = code.period > 0 ? Int(code.period) : nil
+        secondsLeft = code.period > 0 ? Int(code.remaining) : nil
+    }
+
+    /// Refreshes the code every second while the detail is visible (onAppear).
+    public func startOneTimeCodeUpdates() {
+        guard hasOneTimeCode, codeTimer == nil else { return }
+        codeTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                self.refreshOneTimeCode()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    /// Stops the refresh (onDisappear) and forgets the code.
+    public func stopOneTimeCodeUpdates() {
+        codeTimer?.cancel()
+        codeTimer = nil
+    }
+
+    /// Drops revealed values, the code and the timers (selection change, lock).
+    func discard() {
+        stopOneTimeCodeUpdates()
+        noticeTimer?.cancel()
+        concealAll()
+        oneTimeCode = nil
+        secondsLeft = nil
+        lastCopy = nil
     }
 }

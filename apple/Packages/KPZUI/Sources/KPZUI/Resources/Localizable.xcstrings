@@ -2,6 +2,8 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "%@ copied.": {},
+    "%@ copied. Clears in %lld s.": {},
     "%lld days": {
       "extractionState": "manual",
       "localizations": {
@@ -145,6 +147,7 @@
         }
       }
     },
+    "Enter the password or choose a key file.": {},
     "Entries": {
       "extractionState": "manual",
       "localizations": {
@@ -277,6 +280,7 @@
         }
       }
     },
+    "KeePassZero has no access to this file. Open it again.": {},
     "Lock": {
       "extractionState": "manual",
       "localizations": {
@@ -409,6 +413,7 @@
         }
       }
     },
+    "Notes": {},
     "One-Time Code": {
       "extractionState": "manual",
       "localizations": {
@@ -508,6 +513,8 @@
         }
       }
     },
+    "Quick unlock did not work. Enter the password.": {},
+    "Quick unlock has expired. Enter the password.": {},
     "Recent Databases": {
       "extractionState": "manual",
       "localizations": {
@@ -706,6 +713,8 @@
         }
       }
     },
+    "The database could not be opened.": {},
+    "The file could not be read.": {},
     "This database is locked.": {
       "extractionState": "manual",
       "localizations": {
@@ -717,6 +726,11 @@
         }
       }
     },
+    "This database is too large to open.": {},
+    "This file is damaged.": {},
+    "This format is not supported.": {},
+    "This is not a KeePass database.": {},
+    "This key file cannot be used.": {},
     "This list has no entries.": {
       "extractionState": "manual",
       "localizations": {
@@ -804,6 +818,8 @@
           }
         }
       }
-    }
+    },
+    "Wrong password or key file.": {},
+    "unlock “\\(displayName)”": {}
   }
 }
