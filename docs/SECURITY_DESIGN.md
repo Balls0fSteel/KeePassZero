@@ -43,18 +43,44 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   buffers that are zeroized on drop.
 - Protected fields stay encrypted in RAM under a random per-session key and are decrypted
   only for a `reveal`, a copy, a fill, or a save.
+  As built (M3): each open vault has its own 32-byte `SessionKey`; a protected value is a
+  `Sealed` blob, ChaCha20 under that key with a nonce from a per-key 64-bit counter, so no
+  nonce repeats under one key. There is no authentication tag: this layer keeps plaintext
+  out of the heap and out of memory dumps; it is not storage encryption and needs no
+  integrity check. Values that move between vaults (merge, history copies) are resealed
+  under the receiving vault's key. Values of fields named like secrets are sealed even
+  when the file stores them unprotected, wherever they sit (also inside elements the model
+  keeps as unknown). Other unprotected field values and custom data values are held in
+  `Text` (a string wiped on drop).
 - Locking drops the vault: keys, XML and snapshots. The UI then holds only the file
   reference and the unlock form.
-- Core dumps are disabled for the app and the extension. Memory locking (`mlock`) for key
-  buffers is best-effort and belongs to the FFI crate, the only place `unsafe` is allowed.
-- Across the FFI, snapshots carry no secret values (D7). A revealed secret is returned as
-  bytes and held as briefly as the action needs.
+- Core dumps are disabled for the app and the extension (`hardenProcess()` in the FFI,
+  built in M3). Memory locking (`mlock`) for key buffers is best-effort and belongs to the
+  FFI crate, the only place `unsafe` is allowed; it is planned for M4.
+- Across the FFI, snapshots carry no secret values (D7); URLs in snapshots lose the
+  password part of their user info. A revealed secret, a generated password and the
+  text passed to the strength estimate cross as bytes (Swift `Data`) and are held as
+  briefly as the action needs. Secrets coming in (credentials, field values and
+  attachment bytes of edits) are lifted straight into wiping types, so every error path
+  wipes them.
 - Limit: a secret shown in a text field or typed by the user exists as a Swift string the
   runtime may copy. Password fields use the system's secure field; revealed values are
   cleared from view on lock and on losing focus where practical.
 - Limit: the gzip decoder and encoder (`flate2`) keep about 32 KiB of plaintext XML in
   internal buffers that are freed unwiped. Our own buffers are wiped, including when
   they grow.
+- Limit: a cancelled Argon2 run cannot be stopped from inside. Its worker thread runs to
+  the end, then wipes its copy of the composite key, the Argon2 memory and the result. At
+  most one such worker lives per process (a new run waits for it, still cancellable), and
+  `argon2_worker_running()` tells the app whether that material may still be in memory
+  after a lock.
+- Limit: still held as plain strings (not wiped): group names, tags, the database name and
+  description, field names, the strings in FFI snapshot records (titles, user names,
+  URLs), and a one-time code (a 30-second value) on its way to Swift. Attachments are
+  wiped on drop but not sealed; XML attribute values are plain strings. The XML parser
+  (`quick-xml`) may make short-lived unwiped copies of text that contains entity
+  references. Buffers UniFFI uses to pass a revealed value to Swift, and the Swift `Data`
+  or `String` that receives it, are not wiped.
 - Nothing secret is logged (see the hard rules in AGENTS.md). Release builds contain no
   debug output of entry data; error types cannot carry field values.
 

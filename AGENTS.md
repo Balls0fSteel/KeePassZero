@@ -5,9 +5,11 @@ A Rust core does all format, crypto and model work; each platform gets a native 
 Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
 Noncommercial 1.0.0.
 
-**Status: M1 (engine, read) built.** `kpz-kdbx` reads KDBX 3.1 and 4.x, `kpz-core` holds a
-read-only model, `kpz` lists and shows entries. Fuzz runs and a first CI run remain; see
-[PLAN.md](PLAN.md).
+**Status: M3 (core services and FFI) built.** `kpz-kdbx` reads KDBX 3.1/4.x and writes 4.1,
+`kpz-core` edits, merges, searches, resolves references, generates and rates passwords,
+makes one-time codes and matches URLs, `kpz-store` saves safely, `kpz` drives it all, and
+`kpz-ffi` with the `KPZCore` Swift package is the surface the apps will use. A first CI
+run remains (at the first push); next is M4, the Mac app. See [PLAN.md](PLAN.md).
 
 ## Read first
 
@@ -49,20 +51,26 @@ read-only model, `kpz` lists and shows entries. Fuzz runs and a first CI run rem
 - Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`; then the slow-KDF
   fixtures with `--release --run-ignored ignored-only`; `cargo fmt --all --check`;
   `cargo clippy --workspace --all-targets -- -D warnings` (CI uses `-D warnings`).
-- Headless test tool: `cargo run -p kpz-cli -- info|ls|show|create|edit|merge|passwd|verify
-  <file> ...` (bin `kpz`); test passwords go in with `--password-stdin`, never as
-  arguments; changes come as a script on stdin.
+- Headless test tool: `cargo run -p kpz-cli -- info|ls|show|create|edit|merge|passwd|verify|
+  search|totp <file> ...` and `generate`, `strength` without a file (bin `kpz`); test
+  passwords go in with `--password-stdin`, never as arguments; changes come as a script
+  on stdin.
 - Interop: `crates/cli/tests/interop.rs` runs against `keepassxc-cli` (installed on the
   development Mac as the Homebrew cask `keepassxc`); it skips itself when the tool is absent.
 - Fuzzing: `fuzz/` is its own workspace; `cargo +nightly fuzz run <target>` (see
   `fuzz/README.md`). Nightly and `cargo-fuzz` are installed on the development Mac.
-- Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree), `crates/core`
-  (model), `crates/cli` (`kpz`), `tests/fixtures` (corpus + `MANIFEST.md`); the fixture
-  table the tests use is `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.
+- Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree, session-key
+  sealing), `crates/core` (model and services; data files in `crates/core/data`),
+  `crates/store` (safe save), `crates/ffi` (UniFFI surface, the only crate with
+  `unsafe`), `crates/cli` (`kpz`), `apple/Packages/KPZCore` (Swift package),
+  `tests/fixtures` (corpus + `MANIFEST.md`); the fixture table the tests use is
+  `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.
 - Gotcha: KDBX 3.1 has no header check before the KDF, so a damaged rounds field costs
   time, not correctness; tests skip opens whose header asks for an expensive KDF.
-- Apple: `tools/build-xcframework.sh`, then `nice -n 19 xcodebuild test` on the `apple/`
-  project. UI checks run headless; an app that must show a window starts with `open -g` and
+- Apple: `nice -n 19 tools/build-xcframework.sh` (about a minute; `--mac-only` is
+  quicker), then `nice -n 19 swift test` in `apple/Packages/KPZCore`; from M4 also
+  `nice -n 19 xcodebuild test` on the `apple/` project. The XCFramework and the
+  generated bindings are not tracked. UI checks run headless; an app that must show a window starts with `open -g` and
   is quit afterwards.
 - Details and the rules for fixtures: [docs/TESTING.md](docs/TESTING.md).
 

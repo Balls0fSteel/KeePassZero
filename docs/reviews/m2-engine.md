@@ -91,11 +91,18 @@ Every fix has a regression test.
 
 | Item | When |
 |---|---|
-| Protected values are plaintext in RAM for the unlocked session (D12 plans encryption under a session key). | M3 |
-| Values that stay in ordinary strings until then: unprotected fields (a password saved unprotected by another app included), custom data values (browser keys), KDBX 3.1 `Meta/Binaries` text, Argon2 associated data. | M3, with the above |
 | A hostile file can ask for up to about an hour and 4 GiB of KDF work, before any integrity check in KDBX 3.1. Apps show the KDF cost and ask before an unusual one; the AutoFill extension gets a far lower cap. | M4, M6 |
 | A KDBX 3.1 file without `HeaderHash` (old writers) does not authenticate its inner-stream records: altered, they turn protected values into garbage without an error, and an upgrade save would make that permanent. Warn before upgrading such a file. | M4 |
 | Hardening from the Codex review: one memory budget across decompression, XML and model; iterative traversal of trees; indexed merge for large vaults; budgets for key-file parsing. Today the XML limits bound all of these. | M9 |
+
+## Done in M3
+
+- Protected values are sealed in RAM under a per-vault session key (ChaCha20, counter
+  nonces); fields named like secrets but stored unprotected are sealed too.
+- Unprotected field values, custom data values and KDBX 3.1 `Meta/Binaries` text are
+  held in buffers wiped on drop. Argon2 associated data needs nothing: it is stored in
+  the file's public header. The remaining plain strings are listed in
+  SECURITY_DESIGN.md (Memory).
 
 ## Cleared as not a problem
 

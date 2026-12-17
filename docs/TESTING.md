@@ -6,7 +6,12 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
 ## How to run (from M1)
 
 - Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`
-- Swift packages: `nice -n 19 swift test` in each package under `apple/Packages/`
+- Swift packages: `nice -n 19 swift test` in each package under `apple/Packages/`.
+  `KPZCore` needs the XCFramework first: `nice -n 19 tools/build-xcframework.sh`
+  (about a minute; `--mac-only` for a quicker macOS-only build). Its tests open fixtures
+  through the XCFramework, list, reveal, edit and save, get one-time codes, and walk every
+  snapshot type with `Mirror` to check that no sentinel secret appears (the M3 acceptance
+  test).
 - App and extension: `nice -n 19 xcodebuild test` with a headless destination
 - Heavy commands always run at low priority. Tests need no network and must not use it.
 - Tests show no windows. A check that needs the running app starts it in the background
