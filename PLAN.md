@@ -4,7 +4,12 @@
 
 ## Now
 
-Updated: 2026-12-18_151336_1797603216
+Updated: 2026-12-18_214946_1797626986
+
+**Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
+The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
+morning: `kpz-hwkey` with FFI (M7 Rust half), `kpz-browser` with FFI and proxy (M8
+engine half), engine budgets and indexed merge (M9), Windows group management.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -35,6 +40,9 @@ Mac 1.0 remains separate.
 
 **Questions for the owner:**
 
+0. **Windows 1.0:** same release as the Mac or later; distribution (Store, signed
+   installer, winget) and a code-signing certificate; is M8 required for 1.0?
+
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
 2. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
@@ -51,8 +59,8 @@ Mac 1.0 remains separate.
 | M4 | Mac app: read | built; owner's hand checks pending |
 | M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
-| M7 | Hardware keys | |
-| M8 | Browser support | |
+| M7 | Hardware keys | Rust and FFI built with a software fake; Mac transport, UI and real-key check open |
+| M8 | Browser support | protocol, FFI and proxy built; Mac wiring in progress; extension check open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
@@ -68,13 +76,17 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 ## Known problems
 
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
-  confirmed in the extension (M6; the app asks since M4), a warning before upgrading a
-  KDBX 3.1 file without `HeaderHash` (M5, with saving), memory budgets and iterative
-  traversal (M9).
+  confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
+  recurse, bounded by the 128-level group limit; a tree built by hand can still overflow
+  on drop.
+- Hardware keys: where the response enters the composite key is a belief until checked
+  against a KeePassXC YubiKey database (docs/work/m7-hwkey.md).
+- Browser: 12 protocol details are guesses until checked against the real extension
+  (docs/work/m8-browser.md). `crypto_box` 0.9 adds a second `cipher` generation.
 
 - Merging stops for conflicting recycle bins, unsupported attachment references or
   extensions that cannot be preserved. Keep both files for manual resolution. Equal
-  modification times favor the merge destination (disk on Windows). Lookups are linear.
+  modification times favor the merge destination (disk on Windows).
 - The gzip encoder's internal window is not wiped after a save (`flate2` keeps it).
 - A group deleted in another app comes back after a merge if that app does not record
   the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x

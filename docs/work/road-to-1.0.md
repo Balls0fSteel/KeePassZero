@@ -1,0 +1,82 @@
+# Road to 1.0
+
+**Goal:** a list of everything between today and a 1.0 the owner can ship.
+The work is done in waves by worker agents, and the orchestrator reviews and merges
+each one. Started 2026-12-18. The owner asked for Windows as a 1.0 platform. The Mac
+mostly needs hand checks and the remaining milestones (M7 to M9).
+
+**Done when:** every unchecked item below is checked or explicitly moved after 1.0
+by the owner.
+
+## Shared engine (both platforms)
+
+- [x] M9 engine hardening: one memory budget for opening, key-file budgets, a group
+  depth limit of 128 and iterative walks (wave 1). Model parse and serialize still
+  recurse, bounded by that depth.
+- [x] Indexed merge for large vaults: 40,000 entries in 0.57 s, down from 7.3 s. A
+  300-case golden test pins the results to the old code (wave 3).
+- [x] M7 `kpz-hwkey`: challenge-response protocol, software fake, unlock and save
+  with a key, FFI callback interface (waves 1 and 2). Quick unlock is refused for
+  such databases.
+- [ ] M7: verify the challenge convention black-box against a
+  KeePassXC YubiKey database (needs a real key: owner).
+- [x] M8 `kpz-browser`: protocol state machine, FFI `BrowserConnection` over the
+  vault with consent callbacks, `keepasszero-proxy` relay (waves 2 and 3).
+- [ ] M8: check the 12 protocol guesses black-box against the real extension
+  ([list](m8-browser.md)), `get-database-groups`, locked/unlocked signals.
+- [ ] Whole-app security review after M7 and M8. Recheck unmaintained
+  development dependencies and reconcile `THIRD-PARTY-NOTICES.md`.
+
+## Mac
+
+- [ ] Fix signing (`errSecInternalComponent` on the UI resource bundle). Only the
+  owner's keychain can do this.
+- [ ] Owner hand checks M4, M5, M6; provider trials (OneDrive first, then Google Drive,
+  Dropbox, two-device iCloud, Nextcloud); desktop KeePassXC fixtures.
+- [ ] M7 transport: USB HID versus CCID spike, entitlements, App Store acceptability.
+- [ ] M8 on the Mac: install the manifest from the sandbox, launch the proxy from the
+  bundle, connect over an app-group socket.
+- [ ] M9: accessibility pass, large-database UI and memory, string catalogs, guide
+  check, hosted CI, App Store metadata, TestFlight clean install and upgrade.
+
+## Windows (preview to 1.0)
+
+The preview opens, edits entries, saves safely and merges. It still lacks:
+
+- [x] Group management, entry and group deletion (recycle bin), move entry (wave 1).
+  Moving groups, emptying the bin and undo remain.
+- [ ] Attachments: view, add, save out, remove.
+- [ ] Password generator and strength meter in the editor (the core has both).
+- [ ] Entry history view and restore; custom fields; tags editing.
+- [ ] Create a new database; change master key; database settings.
+- [ ] Settings: lock timeout, clipboard time, start-up behaviour.
+- [ ] Several databases open at once (tabs or windows).
+- [ ] Windows Hello quick unlock (design under D13/D20 terms, a new decision).
+- [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
+- [ ] Browser support on Windows: native-messaging host registration (after M8 core).
+- [ ] Packaging and signing: installer or MSIX, code-signing certificate,
+  distribution channel. **Owner decision** (no channel chosen; a certificate costs money).
+- [ ] Hand checks on physical x64 and ARM64 hardware and live OneDrive conflicts
+  ([checklist](../WINDOWS-MANUAL-TESTS.md)).
+
+## Questions for the owner
+
+1. Windows in 1.0: same release as the Mac, or a later Windows 1.0? This becomes a
+   decision entry (D21 covers the Mac channel only).
+2. Windows distribution: Microsoft Store, signed MSIX or installer from GitHub,
+   or winget? Each needs a certificate or Store account.
+3. Is M8 (browser) required for 1.0 on both platforms, or can it follow 1.0?
+
+## Waves
+
+| Wave | Worker | Area | State |
+|---|---|---|---|
+| 1 | Sonnet | Windows groups and deletion | merged; 38 client and 544 workspace tests on Windows |
+| 1 | Sonnet | Engine hardening (budget, iterative traversal) | merged; indexed merge still open |
+| 1 | Sonnet | `kpz-hwkey` crate with fake transport | merged |
+| 2 | Sonnet | M7 FFI: device callback, unlock and save with a key | merged; Mac transport and UI open |
+| 2 | Sonnet | M8 `kpz-browser` protocol crate | merged; proxy, app wiring and black-box checks open |
+| 3 | Sonnet | M8 app wiring: `BrowserApp` over the vault, FFI object, `keepasszero-proxy` | merged |
+| 3 | Sonnet | Indexed merge for large vaults | merged |
+| 4 | Sonnet | Windows generator, strength and attachments | running |
+| 4 | Sonnet | M8 Mac side: socket path, listener, settings, consent prompts, manifest install | running |

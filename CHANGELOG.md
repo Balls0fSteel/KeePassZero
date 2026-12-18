@@ -2,6 +2,35 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_214946_1797626986: Road to 1.0, waves 1 to 3 (Sonnet workers)
+
+Sonnet workers built each piece in its own worktree; the orchestrator reviewed every
+diff, reran the tests on merged `main` and merged. Gap list: [road-to-1.0](docs/work/road-to-1.0.md).
+
+- **M7 hardware keys (Rust half):** new `kpz-hwkey` crate: `ChallengeResponse` trait,
+  `SoftwareKey` fake, unlock and save flows that ask the device again for every renewed
+  KDF seed (D18) and fail before writing when it is missing. CLI `--hwkey-fake` (secret
+  from the environment, test only). FFI `HardwareKey` callback interface,
+  `openWithHardwareKey`, `createWithHardwareKey`; quick unlock and credential changes
+  are refused for such databases. The KeePassXC convention is still unverified.
+- **M8 browser (engine half):** new `kpz-browser` crate with the KeePassXC-Browser
+  protocol as a state machine, written from the published protocol document only
+  (D5): framing, NaCl box with nonce checks, pairing and per-site consent never
+  auto-allowed. FFI `BrowserConnection` over the vault (associations in custom data,
+  `submitUrl` ignored, new logins in "Browser Passwords") and the Unix-only
+  `keepasszero-proxy` relay. New dependencies: `crypto_box` 0.9 and `serde_json`.
+  Review found the proxy's socket-path file cannot live in a signed bundle; being fixed.
+- **M9 engine:** one memory budget for opening (2 GiB), key-file budgets, groups
+  nested deeper than 128 refused, iterative walks. Indexed merge: two divergent
+  40,000-entry vaults merge in 0.57 s (was 7.3 s); results pinned to the old code by a
+  300-case golden test, checked against the old `merge.rs` too.
+- **Windows:** new, rename and delete groups, delete and move entries, through the
+  verified save path with merge and recovery. Permanent deletes ask first.
+- Mac: 551 Rust tests plus 9 slow, fmt, Clippy, cargo-deny (licences, bans, sources),
+  15 + 62 + 168 Swift tests, unsigned Debug app build. Windows ARM64 VM: 544
+  workspace tests, 38 client tests on the desktop, clippy and release build. The
+  KeePassXC interop tests passed five runs in a row (one earlier failure did not recur).
+
 ## 2026-12-18_153944_1797604784: Mac AutoFill live; read-only access from M4 fixed
 
 - First live AutoFill run (team-signed build in /Applications): the extension is
