@@ -109,6 +109,13 @@ The team-signed Debug build launched and macOS registered its extension. Open
 System Settings > General > AutoFill & Passwords and turn on KeePassZero. Use
 synthetic copies first. A tester with Touch ID handles the biometric checks.
 
+A fresh team-signed Debug build of `ff689ea` is in the ignored `build/m6-signed/` folder
+(app and extension share the app group and keychain group; the extension registers on
+first start). Signing notes: the development keychain is unlocked from its password file
+by the owner; with the app group, the app needs its own provisioning profile, fetched by
+`xcodebuild -allowProvisioningUpdates` with the App Store Connect API key (owner's
+approval each time).
+
 | # | Check | Steps | Result |
 |---|---|---|---|
 | 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | |
