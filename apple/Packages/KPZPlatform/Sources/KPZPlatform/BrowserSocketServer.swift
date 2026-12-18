@@ -15,10 +15,16 @@
         case pathTooLong
         /// socket, bind, chmod or listen failed (errno given).
         case failed(Int32)
+        /// Another instance answers on this path.
+        case alreadyRunning
     }
 
     /// Handles the frames of one accepted client: the reply to a request, or nil to close.
     public typealias BrowserFrameHandler = @Sendable (Data) -> Data?
+
+    /// Decides whether the process with this id may talk to the app (nil: only the uid
+    /// check applies). See `BrowserPeer.proxyOfThisApp`.
+    public typealias BrowserPeerVerifier = @Sendable (pid_t) -> Bool
 
     /// Listens on a Unix socket and relays frames to one handler per client.
     public final class BrowserSocketServer: @unchecked Sendable {
@@ -28,20 +34,34 @@
         public static let maxPathBytes = 103
 
         public let path: String
-        private let makeHandler: @Sendable () -> BrowserFrameHandler?
+        /// Most clients served at once; more are closed at once.
+        public static let maxClients = 8
+        private let makeHandler: @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
+        private let verifier: BrowserPeerVerifier?
+        private let clientLimit: Int
         private let lock = NSLock()
         private var listenFD: Int32 = -1
         private var running = false
         private var generation = 0
-        private var clients: [Int32: Void] = [:]
+        private var clients: Set<Int32> = []
         private var acceptThread: Thread?
 
         /// - Parameters:
         ///   - path: the socket's path (a file name in the app-group container).
-        ///   - makeHandler: called on the accepting thread for each client; nil refuses (the
-        ///     connection is closed at once). The returned handler runs on that client's thread.
-        public init(path: String, makeHandler: @escaping @Sendable () -> BrowserFrameHandler?) {
+        ///   - peerVerifier: called with the peer's process id before anything is read or a
+        ///     handler is made; false closes the connection. nil: no process check.
+        ///   - maxClients: how many clients may be open at once.
+        ///   - makeHandler: called on the accepting thread for each verified client (with its
+        ///     process id); nil refuses (the connection is closed at once). The returned
+        ///     handler runs on that client's thread.
+        public init(
+            path: String, peerVerifier: BrowserPeerVerifier? = nil,
+            maxClients: Int = BrowserSocketServer.maxClients,
+            makeHandler: @escaping @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
+        ) {
             self.path = path
+            self.verifier = peerVerifier
+            self.clientLimit = maxClients
             self.makeHandler = makeHandler
         }
 
@@ -65,10 +85,36 @@
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
             var noSigPipe: Int32 = 1
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            // A live listener on the path is not ours to remove; only a stale file is.
+            if Self.answers(path) {
+                close(fd)
+                throw BrowserSocketError.alreadyRunning
+            }
             unlink(path)
+            // The socket is bound inside a private (0700) folder next to its final place,
+            // made owner-only there, and only then moved into place: the file is never
+            // visible with wider permissions. (umask would do it too, but it is process
+            // wide and would change files other threads create meanwhile.)
+            let folder = (path as NSString).deletingLastPathComponent + "/.kz"
+            let staged = folder + "/s"
+            guard staged.utf8.count <= Self.maxPathBytes else {
+                close(fd)
+                throw BrowserSocketError.pathTooLong
+            }
+            unlink(staged)
+            rmdir(folder)
+            guard mkdir(folder, 0o700) == 0 else {
+                let e = errno
+                close(fd)
+                throw BrowserSocketError.failed(e)
+            }
+            func cleanup() {
+                unlink(staged)
+                rmdir(folder)
+            }
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)
-            let bytes = Array(path.utf8)
+            let bytes = Array(staged.utf8)
             withUnsafeMutableBytes(of: &address.sun_path) { raw in
                 for (i, b) in bytes.enumerated() { raw[i] = b }
                 raw[bytes.count] = 0
@@ -81,15 +127,19 @@
             guard bound == 0 else {
                 let e = errno
                 close(fd)
+                cleanup()
                 throw BrowserSocketError.failed(e)
             }
-            // Owner only, before anyone can connect (listen comes after).
-            guard chmod(path, 0o600) == 0, listen(fd, 8) == 0 else {
+            // Owner only, before it appears under its real name and before anyone can
+            // connect (listen comes after).
+            guard chmod(staged, 0o600) == 0, rename(staged, path) == 0, listen(fd, 8) == 0 else {
                 let e = errno
                 close(fd)
+                cleanup()
                 unlink(path)
                 throw BrowserSocketError.failed(e)
             }
+            rmdir(folder)
             listenFD = fd
             running = true
             generation += 1
@@ -110,15 +160,38 @@
             }
             running = false
             listenFD = -1
-            let open = Array(clients.keys)
-            lock.unlock()
+            // Under the lock: a client thread removes its descriptor from the set under the
+            // same lock before closing it, so none of these can have been reused.
             // Wakes the client threads blocked in read; each closes its own descriptor.
-            for client in open { shutdown(client, SHUT_RDWR) }
+            for client in clients { shutdown(client, SHUT_RDWR) }
+            lock.unlock()
             // The accept loop notices within 200 ms and closes the listener itself.
             unlink(path)
         }
 
         // MARK: Threads
+
+        /// True when something accepts connections on `path`.
+        private static func answers(_ path: String) -> Bool {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return false }
+            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            let bytes = Array(path.utf8)
+            withUnsafeMutableBytes(of: &address.sun_path) { raw in
+                for (i, b) in bytes.enumerated() { raw[i] = b }
+                raw[bytes.count] = 0
+            }
+            let result = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            return result == 0
+        }
 
         private func isCurrent(_ mine: Int) -> Bool {
             lock.lock()
@@ -143,14 +216,14 @@
                 var uid: uid_t = 0
                 var gid: gid_t = 0
                 guard getpeereid(client, &uid, &gid) == 0, uid == getuid(),
-                    let handler = makeHandler()
+                    let pid = BrowserPeer.pid(of: client),
+                    verifier?(pid) ?? true,
+                    reserve(client),
+                    let handler = makeHandler(pid)
                 else {
-                    close(client)
+                    release(client)
                     continue
                 }
-                lock.lock()
-                clients[client] = ()
-                lock.unlock()
                 let thread = Thread { [weak self] in self?.serve(client, handler) }
                 thread.name = "KeePassZero.browser.client"
                 thread.qualityOfService = .userInitiated
@@ -158,13 +231,26 @@
             }
         }
 
+        /// Adds `fd` to the open clients unless the limit is reached.
+        private func reserve(_ fd: Int32) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard running, clients.count < clientLimit else { return false }
+            clients.insert(fd)
+            return true
+        }
+
+        /// Forgets and closes `fd` in one step under the lock (so `stop` never sees a
+        /// descriptor that is closed or reused).
+        private func release(_ fd: Int32) {
+            lock.lock()
+            clients.remove(fd)
+            close(fd)
+            lock.unlock()
+        }
+
         private func serve(_ fd: Int32, _ handler: BrowserFrameHandler) {
-            defer {
-                lock.lock()
-                clients[fd] = nil
-                lock.unlock()
-                close(fd)
-            }
+            defer { release(fd) }
             while let request = Self.readFrame(fd) {
                 guard let reply = handler(request), reply.count <= Self.maxFrame,
                     Self.writeFrame(fd, reply)

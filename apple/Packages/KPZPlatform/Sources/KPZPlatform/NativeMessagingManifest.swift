@@ -52,6 +52,11 @@
         public static let fileName = hostName + ".json"
         public static let folderName = "NativeMessagingHosts"
 
+        /// False until the extension ids below and the host name are checked against the real
+        /// extension at the hand check (docs/work/m8-browser.md). While false, the Browser
+        /// settings say so next to the install buttons. Set it to true only after that check.
+        public static let extensionIDsVerified = false
+
         /// Origins of the KeePassXC-Browser extension in Chrome-family browsers (Chrome Web
         /// Store ids). TODO-verify: from memory of the extension's store listings, not from
         /// the protocol document; check them at the hand check.

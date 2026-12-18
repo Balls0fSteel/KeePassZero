@@ -189,7 +189,7 @@ public final class DatabaseSession: Identifiable {
     /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
     public func lockSoon() {
         guard let editor, state == .unlocked,
-            editor.hasUnsavedChanges || editor.isSaving
+            editor.isDirty || editor.isSaving
         else {
             lock()
             return
@@ -204,9 +204,22 @@ public final class DatabaseSession: Identifiable {
     @discardableResult
     public func lockSavingFirst() async -> Bool {
         if let editor, state == .unlocked {
-            guard await editor.saveBeforeLock() else { return false }
-            // Another lock path may have run while saving.
-            guard self.editor === editor else { return true }
+            var rounds = 0
+            while true {
+                guard await editor.saveBeforeLock() else { return false }
+                // Another lock path may have run while saving.
+                guard self.editor === editor else { return true }
+                // Browser requests are refused since the save began; one already inside the
+                // vault is waited for, and what it changed is saved before the lock.
+                let idle = await editor.waitForBrowserIdle()
+                guard self.editor === editor else { return true }
+                if idle, !editor.hasChangesSinceSafe { break }
+                rounds += 1
+                if !idle || rounds >= 3 {
+                    editor.resumeAfterRefusedLock()
+                    return false
+                }
+            }
         }
         lock()
         return true

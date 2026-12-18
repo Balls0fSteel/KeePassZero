@@ -30,11 +30,45 @@
         /// The database tab the question belongs to (the sheet shows in its window).
         public let sessionID: UUID
         public let kind: Kind
+        /// Who is asking: the application that started the browser helper (the browser),
+        /// found from the verified peer process; "Unknown process" when it cannot be told.
+        public let process: String
+        /// The connection the question came from (one open question per connection).
+        let clientID: UUID?
 
-        init(sessionID: UUID, kind: Kind) {
+        init(sessionID: UUID, kind: Kind, process: String = BrowserPeer.unknownName, clientID: UUID? = nil) {
             self.id = UUID()
             self.sessionID = sessionID
             self.kind = kind
+            self.process = process
+            self.clientID = clientID
+        }
+    }
+
+    /// One accepted browser connection: who it is, the editor's gate, and whether it was
+    /// dropped for asking again while a question of its own was still open.
+    final class BrowserClient: @unchecked Sendable {
+        let id = UUID()
+        let process: String
+        let gate: BrowserGate
+        private let lock = NSLock()
+        private var droppedFlag = false
+
+        init(process: String, gate: BrowserGate) {
+            self.process = process
+            self.gate = gate
+        }
+
+        var dropped: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return droppedFlag
+        }
+
+        func drop() {
+            lock.lock()
+            droppedFlag = true
+            lock.unlock()
         }
     }
 
@@ -57,9 +91,16 @@
             semaphore.signal()
         }
 
-        /// The answer; a timeout is a refusal.
-        func wait(timeout: TimeInterval) -> BrowserAnswer {
-            if semaphore.wait(timeout: .now() + timeout) == .timedOut { resolve(.denied) }
+        /// The answer; a timeout is a refusal, and so is `stop` turning true (checked every
+        /// tenth of a second: the editor is closing).
+        func wait(timeout: TimeInterval, stop: @Sendable () -> Bool = { false }) -> BrowserAnswer {
+            let end = DispatchTime.now() + timeout
+            while true {
+                if stop() { resolve(.denied); break }
+                let slice = min(end, .now() + 0.1)
+                if semaphore.wait(timeout: slice) == .success { break }
+                if DispatchTime.now() >= end { resolve(.denied); break }
+            }
             lock.lock()
             defer { lock.unlock() }
             return answer ?? .denied
@@ -116,6 +157,10 @@
         @ObservationIgnored private var activeSessionID: UUID?
         /// A socket path for tests (instead of the app group's).
         @ObservationIgnored var socketPathOverride: String?
+        /// Replaces the peer check (tests: the test process is not the bundled proxy).
+        @ObservationIgnored var peerVerifierOverride: BrowserPeerVerifier?
+        /// Questions open at once over all connections; more are refused.
+        static let maxOpenPrompts = 4
 
         /// The proxy inside the app bundle (see `tools/embed-proxy.sh`).
         public static var bundledProxy: URL {
@@ -157,9 +202,11 @@
                 }
                 path = made
             }
-            let server = BrowserSocketServer(path: path) { [weak self] in
+            let verifier = peerVerifierOverride ?? BrowserPeer.proxyOfThisApp()
+            let server = BrowserSocketServer(path: path, peerVerifier: verifier) { [weak self] peer in
                 guard let self else { return nil }
-                return onMainThread { self.makeHandler() }
+                let process = BrowserPeer.askingProcessName(proxyPID: peer)
+                return onMainThread { self.makeHandler(process: process) }
             }
             do {
                 try server.start()
@@ -188,12 +235,27 @@
         /// Runs on the accepting thread for each client: the vault of the target database
         /// is bound to a new `BrowserConnection`. Nil (connection closed) when no database
         /// is unlocked.
-        private func makeHandler() -> BrowserFrameHandler? {
-            guard let session = targetSession(), let vault = session.browserVault else { return nil }
-            let host = BridgeHost(bridge: self, sessionID: session.id)
+        private func makeHandler(process: String) -> BrowserFrameHandler? {
+            guard let session = targetSession(), let vault = session.browserVault,
+                let gate = session.editor?.browserGate
+            else { return nil }
+            let client = BrowserClient(process: process, gate: gate)
+            let host = BridgeHost(bridge: self, sessionID: session.id, client: client)
             guard let connection = try? BrowserConnection(vault: vault, host: host) else { return nil }
-            return { request in Data(connection.handle(request: request)) }
+            return { request in
+                // A lock, tab close or quit is saving: nothing may reach the vault now (an
+                // edit after the last save decision would be dropped). Same answer as a
+                // locked database.
+                guard !client.dropped, gate.enter() else { return Self.lockedReply }
+                defer { gate.leave() }
+                let reply = Data(connection.handle(request: request))
+                return client.dropped ? nil : reply
+            }
         }
+
+        /// The protocol's "Database not opened" error, as a plain reply.
+        nonisolated static let lockedReply = Data(
+            #"{"action":"","error":"Database not opened","errorCode":1}"#.utf8)
 
         // MARK: Target database
 
@@ -256,27 +318,49 @@
             prompts.removeAll { $0.id == id }
         }
 
-        fileprivate func enqueue(_ prompt: BrowserPrompt, _ ticket: PromptTicket) {
+        fileprivate func enqueue(_ prompt: BrowserPrompt, _ ticket: PromptTicket, client: BrowserClient? = nil) {
             guard server != nil else {
                 ticket.resolve(.denied)
                 return
             }
+            // One open question per connection: a connection that asks again while its
+            // question is unanswered is misbehaving; both are refused and it is dropped.
+            if let id = prompt.clientID, let old = prompts.first(where: { $0.clientID == id }) {
+                tickets[old.id]?.resolve(.denied)
+                remove(old.id)
+                client?.drop()
+                ticket.resolve(.denied)
+                return
+            }
+            // And a few over all connections; the rest are refused, not queued.
+            guard prompts.count < Self.maxOpenPrompts else {
+                ticket.resolve(.denied)
+                return
+            }
+            let first = prompts.isEmpty
             tickets[prompt.id] = ticket
             prompts.append(prompt)
-            onNeedsAttention?()
+            // Comes forward once, for the first open question; later ones wait behind it.
+            if first { onNeedsAttention?() }
         }
 
         fileprivate func dismiss(_ id: UUID) { remove(id) }
 
         /// Called on a connection's thread; returns when the user has answered.
-        nonisolated func ask(_ sessionID: UUID, _ kind: BrowserPrompt.Kind) -> BrowserAnswer {
+        nonisolated func ask(
+            _ sessionID: UUID, _ kind: BrowserPrompt.Kind, client: BrowserClient? = nil
+        ) -> BrowserAnswer {
+            if let client, !client.gate.open { return .denied }
             let ticket = PromptTicket()
-            let prompt = BrowserPrompt(sessionID: sessionID, kind: kind)
+            let prompt = BrowserPrompt(
+                sessionID: sessionID, kind: kind,
+                process: client?.process ?? BrowserPeer.unknownName, clientID: client?.id)
             Task { @MainActor [weak self] in
                 guard let self else { return ticket.resolve(.denied) }
-                self.enqueue(prompt, ticket)
+                self.enqueue(prompt, ticket, client: client)
             }
-            let answer = ticket.wait(timeout: promptTimeout)
+            let gate = client?.gate
+            let answer = ticket.wait(timeout: promptTimeout, stop: { gate?.open == false })
             Task { @MainActor [weak self] in self?.dismiss(prompt.id) }
             return answer
         }
@@ -323,15 +407,17 @@
     private final class BridgeHost: BrowserHost, @unchecked Sendable {
         private weak var bridge: BrowserBridge?
         private let sessionID: UUID
+        private let client: BrowserClient
 
-        init(bridge: BrowserBridge, sessionID: UUID) {
+        init(bridge: BrowserBridge, sessionID: UUID, client: BrowserClient) {
             self.bridge = bridge
             self.sessionID = sessionID
+            self.client = client
         }
 
         func approvePairing(fingerprint: String) throws -> String? {
             guard let bridge else { return nil }
-            switch bridge.ask(sessionID, .pairing(fingerprint: fingerprint)) {
+            switch bridge.ask(sessionID, .pairing(fingerprint: fingerprint), client: client) {
             case .allowed(let name): return name
             case .denied: return nil
             }
@@ -345,7 +431,8 @@
                 case .save: .save
                 case .totp: .totp
                 }
-            return bridge.ask(sessionID, .consent(mapped, site: site, association: association))
+            return bridge.ask(
+                sessionID, .consent(mapped, site: site, association: association), client: client)
                 != .denied
         }
 

@@ -23,7 +23,7 @@ binary, the Unix socket, the sandbox manifest install and the browser hand check
 
 ## Hand checks (owner, team-signed build; not done)
 1. Chrome and Firefox with the unmodified KeePassXC-Browser extension: Install… writes the manifest, the extension connects, pairing sheet appears, fill, save a new login, one-time code.
-2. The extension IDs and host name in `NativeMessagingManifest.swift` are from memory (TODO-verify): if Chrome says "access to the native messaging host is forbidden", the origin is wrong.
+2. The extension IDs and host name in `NativeMessagingManifest.swift` are from memory (TODO-verify; `NativeMessagingManifest.extensionIDsVerified = false` makes the Browser settings show a warning next to the install buttons until it is set to true after this check): if Chrome says "access to the native messaging host is forbidden", the origin is wrong.
 3. A database already paired with KeePassXC: the pairing keeps working (association format, ambiguity 6 below), and revoke removes it.
 4. The sandboxed proxy (`KeePassZeroProxy-Signed.entitlements`: app sandbox + the app group) launches from Chrome/Firefox and reaches the socket in the group container (BACKLOG spike). If the sandbox blocks it, sign the proxy without the sandbox entitlement (Developer ID builds) and re-check; App Store rules may need the sandbox.
 5. Socket path length with the real team id and a long user name (the settings tab says so if it is too long).
@@ -101,3 +101,9 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - **Not done:** `database-locked` push signals to the browser, `get-database-groups`, choosing the database per request, the hand checks above.
 
 - The app target turns off Xcode user-script sandboxing (`ENABLE_USER_SCRIPT_SANDBOXING = NO`) so the "Embed browser proxy" phase can run cargo and write to `target/`. Revisit before release: declare input and output files and turn it back on if cargo can be pointed at a derived-data folder.
+
+## Swift review fixes (browser edits, socket, prompts)
+- Editor bookkeeping: dirtiness is read live (`DatabaseEditor.isDirty`, from `vault.revision() != savedRevision`) at lock, close, quit, save and merge; `mergeIn` compares the revision before the merge, `report.revision` and the revision at the decision point, so any browser edit around the merge stays unsaved. `BrowserGate` (per editor) refuses browser requests once a lock, close or quit starts saving (the bridge answers "Database not opened" and denies waiting prompts); the lock waits for requests already inside the vault and saves what they changed (up to three rounds) before `vault.lock()`. No FFI hook needed; a hook that lets the host veto `handle` per request would still be tidier than the Swift gate.
+- Socket: peer pid via `LOCAL_PEERPID`; executable path must equal the bundled `Contents/Helpers/keepasszero-proxy`; in a team-signed app the peer must also satisfy the same team's Apple-anchored requirement (ad-hoc/unsigned builds: path only, a speed bump not a boundary). Limits: 8 clients, one open question per connection (a second drops the connection), 4 open questions overall, the app comes forward once for the first. The socket is bound in a private 0700 folder, chmod 0600, then renamed into place (no process-wide umask). `start()` refuses a live listener and removes only a stale file.
+- Prompts show "Asked by <app>" (the proxy's parent process, else "Unknown process").
+- Hand check addition: the peer check with the team-signed build (the proxy launched by Chrome/Firefox must pass the signature requirement; a sandboxed proxy path may differ if the system shows a translocated or resolved path).

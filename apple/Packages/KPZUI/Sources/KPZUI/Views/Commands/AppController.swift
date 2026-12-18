@@ -239,7 +239,7 @@ public final class AppController {
         offeredQuickUnlock.remove(id)
         quickUnlockTasks.removeValue(forKey: id)?.cancel()
         guard let session = session(for: id) else { return }
-        guard let editor = session.editor, editor.hasUnsavedChanges || editor.isSaving else {
+        guard let editor = session.editor, editor.isDirty || editor.isSaving else {
             finishClosing(session)
             return
         }

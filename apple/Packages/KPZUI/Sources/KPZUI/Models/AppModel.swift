@@ -253,7 +253,7 @@ public final class AppModel {
 
     /// Any open database has changes not yet in its file.
     public var hasUnsavedChanges: Bool {
-        sessions.contains { $0.editor?.hasUnsavedChanges == true }
+        sessions.contains { $0.editor?.isDirty == true }
     }
 
     /// Writes every database's unsaved changes, or keeps them in the container (quit).
@@ -264,7 +264,7 @@ public final class AppModel {
         for editor in editors { editor.beginClosing() }
         return await withTaskGroup(of: Bool.self) { group in
             for editor in editors {
-                group.addTask { await editor.saveBeforeLock() }
+                group.addTask { await editor.saveBeforeLockSettled() }
             }
             var all = true
             for await ok in group { all = all && ok }

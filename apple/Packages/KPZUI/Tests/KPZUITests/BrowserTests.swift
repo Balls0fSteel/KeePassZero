@@ -31,6 +31,8 @@
             close(fd)
             return nil
         }
+        var noSigPipe: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         return fd
@@ -54,6 +56,7 @@
         let t = TestApp()
         let path = shortSocketPath()
         t.app.browser.socketPathOverride = path
+        t.app.browser.peerVerifierOverride = { _ in true }
         t.app.settings.browserSupportEnabled = true
         #expect(t.app.browser.status == .listening)
         let mode = try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? NSNumber
@@ -68,6 +71,7 @@
         let t = TestApp()
         let path = shortSocketPath()
         t.app.browser.socketPathOverride = path
+        t.app.browser.peerVerifierOverride = { _ in true }
         t.app.settings.browserSupportEnabled = true
         defer { t.app.settings.browserSupportEnabled = false }
 
@@ -99,6 +103,7 @@
         let t = TestApp()
         let path = shortSocketPath()
         t.app.browser.socketPathOverride = path
+        t.app.browser.peerVerifierOverride = { _ in true }
         t.app.settings.browserSupportEnabled = true
         defer { t.app.settings.browserSupportEnabled = false }
         let bridge = t.app.browser
@@ -178,6 +183,91 @@
                 BrowserSettings(settings: app.settings, bridge: app.browser), name: "SettingsBrowser-\(suffix)",
                 size: CGSize(width: 480, height: 580), colorScheme: scheme, mode: .hostingView)
         }
+    }
+
+    @MainActor
+    @Test func aPeerThatIsNotTheBundledProxyIsClosedBeforeAnyHandler() async throws {
+        let t = TestApp()
+        let path = shortSocketPath()
+        t.app.browser.socketPathOverride = path
+        // No override: the real check runs, and this test process is not the bundled proxy.
+        t.app.settings.browserSupportEnabled = true
+        defer { t.app.settings.browserSupportEnabled = false }
+        let session = await t.unlocked()
+        let client = try #require(await off { connect(path) })
+        let reply = await off {
+            defer { close(client) }
+            _ = BrowserSocketServer.writeFrame(client, Data("not json".utf8))
+            return BrowserSocketServer.readFrame(client)
+        }
+        #expect(reply == nil)
+        withExtendedLifetime(session) {}
+    }
+
+    @MainActor
+    @Test func aPromptNamesWhoIsAskingAndTheSafeButtonStaysTheDefault() async throws {
+        let t = TestApp()
+        t.app.browser.socketPathOverride = shortSocketPath()
+        t.app.settings.browserSupportEnabled = true
+        defer { t.app.settings.browserSupportEnabled = false }
+        let bridge = t.app.browser
+        let client = BrowserClient(process: "Some Browser", gate: BrowserGate())
+        let sessionID = UUID()
+        let asking = Task.detached {
+            bridge.ask(sessionID, .consent(.fill, site: "https://example.test", association: "x"), client: client)
+        }
+        let prompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
+        #expect(prompt.process == "Some Browser")
+        bridge.answer(prompt, allow: false)
+        #expect(await asking.value == .denied)
+        // Without a known peer the prompt says so.
+        let unknown = BrowserPrompt(sessionID: sessionID, kind: .pairing(fingerprint: "aa"))
+        #expect(unknown.process == BrowserPeer.unknownName)
+    }
+
+    @MainActor
+    @Test func oneOpenQuestionPerConnectionAndAFewOverall() async throws {
+        let t = TestApp()
+        t.app.browser.socketPathOverride = shortSocketPath()
+        t.app.settings.browserSupportEnabled = true
+        defer { t.app.settings.browserSupportEnabled = false }
+        let bridge = t.app.browser
+        var attention = 0
+        bridge.onNeedsAttention = { attention += 1 }
+        let sessionID = UUID()
+        let site = BrowserPrompt.Kind.consent(.fill, site: "https://example.test", association: "x")
+
+        // A connection that asks again while its question is open is dropped, both refused.
+        let greedy = BrowserClient(process: "A", gate: BrowserGate())
+        let first = Task.detached { bridge.ask(sessionID, site, client: greedy) }
+        _ = try #require(await waitFor { bridge.prompt(for: sessionID) })
+        let second = Task.detached { bridge.ask(sessionID, site, client: greedy) }
+        #expect(await second.value == .denied)
+        #expect(await first.value == .denied)
+        #expect(greedy.dropped)
+        #expect(bridge.prompts.isEmpty)
+
+        // Four connections may each have one question open; the fifth is refused at once.
+        attention = 0
+        var open: [Task<BrowserAnswer, Never>] = []
+        for _ in 0..<BrowserBridge.maxOpenPrompts {
+            let c = BrowserClient(process: "B", gate: BrowserGate())
+            open.append(Task.detached { bridge.ask(sessionID, site, client: c) })
+            let count = open.count
+            _ = try #require(await waitFor { bridge.prompts.count == count ? true : nil })
+        }
+        let extra = BrowserClient(process: "C", gate: BrowserGate())
+        let refused = Task.detached { bridge.ask(sessionID, site, client: extra) }
+        #expect(await refused.value == .denied)
+        #expect(bridge.prompts.count == BrowserBridge.maxOpenPrompts)
+        #expect(attention == 1)  // the app came forward once, not once per question
+        t.app.settings.browserSupportEnabled = false
+        for task in open { #expect(await task.value == .denied) }
+    }
+
+    @MainActor
+    @Test func anExtensionIdentifierNoteShowsWhileTheIdsAreUnverified() {
+        #expect(!NativeMessagingManifest.extensionIDsVerified)
     }
 
     /// Runs blocking socket code off the main actor.

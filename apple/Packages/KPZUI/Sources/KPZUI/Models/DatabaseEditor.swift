@@ -32,6 +32,55 @@ public enum EditorError: Error, Sendable {
     case closing
 }
 
+/// Lets the browser bridge's connection threads ask whether the editor still takes edits,
+/// and lets the editor wait for requests already inside the vault. Closed once a lock, tab
+/// close or quit starts saving; reopened if that lock is refused (M8 review: a browser edit
+/// must never land after the last save decision).
+final class BrowserGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOpen = true
+    private var inFlight = 0
+
+    /// True (and counted until `leave`) while open.
+    func enter() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isOpen else { return false }
+        inFlight += 1
+        return true
+    }
+
+    func leave() {
+        lock.lock()
+        inFlight -= 1
+        lock.unlock()
+    }
+
+    var open: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isOpen
+    }
+
+    var isIdle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return inFlight == 0
+    }
+
+    func close() {
+        lock.lock()
+        isOpen = false
+        lock.unlock()
+    }
+
+    func reopen() {
+        lock.lock()
+        isOpen = true
+        lock.unlock()
+    }
+}
+
 /// The editing side of an unlocked session. Created at unlock, discarded at lock.
 ///
 /// Every file operation (save, merge of the file as changed elsewhere, merge of kept
@@ -54,12 +103,18 @@ public final class DatabaseEditor {
     public private(set) var isClosing = false
 
     @ObservationIgnored let vault: Vault
+    /// Browser requests pass this before they reach the vault.
+    @ObservationIgnored nonisolated let browserGate = BrowserGate()
     @ObservationIgnored private let services: SessionServices
     var sessionServices: SessionServices { services }
     @ObservationIgnored private let location: @MainActor () throws -> URL
     @ObservationIgnored private let backupKey: String
     @ObservationIgnored private(set) var identity: FileIdentity
     @ObservationIgnored private var savedRevision: UInt64?
+    /// The revision `saveBeforeLock` made safe: written to the file, or kept encrypted in
+    /// the container. A later change (a browser request that was inside the vault) means
+    /// another round before the lock.
+    @ObservationIgnored private var safeRevision: UInt64?
     /// Edits, undos and redos made here (not merges).
     @ObservationIgnored private var localEdits = 0
     @ObservationIgnored private var autoSaveTask: Task<Void, Never>?
@@ -142,6 +197,47 @@ public final class DatabaseEditor {
 
     private var currentRevision: UInt64 { (try? vault.revision()) ?? savedRevision ?? 0 }
 
+    /// Whether the vault differs from the file, read from the vault now. The cached
+    /// `hasUnsavedChanges` can lag behind a change made off the main actor (a browser
+    /// save), so every decision (save, lock, merge, quit) uses this and refreshes the flag.
+    var isDirty: Bool {
+        let dirty = currentRevision != savedRevision
+        if hasUnsavedChanges != dirty { hasUnsavedChanges = dirty }
+        return dirty
+    }
+
+    /// A change after the last `saveBeforeLock` made things safe.
+    var hasChangesSinceSafe: Bool { currentRevision != safeRevision }
+
+    /// Waits (up to about five seconds) until no browser request is inside the vault. The
+    /// gate is closed first, so none starts; waiting prompts are refused by the bridge.
+    func waitForBrowserIdle() async -> Bool {
+        for _ in 0..<500 {
+            if browserGate.isIdle { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return browserGate.isIdle
+    }
+
+    /// `saveBeforeLock`, then waits for browser requests already inside the vault and saves
+    /// what they changed (a few rounds). True when nothing is left unsaved and edits stay
+    /// refused; false resumes edits. Quit uses this; a lock adds its own session checks.
+    func saveBeforeLockSettled() async -> Bool {
+        for _ in 0..<3 {
+            guard await saveBeforeLock() else { return false }
+            guard await waitForBrowserIdle() else { break }
+            if !hasChangesSinceSafe { return true }
+        }
+        resumeAfterRefusedLock()
+        return false
+    }
+
+    /// A lock that could not finish: edits resume.
+    func resumeAfterRefusedLock() {
+        isClosing = false
+        browserGate.reopen()
+    }
+
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
         guard hasUnsavedChanges, services.settings.autoSave, !discarded, !isClosing else { return }
@@ -174,7 +270,7 @@ public final class DatabaseEditor {
         autoSaveTask?.cancel()
         return await serialized { [weak self] in
             guard let self, !self.discarded else { return false }
-            guard self.hasUnsavedChanges else { return true }
+            guard self.isDirty else { return true }
             return await self.runSave()
         }
     }
@@ -270,7 +366,7 @@ public final class DatabaseEditor {
     func writeAccessGranted() {
         guard lastFailure == .noWriteAccess || lastFailure == .readOnly else { return }
         lastFailure = nil
-        if hasUnsavedChanges { Task { _ = await save() } }
+        if isDirty { Task { _ = await save() } }
     }
 
     /// nil when backups are off; throws when they are on but the store is unavailable.
@@ -333,8 +429,12 @@ public final class DatabaseEditor {
         let vault = vault
         let data = newer.data
         let now = services.now()
-        let wasSaved = !hasUnsavedChanges
+        let wasSaved = !isDirty
         let editsBefore = localEdits
+        // The revision the merge starts from. An edit that does not come through `apply`
+        // (a browser save) moves it; the merge itself adds exactly one when it changed
+        // anything (`report.revision` is read inside the vault's lock).
+        let revisionBefore = currentRevision
         do {
             let report = try await offMain {
                 try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
@@ -344,7 +444,12 @@ public final class DatabaseEditor {
             onMerged?()
             // A previously saved local edit can be missing from an incoming copy,
             // even when the merge adds nothing to the in-memory vault.
-            if wasSaved, localEdits == editsBefore {
+            // Anything that moved the revision besides the merge itself (a browser edit
+            // before, during or after it) is not in the file and stays unsaved.
+            let mergeStep: UInt64 = report.changed ? 1 : 0
+            let outsideEdit =
+                report.revision &- mergeStep != revisionBefore || currentRevision != report.revision
+            if wasSaved, localEdits == editsBefore, !outsideEdit {
                 savedRevision = report.needsWriteBack ? nil : currentRevision
             }
             changed()
@@ -363,6 +468,7 @@ public final class DatabaseEditor {
     /// Stops taking edits now (quit: every database before the first save starts).
     func beginClosing() {
         autoSaveTask?.cancel()
+        browserGate.close()
         isClosing = true
     }
 
@@ -373,14 +479,24 @@ public final class DatabaseEditor {
     func saveBeforeLock() async -> Bool {
         guard !discarded else { return true }
         autoSaveTask?.cancel()
+        browserGate.close()
         isClosing = true
         let safe = await serialized { [weak self] () -> Bool in
             guard let self else { return true }
-            guard self.hasUnsavedChanges else { return true }
-            if await self.runSave() { return true }
-            return await self.keepUnsaved()
+            guard self.isDirty else {
+                self.safeRevision = self.savedRevision
+                return true
+            }
+            if await self.runSave() {
+                self.safeRevision = self.savedRevision
+                return true
+            }
+            let revision = self.currentRevision
+            guard await self.keepUnsaved() else { return false }
+            self.safeRevision = revision
+            return true
         }
-        if !safe { isClosing = false }
+        if !safe { resumeAfterRefusedLock() }
         return safe
     }
 
@@ -457,6 +573,7 @@ public final class DatabaseEditor {
     /// Stops watching and saving. The session locks the vault.
     func discard() {
         discarded = true
+        browserGate.close()
         autoSaveTask?.cancel()
         watchTask?.cancel()
         watcher?.stop()

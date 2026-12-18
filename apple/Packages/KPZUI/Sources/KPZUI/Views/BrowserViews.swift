@@ -15,6 +15,12 @@
 
         var body: some View {
             VStack(alignment: .leading, spacing: 14) {
+                Label(
+                    LocalizedStringResource("Asked by \(prompt.process)", bundle: packageBundle),
+                    systemImage: "app.dashed"
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
                 switch prompt.kind {
                 case .pairing(let fingerprint):
                     pairing(fingerprint)
@@ -152,6 +158,14 @@
                             Spacer()
                             Button(L("Install…")) { choose(browser) }
                         }
+                    }
+                    if !NativeMessagingManifest.extensionIDsVerified {
+                        Label(
+                            L("The extension identifiers in the file are not verified yet. If the browser says the helper is forbidden, they are wrong."),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.callout)
+                        .foregroundStyle(.orange)
                     }
                     installLine
                 }
