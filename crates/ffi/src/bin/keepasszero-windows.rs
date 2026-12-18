@@ -35,6 +35,9 @@ mod groups;
 #[path = "windows/history.rs"]
 mod history;
 #[cfg(any(windows, test))]
+#[path = "windows/instances.rs"]
+mod instances;
+#[cfg(any(windows, test))]
 #[path = "windows/newdb.rs"]
 mod newdb;
 #[cfg(any(windows, test))]
@@ -46,6 +49,9 @@ mod saving;
 #[cfg(any(windows, test))]
 #[path = "windows/session.rs"]
 mod session;
+#[cfg(any(windows, test))]
+#[path = "windows/settings.rs"]
+mod settings;
 #[cfg(any(windows, test))]
 #[path = "windows/sync.rs"]
 mod sync;

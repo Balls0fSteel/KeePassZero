@@ -287,10 +287,10 @@ the result. Leave real databases out of the test folder.
 - [ ] Resize and change display scaling. Check Tab, Shift+Tab, Enter,
   arrow keys, high contrast and Narrator in browse, edit and recovery.
   Check long names and that warnings and action buttons remain visible.
-- [ ] Copy synthetic values. Check 30-second expiry, lock and exit. Replace
+- [ ] Copy synthetic values. Check the clipboard expiry (30 seconds by default), lock and exit. Replace
   the clipboard text before expiry and confirm the replacement survives.
   Check Win+V and clipboard sync on a test account.
-- [ ] Try sleep, Windows lock, switching accounts and five minutes idle
+- [ ] Try sleep, Windows lock, switching accounts and idle time-out
   during browsing, unlock and editing. Expect a fresh unlock, cleared
   fields and a pending copy for changed edits. If **Draft may be lost**
   appears, confirm the editor is locked, check the last saved file and
@@ -340,3 +340,51 @@ the result. Leave real databases out of the test folder.
   150 percent scaling: every box is announced with its label, the message line
   is readable, Tab order follows the screen and Esc cancels.
 
+## Settings, recent files and several windows
+
+Use two disposable synthetic databases.
+
+- [ ] **Settings dialog.** Open **File > Settings…** (also Ctrl+,). Enter 0, 721,
+  blank, text, 4 and 601 for the two numbers: each is refused inside the form.
+  Set lock to 1 minute and the clipboard to 5 seconds, save, and check that
+  the status line, the idle lock and the copy expiry follow. Tick **Never lock
+  because of inactivity** and confirm nothing locks after several minutes
+  (and the status line says so). Quit and restart: the choices remain.
+- [ ] **Lock on minimize** off: minimizing no longer locks and the window
+  restores correctly. On again: minimizing locks.
+- [ ] **Settings file.** Look at `%APPDATA%\KeePassZero\settings.json`: no
+  password or key file name. Damage it (write garbage): the app starts with the
+  defaults and the file becomes `settings.json.damaged` on the next change.
+  Set `"version": 2` by hand: the app starts with defaults, says the file is
+  from a newer version in Settings and leaves it unchanged. Add an unknown key
+  to a valid file, change a setting, and confirm the key is still there.
+- [ ] **Recent files.** Open three databases: the unlock screen lists them
+  newest first with name and folder. Choose one by double-click and by Enter.
+  Move a listed file away and choose it: it is removed with a message. Open more
+  than ten: only ten remain. Open a key file, a backup through **Recover…** and
+  a new database: only databases appear. **Clear recent list** empties it.
+  Switch **Remember recent database files** off: the list empties and stays
+  empty after opening files; on again records again.
+- [ ] **New window.** Press Ctrl+Shift+N (also **File > New window**): a second
+  window opens, with no database. Ctrl+N in an unlocked window still makes a
+  new entry. Open a different database in each. Edit in one and lock it: the
+  other stays unlocked and keeps its search and selection. Let one go idle past
+  the limit: only that one locks.
+- [ ] **Same database twice.** Try to open the first window's database in the
+  second, by Open, by the recent list, by a shortcut or hard link to the same
+  file, and while the first is locked and while it is minimized: the first
+  window comes forward (restored if minimized) and the second says so. Close
+  the first window, then open the file in the second: allowed.
+- [ ] **Close and quit.** Close a window with an unsaved edit: its draft is
+  staged under **Recover…** like before and the other window is untouched. Close
+  during a save: the save finishes first. Closing the last window ends the
+  program (check Task Manager). Windows lock (Win+L), switching users and sleep
+  lock both windows.
+- [ ] **Clipboard with two windows.** Copy a password in each window in turn:
+  locking the first never clears the second's copy, and each copy still expires
+  on its own.
+- [ ] **Dialogs over several windows.** With a dialog open in one window,
+  note what the other does (its actions wait until the dialog closes) and that
+  nothing is lost or locked wrongly afterwards.
+- [ ] **Screen reader and scaling.** The File menu, the recent list and the
+  Settings form are announced with their labels at 150 percent scaling.

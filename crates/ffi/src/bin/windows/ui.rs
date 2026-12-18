@@ -1,11 +1,13 @@
-//! Single-window Win32 shell. Window callbacks enqueue actions only, so a
-//! nested message pump never borrows the session or aliases a Rust reference.
+//! Win32 shell, one top-level window per database, all on one UI thread.
+//! Window callbacks enqueue actions (tagged with their window) only, so a
+//! nested message pump never borrows a session or aliases a Rust reference.
 use super::{
     attachments,
     clipboard::Clipboard,
-    dbsettings, dialog, fields, genbox, groups, history, newdb, passgen,
+    dbsettings, dialog, fields, genbox, groups, history, instances, newdb, passgen,
     saving::{self, Change, FIELDS, Failure, KeyChange, Target, Write},
     session::{self, Pending},
+    settings,
     watch::Watch,
 };
 use kpz_ffi::{AttachmentInfo, EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
@@ -73,30 +75,54 @@ const CF_PROTECT: usize = 134;
 const HISTORY: usize = 135;
 const NEW_DB: usize = 136;
 const DATABASE: usize = 137;
+const RECENT: usize = 138;
+const RECENT_CLEAR: usize = 139;
+const NEW_WINDOW: usize = 140;
+const SETTINGS: usize = 141;
+const CLOSE_WINDOW: usize = 142;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
 const PW_FIELD: usize = 204;
 
-enum Event {
+enum Action {
     Command(usize),
     Resize,
     Tick,
     Close,
 }
-thread_local! { static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) }; }
-fn send(action: Event) {
-    QUEUE.with_borrow_mut(|q| q.push_back(action));
+/// An action and the window it is for.
+struct Event {
+    window: HWND,
+    action: Action,
+}
+/// What a window asks the loop to do for it (the loop owns the window list).
+enum Request {
+    NewWindow,
+}
+thread_local! {
+    static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+    static REQUESTS: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
+    /// Which window holds which database file.
+    static HELD: RefCell<instances::Registry<isize>> = RefCell::new(instances::Registry::default());
+}
+fn send(window: HWND, action: Action) {
+    QUEUE.with_borrow_mut(|q| q.push_back(Event { window, action }));
+}
+fn key(window: HWND) -> isize {
+    window as isize
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        // A menu item (File > Close window) is not a button.
+        WM_COMMAND if wp & 0xffff == CLOSE_WINDOW && lp == 0 => send(hwnd, Action::Close),
         WM_COMMAND => {
             let id = wp & 0xffff;
             let notice = (wp >> 16) as u32;
             if matches!(
                 (id, notice),
-                (FIND | PW_FIELD, EN_CHANGE) | (GROUP | ENTRY | ATTACH, LBN_SELCHANGE)
+                (FIND | PW_FIELD, EN_CHANGE) | (GROUP | ENTRY | ATTACH, LBN_SELCHANGE) | (RECENT, LBN_DBLCLK)
             ) || (notice == BN_CLICKED
                 && matches!(
                     id,
@@ -130,34 +156,41 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | HISTORY
                         | NEW_DB
                         | DATABASE
+                        | RECENT_CLEAR
+                        | NEW_WINDOW
+                        | SETTINGS
                 ))
             {
-                send(Event::Command(id));
+                send(hwnd, Action::Command(id));
             }
         }
-        WM_SIZE if wp == SIZE_MINIMIZED as usize => send(Event::Command(LOCK)),
-        WM_SIZE => send(Event::Resize),
+        WM_SIZE if wp == SIZE_MINIMIZED as usize => {
+            if settings::current().lock_on_minimize {
+                send(hwnd, Action::Command(LOCK))
+            }
+        }
+        WM_SIZE => send(hwnd, Action::Resize),
         WM_WTSSESSION_CHANGE
             if matches!(
                 wp as u32,
                 WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT
             ) =>
         {
-            send(Event::Command(LOCK))
+            send(hwnd, Action::Command(LOCK))
         }
         WM_POWERBROADCAST if wp == PBT_APMSUSPEND as usize => {
-            send(Event::Command(LOCK));
+            send(hwnd, Action::Command(LOCK));
             return 1;
         }
-        WM_TIMER => send(Event::Tick),
-        WM_CLOSE => send(Event::Close),
+        WM_TIMER => send(hwnd, Action::Tick),
+        WM_CLOSE => send(hwnd, Action::Close),
         WM_GETMINMAXINFO => {
             // SAFETY: Windows provides a writable MINMAXINFO for this message.
             unsafe {
                 let scale = GetDpiForSystem() as i32;
                 (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
                     x: 780 * scale / 96,
-                    y: 720 * scale / 96,
+                    y: 760 * scale / 96,
                 };
             }
         }
@@ -279,6 +312,13 @@ struct Window {
     cf_edit: Control,
     cf_remove: Control,
     cf_protect: Control,
+    recent_label: Control,
+    recent: Control,
+    recent_clear: Control,
+    /// The paths behind the recent list, in list order.
+    recent_paths: Vec<String>,
+    /// Set when this window has finished closing: the loop drops it.
+    done: bool,
     /// The custom fields in the editor, in list order.
     custom: Vec<fields::Custom>,
     /// The stored custom fields and tags the editor started from.
@@ -420,6 +460,7 @@ impl Window {
                 lpszClassName: class,
                 ..Default::default()
             };
+            // Every window shares the class: the second registration is refused, harmlessly.
             RegisterClassW(&wc);
             let scale = GetDpiForSystem() as i32;
             let root = CreateWindowExW(
@@ -438,6 +479,22 @@ impl Window {
             );
             if root.is_null() {
                 return None;
+            }
+            let menu = CreateMenu();
+            let file = CreatePopupMenu();
+            if !menu.is_null() && !file.is_null() {
+                for (id, text) in [
+                    (OPEN, w!("&Open database…\tCtrl+O")),
+                    (NEW_DB, w!("&New database…\tCtrl+Shift+D")),
+                    (NEW_WINDOW, w!("New &window\tCtrl+Shift+N")),
+                    (RECENT_CLEAR, w!("&Clear recent list")),
+                    (SETTINGS, w!("&Settings…\tCtrl+,")),
+                    (CLOSE_WINDOW, w!("Close w&indow")),
+                ] {
+                    AppendMenuW(file, MF_STRING, id, text);
+                }
+                AppendMenuW(menu, MF_POPUP, file as usize, w!("&File"));
+                SetMenu(root, menu);
             }
             let make_font = |height: i32, weight: i32| {
                 CreateFontW(
@@ -510,7 +567,7 @@ impl Window {
                 SendMessageW(root, WM_SETICON, ICON_BIG as usize, icon as isize);
                 SendMessageW(root, WM_SETICON, ICON_SMALL as usize, icon as isize);
             }
-            let window = Self {
+            let mut window = Self {
                 icon,
                 root,
                 font,
@@ -565,6 +622,11 @@ impl Window {
                 cf_edit: button!(CF_EDIT, "Edit…"),
                 cf_remove: button!(CF_REMOVE, "Remove"),
                 cf_protect: button!(CF_PROTECT, "Protect on/off"),
+                recent_label: label!("Recent databases"),
+                recent: list!(RECENT),
+                recent_clear: button!(RECENT_CLEAR, "Clear recent list"),
+                recent_paths: Vec::new(),
+                done: false,
                 custom: Vec::new(),
                 stored_fields: Vec::new(),
                 stored_tags: Vec::new(),
@@ -629,7 +691,9 @@ impl Window {
                 control.message(EM_SETLIMITTEXT, 1_048_576, 0);
             }
             window.update_recovery_hint();
+            window.fill_recent();
             window.layout();
+            HELD.with_borrow_mut(|open| open.add(key(root)));
             Some(window)
         }
     }
@@ -712,6 +776,10 @@ impl Window {
             c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
         }
         self.cancel.show(self.pending.is_some());
+        for c in [self.recent_label, self.recent, self.recent_clear] {
+            c.show(!unlocked && !busy && !emergency);
+        }
+        self.recent_clear.enable(!self.recent_paths.is_empty());
         for c in [
             self.find_label,
             self.find,
@@ -827,7 +895,7 @@ impl Window {
             place(self.status, 22, h - 40, w - 44, 32);
         } else {
             let x = (w - 440) / 2;
-            let y = (h - 360) / 2;
+            let y = ((h - 540) / 2).max(8);
             place(self.title, x, y, 440, 44);
             place(self.open, x, y + 60, 162, 36);
             place(self.file, x + 178, y + 67, 262, 28);
@@ -842,8 +910,111 @@ impl Window {
             }
             place(self.cancel, x + 230, y + 316, 210, 36);
             place(self.new_db, x + 230, y + 316, 210, 36);
+            place(self.recent_label, x, y + 366, 440, 24);
+            place(self.recent, x, y + 392, 440, 100);
+            place(self.recent_clear, x, y + 498, 210, 32);
         }
     }
+    /// Show the recent list from the shared settings.
+    fn fill_recent(&mut self) {
+        self.recent.reset();
+        self.recent_paths = settings::current().recent;
+        for path in &self.recent_paths {
+            let p = std::path::Path::new(path);
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let folder = p.parent().map(|d| d.to_string_lossy().into_owned());
+            let line = match (name, folder) {
+                (Some(n), Some(f)) if !f.is_empty() => format!("{n}  —  {f}"),
+                _ => path.clone(),
+            };
+            self.recent.add(&line);
+        }
+        self.recent_clear.enable(!self.recent_paths.is_empty());
+    }
+
+    /// Choose `path` as this window's database. A database already open or
+    /// locked in another window is brought to the front instead.
+    fn choose_path(&mut self, path: PathBuf, recovering: bool) -> bool {
+        let holder = HELD.with_borrow(|open| open.holder(&path, key(self.root)));
+        if let Some(other) = holder {
+            raise(other as HWND);
+            self.status.set(instances::ALREADY_OPEN);
+            return false;
+        }
+        self.recovering = recovering;
+        self.wipe_pass();
+        self.file
+            .set(&path.file_name().unwrap_or_default().to_string_lossy());
+        if !recovering {
+            self.remember(&path);
+        }
+        self.set_path(Some(path));
+        self.key_path = None;
+        self.key.set("Add key file…");
+        self.status.set("Use a password, a key file, or both.");
+        self.layout();
+        self.pass.focus();
+        true
+    }
+
+    /// Every write of `self.path` goes through here so the registry follows.
+    fn set_path(&mut self, path: Option<PathBuf>) {
+        HELD.with_borrow_mut(|open| open.set_path(key(self.root), path.as_deref()));
+        self.path = path;
+    }
+
+    /// Put a database in the recent list (if the setting allows it).
+    fn remember(&mut self, path: &std::path::Path) {
+        if settings::update(|s| s.record_recent(path)).is_err() {
+            self.status.set("Cannot save the settings file.");
+        }
+        self.fill_recent();
+    }
+
+    fn pick_recent(&mut self) {
+        let Some(text) = self.recent_paths.get(self.recent.index()).cloned() else {
+            return;
+        };
+        let path = PathBuf::from(&text);
+        if !path.is_file() {
+            let _ = settings::update(|s| s.forget_recent(&text));
+            self.fill_recent();
+            self.layout();
+            self.status
+                .set("That file is no longer there. It was removed from the recent list.");
+            return;
+        }
+        let recovering = self.backups.as_ref().is_some_and(|p| path.starts_with(p));
+        self.choose_path(path, recovering);
+    }
+
+    fn clear_recent(&mut self) {
+        let _ = settings::update(settings::Settings::clear_recent);
+        self.fill_recent();
+        self.layout();
+        self.status.set("Recent list cleared.");
+    }
+
+    fn edit_settings(&mut self) {
+        let now = settings::current();
+        if let Some(next) = settings::edit(self.root, &now) {
+            let result = settings::update(|s| {
+                s.idle_minutes = next.idle_minutes;
+                s.clipboard_seconds = next.clipboard_seconds;
+                s.lock_on_minimize = next.lock_on_minimize;
+                s.browser_support = next.browser_support;
+                s.set_remember_recent(next.remember_recent);
+            });
+            self.last = Instant::now();
+            self.fill_recent();
+            self.layout();
+            self.status.set(match result {
+                Ok(()) => "Settings saved. They apply to every window.",
+                Err(message) => message,
+            });
+        }
+    }
+
     fn update_recovery_hint(&self) {
         let pending = self
             .backups
@@ -883,9 +1054,7 @@ impl Window {
                     )
                 } == IDYES
                 {
-                    unsafe {
-                        PostQuitMessage(0);
-                    }
+                    self.done = true;
                 }
             }
             return;
@@ -936,10 +1105,9 @@ impl Window {
         self.status.set("Locked. Enter your credentials to unlock.");
         self.layout();
         self.pass.focus();
+        self.fill_recent();
         if self.closing && self.writing.is_none() {
-            unsafe {
-                PostQuitMessage(0);
-            }
+            self.done = true;
         }
     }
 
@@ -999,7 +1167,7 @@ impl Window {
         if (self.vault.is_some()
             || self.pending.is_some()
             || unsafe { GetWindowTextLengthW(self.pass.0) } > 0)
-            && session::expired(self.last, Instant::now(), session::IDLE)
+            && session::idle().is_some_and(|limit| session::expired(self.last, Instant::now(), limit))
         {
             self.lock();
             return;
@@ -1136,8 +1304,13 @@ impl Window {
                 }
                 self.entries.first();
                 self.status.set(&format!(
-                    "{} entries     •     Locks after 5 minutes of inactivity",
-                    self.rows.len()
+                    "{} entries     •     {}",
+                    self.rows.len(),
+                    match settings::current().idle_minutes {
+                        Some(1) => "Locks after 1 minute of inactivity".to_owned(),
+                        Some(n) => format!("Locks after {n} minutes of inactivity"),
+                        None => "Does not lock when idle (see Settings)".to_owned(),
+                    }
                 ));
             }
             Err(e) => self.status.set(e),
@@ -1379,7 +1552,8 @@ impl Window {
                 self.wipe_pass();
                 self.file
                     .set(&path.file_name().unwrap_or_default().to_string_lossy());
-                self.path = Some(path);
+                self.remember(&path);
+                self.set_path(Some(path));
                 self.key.set(if key.is_some() {
                     "Remove key file"
                 } else {
@@ -2283,7 +2457,7 @@ impl Window {
                 self.finish_lock();
                 self.file
                     .set(&destination.file_name().unwrap_or_default().to_string_lossy());
-                self.path = Some(destination);
+                self.set_path(Some(destination));
                 self.recovering = false;
                 self.status
                     .set("Copy saved. Unlock it to check the recovered entries.");
@@ -2296,6 +2470,18 @@ impl Window {
         if id == LOCK || id == CANCEL {
             self.lock();
             return;
+        }
+        match id {
+            NEW_WINDOW => {
+                REQUESTS.with_borrow_mut(|r| r.push_back(Request::NewWindow));
+                return;
+            }
+            // A dialog over a window that is saving or unlocking changes nothing there.
+            SETTINGS => {
+                self.edit_settings();
+                return;
+            }
+            _ => {}
         }
         if self.emergency.is_some() {
             if id == EXPORT {
@@ -2382,10 +2568,13 @@ impl Window {
                 ENTRY => self.detail(),
                 USER | PASSWORD | CODE => {
                     let copied = self.copy(id).is_some();
-                    self.status.set(if copied {
-                        "Copied. Clears in 30 seconds or on lock."
+                    self.status.set(&if copied {
+                        format!(
+                            "Copied. Clears in {} seconds or on lock.",
+                            session::clipboard().as_secs()
+                        )
                     } else {
-                        "Cannot copy this value."
+                        "Cannot copy this value.".to_owned()
                     });
                 }
                 _ => {}
@@ -2407,20 +2596,14 @@ impl Window {
                         None
                     };
                     if let Some(path) = pick(self.root, false, dir, false) {
-                        self.recovering = id == RECOVER
+                        let recovering = id == RECOVER
                             || path.extension().is_none_or(|s| !s.eq_ignore_ascii_case("kdbx"))
                             || self.backups.as_ref().is_some_and(|p| path.starts_with(p));
-                        self.wipe_pass();
-                        self.file
-                            .set(&path.file_name().unwrap_or_default().to_string_lossy());
-                        self.path = Some(path);
-                        self.key_path = None;
-                        self.key.set("Add key file…");
-                        self.status.set("Use a password, a key file, or both.");
-                        self.layout();
-                        self.pass.focus();
+                        self.choose_path(path, recovering);
                     }
                 }
+                RECENT => self.pick_recent(),
+                RECENT_CLEAR => self.clear_recent(),
                 KEY if self.path.is_some() => {
                     if self.key_path.is_some() {
                         self.key_path = None;
@@ -2450,12 +2633,14 @@ impl Window {
                 VK_L => self.lock(),
                 VK_S if self.editing.is_some() => self.command(SAVE),
                 VK_G if self.editing.is_some() => self.command(GENERATE),
+                VK_N if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => self.command(NEW_WINDOW),
                 VK_N if self.vault.is_some() => self.command(NEW),
                 VK_E if self.vault.is_some() => self.command(EDIT),
                 VK_F if self.vault.is_some() && self.editing.is_none() && self.writing.is_none() => {
                     self.find.focus()
                 }
                 VK_O if self.vault.is_none() => self.command(OPEN),
+                VK_OEM_COMMA => self.command(SETTINGS),
                 VK_D if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => self.command(NEW_DB),
                 _ => return false,
             }
@@ -2473,6 +2658,8 @@ impl Window {
             self.command(RENAME_GROUP);
         } else if key == VK_RETURN && msg.hwnd == self.pass.0 {
             self.command(UNLOCK);
+        } else if key == VK_RETURN && msg.hwnd == self.recent.0 && self.vault.is_none() {
+            self.command(RECENT);
         } else if key == VK_ESCAPE {
             self.lock();
         } else {
@@ -2490,6 +2677,7 @@ impl Drop for Window {
         self.pending = None;
         self.wipe_pass();
         self.clipboard.clear(self.root, true);
+        HELD.with_borrow_mut(|open| open.remove(key(self.root)));
         // SAFETY: controls belong to root. Destroy before releasing their fonts.
         unsafe {
             KillTimer(self.root, 1);
@@ -2500,6 +2688,68 @@ impl Drop for Window {
             }
             DeleteObject(self.font);
             DeleteObject(self.heading);
+        }
+        // Events still queued for this window must not reach a later one that reuses the handle.
+        QUEUE.with_borrow_mut(|q| q.retain(|e| e.window != self.root));
+    }
+}
+
+/// Bring a window forward, restoring it first if it is minimized.
+fn raise(window: HWND) {
+    // SAFETY: plain calls on a window of this process.
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
+}
+
+/// Handle what is queued: one pass over the events, the requests they made,
+/// and windows that have finished closing. Returns false once no window is left.
+fn step(windows: &mut Vec<Window>) -> bool {
+    loop {
+        while let Some(Event { window, action }) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
+            // An event for a window already gone is dropped.
+            if let Some(w) = windows.iter_mut().find(|w| w.root == window) {
+                match action {
+                    Action::Command(id) => w.command(id),
+                    Action::Resize => w.layout(),
+                    Action::Tick => w.tick(),
+                    Action::Close => {
+                        w.closing = true;
+                        w.lock();
+                    }
+                }
+            }
+        }
+        let mut more = false;
+        while let Some(Request::NewWindow) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
+            more = true;
+            match Window::create() {
+                Some(w) => {
+                    // SAFETY: the window was created on this thread.
+                    unsafe {
+                        ShowWindow(w.root, SW_SHOW);
+                    }
+                    w.open.focus();
+                    windows.push(w);
+                }
+                None => unsafe {
+                    MessageBoxW(
+                        null_mut(),
+                        w!("Could not open another window."),
+                        w!("KeePassZero"),
+                        MB_OK,
+                    );
+                },
+            }
+        }
+        // Dropping a window locks it and destroys it.
+        let before = windows.len();
+        windows.retain(|w| !w.done);
+        if !more && windows.len() == before && QUEUE.with_borrow(VecDeque::is_empty) {
+            return !windows.is_empty();
         }
     }
 }
@@ -2519,7 +2769,8 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     }
-    let Some(mut window) = Window::create() else {
+    settings::init(settings::default_path());
+    let Some(window) = Window::create() else {
         unsafe {
             MessageBoxW(
                 null_mut(),
@@ -2530,26 +2781,27 @@ pub fn run() {
         }
         return;
     };
-    // SAFETY: dispatch on the thread that owns the window until close or quit.
+    // SAFETY: dispatch on the thread that owns every window until the last one closes.
     unsafe {
         ShowWindow(window.root, SW_SHOW);
         window.open.focus();
+        let mut windows = vec![window];
         let mut msg = MSG::default();
         loop {
-            while let Some(action) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
-                match action {
-                    Event::Command(id) => window.command(id),
-                    Event::Resize => window.layout(),
-                    Event::Tick => window.tick(),
-                    Event::Close => {
-                        window.closing = true;
-                        window.lock();
-                    }
-                }
+            if !step(&mut windows) {
+                return;
             }
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
                 return;
             }
+            // Input goes to the window it is for, and only that one stays awake.
+            let target = GetAncestor(msg.hwnd, GA_ROOT);
+            let target = windows.iter_mut().find(|w| w.root == target);
+            let Some(window) = target else {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            };
             if matches!(
                 msg.message,
                 WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL
@@ -3430,6 +3682,197 @@ mod tests {
         let names: Vec<_> = back.fields.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"Pin") && names.contains(&"Token") && !names.contains(&"Token2"));
         assert!(text(window.status).starts_with("Version restored."));
+        Ok(())
+    }
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name)
+    }
+
+    /// A window on a scratch copy of a fixture, not yet unlocked.
+    fn window_on(dir: &Scratch, name: &str, copy: &str) -> Result<Window, Box<dyn std::error::Error>> {
+        let path = dir.0.join(copy);
+        std::fs::copy(fixture(name), &path)?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.backups = Some(dir.0.join(format!("backups-{copy}")));
+        window.set_path(Some(path));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        Ok(window)
+    }
+
+    fn wait_all(windows: &mut [Window]) -> Result<(), &'static str> {
+        let start = Instant::now();
+        while windows.iter().any(|w| w.pending.is_some() || w.writing.is_some()) {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err("worker timeout");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            for w in windows.iter() {
+                send(w.root, Action::Tick);
+            }
+            step_in_place(windows)?;
+        }
+        Ok(())
+    }
+
+    /// `step` for windows that must stay in the slice (none may finish closing).
+    fn step_in_place(windows: &mut [Window]) -> Result<(), &'static str> {
+        while let Some(Event { window, action }) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
+            let w = windows
+                .iter_mut()
+                .find(|w| w.root == window)
+                .ok_or("event for a missing window")?;
+            match action {
+                Action::Command(id) => w.command(id),
+                Action::Resize => w.layout(),
+                Action::Tick => w.tick(),
+                Action::Close => {
+                    w.closing = true;
+                    w.lock();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn two_windows_hold_two_databases_independently() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let a = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "a.kdbx")?;
+        let b = window_on(&dir, "k3_aeskdf6000_salsa20_pw.kdbx", "b.kdbx")?;
+        let mut windows = vec![a, b];
+        wait_all(&mut windows)?;
+        let (a_root, b_root) = (windows[0].root, windows[1].root);
+        assert!(windows[0].vault.is_some() && windows[1].vault.is_some());
+        let b_vault = windows[1].vault.clone().ok_or("b session")?;
+        let a_vault = windows[0].vault.clone().ok_or("a session")?;
+        assert!(!windows[0].rows.is_empty() && !windows[1].rows.is_empty());
+        // Edit in A, then lock A through the queue: B is untouched.
+        send(a_root, Action::Command(NEW));
+        step_in_place(&mut windows)?;
+        assert!(windows[0].editing.is_some() && windows[1].editing.is_none());
+        type_field(&windows[0], 0, "typed in a")?;
+        send(a_root, Action::Command(LOCK));
+        step_in_place(&mut windows)?;
+        wait_all(&mut windows)?;
+        assert_locked(&windows[0]);
+        assert!(a_vault.is_locked());
+        assert!(windows[1].vault.is_some() && !b_vault.is_locked());
+        assert!(!windows[1].rows.is_empty());
+        // The idle timer is per window: only the stale one locks.
+        windows[1].last = Instant::now() - session::IDLE;
+        for w in windows.iter() {
+            send(w.root, Action::Tick);
+        }
+        step_in_place(&mut windows)?;
+        assert!(b_vault.is_locked());
+        // Each window keeps its own database path and clipboard.
+        assert_ne!(windows[0].path, windows[1].path);
+        assert_ne!(a_root, b_root);
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn session_lock_style_events_reach_every_window() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let a = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "a.kdbx")?;
+        let b = window_on(&dir, "k3_aeskdf6000_salsa20_pw.kdbx", "b.kdbx")?;
+        let mut windows = vec![a, b];
+        wait_all(&mut windows)?;
+        let vaults: Vec<_> = windows.iter().filter_map(|w| w.vault.clone()).collect();
+        assert_eq!(vaults.len(), 2);
+        // What the session-lock message does in each window's procedure.
+        for w in windows.iter() {
+            // SAFETY: the window belongs to this thread.
+            unsafe {
+                procedure(w.root, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0);
+            }
+        }
+        step_in_place(&mut windows)?;
+        assert!(vaults.iter().all(|v| v.is_locked()));
+        windows.iter().for_each(assert_locked);
+        Ok(())
+    }
+
+    #[test]
+    fn the_same_database_is_never_opened_twice() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut first = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "a.kdbx")?;
+        let mut second = Window::create().ok_or("no Windows desktop")?;
+        let a = dir.0.join("a.kdbx");
+        // Even while the first is minimized and locked, and under another name.
+        wait(&mut first)?;
+        first.lock();
+        let link = dir.0.join("alias.kdbx");
+        std::fs::hard_link(&a, &link)?;
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            ShowWindow(first.root, SW_SHOWMINNOACTIVE);
+            assert!(IsIconic(first.root) != 0);
+        }
+        QUEUE.with_borrow_mut(VecDeque::clear);
+        assert!(!second.choose_path(link, false));
+        assert!(second.path.is_none());
+        assert!(
+            unsafe { IsIconic(first.root) } == 0,
+            "the first window is brought forward"
+        );
+        assert!(
+            second
+                .status
+                .input()
+                .is_some_and(|s| s.contains("already open in another window"))
+        );
+        // A different file is fine, and a window may choose its own file again.
+        let other = dir.0.join("other.kdbx");
+        std::fs::copy(fixture("k3_aeskdf6000_salsa20_pw.kdbx"), &other)?;
+        assert!(second.choose_path(other.clone(), false));
+        assert!(second.choose_path(other, false));
+        assert!(first.choose_path(a, false));
+        // Closing the holder frees the file.
+        drop(first);
+        assert!(second.choose_path(dir.0.join("a.kdbx"), false));
+        Ok(())
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn new_window_and_close_follow_the_window_list() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let a = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "a.kdbx")?;
+        let mut windows = vec![a];
+        let a_root = windows[0].root;
+        // File > New window opens a second, independent window.
+        send(a_root, Action::Command(NEW_WINDOW));
+        assert!(step(&mut windows));
+        assert_eq!(windows.len(), 2);
+        let second = windows[1].root;
+        assert!(windows[1].vault.is_none() && windows[1].path.is_none());
+        wait_all(&mut windows)?;
+        // Close the window with an unfinished edit: it locks, stages the draft, then goes.
+        send(a_root, Action::Command(NEW));
+        assert!(step(&mut windows));
+        type_field(&windows[0], 0, "unsaved")?;
+        send(a_root, Action::Close);
+        let start = Instant::now();
+        while windows.len() == 2 {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err("close timeout".into());
+            }
+            send(a_root, Action::Tick);
+            assert!(step(&mut windows));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(windows[0].root, second);
+        // Closing the last window ends the loop.
+        send(second, Action::Close);
+        assert!(!step(&mut windows));
+        assert!(windows.is_empty());
+        assert!(QUEUE.with_borrow(VecDeque::is_empty));
         Ok(())
     }
 }

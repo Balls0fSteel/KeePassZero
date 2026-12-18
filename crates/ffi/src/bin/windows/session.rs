@@ -7,8 +7,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+/// The defaults, for tests. The live values come from the shared settings.
+#[cfg(test)]
 pub const IDLE: Duration = Duration::from_secs(300);
+#[cfg(test)]
 pub const CLIPBOARD: Duration = Duration::from_secs(30);
+
+/// How long without input before locking, now; `None` is an explicit "never".
+pub fn idle() -> Option<Duration> {
+    idle_for(&super::settings::current())
+}
+
+pub fn idle_for(settings: &super::settings::Settings) -> Option<Duration> {
+    settings
+        .idle_minutes
+        .map(|m| Duration::from_secs(u64::from(m) * 60))
+}
+
+/// How long a copied value stays on the clipboard, now.
+pub fn clipboard() -> Duration {
+    Duration::from_secs(u64::from(super::settings::current().clipboard_seconds))
+}
 
 type Result<T> = std::result::Result<T, &'static str>;
 const READ_ERROR: &str = "Cannot read this file. Check access, size and offline availability.";
@@ -158,5 +177,11 @@ mod tests {
         assert!(!expired(now, now + CLIPBOARD, IDLE));
         assert!(expired(now, now + IDLE, IDLE));
         assert!(expired(now, now + CLIPBOARD, CLIPBOARD));
+        let mut settings = super::super::settings::Settings::default();
+        assert_eq!(idle_for(&settings), Some(IDLE));
+        settings.idle_minutes = Some(720);
+        assert_eq!(idle_for(&settings), Some(Duration::from_secs(720 * 60)));
+        settings.idle_minutes = None;
+        assert_eq!(idle_for(&settings), None);
     }
 }

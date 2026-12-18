@@ -161,7 +161,7 @@ pub struct Protected {
 pub const PROTECTED: &str = "Choose another file. That one is the open database, its key file or a backup.";
 
 /// Volume serial and file index: the same file under any name or link.
-fn file_id(path: &Path) -> Option<(u64, u64)> {
+pub(super) fn file_id(path: &Path) -> Option<(u64, u64)> {
     #[cfg(windows)]
     {
         use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};

@@ -2,7 +2,8 @@
 
 Use a disposable copy of a [synthetic test database](../tests/fixtures/MANIFEST.md).
 This is an unsigned development executable. Use ARM64 on Windows on Arm and x64
-on Intel or AMD machines. The app edits one database at a time.
+on Intel or AMD machines. Each window edits one database; open more windows
+for more databases ([Settings and windows](#settings-recent-files-and-windows)).
 Start with the [Windows manual checklist](WINDOWS-MANUAL-TESTS.md). The Mac release process is unchanged.
 
 ## Try it
@@ -15,11 +16,59 @@ Start with the [Windows manual checklist](WINDOWS-MANUAL-TESTS.md). The Mac rele
    Ctrl+F to search. Select an entry to see its username and website.
 4. Use the copy buttons for a username, password or time-based code. A password
    is fetched on demand. Copied text expires after 30 seconds if still owned by
-   this window. Windows history and sync exclusion is requested before copying.
+   this window (the time is a [setting](#settings-recent-files-and-windows)).
+   Windows history and sync exclusion is requested before copying.
    Other clipboard utilities may still capture text.
 5. Press Ctrl+L or Escape to lock. Minimizing, session lock or disconnect,
-   suspend and five minutes without input also trigger locking. Lock before
+   suspend and five minutes without input (a setting) also trigger locking. Lock before
    opening another file. Unlock again to reload changes made elsewhere.
+
+## Settings, recent files and windows
+
+**File > Settings…** (Ctrl+,) edits the settings below. They are shared by every
+open window and apply at once.
+
+| Setting | Default | Range |
+|---|---|---|
+| Lock after minutes without input | 5 | 1 to 720, or **never** |
+| Clear a copied value after seconds | 30 | 5 to 600 |
+| Lock when the window is minimized | on | |
+| Remember recent database files | on | |
+| Browser support | off | stored only; it does nothing yet |
+
+"Never lock because of inactivity" is a separate, explicit box and is not
+recommended: the status line then says "Does not lock when idle". Locking when
+the Windows session locks, disconnects or suspends is always on, in every window,
+and is not a setting.
+
+The settings live in `%APPDATA%\KeePassZero\settings.json` (version 1): numbers,
+switches and database paths, never a password, key file name or entry. A missing
+or damaged file gives the defaults and never stops the app; a damaged file is
+kept as `settings.json.damaged` before the first write. A file written by a newer
+version is not overwritten (the dialog says so), and keys this version does not
+know are kept when it saves. Writes go to a temporary file in the same folder,
+which is flushed and renamed over the old file.
+
+**Recent files.** The unlock screen lists the last ten databases opened or
+created (file name and folder). Double-click one, or press Enter on it, to choose
+it. A file that is gone is removed with a message. Only databases are listed:
+never key files, and not backups or pending copies opened through
+**Recover…**. **Clear recent list** (also in the File menu) empties it.
+The list shows where your databases are stored, to anyone who can read your
+profile. Switch **Remember recent database files** off in Settings to clear it and
+stop recording.
+
+**Several windows.** **File > New window** (Ctrl+Shift+N) opens another window in
+the same process. Each has its own database, lock state, change monitor, pending
+saves, drafts, clipboard copy and idle timer; locking or closing one does not
+touch the others. Opening a database that another window already holds, open or
+locked, brings that window forward instead (same file under any name or link;
+the files are compared when asked, since a save can replace a file). Closing a
+window follows the single-window rules (an edit in progress is staged as a
+pending draft first, a running save finishes); closing the last window ends the
+program. Session lock, disconnect and suspend lock every window. A dialog or
+file picker over one window delays the other windows' queued actions (including
+an idle lock) until it closes, as it did for the one window before.
 
 ## Editing
 
@@ -374,8 +423,8 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Undo, editing one-time-code and passkey fields, in-place attachment replacement, several
-windows, Windows Hello and browser integration remain open. Distribution is decided (D22):
+Undo, editing one-time-code and passkey fields, in-place attachment replacement,
+Windows Hello and browser integration remain open. Distribution is decided (D22):
 the Microsoft Store and a portable executable on GitHub; no release has been published yet.
 
 ## Browser support

@@ -1,6 +1,6 @@
 //! Scope every write to an open clipboard. Publish the exclusion format
 //! before the text, and never clear a subsequent copy from another program.
-use super::session::{CLIPBOARD, expired};
+use super::session::{self, expired};
 use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::*,
@@ -84,7 +84,7 @@ impl Clipboard {
 
     pub fn clear(&mut self, owner: HWND, force: bool) {
         let Some((number, at)) = self.0 else { return };
-        if !force && !expired(at, Instant::now(), CLIPBOARD) {
+        if !force && !expired(at, Instant::now(), session::clipboard()) {
             return;
         }
         let Some(_guard) = Open::acquire(owner) else {
