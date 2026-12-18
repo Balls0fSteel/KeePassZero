@@ -12,8 +12,10 @@
 // pushes the union of all parts. A locked database keeps its part: its identities stay
 // offered (that is the point). The parts are personal data (site and user names), so they
 // are never logged. Turning the setting off removes everything from the system store and
-// deletes the parts; removing a database from the recent list (or turning the recent list
-// off) drops its part.
+// deletes the parts; removing a database from the recent list (by hand or trimmed off its
+// end), or turning the recent list off, drops its part, and a database not in the recent
+// list (still open in a tab) never gets one back: AutoFill reaches databases only through
+// that list.
 
 import AuthenticationServices
 import Foundation
@@ -141,6 +143,9 @@ final class IdentityStoreSync {
     static let recordsKey = AppSettings.Key.identityStoreRecords.rawValue
 
     var store: any IdentityStoring
+    /// True when the database is in the recent list (set by `AppModel`). Without it no
+    /// database is (AutoFill could not open it).
+    var isInRecentList: @MainActor (UUID) -> Bool = { _ in false }
     private let settings: AppSettings
     private(set) var parts: [UUID: [IdentityRecord]]
     private var tail: Task<Void, Never>?
@@ -160,10 +165,13 @@ final class IdentityStoreSync {
         self.parts = parts
     }
 
-    /// Replaces `database`'s part with `identities` (after an unlock or a save) and
-    /// pushes the union. Does nothing while the setting is off.
+    /// Replaces `database`'s part with `identities` (after an unlock, a save or a merge)
+    /// and pushes the union. Does nothing while the setting or the recent list is off, or
+    /// when the database is not in the recent list.
     func update(database: UUID, identities: [CredentialIdentity]) {
-        guard settings.identityStoreEnabled else { return }
+        guard settings.identityStoreEnabled, settings.recentListEnabled,
+            isInRecentList(database)
+        else { return }
         parts[database] = identities.map(IdentityRecord.init)
         persist()
         schedule(.replace)
@@ -233,6 +241,40 @@ final class IdentityStoreSync {
         for (id, records) in parts { table[id.uuidString] = records }
         if let data = try? JSONEncoder().encode(table) {
             settings.storage.set(data, forKey: Self.recordsKey)
+        }
+    }
+}
+
+/// The AutoFill extension's one write to the identity store: a passkey it just saved, so
+/// the system offers it before the app next unlocks that database. Only while the app's
+/// settings (shared defaults) have the identity store and the recent list on; checked
+/// again when the system answers, since the user may have turned it off meanwhile. The
+/// app replaces the whole set at its next update of that database.
+public enum ExtensionIdentityStore {
+    /// True when the settings in `defaults` let the extension add an identity.
+    nonisolated static func mayAdd(defaults: UserDefaults) -> Bool {
+        let recentList =
+            defaults.object(forKey: AppSettings.Key.recentListEnabled.rawValue) as? Bool ?? true
+        return recentList && defaults.bool(forKey: AppSettings.Key.identityStoreEnabled.rawValue)
+    }
+
+    /// The system identity for `record`: the relying party in lower case (the one form the
+    /// app hands over too).
+    nonisolated static func identity(_ record: PasskeyIdentityRecord) -> ASPasskeyCredentialIdentity {
+        ASPasskeyCredentialIdentity(
+            relyingPartyIdentifier: record.relyingParty.lowercased(), userName: record.userName,
+            credentialID: record.credentialID, userHandle: record.userHandle,
+            recordIdentifier: record.record.string)
+    }
+
+    /// Adds `record` when the settings allow it, now and when the system answers.
+    public nonisolated static func add(_ record: PasskeyIdentityRecord, defaults: UserDefaults) {
+        guard mayAdd(defaults: defaults) else { return }
+        let identity = identity(record)
+        nonisolated(unsafe) let defaults = defaults
+        ASCredentialIdentityStore.shared.getState { state in
+            guard state.isEnabled, mayAdd(defaults: defaults) else { return }
+            ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }
         }
     }
 }

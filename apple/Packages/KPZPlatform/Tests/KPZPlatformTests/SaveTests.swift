@@ -417,3 +417,52 @@ private actor EventLog {
     }
     #expect(try Data(contentsOf: file) == bytes(1, count: 100))
 }
+
+@Test func aReadOnlyFileIsRefusedAsAccessDeniedBeforeAnythingIsWritten() async throws {
+    let dir = try makeTemporaryDirectory()
+    defer {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o600], ofItemAtPath: dir.appendingPathComponent("db.kdbx").path)
+        try? FileManager.default.removeItem(at: dir)
+    }
+    let file = dir.appendingPathComponent("db.kdbx")
+    try bytes(1).write(to: file)
+    let snapshot = try await FileReader().read(file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file.path)
+    let backups = BackupStore(root: dir.appendingPathComponent("Backups"))
+    let recorder = TemporaryRecorder()
+    let writer = DatabaseFileWriter(faultInjection: nil, temporaryFileObserver: recorder.record)
+    await #expect(throws: PlatformError.accessDenied) {
+        _ = try await writer.save(
+            data: bytes(2), to: file, expected: snapshot.identity, verify: accept,
+            backups: BackupPolicy(store: backups, key: "k", keep: 3))
+    }
+    #expect(try Data(contentsOf: file) == bytes(1))
+    // Refused at the check: no temporary file, no backup.
+    #expect(recorder.urls.withLock { $0 }.isEmpty)
+    #expect(((try? backups.list(key: "k")) ?? []).isEmpty)
+}
+
+@Test(arguments: [
+    CocoaError(.fileWriteNoPermission) as any Error,
+    NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM)),
+    NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)),
+    NSError(
+        domain: NSCocoaErrorDomain, code: CocoaError.fileWriteUnknown.rawValue,
+        userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))]),
+])
+func aReplaceWithoutPermissionIsAccessDenied(error: any Error) async throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("db.kdbx")
+    try bytes(3).write(to: file)
+    let snapshot = try await FileReader().read(file)
+    let writer = DatabaseFileWriter(faultInjection: { if $0 == .replace { throw error } })
+    await #expect(throws: PlatformError.accessDenied) {
+        _ = try await writer.save(
+            data: bytes(4), to: file, expected: snapshot.identity, verify: accept, backups: nil)
+    }
+    #expect(try Data(contentsOf: file) == bytes(3))
+    // Other failures keep naming their step.
+    #expect(!DatabaseFileWriter.isPermissionDenied(CocoaError(.fileWriteOutOfSpace)))
+}

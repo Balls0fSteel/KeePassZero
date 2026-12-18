@@ -68,8 +68,9 @@ public struct DatabaseFileWriter: Sendable {
     /// the original untouched; the temporary file is always removed. `presenter` is the
     /// open file's `FileChangeWatcher`, so this write is not reported back to it.
     ///
-    /// Errors: `.fileChanged`, `.fileMissing`, `.accessDenied`, `.readFailed` (current file
-    /// too large), `.writeFailed(step)`, `.verifyFailed`.
+    /// Errors: `.fileChanged`, `.fileMissing`, `.accessDenied` (the file is not writable
+    /// here, checked before anything is written, or the replace was not permitted),
+    /// `.readFailed` (current file too large), `.writeFailed(step)`, `.verifyFailed`.
     public func save(
         data: Data, to url: URL, expected: FileIdentity,
         verify: @escaping @Sendable (Data) async throws -> Void,
@@ -110,6 +111,11 @@ public struct DatabaseFileWriter: Sendable {
         let current = try step(.check) { () throws -> FileSnapshot in
             guard FileManager.default.fileExists(atPath: target.path) else {
                 throw PlatformError.fileMissing
+            }
+            // A file this process may only read (a read-only scope, a locked file, no
+            // permission) is refused before any temporary file or backup is written.
+            guard FileManager.default.isWritableFile(atPath: target.path) else {
+                throw PlatformError.accessDenied
             }
             var identity = try FileReader.identity(at: Self.fresh(target))
             guard identity.size <= maximumSize else { throw PlatformError.readFailed }
@@ -234,16 +240,41 @@ public struct DatabaseFileWriter: Sendable {
     }
 
     /// Runs `body` as step `step`: the fault seam first, then the body. Platform errors
-    /// pass through; anything else becomes `.writeFailed(step)`.
+    /// pass through; a permission refusal becomes `.accessDenied` (so a caller can try
+    /// another way in, and the user hears the file is read-only); anything else becomes
+    /// `.writeFailed(step)`.
     private func step<T>(_ step: SaveStep, _ body: () throws -> T) throws -> T {
         do {
             try faultInjection?(step)
             return try body()
         } catch let error as PlatformError {
             throw error
+        } catch where Self.isPermissionDenied(error) {
+            throw PlatformError.accessDenied
         } catch {
             throw PlatformError.writeFailed(step)
         }
+    }
+
+    /// True for the errors the system gives when a write is not permitted: Cocoa's
+    /// no-permission codes (`replaceItemAt`) and POSIX EPERM or EACCES, also as the
+    /// underlying error.
+    static func isPermissionDenied(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain,
+            error.code == CocoaError.fileWriteNoPermission.rawValue
+                || error.code == CocoaError.fileReadNoPermission.rawValue
+        {
+            return true
+        }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EPERM) || error.code == Int(EACCES)
+        {
+            return true
+        }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return isPermissionDenied(underlying)
+        }
+        return false
     }
 
     // MARK: - Helpers

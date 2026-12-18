@@ -218,6 +218,11 @@ the newer location-changed time, deletions are honoured through deleted-object r
   the site only after the file holds it; on any failure the file is unchanged, the sheet
   says why, and closing it reports a failed request. The extension's backups go to the app
   group's container (`Backups/<database id>/`), or its own container without a group.
+  It keeps the KDF seed, so the app's Touch ID material stays valid; a save after a Touch
+  ID unlock derives once, so it gets the same memory budget as a password unlock. Cancel,
+  or the sheet going away, works during the save: nothing is handed over, but a replace
+  already under way still completes, so the file may hold a passkey the site never heard
+  of. It is an ordinary entry the user can see and delete in the app; nothing marks it.
 
 ## Browser support (D16)
 

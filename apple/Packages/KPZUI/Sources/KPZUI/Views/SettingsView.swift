@@ -16,8 +16,8 @@ public struct SettingsView: View {
             Tab(L("General"), systemImage: "gearshape") {
                 Form {
                     Toggle(L("Remember recently opened databases"), isOn: $settings.recentListEnabled)
-                        .accessibilityHint(Text(L("Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.")))
-                    Text(L("Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list."))
+                        .accessibilityHint(Text(L("Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list.")))
+                    Text(L("Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint
@@ -35,9 +35,11 @@ public struct SettingsView: View {
                     }
                     Section(L("AutoFill")) {
                         Toggle(L("Show logins in AutoFill suggestions before unlocking"), isOn: $settings.identityStoreEnabled)
-                        Text(L("Turning this on gives macOS the site names and user names of your entries, and the ids of your passkeys. Passwords and one-time codes are never given. macOS keeps them so it can suggest a login before the database is unlocked. Turning this off removes them."))
+                            .accessibilityHint(Text(L("Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them.")))
+                        Text(L("Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them."))
                             .font(.callout)
                             .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)  // the toggle's hint
                     }
                 }
                 .formStyle(.grouped)

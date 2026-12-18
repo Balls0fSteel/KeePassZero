@@ -6,7 +6,8 @@ import KPZCore
 import KPZPlatform
 import SwiftUI
 
-/// The whole sheet: one of three pages, with Cancel always there.
+/// The whole sheet: one of three pages, with Cancel always there (also while a new passkey
+/// is being saved: the request then fails and nothing reaches the site).
 public struct AutoFillView: View {
     @Bindable var model: AutoFillModel
 
@@ -16,23 +17,11 @@ public struct AutoFillView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            switch model.phase {
-            case .choosing:
-                AutoFillDatabaseList(model: model)
-            case .locked, .unlocking:
-                AutoFillUnlockForm(model: model)
-            case .unlocked:
-                if model.mode == .passkeyRegistration {
-                    AutoFillRegistrationForm(model: model)
-                } else {
-                    AutoFillEntryList(model: model)
-                }
-            case .refused:
-                AutoFillRefusal(model: model)
-            }
+            page
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             HStack {
-                if model.phase != .choosing, model.phase != .refused, model.databases.count > 1 {
+                if model.showsOtherDatabase {
                     Button(L("Other Database")) { model.showDatabases() }
                         .disabled(model.isSaving)
                 }
@@ -41,43 +30,127 @@ public struct AutoFillView: View {
                     model.cancel()
                 }
                 .keyboardShortcut(.cancelAction)
-                .disabled(model.isSaving)
             }
             .padding(12)
         }
         .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 440)
     }
+
+    @ViewBuilder private var page: some View {
+        switch model.phase {
+        case .choosing:
+            AutoFillDatabaseList(model: model)
+        case .locked, .unlocking:
+            AutoFillUnlockForm(model: model)
+        case .unlocked:
+            if model.mode == .passkeyRegistration {
+                AutoFillRegistrationForm(model: model)
+            } else {
+                AutoFillEntryList(model: model)
+            }
+        case .refused:
+            AutoFillRefusal(model: model)
+        }
+    }
 }
 
-/// The shared recent list.
+/// What the request asks for ("Sign in to example.com"), under a page's title.
+struct AutoFillRequestLine: View {
+    var model: AutoFillModel
+
+    var body: some View {
+        if let summary = model.requestSummary {
+            Text(summary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+}
+
+/// An error line: an icon and the text, read as "Error" and the text by VoiceOver.
+struct AutoFillErrorLine: View {
+    var message: String
+
+    var body: some View {
+        Label {
+            Text(message)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .accessibilityLabel(Text(L("Error")))
+        }
+        .foregroundStyle(.red)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The shared recent list. Arrow keys move the selection; Return opens the selected
+/// database (the first one is selected when the list appears); a click opens the row.
 struct AutoFillDatabaseList: View {
     var model: AutoFillModel
+    @State private var selection: UUID?
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         if model.databases.isEmpty {
             ContentUnavailableView {
                 Label(L("No Databases"), systemImage: "lock.rectangle.stack")
             } description: {
-                Text(L("Open a database in KeePassZero first. AutoFill offers the databases in its recent list."))
+                if model.recentListOff {
+                    Text(L("Turn on “Remember recently opened databases” in KeePassZero’s settings. AutoFill offers the databases in that list."))
+                } else {
+                    Text(L("Open a database in KeePassZero first. AutoFill offers the databases in its recent list."))
+                }
             }
         } else {
-            List(model.databases) { database in
-                Button {
-                    model.select(database)
-                } label: {
-                    Label(database.displayName, systemImage: "lock.rectangle")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L("Choose a Database"))
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    AutoFillRequestLine(model: model)
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                List(selection: $selection) {
+                    ForEach(model.databases) { database in
+                        Button {
+                            model.select(database)
+                        } label: {
+                            Label(database.displayName, systemImage: "lock.rectangle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .tag(database.id)
+                    }
+                }
+                .focused($listFocused)
+                .accessibilityLabel(Text(L("Databases")))
+                .onKeyPress(.return) {
+                    open(selection)
+                    return .handled
+                }
             }
-            .accessibilityLabel(Text(L("Databases")))
+            .onAppear {
+                if selection == nil { selection = model.databases.first?.id }
+                listFocused = true
+            }
         }
+    }
+
+    /// Opens `id`'s database, or the first one when none is selected.
+    private func open(_ id: UUID?) {
+        guard let database = model.databases.first(where: { $0.id == id }) ?? model.databases.first
+        else { return }
+        model.select(database)
     }
 }
 
 /// Password and Touch ID for the selected database. No key-file picker: a remembered key
-/// file comes from the app.
+/// file comes from the app. Touch ID is offered by itself once when the form appears.
 struct AutoFillUnlockForm: View {
     @Bindable var model: AutoFillModel
     @FocusState private var passwordFocused: Bool
@@ -93,6 +166,7 @@ struct AutoFillUnlockForm: View {
                 Text(model.selected?.displayName ?? "")
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
+                AutoFillRequestLine(model: model)
             }
             SecureField(L("Password"), text: $form.password)
                 .textFieldStyle(.roundedBorder)
@@ -108,15 +182,7 @@ struct AutoFillUnlockForm: View {
                 .disabled(form.isBusy)
             }
             if let message = form.errorMessage {
-                Label {
-                    Text(message)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .accessibilityLabel(Text(L("Error")))
-                }
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                AutoFillErrorLine(message: message)
             }
             HStack {
                 if form.isBusy {
@@ -135,49 +201,119 @@ struct AutoFillUnlockForm: View {
         .frame(width: 320)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { passwordFocused = true }
+        .onAppear {
+            passwordFocused = true
+            Task { await model.unlockFormAppeared() }
+        }
+        // Back to the password after a failed unlock (or a stopped one).
+        .onChange(of: form.isBusy) { _, busy in
+            if !busy { passwordFocused = true }
+        }
     }
 }
 
-/// Entries that can fill the request, the matching ones first.
+/// Entries that can fill the request, the matching ones first. The search field has the
+/// focus; Return there picks the first row, Down moves into the list, where the arrow keys
+/// select and Return picks.
 struct AutoFillEntryList: View {
     @Bindable var model: AutoFillModel
+    @State private var selection: String?
+    @FocusState private var focus: Focus?
+
+    private enum Focus: Hashable { case search, list }
 
     var body: some View {
         VStack(spacing: 0) {
-            TextField(L("Search"), text: $model.searchText)
-                .textFieldStyle(.roundedBorder)
-                .padding(12)
+            VStack(alignment: .leading, spacing: 8) {
+                AutoFillRequestLine(model: model)
+                TextField(L("Search"), text: $model.searchText)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($focus, equals: .search)
+                    .onSubmit { model.chooseFirst() }
+                    .onKeyPress(.downArrow) {
+                        guard !rowKeys.isEmpty else { return .ignored }
+                        if selection == nil { selection = rowKeys.first }
+                        focus = .list
+                        return .handled
+                    }
+            }
+            .padding(12)
             if let error = model.fillError {
-                Text(error).foregroundStyle(.red).padding(.horizontal, 12)
+                AutoFillErrorLine(message: error)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
             }
             if model.suggested.isEmpty && model.others.isEmpty && model.passkeys.isEmpty {
-                ContentUnavailableView(
-                    emptyTitle,
-                    systemImage: "magnifyingglass")
+                if model.searchText.isEmpty {
+                    ContentUnavailableView {
+                        Label(emptyTitle, systemImage: emptyImage)
+                    } description: {
+                        Text(emptyDescription)
+                    }
+                } else {
+                    ContentUnavailableView.search(text: model.searchText)
+                }
             } else {
-                List {
+                List(selection: $selection) {
                     if !model.passkeys.isEmpty {
                         Section(L("Passkeys")) {
-                            ForEach(model.passkeys) { passkeyRow($0) }
+                            ForEach(model.passkeys) { passkeyRow($0).tag(Self.key(passkey: $0)) }
                         }
                     }
                     if model.mode == .passkey, !model.suggested.isEmpty {
                         Section(L("Passwords")) {
-                            ForEach(model.suggested) { row($0) }
+                            ForEach(model.suggested) { row($0).tag(Self.key(entry: $0)) }
                         }
                     } else if !model.suggested.isEmpty {
                         Section(L("Suggested")) {
-                            ForEach(model.suggested) { row($0) }
+                            ForEach(model.suggested) { row($0).tag(Self.key(entry: $0)) }
                         }
                     }
                     if !model.others.isEmpty {
                         Section(model.suggested.isEmpty ? L("All Entries") : L("Other Entries")) {
-                            ForEach(model.others) { row($0) }
+                            ForEach(model.others) { row($0).tag(Self.key(entry: $0)) }
                         }
                     }
                 }
+                .focused($focus, equals: .list)
+                .accessibilityLabel(Text(L("Logins")))
+                .onKeyPress(.return) {
+                    pick(selection)
+                    return .handled
+                }
+                if model.mode == .passkey, model.searchText.isEmpty {
+                    Text(L("Search to see other logins in this database."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
             }
+        }
+        .onAppear { focus = .search }
+    }
+
+    /// Selection keys: passkeys and entries can share an entry id.
+    private static func key(passkey: AutoFillPasskey) -> String { "passkey:" + passkey.id }
+    private static func key(entry: AutoFillEntry) -> String { "entry:" + entry.id }
+
+    /// Every row's key, in list order.
+    private var rowKeys: [String] {
+        model.passkeys.map(Self.key(passkey:)) + model.suggested.map(Self.key(entry:))
+            + model.others.map(Self.key(entry:))
+    }
+
+    /// Picks the row with `key`, or the first row when none is selected.
+    private func pick(_ key: String?) {
+        if let passkey = model.passkeys.first(where: { Self.key(passkey: $0) == key }) {
+            model.choose(passkey)
+        } else if let entry = (model.suggested + model.others).first(where: {
+            Self.key(entry: $0) == key
+        }) {
+            model.choose(entry)
+        } else {
+            model.chooseFirst()
         }
     }
 
@@ -189,17 +325,32 @@ struct AutoFillEntryList: View {
         }
     }
 
+    private var emptyImage: String {
+        switch model.mode {
+        case .oneTimeCode: "clock.badge.questionmark"
+        case .passkey: "person.badge.key"
+        default: "key"
+        }
+    }
+
+    private var emptyDescription: LocalizedStringResource {
+        switch model.mode {
+        case .oneTimeCode: L("No entry in this database has a one-time code. Choose another database, or add a code in KeePassZero.")
+        case .passkey: L("This database has no passkey or password for this site. Search to find another login, or choose another database.")
+        default: L("No entry in this database has a password to fill. Choose another database, or add the login in KeePassZero.")
+        }
+    }
+
     private func passkeyRow(_ passkey: AutoFillPasskey) -> some View {
-        Button {
+        let user = passkey.userName.isEmpty ? String(localized: "(no user name)", bundle: .module) : passkey.userName
+        let detail = passkey.title.isEmpty ? passkey.relyingParty : passkey.title
+        return Button {
             model.choose(passkey)
         } label: {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Group {
-                        if passkey.userName.isEmpty { Text(L("(no user name)")) } else { Text(passkey.userName) }
-                    }
-                    .lineLimit(1)
-                    Text(passkey.title.isEmpty ? passkey.relyingParty : passkey.title)
+                    Text(user).lineLimit(1)
+                    Text(detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -211,6 +362,9 @@ struct AutoFillEntryList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(String(localized: "Passkey, \(user), \(detail)", bundle: .module)))
+        .accessibilityAddTraits(.isButton)
     }
 
     private func row(_ entry: AutoFillEntry) -> some View {
@@ -231,11 +385,13 @@ struct AutoFillEntryList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
     }
 }
 
 /// Saves a new passkey: where it goes, then Save. A failed save shows why and can be tried
-/// again; nothing reaches the site until the file holds the passkey.
+/// again; nothing reaches the site until the file holds the passkey. Once the passkey's
+/// entry exists (a failed save), the group is fixed: a retry saves that same entry.
 struct AutoFillRegistrationForm: View {
     @Bindable var model: AutoFillModel
 
@@ -250,9 +406,25 @@ struct AutoFillRegistrationForm: View {
                         Text(L("Site")).foregroundStyle(.secondary)
                         Text(request.relyingParty).lineLimit(1).textSelection(.enabled)
                     }
+                    .accessibilityElement(children: .combine)
                     GridRow {
                         Text(L("User Name")).foregroundStyle(.secondary)
-                        Text(request.userName).lineLimit(1).textSelection(.enabled)
+                        Group {
+                            if request.userName.isEmpty {
+                                Text(L("(no user name)")).foregroundStyle(.secondary)
+                            } else {
+                                Text(request.userName).textSelection(.enabled)
+                            }
+                        }
+                        .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                    if let database = model.selected {
+                        GridRow {
+                            Text(L("Database")).foregroundStyle(.secondary)
+                            Text(database.displayName).lineLimit(1)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
@@ -261,16 +433,9 @@ struct AutoFillRegistrationForm: View {
                     Text(group.path).tag(Optional(group.id))
                 }
             }
-            .disabled(model.isSaving)
+            .disabled(model.isSaving || model.createdEntryID != nil)
             if let failure = model.failure {
-                Label {
-                    Text(failure.message)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .accessibilityLabel(Text(L("Error")))
-                }
-                .foregroundStyle(.red)
-                .accessibilityElement(children: .combine)
+                AutoFillErrorLine(message: failure.message)
             }
             Spacer(minLength: 0)
             HStack {
@@ -298,7 +463,9 @@ struct AutoFillRefusal: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(L("Cannot Continue"), systemImage: "exclamationmark.triangle")
+            Label(
+                model.mode == .passkeyRegistration ? L("Cannot Save Passkey") : L("Cannot Continue"),
+                systemImage: "exclamationmark.triangle")
         } description: {
             Text(model.failure?.message ?? "")
         }

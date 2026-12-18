@@ -145,6 +145,9 @@ protocol QuickUnlockClient: Sendable {
     /// True when `vault`, opened with `open(bytes:material:cancel:)`, had to run the KDF
     /// because the file's KDF changed: the stored material should be refreshed.
     func materialIsStale(after vault: Vault) -> Bool
+    /// True when `material` opens `bytes` without running the KDF (the file's KDF seed and
+    /// parameters are the ones the material was made for). Cheap: no derivation.
+    func skipsKdf(bytes: Data, material: Data) -> Bool
 }
 
 extension QuickUnlockClient {
@@ -165,6 +168,10 @@ struct CoreQuickUnlockClient: QuickUnlockClient {
 
     func materialIsStale(after vault: Vault) -> Bool {
         (try? vault.unlockPath()) == .quickUnlockWithKdf
+    }
+
+    func skipsKdf(bytes: Data, material: Data) -> Bool {
+        quickUnlockSkipsKdf(bytes: bytes, material: material)
     }
 }
 

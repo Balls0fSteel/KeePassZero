@@ -94,13 +94,32 @@ public enum AutoFillFailure: Sendable, Equatable {
     case passkeyFailed
     /// The passkey was made but the file could not be written; the file is unchanged.
     case saveFailed(SaveFailure)
+    /// Saving would run this database's key derivation (a Touch ID unlock skipped it), and
+    /// it needs more memory than the extension may use, or an unusual amount of work.
+    case kdfTooCostly
+    /// The user closed the sheet while the passkey was being saved: nothing is handed to
+    /// the site. Never shown.
+    case cancelled
+
+    /// True when the refusal is about the chosen database: another one may still serve the
+    /// request (the sheet keeps "Other Database").
+    public var isPerDatabase: Bool {
+        switch self {
+        case .excludedCredential, .needsUpgrade, .saveFailed(.needsUpgrade), .kdfTooCostly: true
+        default: false
+        }
+    }
 
     public var message: String {
         switch self {
         case .unsupportedAlgorithm:
-            String(localized: "This site asks for a kind of passkey KeePassZero cannot make.", bundle: .module)
+            String(localized: "This site asks for a kind of passkey KeePassZero cannot make. Use a password or another passkey manager for this site.", bundle: .module)
         case .excludedCredential:
-            String(localized: "This database already holds a passkey for this account.", bundle: .module)
+            String(localized: "This database already holds a passkey for this account. Sign in with that passkey, or choose another database.", bundle: .module)
+        case .kdfTooCostly:
+            String(localized: "Saving to this database needs more memory than AutoFill may use. Choose another database, or use a password for this site.", bundle: .module)
+        case .cancelled:
+            String(localized: "The passkey was not saved.", bundle: .module)
         case .needsUpgrade, .saveFailed(.needsUpgrade):
             String(localized: "This database uses an older format. Save it once in KeePassZero, then try again.", bundle: .module)
         case .passkeyFailed:
@@ -108,9 +127,9 @@ public enum AutoFillFailure: Sendable, Equatable {
         case .saveFailed(.readOnly):
             String(localized: "AutoFill cannot write to this database. Open it once in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.fileMissing):
-            String(localized: "The database file was moved or deleted. The passkey was not saved.", bundle: .module)
+            String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.otherCredentials):
-            String(localized: "The database was changed elsewhere with a different password or key file. The passkey was not saved.", bundle: .module)
+            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cannotMerge):
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.writeFailed):
@@ -327,6 +346,12 @@ public final class AutoFillModel {
     /// Why the request was refused or the passkey not saved; shown in the sheet. Once
     /// set, Cancel reports a failure to the system instead of a user cancel.
     public private(set) var failure: AutoFillFailure?
+    /// The recent list is off in the app: the extension offers no database (the list says
+    /// how to turn it on).
+    public let recentListOff: Bool
+    /// The entry a registration made (kept so a retried save does not make another; once
+    /// it exists, the group can no longer be changed).
+    public private(set) var createdEntryID: String?
 
     /// Hands the pick to the system (set by the extension).
     @ObservationIgnored public var onComplete: (@MainActor (AutoFillResult) -> Void)?
@@ -352,8 +377,14 @@ public final class AutoFillModel {
     @ObservationIgnored private var target: CredentialRecordID?
     /// The file as the unlock read it: a save must find it unchanged (or merge).
     @ObservationIgnored private var fileIdentity: FileIdentity?
-    /// The entry a registration made (kept so a retried save does not make another).
-    @ObservationIgnored private var createdEntryID: String?
+    /// The KDF cost of the file as the unlock read it (a registration checks it before
+    /// saving, since a save after a Touch ID unlock derives once).
+    @ObservationIgnored private var unlockedKdfCost: KdfCost?
+    /// The request was answered (completed, cancelled or failed): nothing more is done for
+    /// it, so a save that finishes after Cancel hands nothing over.
+    @ObservationIgnored private var ended = false
+    /// Databases whose unlock form already offered Touch ID by itself in this request.
+    @ObservationIgnored private var quickUnlockOffered: Set<UUID> = []
     /// Where a registration keeps the backup of the file it replaces.
     @ObservationIgnored private let backupStore: @Sendable () -> BackupStore?
 
@@ -391,6 +422,7 @@ public final class AutoFillModel {
         self.backupStore = backupStore
         self.settings = settings
         self.databases = settings.recentListEnabled ? databases.filter { $0.shared != nil } : []
+        self.recentListOff = !settings.recentListEnabled
         self.quickUnlockStore = quickUnlockStore
         self.quickUnlockClient = quickUnlockClient
         self.files = files
@@ -401,6 +433,42 @@ public final class AutoFillModel {
 
     /// True while a vault is open in this process.
     public var isUnlocked: Bool { phase == .unlocked && vault != nil }
+
+    /// What is asked, for the line under the title ("Sign in to example.com"); nil when the
+    /// request names no site. Names a site: shown, never logged.
+    public var requestSummary: String? {
+        switch mode {
+        case .passkeyRegistration:
+            guard let site = registration?.relyingParty, !site.isEmpty else { return nil }
+            return String(localized: "Save a passkey for \(site)", bundle: .module)
+        case .passkey:
+            guard let site = assertion?.relyingParty, !site.isEmpty else { return nil }
+            return String(localized: "Sign in to \(site)", bundle: .module)
+        case .password:
+            guard let site = requestSite else { return nil }
+            return String(localized: "Sign in to \(site)", bundle: .module)
+        case .oneTimeCode:
+            guard let site = requestSite else { return nil }
+            return String(localized: "One-time code for \(site)", bundle: .module)
+        }
+    }
+
+    /// The host of the first site or app the request names.
+    private var requestSite: String? {
+        guard let service = services.first, let match = service.matchURL else { return nil }
+        return URL(string: match)?.host() ?? service.identifier
+    }
+
+    /// "Other Database" is offered: more than one database, past the list, and not after a
+    /// refusal that no other database can change (an unsupported passkey algorithm).
+    public var showsOtherDatabase: Bool {
+        guard databases.count > 1 else { return false }
+        switch phase {
+        case .choosing: return false
+        case .refused: return selected != nil && failure?.isPerDatabase == true
+        case .locked, .unlocking, .unlocked: return true
+        }
+    }
 
     // MARK: Request
 
@@ -415,6 +483,8 @@ public final class AutoFillModel {
         self.target = target
         fillError = nil
         failure = nil
+        ended = false
+        quickUnlockOffered = []
         if isUnlocked {
             computeMatches()
             reloadEntries()
@@ -447,6 +517,7 @@ public final class AutoFillModel {
         assertion = nil
         guard request.acceptsES256 else {
             mode = .passkeyRegistration
+            ended = false
             refuse(.unsupportedAlgorithm)
             return
         }
@@ -471,10 +542,13 @@ public final class AutoFillModel {
     }
 
     /// The user cancelled the request, or closed the sheet after a failure (then the
-    /// system is told the request failed).
+    /// system is told the request failed). Allowed while a new passkey is being saved:
+    /// the vault is locked, the system hears the request failed, and the save, if it still
+    /// reaches the file (the replace is atomic), hands nothing over.
     public func cancel() {
-        guard !isSaving else { return }
-        let failure = failure
+        guard !ended else { return }
+        ended = true
+        let failure: AutoFillFailure? = isSaving ? .cancelled : self.failure
         lock()
         if let failure {
             onFail?(failure)
@@ -504,7 +578,8 @@ public final class AutoFillModel {
             do {
                 let snapshot = try await files.read(shared)
                 try checkCurrent(generation)
-                if let refusal = refusal(for: snapshot.data, quick: false) {
+                let cost = try? kdfCost(bytes: snapshot.data)
+                if let refusal = refusal(for: cost, runsKdf: true) {
                     fail(refusal, generation: generation)
                     return
                 }
@@ -520,13 +595,23 @@ public final class AutoFillModel {
                 let vault = try await offMain {
                     try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
                 }
-                adopt(vault, identity: snapshot.identity, generation: generation)
+                adopt(vault, identity: snapshot.identity, cost: cost, generation: generation)
             } catch {
                 fail(error, generation: generation)
             }
         } onCancel: {
             token.cancel()
         }
+    }
+
+    /// The unlock form appeared: Touch ID is offered by itself once per database in a
+    /// request, when quick unlock is available (as the app does, UX.md).
+    public func unlockFormAppeared() async {
+        guard phase == .locked, unlockForm.canQuickUnlock, let id = selected?.id,
+            !quickUnlockOffered.contains(id)
+        else { return }
+        quickUnlockOffered.insert(id)
+        await quickUnlock()
     }
 
     /// Unlocks the selected database with Touch ID (D20). The material's expiry counts
@@ -539,7 +624,10 @@ public final class AutoFillModel {
         let client = quickUnlockClient
         await withTaskCancellationHandler {
             do {
-                let reason = String(localized: "fill from “\(database.displayName)”", bundle: .module)
+                let reason =
+                    mode == .passkeyRegistration
+                    ? String(localized: "save a passkey in “\(database.displayName)”", bundle: .module)
+                    : String(localized: "fill from “\(database.displayName)”", bundle: .module)
                 let blob = try await quickUnlockStore.load(for: database.id, reason: reason)
                 try checkCurrent(generation)
                 guard let envelope = QuickUnlockEnvelope(blob),
@@ -550,16 +638,21 @@ public final class AutoFillModel {
                 }
                 let snapshot = try await files.read(shared)
                 try checkCurrent(generation)
-                if let refusal = refusal(for: snapshot.data, quick: true) {
+                let bytes = snapshot.data
+                let material = envelope.material
+                // The material skips the KDF only while the file keeps the seed and
+                // parameters it was made for; otherwise this unlock derives like a
+                // password unlock and gets the same budget.
+                let skips = client.skipsKdf(bytes: bytes, material: material)
+                let cost = try? kdfCost(bytes: bytes)
+                if let refusal = refusal(for: cost, runsKdf: !skips) {
                     fail(refusal, generation: generation)
                     return
                 }
-                let bytes = snapshot.data
-                let material = envelope.material
                 let vault = try await offMain {
                     try client.open(bytes: bytes, material: material, cancel: token)
                 }
-                adopt(vault, identity: snapshot.identity, generation: generation)
+                adopt(vault, identity: snapshot.identity, cost: cost, generation: generation)
             } catch VaultError.WrongKey {
                 fail(.quickUnlockFailed, generation: generation)
             } catch PlatformError.notFound {
@@ -591,6 +684,7 @@ public final class AutoFillModel {
         vault?.lock()
         vault = nil
         fileIdentity = nil
+        unlockedKdfCost = nil
         createdEntryID = nil
         matchLevels = [:]
         suggested = []
@@ -614,10 +708,28 @@ public final class AutoFillModel {
     public func choose(_ entry: AutoFillEntry) {
         let result = mode == .passkey ? passwordResult(entry.id) : fill(entryID: entry.id)
         guard let result else {
-            fillError = String(localized: "This entry has nothing to fill.", bundle: .module)
+            fillError =
+                mode == .oneTimeCode
+                ? String(localized: "This entry has no one-time code.", bundle: .module)
+                : String(localized: "This entry has no password to fill.", bundle: .module)
             return
         }
         finish(with: result)
+    }
+
+    /// Picks the first row of the list (Return in the search field): the first passkey in
+    /// a sign-in, else the best match, else the first other entry. False when the list is
+    /// empty.
+    @discardableResult
+    public func chooseFirst() -> Bool {
+        if let passkey = passkeys.first {
+            choose(passkey)
+        } else if let entry = suggested.first ?? others.first {
+            choose(entry)
+        } else {
+            return false
+        }
+        return true
     }
 
     /// Signs in with `passkey` (passkey sign-in only). Locks afterwards and passes the
@@ -645,6 +757,8 @@ public final class AutoFillModel {
     }
 
     private func finish(with result: AutoFillResult) {
+        guard !ended else { return }
+        ended = true
         lock()
         onComplete?(result)
     }
@@ -687,10 +801,16 @@ public final class AutoFillModel {
     /// is unchanged, `failure` says why, and nothing is handed over: the user can try again
     /// or close the sheet (the system is then told the request failed).
     public func registerPasskey() async {
-        guard mode == .passkeyRegistration, isUnlocked, !isSaving, let request = registration,
-            let vault, let database = selected, let shared = database.shared,
-            let identity = fileIdentity
+        guard mode == .passkeyRegistration, isUnlocked, !isSaving, !ended,
+            let request = registration, let vault, let database = selected,
+            let shared = database.shared, let identity = fileIdentity
         else { return }
+        // The first save after a Touch ID unlock derives once (the core checks the stored
+        // key), so the budget a password unlock had applies here too.
+        guard Self.mayRunKdf(unlockedKdfCost, budget: argon2Budget()) else {
+            refuse(.kdfTooCostly)
+            return
+        }
         isSaving = true
         failure = nil
         defer { isSaving = false }
@@ -739,8 +859,8 @@ public final class AutoFillModel {
         let result = await AutoFillSaver.save(
             vault: vault, identity: identity, reference: shared, files: files, backups: backups,
             now: now(), mayMerge: { Self.mayRunKdf(of: $0, budget: budget) })
-        // Locked meanwhile (the sheet went away): nothing is handed over.
-        guard self.vault === vault, phase == .unlocked else { return }
+        // Locked or cancelled meanwhile (the sheet went away): nothing is handed over.
+        guard self.vault === vault, phase == .unlocked, !ended else { return }
         switch result {
         case .failure(let saveFailure):
             failure = .saveFailed(saveFailure)
@@ -748,7 +868,8 @@ public final class AutoFillModel {
             fileIdentity = newIdentity
             let record = PasskeyIdentityRecord(
                 record: CredentialRecordID(database: database.id, entry: entryID),
-                relyingParty: request.relyingParty, userName: request.userName,
+                // The identity store matches relying parties in one canonical form.
+                relyingParty: request.relyingParty.lowercased(), userName: request.userName,
                 credentialID: answer.credentialId, userHandle: request.userHandle)
             finish(
                 with: .passkeyRegistration(
@@ -762,6 +883,10 @@ public final class AutoFillModel {
     private func prepareRegistration(_ vault: Vault, request: PasskeyRegistrationRequest) {
         if (try? vault.info().needsUpgrade) == true {
             refuse(.needsUpgrade)
+            return
+        }
+        if !Self.mayRunKdf(unlockedKdfCost, budget: argon2Budget()) {
+            refuse(.kdfTooCostly)
             return
         }
         let existing = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
@@ -780,20 +905,26 @@ public final class AutoFillModel {
     /// False when a file's key derivation is not to be run in the extension (an unusual
     /// cost, or Argon2 memory above the budget): such a file is not merged here.
     nonisolated private static func mayRunKdf(of bytes: Data, budget: UInt64) -> Bool {
-        guard let cost = try? kdfCost(bytes: bytes) else { return true }
+        mayRunKdf(try? kdfCost(bytes: bytes), budget: budget)
+    }
+
+    /// The same for a cost already read; an unknown cost (nil) is left to the core.
+    nonisolated static func mayRunKdf(_ cost: KdfCost?, budget: UInt64) -> Bool {
+        guard let cost else { return true }
         if cost.unusual { return false }
         return cost.family == .aesKdf || cost.memoryBytes <= budget
     }
 
     // MARK: Internals
 
-    /// The reason not to run this file's key derivation here, or nil to go on. An unusual
-    /// cost is refused for both kinds of unlock; Argon2 memory above the budget only for a
-    /// password (quick unlock normally skips the KDF with the stored transformed key).
-    private func refusal(for bytes: Data, quick: Bool) -> UnlockFailure? {
-        guard let cost = try? kdfCost(bytes: bytes) else { return nil }
+    /// The reason not to unlock this file here, or nil to go on. An unusual cost is
+    /// refused for both kinds of unlock; Argon2 memory above the budget only when the
+    /// unlock runs the KDF (a password, or Touch ID material the file's KDF no longer
+    /// matches).
+    private func refusal(for cost: KdfCost?, runsKdf: Bool) -> UnlockFailure? {
+        guard let cost else { return nil }
         if cost.unusual { return .unlockInApp }
-        if !quick, cost.family != .aesKdf, cost.memoryBytes > argon2Budget() {
+        if runsKdf, cost.family != .aesKdf, cost.memoryBytes > argon2Budget() {
             return .unlockInApp
         }
         return nil
@@ -824,7 +955,9 @@ public final class AutoFillModel {
         guard isCurrent(generation) else { throw CancellationError() }
     }
 
-    private func adopt(_ vault: Vault, identity: FileIdentity, generation: Int) {
+    private func adopt(
+        _ vault: Vault, identity: FileIdentity, cost: KdfCost?, generation: Int
+    ) {
         guard isCurrent(generation) else {
             vault.lock()
             return
@@ -832,6 +965,7 @@ public final class AutoFillModel {
         cancelToken = nil
         self.vault = vault
         fileIdentity = identity
+        unlockedKdfCost = cost
         phase = .unlocked
         unlockForm.reset()
         if mode == .passkeyRegistration, let registration {

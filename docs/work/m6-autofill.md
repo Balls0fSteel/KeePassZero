@@ -88,8 +88,10 @@ limit is measured and documented.
   file holds it. If the sheet closes mid-save, the passkey may be in the file without the
   site knowing (harmless, removable).
 - A passkey made in the extension goes into the system identity store at once (setting
-  on), but the app's per-database list learns of it only at that database's next unlock
-  or save; a replace caused by another database in between drops the suggestion until
-  then.
+  and recent list on, checked again when the system answers). The app's per-database list
+  learns of it at that database's next unlock, save, or merge of the outside change (an
+  open tab merges it at once); until then a replace caused by another database drops the
+  suggestion. Only databases in the recent list keep identities: one trimmed off or
+  removed from the list loses them and gets none back while it stays open in a tab.
 
 ## Hand checks for the owner

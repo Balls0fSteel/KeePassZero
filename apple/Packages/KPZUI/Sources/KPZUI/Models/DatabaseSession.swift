@@ -468,6 +468,10 @@ public final class DatabaseSession: Identifiable {
             self.storeQuickUnlockMaterial(vault)
             Task { await self.refreshIdentities() }
         }
+        editor.onMerged = { [weak self, weak vault] in
+            guard let self, let vault, self.vault === vault else { return }
+            Task { await self.refreshIdentities() }
+        }
         self.editor = editor
         editor.startWatching()
         editor.findKeptChanges()

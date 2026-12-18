@@ -5,6 +5,7 @@
 import Foundation
 import KPZCore
 import KPZPlatform
+import Synchronization
 import Testing
 
 @testable import KPZUI
@@ -14,6 +15,8 @@ import Testing
 /// verification of the bytes read back fail, as a damaged write would.
 struct FakeAutoFillFiles: AutoFillFileAccess {
     var failVerify = false
+    /// Holds each save back until opened (to act while a save runs).
+    var gate: SaveGate?
 
     private func url(_ reference: SharedFileReference) throws -> URL {
         guard let plain = reference.plain else { throw PlatformError.accessDenied }
@@ -33,6 +36,7 @@ struct FakeAutoFillFiles: AutoFillFileAccess {
         verify: @escaping @Sendable (Data) async throws -> Void, backups: BackupPolicy?
     ) async throws -> FileIdentity {
         let failVerify = failVerify
+        await gate?.pass()
         return try await DatabaseFileWriter().save(
             data: data, to: url(reference), expected: expected,
             verify: { read in
@@ -40,6 +44,17 @@ struct FakeAutoFillFiles: AutoFillFileAccess {
                 try await verify(read)
             },
             backups: backups)
+    }
+}
+
+/// A gate a save waits at until `open()`; `entered` turns true when one waits.
+final class SaveGate: Sendable {
+    private let state = Mutex<(entered: Bool, open: Bool)>((false, false))
+    var entered: Bool { state.withLock { $0.entered } }
+    func open() { state.withLock { $0.open = true } }
+    func pass() async {
+        state.withLock { $0.entered = true }
+        while !state.withLock({ $0.open }) { try? await Task.sleep(for: .milliseconds(5)) }
     }
 }
 
@@ -61,7 +76,7 @@ struct AutoFillHarness {
     init(
         fixture: String = otpFixture, quickUnlockPassword: String = otpPassword,
         extra: [RecentDatabase] = [], now: Date = Date(unixSeconds: 59),
-        budget: UInt64 = AutoFillLimits.argon2MemoryBudget
+        budget: UInt64 = AutoFillLimits.argon2MemoryBudget, quickUnlockSkipsKdf: Bool = true
     ) {
         let suite = "KPZUITests.autofill.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -73,7 +88,8 @@ struct AutoFillHarness {
             displayName: "Fixture", bookmark: path, shared: SharedFileReference(plain: path))
         model = AutoFillModel(
             settings: settings, databases: [database] + extra, quickUnlockStore: store,
-            quickUnlockClient: FakeQuickUnlockClient(password: quickUnlockPassword),
+            quickUnlockClient: FakeQuickUnlockClient(
+                password: quickUnlockPassword, skipsKdf: quickUnlockSkipsKdf),
             files: FakeAutoFillFiles(), now: { now }, argon2Budget: { budget })
         let box = ResultBox()
         self.box = box
@@ -84,6 +100,17 @@ struct AutoFillHarness {
     func unlock(password: String = otpPassword) async {
         model.unlockForm.password = password
         await model.unlock()
+    }
+
+    /// Quick unlock on for the database, with material from a full unlock at `at`.
+    func storeQuickUnlock(at date: Date) throws {
+        settings.setQuickUnlockEnabled(true, for: database.id)
+        settings.markQuickUnlockStored(for: database.id, fullUnlock: date)
+        try store.store(
+            blob: QuickUnlockEnvelope(
+                storedAt: date, material: Data(("material:" + otpPassword).utf8)
+            ).blob,
+            for: database.id)
     }
 }
 
@@ -299,4 +326,94 @@ struct AutoFillHarness {
     shared.app.recents.updateShared(id: item!.id, database: nil, keyFile: nil)
     shared.app.refreshSharedBookmarks()
     #expect(shared.app.recents.items.first?.shared != nil)
+}
+
+// MARK: - Review fixes
+
+@MainActor
+@Test func touchIDIsHeldToTheBudgetWhenItsMaterialWouldRunTheKdf() async throws {
+    let now = Date(unixSeconds: 1_700_000_000)
+    // The otp fixture uses Argon2id: above a budget of 0.
+    let deriving = AutoFillHarness(now: now, budget: 0, quickUnlockSkipsKdf: false)
+    try deriving.storeQuickUnlock(at: now)
+    deriving.model.begin(mode: .password, services: [])
+    await deriving.model.quickUnlock()
+    #expect(deriving.model.phase == .locked)
+    #expect(deriving.model.unlockForm.failure == .unlockInApp)
+
+    let skipping = AutoFillHarness(now: now, budget: 0, quickUnlockSkipsKdf: true)
+    try skipping.storeQuickUnlock(at: now)
+    skipping.model.begin(mode: .password, services: [])
+    await skipping.model.quickUnlock()
+    #expect(skipping.model.phase == .unlocked)
+}
+
+@MainActor
+@Test func theUnlockFormOffersTouchIDOnceByItself() async throws {
+    let now = Date(unixSeconds: 1_700_000_000)
+    let harness = AutoFillHarness(now: now)
+    try harness.storeQuickUnlock(at: now)
+    harness.model.begin(mode: .password, services: [])
+    await harness.model.unlockFormAppeared()
+    #expect(harness.model.phase == .unlocked)
+    harness.model.lock()
+    // Shown again in the same request (after a failure, or back from another database):
+    // the user presses the button instead.
+    await harness.model.unlockFormAppeared()
+    #expect(harness.model.phase == .locked)
+    // A new request offers it again.
+    harness.model.begin(mode: .password, services: [])
+    await harness.model.unlockFormAppeared()
+    #expect(harness.model.phase == .unlocked)
+}
+
+@MainActor
+@Test func noTouchIDOfferWithoutQuickUnlock() async {
+    let harness = AutoFillHarness()
+    harness.model.begin(mode: .password, services: [])
+    #expect(!harness.model.unlockForm.canQuickUnlock)
+    await harness.model.unlockFormAppeared()
+    #expect(harness.model.phase == .locked)
+    #expect(harness.model.unlockForm.failure == nil)
+}
+
+@MainActor
+@Test func fillErrorsNameWhatIsMissing() async throws {
+    let harness = AutoFillHarness()
+    harness.model.begin(mode: .password, services: [])
+    await harness.unlock()
+    harness.model.choose(
+        AutoFillEntry(id: "no-such-entry", title: "", userName: "", url: "", match: nil))
+    #expect(harness.model.fillError == "This entry has no password to fill.")
+    harness.model.begin(mode: .oneTimeCode, services: [])
+    harness.model.choose(
+        AutoFillEntry(id: "no-such-entry", title: "", userName: "", url: "", match: nil))
+    #expect(harness.model.fillError == "This entry has no one-time code.")
+    #expect(harness.results.isEmpty)
+}
+
+@MainActor
+@Test func returnInTheSearchFieldPicksTheBestMatch() async throws {
+    let harness = AutoFillHarness()
+    harness.model.begin(
+        mode: .password, services: [AutoFillService(identifier: "login.example.com", isURL: false)])
+    await harness.unlock()
+    let first = try #require(harness.model.suggested.first)
+    #expect(harness.model.chooseFirst())
+    #expect(harness.results.count == 1)
+    #expect(first.userName == "alice@example.com")
+}
+
+@MainActor
+@Test func theRecentListBeingOffIsSaid() {
+    let suite = "KPZUITests.autofill.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    settings.recentListEnabled = false
+    let model = AutoFillModel(
+        settings: settings, databases: [], quickUnlockStore: InMemoryQuickUnlockStore(),
+        quickUnlockClient: CoreQuickUnlockClient(), files: FakeAutoFillFiles(), now: { .now })
+    #expect(model.recentListOff)
+    #expect(!AutoFillHarness().model.recentListOff)
 }

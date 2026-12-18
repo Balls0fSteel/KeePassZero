@@ -65,7 +65,12 @@ enum AutoFillSaver {
         mayMerge: @escaping @Sendable (Data) -> Bool
     ) async -> Result<FileIdentity, SaveFailure> {
         // Never upgrade a KDBX 3.1 file from here: the app asks for that (UX.md).
-        let options = SaveOptions(allowUpgrade: false, renewKdfSeed: true)
+        // Keep the KDF seed: the app's stored Touch ID material (D20) holds the transformed
+        // key for the current seed, and the extension cannot store new material (it never
+        // renews what the app keeps). A new seed would make the next Touch ID unlock, here
+        // and in the app, run the full KDF. The app's own saves renew the seed (D18) and
+        // refresh the material.
+        let options = SaveOptions(allowUpgrade: false, renewKdfSeed: false)
         var expected = identity
         for attempt in 0..<2 {
             let bytes: Data

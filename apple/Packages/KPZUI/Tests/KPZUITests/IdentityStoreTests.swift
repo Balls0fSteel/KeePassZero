@@ -198,6 +198,11 @@ private func settle(_ test: TestApp, _ fake: FakeIdentityStore, pushes: Int) asy
     await settle(test, fake, pushes: 3)
     #expect(Set(try #require(fake.replaced.last).map(\.database)) == [second.id])
     #expect(test.app.identitySync.parts[first.id] == nil)
+    // Still open in its tab: its next save or unlock does not bring the part back.
+    await first.refreshIdentities()
+    await test.app.identitySync.flush()
+    #expect(test.app.identitySync.parts[first.id] == nil)
+    #expect(fake.replaced.count == 3)
     // Turning the recent list off drops the rest.
     test.app.settings.recentListEnabled = false
     await test.app.identitySync.flush()
@@ -214,4 +219,74 @@ private func settle(_ test: TestApp, _ fake: FakeIdentityStore, pushes: Int) asy
     try? await Task.sleep(for: .milliseconds(100))
     await test.app.identitySync.flush()
     #expect(fake.replaced.isEmpty)
+}
+
+@MainActor
+@Test func aDatabaseTrimmedOffTheRecentListLosesItsPart() async throws {
+    let (test, fake) = identityApp()
+    let first = await test.unlocked(otpFixture, password: otpPassword)
+    await settle(test, fake, pushes: 1)
+    #expect(test.app.identitySync.parts[first.id] != nil)
+    // Ten more databases push the first one off the end of the list (limit 10).
+    let folder = FileManager.default.temporaryDirectory.appending(
+        path: "KPZUITests-trim-\(UUID().uuidString)", directoryHint: .isDirectory)
+    for index in 0..<10 {
+        test.app.open(url: folder.appending(path: "db\(index).kdbx"))
+    }
+    #expect(!test.app.recents.contains(id: first.id))
+    #expect(test.app.identitySync.parts[first.id] == nil)
+    await test.app.identitySync.flush()
+    // Open in its tab, it gets none back.
+    await first.refreshIdentities()
+    #expect(test.app.identitySync.parts[first.id] == nil)
+}
+
+@MainActor
+@Test func nothingIsKeptWhileTheRecentListIsOff() async {
+    let (test, fake) = identityApp()
+    test.app.settings.recentListEnabled = false
+    let session = await test.unlocked(otpFixture, password: otpPassword)
+    await session.refreshIdentities()
+    await test.app.identitySync.flush()
+    #expect(!test.app.identitySync.hasParts)
+    #expect(fake.replaced.isEmpty)
+}
+
+@MainActor
+@Test func aPasskeyMergedInFromElsewhereReachesTheIdentityStore() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(
+        path: "KPZUITests-merge-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appending(path: "db.kdbx")
+    try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+    let (test, fake) = identityApp()
+    test.app.services.backupStore = { BackupStore(root: folder.appending(path: "Backups")) }
+    test.app.settings.autoSave = false
+    let session = test.app.open(url: url)
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    await settle(test, fake, pushes: 1)
+    #expect(test.app.identitySync.parts[session.id]?.contains { $0.kind == .passkey } != true)
+
+    // The AutoFill extension (another process) saves a new passkey to the file.
+    let other = try Vault.open(
+        bytes: Data(contentsOf: url), credentials: .password(fastPassword), cancel: nil)
+    let root = try other.info().rootGroupId
+    _ = try other.apply(
+        .createPasskey(
+            groupId: root, entryId: nil, rpId: "merge.example", userName: "dana",
+            userHandle: Data("dana".utf8)),
+        now: .now)
+    try other.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: false), cancel: nil)
+        .write(to: url)
+    other.lock()
+
+    try await #require(session.editor).fileChangedElsewhere()
+    let part = await waitFor {
+        test.app.identitySync.parts[session.id]?.first { $0.kind == .passkey }
+    }
+    #expect(part?.service == "merge.example")
+    #expect(part?.userName == "dana")
+    session.lock()
 }

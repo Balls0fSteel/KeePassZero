@@ -70,6 +70,10 @@ public final class DatabaseEditor {
     /// Called after a save reached the file; true when the credentials changed since the
     /// last save (the session refreshes Touch ID material: each save draws a new KDF seed).
     @ObservationIgnored var onSaved: (@MainActor (_ credentialsChanged: Bool) -> Void)?
+    /// Called after the file as changed elsewhere was merged in (it may hold entries, such
+    /// as a passkey the AutoFill extension saved, that the session hands to the identity
+    /// store).
+    @ObservationIgnored var onMerged: (@MainActor () -> Void)?
     @ObservationIgnored private var credentialsChanged = false
     /// How long auto-save waits after the last edit.
     @ObservationIgnored var autoSaveDelay: Duration = .seconds(2)
@@ -308,6 +312,7 @@ public final class DatabaseEditor {
             }
             identity = newer.identity
             if report.changed { lastMerge = report }
+            onMerged?()
             // With nothing unsaved before and no edit since, the vault now equals the
             // newer file; otherwise this side's changes still have to be written.
             if wasSaved, localEdits == editsBefore { savedRevision = currentRevision }
@@ -425,5 +430,6 @@ public final class DatabaseEditor {
         watcher = nil
         onChange = nil
         onSaved = nil
+        onMerged = nil
     }
 }

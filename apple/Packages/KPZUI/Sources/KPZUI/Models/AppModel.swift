@@ -84,6 +84,9 @@ public final class AppModel {
             quickUnlockClient: quickUnlockClient,
             quickUnlockRegistry: QuickUnlockRegistry(settings: settings), files: files, now: now)
         settings.onChange = { [weak self] key in self?.settingChanged(key) }
+        services.identitySync.isInRecentList = { [weak recents] id in
+            recents?.contains(id: id) ?? false
+        }
     }
 
     /// The identity store follows the setting and the recent list (M6).
@@ -312,11 +315,13 @@ public final class AppModel {
         guard settings.recentListEnabled, recents.isEnabled, let bookmark = session.bookmark
         else { return }
         let shared = sharedReferences(database: bookmark, keyFile: session.keyFileBookmark)
-        recents.record(
+        let trimmed = recents.record(
             RecentDatabase(
                 id: session.id, displayName: session.displayName, bookmark: bookmark,
                 keyFileBookmark: session.keyFileBookmark, lastOpened: services.now(),
                 shared: shared.database, sharedKeyFile: shared.keyFile))
+        // Trimmed off the end of the list: AutoFill can no longer reach them.
+        for id in trimmed { identitySync.forget(database: id) }
     }
 
     // MARK: Sharing with the AutoFill extension

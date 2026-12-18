@@ -81,7 +81,11 @@ final class FakeFileAccess: DatabaseFileAccess {
 /// Quick unlock against the real core, with the password standing in for the material.
 struct FakeQuickUnlockClient: QuickUnlockClient {
     var password: String
+    /// What `skipsKdf` answers (the fake's material always runs the KDF when opening).
+    var skipsKdf = true
     var isSupported: Bool { true }
+
+    func skipsKdf(bytes: Data, material: Data) -> Bool { skipsKdf }
 
     func material(of vault: Vault) throws -> Data { Data(("material:" + password).utf8) }
 

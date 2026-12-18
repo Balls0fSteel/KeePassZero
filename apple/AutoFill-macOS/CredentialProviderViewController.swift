@@ -147,19 +147,10 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     }
 
     /// Hands the new passkey's identity (ids, site, user name; no key) to the system's
-    /// identity store when the user turned that on in the app (opt-in, off by default).
+    /// identity store when the user turned that on in the app (opt-in, off by default);
+    /// the settings are checked again when the system answers (`ExtensionIdentityStore`).
     private static func addToIdentityStore(_ record: PasskeyIdentityRecord) {
-        let defaults = SharedContainer.current().defaults
-        // The app's `AppSettings.identityStoreEnabled`, read by its key.
-        guard defaults.bool(forKey: "identityStoreEnabled") else { return }
-        let identity = ASPasskeyCredentialIdentity(
-            relyingPartyIdentifier: record.relyingParty, userName: record.userName,
-            credentialID: record.credentialID, userHandle: record.userHandle,
-            recordIdentifier: record.record.string)
-        ASCredentialIdentityStore.shared.getState { state in
-            guard state.isEnabled else { return }
-            ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }
-        }
+        ExtensionIdentityStore.add(record, defaults: SharedContainer.current().defaults)
     }
 
     private func cancel(_ code: ASExtensionError.Code) {

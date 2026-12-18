@@ -99,13 +99,21 @@ public final class RecentDatabases {
     }
 
     /// Adds or moves `database` to the top (matched by id), trims to `limit`, persists.
-    /// Does nothing while disabled.
-    public func record(_ database: RecentDatabase) {
-        guard isEnabled else { return }
+    /// Does nothing while disabled. Returns the ids trimmed off the end, so the caller can
+    /// forget what it keeps per database (the AutoFill identity store).
+    @discardableResult
+    public func record(_ database: RecentDatabase) -> [UUID] {
+        guard isEnabled else { return [] }
         var list = items.filter { $0.id != database.id }
         list.insert(database, at: 0)
         items = Array(list.prefix(limit))
         save()
+        return list.dropFirst(limit).map(\.id)
+    }
+
+    /// True when `id` is in the list.
+    public func contains(id: UUID) -> Bool {
+        items.contains { $0.id == id }
     }
 
     /// Replaces the stored bookmark of an entry (after `BookmarkStore.refreshIfStale`),

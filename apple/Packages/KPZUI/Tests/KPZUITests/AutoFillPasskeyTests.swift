@@ -26,13 +26,13 @@ private struct PasskeyDatabase {
     let other: (entry: String, answer: PasskeyRegistration)
     let passwordEntry: String
 
-    init() throws {
+    init(kdf: KdfSettings = .aesKdf(rounds: 10)) throws {
         folder = FileManager.default.temporaryDirectory.appending(
             path: "KPZUITests-passkeys-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         url = folder.appending(path: "passkeys.kdbx")
         let vault = try Vault.create(
-            settings: NewVaultSettings(name: "Passkeys", kdf: .aesKdf(rounds: 10)),
+            settings: NewVaultSettings(name: "Passkeys", kdf: kdf),
             credentials: .password(passkeyPassword), now: testNow)
         let root = try vault.info().rootGroupId
 
@@ -86,8 +86,13 @@ private final class PasskeyHarness {
     var cancels = 0
     var failures: [AutoFillFailure] = []
 
-    init(files: FakeAutoFillFiles = FakeAutoFillFiles()) throws {
-        database = try PasskeyDatabase()
+    let quickUnlock: InMemoryQuickUnlockStore
+
+    init(
+        files: FakeAutoFillFiles = FakeAutoFillFiles(), kdf: KdfSettings = .aesKdf(rounds: 10),
+        extra: [RecentDatabase] = [], budget: UInt64 = AutoFillLimits.argon2MemoryBudget
+    ) throws {
+        database = try PasskeyDatabase(kdf: kdf)
         let suite = "KPZUITests.autofill-passkeys.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
@@ -97,11 +102,13 @@ private final class PasskeyHarness {
             displayName: "Passkeys", bookmark: path, shared: SharedFileReference(plain: path))
         let backups = BackupStore(root: database.folder.appending(path: "Backups"))
         self.backups = backups
+        let quickUnlock = InMemoryQuickUnlockStore(isAvailable: true, now: { testNow })
+        self.quickUnlock = quickUnlock
         model = AutoFillModel(
-            settings: settings, databases: [recent],
-            quickUnlockStore: InMemoryQuickUnlockStore(isAvailable: false),
+            settings: settings, databases: [recent] + extra,
+            quickUnlockStore: quickUnlock,
             quickUnlockClient: CoreQuickUnlockClient(), files: files, now: { testNow },
-            backupStore: { backups })
+            argon2Budget: { budget }, backupStore: { backups })
         model.onComplete = { [unowned self] in self.results.append($0) }
         model.onCancel = { [unowned self] in self.cancels += 1 }
         model.onFail = { [unowned self] in self.failures.append($0) }
@@ -110,6 +117,20 @@ private final class PasskeyHarness {
     func unlock() async {
         model.unlockForm.password = passkeyPassword
         await model.unlock()
+    }
+
+    /// Stores Touch ID material for the database as the app would after a full unlock;
+    /// returns the core's material.
+    @discardableResult
+    func storeQuickUnlockMaterial() throws -> Data {
+        let vault = try database.open()
+        defer { vault.lock() }
+        let material = try vault.quickUnlockMaterial()
+        settings.setQuickUnlockEnabled(true, for: recent.id)
+        settings.markQuickUnlockStored(for: recent.id, fullUnlock: testNow)
+        try quickUnlock.store(
+            blob: QuickUnlockEnvelope(storedAt: testNow, material: material).blob, for: recent.id)
+        return material
     }
 
     deinit { database.remove() }
@@ -415,4 +436,200 @@ private func publicKey(in authenticatorData: Data) throws -> P256.Signing.Public
     harness.model.cancel()
     #expect(harness.failures == [.unsupportedAlgorithm])
     #expect(harness.results.isEmpty)
+}
+
+// MARK: - Review fixes (budget, seed, cancel, other database, context)
+
+/// Argon2id with 1 MiB: cheap to derive, yet above a budget of 0.
+private let smallArgon2 = KdfSettings.argon2id(memory: 1 << 20, iterations: 1, parallelism: 1)
+
+@MainActor
+@Test func touchIDThatWouldRunTheKdfGetsThePasswordBudget() async throws {
+    let harness = try PasskeyHarness(kdf: smallArgon2, budget: 0)
+    let material = try harness.storeQuickUnlockMaterial()
+    // The file renewed its seed since the material was made (another app saved it): the
+    // material no longer skips the KDF, so Touch ID would derive and is refused.
+    let vault = try harness.database.open()
+    try vault.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: true), cancel: nil)
+        .write(to: harness.database.url)
+    vault.lock()
+    #expect(!quickUnlockSkipsKdf(bytes: try harness.database.bytes(), material: material))
+    harness.model.begin(mode: .password, services: [])
+    #expect(harness.model.unlockForm.canQuickUnlock)
+    await harness.model.quickUnlock()
+    #expect(harness.model.phase == .locked)
+    #expect(harness.model.unlockForm.failure == .unlockInApp)
+}
+
+@MainActor
+@Test func touchIDThatSkipsTheKdfIsAllowedAboveTheBudget() async throws {
+    let harness = try PasskeyHarness(kdf: smallArgon2, budget: 0)
+    let material = try harness.storeQuickUnlockMaterial()
+    #expect(quickUnlockSkipsKdf(bytes: try harness.database.bytes(), material: material))
+    harness.model.begin(mode: .password, services: [])
+    await harness.model.quickUnlock()
+    #expect(harness.model.phase == .unlocked)
+}
+
+@MainActor
+@Test func aRegistrationAfterTouchIDIsRefusedWhenSavingWouldExceedTheBudget() async throws {
+    let other = RecentDatabase(
+        displayName: "Other", bookmark: Data([1]), shared: SharedFileReference(plain: Data([1])))
+    let harness = try PasskeyHarness(kdf: smallArgon2, extra: [other], budget: 0)
+    try harness.storeQuickUnlockMaterial()
+    let before = try harness.database.bytes()
+    harness.model.beginPasskeyRegistration(registration())
+    harness.model.select(harness.recent)
+    await harness.model.quickUnlock()
+    #expect(harness.model.phase == .refused)
+    #expect(harness.model.failure == .kdfTooCostly)
+    #expect(!harness.model.isUnlocked)
+    // Another database may still take the passkey.
+    #expect(harness.model.showsOtherDatabase)
+    await harness.model.registerPasskey()
+    #expect(try harness.database.bytes() == before)
+    harness.model.showDatabases()
+    #expect(harness.model.phase == .choosing)
+    #expect(harness.model.failure == nil)
+}
+
+@MainActor
+@Test func aSaveFromTheExtensionKeepsTheAppsTouchIDMaterialValid() async throws {
+    let harness = try PasskeyHarness(kdf: smallArgon2)
+    let material = try harness.storeQuickUnlockMaterial()
+    harness.model.beginPasskeyRegistration(registration())
+    await harness.model.quickUnlock()
+    #expect(harness.model.phase == .unlocked)
+    await harness.model.registerPasskey()
+    #expect(harness.results.count == 1)
+    // Same KDF seed: the stored material still opens the file without deriving.
+    let bytes = try harness.database.bytes()
+    #expect(quickUnlockSkipsKdf(bytes: bytes, material: material))
+    let reopened = try Vault.openWithQuickUnlock(bytes: bytes, material: material, cancel: nil)
+    #expect(try reopened.passkeys(rpId: "new.example").count == 1)
+    reopened.lock()
+}
+
+@MainActor
+@Test func theIdentityRecordHasTheRelyingPartyInLowerCase() async throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyRegistration(registration(rp: "New.Example"))
+    await harness.unlock()
+    await harness.model.registerPasskey()
+    guard case .passkeyRegistration(_, _, _, let identity) = try #require(harness.results.first)
+    else {
+        Issue.record("not a passkey registration")
+        return
+    }
+    #expect(identity.relyingParty == "new.example")
+    #expect(ExtensionIdentityStore.identity(identity).relyingPartyIdentifier == "new.example")
+}
+
+@MainActor
+@Test func cancelDuringTheSaveFailsTheRequestAndCompletesNothing() async throws {
+    let gate = SaveGate()
+    let harness = try PasskeyHarness(files: FakeAutoFillFiles(gate: gate))
+    harness.model.beginPasskeyRegistration(registration())
+    await harness.unlock()
+    let saving = Task { await harness.model.registerPasskey() }
+    #expect(await waitFor { gate.entered ? true : nil } == true)
+    #expect(harness.model.isSaving)
+
+    harness.model.cancel()
+    #expect(harness.failures == [.cancelled])
+    #expect(harness.cancels == 0)
+    #expect(!harness.model.isUnlocked)
+    harness.model.cancel()  // reported once
+    #expect(harness.failures.count == 1)
+
+    gate.open()
+    await saving.value
+    #expect(harness.results.isEmpty)
+    #expect(!harness.model.isSaving)
+    // Nothing more happens for this request: no second passkey.
+    await harness.unlock()
+    await harness.model.registerPasskey()
+    #expect(harness.results.isEmpty)
+    #expect(try harness.database.open().passkeys(rpId: "new.example").count <= 1)
+}
+
+@MainActor
+@Test func aFailedSaveFixesTheGroup() async throws {
+    let harness = try PasskeyHarness(files: FakeAutoFillFiles(failVerify: true))
+    harness.model.beginPasskeyRegistration(registration())
+    await harness.unlock()
+    #expect(harness.model.createdEntryID == nil)
+    await harness.model.registerPasskey()
+    #expect(harness.model.failure == .saveFailed(.writeFailed))
+    // The entry exists in the vault: the view disables the group picker.
+    #expect(harness.model.createdEntryID != nil)
+}
+
+@MainActor
+@Test func otherDatabaseStaysForPerDatabaseRefusalsOnly() async throws {
+    let other = RecentDatabase(
+        displayName: "Other", bookmark: Data([1]), shared: SharedFileReference(plain: Data([1])))
+    let harness = try PasskeyHarness(extra: [other])
+    harness.model.beginPasskeyRegistration(
+        registration(
+            rp: "example.com", user: "alice",
+            excluded: [harness.database.first.answer.credentialId]))
+    #expect(harness.model.phase == .choosing)
+    #expect(!harness.model.showsOtherDatabase)
+    harness.model.select(harness.recent)
+    #expect(harness.model.showsOtherDatabase)
+    await harness.unlock()
+    #expect(harness.model.failure == .excludedCredential)
+    #expect(harness.model.showsOtherDatabase)
+
+    harness.model.beginPasskeyRegistration(registration(algorithms: [-257]))
+    #expect(harness.model.failure == .unsupportedAlgorithm)
+    #expect(!harness.model.showsOtherDatabase)
+}
+
+@MainActor
+@Test func theSheetSaysWhatIsAsked() throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyRegistration(registration())
+    #expect(harness.model.requestSummary == "Save a passkey for new.example")
+    harness.model.beginPasskeyAssertion(
+        PasskeyAssertionRequest(relyingParty: "example.com", clientDataHash: clientDataHash))
+    #expect(harness.model.requestSummary == "Sign in to example.com")
+    harness.model.begin(
+        mode: .password,
+        services: [AutoFillService(identifier: "https://login.example.com/a", isURL: true)])
+    #expect(harness.model.requestSummary == "Sign in to login.example.com")
+    harness.model.begin(
+        mode: .oneTimeCode, services: [AutoFillService(identifier: "example.org", isURL: false)])
+    #expect(harness.model.requestSummary == "One-time code for example.org")
+    harness.model.begin(mode: .password, services: [])
+    #expect(harness.model.requestSummary == nil)
+}
+
+@MainActor
+@Test func returnInTheSearchFieldPicksTheFirstPasskey() async throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyAssertion(
+        PasskeyAssertionRequest(relyingParty: "example.com", clientDataHash: clientDataHash))
+    await harness.unlock()
+    #expect(harness.model.chooseFirst())
+    guard case .passkeyAssertion(_, _, let assertion) = try #require(harness.results.first) else {
+        Issue.record("not a passkey assertion")
+        return
+    }
+    #expect(assertion.credentialId == harness.database.first.answer.credentialId)
+    // Answered: a second pick hands nothing more over.
+    #expect(!harness.model.chooseFirst())
+    #expect(harness.results.count == 1)
+}
+
+@Test func theExtensionAddsIdentitiesOnlyWithBothSettingsOn() {
+    let suite = "KPZUITests.extension-identity.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(!ExtensionIdentityStore.mayAdd(defaults: defaults))  // off by default
+    defaults.set(true, forKey: AppSettings.Key.identityStoreEnabled.rawValue)
+    #expect(ExtensionIdentityStore.mayAdd(defaults: defaults))
+    defaults.set(false, forKey: AppSettings.Key.recentListEnabled.rawValue)
+    #expect(!ExtensionIdentityStore.mayAdd(defaults: defaults))
 }

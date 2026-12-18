@@ -121,10 +121,12 @@ private func recent(_ name: String, at seconds: TimeInterval) -> RecentDatabase 
     list.record(c)
     var again = a
     again.lastOpened = Date(timeIntervalSince1970: 5)
-    list.record(again)
+    #expect(list.record(again).isEmpty)
     #expect(list.items.map(\.displayName) == ["a", "c", "b"])
-    list.record(d)
+    // The one trimmed off the end is reported, for the caller to forget.
+    #expect(list.record(d) == [b.id])
     #expect(list.items.map(\.displayName) == ["d", "a", "c"])
+    #expect(list.contains(id: d.id) && !list.contains(id: b.id))
 
     let reread = RecentDatabases(defaults: defaults, limit: 3)
     #expect(reread.items == list.items)

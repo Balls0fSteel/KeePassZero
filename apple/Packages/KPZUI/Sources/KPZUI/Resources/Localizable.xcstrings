@@ -176,6 +176,7 @@
       }
     },
     "Cannot Continue": {},
+    "Cannot Save Passkey": {},
     "Capital letters (A–Z)": {},
     "Capitalize words": {},
     "Change Master Key": {},
@@ -201,6 +202,7 @@
         }
       }
     },
+    "Choose a Database": {},
     "Choose a KeePass database to open.": {},
     "Choose at least one kind of character.": {},
     "Choose key file": {},
@@ -540,6 +542,7 @@
         }
       }
     },
+    "Logins": {},
     "Master Key": {},
     "Memory: %lld MiB": {},
     "Merge Them In": {},
@@ -603,6 +606,8 @@
     "No One-Time Codes": {},
     "No Passkeys for This Site": {},
     "No Version Selected": {},
+    "No entry in this database has a one-time code. Choose another database, or add a code in KeePassZero.": {},
+    "No entry in this database has a password to fill. Choose another database, or add the login in KeePassZero.": {},
     "None": {},
     "Not Saved": {},
     "Notes": {},
@@ -629,6 +634,7 @@
         }
       }
     },
+    "One-time code for %@": {},
     "Open": {},
     "Open Database…": {
       "extractionState": "manual",
@@ -682,6 +688,7 @@
     "Other Database": {},
     "Other Entries": {},
     "Parallelism: %lld": {},
+    "Passkey, %@, %@": {},
     "Passkeys": {},
     "Passphrase": {},
     "Password": {
@@ -826,11 +833,13 @@
     "Save As…": {},
     "Save Passkey": {},
     "Save a Passkey": {},
+    "Save a passkey for %@": {},
     "Save changes automatically": {},
     "Save changes to this entry?": {},
     "Save in the Newer Format": {},
     "Saved": {},
     "Saving": {},
+    "Saving to this database needs more memory than AutoFill may use. Choose another database, or use a password for this site.": {},
     "Saving…": {},
     "Search": {
       "extractionState": "manual",
@@ -854,6 +863,7 @@
         }
       }
     },
+    "Search to see other logins in this database.": {},
     "Seconds left": {
       "extractionState": "manual",
       "localizations": {
@@ -890,6 +900,7 @@
     },
     "Separate tags with commas": {},
     "Separator": {},
+    "Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them.": {},
     "Show": {
       "extractionState": "manual",
       "localizations": {
@@ -915,7 +926,9 @@
     "Show Password": {},
     "Show Value": {},
     "Show logins in AutoFill suggestions before unlocking": {},
+    "Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list.": {},
     "Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.": {},
+    "Sign in to %@": {},
     "Site": {},
     "Size: %lld MiB": {},
     "Small letters (a–z)": {},
@@ -952,9 +965,11 @@
     "The cipher encrypts the file; ChaCha20 and AES-256 are both strong, Twofish is for older apps. The key derivation makes each password guess slow: more memory and iterations slow attackers down, and unlocking too. Argon2id is recommended; AES-KDF is for apps that know nothing newer.": {},
     "The database could not be created.": {},
     "The database could not be opened.": {},
+    "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The passkey was not saved.": {},
     "The database file was moved or deleted. The passkey was not saved.": {},
     "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.": {},
     "The database was changed elsewhere with a different password or key file. The passkey was not saved.": {},
+    "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.": {},
     "The entry could not be saved.": {},
     "The entry is removed, not moved to a recycle bin. Undo can still bring it back until the database locks.": {},
     "The file could not be read.": {},
@@ -966,6 +981,7 @@
     "The master key could not be changed.": {},
     "The passkey could not be made.": {},
     "The passkey could not be saved. The database file is unchanged.": {},
+    "The passkey was not saved.": {},
     "The password cannot be recovered if you forget it. Use a long passphrase you can remember, or keep a copy somewhere safe.": {},
     "The passwords do not match.": {},
     "The settings could not be changed.": {},
@@ -973,8 +989,10 @@
     "The version is removed from the history. Undo can bring it back.": {},
     "They were never written to the database file. This cannot be undone.": {},
     "This database already holds a passkey for this account.": {},
+    "This database already holds a passkey for this account. Sign in with that passkey, or choose another database.": {},
     "This database asks for %@ of memory and %lld passes to unlock. That can take minutes and slow down this Mac. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
     "This database asks for %lld rounds of key derivation to unlock. That can take minutes. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
+    "This database has no passkey or password for this site. Search to find another login, or choose another database.": {},
     "This database is locked.": {
       "extractionState": "manual",
       "localizations": {
@@ -992,6 +1010,8 @@
     "This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. The file also lacks the check that would have shown tampering with its header, so saving it in the newer format is recommended.": {},
     "This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. Your changes are not saved until you allow it.": {},
     "This database uses an older format. Save it once in KeePassZero, then try again.": {},
+    "This entry has no one-time code.": {},
+    "This entry has no password to fill.": {},
     "This entry has nothing to fill.": {},
     "This file is damaged.": {},
     "This format is not supported.": {},
@@ -1011,6 +1031,7 @@
     "This name belongs to a standard field.": {},
     "This passkey cannot be used.": {},
     "This site asks for a kind of passkey KeePassZero cannot make.": {},
+    "This site asks for a kind of passkey KeePassZero cannot make. Use a password or another passkey manager for this site.": {},
     "Title": {
       "extractionState": "manual",
       "localizations": {
@@ -1023,6 +1044,7 @@
       }
     },
     "Try Again": {},
+    "Turn on “Remember recently opened databases” in KeePassZero’s settings. AutoFill offers the databases in that list.": {},
     "Turning this on gives macOS the site names and user names of your entries, and the ids of your passkeys. Passwords and one-time codes are never given. macOS keeps them so it can suggest a login before the database is unlocked. Turning this off removes them.": {},
     "URL": {
       "extractionState": "manual",
@@ -1097,6 +1119,7 @@
     "Your edits have not been saved yet.": {},
     "database details updated": {},
     "fill from “%@”": {},
+    "save a passkey in “%@”": {},
     "unlock “%@”": {}
   }
 }
