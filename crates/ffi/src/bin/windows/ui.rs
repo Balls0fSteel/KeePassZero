@@ -3,7 +3,7 @@
 use super::{
     attachments,
     clipboard::Clipboard,
-    dialog, genbox, groups, passgen,
+    dialog, fields, genbox, groups, history, passgen,
     saving::{self, Change, FIELDS, Failure, Target, Write},
     session::{self, Pending},
     watch::Watch,
@@ -65,6 +65,14 @@ const ADD_ATTACH: usize = 126;
 const SAVE_ATTACH: usize = 127;
 const REMOVE_ATTACH: usize = 128;
 const ATTACH: usize = 129;
+const CF_LIST: usize = 130;
+const CF_ADD: usize = 131;
+const CF_EDIT: usize = 132;
+const CF_REMOVE: usize = 133;
+const CF_PROTECT: usize = 134;
+const HISTORY: usize = 135;
+/// The edit box for tags.
+const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
 const PW_FIELD: usize = 204;
 
@@ -113,6 +121,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | ADD_ATTACH
                         | SAVE_ATTACH
                         | REMOVE_ATTACH
+                        | CF_ADD
+                        | CF_EDIT
+                        | CF_REMOVE
+                        | CF_PROTECT
+                        | HISTORY
                 ))
             {
                 send(Event::Command(id));
@@ -140,7 +153,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let scale = GetDpiForSystem() as i32;
                 (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
                     x: 780 * scale / 96,
-                    y: 640 * scale / 96,
+                    y: 720 * scale / 96,
                 };
             }
         }
@@ -251,6 +264,20 @@ struct Window {
     attach_add: Control,
     attach_save: Control,
     attach_remove: Control,
+    history: Control,
+    tags_label: Control,
+    tags: Control,
+    cf_label: Control,
+    cf_list: Control,
+    cf_add: Control,
+    cf_edit: Control,
+    cf_remove: Control,
+    cf_protect: Control,
+    /// The custom fields in the editor, in list order.
+    custom: Vec<fields::Custom>,
+    /// The stored custom fields and tags the editor started from.
+    stored_fields: Vec<kpz_ffi::FieldInfo>,
+    stored_tags: Vec<String>,
     /// The selected entry's attachments, in list order.
     attachments: RefCell<Vec<AttachmentInfo>>,
     /// Generator choices, kept for this run only.
@@ -393,7 +420,7 @@ impl Window {
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1000 * scale / 96,
-                680 * scale / 96,
+                740 * scale / 96,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -517,6 +544,18 @@ impl Window {
                 attach_add: button!(ADD_ATTACH, "Add…"),
                 attach_save: button!(SAVE_ATTACH, "Save as…"),
                 attach_remove: button!(REMOVE_ATTACH, "Remove"),
+                history: button!(HISTORY, "History…"),
+                tags_label: label!("Tags"),
+                tags: child(w!("EDIT"), TAGS_FIELD, "", edit),
+                cf_label: label!("Custom fields"),
+                cf_list: list!(CF_LIST),
+                cf_add: button!(CF_ADD, "Add…"),
+                cf_edit: button!(CF_EDIT, "Edit…"),
+                cf_remove: button!(CF_REMOVE, "Remove"),
+                cf_protect: button!(CF_PROTECT, "Protect on/off"),
+                custom: Vec::new(),
+                stored_fields: Vec::new(),
+                stored_tags: Vec::new(),
                 attachments: RefCell::new(Vec::new()),
                 generator: passgen::Settings::default(),
                 structural: None,
@@ -571,6 +610,7 @@ impl Window {
             window.title.message(WM_SETFONT, heading as usize, 0);
             window.pass.message(EM_SETLIMITTEXT, 65535, 0);
             window.find.message(EM_SETLIMITTEXT, 1024, 0);
+            window.tags.message(EM_SETLIMITTEXT, 4096, 0);
             for (_, control) in window.fields {
                 control.message(EM_SETLIMITTEXT, 1_048_576, 0);
             }
@@ -616,6 +656,20 @@ impl Window {
         self.generate.show(editing && !writing);
         self.strength.show(editing);
         self.generate.enable(!writing);
+        for c in [
+            self.tags_label,
+            self.tags,
+            self.cf_label,
+            self.cf_list,
+            self.cf_add,
+            self.cf_edit,
+            self.cf_remove,
+            self.cf_protect,
+        ] {
+            c.show(editing);
+            c.enable(!writing);
+        }
+        self.history.show(browsing);
         for c in [self.attach_label, self.attach_list, self.attach_save] {
             c.show(browsing);
         }
@@ -690,8 +744,25 @@ impl Window {
                 let y = 72 + 46 * i as i32 + if i == 4 { 18 } else { 0 };
                 place(*label, x, y + 5, 168, 38);
                 let width = if i == 3 { 350 } else { 470 };
-                place(*control, x + 170, y, width, if i == 4 { h - y - 122 } else { 33 });
+                // Notes give way to the tags and custom field rows below them.
+                place(
+                    *control,
+                    x + 170,
+                    y,
+                    width,
+                    if i == 4 { (h - y - 330).max(48) } else { 33 },
+                );
             }
+            let tags_y = h - 308;
+            place(self.tags_label, x, tags_y + 5, 168, 26);
+            place(self.tags, x + 170, tags_y, 470, 33);
+            let cf_y = h - 266;
+            place(self.cf_label, x, cf_y + 5, 168, 26);
+            place(self.cf_list, x + 170, cf_y, 350, 120);
+            place(self.cf_add, x + 530, cf_y, 110, 28);
+            place(self.cf_edit, x + 530, cf_y + 31, 110, 28);
+            place(self.cf_remove, x + 530, cf_y + 62, 110, 28);
+            place(self.cf_protect, x + 530, cf_y + 93, 110, 28);
             place(self.generate, x + 530, 72 + 46 * 3, 110, 33);
             place(self.strength, x + 170, 72 + 46 * 3 + 36, 470, 26);
             place(self.discard, x + 308, h - 103, 150, 38);
@@ -713,13 +784,14 @@ impl Window {
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, 80);
+            place(self.details, b, 110, w - b - 24, 104);
             let half = (w - b - 32) / 2;
             // Attachments fill the room between the details and the buttons.
             let third = (w - b - 22 - 16) / 3;
-            let list_bottom = h - 276 - 44;
-            place(self.attach_label, b, 194, w - b - 22, 24);
-            place(self.attach_list, b, 220, w - b - 22, (list_bottom - 220).max(40));
+            let list_bottom = h - 276 - 44 - 40;
+            place(self.attach_label, b, 218, w - b - 22, 24);
+            place(self.attach_list, b, 244, w - b - 22, (list_bottom - 244).max(40));
+            place(self.history, b, h - 276 - 38, w - b - 22, 32);
             for (i, c) in [self.attach_add, self.attach_save, self.attach_remove]
                 .into_iter()
                 .enumerate()
@@ -1044,6 +1116,7 @@ impl Window {
         self.edit.enable(row.is_some_and(|r| !r.in_recycle_bin));
         self.move_entry.enable(row.is_some());
         self.delete_entry.enable(row.is_some());
+        self.history.enable(row.is_some());
         let group = self.selected_group();
         self.new_group.enable(groups::can_add_group_in(group));
         self.rename_group
@@ -1055,10 +1128,15 @@ impl Window {
         self.code.enable(row.is_some_and(|r| r.has_otp));
         if let Some(row) = row {
             self.details.set(&format!(
-                "{}\r\nUsername: {}\r\nWebsite: {}",
+                "{}\r\nUsername: {}\r\nWebsite: {}\r\nTags: {}",
                 row.title.as_deref().unwrap_or("Untitled"),
                 row.user_name.as_deref().unwrap_or("—"),
-                row.url.as_deref().unwrap_or("—")
+                row.url.as_deref().unwrap_or("—"),
+                if row.tags.is_empty() {
+                    "—".to_owned()
+                } else {
+                    fields::tags_text(&row.tags)
+                }
             ));
         } else {
             self.details.set("No entry selected");
@@ -1401,6 +1479,273 @@ impl Window {
         Ok(())
     }
 
+    /// Fill the custom field list, keeping `select` highlighted.
+    fn show_custom(&self, select: usize) {
+        self.cf_list.reset();
+        for c in &self.custom {
+            self.cf_list.add(&c.describe());
+        }
+        if !self.custom.is_empty() {
+            self.cf_list
+                .message(LB_SETCURSEL, select.min(self.custom.len() - 1), 0);
+        }
+    }
+
+    /// The protected value of the stored field `name`, read for a rename or unprotect.
+    fn reveal_stored(&self, name: &str) -> saving::Result<Zeroizing<String>> {
+        let (vault, entry) = self
+            .vault
+            .as_ref()
+            .zip(match &self.editing {
+                Some(Target::Existing(id)) => Some(id.clone()),
+                _ => None,
+            })
+            .ok_or("Cannot read a protected field to rename or unprotect it.")?;
+        let bytes = Zeroizing::new(
+            vault
+                .reveal(entry, name.to_owned())
+                .map_err(|_| "Cannot read a protected field to rename or unprotect it.")?,
+        );
+        String::from_utf8(bytes.to_vec())
+            .map(Zeroizing::new)
+            .map_err(|_| "Cannot read a protected field to rename or unprotect it.")
+    }
+
+    /// Add, edit, remove and protect for the custom fields in the editor. The
+    /// changes are saved with Save, like the other boxes.
+    fn custom_command(&mut self, id: usize) -> saving::Result<()> {
+        let at = usize::try_from(self.cf_list.message(LB_GETCURSEL, 0, 0)).ok();
+        let others = |custom: &[fields::Custom], skip: Option<usize>| -> Vec<String> {
+            custom
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| Some(*i) != skip)
+                .map(|(_, c)| c.name.clone())
+                .collect()
+        };
+        match id {
+            CF_ADD => {
+                let Some(raw) = dialog::text(self.root, "Add custom field", "Field name", "") else {
+                    return Ok(());
+                };
+                let taken = others(&self.custom, None);
+                let name = fields::clean_name(&raw, &taken.iter().map(String::as_str).collect::<Vec<_>>())?;
+                let protected = self.confirm(
+                    "Protect this value? A protected value is masked here and in the file, and can only be replaced.",
+                    w!("Protect value"),
+                );
+                let value = if protected {
+                    dialog::secret(self.root, "Add custom field", "Value (hidden)")
+                } else {
+                    dialog::text(self.root, "Add custom field", "Value", "").map(Zeroizing::new)
+                };
+                let Some(value) = value else { return Ok(()) };
+                if self.editing.is_none() {
+                    return Ok(());
+                }
+                self.custom.push(fields::Custom {
+                    name,
+                    value: Some(value),
+                    protected,
+                    from: None,
+                });
+                self.show_custom(self.custom.len() - 1);
+            }
+            CF_EDIT | CF_REMOVE | CF_PROTECT => {
+                let at = at
+                    .filter(|i| *i < self.custom.len())
+                    .ok_or("Select a custom field first.")?;
+                match id {
+                    CF_REMOVE => {
+                        self.custom.remove(at);
+                        self.show_custom(at);
+                    }
+                    CF_PROTECT => {
+                        let row = self.custom.get(at).ok_or("Select a custom field first.")?;
+                        if row.protected {
+                            if !self.confirm(
+                                "Unprotect this field? Its value is then shown in this list and saved without protection.",
+                                w!("Unprotect value"),
+                            ) {
+                                return Ok(());
+                            }
+                            if row.value.is_none() {
+                                let from = row.from.clone().ok_or("Cannot read this field.")?;
+                                let value = self.reveal_stored(&from)?;
+                                if let Some(row) = self.custom.get_mut(at) {
+                                    row.value = Some(value);
+                                }
+                            }
+                        }
+                        if let Some(row) = self.custom.get_mut(at) {
+                            row.protected = !row.protected;
+                        }
+                        self.show_custom(at);
+                    }
+                    _ => {
+                        let (old_name, old_value, protected) = {
+                            let row = self.custom.get(at).ok_or("Select a custom field first.")?;
+                            (
+                                row.name.clone(),
+                                row.value.as_ref().map(|v| v.as_str().to_owned()),
+                                row.protected,
+                            )
+                        };
+                        let Some(raw) = dialog::text(self.root, "Edit custom field", "Field name", &old_name)
+                        else {
+                            return Ok(());
+                        };
+                        let taken = others(&self.custom, Some(at));
+                        let name =
+                            fields::clean_name(&raw, &taken.iter().map(String::as_str).collect::<Vec<_>>())?;
+                        let value = if protected {
+                            dialog::secret(
+                                self.root,
+                                "Edit custom field",
+                                "New value (hidden; leave blank to keep the current one)",
+                            )
+                            .filter(|v| !v.is_empty())
+                        } else {
+                            let initial = old_value.unwrap_or_default();
+                            let Some(v) = dialog::text(self.root, "Edit custom field", "Value", &initial)
+                            else {
+                                return Ok(());
+                            };
+                            Some(Zeroizing::new(v))
+                        };
+                        if self.editing.is_none() {
+                            return Ok(());
+                        }
+                        let renamed = name != old_name;
+                        let hidden = self.custom.get(at).is_some_and(|r| r.value.is_none());
+                        let revealed = if renamed && protected && value.is_none() && hidden {
+                            let from = self
+                                .custom
+                                .get(at)
+                                .and_then(|r| r.from.clone())
+                                .ok_or("Cannot read this field.")?;
+                            Some(self.reveal_stored(&from)?)
+                        } else {
+                            None
+                        };
+                        if let Some(row) = self.custom.get_mut(at) {
+                            row.name = name;
+                            if let Some(v) = value.or(revealed) {
+                                row.value = Some(v);
+                            }
+                        }
+                        self.show_custom(at);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The history list of the selected entry: compare, restore or delete a version.
+    fn history_command(&mut self) -> saving::Result<()> {
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .cloned()
+            .ok_or("Select an entry first.")?;
+        loop {
+            let versions = history::newest_first(
+                vault
+                    .entry_history(row.id.clone())
+                    .map_err(|_| "Cannot read the entry history.")?,
+            );
+            if versions.is_empty() {
+                return Err("This entry has no earlier versions.");
+            }
+            let items = versions.iter().map(|v| history::row_text(&v.entry)).collect();
+            let Some(picked) = dialog::choose(
+                self.root,
+                "Entry history",
+                "Earlier versions, newest first (time, title, user name)",
+                items,
+            ) else {
+                return Ok(());
+            };
+            let version = versions.get(picked).ok_or("Select a version first.")?;
+            let (index, at) = (version.index, version.entry.modified);
+            if self.vault.is_none() || self.editing.is_some() || self.writing.is_some() {
+                return Ok(());
+            }
+            let writable = !self.recovering && !row.in_recycle_bin;
+            let actions = vec![
+                "Compare with the current entry".to_owned(),
+                if writable {
+                    "Restore this version".to_owned()
+                } else {
+                    "Restore this version (not available here)".to_owned()
+                },
+                if writable {
+                    "Delete this version".to_owned()
+                } else {
+                    "Delete this version (not available here)".to_owned()
+                },
+            ];
+            let Some(action) = dialog::choose(
+                self.root,
+                "Entry history",
+                "What to do with this version",
+                actions,
+            ) else {
+                continue;
+            };
+            if self.vault.is_none() || self.editing.is_some() || self.writing.is_some() {
+                return Ok(());
+            }
+            if action == 0 {
+                let comparison = vault
+                    .compare_history(row.id.clone(), index)
+                    .map_err(|_| "Cannot compare this version.")?;
+                let text = wide(&history::compare_text(&comparison));
+                // SAFETY: both strings are terminated and outlive the modal call.
+                unsafe {
+                    MessageBoxW(
+                        self.root,
+                        text.as_ptr(),
+                        w!("Compare version"),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+                continue;
+            }
+            if !writable {
+                return Err("Restore and delete are not available for this entry.");
+            }
+            let info = vault.info().map_err(|_| saving::FAILED)?;
+            self.upgrade_consent(&info)?;
+            let (change, done, ask) = if action == 1 {
+                (
+                    Change::RestoreHistory {
+                        id: row.id.clone(),
+                        index,
+                    },
+                    "Version restored.",
+                    history::confirm_restore(at),
+                )
+            } else {
+                (
+                    Change::DeleteHistory {
+                        id: row.id.clone(),
+                        index,
+                    },
+                    "Version deleted.",
+                    history::confirm_delete(at),
+                )
+            };
+            if !self.confirm(&ask, w!("Entry history")) {
+                continue;
+            }
+            return self.save_structure(change, done, info.needs_upgrade);
+        }
+    }
+
     fn copy(&mut self, id: usize) -> Option<()> {
         let vault = self.vault.as_ref()?;
         let row = self.rows.get(self.entries.index())?;
@@ -1426,6 +1771,12 @@ impl Window {
             input.message(EM_SETMODIFY, 0, 0);
         }
         self.editing = None;
+        self.tags.set("");
+        self.tags.message(EM_SETMODIFY, 0, 0);
+        self.cf_list.reset();
+        self.custom.clear();
+        self.stored_fields.clear();
+        self.stored_tags.clear();
         self.strength.set("");
         self.title.set("KeePassZero");
         self.upgrade = false;
@@ -1494,6 +1845,12 @@ impl Window {
             }
             input.message(EM_SETMODIFY, 0, 0);
         }
+        self.stored_fields = entry.as_ref().map(|e| e.fields.clone()).unwrap_or_default();
+        self.stored_tags = entry.as_ref().map(|e| e.tags.clone()).unwrap_or_default();
+        self.custom = fields::Custom::list(&self.stored_fields);
+        self.tags.set(&fields::tags_text(&self.stored_tags));
+        self.tags.message(EM_SETMODIFY, 0, 0);
+        self.show_custom(0);
         self.layout();
         self.update_strength();
         self.status.set(if new {
@@ -1525,6 +1882,12 @@ impl Window {
                 protect: (name == "Password").then_some(true),
             });
         }
+        let tags = self
+            .tags
+            .input()
+            .ok_or("Cannot read the tags. Check the text and retry.")?;
+        changes.extend(fields::tag_edit(&self.stored_tags, &tags)?);
+        changes.extend(fields::custom_edits(&self.stored_fields, &self.custom)?);
         if changes.is_empty() {
             if !draft_only {
                 self.status.set("No changes to save.");
@@ -1759,6 +2122,11 @@ impl Window {
                 }
                 GENERATE => self.generate_password(),
                 PW_FIELD => self.update_strength(),
+                CF_ADD | CF_EDIT | CF_REMOVE | CF_PROTECT => {
+                    if let Err(message) = self.custom_command(id) {
+                        self.status.set(message);
+                    }
+                }
                 DISCARD => {
                     self.clear_editor();
                     self.layout();
@@ -1792,6 +2160,11 @@ impl Window {
                     }
                 }
                 ATTACH => {}
+                HISTORY => {
+                    if let Err(message) = self.history_command() {
+                        self.status.set(message);
+                    }
+                }
                 MERGE if !self.recovering => {
                     if let Some(copy) = pick(self.root, false, None, false)
                         && let Some(watch) = self.watch.take()
@@ -2406,9 +2779,11 @@ mod tests {
         window.lock();
         wait(&mut window)?;
         assert!(window.vault.is_none() && kpz_store::identity(&path)? == saved);
+        // A save interrupted by the lock can leave an older pending file: the draft is the newest.
         let pending = std::fs::read_dir(backups)?
             .flatten()
-            .find(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+            .filter(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+            .max_by_key(|f| f.file_name())
             .ok_or("missing draft")?;
         window.path = Some(pending.path());
         window.recovering = true;
@@ -2600,6 +2975,96 @@ mod tests {
         wait(&mut window)?;
         assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
         assert!(window.vault.is_some() && window.writing.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn native_tags_custom_fields_and_history() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        window.path = Some(path.clone());
+        window.backups = Some(dir.0.join("backups"));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let text = |c: Control| c.input().map(|t| t.to_string()).unwrap_or_default();
+        // A new entry with tags and two custom fields, one protected.
+        window.command(NEW);
+        type_field(&window, 0, "Tagged")?;
+        window.tags.set(" work; bank, WORK ;; ");
+        window.custom.push(fields::Custom {
+            name: "Pin".into(),
+            value: Some(Zeroizing::new("1234".into())),
+            protected: false,
+            from: None,
+        });
+        window.custom.push(fields::Custom {
+            name: "Token".into(),
+            value: Some(Zeroizing::new("s3cret".into())),
+            protected: true,
+            from: None,
+        });
+        window.show_custom(0);
+        assert_eq!(window.cf_list.message(LB_GETCOUNT, 0, 0), 2);
+        window.command(SAVE);
+        wait(&mut window)?;
+        let id = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
+        let shown = text(window.details);
+        assert!(shown.contains("Tags: work; bank"), "{shown}");
+        // Editing again lists both fields; the protected value is not shown.
+        window.command(EDIT);
+        assert_eq!(text(window.tags), "work; bank");
+        assert_eq!(window.cf_list.message(LB_GETCOUNT, 0, 0), 2);
+        assert!(window.custom.iter().any(|c| c.protected && c.value.is_none()));
+        // Rename the protected field (value read back), drop the plain one, change the tags.
+        let revealed = window.reveal_stored("Token")?;
+        assert_eq!(revealed.as_str(), "s3cret");
+        if let Some(row) = window.custom.iter_mut().find(|c| c.name == "Token") {
+            row.name = "Token2".into();
+            row.value = Some(revealed);
+        }
+        window.custom.retain(|c| c.name != "Pin");
+        window.show_custom(0);
+        window.tags.set("bank");
+        // History is kept per modification second.
+        std::thread::sleep(Duration::from_millis(1500));
+        window.command(SAVE);
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("session")?;
+        let detail = vault.entry(id.clone())?;
+        let custom: Vec<_> = detail
+            .fields
+            .iter()
+            .filter(|f| !FIELDS.contains(&f.name.as_str()))
+            .map(|f| (f.name.clone(), f.protected))
+            .collect();
+        assert_eq!(custom, [("Token2".to_string(), true)]);
+        assert_eq!(detail.tags, ["bank"]);
+        assert!(vault.reveal(id.clone(), "Token2".into())? == b"s3cret");
+        assert!(!text(window.status).contains("s3cret"));
+        // Restore the oldest history version: the tags and fields of the first save return.
+        let versions = vault.entry_history(id.clone())?;
+        assert!(!versions.is_empty());
+        window.save_structure(
+            Change::RestoreHistory {
+                id: id.clone(),
+                index: 0,
+            },
+            "Version restored.",
+            false,
+        )?;
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("session")?;
+        let back = vault.entry(id)?;
+        assert_eq!(back.tags, ["work", "bank"]);
+        let names: Vec<_> = back.fields.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"Pin") && names.contains(&"Token") && !names.contains(&"Token2"));
+        assert!(text(window.status).starts_with("Version restored."));
         Ok(())
     }
 }
