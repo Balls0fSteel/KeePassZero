@@ -62,8 +62,17 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 - Deleting moves to the recycle bin when the database has one; emptying the bin and
   deleting without a bin ask for confirmation.
 - **Auto-save is on by default:** each committed edit is saved with the safe-save path
-  (D11). With auto-save off, Command-S saves and closing a tab asks.
+  (D11), two seconds after the last one. With auto-save off, Command-S saves. Locking,
+  closing a tab and quitting always save first; changes the file cannot take are kept,
+  encrypted, and offered at the next unlock ("Merge Them In" or "Discard").
 - History view: list of earlier versions with a field-by-field comparison and Restore.
+  As built (M5): versions newest first, each viewable with reveal, Restore and Delete; the
+  comparison is still to come.
+- Undo and Redo (Command-Z, Shift-Command-Z) undo edits and moves in the database while no
+  text field is being edited; in a text field they act on its text.
+- Status: the close button's dot marks unsaved changes; the toolbar shows Saved, Save,
+  Saving… or Not Saved; banners above the entry list report a merge from another app or
+  device, a failed save (with what to do) and changes kept at an earlier lock.
 
 ## Search
 

@@ -21,6 +21,18 @@ public struct SettingsView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint
+                    Section(L("Saving")) {
+                        Toggle(L("Save changes automatically"), isOn: $settings.autoSave)
+                        Picker(L("Backups to keep"), selection: $settings.backupCount) {
+                            Text(L("None")).tag(0)
+                            ForEach([3, 5, 10, 20, 50], id: \.self) { count in
+                                Text(verbatim: "\(count)").tag(count)
+                            }
+                        }
+                        Text(L("Each save first keeps the previous version of the file, encrypted as it is, in the app's own folder."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
             }

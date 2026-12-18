@@ -2,6 +2,38 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_013422_1797554062: M5 Mac app, edit; built, hand checks pending
+
+Workers (Claude Opus) built the engine additions, the platform save path, the entry
+editor and the menus and sheets in parallel; the orchestrator wrote the session's
+editing and saving layer, reviewed every diff and committed; Codex reviewed saving,
+merging and undo.
+
+- **Engine:** undo/redo (50 model copies, values stay sealed; key and header changes and
+  any merge clear it), history list/reveal/restore/delete, entry icons and colours,
+  group edits, database settings, custom icons (removal recorded so merges keep it
+  removed), duplicate entry, `MergeConflict` (a merge that would skip ambiguous objects
+  is refused whole), 3.1 flags in `VaultInfo`.
+- **Saving (D11, KPZPlatform):** `DatabaseFileWriter` (one coordinated write; change check
+  with digest; temp file in the item-replacement directory, `F_FULLFSYNC`, read-back,
+  core verification, backup of the checked original, re-check, `replaceItemAt`; a
+  fault-injection test per step), `create` that never replaces a file, `BackupStore`
+  (newest N per database in the container), `FileChangeWatcher` (`NSFilePresenter`).
+  The file entitlement is now user-selected read-write; database bookmarks read-write.
+- **Session:** `DatabaseEditor` queues saves and merges one at a time, auto-saves after
+  two seconds, merges outside changes, refreshes Touch ID material after saves; lock,
+  tab close and quit save first, keep a verified encrypted copy when the file cannot
+  take the changes, and stay open when neither works. Kept copies are offered at the
+  next unlock.
+- **Screens:** entry editor, history, groups with drag and drop, menus (Save, Undo/Redo
+  routed to text fields while typing, New Entry/Group/Database, Database Settings,
+  Change Master Key, Password Generator window), save state, banners, saving settings.
+- **Review:** Codex found 15 problems (races between save, merge, edit and lock; silent
+  loss when both save and the kept copy failed; tab close without saving; ambiguous
+  merges; unapproved costly KDF in merges; backups silently off; output too large to
+  reopen; pruning the newest copy after a clock change). All fixed, with tests.
+- **Left:** see PLAN.md, M5 gaps.
+
 ## 2026-12-18_000241_1797548561: M4 Mac app, read; built, hand checks pending
 
 A SWAT push: Claude workers (Opus, one Sonnet) built the parts in parallel worktrees,

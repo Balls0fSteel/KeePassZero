@@ -37,33 +37,76 @@ app is used daily by the owner on a real database with backups on.
 
 Wave 1 (parallel, disjoint files)
 
-- [ ] A. Rust/FFI: undo/redo; history list, reveal, restore, delete; entry icon; group
+- [x] A. Rust/FFI: undo/redo; history list, reveal, restore, delete; entry icon; group
       edit (notes, icon); database settings read and write; custom icons; duplicate
       entry; upgrade flags in `VaultInfo`; tests.
-- [ ] B. KPZPlatform: safe save, backups, file presenter, new file, fault injection; tests.
+- [x] B. KPZPlatform: safe save, backups, file presenter, new file, fault injection; tests.
 
 Wave 2
 
-- [ ] Entitlement read-write; session editing, save orchestration, merge on change,
-      auto-save, save before lock and quit.
-- [ ] Views: entry editor (fields, protect, tags, expiry, attachments, icon), generator
+- [x] Entitlement read-write; session editing, save orchestration, merge on change,
+      auto-save, save before lock, tab close and quit.
+- [x] Views: entry editor (fields, protect, tags, expiry, attachments, icon), generator
       popover and window, history, groups (add, rename, move, delete, drag and drop),
       database settings, change credentials, create database, undo menu, unsaved mark.
-- [ ] Snapshots, VoiceOver labels, catalog strings.
+- [x] Snapshots, VoiceOver labels, catalog strings.
 
 Wave 3
 
-- [ ] Codex security review of save, merge and undo; Gemini UI review; fixes.
-- [ ] Docs: SECURITY_DESIGN (save as built), UX (editing, shortcuts), ARCHITECTURE,
-      PLAN, CHANGELOG; owner hand checks below.
+- [x] Codex security review of save, merge and undo (15 findings, all fixed). The Gemini
+      UI review was skipped to save quota; workers and the orchestrator checked snapshots.
+- [x] Docs: SECURITY_DESIGN (save as built), UX (editing, shortcuts), PLAN, CHANGELOG;
+      owner hand checks below.
+- [ ] Owner hand checks (below), then M5 is done.
 
 ## Workers
 
 | Part | Worker | State |
 |---|---|---|
+| A. Engine and FFI | Claude Opus | done, reviewed, committed |
+| B. Safe save in KPZPlatform | Claude Opus | done, reviewed, committed |
+| Session editing and saving | orchestrator | done |
+| Entry editor, history, detail pane | Claude Opus | done, reviewed, committed |
+| Groups, menus, settings, new database, banners | Claude Opus | done, reviewed, committed |
+| Security review | Codex | 15 findings, all fixed |
 
 ## Findings
 
+- Tests run outside the App Sandbox: whether `replaceItemAt` with the item-replacement
+  directory works for a file granted through the open panel (and on iCloud Drive,
+  external and network volumes) is a hand check.
+- Bookmarks made by M4 are read-only: such a database cannot be saved until it is opened
+  again with File > Open (the banner says so).
+- A writer that does not use file coordination can still slip in between the last check
+  and the swap (a narrow window; coordinated writers, iCloud and other apps using
+  `NSFileCoordinator` cannot).
+- The core adds no history version for two edits of one entry within the same second.
+- Not built yet: the field-by-field history comparison, remembered generator profiles,
+  custom icon picking in the editor (the core supports custom icons), and a declared
+  type for in-app drag and drop (works undeclared; hand check).
+
 ## Hand checks for the owner
 
-(Filled in when the app can edit.)
+The app can now change your databases. **Try it on a copy first**, then on the real one
+with backups on (Settings > General > backups; 10 by default). Backups are in
+`~/Library/Containers/<app>/Data/Library/Application Support/<app>/Backups/`.
+
+Build as in the [M4 work file](m4-mac-read.md) (same steps). A database
+opened in M4 must be opened again once with File > Open before it can be saved.
+
+| # | Check | Steps | Result |
+|---|---|---|---|
+| 1 | Edit and save | Open a copy, Command-N, fill in a title and password (try the dice button), Command-Return. Wait 2 s: the close button's dot goes away. Open the file in KeePassXC: the entry is there. | |
+| 2 | History | Edit the entry twice, open History: earlier versions, Restore one, it comes back. | |
+| 3 | Groups | Shift-Command-N, name it; drag an entry onto it; delete the group (to the recycle bin); Command-Z brings it back. | |
+| 4 | Undo in text | While typing in a field, Command-Z undoes typing, not the database. | |
+| 5 | Two apps | Keep the database open here, change it in KeePassXC and save there: within a few seconds the change appears here with a "Merged" banner; edit here and save: KeePassXC sees both. | |
+| 6 | Two Macs or iCloud | With the file in iCloud Drive, edit on two devices (or in KeePassZero and KeePassXC on another Mac): after both save, both changes are in the file. (Roadmap "done when".) | |
+| 7 | Lock saves | Edit, then Command-L right away: it saves, then locks. Same with closing the tab and Command-Q. | |
+| 8 | File gone | Edit, move the file to the Trash in Finder, Command-L: it locks; put the file back, unlock: a banner offers the kept changes; Merge Them In; they are in the file. | |
+| 9 | New database | Option-Command-N, name and password, save next to your other files: it opens unlocked; KeePassXC opens it with that password. | |
+| 10 | Settings | Database > Database Settings: rename the database, turn the recycle bin off and on, save; KeePassXC shows the new name. | |
+| 11 | Change master key | Database > Change Master Key, new password, lock, unlock with the new one; the old one fails. | |
+| 12 | KDBX 3.1 | Open an old 3.1 file copy and edit: the banner asks to save in the newer format. | |
+| 13 | Sandbox, other places | Save a database on an external drive and in a folder synced by another app (Dropbox, OneDrive): saves work, no "(conflicted copy)" appears. | |
+| 14 | Daily use | Use it as your daily KeePass app for a while with backups on. (Roadmap "done when".) | |

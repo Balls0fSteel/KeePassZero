@@ -4,26 +4,28 @@
 
 ## Now
 
-Updated: 2026-12-18_000241_1797548561
+Updated: 2026-12-18_013422_1797554062
 
-**State:** M4 (Mac app, read) is built; it is done once the owner's hand checks pass. The
-app (`apple/KeePassZero.xcodeproj`, sandboxed, read-only file access) opens databases in
-native window tabs, unlocks with a password and key file (cancellable, asking before an
-unusually expensive KDF), shows the three-column library with smart lists, tags and
-search, copies with the clipboard rules, locks on sleep, screen lock, user switch, idle
-and quit, restores tabs locked, and offers Touch ID quick unlock (D20) in a team-signed
-build. Rust: quick-unlock material, the KDF outside the vault lock, `mlock`, library
-filters, `kdf_cost`. 445 Rust tests (7 more in release), 14 + 33 + 61 Swift tests pass;
-the app builds headless and starts. A Codex security review found 15 issues, all fixed.
-Details: [M4 work file](docs/work/m4-mac-read.md).
+**State:** M5 (Mac app, edit) is built; it is done once the owner's hand checks pass. The
+app now edits entries (fields, protection, generator, tags, expiry, custom fields,
+attachments, icons) and groups (new, rename, move, delete, drag and drop), shows and
+restores history, undoes edits and moves, creates databases, changes database settings and
+the master key. Saving is the D11 path: one coordinated write, temporary file, read-back,
+core verification, backup, atomic swap; a file changed elsewhere is merged first and on
+the watcher's notice; auto-save after two seconds; lock, tab close and quit save first and
+keep an encrypted copy when the file cannot take the changes. A Codex review found 15
+problems in saving, merging and undo, all fixed. 465 Rust tests (7 more in release), 14 +
+48 + 98 Swift tests pass; the app builds headless. Details:
+[M5 work file](docs/work/m5-mac-edit.md).
 
 **Next steps:**
 
-1. **Owner:** run the M4 hand checks in the [work file](docs/work/m4-mac-read.md#hand-checks-for-the-owner)
-   (tabs, keyboard, clipboard, sleep and screen lock, VoiceOver). The Touch ID check
-   waits for a community tester with Touch ID hardware; a team-signed build exists.
-2. Then M5 (Mac app, edit): editing, safe save through file coordination, history,
-   generator UI, database settings.
+1. **Owner:** the M5 hand checks in the [work file](docs/work/m5-mac-edit.md#hand-checks-for-the-owner)
+   (edit and save, two apps, iCloud on two devices, lock saves, new database, other
+   folders), on a copy first. Databases opened in M4 must be opened again once to save.
+   The M4 checks in [its work file](docs/work/m4-mac-read.md#hand-checks-for-the-owner)
+   are open too; Touch ID waits for a community tester.
+2. Then M6, the AutoFill extension (its memory limit is the first design item).
 3. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.
 
 **Questions for the owner:**
@@ -48,7 +50,7 @@ Details: [M4 work file](docs/work/m4-mac-read.md).
 | M2 | Engine: write and merge | done; CI at the first push |
 | M3 | Core services and FFI | done; CI at the first push |
 | M4 | Mac app: read | built; owner's hand checks pending |
-| M5 | Mac app: edit | |
+| M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | |
 | M7 | Hardware keys | |
 | M8 | Browser support | |
@@ -60,7 +62,8 @@ After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 
 Each is described in [docs/BACKLOG.md](docs/BACKLOG.md) and must be settled by the
 milestone named there:
-the AutoFill extension's memory limit (M6), cloud storage through file providers (M5), installing the browser manifest from the
+the AutoFill extension's memory limit (M6), cloud storage through file providers (built in
+M5; the provider tests in the backlog item are the hand checks), installing the browser manifest from the
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
@@ -93,6 +96,11 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - A cancelled Argon2 run finishes in the background before its key copy is wiped
   (documented limit). A search in the core cannot be cancelled (a lock makes the vault
   refuse further reads).
+- M5 gaps: the field-by-field history comparison, remembered generator profiles,
+  choosing custom icons in the editor, a declared type for in-app drag and drop. Saving
+  inside the sandbox (`replaceItemAt` for a granted file, iCloud and other providers) is
+  checked by hand only. A writer that ignores file coordination can still slip in
+  between the last check and the swap.
 - Mac app gaps: Find Next/Previous (Command-G) is not built; package tests do not run
   through `xcodebuild test` (use `swift test` per package); headless snapshots cannot
   draw toolbars, the settings tab bar or the sidebar's vibrancy; CI does not build the
