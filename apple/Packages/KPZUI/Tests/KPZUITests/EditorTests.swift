@@ -1,0 +1,245 @@
+// The entry editor and the history view's model (M5): a save is one edit with only what
+// changed, cancel changes nothing, duplicate and delete, history restore and delete.
+
+import AppKit
+import Foundation
+import KPZCore
+import KPZPlatform
+import Testing
+
+@testable import KPZUI
+
+/// A copy of the fast fixture in a fresh folder, unlocked, auto-save off.
+@MainActor
+private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseEditor, String) {
+    let dir = FileManager.default.temporaryDirectory
+        .appending(path: "KPZUIEdit-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appending(path: "db.kdbx")
+    try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+    let t = TestApp()
+    let backups = BackupStore(root: dir.appending(path: "Backups"))
+    t.app.services.backupStore = { backups }
+    t.app.settings.autoSave = false
+    let session = t.app.open(url: url)
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    let editor = try #require(session.editor)
+    let id = try #require(try editor.vault.entries(matching: "").first).id
+    return (t, session, editor, id)
+}
+
+@MainActor
+@Test func editorSavesOnlyTheChangesAsOneVersion() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let vault = editor.vault
+    let before = try vault.entry(id: id)
+    let revision = try vault.revision()
+
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(model.draft.title == "test entry")
+    #expect(model.draft.password == "hunter2")
+    #expect(model.passwordStrength != nil)
+    #expect(!model.isDirty)
+
+    model.draft.password = "correct-horse-demo-9"
+    let field = model.addField()
+    model.setName("PIN", of: field)
+    model.setValue("1234", of: field)
+    #expect(model.isDirty)
+    #expect(model.changes().count == 2)
+    #expect(model.save())
+    #expect(model.isClosed)
+    #expect(model.draft == EntryDraft())
+
+    // One edit, one history version.
+    #expect(try vault.revision() == revision + 1)
+    let after = try vault.entry(id: id)
+    #expect(after.historyCount == before.historyCount + 1)
+    #expect(try vault.revealString(id: id, field: "Password") == "correct-horse-demo-9")
+    #expect(try vault.revealString(id: id, field: "PIN") == "1234")
+    #expect(after.title == "test entry")
+    #expect(editor.hasUnsavedChanges)
+}
+
+@MainActor
+@Test func editorCancelChangesNothing() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let revision = try editor.vault.revision()
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    model.draft.title = "Changed"
+    model.draft.password = "changed"
+    model.cancel()
+    #expect(model.isClosed)
+    #expect(model.draft.password.isEmpty)
+    #expect(try editor.vault.revision() == revision)
+    #expect(try editor.vault.entry(id: id).title == "test entry")
+}
+
+@MainActor
+@Test func editorSavingNothingWritesNothing() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let revision = try editor.vault.revision()
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(model.changes().isEmpty)
+    #expect(model.save())
+    #expect(try editor.vault.revision() == revision)
+}
+
+@MainActor
+@Test func editorRefusesBadFieldNames() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    let first = model.addField()
+    #expect(model.problem(for: first) == .emptyName)
+    model.setName("Password", of: first)
+    #expect(model.problem(for: first) == .reservedName)
+    model.setName("Code", of: first)
+    let second = model.addField()
+    model.setName("Code", of: second)
+    #expect(model.problem(for: second) == .duplicateName)
+    #expect(!model.canSave)
+    #expect(!model.save())
+    #expect(!model.isClosed)
+    model.removeField(second)
+    #expect(model.canSave)
+}
+
+@MainActor
+@Test func editorProtectionFollowsTheNameUntilChosen() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    let field = model.addField()
+    model.setName("Recovery Password", of: field)
+    let expected = try editor.vault.shouldProtect(id: id, field: "Recovery Password")
+    #expect(model.draft.fields[0].isProtected == expected)
+    model.setProtected(!expected, of: field)
+    model.setName("Recovery Password 2", of: field)
+    #expect(model.draft.fields[0].isProtected == !expected)
+}
+
+@MainActor
+@Test func editorRenamesFieldsAndEditsTagsExpiryIconAndAttachments() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let vault = editor.vault
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    let field = model.addField()
+    model.setName("Old Name", of: field)
+    model.setValue("demo value", of: field)
+    model.draft.tagsText = "demo, work ;  "
+    let expiry = Date(unixSeconds: 1_800_000_000)
+    model.draft.expires = expiry
+    model.setIcon(12)
+    model.addAttachment(name: "demo.txt", data: Data("demo attachment".utf8))
+    #expect(model.save())
+
+    var entry = try vault.entry(id: id)
+    #expect(entry.tags == ["demo", "work"])
+    #expect(entry.expiresAt == 1_800_000_000)
+    #expect(entry.iconId == 12)
+    #expect(entry.attachments.map(\.name) == ["demo.txt"])
+    #expect(entry.fields.contains { $0.name == "Old Name" })
+
+    // Rename, export, remove, clear.
+    let again = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(again.draft.tags == ["demo", "work"])
+    #expect(again.draft.expires == expiry)
+    var exported: Data?
+    #expect(again.exportAttachment("demo.txt") { exported = $0 })
+    #expect(exported == Data("demo attachment".utf8))
+    let fieldID = try #require(again.draft.fields.first { $0.name == "Old Name" }).id
+    again.setName("New Name", of: fieldID)
+    again.removeAttachment("demo.txt")
+    again.draft.tagsText = ""
+    again.draft.expires = nil
+    #expect(again.save())
+
+    entry = try vault.entry(id: id)
+    #expect(!entry.fields.contains { $0.name == "Old Name" })
+    #expect(try vault.revealString(id: id, field: "New Name") == "demo value")
+    #expect(entry.attachments.isEmpty)
+    #expect(entry.tags.isEmpty)
+    #expect(entry.expiresAt == nil)
+}
+
+@MainActor
+@Test func editorDuplicatesAndDeletes() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let vault = editor.vault
+    let count = try vault.entries(matching: "").count
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    let copy = try #require(model.duplicate())
+    #expect(copy != id)
+    #expect(try vault.entries(matching: "").count == count + 1)
+    #expect(try vault.revealString(id: copy, field: "Password") == "hunter2")
+
+    let binOn = try vault.databaseSettings().recycleBinEnabled
+    #expect(model.deletesPermanently == !binOn)
+    let kind = model.delete()
+    #expect(model.isClosed)
+    #expect(try vault.entries(matching: "").count == count)
+    if binOn {
+        #expect(kind == .movedToRecycleBin)
+        #expect(try vault.entry(id: id).inRecycleBin)
+    } else {
+        #expect(kind == .removed)
+    }
+}
+
+@MainActor
+@Test func historyListsVersionsNewestFirstAndRestores() async throws {
+    let (t, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let vault = editor.vault
+    let start = try vault.entry(id: id).historyCount
+    for title in ["Demo Second", "Demo Third"] {
+        t.clock.advance(days: 1)
+        let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+        model.draft.title = title
+        #expect(model.save())
+    }
+    let history = try #require(EntryHistoryModel(editor: editor, entryID: id))
+    #expect(history.versions.count == Int(start) + 2)
+    // Newest first: the version saved before "Demo Third" is "Demo Second".
+    #expect(history.versions.first?.title == "Demo Second")
+    #expect(history.versions.dropFirst().first?.title == "test entry")
+    #expect(history.selection == history.versions.first?.id)
+
+    // Concealed until revealed.
+    history.selection = history.versions[1].id
+    let password = try #require(history.fields.first { $0.id == "Password" })
+    #expect(password.isConcealed && password.value == nil && !password.isSelectable)
+    history.reveal("Password")
+    #expect(history.fields.first { $0.id == "Password" }?.value == "hunter2")
+    history.reveal("Password")
+    #expect(history.fields.first { $0.id == "Password" }?.value == nil)
+
+    // Restore the original: the current version goes to history (edits within one second
+    // share a version, so the clock moves on first).
+    t.clock.advance(days: 1)
+    #expect(history.restoreSelected())
+    #expect(try vault.entry(id: id).title == "test entry")
+    #expect(history.versions.count == Int(start) + 3)
+    #expect(history.versions.first?.title == "Demo Third")
+
+    // Delete the newest version.
+    #expect(history.deleteSelected())
+    #expect(history.versions.count == Int(start) + 2)
+    history.discard()
+    #expect(history.fields.isEmpty)
+}
+
+@MainActor
+@Test func standardIconsHaveSymbols() {
+    #expect(StandardIcon.symbols.count == EntryEditorModel.maxIconID + 1)
+    for name in StandardIcon.symbols {
+        #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
+    }
+}

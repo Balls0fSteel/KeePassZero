@@ -15,6 +15,22 @@ public enum CopyRoute: Sendable, Equatable {
     case password
 }
 
+/// Where Edit > Undo and Redo go (M5). A text field that is being edited keeps its own
+/// undo (typing, cutting, pasting): the menu item sends the standard `undo:` / `redo:`
+/// action to the focused field, exactly as the system's item would. Only when no text is
+/// being edited do Undo and Redo act on the database (the core's undo stack, through
+/// `DatabaseEditor`). When neither applies, the standard action still goes out so a
+/// window's own undo manager (or the system beep) answers.
+public enum UndoRoute: Sendable, Equatable {
+    case text, vault, system
+}
+
+/// Where Command-Delete goes: a text field deletes to the start of the line, as everywhere
+/// on the Mac; otherwise the selected entry moves to the recycle bin.
+public enum DeleteRoute: Sendable, Equatable {
+    case text, entry
+}
+
 /// The rules for the Entry menu and Edit > Copy.
 @MainActor
 public enum CommandRouting {
@@ -49,7 +65,30 @@ public enum CommandRouting {
         detail?.revealed.contains("Password") ?? false
     }
 
+    /// Undo or Redo: the text field while one is edited, else the database when it can.
+    public static func undoRoute(textEditing: Bool, databaseCan: Bool) -> UndoRoute {
+        if textEditing { return .text }
+        return databaseCan ? .vault : .system
+    }
+
+    public static func deleteRoute(textEditing: Bool) -> DeleteRoute {
+        textEditing ? .text : .entry
+    }
+
     #if os(macOS)
+        /// True while the key window's first responder is an editable text view: a text
+        /// field's field editor or a text editor has keyboard focus.
+        public static func textIsEditing() -> Bool {
+            guard let text = NSApp.keyWindow?.firstResponder as? NSTextView else { return false }
+            return text.isEditable
+        }
+
+        /// Sends `undo:` (or `redo:`) down the responder chain, as the system's menu item
+        /// does.
+        public static func sendUndo(redo: Bool = false) {
+            NSApp.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil)
+        }
+
         /// True when the key window's focused view holds selected text that it can copy.
         public static func textIsSelected() -> Bool {
             let copy = #selector(NSText.copy(_:))

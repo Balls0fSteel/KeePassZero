@@ -22,6 +22,14 @@ struct KeePassZeroApp: App {
             KeePassZeroCommands(controller: delegate.controller)
         }
 
+        // Window > Password Generator (UX.md, Keyboard: Option-Command-G).
+        Window(PasswordGeneratorWindow.title, id: PasswordGeneratorWindow.windowID) {
+            PasswordGeneratorWindow(app: delegate.controller.app)
+        }
+        .keyboardShortcut("g", modifiers: [.command, .option])
+        .windowResizability(.contentSize)
+        .restorationBehavior(.disabled)
+
         Settings {
             SettingsView(settings: delegate.controller.app.settings)
         }
@@ -48,8 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard controller.app.hasUnsavedChanges else { return .terminateNow }
         // Unsaved edits are written (or kept in the container) before the process ends.
         Task { @MainActor in
-            await controller.app.saveAllBeforeLock()
-            sender.reply(toApplicationShouldTerminate: true)
+            // A database that can neither be saved nor kept stops the quit (its banner
+            // says why); nothing is dropped.
+            let safe = await controller.app.saveAllBeforeLock()
+            sender.reply(toApplicationShouldTerminate: safe)
         }
         return .terminateLater
     }

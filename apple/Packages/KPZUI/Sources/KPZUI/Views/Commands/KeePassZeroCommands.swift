@@ -1,5 +1,5 @@
-// The menu bar (UX.md, Keyboard) for the read-only app of M4: no command edits a database.
-// Commands act on the frontmost tab through focused scene values (FocusedValues.swift).
+// The menu bar (UX.md, Keyboard). Commands act on the frontmost tab through focused scene
+// values (FocusedValues.swift); editing commands (M5) go through `SessionActions`.
 
 #if os(macOS)
     import AppKit
@@ -13,6 +13,8 @@
         @FocusedValue(\.databaseSession) private var session
         @FocusedValue(\.entryDetail) private var detail
         @FocusedValue(\.searchFocus) private var searchFocus
+        @FocusedValue(\.sessionActions) private var actions
+        @FocusedValue(\.newDatabase) private var newDatabase
         @Environment(\.openWindow) private var openWindow
 
         public init(controller: AppController) {
@@ -24,12 +26,25 @@
             // from M5). The system's Close (Command-W) closes the tab, which closes and
             // locks its database.
             CommandGroup(replacing: .newItem) {
+                Button(L("New Entry")) { actions?.newEntry() }
+                    .keyboardShortcut("n")
+                    .disabled(actions == nil)
+                Button(L("New Group")) { actions?.newGroup() }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(actions == nil)
+                Button(L("New Database…")) { newDatabase?() }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(newDatabase == nil)
+                Divider()
                 Button(L("Open…")) { openDatabases() }
                     .keyboardShortcut("o")
                 Button(L("Open in New Tab…")) { openDatabases() }
                     .keyboardShortcut("t")
             }
             CommandGroup(after: .saveItem) {
+                Button(L("Save")) { actions?.save() }
+                    .keyboardShortcut("s")
+                    .disabled(actions?.canSave != true)
                 Divider()
                 Button(L("Lock")) { session?.lockSoon() }
                     .keyboardShortcut("l")
@@ -41,6 +56,15 @@
                 if let session {
                     QuickUnlockToggle(session: session)
                 }
+            }
+
+            // Edit > Undo and Redo: a text field being edited keeps its own undo; otherwise
+            // they undo and redo database edits (CommandRouting.UndoRoute).
+            CommandGroup(replacing: .undoRedo) {
+                Button(L("Undo")) { undo(redo: false) }
+                    .keyboardShortcut("z")
+                Button(L("Redo")) { undo(redo: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
 
             // Edit: Command-C copies the selected text, or the selected entry's password
@@ -93,11 +117,60 @@
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!CommandRouting.canCopy("Password", in: detail))
+                Divider()
+                // Command-Delete deletes to the line start in a text field (DeleteRoute).
+                Button(L("Move to Recycle Bin")) { deleteEntry() }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .disabled(actions?.canDeleteSelectedEntry != true)
+            }
+
+            // Database: settings, credentials, groups, recycle bin.
+            CommandMenu(L("Database")) {
+                Button(L("Database Settings…")) { actions?.ui.sheet = .databaseSettings }
+                    .disabled(actions == nil)
+                Button(L("Change Master Key…")) { actions?.ui.sheet = .changeMasterKey }
+                    .disabled(actions == nil)
+                Divider()
+                Button(L("Rename Group")) {
+                    if let actions, let id = selectedGroup { actions.ui.renamingGroupID = id }
+                }
+                .disabled(selectedGroup == nil)
+                Button(L("Delete Group…")) {
+                    if let id = selectedGroup { actions?.requestDeleteGroup(id) }
+                }
+                .disabled(selectedGroup.map { actions?.canDeleteGroup($0) != true } ?? true)
+                Divider()
+                Button(L("Empty Recycle Bin…")) { actions?.requestEmptyRecycleBin() }
+                    .disabled(actions?.hasRecycleBin != true)
             }
 
             // View: sidebar and toolbar items.
             SidebarCommands()
             ToolbarCommands()
+        }
+
+        /// The group selected in the sidebar of the key window's tab.
+        private var selectedGroup: String? {
+            guard actions != nil, case .group(let id) = actions?.library.selection else { return nil }
+            return id
+        }
+
+        private func undo(redo: Bool) {
+            let databaseCan = redo ? actions?.canRedo == true : actions?.canUndo == true
+            switch CommandRouting.undoRoute(
+                textEditing: CommandRouting.textIsEditing(), databaseCan: databaseCan)
+            {
+            case .text, .system: CommandRouting.sendUndo(redo: redo)
+            case .vault: if redo { actions?.redo() } else { actions?.undo() }
+            }
+        }
+
+        private func deleteEntry() {
+            switch CommandRouting.deleteRoute(textEditing: CommandRouting.textIsEditing()) {
+            case .text:
+                CommandRouting.sendEditAction(#selector(NSResponder.deleteToBeginningOfLine(_:)))
+            case .entry: actions?.deleteSelectedEntry()
+            }
         }
 
         private func openDatabases() {

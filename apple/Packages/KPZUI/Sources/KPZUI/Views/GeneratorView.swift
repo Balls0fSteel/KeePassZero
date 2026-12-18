@@ -2,6 +2,7 @@
 // of its own (Window > Password Generator).
 
 import KPZCore
+import KPZPlatform
 import SwiftUI
 
 /// The generator's controls, candidate and strength. `use` adds a "Use Password" button
@@ -164,4 +165,34 @@ public struct StrengthMeter: View {
         case .veryStrong: L("Very strong")
         }
     }
+}
+
+/// Window > Password Generator (Option-Command-G): the generator on its own, copying with
+/// the app's clipboard rules.
+public struct PasswordGeneratorWindow: View {
+    @State private var model: GeneratorModel
+    let settings: AppSettings
+
+    public init(app: AppModel) {
+        _model = State(initialValue: GeneratorModel(services: app.services))
+        settings = app.settings
+    }
+
+    public var body: some View {
+        GeneratorView(model: model)
+        #if os(macOS)
+            // The candidate is a secret: the screen-capture block applies here too (D12).
+            .background(
+                WindowAccessor { [blocked = settings.blockScreenCapture] window in
+                    ScreenCapture.setBlocked(blocked, for: window)
+                }
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            )
+        #endif
+    }
+
+    /// The window's id and title, for the app's `Window` scene.
+    public static let windowID = "password-generator"
+    public static var title: Text { Text(L("Password Generator")) }
 }

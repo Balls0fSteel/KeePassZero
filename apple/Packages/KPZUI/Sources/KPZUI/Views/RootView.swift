@@ -12,6 +12,7 @@ import SwiftUI
 
         /// Identifies this window to the controller.
         @State private var token = UUID()
+        @State private var showNewDatabase = false
         @FocusState private var searchFocused: Bool
         @Environment(\.openWindow) private var openWindow
 
@@ -47,6 +48,13 @@ import SwiftUI
                 .onChange(of: controller.app.sessions.map(\.id)) {
                     controller.sync()
                 }
+                .focusedSceneValue(\.newDatabase, NewDatabaseAction { showNewDatabase = true })
+                .sheet(isPresented: $showNewDatabase) {
+                    NewDatabaseSheet(app: controller.app) { session in
+                        controller.sync()
+                        controller.show(session)
+                    }
+                }
         }
 
         @ViewBuilder
@@ -62,7 +70,8 @@ import SwiftUI
             } else {
                 WelcomeView(
                     app: controller.app, onOpen: { controller.open(urls: $0) },
-                    onOpenRecent: { controller.show(controller.app.open(recent: $0)) })
+                    onOpenRecent: { controller.show(controller.app.open(recent: $0)) },
+                    onNewDatabase: { showNewDatabase = true })
                     .navigationTitle(Text(verbatim: "KeePassZero"))
             }
         }
@@ -92,6 +101,8 @@ public struct RootView: View {
 public struct SessionView: View {
     @Bindable var session: DatabaseSession
     var searchFocused: FocusState<Bool>.Binding?
+    /// Sheet, rename and confirmation state of this tab (the menus reach it too).
+    @State private var ui = SessionUIState()
 
     public init(session: DatabaseSession, searchFocused: FocusState<Bool>.Binding? = nil) {
         self.session = session
@@ -103,6 +114,9 @@ public struct SessionView: View {
             if let library = session.library, session.state == .unlocked {
                 libraryView(library)
                     .focusedSceneValue(\.entryDetail, library.detail)
+                    .focusedSceneValue(
+                        \.sessionActions,
+                        session.editor.map { SessionActions(library: library, editor: $0, ui: ui) })
             } else {
                 UnlockView(session: session)
             }
@@ -110,6 +124,11 @@ public struct SessionView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Menu {
+                    if session.state == .unlocked, session.editor != nil {
+                        Button(L("Database Settings…")) { ui.sheet = .databaseSettings }
+                        Button(L("Change Master Key…")) { ui.sheet = .changeMasterKey }
+                        Divider()
+                    }
                     QuickUnlockToggle(session: session)
                 } label: {
                     Label(L("Database Options"), systemImage: "ellipsis.circle")
@@ -117,11 +136,24 @@ public struct SessionView: View {
                 .help(Text(L("Database options")))
             }
         }
+        .onChange(of: session.id) { ui = SessionUIState() }
+        .onChange(of: session.state) { if session.state != .unlocked { ui = SessionUIState() } }
+        #if os(macOS)
+            // The close button's dot: changes not yet in the file (UX.md).
+            .background(
+                WindowAccessor { [edited = session.editor?.hasUnsavedChanges == true] window in
+                    if window.isDocumentEdited != edited { window.isDocumentEdited = edited }
+                }
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            )
+        #endif
     }
 
     @ViewBuilder
     private func libraryView(_ library: LibraryModel) -> some View {
-        let view = LibraryView(library: library, onLock: { session.lockSoon() })
+        let view = LibraryView(
+            library: library, editor: session.editor, ui: ui, onLock: { session.lockSoon() })
         if let searchFocused {
             view
                 .searchFocused(searchFocused)

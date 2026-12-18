@@ -16,6 +16,18 @@ public struct SearchFocusAction {
     public func callAsFunction() { focus() }
 }
 
+/// Opens the New Database sheet in the key window (File > New Database…).
+public struct NewDatabaseAction {
+    let open: @MainActor () -> Void
+
+    public init(_ open: @escaping @MainActor () -> Void) {
+        self.open = open
+    }
+
+    @MainActor
+    public func callAsFunction() { open() }
+}
+
 extension FocusedValues {
     /// The session shown in the key window's tab.
     @Entry public var databaseSession: DatabaseSession?
@@ -23,4 +35,8 @@ extension FocusedValues {
     @Entry public var entryDetail: EntryDetailModel?
     /// Focuses the key window's search field, while unlocked.
     @Entry public var searchFocus: SearchFocusAction?
+    /// The editing actions of the key window's tab, while unlocked (M5).
+    @Entry public var sessionActions: SessionActions?
+    /// Opens the New Database sheet in the key window.
+    @Entry public var newDatabase: NewDatabaseAction?
 }

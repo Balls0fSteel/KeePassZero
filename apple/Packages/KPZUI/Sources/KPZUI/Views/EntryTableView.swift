@@ -10,13 +10,16 @@ extension EntryRow {
 /// The sortable entry table.
 public struct EntryTableView: View {
     @Bindable var library: LibraryModel
+    /// Editing (drag to a group, context menu); nil for a read-only library.
+    let actions: SessionActions?
 
-    public init(library: LibraryModel) {
+    public init(library: LibraryModel, actions: SessionActions? = nil) {
         self.library = library
+        self.actions = actions
     }
 
     public var body: some View {
-        Table(library.visibleEntries, selection: $library.selectedEntryID, sortOrder: $library.sortOrder) {
+        Table(of: EntryRow.self, selection: $library.selectedEntryID, sortOrder: $library.sortOrder) {
             TableColumn(L("Title"), value: \.title) { row in
                 HStack(spacing: 6) {
                     Text(row.title)
@@ -36,6 +39,29 @@ public struct EntryTableView: View {
                     Text("")
                 }
             }
+        } rows: {
+            ForEach(library.visibleEntries) { row in
+                // Dragged onto a sidebar group, the entry moves there.
+                TableRow(row)
+                    .itemProvider { actions == nil ? nil : ItemReference.entry(row.id).itemProvider() }
+            }
+        }
+        .contextMenu(forSelectionType: EntryRow.ID.self) { ids in
+            if let actions, let id = ids.first {
+                Button(L("Edit")) {
+                    library.selectedEntryID = id
+                    library.editingEntryID = id
+                }
+                Button(L("Delete")) {
+                    library.selectedEntryID = id
+                    actions.deleteSelectedEntry()
+                }
+            }
+        } primaryAction: { ids in
+            // Double-click or Return opens the editor.
+            guard actions != nil, let id = ids.first else { return }
+            library.selectedEntryID = id
+            library.editingEntryID = id
         }
         .accessibilityLabel(Text(L("Entries")))
         .overlay {

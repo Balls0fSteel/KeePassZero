@@ -2,6 +2,7 @@
 // platform services the models use.
 
 import Foundation
+import KPZCore
 import KPZPlatform
 import Observation
 
@@ -126,6 +127,55 @@ public final class AppModel {
         return session
     }
 
+    /// Why `createDatabase` failed. No paths or values (rule 4).
+    public enum CreateError: Error, Sendable {
+        /// Something is already at the chosen place; it is never replaced.
+        case fileExists
+        /// The key file could not be read.
+        case keyFile
+    }
+
+    /// Creates a new database at `url` (from a save panel): KDBX 4.1 with the core's
+    /// defaults (ChaCha20, Argon2id 64 MiB, 2 iterations, 2 lanes), written with the safe
+    /// path and verified, then opened in a new tab and unlocked with the same credentials.
+    /// An empty password with a key file means key file only.
+    public func createDatabase(
+        at url: URL, name: String, password: String, keyFile: URL?
+    ) async throws -> DatabaseSession {
+        try await createDatabase(
+            at: url, name: name, password: password, keyFile: keyFile, kdf: nil)
+    }
+
+    /// `kdf` nil takes the core's default (tests pass a cheap one).
+    func createDatabase(
+        at url: URL, name: String, password: String, keyFile: URL?, kdf: KdfSettings?
+    ) async throws -> DatabaseSession {
+        if FileManager.default.fileExists(atPath: url.path) { throw CreateError.fileExists }
+        let keyData: Data?
+        if let keyFile {
+            do { keyData = try await readKeyFile(keyFile) } catch { throw CreateError.keyFile }
+        } else {
+            keyData = nil
+        }
+        let credentials = Credentials(
+            password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
+            keyFile: keyData)
+        let settings = NewVaultSettings(name: name, kdf: kdf)
+        let now = services.now()
+        let vault = try await offMain {
+            try Vault.create(settings: settings, credentials: credentials, now: now)
+        }
+        defer { vault.lock() }
+        let bytes = try await offMain { try vault.save(options: SaveOptions(), cancel: nil) }
+        _ = try await services.files.create(
+            bytes, at: url,
+            verify: { read in try await offMain { try vault.verifySaved(bytes: read, cancel: nil) } })
+        let session = open(url: url)
+        session.unlockForm.rememberKeyFile = keyFile != nil
+        await session.unlock(password: password, keyFile: keyFile)
+        return session
+    }
+
     /// Closes a tab: locks and forgets the session; it never unlocks again.
     public func close(_ session: DatabaseSession) {
         session.close()
@@ -146,13 +196,18 @@ public final class AppModel {
     }
 
     /// Writes every database's unsaved changes, or keeps them in the container (quit).
-    public func saveAllBeforeLock() async {
-        await withTaskGroup(of: Void.self) { group in
-            for session in sessions {
-                if let editor = session.editor, editor.hasUnsavedChanges {
-                    group.addTask { await editor.saveBeforeLock() }
-                }
+    /// Every editor stops taking edits before the first save starts. False when one could
+    /// do neither: quitting must stop.
+    public func saveAllBeforeLock() async -> Bool {
+        let editors = sessions.compactMap(\.editor)
+        for editor in editors { editor.beginClosing() }
+        return await withTaskGroup(of: Bool.self) { group in
+            for editor in editors {
+                group.addTask { await editor.saveBeforeLock() }
             }
+            var all = true
+            for await ok in group { all = all && ok }
+            return all
         }
     }
 

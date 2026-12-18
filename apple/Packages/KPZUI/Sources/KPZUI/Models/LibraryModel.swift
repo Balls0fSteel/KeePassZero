@@ -106,9 +106,12 @@ public final class LibraryModel {
     /// True while a search runs in the core.
     public private(set) var isSearching = false
 
-    /// Every entry, recycle bin included (snapshots, no secrets).
     /// The entry whose editor is open in the detail column (M5); nil shows the detail.
     public var editingEntryID: EntryRow.ID?
+    /// An entry to select as soon as the table shows it (a new entry appears only after
+    /// the library reloads).
+    @ObservationIgnored var pendingEntrySelection: EntryRow.ID?
+    /// Every entry, recycle bin included (snapshots, no secrets).
     @ObservationIgnored private var allRows: [EntryRow]
     /// Ids matching `searchText`; nil while the search field is empty.
     @ObservationIgnored private var searchMatches: Set<String>?
@@ -218,6 +221,10 @@ public final class LibraryModel {
             rows = LibraryFilter.rows(allRows, for: selection, now: now)
         }
         visibleEntries = rows.sorted(using: sortOrder)
+        if let pending = pendingEntrySelection, visibleEntries.contains(where: { $0.id == pending }) {
+            pendingEntrySelection = nil
+            selectedEntryID = pending
+        }
         // The detail (and its copy and reveal actions) only for an entry still shown.
         if let selected = selectedEntryID, !visibleEntries.contains(where: { $0.id == selected }) {
             selectedEntryID = nil
@@ -260,6 +267,8 @@ public final class LibraryModel {
         tags = []
         tagCounts = [:]
         selectedEntryID = nil
+        pendingEntrySelection = nil
+        editingEntryID = nil
         vault = nil
         services = nil
     }

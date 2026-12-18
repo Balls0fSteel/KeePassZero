@@ -11,15 +11,19 @@ public struct WelcomeView: View {
     var onOpen: (([URL]) -> Void)?
     /// Opens a recent database; nil opens through the model alone.
     var onOpenRecent: ((RecentDatabase) -> Void)?
+    /// Shows the New Database sheet (the window owns it, so File > New Database… shows the
+    /// same one); nil disables the button (previews).
+    var onNewDatabase: (() -> Void)?
     @State private var isImporting = false
 
     public init(
         app: AppModel, onOpen: (([URL]) -> Void)? = nil,
-        onOpenRecent: ((RecentDatabase) -> Void)? = nil
+        onOpenRecent: ((RecentDatabase) -> Void)? = nil, onNewDatabase: (() -> Void)? = nil
     ) {
         self.app = app
         self.onOpen = onOpen
         self.onOpenRecent = onOpenRecent
+        self.onNewDatabase = onNewDatabase
     }
 
     public var body: some View {
@@ -36,15 +40,22 @@ public struct WelcomeView: View {
                     .foregroundStyle(.secondary)
             }
 
-            // Creating a database arrives with editing (M5).
-            Button {
-                isImporting = true
-            } label: {
-                Label(L("Open Database…"), systemImage: "folder")
+            HStack(spacing: 12) {
+                Button {
+                    isImporting = true
+                } label: {
+                    Label(L("Open Database…"), systemImage: "folder")
+                }
+                .keyboardShortcut("o")
+                .buttonStyle(.borderedProminent)
+                Button {
+                    onNewDatabase?()
+                } label: {
+                    Label(L("New Database…"), systemImage: "plus.rectangle.on.folder")
+                }
+                .help(Text(L("Create an empty KeePass database")))
             }
-            .keyboardShortcut("o")
             .controlSize(.large)
-            .buttonStyle(.borderedProminent)
 
             if app.settings.recentListEnabled && !app.recents.items.isEmpty {
                 RecentDatabasesList(
