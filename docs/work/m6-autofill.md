@@ -40,7 +40,10 @@ limit is measured and documented.
       credentials through the safe-save path.
 - [x] D. Identity store (opt-in) and its settings text; memory measurement of the
       extension unlock; docs.
-- [ ] Reviews (Codex security, Gemini UI); fixes; hand checks for the owner.
+- [x] Reviews: Codex on the passkey engine (4 findings, fixed); an Opus reviewer on the
+      extension (8 findings, fixed; Codex declined that one); Gemini on the sheet's
+      usability (16 changes, made).
+- [ ] Owner hand checks (below, signed build), then M6 is done.
 
 ## Workers
 
@@ -51,6 +54,9 @@ limit is measured and documented.
 | C. Passkey sign-in and registration in the extension | Claude Opus | done, reviewed, committed |
 | D. Identity store (opt-in) | Claude Sonnet | done, reviewed, committed |
 | Passkey engine review | Codex | 4 findings, all fixed |
+| Extension security review | Claude Opus (blind) | 8 findings, all fixed |
+| Sheet usability review | Gemini (agy) | made |
+| Review fixes in Swift | Claude Opus | done, reviewed, committed |
 
 ## Findings
 
@@ -93,5 +99,30 @@ limit is measured and documented.
   open tab merges it at once); until then a replace caused by another database drops the
   suggestion. Only databases in the recent list keep identities: one trimmed off or
   removed from the list loses them and gets none back while it stays open in a tab.
+- The save path now refuses a file the process may not write before writing anything.
+  A database you marked read-only yourself (Finder "Locked", or permissions) is refused
+  with the read-only message instead of being replaced, in the app too.
 
 ## Hand checks for the owner
+
+The extension runs only in a **team-signed build** (as for Touch ID in M4: you unlock the
+development keychain, then I build with `Local.xcconfig.signing`). Then System Settings >
+General > AutoFill & Passwords: turn on KeePassZero. Try everything on a **copy** of a
+database first. Touch ID parts wait for a community tester (no Touch ID here); everything
+else works with the password.
+
+| # | Check | Steps | Result |
+|---|---|---|---|
+| 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | |
+| 2 | Password fill in Safari | Open the database once in the app (so the extension gets its bookmarks). On a login page whose URL is in an entry, click the password field, choose KeePassZero: it says "Sign in to <site>", unlock with the password, the matching entry is first, Return fills. | |
+| 3 | After a restart | Restart the Mac, do not open the app, repeat 2: the database is still offered and opens (document-scoped bookmark). | |
+| 4 | Another app | Same in a third-party app with a login form. | |
+| 5 | One-time code | A site asking for a code, with an entry that has a code: KeePassZero fills the current code. | |
+| 6 | Passkey made here | On a WebAuthn demo site (e.g. webauthn.io), register: choose KeePassZero, unlock, pick a group, Save Passkey. Site says registered; the entry is in the app (an open tab merges it), a backup appears. Sign in with it. | |
+| 7 | Passkey both ways | Sign in to that site from KeePassXC (browser extension) with the passkey made here, and register one in KeePassXC and sign in with it here. (Roadmap "done when".) | |
+| 8 | Already registered | Register again for the same account: the site's "already registered" handling shows; with two databases, "Other Database" stays. | |
+| 9 | Suggestions before unlock | Settings > General > AutoFill on, unlock a database once: Safari suggests its logins before unlocking; picking one asks to unlock that database and fills. Turn the setting off: suggestions go. | |
+| 10 | Read-only file | Lock a database copy in Finder (Get Info > Locked), register a passkey: the sheet says AutoFill cannot write; the file is unchanged. | |
+| 11 | Keyboard and Cancel | Arrow keys and Return in the lists; Escape cancels; Cancel during a save ends the request and nothing is reported to the site. | |
+| 12 | Memory | Activity Monitor during a password unlock of a 64 MiB Argon2 database in the extension: note its memory. (Roadmap "done when".) | |
+| 13 | Touch ID (community) | Touch ID unlock in the extension; after a passkey saved there, Touch ID in the app still opens without the slow step. | |

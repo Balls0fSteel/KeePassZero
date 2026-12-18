@@ -2,6 +2,35 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_095314_1797583994: M6 AutoFill extension (Mac); built, hand checks pending
+
+Workers (Claude Opus and Sonnet) built the passkey engine, the extension target, passkey
+sign-in and registration, and the opt-in identity store; the orchestrator reviewed every
+diff, wrote the shared record id and the engine review fixes, and committed. Gemini
+researched the memory limits and bookmark sharing and reviewed usability; Codex reviewed
+the passkey engine; a blind Opus reviewer took the extension after Codex declined.
+
+- **Passkeys (core, FFI):** KeePassXC's five `KPEX_PASSKEY_*` fields (checked black-box
+  with keepassxc-cli), P-256 from OS randomness, ES256, "none" attestation in a fixed
+  hand-written CBOR shape, flags UP, UV, BE (BS clear), one canonical rp id form; new
+  dependency `p256` (RustCrypto, Apache-2.0 OR MIT).
+- **Extension (`apple/AutoFill-macOS`):** app group and keychain group in signed builds,
+  document-scoped bookmarks to an anchor in the group container plus plain fallback
+  bookmarks; password and one-time-code fill; passkey sign-in (allowedCredentials) and
+  registration (ES256, excludedCredentials, group picker, D11 save before answering,
+  merge once on change, no 3.1 upgrade, seed kept so the app's Touch ID stays valid).
+- **Memory:** measured (Argon2 64 MiB unlock +64.5 MiB, 256 MiB +256.4 MiB, Touch ID
+  +0.3 MiB). Password unlock and any KDF the extension would run are refused above 128
+  MiB, with a pointer to the app.
+- **Identity store:** opt-in setting; site names, user names and passkey ids only, for
+  databases on the recent list; removed when turned off or dropped from the list.
+- **Reviews:** passkey engine 4 findings, extension 8 (Touch ID path skipping the
+  budget, identities outliving their database, read-only fallback never firing, a
+  protected passkey user name reaching macOS, cancel blocked during a save, ...), sheet
+  usability 16; all fixed with tests. The writer now refuses a file it may not write
+  before writing anything.
+- **Not possible:** saving new passwords from AutoFill (no macOS API; iOS/visionOS only).
+
 ## 2026-12-18_013422_1797554062: M5 Mac app, edit; built, hand checks pending
 
 Workers (Claude Opus) built the engine additions, the platform save path, the entry

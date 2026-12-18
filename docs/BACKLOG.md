@@ -5,11 +5,12 @@ deleted; what mattered about them goes to CHANGELOG.md or DECISIONS.md.
 
 ## Open design items
 
-### AutoFill extension memory limit (measure in M6, estimate in M2)
+### AutoFill extension memory limit on iPhone (M9)
 
-Measure on real devices how much memory the extension may use on macOS and iOS, and what
-Argon2 settings other apps choose by default. Pick the new-database default and the
-warning threshold from that.
+Settled for the Mac in M6 (measured; password unlock refused above 128 MiB of Argon2
+memory, Touch ID skips the KDF; see docs/work/m6-autofill.md). On iPhone the extension
+gets about 120 MB in practice: measure on a device, pick the extension's budget and
+whether new databases made on iPhone default below 64 MiB.
 
 ### Native-messaging manifest inside the sandbox (spike before M8)
 

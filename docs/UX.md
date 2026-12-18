@@ -121,6 +121,14 @@ General (startup, recent list, auto-save, backups) . Security (auto-lock trigger
 times, clipboard clearing, quick unlock and its expiry, screen-capture block) . AutoFill .
 Browsers (paired browsers, revoke) . Generator defaults . Advanced.
 
+AutoFill (M6, Mac): the extension's sheet says what is asked ("Sign in to example.com",
+"Save a passkey for example.com"), lists the recent databases (one goes straight to
+unlock), offers Touch ID once by itself, then shows the site's passkeys and logins first;
+search shows the rest. Arrow keys and Return pick, Escape cancels (also during a save).
+Registration shows site, user name, database and a group picker; the site hears of the
+passkey only after the file holds it. Every error says what to do next. Settings >
+General > AutoFill: suggestions before unlock (opt-in), with what macOS is given.
+
 Database settings (per file): name, description, credentials, cipher and KDF with a
 "test unlock time" button, recycle bin, history limits.
 
