@@ -65,7 +65,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   `fuzz/README.md`). Nightly and `cargo-fuzz` are installed on the development Mac.
 - Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree, session-key
   sealing), `crates/core` (model and services; data files in `crates/core/data`),
-  `crates/store` (safe save), `crates/ffi` (UniFFI surface, the only crate with
+  `crates/store` (safe save), `crates/ffi` (UniFFI surface; with `kpz-browser`'s Windows pipe module (D24), the only
   `unsafe`), `crates/cli` (`kpz`), `apple/Packages/KPZCore` (Swift package),
   `tests/fixtures` (corpus + `MANIFEST.md`); the fixture table the tests use is
   `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.

@@ -5,6 +5,12 @@
 #[path = "windows/attachments.rs"]
 mod attachments;
 #[cfg(windows)]
+#[path = "windows/browser.rs"]
+mod browser;
+#[cfg(any(windows, test))]
+#[path = "windows/browser_manifest.rs"]
+mod browser_manifest;
+#[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
 #[cfg(any(windows, test))]

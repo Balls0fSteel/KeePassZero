@@ -251,3 +251,21 @@ unlock is refused for databases protected by a hardware key (as on the Mac).
 gesture. DPAPI alone would let any process of the same user decrypt the material; the
 Hello signature adds the gesture, as the Secure Enclave key does on the Mac. Decided by
 the owner, 2026-12-18. **Turned down:** storing the password in Credential Manager.
+
+## D24: Windows browser transport: a named pipe, and `unsafe` in two places
+
+On Windows the browser proxy and the app meet on a named pipe, the counterpart of the Mac's
+Unix socket (D16). Its name is derived from the user's SID; its DACL grants only that user;
+the first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and remote clients are
+rejected; the app accepts only `keepasszero-proxy.exe` from its own folder. Browsers find the
+proxy through per-user registry keys that point at manifest files (HKCU only, no
+administrator). Nothing touches the network (D1).
+
+`kpz-browser` is `forbid(unsafe_code)` except on Windows, where `winpipe` (overlapped pipe
+I/O, SID lookup) is the one `unsafe` module; the crate therefore does not use the workspace
+`unsafe_code = "forbid"` lint but the same other lints. The client binary's Win32 calls stay
+in `kpz-ffi` as before. No new dependency: `windows-sys` was already in the lock file.
+
+**Why:** a pipe needs overlapped I/O to be read and written at once, and the proxy lives in
+`kpz-browser`. **Turned down:** moving the proxy into `kpz-ffi` (a second binary of the same
+name) and a synchronous pipe (deadlocks the two-way relay).

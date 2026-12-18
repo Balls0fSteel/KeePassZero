@@ -9,7 +9,9 @@
 //!
 //! Nothing here logs, and no error carries a URL, title, user name or password (rule 4).
 
-#![forbid(unsafe_code)]
+// Unsafe only in `winpipe` (Windows named pipes, D24); everywhere else it is forbidden.
+#![cfg_attr(not(windows), forbid(unsafe_code))]
+#![cfg_attr(windows, deny(unsafe_code))]
 
 pub mod app;
 pub mod crypto;
@@ -18,6 +20,10 @@ pub mod framing;
 pub mod relay;
 mod session;
 pub mod socket;
+#[cfg(windows)]
+pub mod winpipe;
+#[cfg(windows)]
+pub mod winrelay;
 
 pub use app::{
     AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin,

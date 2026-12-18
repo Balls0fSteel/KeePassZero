@@ -17,8 +17,27 @@ zeroize.workspace = true
 sha2.workspace = true
 kpz-core.workspace = true
 
-[lints]
-workspace = true
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Threading",
+] }
+
+# The workspace set, except `unsafe_code`: only `winpipe` (Windows named pipes, D24) has unsafe,
+# and a workspace-level `forbid` cannot be lifted for one module.
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
 
 [[bin]]
 name = "keepasszero-proxy"
