@@ -2,6 +2,33 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_233930_1797633570: Wave 7 phase 1: Windows database lifecycle, browser transport, packaging
+
+Decisions D22 (Windows in 1.0: Store MSIX and a portable exe with `SHA256SUMS` on
+GitHub), D23 (Windows Hello quick unlock) and D24 (Windows browser transport over a named
+pipe; `kpz-browser` gets one `unsafe` module on Windows).
+
+- **Database lifecycle:** new database (optional new XML 2.0 key file, never overwrites),
+  change master key, database settings with bounded KDF and cipher, empty recycle bin,
+  move group. A key change that meets a changed disk merges against the old key, then
+  re-applies the new key; if the disk key differs too, the file is left alone and a
+  draft is kept.
+- **Browser transport:** a per-user named pipe (SID-derived name, owner-only DACL,
+  first-instance flag, remote clients rejected), and only `keepasszero-proxy.exe` from
+  the app's folder is accepted. The same limits as the Mac. Registry manifests under
+  HKCU for the Chrome family and Firefox; an existing KeePassXC registration is
+  detected. Not wired into the UI yet.
+- **Packaging:** `tools/windows/package.ps1` builds x64 and ARM64 exes with
+  `SHA256SUMS` and unsigned Store MSIX packages (placeholder identity; the real one
+  stays local). It scans for personal paths. The exe has an embedded manifest and
+  version info. A CI job runs only when started by hand or on a tag, and publishes
+  nothing.
+- Mac: 572 Rust tests, fmt, Clippy. Windows ARM64 VM: 568 workspace tests, 111 client
+  tests twice, clippy for the workspace and the client, release builds of the client
+  and the proxy. The packaging run made both exes and MSIX packages, and their hashes
+  matched. Nobody has looked at the new forms yet, and the MSIX has not been
+  installed.
+
 ## 2026-12-18_225211_1797630731: Windows tags, custom fields, history and review fixes
 
 - **Windows editor:** tags (split on `,` or `;`, de-duplicated), custom fields

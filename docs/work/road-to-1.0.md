@@ -50,14 +50,14 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 - [x] Password generator and strength line in the editor (wave 4).
 - [x] Entry history (list, compare without values, restore, delete), custom fields
   and tags (wave 5).
-- [ ] Create a new database; change master key; database settings.
+- [x] Create a new database; change master key; database settings (wave 7).
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
 - [ ] Several databases open at once, as separate windows (wave 7).
 - [ ] Windows Hello quick unlock (D23, wave 7).
 - [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
 - [ ] Browser support on Windows: native-messaging host registration (after M8 core).
-- [ ] Packaging: Store MSIX and portable exe with `SHA256SUMS` (D22, wave 7). Store
-  account and submission: owner.
+- [x] Packaging: Store MSIX and portable exe with `SHA256SUMS` (D22, wave 7). Store
+  account, identity values and submission: owner ([checklist](windows-release.md)).
 - [ ] Hand checks on physical x64 and ARM64 hardware and live OneDrive conflicts
   ([checklist](../WINDOWS-MANUAL-TESTS.md)).
 
@@ -97,4 +97,5 @@ the CHANGELOG. Windows items, fixed in wave 6:
   the write off the UI thread.
 - [x] `commit_at` applies `AddEntry` then `EditEntry` in memory before staging; if the
   edit fails, an empty entry stays in the session. Undo or apply both atomically.
-| 7 | Sonnet | Phase 1: database lifecycle; browser transport for Windows; packaging | starting |
+| 7 | Sonnet | Phase 1: database lifecycle; browser transport for Windows; packaging | merged; 111 client and 568 workspace tests on Windows |
+| 7 | Sonnet | Phase 2: app settings, recent files, separate windows | running |
