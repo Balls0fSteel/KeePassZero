@@ -493,3 +493,12 @@ func aReplaceWithoutPermissionIsAccessDenied(error: any Error) async throws {
     // Other failures keep naming their step.
     #expect(!DatabaseFileWriter.isPermissionDenied(CocoaError(.fileWriteOutOfSpace)))
 }
+
+@Test func unavailableBackupFolderIsNotAnEmptyStore() throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let store = BackupStore(root: url)
+    #expect(try store.availableKeys().isEmpty)
+    try Data([0]).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    #expect(throws: PlatformError.readFailed) { try store.availableKeys() }
+}

@@ -2,9 +2,10 @@
 
 A free, native password manager for KeePass databases. Apple platforms first, others later.
 
-> **Status: early development.** The Rust engine reads KeePass databases and a test tool
-> lists their contents; there is no app yet. Do not trust it with real passwords until a
-> release says you can.
+> **Mac development build.** Opening, editing, local recovery and AutoFill are
+> implemented. Signed acceptance and real provider trials are pending. Use
+> [synthetic test copies](docs/MANUAL-TESTS.md) and see the
+> [Mac recovery guide](docs/MAC-GUIDE.md) before testing.
 
 ## What it will be
 

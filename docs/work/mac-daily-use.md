@@ -4,6 +4,9 @@
 KeePassXC and recover a previous version. Use synthetic data for shared tests. Keep
 any personal trial and all signing details outside the repository.
 
+See [manual tests](../MANUAL-TESTS.md) and [current signing status](mac-release.md).
+The development provisioning result below applies to the earlier build.
+
 ## Local engineering
 
 - [x] Rebuild the Mac XCFramework, run Rust and Swift suites, check the ad-hoc app

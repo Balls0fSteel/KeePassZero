@@ -6,6 +6,25 @@
 //! ([`Value::Protected`], D12): no protected value is held as plaintext in the tree. Other
 //! text is held in [`Text`], wiped on drop.
 
+const ROOT: &str = "KeePassFile";
+
+// XML 1.0 Fifth Edition, productions 4, 4a and 5. Preserve non-ASCII and
+// namespace-qualified extension names without normalizing the original text.
+fn valid_name(name: &str) -> bool {
+    fn start(c: char) -> bool {
+        matches!(c as u32, 0x3a | 0x41..=0x5a | 0x5f | 0x61..=0x7a |
+            0xc0..=0xd6 | 0xd8..=0xf6 | 0xf8..=0x2ff | 0x370..=0x37d |
+            0x37f..=0x1fff | 0x200c..=0x200d | 0x2070..=0x218f |
+            0x2c00..=0x2fef | 0x3001..=0xd7ff | 0xf900..=0xfdcf |
+            0xfdf0..=0xfffd | 0x10000..=0xeffff)
+    }
+    let mut chars = name.chars();
+    chars.next().is_some_and(start)
+        && chars.all(|c| {
+            start(c) || matches!(c as u32, 0x2d | 0x2e | 0x30..=0x39 | 0xb7 | 0x300..=0x36f | 0x203f..=0x2040)
+        })
+}
+
 mod reader;
 mod writer;
 

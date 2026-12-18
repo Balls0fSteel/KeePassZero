@@ -25,6 +25,9 @@ pub fn write(doc: &Document, stream: &mut InnerStream) -> Result<Zeroizing<Vec<u
 
 /// Like [`write`], appending to `out` (used by a save to put the inner header first).
 pub(crate) fn write_into(doc: &Document, stream: &mut InnerStream, out: &mut SecretSink) -> Result<()> {
+    if doc.root.name != super::ROOT {
+        return Err(bad_name());
+    }
     out.push_str("<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n");
     let mut elements = 0usize;
     write_element(&doc.root, 0, out, stream, &mut elements)?;
@@ -38,12 +41,7 @@ fn bad_name() -> Error {
     Error::damaged("xml: invalid name")
 }
 
-fn valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || "<>&\"'=/!?".contains(c))
-}
+use super::valid_name;
 
 fn is_protected_attr(k: &str, v: &str) -> bool {
     k == "Protected" && v.eq_ignore_ascii_case("true")
@@ -153,16 +151,15 @@ fn indent(out: &mut SecretSink, depth: usize) {
 /// protected element carries exactly one `Protected="True"`: the stored one, or a new one
 /// at the end.
 fn write_attrs(el: &Element, protected: bool, out: &mut SecretSink) -> Result<()> {
-    let mut seen: Vec<&str> = Vec::with_capacity(el.attrs.len());
+    let mut seen = std::collections::HashSet::new();
     let mut wrote_protected = false;
     for (i, (k, v)) in el.attrs.iter().enumerate() {
         if !valid_name(k) {
             return Err(bad_name());
         }
-        if seen.contains(&k.as_str()) {
+        if !seen.insert(k.as_str()) {
             continue;
         }
-        seen.push(k);
         let mut value = v.as_str();
         if protected && k == "Protected" {
             // Use the first stored value that says "true", wherever it stands.
@@ -417,6 +414,16 @@ mod tests {
         for _ in 0..MAX_XML_DEPTH {
             e = el("L", &[], Value::None, vec![e]);
         }
+        assert!(
+            write(
+                &Document {
+                    root: text("WrongRoot", "")
+                },
+                &mut stream()
+            )
+            .is_err()
+        );
+        e.name = super::super::ROOT.into();
         let doc = Document { root: e };
         assert_eq!(
             write(&doc, &mut stream()).unwrap_err(),

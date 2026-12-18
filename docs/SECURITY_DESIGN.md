@@ -176,6 +176,9 @@ database for exactly that cost. Any running KDF can be cancelled.
    byte, then verified by the core; the backup copy is the exact version the change check
    read. The writer compares the original bytes again in bounded chunks and checks
    the metadata before `replaceItemAt`. An uncoordinated writer can still race the swap. Each step has a test that fails it on purpose.
+   The store checks the exact encrypted copy before rotating older backups.
+   Recovery copies from failed saves stay outside rotation. Settings exports
+   a separate encrypted copy without overwriting an existing file.
    Backups: `Application Support/<app>/Backups/<database id>/`, newest 10 by default.
 6. On any failure the original file is untouched and the user is told what happened; the
    unsaved vault stays open so nothing typed is lost.

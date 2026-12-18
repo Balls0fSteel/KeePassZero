@@ -96,9 +96,9 @@ snapshots; Opus blind: platform security), fixes, docs.
 
 ## Hand checks for the owner
 
-The app in M4 can only read: the sandbox gives it read-only access to the files you pick,
-so trying it with your real databases cannot change them. For a first try, the test
-databases in `tests/fixtures/` work too: `k40_aeskdf10_aes_pw.kdbx` (password `demopass`)
+The current app can write to files. Always start with disposable copies.
+See the [current manual checklist](../MANUAL-TESTS.md). Example test files
+in `tests/fixtures/` include `k40_aeskdf10_aes_pw.kdbx` (password `demopass`)
 and `gen_k41_chacha20_argon2id_pw_otp_refs.kdbx` (password `fixturepass`, one-time codes).
 
 **Build and start the app** (Terminal, in the repository folder):

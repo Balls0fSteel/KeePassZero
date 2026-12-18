@@ -4,6 +4,7 @@
 
 import Foundation
 import KPZCore
+import KPZPlatform
 import Observation
 
 // MARK: - Database settings
@@ -221,11 +222,9 @@ public final class CredentialsForm {
 
 /// Reads a key file the user picked, with its security scope opened around the read.
 func readKeyFile(_ url: URL) async throws -> Data {
-    try await offMain {
-        let started = url.startAccessingSecurityScopedResource()
-        defer { if started { url.stopAccessingSecurityScopedResource() } }
-        return try Data(contentsOf: url)
-    }
+    let started = url.startAccessingSecurityScopedResource()
+    defer { if started { url.stopAccessingSecurityScopedResource() } }
+    return try await FileReader().read(url).data
 }
 
 /// The Change Master Key sheet: new credentials, applied and saved.

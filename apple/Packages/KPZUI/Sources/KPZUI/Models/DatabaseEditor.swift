@@ -363,17 +363,16 @@ public final class DatabaseEditor {
             let bytes = try? await offMain({ try vault.save(options: options, cancel: nil) })
         else { return false }
         let key = Self.unsavedKey(backupKey)
-        guard (try? store.add(bytes, key: key, keep: Self.keptLimit, now: services.now())) != nil,
-            let items = try? store.list(key: key),
-            items.contains(where: { (try? store.restore($0, key: key)) == bytes })
-        else { return false }
+        // A recovery copy may be the only record of an edit. Never rotate
+        // these with ordinary backups. The store verifies the exact new file.
+        do {
+            try store.add(bytes, key: key, keep: .max, now: services.now())
+        } catch { return false }
         return true
     }
 
     /// Where changes that could not be written are kept.
     static func unsavedKey(_ backupKey: String) -> String { backupKey + "-unsaved" }
-    /// Kept copies are not rotated away in practice (each holds edits nothing else has).
-    static let keptLimit = 100
 
     // MARK: Changes kept at an earlier lock
 
@@ -421,8 +420,9 @@ public final class DatabaseEditor {
     /// Deletes the kept copies without merging them.
     public func discardKeptChanges() {
         guard let store = services.backupStore() else { return }
-        try? store.deleteAll(key: Self.unsavedKey(backupKey))
-        keptChanges = []
+        let key = Self.unsavedKey(backupKey)
+        for item in keptChanges { try? store.remove(item, key: key) }
+        findKeptChanges()
     }
 
     /// Stops watching and saving. The session locks the vault.

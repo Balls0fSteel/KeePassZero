@@ -77,6 +77,7 @@ public struct BackupStore: Sendable {
     /// the backup could not be written; a failed clean-up of old backups is ignored.
     public func add(_ data: Data, key: String, keep: Int, now: Date = Date()) throws {
         guard keep > 0 else { return }
+        guard data.count <= FileReader().maximumSize else { throw PlatformError.writeFailed(.backup) }
         let folder = try folder(for: key, create: true)
         let stamp = Self.formatter.string(from: now)
         var written: String?
@@ -93,14 +94,18 @@ public struct BackupStore: Sendable {
             }
         }
         guard let written else { throw PlatformError.writeFailed(.backup) }
-        try? prune(key: key, keep: keep, sparing: written)
+        // Verify this exact copy before retiring any older one.
+        let url = folder.appendingPathComponent(written)
+        guard (try? FileReader.readExactly(url, size: Int64(data.count))) == data else {
+            throw PlatformError.writeFailed(.backup)
+        }
+        if keep != Int.max { try? prune(key: key, keep: keep, sparing: written) }
     }
 
     /// The backups under `key`, newest first. Empty when there are none.
     public func list(key: String) throws -> [BackupItem] {
         let folder = try folder(for: key, create: false)
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
-        else { return [] }
+        let names = try contents(of: folder)
         var items: [(item: BackupItem, sequence: Int)] = []
         for name in names {
             guard let (date, sequence) = Self.parse(name) else { continue }
@@ -115,8 +120,22 @@ public struct BackupStore: Sendable {
 
     /// The keys that have backups (for a settings view).
     public func keys() -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
-        return names.filter(Self.isValidKey).sorted()
+        (try? availableKeys()) ?? []
+    }
+
+    /// The recovery browser must distinguish an empty store from a read failure.
+    public func availableKeys() throws -> [String] {
+        try contents(of: root).filter(Self.isValidKey).sorted()
+    }
+
+    private func contents(of folder: URL) throws -> [String] {
+        do {
+            return try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return []
+        } catch {
+            throw PlatformError.readFailed
+        }
     }
 
     /// The bytes of one backup, to restore it (the caller opens or saves them as a
@@ -131,9 +150,20 @@ public struct BackupStore: Sendable {
             throw PlatformError.notFound
         }
         do {
-            return try Data(contentsOf: url)
+            let size = try FileReader.identity(at: url).size
+            guard size <= FileReader().maximumSize else { throw PlatformError.readFailed }
+            return try FileReader.readExactly(url, size: size)
         } catch {
             throw PlatformError.readFailed
+        }
+    }
+
+    /// Export the encrypted bytes to a new file, even if the original database
+    /// is gone. Never replace a file or consume the recovery copy.
+    public func exportCopy(_ item: BackupItem, key: String, to destination: URL) async throws {
+        let data = try await Task.detached { try restore(item, key: key) }.value
+        _ = try await DatabaseFileWriter().create(data: data, at: destination) { copy in
+            guard copy == data else { throw PlatformError.readFailed }
         }
     }
 

@@ -32,7 +32,7 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
-const ROOT: &str = "KeePassFile";
+use super::{ROOT, valid_name};
 
 fn xml_err() -> Error {
     Error::damaged("xml")
@@ -170,7 +170,7 @@ fn open(e: &BytesStart<'_>, stack: &[Frame], root_done: bool) -> Result<Frame> {
         return Err(xml_err());
     }
     let name = e.name().as_ref().to_owned();
-    if stack.is_empty() && name != ROOT {
+    if (stack.is_empty() && name != ROOT) || !valid_name(&name) {
         return Err(xml_err());
     }
     let mut attrs = Vec::new();
@@ -179,6 +179,9 @@ fn open(e: &BytesStart<'_>, stack: &[Frame], root_done: bool) -> Result<Frame> {
     for a in it {
         let a = a.map_err(|_| xml_err())?;
         let key = a.key.as_ref().to_owned();
+        if !valid_name(&key) {
+            return Err(xml_err());
+        }
         let value = unescape_attr(&a.value)?;
         attrs.push((key, value));
     }
@@ -358,6 +361,13 @@ mod tests {
         let mut b = plain.as_bytes().to_vec();
         ks.apply(&mut b);
         BASE64.encode(&b)
+    }
+
+    #[test]
+    fn extension_names_follow_xml_rules() {
+        assert!(p("<KeePassFile><1bad/></KeePassFile>").is_err());
+        assert!(p("<KeePassFile .bad='x'/>").is_err());
+        assert!(p("<KeePassFile><ext:東京 _résumé-1='x'/></KeePassFile>").is_ok());
     }
 
     #[test]

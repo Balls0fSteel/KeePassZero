@@ -10,7 +10,7 @@ real database, key file or password; a synthetic file that shows the problem is 
 
 ## Status
 
-KeePassZero is in the planning stage and has no releases. Once releases exist, security
+KeePassZero is in development and has no releases. Once releases exist, security
 fixes go to the latest release.
 
 ## Design

@@ -5,6 +5,7 @@
 
 import Foundation
 import KPZCore
+import KPZPlatform
 import Observation
 
 /// A custom string field in the draft.
@@ -222,7 +223,8 @@ public final class EntryEditorModel {
     /// No field has a problem.
     public var isValid: Bool { draft.fields.allSatisfy { problem(for: $0.id) == nil } }
 
-    public var canSave: Bool { !isClosed && isValid }
+    public private(set) var importingFiles = false
+    public var canSave: Bool { !isClosed && !importingFiles && isValid }
 
     // MARK: Custom fields
 
@@ -285,12 +287,33 @@ public final class EntryEditorModel {
         }
     }
 
-    /// Adds the file at `url` (picked by the user) as an attachment.
-    public func addAttachment(from url: URL) throws {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        addAttachment(name: url.lastPathComponent, data: data)
+    /// Stage a selection together. A failed read or a duplicate name must
+    /// never silently replace an existing attachment or apply a partial batch.
+    func importFiles(_ urls: [URL], reader: FileReader = FileReader()) async throws {
+        guard !isClosed, !importingFiles else { throw PlatformError.readFailed }
+        importingFiles = true
+        defer { importingFiles = false }
+        var names = Set(draft.attachments.map(\.name))
+        var remaining = reader.maximumSize
+        for item in draft.attachments {
+            if let data = item.data {
+                guard data.count <= remaining else { throw PlatformError.readFailed }
+                remaining -= Int64(data.count)
+            }
+        }
+        var staged: [(String, Data)] = []
+        for url in urls {
+            let name = url.lastPathComponent
+            guard names.insert(name).inserted else { throw PlatformError.readFailed }
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let data = try await FileReader(maximumSize: remaining).read(url).data
+            try Task.checkCancellation()
+            guard !isClosed else { throw CancellationError() }
+            remaining -= Int64(data.count)
+            staged.append((name, data))
+        }
+        for (name, data) in staged { addAttachment(name: name, data: data) }
     }
 
     public func removeAttachment(_ name: String) {

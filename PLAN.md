@@ -4,16 +4,18 @@
 
 ## Now
 
-Updated: 2026-12-18_112245_1797589365
+Updated: 2026-12-18_113823_1797590303
 
-**Next checkpoint:** reliable Mac daily use with OneDrive. See the
-[daily-use checklist](docs/work/mac-daily-use.md). M4–M6 are built. Local checks pass
-(488 Rust plus 7 release, 14 + 60 + 164 Swift, ad-hoc and team-signed builds). CI now
-includes the Mac build and awaits an authorized push.
+**Next checkpoint:** reliable Mac daily use with OneDrive. Use the
+[manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
+and [release checklist](docs/work/mac-release.md). Local checks pass
+(489 Rust plus 8 release, 14 + 61 + 166 Swift, eight fuzz targets, ad-hoc
+universal Release archive). Hosted CI awaits an authorized push.
 
-1. The signed app launches and macOS registered the embedded extension. Enable
-   KeePassZero in AutoFill & Passwords. Open each test copy once in the signed app
-   so it can share access with the extension.
+1. Restore development signing access. The earlier signed build registered
+   AutoFill, but current Debug and Release attempts stop with
+   `errSecInternalComponent` signing the UI resource bundle. Rebuild and check
+   the team-signed app, enable AutoFill and open each synthetic copy once.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
@@ -43,7 +45,7 @@ includes the Mac build and awaits an authorized push.
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
 | M7 | Hardware keys | |
 | M8 | Browser support | |
-| M9 | 1.0 hardening and release | |
+| M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 
@@ -66,7 +68,6 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   extensions that cannot be preserved. Keep both files for manual resolution. Equal
   modification times still prefer our side. Lookups are linear.
 - The gzip encoder's internal window is not wiped after a save (`flate2` keeps it).
-- The XML writer checks names loosely (no full XML 1.0 name rule, root name unchecked).
 - A group deleted in another app comes back after a merge if that app does not record
   the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x
   is unchecked (needs Windows or Mono).
@@ -76,8 +77,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
   URLs, browser-extension data, favourites (before M5/M6/M8), and the hardware-key
   challenge-response (before M7). One-time codes and references are verified.
-- Tools not installed on the development Mac: `cargo-deny`, `cargo-audit`. CI installs
-  its own; `deny.toml` has never been checked.
+- Recheck unmaintained build/test dependencies before release. Local checkers
+  installed under the ignored `target/release-tools/bin` directory.
 - A cancelled Argon2 run finishes in the background before its key copy is wiped
   (documented limit). A search in the core cannot be cancelled (a lock makes the vault
   refuse further reads).

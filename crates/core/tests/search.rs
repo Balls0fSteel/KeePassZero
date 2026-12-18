@@ -474,3 +474,47 @@ fn tag_counts() {
     assert_eq!(f.v.tag_counts(true).len(), 3);
     assert!(!format!("{:?}", f.v.tag_counts(true)).contains("social"));
 }
+
+/// A reproducible release workload. No disk fixture, real credentials or timing
+/// thresholds. Report each operation separately to avoid measuring setup as search.
+#[test]
+#[ignore = "large release workload"]
+#[expect(clippy::print_stderr, reason = "only synthetic workload counts and timings")]
+fn large_vault_round_trip_and_search() {
+    use kpz_core::VaultSaveOptions;
+    use kpz_kdbx::CompositeKey;
+    use std::time::Instant;
+
+    let mut v = vault();
+    let group = root(&v);
+    let count = 10_000;
+    let mut ids = Vec::with_capacity(count);
+    for i in 0..count {
+        ids.push(add(
+            &mut v,
+            &group,
+            &format!("Account {i:05}"),
+            "demo",
+            "https://example.org",
+            "Synthetic benchmark",
+            vec![secret("Password", "synthetic")],
+        ));
+    }
+    let key = CompositeKey::new().with_password(b"synthetic");
+    let start = Instant::now();
+    let bytes = v.save(&key, &VaultSaveOptions::default()).unwrap();
+    let save = start.elapsed();
+    let start = Instant::now();
+    v.verify_saved(&bytes, &key).unwrap();
+    let verify = start.elapsed();
+    drop(v);
+    let start = Instant::now();
+    let reopened = Vault::open(&bytes, &key).unwrap();
+    let open = start.elapsed();
+    let start = Instant::now();
+    let found = reopened.search("09999", &opts());
+    let search = start.elapsed();
+    assert!(found.len() == 1 && found.last() == ids.last());
+    assert!(reopened.search("Account", &opts()) == ids);
+    eprintln!("entries={count} save={save:?} verify={verify:?} open={open:?} search={search:?}");
+}

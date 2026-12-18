@@ -284,3 +284,27 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
         #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)")
     }
 }
+
+@MainActor
+@Test func importsAreBoundedAtomicAndRespectDiscard() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let a = dir.appending(path: "a")
+    let b = dir.appending(path: "b")
+    for url in [a, b] { try Data([1, 2]).write(to: url) }
+    let model = EntryEditorModel(entryID: "test", draft: EntryDraft())
+    await #expect(throws: PlatformError.readFailed) {
+        try await model.importFiles([a, b], reader: FileReader(maximumSize: 3))
+    }
+    #expect(model.draft.attachments.isEmpty)
+    #expect(model.canSave)
+    try await model.importFiles([a])
+    try Data([3]).write(to: a)
+    await #expect(throws: PlatformError.readFailed) { try await model.importFiles([b, a]) }
+    #expect(model.draft.attachments.count == 1)
+    #expect(model.draft.attachments.first?.data == Data([1, 2]))
+    model.discard()
+    await #expect(throws: PlatformError.readFailed) { try await model.importFiles([b]) }
+    #expect(model.draft.attachments.isEmpty)
+}

@@ -2,6 +2,21 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_113823_1797590303: Mac recovery and release checks
+
+- Export separate encrypted copies from Settings even when the source file is
+  missing. Include shared AutoFill backups. Verify backups before rotation,
+  keep unsaved edits out of rotation and limit discard to the copies shown.
+- Bound key-file, backup and attachment reads. Reject duplicate attachment
+  names and partial batches. Surface attachment errors. Validate XML names
+  and the database root and avoid quadratic attribute lookups on write.
+- Add a universal Mac icon, bundle verification in CI, a 10,000-entry release
+  workload, updated fuzz lockfile, user guide and manual release checks.
+- 489 standard and 8 release Rust tests, 241 Swift tests, format, Clippy,
+  eight short fuzz runs, dependency policy and local Release archive passed.
+  Two unmaintained development dependencies remain. Signed rebuilds stopped
+  at codesign. See [release evidence](docs/work/mac-release.md).
+
 ## 2026-12-18_112245_1797589365: Signed Mac build and editor improvements
 
 - Provisioned both targets for development. Verified both profiles, signatures,

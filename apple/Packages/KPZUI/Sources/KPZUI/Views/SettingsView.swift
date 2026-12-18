@@ -22,6 +22,7 @@ public struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint
                     Section(L("Saving")) {
+                        BackupRecoveryButton()
                         Toggle(L("Save changes automatically"), isOn: $settings.autoSave)
                         Picker(L("Backups to keep"), selection: $settings.backupCount) {
                             Text(L("None")).tag(0)

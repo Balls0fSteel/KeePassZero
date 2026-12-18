@@ -280,3 +280,32 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(session.state == .unlocked)
     session.lock()
 }
+
+@MainActor
+@Test func discardOnlyRemovesRecoveryCopiesTheUserSaw() async throws {
+    let (url, backups) = try scratchCopy()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let original = try Data(contentsOf: url)
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    let key = DatabaseEditor.unsavedKey(session.id.uuidString)
+    try backups.add(original, key: key, keep: .max)
+    editor.findKeptChanges()
+    let first = try #require(editor.keptChanges.first)
+    try backups.add(original, key: key, keep: .max)
+    editor.discardKeptChanges()
+    #expect(editor.keptChanges.count == 1)
+    #expect(!editor.keptChanges.contains(first))
+    let copy = try #require(editor.keptChanges.first)
+    let recovered = url.deletingLastPathComponent().appending(path: "recovered.kdbx")
+    try await backups.exportCopy(copy, key: key, to: recovered)
+    #expect(try titles(in: recovered) == titles(in: url))
+    try Data([1]).write(to: recovered)
+    await #expect(throws: (any Error).self) {
+        try await backups.exportCopy(copy, key: key, to: recovered)
+    }
+    #expect(try Data(contentsOf: recovered) == Data([1]))
+    #expect(try backups.restore(copy, key: key) == original)
+    session.lock()
+}

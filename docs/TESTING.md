@@ -76,7 +76,11 @@ flows.
 
 GitHub Actions on macOS and Linux: format, clippy, nextest, licence and advisory checks,
 live interop with an installed `keepassxc-cli`, a short fuzz run, Swift package
-tests and an ad-hoc Mac build that checks the embedded AutoFill executable. CI installs its own tools. On a developer's machine Rust and Xcode are enough; with
+tests and a universal ad-hoc Release build checked by `tools/check-mac-bundle.sh`.
+See [release checks](work/mac-release.md) and [manual tests](MANUAL-TESTS.md).
+The release suite includes a synthetic workload. Run it alone with
+`CARGO_INCREMENTAL=0 nice -n 19 cargo test --release -p kpz-core --test search large_vault_round_trip_and_search -- --ignored --nocapture`.
+ CI installs its own tools. On a developer's machine Rust and Xcode are enough; with
 `keepassxc-cli` (Homebrew cask `keepassxc`), nightly Rust and `cargo-fuzz` installed, the
 interop tests and fuzz runs work locally too. CI logs must not print fixture contents beyond
 what the manifest already makes public.

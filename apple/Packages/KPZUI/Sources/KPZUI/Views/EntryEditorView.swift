@@ -18,6 +18,8 @@ public struct EntryEditorView: View {
     @State private var generator: GeneratorModel?
     @State private var showIcons = false
     @State private var importing = false
+    @State private var importFailed = false
+    @State private var exportFailed = false
     @State private var exportFile: AttachmentFile?
     @State private var exportName = ""
     @State private var exporting = false
@@ -42,12 +44,24 @@ public struct EntryEditorView: View {
             isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true
         ) { result in
             guard case .success(let urls) = result else { return }
-            for url in urls { try? model.addAttachment(from: url) }
+            Task { @MainActor in
+                do { try await model.importFiles(urls) }
+                catch { importFailed = !model.isClosed }
+            }
+        }
+        .alert(Text(L("No files were added. Check file access, size and duplicate names.")), isPresented: $importFailed) {
+            Button(L("OK")) {}
+        }
+        .alert(Text(L("The attachment could not be saved.")), isPresented: $exportFailed) {
+            Button(L("OK")) {}
         }
         .fileExporter(
             isPresented: $exporting, document: exportFile, contentType: .data,
             defaultFilename: exportName
-        ) { _ in
+        ) { result in
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                exportFailed = true
+            }
             // The bytes are not kept once written (or refused).
             exportFile = nil
         }
@@ -227,7 +241,7 @@ public struct EntryEditorView: View {
                         if opened {
                             exportName = item.name
                             exporting = true
-                        }
+                        } else { exportFailed = true }
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
@@ -251,6 +265,8 @@ public struct EntryEditorView: View {
                 Label(L("Add File…"), systemImage: "plus")
             }
             .buttonStyle(.borderless)
+            .disabled(model.importingFiles)
+            if model.importingFiles { ProgressView() }
         } header: {
             Text(L("Attachments"))
         }
