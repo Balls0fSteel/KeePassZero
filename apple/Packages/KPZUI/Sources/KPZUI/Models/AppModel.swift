@@ -178,7 +178,7 @@ public final class AppModel {
 
     /// Closes a tab: locks and forgets the session; it never unlocks again.
     public func close(_ session: DatabaseSession) {
-        session.close()
+        if !session.isClosed { session.close() }
         sessions.removeAll { $0 === session }
     }
 

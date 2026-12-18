@@ -461,6 +461,12 @@ public final class DatabaseSession: Identifiable {
             })
         pendingIdentity = nil
         editor.onChange = { [weak self] in self?.reloadLibrary() }
+        editor.onSaved = { [weak self, weak vault] credentialsChanged in
+            guard let self, let vault, self.vault === vault else { return }
+            // Typing the new credentials is a full unlock for the material's expiry (D20).
+            if credentialsChanged { self.fullUnlockAt = self.services.now() }
+            self.storeQuickUnlockMaterial(vault)
+        }
         self.editor = editor
         editor.startWatching()
         editor.findKeptChanges()

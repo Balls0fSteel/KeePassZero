@@ -137,6 +137,11 @@ public final class EntryEditorModel {
     @ObservationIgnored private var editor: DatabaseEditor?
 
     /// The draft of entry `entryID` from an unlocked database; nil when it cannot be read.
+    /// A generator whose Copy follows the clipboard rules of this session.
+    public func makeGenerator() -> GeneratorModel {
+        GeneratorModel(services: editor?.sessionServices)
+    }
+
     init?(editor: DatabaseEditor, entryID: String) {
         guard let loaded = try? Self.load(entryID, vault: editor.vault) else { return nil }
         self.entryID = entryID

@@ -52,6 +52,7 @@ public final class DatabaseEditor {
 
     @ObservationIgnored let vault: Vault
     @ObservationIgnored private let services: SessionServices
+    var sessionServices: SessionServices { services }
     @ObservationIgnored private let location: @MainActor () throws -> URL
     @ObservationIgnored private let backupKey: String
     @ObservationIgnored private(set) var identity: FileIdentity
@@ -66,6 +67,10 @@ public final class DatabaseEditor {
     @ObservationIgnored private var discarded = false
     /// Called after the vault changed by a merge, undo or edit: the library reloads.
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
+    /// Called after a save reached the file; true when the credentials changed since the
+    /// last save (the session refreshes Touch ID material: each save draws a new KDF seed).
+    @ObservationIgnored var onSaved: (@MainActor (_ credentialsChanged: Bool) -> Void)?
+    @ObservationIgnored private var credentialsChanged = false
     /// How long auto-save waits after the last edit.
     @ObservationIgnored var autoSaveDelay: Duration = .seconds(2)
     /// The database's id, for the per-database KDF approval (merges, D12 review item).
@@ -93,6 +98,7 @@ public final class DatabaseEditor {
     public func apply(_ command: Command) throws -> ApplyResult {
         guard !isClosing, !discarded else { throw EditorError.closing }
         let result = try vault.apply(command, now: services.now())
+        if case .changeCredentials = command { credentialsChanged = true }
         localEdits += 1
         changed()
         return result
@@ -209,6 +215,9 @@ public final class DatabaseEditor {
                 hasUnsavedChanges = currentRevision != savedRevision
                 lastFailure = nil
                 lastSaved = services.now()
+                let changedKey = credentialsChanged
+                credentialsChanged = false
+                onSaved?(changedKey)
                 if hasUnsavedChanges { continue }
                 return true
             } catch PlatformError.fileChanged(let newer) {
@@ -415,5 +424,6 @@ public final class DatabaseEditor {
         watcher?.stop()
         watcher = nil
         onChange = nil
+        onSaved = nil
     }
 }

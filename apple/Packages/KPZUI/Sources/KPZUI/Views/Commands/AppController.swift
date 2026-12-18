@@ -227,7 +227,25 @@ public final class AppController {
         guard !isTerminating, let id = slot.sessionID else { return }
         offeredQuickUnlock.remove(id)
         quickUnlockTasks.removeValue(forKey: id)?.cancel()
-        if let session = session(for: id) { app.close(session) }
+        guard let session = session(for: id) else { return }
+        guard let editor = session.editor, editor.hasUnsavedChanges || editor.isSaving else {
+            finishClosing(session)
+            return
+        }
+        // Unsaved edits: the window is gone, but the session stays until they are written
+        // (or kept). When neither works, it comes back in a window of its own, unlocked,
+        // with the banner saying why: closing a tab never drops an edit.
+        Task { @MainActor [weak self] in
+            if await session.closeSavingFirst() {
+                self?.finishClosing(session)
+            } else {
+                self?.openWindowForSession?(session.id)
+            }
+        }
+    }
+
+    private func finishClosing(_ session: DatabaseSession) {
+        app.close(session)
         saveOpenTabs()
         if app.sessions.isEmpty, slots.isEmpty, let openEmptyWindow {
             // After the close finishes, not inside it.

@@ -194,3 +194,28 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(await session.lockSavingFirst())
     #expect(try titles(in: url).contains("Before Lock"))
 }
+
+@MainActor
+@Test func touchIDStillOpensAfterASaveAndAKeyChange() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp(quickUnlockClient: CoreQuickUnlockClient())
+    let session = try await openCopy(t, url, backups: backups)
+    #expect(session.setQuickUnlockEnabled(true))
+    let editor = try #require(session.editor)
+
+    // A save draws a new KDF seed: the material follows it.
+    try addEntry(editor, title: "After Save")
+    #expect(await editor.save())
+    session.lock()
+    await session.quickUnlock()
+    #expect(session.state == .unlocked)
+
+    // A new master key: the material follows it too.
+    let again = try #require(session.editor)
+    try again.apply(.changeCredentials(credentials: .password("new-pass-for-test")))
+    #expect(await again.save())
+    session.lock()
+    await session.quickUnlock()
+    #expect(session.state == .unlocked)
+    session.lock()
+}

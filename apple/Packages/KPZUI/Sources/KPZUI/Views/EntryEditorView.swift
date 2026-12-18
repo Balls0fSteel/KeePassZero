@@ -114,7 +114,7 @@ public struct EntryEditorView: View {
                 .accessibilityLabel(Text(showPassword ? L("Hide Password") : L("Show Password")))
                 .help(Text(showPassword ? L("Hide") : L("Show")))
                 Button {
-                    if generator == nil { generator = GeneratorModel() }
+                    if generator == nil { generator = model.makeGenerator() }
                     showGenerator = true
                 } label: {
                     Image(systemName: "dice")
