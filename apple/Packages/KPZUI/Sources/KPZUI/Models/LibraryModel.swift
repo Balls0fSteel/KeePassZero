@@ -107,6 +107,8 @@ public final class LibraryModel {
     public private(set) var isSearching = false
 
     /// Every entry, recycle bin included (snapshots, no secrets).
+    /// The entry whose editor is open in the detail column (M5); nil shows the detail.
+    public var editingEntryID: EntryRow.ID?
     @ObservationIgnored private var allRows: [EntryRow]
     /// Ids matching `searchText`; nil while the search field is empty.
     @ObservationIgnored private var searchMatches: Set<String>?
