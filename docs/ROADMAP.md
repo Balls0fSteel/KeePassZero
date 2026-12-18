@@ -1,6 +1,7 @@
 # Roadmap
 
-Milestones to 1.0 on the Mac. Numbers stay stable. Each milestone gets a work file in
+Milestones to 1.0 on the Mac and, since D22, on Windows (the Windows gaps are listed in
+[road-to-1.0](work/road-to-1.0.md)). Numbers stay stable. Each milestone gets a work file in
 `docs/work/` when it starts. A milestone is done when its criteria hold, its tests pass and
 its hand checks are recorded. Order may change; the engine comes before any UI.
 
@@ -97,6 +98,8 @@ same database keeps working.
 - Whole-app security review; accessibility pass; performance on the large database.
 - String catalogs complete; user documentation; `THIRD-PARTY-NOTICES.md` complete.
 - TestFlight clean install and upgrade, Mac App Store release (D21), app icon and artwork.
+- Windows: Microsoft Store MSIX and a portable executable with `SHA256SUMS` on GitHub
+  Releases (D22); Windows Hello quick unlock (D23).
 
 **Done when:** the release checklist written in this milestone passes and the owner says ship.
 

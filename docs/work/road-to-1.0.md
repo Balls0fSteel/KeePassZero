@@ -52,22 +52,21 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
   and tags (wave 5).
 - [ ] Create a new database; change master key; database settings.
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
-- [ ] Several databases open at once (tabs or windows).
-- [ ] Windows Hello quick unlock (design under D13/D20 terms, a new decision).
+- [ ] Several databases open at once, as separate windows (wave 7).
+- [ ] Windows Hello quick unlock (D23, wave 7).
 - [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
 - [ ] Browser support on Windows: native-messaging host registration (after M8 core).
-- [ ] Packaging and signing: installer or MSIX, code-signing certificate,
-  distribution channel. **Owner decision** (no channel chosen; a certificate costs money).
+- [ ] Packaging: Store MSIX and portable exe with `SHA256SUMS` (D22, wave 7). Store
+  account and submission: owner.
 - [ ] Hand checks on physical x64 and ARM64 hardware and live OneDrive conflicts
   ([checklist](../WINDOWS-MANUAL-TESTS.md)).
 
 ## Questions for the owner
 
-1. Windows in 1.0: same release as the Mac, or a later Windows 1.0? This becomes a
-   decision entry (D21 covers the Mac channel only).
-2. Windows distribution: Microsoft Store, signed MSIX or installer from GitHub,
-   or winget? Each needs a certificate or Store account.
-3. Is M8 (browser) required for 1.0 on both platforms, or can it follow 1.0?
+Answered 2026-12-18: Windows is in 1.0 (D22); Store MSIX plus a portable exe with
+`SHA256SUMS` on GitHub; Windows Hello (D23) and browser support on Windows are in
+wave 7; several databases open as separate windows. Still open: is M8 required for
+the Mac 1.0 before its browser hand checks pass?
 
 ## Waves
 
@@ -98,3 +97,4 @@ the CHANGELOG. Windows items, fixed in wave 6:
   the write off the UI thread.
 - [x] `commit_at` applies `AddEntry` then `EditEntry` in memory before staging; if the
   edit fails, an empty entry stays in the session. Undo or apply both atomically.
+| 7 | Sonnet | Phase 1: database lifecycle; browser transport for Windows; packaging | starting |

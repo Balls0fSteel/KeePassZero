@@ -43,8 +43,8 @@ Mac 1.0 remains separate.
 
 **Questions for the owner:**
 
-0. **Windows 1.0:** same release as the Mac or later; distribution (Store, signed
-   installer, winget) and a code-signing certificate; is M8 required for 1.0?
+0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
+   are D22 and D23.)
 
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
 2. **Common-password list:** the strength estimate uses a hand-written list of about 700.

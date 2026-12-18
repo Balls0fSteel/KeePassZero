@@ -221,3 +221,33 @@ Keep the app, AutoFill extension and browser integration compatible with D10.
 
 **Why:** the owner chose one distribution path for Mac 1.0. This keeps update checks
 outside the app (D1) and avoids a separate direct download build and updater.
+
+## D22: Windows is a 1.0 platform
+
+The Windows client ships with 1.0. It is distributed through the Microsoft Store as an
+MSIX package, which the Store signs. It is also published on GitHub Releases as a plain
+executable per architecture (x64, ARM64) with a `SHA256SUMS` file. The GitHub executable
+is unsigned, so SmartScreen warns on first start; the guide says so and shows how to check
+the hash. Updates come from the Store, or by downloading a new release; the app never
+checks for updates itself (D1). D21 stays the rule for the Mac.
+
+**Why:** the owner wants Windows in 1.0 (2026-12-18) and chose the Store plus a portable
+download, which needs no code-signing certificate of our own. **Turned down for now:** a
+signed MSI or MSIX outside the Store, and winget (both need a certificate).
+
+## D23: Windows Hello quick unlock
+
+The Windows counterpart of D13 and D20. After a full unlock the client may store the same
+quick-unlock material D20 defines. The material is encrypted with DPAPI for the current
+user (`CryptProtectData`). The optional entropy is the SHA-256 of a Windows Hello
+signature over a fixed per-database challenge, made with a key that Windows Hello
+protects and that never leaves the system's key store. A short spike picks the API:
+NCrypt's Passport key storage provider through `windows-sys`, or `KeyCredentialManager`
+through the `windows` crate (a dependency justified under D17 if chosen). No home-made
+cryptography (D3). The expiry, refresh and removal rules of D20 apply unchanged. Quick
+unlock is refused for databases protected by a hardware key (as on the Mac).
+
+**Why:** people unlock many times a day on Windows too, and Hello is the platform's
+gesture. DPAPI alone would let any process of the same user decrypt the material; the
+Hello signature adds the gesture, as the Secure Enclave key does on the Mac. Decided by
+the owner, 2026-12-18. **Turned down:** storing the password in Credential Manager.
