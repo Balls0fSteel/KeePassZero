@@ -18,7 +18,7 @@ path = "src/bin/uniffi-bindgen-swift.rs"
 required-features = ["bindgen"]
 
 [features]
-windows-ui = ["dep:kpz-store", "dep:getrandom"]
+windows-ui = ["dep:kpz-store", "dep:getrandom", "dep:serde_json"]
 # The Swift binding generator (clap, cargo_metadata, askama, ...): only for the bin, never
 # linked into the library the apps ship.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
@@ -26,6 +26,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 [dependencies]
 kpz-store = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
 kpz-hwkey.workspace = true
