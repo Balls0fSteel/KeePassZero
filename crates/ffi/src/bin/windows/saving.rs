@@ -22,6 +22,37 @@ pub const FIELDS: [&str; 5] = ["Title", "UserName", "URL", "Password", "Notes"];
 pub enum Target {
     New(String),
     Existing(String),
+    /// A group, move or delete command. It saves through the same verified,
+    /// merging path as an entry edit and carries no field changes.
+    Structure(Change),
+}
+
+/// One group or placement command. Deletion follows the core's recycle bin rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    AddGroup { parent: String, name: String },
+    RenameGroup { id: String, name: String },
+    DeleteGroup { id: String },
+    DeleteEntry { id: String },
+    MoveEntry { id: String, to: String },
+}
+
+impl Change {
+    fn command(self) -> Command {
+        match self {
+            Change::AddGroup { parent, name } => Command::AddGroup {
+                parent_id: parent,
+                name,
+            },
+            Change::RenameGroup { id, name } => Command::RenameGroup { group_id: id, name },
+            Change::DeleteGroup { id } => Command::DeleteGroup { group_id: id },
+            Change::DeleteEntry { id } => Command::DeleteEntry { entry_id: id },
+            Change::MoveEntry { id, to } => Command::MoveEntry {
+                entry_id: id,
+                to_group_id: to,
+            },
+        }
+    }
 }
 
 pub struct Write {
@@ -177,10 +208,19 @@ impl Write {
     }
 
     fn commit_at(self, vault: Arc<Vault>, now: i64) -> Outcome {
-        if self.changes.is_empty() {
+        let structure = matches!(self.target, Target::Structure(_));
+        if self.changes.is_empty() && !structure {
             return Err("No changes to save.".into());
         }
         let selected = match self.target {
+            Target::Structure(change) => {
+                // No entry values are submitted, so a merge has no local
+                // edit to keep apart. The core's merge rules decide.
+                vault
+                    .apply(change.command(), now)
+                    .map_err(|_| "Cannot apply this change.")?;
+                String::new()
+            }
             Target::New(group_id) => vault
                 .apply(Command::AddEntry { group_id }, now)
                 .map_err(|_| FAILED)?
@@ -188,15 +228,17 @@ impl Write {
                 .ok_or(FAILED)?,
             Target::Existing(id) => id,
         };
-        vault
-            .apply(
-                Command::EditEntry {
-                    entry_id: selected.clone(),
-                    changes: self.changes,
-                },
-                now,
-            )
-            .map_err(|_| "Cannot apply these changes.")?;
+        if !structure {
+            vault
+                .apply(
+                    Command::EditEntry {
+                        entry_id: selected.clone(),
+                        changes: self.changes,
+                    },
+                    now,
+                )
+                .map_err(|_| "Cannot apply these changes.")?;
+        }
         let bytes = encrypt(&vault, self.upgrade)?;
         let pending = match stage(&self.folder, &bytes, &vault) {
             Ok(path) => path,
@@ -1162,6 +1204,182 @@ mod tests {
         }
         assert_eq!(d.copies("pending-").len(), 2);
         assert!(d.copies("kpz-backup-").is_empty());
+        Ok(())
+    }
+
+    fn structural(d: &Scratch, opened: &Opened, change: Change) -> Result<Write> {
+        let mut job = d.write(opened)?;
+        job.target = Target::Structure(change);
+        job.changes = Vec::new();
+        Ok(job)
+    }
+
+    fn group_id(vault: &Vault, name: &str) -> Result<String> {
+        vault
+            .groups()
+            .map_err(|_| FAILED)?
+            .into_iter()
+            .find(|g| g.name == name)
+            .map(|g| g.id)
+            .ok_or(FAILED)
+    }
+
+    #[test]
+    fn group_commands_move_and_recycle_save_verified() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let root = initial.vault.info()?.root_group_id;
+        let start = 1_800_000_000;
+        let entry = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        // New group, then rename.
+        let next = structural(
+            &d,
+            &entry.opened,
+            Change::AddGroup {
+                parent: root.clone(),
+                name: "Café 測試".into(),
+            },
+        )?
+        .commit_at(entry.opened.vault.edit_snapshot()?, start + 1)?;
+        let created = group_id(&next.opened.vault, "Café 測試")?;
+        let next = structural(
+            &d,
+            &next.opened,
+            Change::RenameGroup {
+                id: created.clone(),
+                name: "Renamed".into(),
+            },
+        )?
+        .commit_at(next.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(group_id(&open(&path, false)?.vault, "Renamed")? == created);
+        // Move the entry in.
+        let next = structural(
+            &d,
+            &next.opened,
+            Change::MoveEntry {
+                id: entry.selected.clone(),
+                to: created.clone(),
+            },
+        )?
+        .commit_at(next.opened.vault.edit_snapshot()?, start + 3)?;
+        let disk = open(&path, false)?;
+        assert!(disk.vault.entry(entry.selected.clone())?.group_id == created);
+        // The prediction used for the confirmation must match what the core does.
+        let info = disk.vault.info()?;
+        let folders = disk.vault.groups()?;
+        let predicted = super::super::groups::group_removal(&folders, &created, info.recycle_bin_enabled)?;
+        let probe = disk.vault.edit_snapshot()?;
+        let result = probe.apply(
+            Command::DeleteGroup {
+                group_id: created.clone(),
+            },
+            start + 4,
+        )?;
+        assert!(
+            (predicted == super::super::groups::Removal::Recycle)
+                == (result.deletion == Some(kpz_ffi::DeletionKind::MovedToRecycleBin))
+        );
+        // Delete the entry: into the bin first.
+        let next = structural(
+            &d,
+            &next.opened,
+            Change::DeleteEntry {
+                id: entry.selected.clone(),
+            },
+        )?
+        .commit_at(next.opened.vault.edit_snapshot()?, start + 5)?;
+        let disk = open(&path, false)?;
+        if info.recycle_bin_enabled {
+            assert!(disk.vault.entry(entry.selected.clone())?.in_recycle_bin);
+            // Deleting from inside the bin is permanent.
+            structural(
+                &d,
+                &next.opened,
+                Change::DeleteEntry {
+                    id: entry.selected.clone(),
+                },
+            )?
+            .commit_at(next.opened.vault.edit_snapshot()?, start + 6)?;
+            assert!(open(&path, false)?.vault.entry(entry.selected).is_err());
+        } else {
+            assert!(disk.vault.entry(entry.selected).is_err());
+        }
+        assert!(d.copies("pending-").is_empty());
+        assert!(!d.copies("kpz-backup-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn group_command_merges_with_a_changed_disk_file() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let root = initial.vault.info()?.root_group_id;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        // Another program adds a group and an entry first.
+        let remote = base.opened.vault.edit_snapshot()?;
+        remote.apply(
+            Command::AddGroup {
+                parent_id: root.clone(),
+                name: "Remote group".into(),
+            },
+            start + 1,
+        )?;
+        let other = remote.apply(
+            Command::AddEntry {
+                group_id: root.clone(),
+            },
+            start + 2,
+        )?;
+        fs::write(&path, encrypt(&remote, false)?)?;
+        let result = structural(
+            &d,
+            &base.opened,
+            Change::AddGroup {
+                parent: root,
+                name: "Local group".into(),
+            },
+        )?
+        .commit_at(base.opened.vault.edit_snapshot()?, start + 3)?;
+        assert!(result.merged && !result.draft_kept);
+        let disk = open(&path, false)?;
+        group_id(&disk.vault, "Remote group")?;
+        group_id(&disk.vault, "Local group")?;
+        disk.vault.entry(other.created_id.ok_or(FAILED)?)?;
+        disk.vault.entry(base.selected)?;
+        assert!(d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn refused_group_command_changes_nothing() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let before = fs::read(&path)?;
+        let initial = open(&path, false)?;
+        let root = initial.vault.info()?.root_group_id;
+        // The root cannot be deleted and an unknown group cannot be renamed.
+        for change in [
+            Change::DeleteGroup { id: root.clone() },
+            Change::RenameGroup {
+                id: "00000000000000000000000000000001".into(),
+                name: "x".into(),
+            },
+        ] {
+            let result =
+                structural(&d, &initial, change)?.commit_at(initial.vault.edit_snapshot()?, 1_800_000_000);
+            assert!(result.is_err());
+        }
+        assert!(fs::read(&path)? == before);
         Ok(())
     }
 }

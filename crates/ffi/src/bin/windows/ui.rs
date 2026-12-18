@@ -2,7 +2,8 @@
 //! nested message pump never borrows the session or aliases a Rust reference.
 use super::{
     clipboard::Clipboard,
-    saving::{self, FIELDS, Failure, Target, Write},
+    dialog, groups,
+    saving::{self, Change, FIELDS, Failure, Target, Write},
     session::{self, Pending},
     watch::Watch,
 };
@@ -53,6 +54,11 @@ const DISCARD: usize = 116;
 const RECOVER: usize = 117;
 const EXPORT: usize = 118;
 const MERGE: usize = 119;
+const NEW_GROUP: usize = 120;
+const RENAME_GROUP: usize = 121;
+const DELETE_GROUP: usize = 122;
+const MOVE_ENTRY: usize = 123;
+const DELETE_ENTRY: usize = 124;
 
 enum Event {
     Command(usize),
@@ -88,6 +94,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             | RECOVER
                             | MERGE
                             | EXPORT
+                            | NEW_GROUP
+                            | RENAME_GROUP
+                            | DELETE_GROUP
+                            | MOVE_ENTRY
+                            | DELETE_ENTRY
                     ))
             {
                 send(Event::Command(id));
@@ -214,6 +225,13 @@ struct Window {
     recover: Control,
     export: Control,
     merge: Control,
+    new_group: Control,
+    rename_group: Control,
+    delete_group: Control,
+    move_entry: Control,
+    delete_entry: Control,
+    /// Past-tense text for the group or placement command being saved.
+    structural: Option<&'static str>,
     fields: [(Control, Control); 5],
     blocked: [bool; 5],
     editing: Option<Target>,
@@ -417,6 +435,12 @@ impl Window {
                 recover: button!(RECOVER, "Recover…"),
                 merge: button!(MERGE, "Merge copy…"),
                 export: button!(EXPORT, "Save recovered copy…"),
+                new_group: button!(NEW_GROUP, "New group"),
+                rename_group: button!(RENAME_GROUP, "Rename group"),
+                delete_group: button!(DELETE_GROUP, "Delete group"),
+                move_entry: button!(MOVE_ENTRY, "Move entry to…"),
+                delete_entry: button!(DELETE_ENTRY, "Delete entry"),
+                structural: None,
                 fields: [
                     (label!("Title"), child(w!("EDIT"), 201, "", edit)),
                     (label!("Username"), child(w!("EDIT"), 202, "", edit)),
@@ -497,6 +521,15 @@ impl Window {
         self.new_entry.show(browsing && !self.recovering);
         self.edit.show(browsing && !self.recovering);
         self.merge.show(browsing && !self.recovering);
+        for c in [
+            self.new_group,
+            self.rename_group,
+            self.delete_group,
+            self.move_entry,
+            self.delete_entry,
+        ] {
+            c.show(browsing && !self.recovering);
+        }
         self.merge.enable(!writing && self.watch.is_some());
         self.export.show(emergency || (browsing && self.recovering));
         self.save.show(editing && !writing);
@@ -541,6 +574,11 @@ impl Window {
         for control in [
             self.new_entry,
             self.edit,
+            self.new_group,
+            self.rename_group,
+            self.delete_group,
+            self.move_entry,
+            self.delete_entry,
             self.find,
             self.groups,
             self.entries,
@@ -575,15 +613,20 @@ impl Window {
             place(self.merge, w - 282, 18, 130, 37);
             place(self.lock, w - 144, 18, 122, 37);
             place(self.group_label, 22, 82, a - 32, 26);
-            place(self.groups, 22, 110, a - 36, h - 170);
+            place(self.groups, 22, 110, a - 36, h - 270);
+            place(self.new_group, 22, h - 154, a - 36, 30);
+            place(self.rename_group, 22, h - 120, a - 36, 30);
+            place(self.delete_group, 22, h - 86, a - 36, 30);
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, h - 350);
+            place(self.details, b, 110, w - b - 24, h - 394);
             let half = (w - b - 32) / 2;
-            place(self.new_entry, b, h - 232, half, 36);
-            place(self.edit, b + half + 10, h - 232, half, 36);
-            place(self.export, b, h - 232, w - b - 22, 36);
+            place(self.new_entry, b, h - 276, half, 36);
+            place(self.edit, b + half + 10, h - 276, half, 36);
+            place(self.move_entry, b, h - 232, half, 36);
+            place(self.delete_entry, b + half + 10, h - 232, half, 36);
+            place(self.export, b, h - 276, w - b - 22, 36);
             for (i, c) in [self.user, self.password, self.code].into_iter().enumerate() {
                 place(c, b, h - 188 + i as i32 * 44, w - b - 22, 36);
             }
@@ -893,6 +936,14 @@ impl Window {
     fn detail(&self) {
         let row = self.rows.get(self.entries.index());
         self.edit.enable(row.is_some_and(|r| !r.in_recycle_bin));
+        self.move_entry.enable(row.is_some());
+        self.delete_entry.enable(row.is_some());
+        let group = self.selected_group();
+        self.new_group.enable(groups::can_add_group_in(group));
+        self.rename_group
+            .enable(group.is_some_and(|g| groups::can_rename(Some(g))));
+        self.delete_group
+            .enable(group.is_some_and(|g| g.parent_id.is_some()));
         self.user.enable(row.is_some_and(|r| r.user_name.is_some()));
         self.password.enable(row.is_some_and(|r| r.has_password));
         self.code.enable(row.is_some_and(|r| r.has_otp));
@@ -906,6 +957,167 @@ impl Window {
         } else {
             self.details.set("No entry selected");
         }
+    }
+
+    /// The group chosen on the left, or `None` for "All entries".
+    fn selected_group(&self) -> Option<&GroupInfo> {
+        self.groups
+            .index()
+            .checked_sub(1)
+            .and_then(|i| self.folders.get(i))
+    }
+
+    /// Ask for consent to write KDBX 4.1 when the open file is older.
+    fn upgrade_consent(&self, info: &kpz_ffi::VaultInfo) -> saving::Result<()> {
+        if !info.needs_upgrade {
+            return Ok(());
+        }
+        let prompt = if info.missing_header_hash {
+            w!(
+                "This 3.1 file has no header hash. Its header could not be authenticated. Save as KDBX 4.1 and retain the original in Backups?"
+            )
+        } else {
+            w!(
+                "Saving upgrades this database to KDBX 4.1. The previous version will remain in Backups. Continue?"
+            )
+        };
+        if unsafe { MessageBoxW(self.root, prompt, w!("Upgrade on save"), MB_YESNO | MB_DEFBUTTON2) } != IDYES
+        {
+            return Err("Upgrade cancelled.");
+        }
+        Ok(())
+    }
+
+    fn confirm(&self, text: &str, title: windows_sys::core::PCWSTR) -> bool {
+        let text = wide(text);
+        // SAFETY: both strings are terminated and outlive the modal call.
+        let answer = unsafe {
+            MessageBoxW(
+                self.root,
+                text.as_ptr(),
+                title,
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+            )
+        };
+        answer == IDYES
+    }
+
+    /// Group, delete and move commands. Each starts the same verified save that
+    /// an entry edit uses, so merging, backups and recovery behave the same.
+    fn structure_command(&mut self, id: usize) -> saving::Result<()> {
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        let group = self.selected_group().cloned();
+        let row = self.rows.get(self.entries.index()).cloned();
+        let (change, done) = match id {
+            NEW_GROUP => {
+                if !groups::can_add_group_in(group.as_ref()) {
+                    return Err("Choose a group outside the recycle bin.");
+                }
+                let Some(name) = dialog::text(self.root, "New group", "Name of the new group", "") else {
+                    return Ok(());
+                };
+                (
+                    Change::AddGroup {
+                        parent: group.map_or(info.root_group_id.clone(), |g| g.id),
+                        name: groups::clean_name(&name)?,
+                    },
+                    "Group added.",
+                )
+            }
+            RENAME_GROUP => {
+                let group = group
+                    .filter(|g| groups::can_rename(Some(g)))
+                    .ok_or("Select a group to rename.")?;
+                let Some(name) =
+                    dialog::text(self.root, "Rename group", "New name of the group", &group.name)
+                else {
+                    return Ok(());
+                };
+                (
+                    Change::RenameGroup {
+                        id: group.id,
+                        name: groups::clean_name(&name)?,
+                    },
+                    "Group renamed.",
+                )
+            }
+            DELETE_GROUP => {
+                let group = group.ok_or("Select a group to delete.")?;
+                let removal = groups::group_removal(&self.folders, &group.id, info.recycle_bin_enabled)?;
+                if let Some(text) = groups::confirm_text("group and everything in it", removal)
+                    && !self.confirm(&text, w!("Delete group permanently"))
+                {
+                    return Ok(());
+                }
+                (
+                    Change::DeleteGroup { id: group.id },
+                    if removal == groups::Removal::Recycle {
+                        "Group moved to the recycle bin."
+                    } else {
+                        "Group deleted."
+                    },
+                )
+            }
+            DELETE_ENTRY => {
+                let row = row.ok_or("Select an entry to delete.")?;
+                let removal = groups::entry_removal(row.in_recycle_bin, info.recycle_bin_enabled);
+                if let Some(text) = groups::confirm_text("entry", removal)
+                    && !self.confirm(&text, w!("Delete entry permanently"))
+                {
+                    return Ok(());
+                }
+                (
+                    Change::DeleteEntry { id: row.id },
+                    if removal == groups::Removal::Recycle {
+                        "Entry moved to the recycle bin."
+                    } else {
+                        "Entry deleted."
+                    },
+                )
+            }
+            MOVE_ENTRY => {
+                let row = row.ok_or("Select an entry to move.")?;
+                let targets = groups::move_targets(&self.folders, &row.group_id);
+                if targets.is_empty() {
+                    return Err("There is no other group to move it to.");
+                }
+                let labels = targets.iter().map(|(_, label)| label.clone()).collect();
+                let Some(choice) =
+                    dialog::choose(self.root, "Move entry", "Move the selected entry to", labels)
+                else {
+                    return Ok(());
+                };
+                let (to, _) = targets.into_iter().nth(choice).ok_or(saving::FAILED)?;
+                (Change::MoveEntry { id: row.id, to }, "Entry moved.")
+            }
+            _ => return Ok(()),
+        };
+        self.save_structure(change, done, info.needs_upgrade)
+    }
+
+    /// Save one group or placement change through the verified, merging write.
+    fn save_structure(&mut self, change: Change, done: &'static str, upgrade: bool) -> saving::Result<()> {
+        // The dialogs ran a nested message loop: re-check before writing.
+        if self.vault.is_none() || self.writing.is_some() || self.editing.is_some() {
+            return Ok(());
+        }
+        if self.backups.is_none() {
+            return Err("Backup storage is unavailable. Cannot save changes.");
+        }
+        self.last = Instant::now();
+        self.spawn_write(Write {
+            path: self.path.clone().ok_or(saving::FAILED)?,
+            expected: self.identity.clone().ok_or(saving::FAILED)?,
+            target: Target::Structure(change),
+            changes: Vec::new(),
+            upgrade,
+            draft_only: false,
+            folder: self.backups.clone().ok_or(saving::FAILED)?,
+        })?;
+        self.structural = Some(done);
+        Ok(())
     }
 
     fn copy(&mut self, id: usize) -> Option<()> {
@@ -952,7 +1164,7 @@ impl Window {
             if group.is_some_and(|g| g.in_recycle_bin) {
                 return Err("Choose a group outside the recycle bin.");
             }
-            Target::New(group.map_or(info.root_group_id, |g| g.id.clone()))
+            Target::New(group.map_or(info.root_group_id.clone(), |g| g.id.clone()))
         } else {
             Target::Existing(
                 self.rows
@@ -963,25 +1175,11 @@ impl Window {
                     .clone(),
             )
         };
-        if info.needs_upgrade {
-            let prompt = if info.missing_header_hash {
-                w!(
-                    "This 3.1 file has no header hash. Its header could not be authenticated. Save as KDBX 4.1 and retain the original in Backups?"
-                )
-            } else {
-                w!(
-                    "Saving upgrades this database to KDBX 4.1. The previous version will remain in Backups. Continue?"
-                )
-            };
-            if unsafe { MessageBoxW(self.root, prompt, w!("Upgrade on save"), MB_YESNO | MB_DEFBUTTON2) }
-                != IDYES
-            {
-                return Err("Upgrade cancelled.");
-            }
-        }
+        self.upgrade_consent(&info)?;
         let entry = match &target {
             Target::New(_) => None,
             Target::Existing(id) => Some(vault.entry(id.clone()).map_err(|_| saving::FAILED)?),
+            Target::Structure(_) => return Err(saving::FAILED),
         };
         self.clear_editor();
         self.editing = Some(target);
@@ -1050,7 +1248,7 @@ impl Window {
             }
             return Ok(());
         }
-        let request = Write {
+        self.spawn_write(Write {
             path: self.path.clone().ok_or(saving::FAILED)?,
             expected: self.identity.clone().ok_or(saving::FAILED)?,
             target: self.editing.clone().ok_or(saving::FAILED)?,
@@ -1058,7 +1256,11 @@ impl Window {
             upgrade: self.upgrade,
             draft_only,
             folder: self.backups.clone().ok_or(saving::FAILED)?,
-        };
+        })
+    }
+
+    /// Hand a request and a private snapshot to the save worker.
+    fn spawn_write(&mut self, request: Write) -> saving::Result<()> {
         let snapshot = self
             .vault
             .as_ref()
@@ -1080,6 +1282,7 @@ impl Window {
 
     fn complete(&mut self, result: saving::Outcome) {
         self.writing = None;
+        let structural = self.structural.take();
         let background = self.editing.is_none();
         if !background {
             self.last = Instant::now();
@@ -1087,8 +1290,17 @@ impl Window {
         match result {
             Ok(saved) => {
                 let opening = background && self.folders.is_empty();
+                let changed = structural.map(|done| {
+                    if saved.merged {
+                        format!("{done} Merged with changes from disk and verified.")
+                    } else {
+                        format!("{done} Saved and verified locally. The previous version is in Recover.")
+                    }
+                });
                 let message = if let Some(notice) = saved.report.message() {
                     notice
+                } else if let Some(done) = changed.as_deref() {
+                    done
                 } else if saved.draft_kept {
                     "Merged. Another version won. Your edit is in Recover → pending."
                 } else if opening && saved.refreshed {
@@ -1141,7 +1353,7 @@ impl Window {
                 if let Some(old) = self.vault.replace(saved.opened.vault) {
                     old.lock();
                 }
-                if saved.merged && !self.reload_groups() {
+                if (saved.merged || structural.is_some()) && !self.reload_groups() {
                     return;
                 }
                 if background && let Some(i) = self.folders.iter().position(|g| Some(&g.id) == group.as_ref())
@@ -1193,6 +1405,12 @@ impl Window {
             }
             Err(Failure::Stored(message)) => {
                 self.finish_lock();
+                self.status.set(message);
+            }
+            // A refused group or placement change holds no draft: the session
+            // is unchanged, so say why and stay unlocked.
+            Err(Failure::Unstaged(message)) if structural.is_some() && self.vault.is_some() => {
+                self.layout();
                 self.status.set(message);
             }
             Err(Failure::Unstaged(message)) => self.unstaged(message),
@@ -1270,6 +1488,11 @@ impl Window {
             match id {
                 NEW | EDIT if !self.recovering => {
                     if let Err(message) = self.begin_edit(id == NEW) {
+                        self.status.set(message);
+                    }
+                }
+                NEW_GROUP | RENAME_GROUP | DELETE_GROUP | MOVE_ENTRY | DELETE_ENTRY if !self.recovering => {
+                    if let Err(message) = self.structure_command(id) {
                         self.status.set(message);
                     }
                 }
@@ -1360,6 +1583,18 @@ impl Window {
                 VK_O if self.vault.is_none() => self.command(OPEN),
                 _ => return false,
             }
+        } else if key == VK_DELETE && self.vault.is_some() && self.editing.is_none() && !self.recovering {
+            // Only from a list: Delete inside a text box edits its text.
+            if msg.hwnd == self.entries.0 {
+                self.command(DELETE_ENTRY);
+            } else if msg.hwnd == self.groups.0 {
+                self.command(DELETE_GROUP);
+            } else {
+                return false;
+            }
+        } else if key == VK_F2 && msg.hwnd == self.groups.0 && self.vault.is_some() && self.editing.is_none()
+        {
+            self.command(RENAME_GROUP);
         } else if key == VK_RETURN && msg.hwnd == self.pass.0 {
             self.command(UNLOCK);
         } else if key == VK_ESCAPE {
@@ -1902,6 +2137,88 @@ mod tests {
         assert!(window.emergency.is_some() && kpz_store::identity(&path)? == saved);
         window.command(UNLOCK);
         assert!(window.pending.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn native_group_commands_save_refresh_and_follow_recycle_rules() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        window.path = Some(path.clone());
+        window.backups = Some(dir.0.join("backups"));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let root = window.folders.first().ok_or("root")?.id.clone();
+        window.command(NEW);
+        type_field(&window, 0, "Mover")?;
+        window.command(SAVE);
+        wait(&mut window)?;
+        let entry = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
+        // New group appears in the list; the controls follow the selection.
+        window.save_structure(
+            Change::AddGroup {
+                parent: root.clone(),
+                name: "Sub".into(),
+            },
+            "Group added.",
+            false,
+        )?;
+        wait(&mut window)?;
+        let sub = window
+            .folders
+            .iter()
+            .find(|g| g.name == "Sub")
+            .ok_or("new group")?
+            .id
+            .clone();
+        // Move the entry; the saved file agrees after a fresh unlock.
+        window.save_structure(
+            Change::MoveEntry {
+                id: entry.clone(),
+                to: sub.clone(),
+            },
+            "Entry moved.",
+            false,
+        )?;
+        wait(&mut window)?;
+        window.lock();
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let v = window.vault.clone().ok_or("unlock")?;
+        assert!(v.entry(entry.clone())?.group_id == sub);
+        // Delete goes to the bin; a second delete is permanent.
+        let bin_enabled = v.info()?.recycle_bin_enabled;
+        window.save_structure(
+            Change::DeleteEntry { id: entry.clone() },
+            "Entry moved to the recycle bin.",
+            false,
+        )?;
+        wait(&mut window)?;
+        let v = window.vault.clone().ok_or("session")?;
+        if bin_enabled {
+            assert!(v.entry(entry.clone())?.in_recycle_bin);
+            window.save_structure(Change::DeleteEntry { id: entry.clone() }, "Entry deleted.", false)?;
+            wait(&mut window)?;
+        }
+        assert!(window.vault.as_ref().ok_or("session")?.entry(entry).is_err());
+        // A refused command reports and leaves the session usable.
+        window.save_structure(Change::DeleteGroup { id: root }, "Group deleted.", false)?;
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.writing.is_none());
+        assert!(
+            window
+                .status
+                .input()
+                .is_some_and(|s| s.starts_with("Cannot apply"))
+        );
         Ok(())
     }
 }
