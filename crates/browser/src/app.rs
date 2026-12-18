@@ -38,12 +38,13 @@ pub enum ConsentKind {
     Fill,
     /// Create or change an entry for the site.
     Save,
-    /// Give a one-time code for an entry.
+    /// Give a one-time code for an entry of the site.
     Totp,
 }
 
-/// Asked once per request. `site` is `scheme://host[:port]`, lower case, empty for
-/// [`ConsentKind::Totp`] (the request names an entry, not a site). The app decides, usually
+/// Asked once per request. `site` is `scheme://host[:port]`, lower case, parsed with the
+/// URL matcher's rules (also for [`ConsentKind::Totp`], which names the page's site and an
+/// entry that must match it). The app decides, usually
 /// by asking the user and remembering the answer for that site; it must not allow by default.
 #[derive(Debug, Clone, Copy)]
 pub struct ConsentRequest<'a> {
@@ -92,15 +93,19 @@ pub trait BrowserApp {
 
     fn consent(&mut self, request: &ConsentRequest<'_>) -> Consent;
 
-    /// Logins for `url`, best match first (the app uses `kpz-core`'s URL matcher).
+    /// Logins for `url`, best match first. The app uses `kpz-core`'s URL matcher at the
+    /// strictest useful level (same host, and port when both give one), the level the
+    /// consent prompt describes: a consent for one site must not release another site's
+    /// entries. Values that hold a `{REF:` placeholder come back as literal text.
     fn find_logins(&mut self, url: &str, submit_url: Option<&str>) -> Result<Vec<Login>, AppError>;
 
     fn save_login(&mut self, login: &SaveLogin) -> Result<(), AppError>;
 
     fn generate_password(&mut self) -> Result<Zeroizing<String>, AppError>;
 
-    /// Current one-time code of entry `uuid`.
-    fn totp(&mut self, uuid: &str) -> Result<Zeroizing<String>, AppError>;
+    /// Current one-time code of entry `uuid`, only when that entry matches `url` at the
+    /// same level as [`BrowserApp::find_logins`]; `NotFound` otherwise.
+    fn totp(&mut self, url: &str, uuid: &str) -> Result<Zeroizing<String>, AppError>;
 
     /// Lock the database now.
     fn lock(&mut self);

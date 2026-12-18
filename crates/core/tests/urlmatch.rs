@@ -858,3 +858,25 @@ proptest! {
         let _ = v.match_url(&s, &MatchOptions::default());
     }
 }
+
+#[test]
+fn site_of_uses_the_matcher_parser() {
+    use kpz_core::urlmatch::site_of;
+    // The matcher reads a backslash as the end of the authority, so the host here is good.com. // privacy-check: allow
+    assert_eq!(
+        site_of("https://good.com\\@evil.com/").as_deref(), // privacy-check: allow
+        Some("https://good.com")
+    );
+    assert_eq!(
+        site_of("http://A.Example.com:8080/x?y#z").as_deref(),
+        Some("http://a.example.com:8080")
+    );
+    assert_eq!(
+        site_of("https://good.com@evil.com/").as_deref(), // privacy-check: allow
+        Some("https://evil.com")
+    );
+    assert!(site_of("example.com").is_none());
+    assert!(site_of("ftp://example.com/").is_none());
+    assert!(site_of("https://").is_none());
+    assert!(site_of("https://a b/").is_none());
+}

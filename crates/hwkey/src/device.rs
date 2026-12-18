@@ -48,6 +48,14 @@ pub enum HwKeyError {
     BadResponse,
     /// Hardware keys are used with KDBX 4 only; this database is older.
     UnsupportedFormat,
+    /// The KDF parameters give a challenge of a shape this version does not know (an
+    /// Argon2 salt that is not 32 bytes): the convention is unverified there, so no
+    /// hardware key is used rather than guessing.
+    UnsupportedChallenge,
+    /// The device answered a repeated challenge differently from when the database was
+    /// opened: another device, another slot secret, or a device that is not deterministic.
+    /// A save would silently change the database's key, so nothing is written.
+    Mismatch,
     /// Another failure reading or deriving keys (wrong KDF parameters, cancelled KDF, ...).
     Kdbx(kpz_kdbx::Error),
 }
@@ -63,6 +71,10 @@ impl std::fmt::Display for HwKeyError {
             HwKeyError::UnsupportedFormat => {
                 f.write_str("hardware keys are supported for KDBX 4 databases only")
             }
+            HwKeyError::UnsupportedChallenge => f.write_str(
+                "this database's key derivation gives a hardware-key challenge that is not supported",
+            ),
+            HwKeyError::Mismatch => f.write_str("the hardware key is not the one that opened this database"),
             HwKeyError::Kdbx(e) => e.fmt(f),
         }
     }

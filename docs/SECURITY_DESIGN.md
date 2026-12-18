@@ -294,6 +294,35 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   shows which browsers are paired and can revoke each.
 - Requests are answered only while the database is unlocked, and by default each new
   site-to-entry match asks once before it is remembered.
+- **A consent covers one host.** Fills, saves-by-update and one-time codes match entries at
+  the matcher's `Host` level (same host; same port when both name one), the level the prompt
+  describes, never the whole registrable domain: consent for `blog.example.com` does not
+  release `bank.example.com`. The prompt's site is parsed by `kpz_core::site_of`, the same
+  parser as the matcher (so `\` ends the authority in both).
+- **A one-time code names its site and entry.** `get-totp` needs the page's `url`; the entry
+  must match it at that level, and the prompt names that site.
+- **References do not cross sites.** A page cannot save a `{REF:...}` as user name or
+  password (refused), and an entry whose fields hold one fills as its literal text, so a
+  stored reference never reads another entry's password. Entries that rely on references
+  therefore fill the placeholder text in the browser; use a real copy instead.
+- Rights proven in a session are the pair (name, key) and are re-checked against the stored
+  association on every use: a revoked or replaced pairing loses them at once. The nonce
+  memory survives `change-public-keys`, so a captured request cannot be replayed after a new
+  key exchange. Request and reply JSON trees are wiped after use; copies inside serde_json's
+  parser and the OS socket buffers are outside our control.
+
+## Hardware keys (D15)
+
+- A save asks the device for the response to the new KDF seed, which becomes part of the
+  file's key. To stop a different or non-deterministic device from silently re-keying the
+  file, the session keeps a keyed hash (random per-session salt) of the open-time challenge
+  and response and, before the first save of the session and after any device error, asks the
+  device that challenge again. A different answer is `VaultError.hardwareKeyMismatch` and
+  nothing is written. A database created in the session takes its proof from its first save.
+  Limit: a device swapped between two saves with no error in between is not noticed until the
+  next session or error; a touch-required key asks one extra touch before the first save.
+- The challenge is the 32-byte KDF seed or salt. An Argon2 salt of another length is refused
+  (`Unsupported`): the convention is unverified there (M7 hand check).
 
 ## Supply chain (D17)
 

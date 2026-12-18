@@ -41,10 +41,10 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - `cargo-deny` is not installed here, so `cargo deny check` was not run; CI runs it. Expect only the `multiple-versions` warning (`salsa20`, `crypto-common`, `cipher`).
 
 ## Decisions
-- The crate does not depend on `kpz-core`; the app implements `BrowserApp` and uses `match_url`. Keeps the engine testable and the FFI untouched.
+- The crate depends on `kpz-core` only for `site_of` (the consent site, parsed by the matcher's own parser, so prompt and match cannot disagree); the app implements `BrowserApp` and uses `match_url`.
 - No default consent anywhere: `BrowserApp::consent` is asked per request (Fill, Save, Totp) with the site as `scheme://host[:port]`.
 - `set-login`, `generate-password`, `get-totp`, `lock-database` need an association proven in the same session (by `associate`, `test-associate` or a matching `keys` entry) and still present in the app; this is stricter than the description requires. Revoking = the app stops returning the association.
-- A repeated or reflected nonce is refused (memory of 4096 nonces per session); a new `change-public-keys` resets the session.
+- A repeated or reflected nonce is refused (memory of 4096 nonces per session); a new `change-public-keys` resets the rights but KEEPS the nonce memory (and refuses a repeated key-exchange nonce), so captured requests cannot be replayed after it.
 - Errors are plain (unencrypted) replies with static text; no field values in any error.
 - `lock-database` locks, then answers `errorCode` 1 as the description shows.
 - Claimed version `2.7.9` (`PROTOCOL_VERSION`).
@@ -107,3 +107,11 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - Socket: peer pid via `LOCAL_PEERPID`; executable path must equal the bundled `Contents/Helpers/keepasszero-proxy`; in a team-signed app the peer must also satisfy the same team's Apple-anchored requirement (ad-hoc/unsigned builds: path only, a speed bump not a boundary). Limits: 8 clients, one open question per connection (a second drops the connection), 4 open questions overall, the app comes forward once for the first. The socket is bound in a private 0700 folder, chmod 0600, then renamed into place (no process-wide umask). `start()` refuses a live listener and removes only a stale file.
 - Prompts show "Asked by <app>" (the proxy's parent process, else "Unknown process").
 - Hand check addition: the peer check with the team-signed build (the proxy launched by Chrome/Firefox must pass the signature requirement; a sandboxed proxy path may differ if the system shows a translocated or resolved path).
+
+## Security review fixes (A-E, H)
+- **Match level:** browser fills, set-login updates and get-totp match at `MatchLevel::Host` (the consent names one host); `Domain` level leaked sibling subdomains' entries.
+- **References:** `set-login` refuses `{REF:` (any case) in user name or password (error 17); `find_logins` returns the literal text of a field that holds `{REF:`, no resolution. Entries using references fill their placeholder text (documented limit; the "referenced entry also matches the site" refinement was not built).
+- **get-totp:** needs a non-empty page `url` (error 8); consent names that site; `BrowserApp::totp(url, uuid)` answers only for an entry matching the URL at Host level. `BrowserHost` callback signature unchanged (Totp's `site` is now filled, not empty).
+- **Consent site:** `kpz_core::site_of` (same parser as the matcher); the old `site_of` split the authority at `/?#` only.
+- **Session:** `verified` is name -> proven key, re-checked on every use against the live association (constant-time compare, plain loop, no new dependency); the nonce memory is kept across `change-public-keys` (chosen over rotating the host key: the replay window is what matters and rotation would break clients that reconnect with the same key pair).
+- **Wiping:** the decrypted request map and the reply tree have every string zeroized after use. Remaining: serde_json parser and number/key strings, the `Login` copies inside `json!` are wiped, the OS socket buffers are not ours.

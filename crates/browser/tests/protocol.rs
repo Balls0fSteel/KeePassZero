@@ -74,7 +74,8 @@ impl BrowserApp for FakeApp {
     fn generate_password(&mut self) -> Result<Zeroizing<String>, AppError> {
         Ok(Zeroizing::new("generated-pw".into()))
     }
-    fn totp(&mut self, _u: &str) -> Result<Zeroizing<String>, AppError> {
+    fn totp(&mut self, url: &str, _u: &str) -> Result<Zeroizing<String>, AppError> {
+        assert!(url.starts_with("https://"));
         Ok(Zeroizing::new("123456".into()))
     }
     fn lock(&mut self) {
@@ -482,7 +483,12 @@ fn consent_denied_blocks_fill_save_and_totp() {
     );
     assert_eq!(o["errorCode"], 15);
     assert!(app.saved.is_empty());
-    let (o, _) = c.call(&mut s, &mut app, "get-totp", json!({"uuid": "u-1"}));
+    let (o, _) = c.call(
+        &mut s,
+        &mut app,
+        "get-totp",
+        json!({"uuid": "u-1", "url": "https://example.com/"}),
+    );
     assert_eq!(o["errorCode"], 15);
     assert_eq!(app.consent_log.len(), 3);
 }
@@ -571,7 +577,12 @@ fn save_generate_totp_lock() {
         .unwrap();
     assert_eq!(g["password"], "generated-pw");
     let t = c
-        .call(&mut s, &mut app, "get-totp", json!({"uuid": "u-1"}))
+        .call(
+            &mut s,
+            &mut app,
+            "get-totp",
+            json!({"uuid": "u-1", "url": "https://example.com/"}),
+        )
         .1
         .unwrap();
     assert_eq!(t["totp"], "123456");
@@ -607,4 +618,129 @@ fn association_value_convention() {
     assert_eq!(decode_association_value(&v), Some(key));
     assert_eq!(association_custom_data_key("laptop"), "KPXC_BROWSER_laptop");
     assert_eq!(decode_association_value("AAAA"), None);
+}
+
+// ---------------------------------------------------------------- review fixes
+
+#[test]
+fn repair_under_same_name_with_other_key_loses_rights() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    // The user revokes the pairing and another browser pairs under the same name.
+    app.assoc.insert("laptop".into(), [42u8; 32]);
+    let (o, _) = c.call(
+        &mut s,
+        &mut app,
+        "set-login",
+        json!({"url": "https://example.com/", "id": "laptop", "login": "bob", "password": "pw"}),
+    );
+    assert_eq!(o["errorCode"], 5);
+    let (o, _) = c.call(&mut s, &mut app, "generate-password", json!({}));
+    assert_eq!(o["errorCode"], 5);
+    let (o, _) = c.call(
+        &mut s,
+        &mut app,
+        "get-totp",
+        json!({"uuid": "u-1", "url": "https://example.com/"}),
+    );
+    assert_eq!(o["errorCode"], 5);
+    assert!(app.saved.is_empty());
+}
+
+#[test]
+fn change_public_keys_keeps_the_nonce_memory() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    // Capture one request and answer it once.
+    let n = nonce(3, 1);
+    let bytes = c.build("get-databasehash", json!({}), n);
+    let first: Value = serde_json::from_slice(&s.handle(&mut app, &bytes)).unwrap();
+    assert!(first.get("message").is_some());
+    // A new key exchange with the same client key (a new nonce).
+    let req = json!({
+        "action": "change-public-keys",
+        "publicKey": B64.encode(c.secret.public_key().as_bytes()),
+        "nonce": B64.encode(nonce(3, 2)),
+        "clientID": c.id,
+    });
+    let r: Value = serde_json::from_slice(&s.handle(&mut app, &serde_json::to_vec(&req).unwrap())).unwrap();
+    assert_eq!(r["success"], "true");
+    // The captured request must still be refused, and so must a replayed key exchange.
+    let again: Value = serde_json::from_slice(&s.handle(&mut app, &bytes)).unwrap();
+    assert_eq!(again["errorCode"], 4);
+    let r: Value = serde_json::from_slice(&s.handle(&mut app, &serde_json::to_vec(&req).unwrap())).unwrap();
+    assert_eq!(r["errorCode"], 4);
+}
+
+#[test]
+fn totp_needs_a_url_and_names_the_site() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    for inner in [
+        json!({"uuid": "u-1"}),
+        json!({"uuid": "u-1", "url": ""}),
+        json!({"uuid": "u-1", "url": "javascript:alert(1)"}),
+    ] {
+        let (o, _) = c.call(&mut s, &mut app, "get-totp", inner);
+        assert_eq!(o["errorCode"], 8);
+    }
+    assert!(app.consent_log.is_empty());
+    let t = c
+        .call(
+            &mut s,
+            &mut app,
+            "get-totp",
+            json!({"uuid": "u-1", "url": "https://Example.com:8443/x"}),
+        )
+        .1
+        .unwrap();
+    assert_eq!(t["totp"], "123456");
+    assert_eq!(
+        app.consent_log,
+        vec![(
+            ConsentKind::Totp,
+            "https://example.com:8443".into(),
+            "laptop".into()
+        )]
+    );
+}
+
+#[test]
+fn saving_a_reference_is_refused() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    for (login, password) in [
+        ("bob", "{REF:P@T:Bank}"),
+        ("bob", "x{ref:p@t:bank}y"),
+        ("{Ref:U@T:Bank}", "pw"),
+    ] {
+        let (o, _) = c.call(
+            &mut s,
+            &mut app,
+            "set-login",
+            json!({"url": "https://example.com/", "id": "laptop", "login": login, "password": password}),
+        );
+        assert_eq!(o["errorCode"], 17);
+    }
+    assert!(app.saved.is_empty());
+    assert!(app.consent_log.is_empty());
+}
+
+#[test]
+fn consent_site_is_parsed_like_the_matcher() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    let keys = c.keys("laptop");
+    // The matcher ends the authority at a backslash, so the host is good.com. // privacy-check: allow
+    let g = c
+        .call(
+            &mut s,
+            &mut app,
+            "get-logins",
+            json!({"url": "https://good.com\\@evil.com/", "keys": keys}), // privacy-check: allow
+        )
+        .1
+        .unwrap();
+    assert_eq!(g["success"], "true");
+    assert_eq!(app.consent_log[0].1, "https://good.com");
 }

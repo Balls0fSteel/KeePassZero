@@ -553,7 +553,14 @@ fn generate_totp_lock_and_locked_vault() {
     let g = c.call(&conn, "generate-password", json!({})).1.unwrap();
     let pw = g["password"].as_str().unwrap();
     assert_eq!(pw.len(), 20);
-    let t = c.call(&conn, "get-totp", json!({"uuid": totp_entry})).1.unwrap();
+    let t = c
+        .call(
+            &conn,
+            "get-totp",
+            json!({"uuid": totp_entry, "url": "https://example.com/"}),
+        )
+        .1
+        .unwrap();
     let code = t["totp"].as_str().unwrap();
     assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
     assert_eq!(
@@ -631,4 +638,115 @@ fn socket_path_is_in_the_container_and_refused_when_too_long() {
     let p = kpz_ffi::browser_socket_path("/tmp/g".into()).unwrap();
     assert_eq!(p, "/tmp/g/kpz-b.sock");
     assert!(kpz_ffi::browser_socket_path(format!("/{}", "x".repeat(120))).is_none());
+}
+
+// ---------------------------------------------------------------- review fixes
+
+fn paired(v: &Arc<Vault>) -> (Arc<Host>, Arc<BrowserConnection>, Client) {
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    assert_eq!(c.associate(&conn)["success"], "true");
+    (host, conn, c)
+}
+
+#[test]
+fn a_fill_is_limited_to_the_host_the_consent_names() {
+    let (v, _) = setup_vault();
+    add_login(&v, "https://bank.example.com/", "banker", "bank-pw", vec![]);
+    add_login(&v, "https://blog.example.com/", "blogger", "blog-pw", vec![]);
+    add_login(
+        &v,
+        "https://blog.example.com:8443/",
+        "other-port",
+        "port-pw",
+        vec![],
+    );
+    let (host, conn, mut c) = paired(&v);
+
+    let (_, g) = get_logins(&mut c, &conn, "https://blog.example.com/post");
+    let g = g.unwrap();
+    let logins: Vec<&str> = g["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["login"].as_str().unwrap())
+        .collect();
+    assert_eq!(logins, ["blogger"]);
+    assert_eq!(host.0.lock().unwrap().consents[0].1, "https://blog.example.com");
+
+    // The parent domain does not release its subdomains either.
+    let (_, g) = get_logins(&mut c, &conn, "https://example.com/");
+    let g = g.unwrap();
+    assert_eq!(g["count"], "1");
+    assert_eq!(g["entries"][0]["login"], "alice");
+}
+
+#[test]
+fn a_saved_reference_is_refused_and_an_existing_one_fills_as_literal_text() {
+    let (v, _) = setup_vault();
+    add_login(&v, "https://bank.test/", "Bank", "bank-secret", vec![]);
+    // An entry that already holds a reference (made by a page before the fix, or by hand).
+    let sneaky = add_login(&v, "https://evil.test/", "sneaky", "{REF:P@T:Bank}", vec![]);
+    let (_host, conn, mut c) = paired(&v);
+
+    let (_, g) = get_logins(&mut c, &conn, "https://evil.test/");
+    let g = g.unwrap();
+    assert_eq!(g["entries"][0]["password"], "{REF:P@T:Bank}");
+    assert!(!g.to_string().contains("bank-secret"));
+
+    // A page cannot save one.
+    let (outer, inner) = c.call(
+        &conn,
+        "set-login",
+        json!({"url": "https://evil2.test/", "id": "laptop", "login": "x",
+               "password": "{ref:p@t:Bank}", "uuid": ""}),
+    );
+    assert!(inner.is_none());
+    assert_eq!(outer["errorCode"], 17);
+    let (outer, _) = c.call(
+        &conn,
+        "set-login",
+        json!({"url": "https://evil.test/", "id": "laptop", "login": "sneaky",
+               "password": "{REF:P@T:Bank}", "uuid": sneaky}),
+    );
+    assert_eq!(outer["errorCode"], 17);
+    let (_, g) = get_logins(&mut c, &conn, "https://evil2.test/");
+    assert_eq!(g.unwrap()["count"], "0");
+}
+
+#[test]
+fn a_code_is_bound_to_the_site_and_the_entry() {
+    let (v, _) = setup_vault();
+    let bank = add_login(
+        &v,
+        "https://bank.example.com/",
+        "banker",
+        "bank-pw",
+        vec![set("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")],
+    );
+    let (host, conn, mut c) = paired(&v);
+
+    // No URL: refused before anything is asked.
+    let (outer, _) = c.call(&conn, "get-totp", json!({"uuid": bank}));
+    assert_eq!(outer["errorCode"], 8);
+    assert!(host.0.lock().unwrap().consents.is_empty());
+
+    // Another site of the same registrable domain, or another domain: no code.
+    for url in ["https://blog.example.com/", "https://other.test/"] {
+        let (outer, inner) = c.call(&conn, "get-totp", json!({"uuid": bank, "url": url}));
+        assert!(inner.is_none(), "{url}");
+        assert_eq!(outer["errorCode"], 16, "{url}");
+    }
+    // The consent named the requested site each time.
+    assert_eq!(host.0.lock().unwrap().consents[0].1, "https://blog.example.com");
+
+    // The right site gets it.
+    let (_, t) = c.call(
+        &conn,
+        "get-totp",
+        json!({"uuid": bank, "url": "https://bank.example.com/x"}),
+    );
+    assert_eq!(t.unwrap()["totp"].as_str().unwrap().len(), 6);
 }

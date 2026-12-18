@@ -52,6 +52,12 @@ struct HwState {
     parts: usize,
     /// Fingerprint of the KDF whose response is in the `Composite` slot.
     composite_fp: Option<[u8; 32]>,
+    /// The open-time answer (keyed hash) the device must repeat before the first save, so a
+    /// different or non-deterministic device cannot silently re-key the file. `None` for a
+    /// database created in this session until its first save.
+    proof: Option<Arc<kpz_hwkey::OpenProof>>,
+    /// The proof has been checked (or just made) and no device error happened since.
+    proof_checked: bool,
 }
 
 /// The hashed password and key-file parts of `credentials`, in composition order.
@@ -123,7 +129,13 @@ impl State {
     }
 
     /// Mark this session as hardware-key protected with these base parts.
-    fn set_hw(&mut self, device: Arc<dyn HardwareKey>, parts: &[Key32], composite_fp: Option<[u8; 32]>) {
+    fn set_hw(
+        &mut self,
+        device: Arc<dyn HardwareKey>,
+        parts: &[Key32],
+        composite_fp: Option<[u8; 32]>,
+        proof: Option<Arc<kpz_hwkey::OpenProof>>,
+    ) {
         for (slot, part) in [Slot::BaseA, Slot::BaseB].into_iter().zip(parts) {
             self.keys.set(slot, part);
         }
@@ -131,6 +143,8 @@ impl State {
             device,
             parts: parts.len().min(2),
             composite_fp,
+            proof_checked: false,
+            proof,
         });
     }
 
@@ -367,20 +381,48 @@ impl Vault {
         token: &kpz_kdbx::CancelToken,
     ) -> Result<Vec<u8>, VaultError> {
         for _ in 0..SAVE_ATTEMPTS {
-            let (base, device, kdf, epoch) = self.with(|s| {
+            let (base, device, kdf, epoch, to_check) = self.with(|s| {
                 s.vault.check_savable(options.allow_upgrade)?;
                 let hw = s.hw.as_ref().ok_or(VaultError::Internal)?;
+                let to_check = if hw.proof_checked { None } else { hw.proof.clone() };
                 Ok((
                     s.hw_base(),
                     hw.device.clone(),
                     s.vault.header().kdf.clone(),
                     s.key_epoch,
+                    to_check,
                 ))
             })?;
+            // Before the first save of the session, and after any device error: the device
+            // must repeat its open-time answer, else a save would re-key the file (outside
+            // the lock: a touch may be awaited).
+            let device = Device(device);
+            if let Some(proof) = to_check {
+                if let Err(e) = proof.check(&device) {
+                    return Err(self.stopped(e.into()));
+                }
+                self.with_mut(|s| {
+                    if let Some(h) = &mut s.hw {
+                        h.proof_checked = true;
+                    }
+                    Ok(())
+                })?;
+            }
             // Outside the lock: the device may wait for a touch, and the KDF runs.
             let keys =
-                kpz_hwkey::prepare_save(&base, &kdf, options.renew_kdf_seed, &Device(device), Some(token))
-                    .map_err(|e| self.stopped(e.into()))?;
+                match kpz_hwkey::prepare_save(&base, &kdf, options.renew_kdf_seed, &device, Some(token)) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        // Whatever went wrong with the device, ask the proof again next time.
+                        let _ = self.with_mut(|s| {
+                            if let Some(h) = &mut s.hw {
+                                h.proof_checked = false;
+                            }
+                            Ok(())
+                        });
+                        return Err(self.stopped(e.into()));
+                    }
+                };
             drop(base);
             let saved = self.with_mut(|s| {
                 if s.key_epoch != epoch {
@@ -393,6 +435,11 @@ impl Vault {
                 s.keys.set(Slot::Composite, &keys.composite.compose());
                 if let Some(h) = &mut s.hw {
                     h.composite_fp = Some(keys.derived.kdf().fingerprint());
+                    if h.proof.is_none() {
+                        // A database created in this session: this save's answer is the proof.
+                        h.proof = Some(Arc::new(keys.proof));
+                    }
+                    h.proof_checked = true;
                 }
                 Ok(Some(bytes))
             })?;
@@ -610,13 +657,13 @@ impl Vault {
         drop(credentials);
         let base = base_key(&parts);
         let header = kpz_kdbx::read_header(&bytes)?;
-        let key = kpz_hwkey::unlock_key_for_header(&base, &header, &Device(device.clone()))?;
+        let (key, proof) = kpz_hwkey::unlock_key_with_proof(&base, &header, &Device(device.clone()))?;
         drop(base);
         let cancel = cancel.as_deref().map(|c| &c.0);
         let opened = kpz_core::Vault::open_with_cache(&bytes, &key, &[], cancel)?;
         let fp = opened.key.kdf().fingerprint();
         let mut state = State::opened(opened, &key, UnlockPath::Credentials);
-        state.set_hw(device, &parts, Some(fp));
+        state.set_hw(device, &parts, Some(fp), Some(Arc::new(proof)));
         Ok(Vault::new(state))
     }
 
@@ -636,7 +683,7 @@ impl Vault {
         let vault = new_core_vault(settings, now)?;
         let mut state = State::new(vault, &base_key(&parts), UnlockPath::Credentials);
         state.key_empty = false;
-        state.set_hw(device, &parts, None);
+        state.set_hw(device, &parts, None, None);
         Ok(Vault::new(state))
     }
 

@@ -53,6 +53,6 @@ pub use snapshot::{EntrySnapshot, GroupSnapshot};
 pub use strength::Strength;
 pub use time::{Time, Timestamp};
 pub use tree::{EditError, FieldValue, MAX_GROUP_DEPTH};
-pub use urlmatch::{MatchOptions, UrlMatch};
+pub use urlmatch::{MatchLevel, MatchOptions, UrlMatch, site_of};
 pub use uuid::Uuid;
 pub use vault::{Counts, EntryItem, GroupItem, Info, OpenedVault, Vault};
