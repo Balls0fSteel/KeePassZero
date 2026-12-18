@@ -35,6 +35,9 @@ base64 = "0.23"
 # One-time codes (HOTP/TOTP with SHA-1, RFC 4226)
 sha1 = { version = "0.11", features = ["zeroize"] }
 
+# Passkeys (M6): P-256 keys, ES256 signatures, PKCS#8 PEM (RustCrypto, D3, D17)
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "pkcs8", "alloc"] }
+
 # URL matching: registrable domains from the public-suffix list (D19: list is MPL-2.0)
 psl = "2"
 

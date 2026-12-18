@@ -49,4 +49,14 @@ limit is measured and documented.
 
 ## Findings
 
+- Research (Gemini, public sources, 2026-12-18): iOS credential-provider extensions get
+  about 120 MB in practice (KeePassium, Bitwarden, Strongbox support pages); macOS has
+  no published limit. Other KDBX apps advise Argon2 memory of 16-32 MB for iOS AutoFill;
+  KeePassXC's default is 64 MiB with 2 lanes. Our quick unlock (D20) skips the KDF, so a
+  Touch ID unlock in the extension avoids the Argon2 peak; a password unlock there is
+  refused above a memory threshold, with a pointer to the app.
+- App-scoped bookmarks do not resolve in the extension (different code-signing
+  identity); document-scoped bookmarks relative to an owning file in the app-group
+  container should (hand check in the signed build).
+
 ## Hand checks for the owner
