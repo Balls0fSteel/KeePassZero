@@ -1,15 +1,24 @@
 //! Native Windows client. Win32 calls stay inside the FFI package.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+#[path = "windows/attachments.rs"]
+mod attachments;
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
 #[cfg(windows)]
 #[path = "windows/dialog.rs"]
 mod dialog;
+#[cfg(windows)]
+#[path = "windows/genbox.rs"]
+mod genbox;
 #[cfg(any(windows, test))]
 #[path = "windows/groups.rs"]
 mod groups;
+#[cfg(any(windows, test))]
+#[path = "windows/passgen.rs"]
+mod passgen;
 #[cfg(any(windows, test))]
 #[path = "windows/saving.rs"]
 mod saving;

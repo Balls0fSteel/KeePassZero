@@ -185,7 +185,18 @@ fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
 // staged local KDBX if the merged entry no longer shows the submitted values.
 fn same_fields(local: &Vault, merged: &Vault, id: &str) -> bool {
     use zeroize::Zeroizing;
-    if merged.entry(id.into()).is_err() {
+    let Ok(merged_entry) = merged.entry(id.into()) else {
+        return false;
+    };
+    // An attachment added or removed locally must show the same way after the merge.
+    let attachments = |v: Option<kpz_ffi::EntryDetail>| {
+        v.map(|e| {
+            let mut list: Vec<_> = e.attachments.iter().map(|a| (a.name.clone(), a.size)).collect();
+            list.sort();
+            list
+        })
+    };
+    if attachments(local.entry(id.into()).ok()) != attachments(Some(merged_entry)) {
         return false;
     }
     FIELDS.iter().all(|field| {
@@ -1380,6 +1391,129 @@ mod tests {
             assert!(result.is_err());
         }
         assert!(fs::read(&path)? == before);
+        Ok(())
+    }
+
+    fn attach(d: &Scratch, opened: &Opened, id: &str, change: EntryEdit) -> Result<Write> {
+        let mut job = d.write(opened)?;
+        job.target = Target::Existing(id.into());
+        job.changes = vec![change];
+        Ok(job)
+    }
+
+    fn add(name: &str, data: &[u8]) -> EntryEdit {
+        EntryEdit::SetAttachment {
+            name: name.into(),
+            data: SecretBytes::new(data.to_vec()),
+            protected: false,
+        }
+    }
+
+    fn names(vault: &Vault, id: &str) -> Result<Vec<(String, Option<u64>)>> {
+        Ok(vault
+            .entry(id.into())
+            .map_err(|_| FAILED)?
+            .attachments
+            .into_iter()
+            .map(|a| (a.name, a.size))
+            .collect())
+    }
+
+    #[test]
+    fn attachment_add_and_remove_save_verified_and_survive_reopen() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let base = d.write(&initial)?.commit(initial.vault.edit_snapshot()?)?;
+        let id = base.selected.clone();
+        let payload: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+        let added = attach(&d, &base.opened, &id, add("Café 測試.bin", &payload))?
+            .commit(base.opened.vault.edit_snapshot()?)?;
+        assert!(!added.merged && !added.draft_kept);
+        assert!(d.copies("pending-").is_empty());
+        let disk = open(&path, false)?;
+        assert_eq!(
+            names(&disk.vault, &id)?,
+            [("Café 測試.bin".to_string(), Some(70_000))]
+        );
+        assert_eq!(
+            disk.vault.attachment(id.clone(), "Café 測試.bin".into())?,
+            payload
+        );
+        let removed = attach(
+            &d,
+            &added.opened,
+            &id,
+            EntryEdit::RemoveAttachment {
+                name: "Café 測試.bin".into(),
+            },
+        )?
+        .commit(added.opened.vault.edit_snapshot()?)?;
+        assert!(!removed.draft_kept);
+        assert!(names(&open(&path, false)?.vault, &id)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_change_merges_with_a_changed_disk_file() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let root = initial.vault.info()?.root_group_id;
+        // Another program adds an unrelated entry first.
+        let remote = base.opened.vault.edit_snapshot()?;
+        let other = remote
+            .apply(Command::AddEntry { group_id: root }, start + 1)?
+            .created_id
+            .ok_or(FAILED)?;
+        fs::write(&path, encrypt(&remote, false)?)?;
+        let result = attach(&d, &base.opened, &id, add("keep.txt", b"kept bytes"))?
+            .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(result.merged && !result.draft_kept);
+        let disk = open(&path, false)?;
+        disk.vault.entry(other)?;
+        assert_eq!(names(&disk.vault, &id)?, [("keep.txt".to_string(), Some(10))]);
+        assert_eq!(disk.vault.attachment(id, "keep.txt".into())?, b"kept bytes");
+        assert!(d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn attachment_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        // The same entry changes elsewhere, later than the local attachment.
+        let remote = base.opened.vault.edit_snapshot()?;
+        remote.apply(
+            Command::EditEntry {
+                entry_id: id.clone(),
+                changes: vec![EntryEdit::SetField {
+                    name: "Notes".into(),
+                    value: SecretString::new("remote".into()),
+                    protect: None,
+                }],
+            },
+            start + 5,
+        )?;
+        fs::write(&path, encrypt(&remote, false)?)?;
+        let result = attach(&d, &base.opened, &id, add("lost.txt", b"x"))?
+            .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(result.merged && result.draft_kept);
+        assert!(!d.copies("pending-").is_empty());
         Ok(())
     }
 }

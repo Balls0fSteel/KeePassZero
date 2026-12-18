@@ -24,12 +24,12 @@ struct State {
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
-fn wide(text: &str) -> Vec<u16> {
+pub(super) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
 /// A dialog template, built as 16-bit words and kept 32-bit aligned.
-struct Template(Vec<u16>);
+pub(super) struct Template(Vec<u16>);
 impl Template {
     fn align(&mut self) {
         if self.0.len() % 2 == 1 {
@@ -40,7 +40,7 @@ impl Template {
         self.0.push(v as u16);
         self.0.push((v >> 16) as u16);
     }
-    fn item(&mut self, class: u16, style: u32, id: u16, rect: [i16; 4], text: &str) {
+    pub(super) fn item(&mut self, class: u16, style: u32, id: u16, rect: [i16; 4], text: &str) {
         self.align();
         self.dword(style | WS_CHILD | WS_VISIBLE);
         self.dword(0);
@@ -50,7 +50,19 @@ impl Template {
         self.0.extend(wide(text));
         self.0.push(0);
     }
-    fn build(title: &str, size: [i16; 2], items: impl FnOnce(&mut Template) -> u16) -> Self {
+    /// The template as 32-bit words, which Windows requires.
+    pub(super) fn aligned(&self) -> Vec<u32> {
+        let mut words: Vec<u32> = self
+            .0
+            .chunks(2)
+            .map(|c| {
+                u32::from(c.first().copied().unwrap_or(0)) | (u32::from(c.get(1).copied().unwrap_or(0)) << 16)
+            })
+            .collect();
+        words.shrink_to_fit();
+        words
+    }
+    pub(super) fn build(title: &str, size: [i16; 2], items: impl FnOnce(&mut Template) -> u16) -> Self {
         let mut t = Template(Vec::new());
         t.dword(
             WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME as u32 | DS_CENTER as u32 | DS_SETFONT as u32,
@@ -137,15 +149,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
 
 fn run(owner: HWND, template: &Template, state: State) -> Option<State> {
     STATE.with_borrow_mut(|s| *s = Some(state));
-    // Windows requires 32-bit alignment of the template.
-    let mut aligned: Vec<u32> = template
-        .0
-        .chunks(2)
-        .map(|c| {
-            u32::from(c.first().copied().unwrap_or(0)) | (u32::from(c.get(1).copied().unwrap_or(0)) << 16)
-        })
-        .collect();
-    aligned.shrink_to_fit();
+    let aligned = template.aligned();
     // SAFETY: the template outlives the call; the procedure only reads thread-local state.
     let result = unsafe {
         DialogBoxIndirectParamW(
