@@ -50,7 +50,10 @@ The details pane lists the selected entry's attachments with their sizes.
 **Add…** attaches any file up to 16 MiB. The name is the file's name. An
 entry that already has an attachment of that name refuses the add: remove the
 old one first. **Save as…** writes a copy through a temporary file and a
-rename, after warning that the copy is not encrypted. **Remove** asks first.
+rename on a worker thread, after warning that the copy is not encrypted. It
+refuses the open database, the key file in use and anything in the backups
+folder (compared by file identity, so links and spellings do not matter), and
+removes its own stale temporary files in the target folder. **Remove** asks first.
 Add and remove save at once through the same verified, merging write as an
 entry edit (backups, consent before upgrading a 3.1 file, lock and watch
 behavior). If a merge keeps another version of the entry and the attachment

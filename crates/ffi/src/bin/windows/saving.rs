@@ -269,6 +269,16 @@ impl Write {
         if self.changes.is_empty() && !structure {
             return Err("No changes to save.".into());
         }
+        // Every command applied below is undone again if the write fails before
+        // anything is staged, so a failed save leaves the vault as it was. The
+        // vault is a private snapshot with its own undo steps, and each applied
+        // command is exactly one step.
+        let mut applied = 0usize;
+        let rollback = |vault: &Vault, applied: usize| {
+            for _ in 0..applied {
+                let _ = vault.undo();
+            }
+        };
         let selected = match self.target {
             Target::Structure(change) => {
                 // No entry values are submitted, so a merge has no local
@@ -276,27 +286,46 @@ impl Write {
                 vault
                     .apply(change.command(), now)
                     .map_err(|_| "Cannot apply this change.")?;
+                applied += 1;
                 String::new()
             }
-            Target::New(group_id) => vault
-                .apply(Command::AddEntry { group_id }, now)
-                .map_err(|_| FAILED)?
-                .created_id
-                .ok_or(FAILED)?,
+            Target::New(group_id) => {
+                let created = vault
+                    .apply(Command::AddEntry { group_id }, now)
+                    .map_err(|_| FAILED)?;
+                applied += 1;
+                match created.created_id {
+                    Some(id) => id,
+                    None => {
+                        rollback(&vault, applied);
+                        return Err(FAILED.into());
+                    }
+                }
+            }
             Target::Existing(id) => id,
         };
         if !structure {
-            vault
-                .apply(
-                    Command::EditEntry {
-                        entry_id: selected.clone(),
-                        changes: self.changes,
-                    },
-                    now,
-                )
-                .map_err(|_| "Cannot apply these changes.")?;
+            let edit = vault.apply(
+                Command::EditEntry {
+                    entry_id: selected.clone(),
+                    changes: self.changes,
+                },
+                now,
+            );
+            if edit.is_err() {
+                // The new entry must not stay behind empty.
+                rollback(&vault, applied);
+                return Err("Cannot apply these changes.".into());
+            }
+            applied += 1;
         }
-        let bytes = encrypt(&vault, self.upgrade)?;
+        let bytes = match encrypt(&vault, self.upgrade) {
+            Ok(bytes) => bytes,
+            Err(message) => {
+                rollback(&vault, applied);
+                return Err(message.into());
+            }
+        };
         let pending = match stage(&self.folder, &bytes, &vault) {
             Ok(path) => path,
             Err(_) => {
@@ -626,6 +655,45 @@ mod tests {
             primary.identity,
             primary.vault.edit_snapshot()?,
         )?)
+    }
+
+    #[test]
+    fn a_failed_edit_leaves_the_vault_as_it_was() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let vault = base.vault.edit_snapshot()?;
+        let all = kpz_ffi::SearchOptions {
+            include_recycle_bin: true,
+            ..Default::default()
+        };
+        let before = (vault.entries(String::new(), all.clone())?, vault.groups()?);
+        let bad = || EntryEdit::RemoveAttachment {
+            name: "no-such-attachment".into(),
+        };
+        // New entry, then an edit the core refuses: no empty entry stays.
+        let mut write = d.write(&base)?;
+        write.changes = vec![bad()];
+        assert!(write.commit(vault.clone()).is_err());
+        assert_eq!(
+            (vault.entries(String::new(), all.clone())?, vault.groups()?),
+            before
+        );
+        // Same for an existing entry whose edit is refused after a good change.
+        let id = before.0.first().ok_or(FAILED)?.id.clone();
+        let mut write = d.write(&base)?;
+        write.target = Target::Existing(id);
+        write.changes.push(bad());
+        assert!(write.commit(vault.clone()).is_err());
+        assert_eq!(
+            (vault.entries(String::new(), all.clone())?, vault.groups()?),
+            before
+        );
+        // The vault is still usable and saves a good change.
+        d.write(&base)?.commit(vault.clone())?;
+        assert_eq!(vault.entries(String::new(), all)?.len(), before.0.len() + 1);
+        Ok(())
     }
 
     #[test]

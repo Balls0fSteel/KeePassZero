@@ -105,20 +105,141 @@ pub fn suggested_file_name(name: &str) -> String {
         .collect()
 }
 
+const TEMP_PREFIX: &str = ".kpz-attachment-";
+const TEMP_SUFFIX: &str = ".tmp";
+/// A leftover younger than this may belong to a save in another instance.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn temp_sibling(destination: &Path) -> Result<PathBuf, &'static str> {
     let mut nonce = [0u8; 8];
     getrandom::fill(&mut nonce).map_err(|_| UNSAVED)?;
     let dir = destination.parent().ok_or(UNSAVED)?;
-    Ok(dir.join(format!(".kpz-attachment-{:016x}.tmp", u64::from_be_bytes(nonce))))
+    Ok(dir.join(format!(
+        "{TEMP_PREFIX}{:016x}{TEMP_SUFFIX}",
+        u64::from_be_bytes(nonce)
+    )))
+}
+
+/// Remove plaintext temporary files an earlier, interrupted save left in the
+/// folder. Only names this module makes (16 hex digits) and only old ones.
+fn remove_stale_temps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(hex) = name
+            .strip_prefix(TEMP_PREFIX)
+            .and_then(|n| n.strip_suffix(TEMP_SUFFIX))
+        else {
+            continue;
+        };
+        if hex.len() != 16 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age >= STALE_AFTER);
+        if old {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Files and the folder a copy must never be written over.
+#[derive(Clone, Default)]
+pub struct Protected {
+    /// The open database and the key file in use.
+    pub files: Vec<PathBuf>,
+    /// The backups folder: nothing inside it may be replaced.
+    pub folder: Option<PathBuf>,
+}
+
+pub const PROTECTED: &str = "Choose another file. That one is the open database, its key file or a backup.";
+
+/// Volume serial and file index: the same file under any name or link.
+fn file_id(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+        };
+        // No access rights: only the identity is asked for. Share everything
+        // so an open database or a running sync client cannot block this.
+        let file = OpenOptions::new().access_mode(0).share_mode(7).open(path).ok()?;
+        let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+        // SAFETY: the handle is valid for the call and the buffer is large enough.
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, info.as_mut_ptr()) };
+        if ok == 0 {
+            return None;
+        }
+        // SAFETY: the call succeeded and filled the structure.
+        let info = unsafe { info.assume_init() };
+        Some((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::metadata(path).ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+}
+
+/// Refuse a destination that is a protected file (by file identity, so links
+/// and spellings do not matter) or lies inside the protected folder (by
+/// canonical parent, so a not yet existing name is covered too). A parent that
+/// cannot be resolved is refused as well.
+pub fn check_destination(destination: &Path, protected: &Protected) -> Result<(), &'static str> {
+    if destination.exists()
+        && let Some(id) = file_id(destination)
+        && protected.files.iter().any(|p| file_id(p) == Some(id))
+    {
+        return Err(PROTECTED);
+    }
+    let parent = destination.parent().ok_or(UNSAVED)?;
+    let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        parent
+    };
+    let parent = fs::canonicalize(parent).map_err(|_| UNSAVED)?;
+    if let Some(folder) = &protected.folder
+        && let Ok(folder) = fs::canonicalize(folder)
+        && parent.starts_with(&folder)
+    {
+        return Err(PROTECTED);
+    }
+    Ok(())
+}
+
+/// `save_copy` after `check_destination`.
+pub fn save_checked(destination: &Path, bytes: &[u8], protected: &Protected) -> Result<(), &'static str> {
+    check_destination(destination, protected)?;
+    save_copy(destination, bytes)
 }
 
 /// Write `bytes` to `destination` through a new temporary file in the same
 /// folder, flushed to disk, then renamed over the destination. A failure
 /// removes the temporary file and leaves an existing destination untouched.
+/// The temporary file is not shared while it is written.
 pub fn save_copy(destination: &Path, bytes: &[u8]) -> Result<(), &'static str> {
     let temp = temp_sibling(destination)?;
+    if let Some(dir) = temp.parent() {
+        remove_stale_temps(dir);
+    }
     let written = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let mut file = options.open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -211,6 +332,74 @@ mod tests {
         // An impossible destination fails and keeps nothing behind.
         assert!(save_copy(&d.0.join("no-folder").join("x"), b"x").is_err());
         assert_eq!(fs::read_dir(&d.0)?.flatten().count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn destination_checks_refuse_database_key_and_backups() -> Result<(), Box<dyn std::error::Error>> {
+        let d = Dir::new()?;
+        let db = d.0.join("vault.kdbx");
+        let key = d.0.join("vault.key");
+        let backups = d.0.join("Backups");
+        fs::create_dir(&backups)?;
+        fs::write(&db, b"database")?;
+        fs::write(&key, b"key")?;
+        fs::write(backups.join("old.bak"), b"backup")?;
+        let protected = Protected {
+            files: vec![db.clone(), key.clone()],
+            folder: Some(backups.clone()),
+        };
+        for target in [
+            db.clone(),
+            key.clone(),
+            backups.join("old.bak"),
+            backups.join("new-name.bin"),
+            // The same file under another spelling.
+            d.0.join("sub").join("..").join("vault.kdbx"),
+        ] {
+            if target.components().any(|c| c.as_os_str() == "sub") {
+                fs::create_dir_all(d.0.join("sub"))?;
+            }
+            assert_eq!(save_checked(&target, b"x", &protected), Err(PROTECTED));
+        }
+        assert_eq!(fs::read(&db)?, b"database");
+        assert_eq!(fs::read(&key)?, b"key");
+        assert_eq!(fs::read(backups.join("old.bak"))?, b"backup");
+        assert!(!backups.join("new-name.bin").exists());
+        // A hard link to the database is the same file.
+        let link = d.0.join("link.bin");
+        if fs::hard_link(&db, &link).is_ok() {
+            assert_eq!(save_checked(&link, b"x", &protected), Err(PROTECTED));
+            assert_eq!(fs::read(&db)?, b"database");
+        }
+        // Other files, new and existing, are fine.
+        let other = d.0.join("other.bin");
+        fs::write(&other, b"old")?;
+        save_checked(&other, b"new", &protected)?;
+        save_checked(&d.0.join("fresh.bin"), b"fresh", &protected)?;
+        assert_eq!(fs::read(&other)?, b"new");
+        Ok(())
+    }
+
+    #[test]
+    fn stale_temp_files_are_removed_on_a_later_save() -> Result<(), Box<dyn std::error::Error>> {
+        let d = Dir::new()?;
+        let stale = d.0.join(".kpz-attachment-0123456789abcdef.tmp");
+        let young = d.0.join(".kpz-attachment-fedcba9876543210.tmp");
+        let foreign = d.0.join(".kpz-attachment-notmine.tmp");
+        for f in [&stale, &young, &foreign] {
+            fs::write(f, b"leftover")?;
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        fs::File::options().write(true).open(&stale)?.set_modified(old)?;
+        fs::File::options()
+            .write(true)
+            .open(&foreign)?
+            .set_modified(old)?;
+        save_copy(&d.0.join("out.bin"), b"data")?;
+        assert!(!stale.exists());
+        assert!(young.exists(), "a fresh temp may belong to another save");
+        assert!(foreign.exists(), "only files this module names");
         Ok(())
     }
 }

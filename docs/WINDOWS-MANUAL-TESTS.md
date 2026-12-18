@@ -296,3 +296,7 @@ the result. Leave real databases out of the test folder.
   appears, confirm the editor is locked, check the last saved file and
   inspect **Recover…**. Record any visible secrets or automatic reopening
   as a failure.
+
+- Attachment **Save as…**: choose the open database, its key file and a file
+  in the backups folder as the destination. Each must be refused with a
+  message that names no path, and the file must stay unchanged.

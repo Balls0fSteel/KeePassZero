@@ -292,6 +292,8 @@ struct Window {
     backups: Option<PathBuf>,
     recovering: bool,
     writing: Option<mpsc::Receiver<saving::Outcome>>,
+    /// A plaintext attachment copy being written off the UI thread.
+    copying: Option<mpsc::Receiver<Result<(), &'static str>>>,
     watch: Option<Watch>,
     emergency: Option<Vec<u8>>,
     closing: bool,
@@ -589,6 +591,7 @@ impl Window {
                 backups: saving::folder(),
                 recovering: false,
                 writing: None,
+                copying: None,
                 watch: None,
                 emergency: None,
                 closing: false,
@@ -949,6 +952,21 @@ impl Window {
     }
 
     fn tick(&mut self) {
+        if let Some(rx) = &self.copying {
+            let result = match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(attachments::UNSAVED)),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = result {
+                self.copying = None;
+                self.last = Instant::now();
+                self.status.set(match result {
+                    Ok(()) => "Saved a copy. It is not encrypted. Delete it when you are done.",
+                    Err(message) => message,
+                });
+            }
+        }
         if let Some(rx) = &self.writing {
             match rx.try_recv() {
                 Ok(result) => self.complete(result),
@@ -1408,10 +1426,22 @@ impl Window {
             else {
                 return Ok(());
             };
+            if self.copying.is_some() {
+                return Err("Another copy is still being written.");
+            }
             self.last = Instant::now();
-            attachments::save_copy(&destination, &bytes)?;
-            self.status
-                .set("Saved a copy. It is not encrypted. Delete it when you are done.");
+            let protected = attachments::Protected {
+                files: self.path.iter().chain(self.key_path.iter()).cloned().collect(),
+                folder: self.backups.clone(),
+            };
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new()
+                .spawn(move || {
+                    let _ = tx.send(attachments::save_checked(&destination, &bytes, &protected));
+                })
+                .map_err(|_| attachments::UNSAVED)?;
+            self.copying = Some(rx);
+            self.status.set("Writing the copy…");
             return Ok(());
         }
         if self.backups.is_none() {
@@ -2961,7 +2991,20 @@ mod tests {
         let vault = window.vault.clone().ok_or("session")?;
         let bytes = Zeroizing::new(vault.attachment(row.id, info.name)?);
         let copy = dir.0.join("copy.bin");
-        attachments::save_copy(&copy, &bytes)?;
+        let protected = attachments::Protected {
+            files: window
+                .path
+                .iter()
+                .chain(window.key_path.iter())
+                .cloned()
+                .collect(),
+            folder: window.backups.clone(),
+        };
+        // The open database is refused and stays byte for byte as it was.
+        let before = std::fs::read(&path)?;
+        assert!(attachments::save_checked(&path, &bytes, &protected).is_err());
+        assert_eq!(std::fs::read(&path)?, before);
+        attachments::save_checked(&copy, &bytes, &protected)?;
         assert_eq!(std::fs::read(&copy)?, payload);
         // Remove saves and empties the list.
         window.save_attachment_edit(
