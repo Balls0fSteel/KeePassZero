@@ -110,6 +110,35 @@ Three of the four items in the table row above are done; the row stays as histor
 - Budgets for key-file parsing: done (256 MiB cap, no XML pass over large or non-XML files).
 - Indexed merge for large vaults: not done; still open for M9.
 
+## Note: indexed merge
+
+The last open item of the M9 note above ("Indexed merge for large vaults: not done") is
+done. `crates/core/src/merge.rs` no longer walks the tree for each object it matches:
+
+- `Locator` indexes the vault merged into: UUID to number of uses, group to its child-index
+  path and parent, entry to its holding group. It is built once, updated on each push, take and
+  delete, and the group paths are rebuilt (groups only) after a group is removed, since that
+  shifts its siblings. It replaces `uuid_uses`, `find_entry`, `find_group`, `entry_mut`,
+  `group_mut`, `entry_parent`, `group_parent`, `take_entry`, `take_group` and `is_within` inside
+  the merge, with the same errors. A UUID that is not unique, and a vault with a group lacking a
+  non-nil UUID, fall back to the old walks, so odd files behave as before.
+- `merge_deleted_objects` (our records by UUID), the custom icon and custom data union in
+  `merge_meta`, and the extension checks (our entries and deletion records by UUID) use hash
+  indexes too. Output order is unchanged: nothing iterates a map.
+- Equivalence: `crates/core/tests/merge_equivalence.rs` merges 300 generated pairs of
+  divergent vaults in both directions, then merges again (adds, edits, history, attachments,
+  moves, deletes, recycle bin, group moves, custom icons, equal timestamps). The whole result
+  (document with UUIDs numbered by first appearance, binary pool, report) is hashed and compared
+  with values recorded from the linear merge before the change (`merge_equivalence.golden`;
+  about 450 of the 600 merges succeed, the rest refuse two different recycle bins). The test
+  caught a real slip while writing the change (a moved group's subtree missing from the index).
+- Release workload `merge_of_large_divergent_vaults_is_fast` (ignored): two 10,000-entry
+  vaults, about 3,000 changes each. Merge time before and after (release, development Mac):
+  10,000 entries 0.64 s to 0.12 s; 40,000 entries (four times the changes) 7.3 s to 0.57 s,
+  so the time now grows linearly with the vault. The test bound is 2 s.
+- Not indexed: pool lookup by content in `pool_add` (linear in the number of distinct
+  binaries), and history comparison inside one entry (bounded by the history limit).
+
 ## Done in M3
 
 - Protected values are sealed in RAM under a per-vault session key (ChaCha20, counter
