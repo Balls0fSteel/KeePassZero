@@ -260,3 +260,7 @@ clipboard is best effort when another program holds it open. Use test data.
 Moving groups, emptying the recycle bin, undo, editing one-time-code and passkey fields, in-place attachment replacement, multiple
 tabs, Windows Hello, browser integration and signed packaging remain open. No Windows release
 date or distribution channel has been selected.
+
+## Browser support
+
+The transport is built and tested (named pipe with a current-user-only DACL, `keepasszero-proxy.exe`, registry registration for Chrome, Edge, Brave, Vivaldi, Chromium and Firefox) but not yet in the UI. Registering replaces KeePassXC's registration of the same host name. Details: [work/m8-browser.md](work/m8-browser.md).

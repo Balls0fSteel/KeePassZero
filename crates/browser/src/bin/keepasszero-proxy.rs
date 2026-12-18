@@ -1,6 +1,11 @@
 //! `keepasszero-proxy`: the native-messaging host the browser starts. It relays frames
-//! between its stdin/stdout and the app's Unix domain socket and does nothing else (D1: no
-//! network). Unix only.
+//! between its stdin/stdout and the app's Unix domain socket (Windows: named pipe) and does
+//! nothing else (D1: no network).
+//!
+//! Windows: the pipe is `\\.\pipe\keepasszero-browser-<hash of the user's SID>` (see
+//! `kpz_browser::winpipe`); `--pipe <name>` or `KEEPASSZERO_BROWSER_PIPE` override it for
+//! tests. Exit codes are the same, with 2 = the user's SID is unknown and 3 = the pipe is
+//! not there or refuses us.
 //!
 //! Socket path, first that is set:
 //! 1. `--socket <path>` (other arguments, such as the origin Chrome passes, are ignored);
@@ -84,7 +89,51 @@ fn run() -> i32 {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn main() {
+    std::process::exit(run());
+}
+
+#[cfg(windows)]
+fn pipe_name() -> Option<String> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--pipe" {
+            return args
+                .next()
+                .and_then(|p| p.into_string().ok())
+                .filter(|p| !p.is_empty());
+        }
+    }
+    if let Some(p) = std::env::var("KEEPASSZERO_BROWSER_PIPE")
+        .ok()
+        .filter(|p| !p.is_empty())
+    {
+        return Some(p);
+    }
+    kpz_browser::winpipe::pipe_name().ok()
+}
+
+#[cfg(windows)]
+fn run() -> i32 {
+    use kpz_browser::winpipe::Pipe;
+    use kpz_browser::winrelay::{RelayEnd, relay};
+
+    let Some(name) = pipe_name() else {
+        eprintln!("keepasszero-proxy: no pipe name (see --pipe)");
+        return 2;
+    };
+    let Ok(pipe) = Pipe::connect(&name) else {
+        eprintln!("keepasszero-proxy: KeePassZero is not listening");
+        return 3;
+    };
+    match relay(std::io::stdin(), std::io::stdout(), pipe) {
+        RelayEnd::BrowserClosed | RelayEnd::AppClosed => 0,
+        RelayEnd::Failed(_) => 1,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn main() {
     eprintln!("keepasszero-proxy: unsupported on this platform");
     std::process::exit(4);

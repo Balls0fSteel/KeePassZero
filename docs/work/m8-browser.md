@@ -115,3 +115,52 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - **Consent site:** `kpz_core::site_of` (same parser as the matcher); the old `site_of` split the authority at `/?#` only.
 - **Session:** `verified` is name -> proven key, re-checked on every use against the live association (constant-time compare, plain loop, no new dependency); the nonce memory is kept across `change-public-keys` (chosen over rotating the host key: the replay window is what matters and rotation would break clients that reconnect with the same key pair).
 - **Wiping:** the decrypted request map and the reply tree have every string zeroized after use. Remaining: serde_json parser and number/key strings, the `Login` copies inside `json!` are wiped, the OS socket buffers are not ours.
+
+## Windows transport (built, not yet in the UI; D24)
+Code: `crates/browser/src/winpipe.rs` (named-pipe plumbing, the crate's only `unsafe`),
+`winrelay.rs`, `keepasszero-proxy` on Windows; `crates/ffi/src/bin/windows/browser.rs` (pipe
+server) and `browser_manifest.rs` (registry). `ui.rs` does not call either yet.
+- **Pipe:** `\\.\pipe\keepasszero-browser-<first 8 bytes of SHA-256 of the user's SID, hex>`;
+  the proxy and the app compute it the same way, so another user's pipe is never used. Proxy
+  overrides for tests: `--pipe <name>`, `KEEPASSZERO_BROWSER_PIPE`. Exit codes as on Unix
+  (0, 1, 2 = no pipe name, 3 = not listening); fixed stderr text. The proxy opens the pipe
+  with identification-level impersonation only.
+- **Server security:** DACL `D:P(A;;GA;;;<current user SID>)` (protected, one ACE: no
+  Everyone, Authenticated Users, SYSTEM or administrators), `PIPE_REJECT_REMOTE_CLIENTS`,
+  `FILE_FLAG_FIRST_PIPE_INSTANCE` on the first instance (a name already taken makes `start`
+  fail with `AddrInUse`). I/O is overlapped, because one thread reads while another writes on
+  the same handle (a synchronous pipe handle would serialise them).
+- **Peer check:** `GetNamedPipeClientProcessId`, image path (`QueryFullProcessImageNameW`)
+  canonically equal to `keepasszero-proxy.exe` next to the client executable, else disconnect
+  before a `BrowserConnection` exists. A speed bump, not a boundary (same user, recycled
+  process ids), like the Mac path check; no signature check (the GitHub exe is unsigned, D22).
+  "Asked by" is the proxy's parent process (Toolhelp snapshot), file name without `.exe`,
+  else "Unknown process".
+- **Limits (as Mac):** 8 clients, 1 open question per connection (a second denies both and
+  drops the client), 4 open questions overall, 1 MiB frames, 120 s without answer = refusal.
+- **UI interface:** `PipeServer::start(ServerConfig)` / `stop()`; `ServerConfig::for_current_user(
+  vault_provider, events)`. The UI gets `BrowserEvent`s on an `mpsc` channel: `Pairing` and
+  `Consent` carry a `reply` sender (blocking the connection thread, never the UI thread; a
+  dropped sender is a refusal), `SaveNeeded` and `LockRequested` need no answer (save, then
+  lock: never drop an edit). Each event names the `database` (the vault the connection was
+  bound to by `vault_provider` at connect time; `None` closes the connection).
+- **Registry:** per browser `HKCU\Software\<vendor>\NativeMessagingHosts\org.keepassxc.keepassxc_browser`
+  (Chrome `Google\Chrome`, Chromium, Edge `Microsoft\Edge`, Brave `BraveSoftware\Brave-Browser`,
+  Vivaldi, Firefox `Mozilla`); default value = manifest path under `%LOCALAPPDATA%\KeePassZero\`
+  (`...chrome.json` for the Chrome family, `...firefox.json`). **It replaces KeePassXC's
+  registration** (same host name): call `registration()` first; `Registration::Other(path)` means
+  something else is registered and the UI must warn. `remove()` deletes only a registration that
+  points at our manifest. The Vivaldi and Chromium keys are unverified guesses.
+  `EXTENSION_IDS_VERIFIED = false` as on the Mac.
+- **Tests (VM):** framing and error reply over a real pipe, oversized length drops the client,
+  a different image path is refused with the vault provider never called, 8 clients then a 9th
+  refused, name taken once, missing proxy, DACL read back (exactly one ACCESS_ALLOWED ACE: the
+  user's SID), question limits and timeout, registry write/replace/remove under a test subkey,
+  manifest JSON; `crates/browser/tests/winrelay.rs` runs the real proxy exe against a pipe.
+- **Hand checks (owner, Windows 11):** Chrome, Edge and Firefox with the unmodified
+  KeePassXC-Browser extension (pairing sheet, fill, save, one-time code); a machine with
+  KeePassXC installed (warning, then replacement, and KeePassXC's own registration restored by its
+  settings); extension ids and host name (shared with the Mac check); Brave, Vivaldi and Chromium
+  keys; Chrome launching the proxy from the manifest path with spaces in it; the proxy found next
+  to the client in the portable exe and in the MSIX package (the MSIX image path may be a
+  virtualised or redirected one: re-check the peer comparison there).
