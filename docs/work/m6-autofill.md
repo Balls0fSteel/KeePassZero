@@ -120,6 +120,14 @@ from the plug-in registry first. Signing: a development certificate in the login
 profile, fetched by `xcodebuild -allowProvisioningUpdates` with the App Store Connect API
 key (owner's approval each time).
 
+Finding (check 6, first try): "AutoFill cannot write" came from a recent-list entry first
+opened by the M4 build, whose bookmark grants read access only (M4 asked for read-only;
+opening from the recent list reuses the stored bookmark). The app is refused writes to it
+too (sandbox log), so the shared bookmark the extension gets is read-only as well.
+Workaround: open the file once with File > Open, which stores a read-write bookmark. Open
+item: when a recent bookmark turns out read-only, the app should offer to choose the file
+again instead of failing on save (and the extension's message should say File > Open).
+
 | # | Check | Steps | Result |
 |---|---|---|---|
 | 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | Passed 2026-12-18 (installed in /Applications). |
