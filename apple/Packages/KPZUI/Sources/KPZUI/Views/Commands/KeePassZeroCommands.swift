@@ -88,6 +88,12 @@
                 Button(L("Find…")) { searchFocus?() }
                     .keyboardShortcut("f")
                     .disabled(searchFocus == nil)
+                Button(L("Find Next")) { session?.library?.navigateMatches(backwards: false) }
+                    .keyboardShortcut("g")
+                    .disabled(session?.library?.canNavigateMatches != true)
+                Button(L("Find Previous")) { session?.library?.navigateMatches(backwards: true) }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(session?.library?.canNavigateMatches != true)
             }
 
             // Entry.

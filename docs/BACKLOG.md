@@ -37,17 +37,12 @@ instead of a coordinated replace, bookmarks that stop resolving after a provider
 and the AutoFill extension (M6) needing the file when the provider's app has not run.
 
 To settle: test the Mac, and later iPhone, against OneDrive, Dropbox and Google Drive as
-well as iCloud Drive (open, edit on two devices, offline, eviction, AutoFill access); show
+well as iCloud Drive and Nextcloud (open, edit on two devices, offline, eviction, AutoFill access); show
 plainly when the copy we read may be stale and when the last save reached the provider;
 keep a local cached copy so the database opens offline; merge on external change (D11).
 If a provider still cannot be made reliable, talking to its service directly would be
 network use and needs a new decision against D1 (opt-in, off by default); do not add it
 without one.
-
-### Distribution (owner's decision, needed by M9, useful by M4)
-
-Mac App Store and TestFlight, or signed direct download, or both. Affects entitlements,
-update checks (D1: none in the app if the store updates it) and the release checklist.
 
 ### Smaller items
 
@@ -61,6 +56,8 @@ update checks (D1: none in the app if the store updates it) and the release chec
 ## After 1.0
 
 - **iPhone and iPad app** on the shared packages (first after 1.0).
+- **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
+  new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Auto-Type** and global hotkeys (needs Accessibility permission; check store rules).
 - **Menu-bar quick search.**
 - **Importers and exporters:** CSV, KeePass 1.x (KDB), 1Password, Bitwarden, browsers,

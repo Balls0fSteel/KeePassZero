@@ -184,6 +184,33 @@ func saveFailureLeavesOriginalIntact(step: SaveStep) async throws {
     #expect(try names(in: dir).isEmpty)
 }
 
+@Test func saveDetectsSameSizeAndDateChangeDuringVerification() async throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("db.kdbx")
+    let original = Data(repeating: 1, count: 1024 * 1024 + 1)
+    let theirs = original.dropLast() + Data([2])
+    try original.write(to: file)
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+    let snapshot = try await FileReader().read(file)
+    do {
+        _ = try await DatabaseFileWriter().save(
+            data: bytes(12), to: file, expected: snapshot.identity,
+            verify: { _ in
+                try theirs.write(to: file, options: .atomic)
+                try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            }, backups: nil)
+        Issue.record("Overwrote an external edit during verification")
+    } catch PlatformError.fileChanged(let newer) {
+        #expect(newer.data == theirs)
+        #expect(newer.identity.modificationDate == snapshot.identity.modificationDate)
+        #expect(newer.identity.contentDigest == Data(SHA256.hash(data: theirs)))
+    }
+    #expect(try Data(contentsOf: file) == theirs)
+    #expect(try names(in: dir) == ["db.kdbx"])
+}
+
 @Test func createWritesANewFileAndRefusesAnExistingOne() async throws {
     let dir = try makeTemporaryDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }

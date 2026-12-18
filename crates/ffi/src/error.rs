@@ -37,7 +37,7 @@ pub enum VaultError {
     UpgradeRequired,
     /// The saved bytes did not read back as the vault: nothing may be written.
     SaveFailed,
-    /// A merge would have to skip objects (ambiguous or clashing UUIDs): nothing was
+    /// A merge would skip objects, lose extensions or expose deleted entries. Nothing was
     /// merged, so nothing of the other copy can be lost by writing over it.
     MergeConflict,
     /// A failure of the system (random generator) or a bug.
@@ -102,6 +102,7 @@ impl From<EditError> for VaultError {
             | EditError::TooDeep
             | EditError::InvalidValue => VaultError::InvalidArgument,
             EditError::CannotConvertPool => VaultError::Unsupported,
+            EditError::ConflictingRecycleBins | EditError::UnmergeableExtensions => VaultError::MergeConflict,
             EditError::Kdbx(k) => k.into(),
             // Variants added later: a refusal of the model.
             _ => VaultError::InvalidArgument,

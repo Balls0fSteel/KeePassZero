@@ -62,7 +62,8 @@ public struct DatabaseFileWriter: Sendable {
     /// 2. writes `data` to a new file in the item-replacement directory and flushes it;
     /// 3. reads that file back and calls `verify` with the bytes (a throw is `.verifyFailed`);
     /// 4. copies the current file into `backups` (when `keep` > 0; a failure fails the save);
-    /// 5. replaces the original (`FileManager.replaceItemAt`, which keeps its metadata).
+    /// 5. checks the original bytes and metadata again, then replaces it with
+    ///    `FileManager.replaceItemAt`, which keeps its metadata.
     ///
     /// Returns the new identity, with the digest of `data`. A failure before step 5 leaves
     /// the original untouched; the temporary file is always removed. `presenter` is the
@@ -144,20 +145,32 @@ public struct DatabaseFileWriter: Sendable {
 
         try step(.replace) {
             // A writer that does not coordinate may have changed the file while ours was
-            // written and verified: look again right before the swap (size and date; the
-            // narrow race left is noted in SECURITY_DESIGN.md).
-            let now = try FileReader.identity(at: Self.fresh(target))
-            if now.size != current.identity.size
-                || now.modificationDate != current.identity.modificationDate
-            {
+            // written and verified. Sync clients can preserve both size and date.
+            // Compare in chunks to avoid another database-sized allocation on success.
+            let unchanged = try Self.matches(target, current.data)
+            var now = try FileReader.identity(at: Self.fresh(target))
+            if !unchanged || now.differs(from: current.identity) {
+                guard now.size <= maximumSize else { throw PlatformError.readFailed }
                 let bytes = try FileReader.readExactly(target, size: now.size)
-                var identity = now
-                identity.contentDigest = Self.digest(bytes)
-                throw PlatformError.fileChanged(FileSnapshot(data: bytes, identity: identity))
+                now.contentDigest = Self.digest(bytes)
+                throw PlatformError.fileChanged(FileSnapshot(data: bytes, identity: now))
             }
             _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
         }
         return newIdentity(at: target, data: data)
+    }
+
+    private static func matches(_ url: URL, _ expected: Data) throws -> Bool {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var offset = expected.startIndex
+        while let chunk = try file.read(upToCount: 1024 * 1024), !chunk.isEmpty {
+            guard chunk.count <= expected.endIndex - offset,
+                chunk == expected[offset..<(offset + chunk.count)]
+            else { return false }
+            offset += chunk.count
+        }
+        return offset == expected.endIndex
     }
 
     private func createLocked(

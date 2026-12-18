@@ -644,11 +644,13 @@ pub struct MergeReport {
     pub skipped_ambiguous: u64,
     /// Anything changed; the revision moved on.
     pub changed: bool,
+    /// Only for reconcile_file: the incoming file lacks edits in the merged state.
+    pub needs_write_back: bool,
     pub revision: u64,
 }
 
 impl MergeReport {
-    pub(crate) fn of(r: &kpz_core::MergeReport, revision: u64) -> Self {
+    pub(crate) fn of(r: &kpz_core::MergeReport, revision: u64, needs_write_back: bool) -> Self {
         let n = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
         MergeReport {
             entries_added: n(r.entries_added),
@@ -664,6 +666,7 @@ impl MergeReport {
             meta_updated: r.meta_updated,
             skipped_ambiguous: n(r.skipped_ambiguous),
             changed: r.changed(),
+            needs_write_back,
             revision,
         }
     }

@@ -145,6 +145,37 @@ private func row(_ library: LibraryModel, titled title: String) throws -> EntryR
 }
 
 @MainActor
+@Test func findWalksOnlyCurrentMatchesInTableOrder() async {
+    let library = LibraryModel(entries: [
+        EntryRow(id: "a", title: "Match A"),
+        EntryRow(id: "b", title: "Match B"),
+        EntryRow(id: "c", title: "Other"),
+    ])
+    #expect(!library.canNavigateMatches)
+    library.searchText = "Match"
+    await library.refreshSearch()
+    library.sortOrder = [KeyPathComparator(\EntryRow.title, order: .reverse)]
+    library.navigateMatches(backwards: false)
+    #expect(library.selectedEntryID == "b")
+    library.navigateMatches(backwards: true)
+    #expect(library.selectedEntryID == "a")
+    library.navigateMatches(backwards: false)
+    #expect(library.selectedEntryID == "b")
+    library.selectedEntryID = nil
+    library.navigateMatches(backwards: true)
+    #expect(library.selectedEntryID == "a")
+    library.editingEntryID = "a"
+    #expect(!library.canNavigateMatches)
+    library.editingEntryID = nil
+    library.searchText = "absent"
+    #expect(!library.canNavigateMatches)
+    await library.refreshSearch()
+    #expect(!library.canNavigateMatches)
+    library.searchText = ""
+    #expect(!library.canNavigateMatches)
+}
+
+@MainActor
 @Test func searchAsYouType() async throws {
     let t = TestApp()
     let session = await t.unlocked(otpFixture, password: otpPassword)

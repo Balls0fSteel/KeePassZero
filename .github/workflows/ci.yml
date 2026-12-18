@@ -19,6 +19,30 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  apple:
+    name: Mac app and Swift packages
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain and Apple targets
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Swift bindings and universal Mac library
+        run: nice -n 19 tools/build-xcframework.sh --mac-only
+      - name: Test Swift packages
+        run: |
+          for package in KPZCore KPZPlatform KPZUI; do
+            nice -n 19 swift test --package-path "apple/Packages/$package"
+          done
+      - name: Build ad-hoc app and check embedded AutoFill extension
+        run: |
+          nice -n 19 xcodebuild -quiet -project apple/KeePassZero.xcodeproj \
+            -scheme KeePassZero -configuration Debug -destination 'generic/platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" build
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug/KeePassZero.app"
+          test -x "$app/Contents/PlugIns/KeePassZeroAutoFill.appex/Contents/MacOS/KeePassZeroAutoFill"
+
   test:
     name: fmt, clippy, tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

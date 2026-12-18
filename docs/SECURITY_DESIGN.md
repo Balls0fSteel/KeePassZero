@@ -174,7 +174,8 @@ database for exactly that cost. Any running KDF can be cancelled.
    item-replacement directory for the file's volume (a sandboxed app may not create files
    beside the original), is flushed with `F_FULLFSYNC`, read back and compared byte for
    byte, then verified by the core; the backup copy is the exact version the change check
-   read; `replaceItemAt` swaps it in. Each step has a test that fails it on purpose.
+   read. The writer compares the original bytes again in bounded chunks and checks
+   the metadata before `replaceItemAt`. An uncoordinated writer can still race the swap. Each step has a test that fails it on purpose.
    Backups: `Application Support/<app>/Backups/<database id>/`, newest 10 by default.
 6. On any failure the original file is untouched and the user is told what happened; the
    unsaved vault stays open so nothing typed is lost.
@@ -184,8 +185,10 @@ sleep, screen lock, user switch) and quit save first. When the file cannot take 
 changes (gone, read-only, failing disk), the encrypted bytes, which open only with the
 database's own credentials, are kept beside the backups (`<database id>-unsaved`) so a
 lock never drops an edit; they are offered at the next unlock. A file changed by another
-app or device (`NSFilePresenter`) is merged in at once, and written back when this side
-had unsaved changes.
+app or device (`NSFilePresenter`) is merged in at once. The bridge checks the database
+root and merges the result back into the incoming in-memory copy to detect local edits
+that the provider missed. Those edits go through the verified save even when the previous
+local save succeeded. A local save cannot confirm that a provider finished uploading.
 
 Merge follows KeePass's synchronize behaviour: objects match by UUID, the newer
 modification time wins per object, the loser goes into the entry's history, moves follow

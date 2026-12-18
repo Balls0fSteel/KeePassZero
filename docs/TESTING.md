@@ -75,8 +75,8 @@ flows.
 ## CI (set up in M1)
 
 GitHub Actions on macOS and Linux: format, clippy, nextest, licence and advisory checks,
-live interop with an installed `keepassxc-cli`, a short fuzz run. Later: Swift package
-tests and an app build. CI installs its own tools. On a developer's machine Rust and Xcode are enough; with
+live interop with an installed `keepassxc-cli`, a short fuzz run, Swift package
+tests and an ad-hoc Mac build that checks the embedded AutoFill executable. CI installs its own tools. On a developer's machine Rust and Xcode are enough; with
 `keepassxc-cli` (Homebrew cask `keepassxc`), nightly Rust and `cargo-fuzz` installed, the
 interop tests and fuzz runs work locally too. CI logs must not print fixture contents beyond
 what the manifest already makes public.

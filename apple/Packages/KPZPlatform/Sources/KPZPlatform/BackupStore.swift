@@ -137,6 +137,19 @@ public struct BackupStore: Sendable {
         }
     }
 
+    /// Remove only a successfully recovered item, leaving later copies alone.
+    public func remove(_ item: BackupItem, key: String) throws {
+        let folder = try folder(for: key, create: false)
+        guard Self.parse(item.id) != nil, !item.id.contains("/") else {
+            throw PlatformError.notFound
+        }
+        do {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(item.id))
+        } catch {
+            throw PlatformError.writeFailed(.backup)
+        }
+    }
+
     /// Deletes all but the newest `keep` backups under `key`.
     public func prune(key: String, keep: Int) throws {
         try prune(key: key, keep: keep, sparing: nil)

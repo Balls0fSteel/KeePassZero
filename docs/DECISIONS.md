@@ -213,3 +213,11 @@ database whose Argon2 memory exceeds the extension's limit. Both open the same d
 so wrapping both widens nothing an attacker with the blob and the Secure Enclave key would
 not already have. Decided by the owner, 2026-12-17. **Turned down:** the composite key alone
 (every quick unlock runs the KDF; M6 would have to revisit it).
+
+## D21: Mac App Store distribution only
+
+Use TestFlight for beta testing and the Mac App Store for distribution and updates.
+Keep the app, AutoFill extension and browser integration compatible with D10.
+
+**Why:** the owner chose one distribution path for Mac 1.0. This keeps update checks
+outside the app (D1) and avoids a separate direct download build and updater.

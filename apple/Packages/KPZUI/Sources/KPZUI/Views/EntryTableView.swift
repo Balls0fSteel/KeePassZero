@@ -19,6 +19,14 @@ public struct EntryTableView: View {
     }
 
     public var body: some View {
+        ScrollViewReader { proxy in
+            table.onChange(of: library.selectedEntryID) { _, id in
+                if let id, library.canNavigateMatches { proxy.scrollTo(id) }
+            }
+        }
+    }
+
+    private var table: some View {
         Table(of: EntryRow.self, selection: $library.selectedEntryID, sortOrder: $library.sortOrder) {
             TableColumn(L("Title"), value: \.title) { row in
                 HStack(spacing: 6) {

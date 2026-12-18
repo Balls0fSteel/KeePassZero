@@ -13,7 +13,7 @@ package is the surface the apps use. The Mac app (`apple/`) opens, unlocks, brow
 copies in tabs, with locking and Touch ID quick unlock; since M5 it edits and saves
 safely (coordinated, verified, backed up, merged on outside change, undo); since M6 its
 AutoFill extension fills passwords, codes and passkeys and makes passkeys. A first CI run
-remains (at the first push); next is M7, hardware keys. See [PLAN.md](PLAN.md).
+remains (at the first push); first validate OneDrive daily use, then M7 hardware keys. See [PLAN.md](PLAN.md).
 
 ## Read first
 

@@ -95,7 +95,7 @@ enum AutoFillSaver {
                 let data = newer.data
                 do {
                     _ = try await offMain {
-                        try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+                        try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
                     }
                 } catch VaultError.WrongKey {
                     return .failure(.otherCredentials)

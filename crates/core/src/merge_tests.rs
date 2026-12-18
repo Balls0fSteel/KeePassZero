@@ -215,6 +215,87 @@ fn merge(a: &mut Vault, b: &Vault) -> MergeReport {
     a.merge(b, ts(10_000)).unwrap()
 }
 
+#[test]
+fn independent_recycle_bins_refuse_before_import_in_both_directions() {
+    let copy = |bin, id| {
+        vault_with(
+            document(
+                vec![group(bin, "Bin", 1, 1, vec![entry(id, "Deleted", 1)])],
+                &[],
+                vec![u("RecycleBinUUID", bin), at("RecycleBinChanged", i64::from(bin))],
+            ),
+            &[],
+        )
+    };
+    for (a, b) in [(7, 8), (8, 7)] {
+        let mut ours = copy(a, 21);
+        let theirs = copy(b, 22);
+        assert_eq!(
+            ours.merge(&theirs, ts(10_000)).unwrap_err(),
+            crate::EditError::ConflictingRecycleBins
+        );
+        assert_eq!(ours.recycle_bin(), Some(uid(a)));
+        assert!(ours.entry(&uid(22)).is_none());
+        assert!(ours.entries(false).is_empty());
+        assert_eq!(entry_parent(&ours, 21), uid(a));
+        merge(&mut ours, &copy(a, 22));
+        assert_eq!(entry_parent(&ours, 22), uid(a));
+        assert!(ours.entries(false).is_empty());
+    }
+}
+
+#[test]
+fn opaque_attachment_in_history_blocks_pool_changes_only() {
+    let opaque = el("Binary", vec![with_attr(t("Value", ""), "Ref", "0")]);
+    let old = entry_full(20, "old", 1, 0, vec![opaque], vec![]);
+    let doc = document(
+        vec![entry_full(20, "current", 2, 0, vec![], vec![old])],
+        &[],
+        vec![],
+    );
+    let incoming = vault_with(doc.clone(), &[b"attachment"]);
+    assert!(incoming.check_savable(false).is_ok());
+    let mut ours = vault(vec![]);
+    assert_eq!(
+        ours.merge(&incoming, ts(10)).unwrap_err(),
+        crate::EditError::CannotConvertPool
+    );
+    assert!(ours.entry(&uid(20)).is_none());
+    let legacy = Vault::from_parts(header(3, 1), None, doc).unwrap();
+    assert!(matches!(
+        legacy.check_savable(true),
+        Err(crate::SaveError::CannotConvertPool)
+    ));
+}
+
+#[test]
+fn incoming_only_extensions_block_loss_before_merge() {
+    let base = document(vec![entry(20, "current", 1)], &[(30, 2)], vec![]);
+    for location in 0..4 {
+        let mut incoming = base.clone();
+        let extension = t("PluginData", "keep");
+        let root = &mut incoming.root.children[1];
+        match location {
+            0 => incoming.root.children[0].children.push(extension),
+            1 => root.children[1].children.push(extension),
+            2 => root.children[1].children[0].children.push(extension),
+            _ => root.children[0]
+                .children
+                .last_mut()
+                .unwrap()
+                .children
+                .push(el("History", vec![extension])),
+        }
+        let mut ours = vault_with(base.clone(), &[]);
+        let theirs = vault_with(incoming, &[]);
+        assert_eq!(
+            ours.merge(&theirs, ts(10)).unwrap_err(),
+            crate::EditError::UnmergeableExtensions
+        );
+        assert!(!merge(&mut theirs.clone(), &theirs).changed());
+    }
+}
+
 // ------------------------------------------------------------------ inspection
 
 fn current(v: &Vault, id: u8) -> &Entry {

@@ -210,6 +210,43 @@ fn key_and_header_changes_clear_undo() {
 }
 
 #[test]
+fn offline_edits_to_one_entry_survive_reconciliation_and_reopen() {
+    let left = new_vault();
+    let id = add_entry(&left);
+    let base = save_and_verify(&left);
+    let right = Vault::open(base, password(MASTER), None).unwrap();
+    edit(&left, &id, vec![set("Title", "first")], NOW + 1);
+    edit(&right, &id, vec![set("Title", "second")], NOW + 2);
+    let incoming = save_and_verify(&right);
+    let merged = left.reconcile_file(incoming, NOW + 3).unwrap();
+    assert!(merged.changed && merged.needs_write_back);
+    let union = save_and_verify(&left);
+    let reopened = Vault::open(union.clone(), password(MASTER), None).unwrap();
+    assert!(title(&reopened, &id).as_deref() == Some("second"));
+    let history = reopened.entry_history(id).unwrap();
+    assert!(history.iter().any(|v| v.entry.title.as_deref() == Some("first")));
+    let received = right.reconcile_file(union, NOW + 4).unwrap();
+    assert!(received.changed && !received.needs_write_back);
+}
+
+#[test]
+fn reconciliation_distinguishes_stale_and_unrelated_files() {
+    let v = new_vault();
+    let base = save_and_verify(&v);
+    add_entry(&v);
+    let stale = v.reconcile_file(base, NOW + 2).unwrap();
+    assert!(!stale.changed && stale.needs_write_back);
+    let saved = save_and_verify(&v);
+    let same = v.reconcile_file(saved, NOW + 3).unwrap();
+    assert!(!same.changed && !same.needs_write_back);
+    let unrelated = save_and_verify(&new_vault());
+    assert_eq!(
+        v.reconcile_file(unrelated, NOW + 4).unwrap_err(),
+        VaultError::MergeConflict
+    );
+}
+
+#[test]
 fn merge_that_changes_clears_undo() {
     let v = new_vault();
     let id = add_entry(&v);

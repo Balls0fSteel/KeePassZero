@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_110857_1797588537: Mac daily use and offline edits
+
+- OneDrive comes first. TestFlight and Mac App Store only (D21). Direct remote storage
+  stays after 1.0. See the [trial checklist](docs/work/mac-daily-use.md).
+- Reconcile saved sibling copies after an external replacement. Refuse unrelated roots,
+  conflicting recycle bins, unsupported attachment remapping and extension conflicts.
+  Recheck original bytes before replacement even if size and time match. Recovery
+  removes only successfully processed copies after a save.
+- Added Find Next and Previous, clarified local save status and added Mac builds,
+  Swift tests and an embedded extension check to CI.
+- Local tests passed (488 Rust plus 7 release, 14 + 60 + 160 Swift) and the ad-hoc
+  app built. Xcode has no account available for provisioning. The live provider
+  trials, signed checks and first hosted CI run remain open.
+
 ## 2026-12-18_095314_1797583994: M6 AutoFill extension (Mac); built, hand checks pending
 
 Workers (Claude Opus and Sonnet) built the passkey engine, the extension target, passkey

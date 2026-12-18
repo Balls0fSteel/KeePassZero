@@ -151,6 +151,68 @@ impl std::fmt::Debug for Vault {
 }
 
 impl Vault {
+    fn merge_copy(
+        &self,
+        other_bytes: Vec<u8>,
+        other_credentials: Option<Credentials>,
+        now_unix: i64,
+        cancel: Option<Arc<CancelToken>>,
+        reconcile: bool,
+    ) -> Result<MergeReport, VaultError> {
+        let now = timestamp(now_unix)?;
+        let other_key = other_credentials.map(Credentials::into_key).transpose()?;
+        let token = self.token(cancel.as_deref());
+        token.check().map_err(|e| self.stopped(e.into()))?;
+        let (key, cached) = match other_key {
+            Some(k) => (k, Vec::new()),
+            None => self.with(|s| Ok((s.composite(), s.cached())))?,
+        };
+        let mut other =
+            kpz_core::Vault::open_with_cache(&other_bytes, &key, &as_cached(&cached), Some(&token))
+                .map_err(|e| self.stopped(e.into()))?;
+        drop((key, cached));
+        self.with_mut(|s| {
+            if reconcile && s.vault.root().id() != other.vault.root().id() {
+                return Err(VaultError::MergeConflict);
+            }
+            let before = s.vault.clone();
+            let report = match s.vault.merge(&other.vault, now) {
+                Ok(r) => r,
+                Err(e) => {
+                    // A refused merge leaves nothing of itself behind.
+                    s.vault = before;
+                    return Err(e.into());
+                }
+            };
+            if report.skipped_ambiguous > 0 {
+                // Writing the result would drop what was skipped: refuse the whole merge.
+                s.vault = before;
+                return Err(VaultError::MergeConflict);
+            }
+            // A sync client can replace a saved local file with a sibling copy.
+            // Reuse the already-open incoming vault to check for missing edits.
+            let needs_write_back = if reconcile {
+                match other.vault.merge(&s.vault, now) {
+                    Ok(r) if r.skipped_ambiguous == 0 => r.changed(),
+                    _ => {
+                        s.vault = before;
+                        return Err(VaultError::MergeConflict);
+                    }
+                }
+            } else {
+                false
+            };
+            drop(before);
+            // Undo across any accepted merge could drop the other copy's changes, even
+            // when the merge itself changed nothing here.
+            s.history.clear();
+            if report.changed() {
+                s.revision = s.revision.saturating_add(1);
+            }
+            Ok(MergeReport::of(&report, s.revision, needs_write_back))
+        })
+    }
+
     fn new(state: State) -> Arc<Self> {
         Arc::new(Vault {
             state: Mutex::new(Some(state)),
@@ -751,41 +813,12 @@ impl Vault {
         now_unix: i64,
         cancel: Option<Arc<CancelToken>>,
     ) -> Result<MergeReport, VaultError> {
-        let now = timestamp(now_unix)?;
-        let other_key = other_credentials.map(Credentials::into_key).transpose()?;
-        let token = self.token(cancel.as_deref());
-        token.check().map_err(|e| self.stopped(e.into()))?;
-        let (key, cached) = match other_key {
-            Some(k) => (k, Vec::new()),
-            None => self.with(|s| Ok((s.composite(), s.cached())))?,
-        };
-        let other = kpz_core::Vault::open_with_cache(&other_bytes, &key, &as_cached(&cached), Some(&token))
-            .map_err(|e| self.stopped(e.into()))?;
-        drop((key, cached));
-        self.with_mut(|s| {
-            let before = s.vault.clone();
-            let report = match s.vault.merge(&other.vault, now) {
-                Ok(r) => r,
-                Err(e) => {
-                    // A refused merge leaves nothing of itself behind.
-                    s.vault = before;
-                    return Err(e.into());
-                }
-            };
-            if report.skipped_ambiguous > 0 {
-                // Writing the result would drop what was skipped: refuse the whole merge.
-                s.vault = before;
-                return Err(VaultError::MergeConflict);
-            }
-            drop(before);
-            // Undo across any accepted merge could drop the other copy's changes, even
-            // when the merge itself changed nothing here.
-            s.history.clear();
-            if report.changed() {
-                s.revision = s.revision.saturating_add(1);
-            }
-            Ok(MergeReport::of(&report, s.revision))
-        })
+        self.merge_copy(other_bytes, other_credentials, now_unix, cancel, false)
+    }
+
+    /// A file watcher may only reconcile copies of this same database.
+    pub fn reconcile_file(&self, bytes: Vec<u8>, now_unix: i64) -> Result<MergeReport, VaultError> {
+        self.merge_copy(bytes, None, now_unix, None, true)
     }
 
     /// The current revision: 0 after open or create, one more per change.

@@ -117,7 +117,7 @@ struct SaveFailureBanner: View {
         case .otherCredentials:
             L("Changes are not saved: the file was changed elsewhere with a different password or key file, so it cannot be merged.")
         case .cannotMerge:
-            L("Changes are not saved: the file on disk is no longer a database this key opens.")
+            L("Could not merge safely. Keep both copies and review them before replacing either one.")
         case .writeFailed:
             L("Changes could not be saved. The file on disk is unchanged.")
         case .needsUpgrade:
@@ -239,8 +239,8 @@ public struct SaveStateButton: View {
 
     private var helpText: LocalizedStringResource {
         if editor.isSaving { return L("Saving…") }
-        if editor.lastFailure != nil { return L("The last save failed; see the message above the entries.") }
+        if editor.lastFailure != nil { return L("The last save failed. See the message above the entries.") }
         if editor.hasUnsavedChanges { return L("Changes not saved yet") }
-        return L("All changes are saved")
+        return L("Saved to the file. If you use a sync service, check its app for upload status.")
     }
 }

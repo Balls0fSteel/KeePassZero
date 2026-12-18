@@ -56,7 +56,7 @@ public final class DatabaseEditor {
     @ObservationIgnored private let location: @MainActor () throws -> URL
     @ObservationIgnored private let backupKey: String
     @ObservationIgnored private(set) var identity: FileIdentity
-    @ObservationIgnored private var savedRevision: UInt64
+    @ObservationIgnored private var savedRevision: UInt64?
     /// Edits, undos and redos made here (not merges).
     @ObservationIgnored private var localEdits = 0
     @ObservationIgnored private var autoSaveTask: Task<Void, Never>?
@@ -137,7 +137,7 @@ public final class DatabaseEditor {
         scheduleAutoSave()
     }
 
-    private var currentRevision: UInt64 { (try? vault.revision()) ?? savedRevision }
+    private var currentRevision: UInt64 { (try? vault.revision()) ?? savedRevision ?? 0 }
 
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
@@ -308,14 +308,16 @@ public final class DatabaseEditor {
         let editsBefore = localEdits
         do {
             let report = try await offMain {
-                try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+                try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
             }
             identity = newer.identity
             if report.changed { lastMerge = report }
             onMerged?()
-            // With nothing unsaved before and no edit since, the vault now equals the
-            // newer file; otherwise this side's changes still have to be written.
-            if wasSaved, localEdits == editsBefore { savedRevision = currentRevision }
+            // A previously saved local edit can be missing from an incoming copy,
+            // even when the merge adds nothing to the in-memory vault.
+            if wasSaved, localEdits == editsBefore {
+                savedRevision = report.needsWriteBack ? nil : currentRevision
+            }
             changed()
             return true
         } catch VaultError.WrongKey {
@@ -393,14 +395,16 @@ public final class DatabaseEditor {
             let key = Self.unsavedKey(self.backupKey)
             let vault = self.vault
             let now = self.services.now()
-            for item in self.keptChanges.reversed() {
-                guard let data = try? store.restore(item, key: key) else { continue }
+            let pending = self.keptChanges
+            for item in pending.reversed() {
                 do {
+                    let data = try store.restore(item, key: key)
                     let report = try await offMain {
-                        try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+                        try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
                     }
                     if report.changed { self.lastMerge = report }
                 } catch {
+                    self.changed()
                     _ = self.fail(.cannotMerge)
                     return
                 }
@@ -408,8 +412,8 @@ public final class DatabaseEditor {
             self.localEdits += 1  // merged-in edits are this side's: they must be written
             self.changed()
             if await self.runSave() {
-                try? store.deleteAll(key: key)
-                self.keptChanges = []
+                for item in pending { try? store.remove(item, key: key) }
+                self.findKeptChanges()
             }
         }
     }

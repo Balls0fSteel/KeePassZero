@@ -157,6 +157,24 @@ public final class LibraryModel {
         selectedEntryID = id
     }
 
+    var canNavigateMatches: Bool {
+        !isSearching && !searchText.isEmpty && searchMatches != nil
+            && !visibleEntries.isEmpty && editingEntryID == nil
+    }
+
+    /// Walk matches in table order, wrapping at either end. Never use a previous
+    /// query's rows while the replacement search is running.
+    func navigateMatches(backwards: Bool) {
+        guard canNavigateMatches else { return }
+        guard let index = visibleEntries.firstIndex(where: { $0.id == selectedEntryID }) else {
+            selectedEntryID = backwards ? visibleEntries.last?.id : visibleEntries.first?.id
+            return
+        }
+        let count = visibleEntries.count
+        let offset = backwards ? count - 1 : 1
+        selectedEntryID = visibleEntries[(index + offset) % count].id
+    }
+
     /// Runs the search for the current `searchText` now and waits for it. The search field
     /// starts the same work by itself; tests and "find next" await this.
     public func refreshSearch() async {

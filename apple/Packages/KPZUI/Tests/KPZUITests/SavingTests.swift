@@ -104,6 +104,46 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
 }
 
 @MainActor
+@Test func twoOfflineSavesConvergeAfterAnExternalReplacement() async throws {
+    let (a, backupsA) = try scratchCopy()
+    let (b, backupsB) = try scratchCopy()
+    defer {
+        try? FileManager.default.removeItem(at: a.deletingLastPathComponent())
+        try? FileManager.default.removeItem(at: b.deletingLastPathComponent())
+    }
+    let first = TestApp()
+    let second = TestApp()
+    let left = try await openCopy(first, a, backups: backupsA)
+    let right = try await openCopy(second, b, backups: backupsB)
+    let local = try #require(left.editor)
+    let remote = try #require(right.editor)
+    try addEntry(local, title: "Left")
+    try addEntry(remote, title: "Right")
+    #expect(await local.save())
+    #expect(await remote.save())
+    // Both editors are clean when the sync client delivers the sibling file.
+    let incoming = try Data(contentsOf: b)
+    try incoming.write(to: a, options: .atomic)
+    await local.fileChangedElsewhere()
+    let union = try Data(contentsOf: a)
+    try union.write(to: b, options: .atomic)
+    await remote.fileChangedElsewhere()
+    for url in [a, b] {
+        let names = try titles(in: url)
+        #expect(names.contains("Left") && names.contains("Right"))
+        #expect(try Data(contentsOf: url) == union) // no endless rewrites
+    }
+    let key = left.id.uuidString
+    let backup = try #require(try backupsA.list(key: key).first)
+    let restored = a.deletingLastPathComponent().appending(path: "restored.kdbx")
+    try backupsA.restore(backup, key: key).write(to: restored)
+    #expect(try Data(contentsOf: restored) == incoming)
+    #expect(try titles(in: restored).contains("Right"))
+    left.lock()
+    right.lock()
+}
+
+@MainActor
 @Test func aLockKeepsChangesTheFileCannotTake() async throws {
     let (url, backups) = try scratchCopy()
     let t = TestApp()
@@ -159,6 +199,27 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(again.keptChanges.isEmpty)
     #expect(try titles(in: url).contains("Kept Then Merged"))
     #expect(try backups.list(key: DatabaseEditor.unsavedKey(session.id.uuidString)).isEmpty)
+    session.lock()
+}
+
+@MainActor
+@Test func missingRecoveryItemDoesNotDiscardOtherCopies() async throws {
+    let (url, backups) = try scratchCopy()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let original = try Data(contentsOf: url)
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    let key = DatabaseEditor.unsavedKey(session.id.uuidString)
+    try backups.add(original, key: key, keep: 3)
+    try backups.add(original, key: key, keep: 3)
+    editor.findKeptChanges()
+    let missing = try #require(editor.keptChanges.last)
+    try backups.remove(missing, key: key)
+    await editor.mergeKeptChanges()
+    #expect(editor.lastFailure == .cannotMerge)
+    #expect(try backups.list(key: key).count == 1)
+    #expect(try Data(contentsOf: url) == original)
     session.lock()
 }
 

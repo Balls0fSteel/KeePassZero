@@ -476,7 +476,19 @@ proptest! {
         let b_cur: BTreeMap<Uuid, Vec<(String, String)>> =
             b.entries(true).iter().map(|e| (e.entry.id(), fields_of(&b, e.entry))).collect();
 
-        a.merge(&b, ts(BASE + 10_000_000)).unwrap();
+        let bins = (a.recycle_bin(), b.recycle_bin());
+        let distinct_bins = matches!(bins, (Some(x), Some(y))
+            if x != y && a.group(&x).is_some() && b.group(&y).is_some());
+        let groups_before = group_ids(&a);
+        let result = a.merge(&b, ts(BASE + 10_000_000));
+        if distinct_bins {
+            prop_assert_eq!(result.unwrap_err(), kpz_core::EditError::ConflictingRecycleBins);
+            prop_assert!(summary(&a) == a_before);
+            prop_assert!(group_ids(&a) == groups_before);
+            prop_assert!(a.recycle_bin() == bins.0);
+            return Ok(());
+        }
+        result.unwrap();
         prop_assert!(a.duplicate_uuids().is_empty());
 
         let merged_ids: HashSet<Uuid> = a.entries(true).iter().map(|e| e.entry.id()).collect();

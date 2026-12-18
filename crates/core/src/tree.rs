@@ -32,9 +32,12 @@ pub enum EditError {
     StandardField,
     /// The entry has several fields or attachments of that name.
     AmbiguousName,
-    /// A KDBX 3.1 binary pool that cannot move to KDBX 4 form without loss (an attachment
-    /// that did not decode, or unknown content in `Meta/Binaries`).
+    /// Converting or merging the binary pool could lose an attachment.
     CannotConvertPool,
+    /// Only one group can be the recycle bin in a KDBX file.
+    ConflictingRecycleBins,
+    /// The incoming file carries extensions a merge would discard.
+    UnmergeableExtensions,
     /// Groups would nest deeper than [`MAX_GROUP_DEPTH`].
     TooDeep,
     /// No custom icon with that UUID.
@@ -60,9 +63,9 @@ impl std::fmt::Display for EditError {
             EditError::AmbiguousName => {
                 f.write_str("the entry has several fields or attachments of that name")
             }
-            EditError::CannotConvertPool => {
-                f.write_str("the KDBX 3.1 attachments cannot be converted without loss")
-            }
+            EditError::CannotConvertPool => f.write_str("attachments cannot be transferred without loss"),
+            EditError::ConflictingRecycleBins => f.write_str("the copies use different recycle bins"),
+            EditError::UnmergeableExtensions => f.write_str("cannot preserve extensions during merge"),
             EditError::TooDeep => f.write_str("groups would nest too deep"),
             EditError::NoSuchIcon => f.write_str("no such custom icon"),
             EditError::NoSuchVersion => f.write_str("no such history version"),
@@ -431,16 +434,23 @@ impl Vault {
                                 .all(|(k, _)| matches!(k.as_str(), "ID" | "Compressed" | "Protected"))
                     })
             });
+        plain && self.references_convertible()
+    }
+
+    /// Changing pools requires every reference, including those in history, to
+    /// be understood. A malformed Binary survives ordinary same-pool saves as XML.
+    pub(crate) fn references_convertible(&self) -> bool {
         fn refs_ok(e: &Entry) -> bool {
-            e.attachments
-                .iter()
-                .all(|a| a.pool_index.is_some() || a.reference().is_none())
+            !e.unknown.iter().any(|u| u.element.name == "Binary")
+                && e.attachments
+                    .iter()
+                    .all(|a| a.pool_index.is_some() || a.reference().is_none())
                 && e.history.as_ref().is_none_or(|h| h.entries.iter().all(refs_ok))
         }
         fn group_ok(g: &Group) -> bool {
             g.entries.iter().all(refs_ok) && g.groups.iter().all(group_ok)
         }
-        plain && group_ok(&self.file.root.group)
+        group_ok(&self.file.root.group)
     }
 
     /// Bring the binary pool into KDBX 4 form: a KDBX 3.1 vault's `Meta/Binaries` move into

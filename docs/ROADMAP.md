@@ -69,7 +69,8 @@ app is used daily by the owner on a real database with backups on.
 
 - Credential-provider extension: passwords, one-time codes, passkeys (create and sign in).
 - Extension unlock inside its memory limit (quick-unlock design finalised).
-- Opt-in identity store with its explanation; saving new logins and passkeys.
+- Opt-in identity store with its explanation and passkey registration. The Mac extension
+  cannot save new passwords. Browser login saving belongs to M8.
 
 **Done when:** fill works in Safari and in a third-party app for all three credential
 kinds; a passkey made here signs in from KeePassXC and the other way round; the memory
@@ -95,7 +96,7 @@ same database keeps working.
 
 - Whole-app security review; accessibility pass; performance on the large database.
 - String catalogs complete; user documentation; `THIRD-PARTY-NOTICES.md` complete.
-- Release path chosen and working (store or direct download); app icon and artwork.
+- TestFlight clean install and upgrade, Mac App Store release (D21), app icon and artwork.
 
 **Done when:** the release checklist written in this milestone passes and the owner says ship.
 

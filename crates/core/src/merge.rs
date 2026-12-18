@@ -349,12 +349,22 @@ impl Vault {
         // Importing an attachment moves a 3.1 pool to KDBX 4 form; refuse up front when
         // that would lose anything. (Entries cloned before the move keep their pool
         // index; a save writes every `Ref` from it.)
-        if !self.pool_convertible() {
+        if !self.pool_convertible() || !other.references_convertible() {
             return Err(EditError::CannotConvertPool);
         }
+        self.check_extensions(other)?;
 
         let ours = Index::of(self);
         let theirs = Index::of(other);
+        // Choosing either bin by timestamp would turn the other's deleted entries
+        // into live credentials. Refuse before importing any groups or attachments.
+        if let (Some(a), Some(b)) = (self.recycle_bin(), other.recycle_bin())
+            && a != b
+            && ours.groups.contains(&a)
+            && theirs.groups.contains(&b)
+        {
+            return Err(EditError::ConflictingRecycleBins);
+        }
         let mut ambiguous: HashSet<Uuid> = self
             .duplicate_uuids()
             .into_iter()
@@ -482,6 +492,56 @@ impl Vault {
         r.meta_updated = self.merge_meta(other);
 
         Ok(r)
+    }
+
+    /// These containers have no field-level merge rules for extensions. Accept
+    /// incoming extensions only if we already retain them or copy the record whole.
+    fn check_extensions(&self, other: &Vault) -> Result<(), EditError> {
+        fn covered<T: PartialEq>(ours: &[T], theirs: &[T]) -> bool {
+            theirs.is_empty() || ours == theirs
+        }
+        let conflict = EditError::UnmergeableExtensions;
+        if !covered(&self.meta().unknown, &other.meta().unknown)
+            || !covered(&self.meta().attrs, &other.meta().attrs)
+        {
+            return Err(conflict);
+        }
+        if let Some(records) = &other.file.root.deleted_objects {
+            let ours = self.file.root.deleted_objects.as_ref();
+            if !covered(ours.map_or(&[], |d| d.unknown.as_slice()), &records.unknown)
+                || !covered(ours.map_or(&[], |d| d.attrs.as_slice()), &records.attrs)
+            {
+                return Err(conflict);
+            }
+            for record in &records.objects {
+                if record.unknown.is_empty() && record.attrs.is_empty() {
+                    continue;
+                }
+                if record.uuid.is_none()
+                    || self.deleted_objects().iter().any(|d| {
+                        d.uuid == record.uuid
+                            && (!covered(&d.unknown, &record.unknown) || !covered(&d.attrs, &record.attrs))
+                    })
+                {
+                    return Err(conflict);
+                }
+            }
+        }
+        for item in other.entries(true) {
+            let Some(h) = &item.entry.history else { continue };
+            if h.unknown.is_empty() && h.attrs.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self.entry(&item.entry.id()) {
+                let Some(ours) = &existing.history else {
+                    return Err(conflict);
+                };
+                if !covered(&ours.unknown, &h.unknown) || !covered(&ours.attrs, &h.attrs) {
+                    return Err(conflict);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The root group for `id` equal to our root's UUID, else the only group with it.
