@@ -300,3 +300,43 @@ the result. Leave real databases out of the test folder.
 - Attachment **Save as…**: choose the open database, its key file and a file
   in the backups folder as the destination. Each must be refused with a
   message that names no path, and the file must stay unchanged.
+
+## New database, master key and settings
+
+- [ ] **New database.** On the unlock screen choose **New database…** (and
+  Ctrl+Shift+D while unlocked). Try an existing file name, a name without
+  `.kdbx`, two different passwords and both credentials blank: each is refused
+  inside the form with a message, and the form stays open. Create one with a
+  password only and confirm it opens unlocked, **Lock** and unlock again with
+  that password, and check that the file is the only one created.
+- [ ] **Key file.** Create a database with a password and **Create a new key
+  file**. Lock; unlock without the key file (must fail), then with it. Create
+  another with a key file and no password. Choose an existing key file for a
+  third. Try to create a key file over an existing one: refused. Check the
+  other open database was locked first and an open edit blocked the form.
+- [ ] **Change master key.** On a disposable copy choose **Database…** >
+  **Change master key…**. Blank credentials and mismatching passwords are
+  refused. After the change the window keeps working. Lock; the old password
+  must fail and the new one work, the new key file offered. Open the newest
+  `kpz-backup-*.bak` through **Recover…**: it opens with the old password.
+- [ ] **Change master key and sync.** With a OneDrive copy, change the key on
+  one device, then let a change from the second device (made before it saw
+  the new key) arrive: the save must merge or stop with the conflict message,
+  never leave a file neither key opens. A hardware-key database refuses with
+  a message.
+- [ ] **Database settings.** Change name, description, default user name,
+  recycle bin and the history limits; reopen and compare. Switch the key
+  derivation to AES-KDF with 60000 rounds and the cipher to ChaCha20, save,
+  lock, unlock and time it. Enter 513 MiB, 0 iterations or 9999 AES rounds:
+  refused. Leave the dialog untouched and press Save: no write happens
+  (no new backup).
+- [ ] **Empty recycle bin.** Delete an entry and a group, choose **Empty the
+  recycle bin…**, answer No (nothing changes), then Yes. The bin is empty
+  after the save and after a fresh unlock. An empty or missing bin says so.
+- [ ] **Move group.** Move a group with children into another group. Its own
+  subtree, its parent, the recycle bin and the root are not offered; the root
+  and groups in the recycle bin refuse the action. Reopen and compare.
+- [ ] **Screen reader and scaling.** Open each new form with Narrator and at
+  150 percent scaling: every box is announced with its label, the message line
+  is readable, Tab order follows the screen and Esc cancels.
+
