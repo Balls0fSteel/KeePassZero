@@ -34,8 +34,9 @@ by the owner.
 - [ ] Owner hand checks M4, M5, M6; provider trials (OneDrive first, then Google Drive,
   Dropbox, two-device iCloud, Nextcloud); desktop KeePassXC fixtures.
 - [ ] M7 transport: USB HID versus CCID spike, entitlements, App Store acceptability.
-- [ ] M8 on the Mac: install the manifest from the sandbox, launch the proxy from the
-  bundle, connect over an app-group socket.
+- [x] M8 on the Mac: manifest install through an open panel, proxy in the bundle,
+  owner-only app-group socket, pairing, consent and revoke (wave 4). Browser hand
+  checks open ([list](m8-browser.md)).
 - [ ] M9: accessibility pass, large-database UI and memory, string catalogs, guide
   check, hosted CI, App Store metadata, TestFlight clean install and upgrade.
 
@@ -45,8 +46,8 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 
 - [x] Group management, entry and group deletion (recycle bin), move entry (wave 1).
   Moving groups, emptying the bin and undo remain.
-- [ ] Attachments: view, add, save out, remove.
-- [ ] Password generator and strength meter in the editor (the core has both).
+- [x] Attachments: view, add, save out, remove (wave 4). Replace in place remains.
+- [x] Password generator and strength line in the editor (wave 4).
 - [ ] Entry history view and restore; custom fields; tags editing.
 - [ ] Create a new database; change master key; database settings.
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
@@ -78,5 +79,5 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 | 2 | Sonnet | M8 `kpz-browser` protocol crate | merged; proxy, app wiring and black-box checks open |
 | 3 | Sonnet | M8 app wiring: `BrowserApp` over the vault, FFI object, `keepasszero-proxy` | merged |
 | 3 | Sonnet | Indexed merge for large vaults | merged |
-| 4 | Sonnet | Windows generator, strength and attachments | running |
-| 4 | Sonnet | M8 Mac side: socket path, listener, settings, consent prompts, manifest install | running |
+| 4 | Sonnet | Windows generator, strength and attachments | merged; 51 client and 549 workspace tests on Windows |
+| 4 | Sonnet | M8 Mac side: socket path, listener, settings, consent prompts, manifest install | merged; browser hand checks open |

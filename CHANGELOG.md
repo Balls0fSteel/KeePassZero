@@ -2,6 +2,25 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_220922_1797628162: Road to 1.0, wave 4
+
+- **M8 on the Mac:** the proxy computes its socket path from the app group set at build
+  time (`Local.xcconfig` only), so nothing is written into the bundle. An owner-only
+  Unix socket listener in KPZPlatform, off by default. A Browser settings tab with
+  pairing, Revoke and per-request consent sheets (Deny is the default; a timeout
+  refuses). Manifests are installed through an open panel with a kept bookmark. A
+  Run Script phase embeds a universal proxy (user-script sandboxing is off for the
+  app target; to revisit). A browser lock request now saves before locking; the FFI
+  used to drop unsaved edits there.
+- **Windows:** a password generator dialog (characters or passphrase), a live
+  strength line, and attachments (add up to 16 MiB, save as with a warning, remove)
+  through the verified save path. A merge that loses an attachment keeps a draft.
+- Fixed a Unix-only socket-path test that failed on Windows (backslash joins).
+- Mac: 558 Rust tests plus 9 slow, fmt, Clippy, 15 + 71 + 175 Swift tests, unsigned
+  Debug app build. Windows ARM64 VM: 549 workspace tests, 51 client tests on the
+  desktop, clippy for the workspace and the client, release build. Nobody has tried
+  the new Windows dialogs or the browser flow by hand yet.
+
 ## 2026-12-18_214946_1797626986: Road to 1.0, waves 1 to 3 (Sonnet workers)
 
 Sonnet workers built each piece in its own worktree; the orchestrator reviewed every

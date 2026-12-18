@@ -626,6 +626,7 @@ fn associations_are_listed_and_revoked_and_the_browser_is_then_refused() {
 }
 
 #[test]
+#[cfg(unix)] // The socket is the Mac app's (Unix domain socket); Windows joins paths with `\`.
 fn socket_path_is_in_the_container_and_refused_when_too_long() {
     let p = kpz_ffi::browser_socket_path("/tmp/g".into()).unwrap();
     assert_eq!(p, "/tmp/g/kpz-b.sock");

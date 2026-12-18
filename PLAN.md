@@ -4,12 +4,13 @@
 
 ## Now
 
-Updated: 2026-12-18_214946_1797626986
+Updated: 2026-12-18_220922_1797628162
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
 morning: `kpz-hwkey` with FFI (M7 Rust half), `kpz-browser` with FFI and proxy (M8
-engine half), engine budgets and indexed merge (M9), Windows group management.
+engine half and Mac wiring), engine budgets and indexed merge (M9), Windows groups,
+generator and attachments.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -60,7 +61,7 @@ Mac 1.0 remains separate.
 | M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
 | M7 | Hardware keys | Rust and FFI built with a software fake; Mac transport, UI and real-key check open |
-| M8 | Browser support | protocol, FFI and proxy built; Mac wiring in progress; extension check open |
+| M8 | Browser support | built (Mac); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
