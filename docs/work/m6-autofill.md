@@ -111,10 +111,14 @@ synthetic copies first. A tester with Touch ID handles the biometric checks.
 
 A fresh team-signed Debug build of `ff689ea` is in the ignored `build/m6-signed/` folder
 (app and extension share the app group and keychain group; the extension registers on
-first start). Signing notes: the development keychain is unlocked from its password file
-by the owner; with the app group, the app needs its own provisioning profile, fetched by
-`xcodebuild -allowProvisioningUpdates` with the App Store Connect API key (owner's
-approval each time).
+first start). It is installed in `/Applications` and KeePassZero is listed in AutoFill &
+Passwords. Findings: System Settings lists the provider only when the **app** carries the
+AutoFill credential-provider entitlement too, not just the extension (now in
+`KeePassZero-Signed.entitlements`); stale unsigned copies of the extension were removed
+from the plug-in registry first. Signing: a development certificate in the login keychain
+(no unlock step, codesign allowed once); with the app group, each target needs its own
+profile, fetched by `xcodebuild -allowProvisioningUpdates` with the App Store Connect API
+key (owner's approval each time).
 
 | # | Check | Steps | Result |
 |---|---|---|---|
