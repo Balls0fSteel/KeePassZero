@@ -52,6 +52,11 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   when the file stores them unprotected, wherever they sit (also inside elements the model
   keeps as unknown). Other unprotected field values and custom data values are held in
   `Text` (a string wiped on drop).
+- Undo (M5) keeps up to 50 earlier copies of the model per vault, at most 256 MiB of
+  attachment bytes in all. The copies share the vault's session key, so their protected
+  values stay sealed; header and key state never roll back. Key, KDF, cipher and
+  compression changes and any merge that changed something drop the copies, and so does
+  a lock.
 - Locking drops the vault: keys, XML and snapshots. The UI then holds only the file
   reference and the unlock form.
 - Core dumps are disabled for the app and the extension (`hardenProcess()` in the FFI,
@@ -165,8 +170,22 @@ database for exactly that cost. Any running KDF can be cancelled.
    one that appeared meanwhile.
 4. Flush to disk and replace the original atomically, through file coordination on Apple platforms.
 5. Keep rolling backups (count configurable) in the app's container, encrypted as they are.
+   As built (M5, `DatabaseFileWriter`): the temporary file sits in the system's
+   item-replacement directory for the file's volume (a sandboxed app may not create files
+   beside the original), is flushed with `F_FULLFSYNC`, read back and compared byte for
+   byte, then verified by the core; the backup copy is the exact version the change check
+   read; `replaceItemAt` swaps it in. Each step has a test that fails it on purpose.
+   Backups: `Application Support/<app>/Backups/<database id>/`, newest 10 by default.
 6. On any failure the original file is untouched and the user is told what happened; the
    unsaved vault stays open so nothing typed is lost.
+
+Auto-save (on by default) writes two seconds after the last edit. A lock (by hand, idle,
+sleep, screen lock, user switch) and quit save first. When the file cannot take the
+changes (gone, read-only, failing disk), the encrypted bytes, which open only with the
+database's own credentials, are kept beside the backups (`<database id>-unsaved`) so a
+lock never drops an edit; they are offered at the next unlock. A file changed by another
+app or device (`NSFilePresenter`) is merged in at once, and written back when this side
+had unsaved changes.
 
 Merge follows KeePass's synchronize behaviour: objects match by UUID, the newer
 modification time wins per object, the loser goes into the entry's history, moves follow

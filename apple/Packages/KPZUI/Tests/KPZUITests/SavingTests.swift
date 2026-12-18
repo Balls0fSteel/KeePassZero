@@ -138,3 +138,26 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(try !titles(in: url).contains("Undone"))
     session.lock()
 }
+
+@MainActor
+@Test func keptChangesAreOfferedAndMergedAtTheNextUnlock() async throws {
+    let (url, backups) = try scratchCopy()
+    let original = try Data(contentsOf: url)
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Kept Then Merged")
+    try FileManager.default.removeItem(at: url)
+    await session.lockSavingFirst()
+    try original.write(to: url)  // the file is back, without the edit
+
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    let again = try #require(session.editor)
+    #expect(again.keptChanges.count == 1)
+    await again.mergeKeptChanges()
+    #expect(again.keptChanges.isEmpty)
+    #expect(try titles(in: url).contains("Kept Then Merged"))
+    #expect(try backups.list(key: DatabaseEditor.unsavedKey(session.id.uuidString)).isEmpty)
+    session.lock()
+}

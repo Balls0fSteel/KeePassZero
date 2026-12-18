@@ -103,6 +103,10 @@ key black-box against a database KeePassXC protects with a YubiKey, before M7.
   each value's own `Protected` attribute is what the file actually does.
 - KDBX 4.1 added: tags on groups, previous parent group, per-entry quality-check flag,
   custom icon name and modification time, modification time on custom data items.
+- Removing a custom icon (M5) records a `DeletedObject` with the icon's UUID, and a
+  merge does not bring back an icon whose deletion is at or after its last change. Icons
+  stay referenced by history versions, which are not rewritten. Not yet checked
+  black-box against other apps.
 - The master seed and IV are fresh for every save. The KDF seed is renewed on every save
   by default too, as KeePassXC does (observed below); `SaveOptions::renew_kdf_seed` can
   keep it for quick unlock and hardware keys ([BACKLOG.md](BACKLOG.md)).

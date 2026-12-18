@@ -445,6 +445,7 @@ public final class DatabaseSession: Identifiable {
         editor.onChange = { [weak self] in self?.reloadLibrary() }
         self.editor = editor
         editor.startWatching()
+        editor.findKeptChanges()
         state = .unlocked
         unlockForm.reset()
     }

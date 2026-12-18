@@ -272,6 +272,50 @@ public final class DatabaseEditor {
     /// Where changes that could not be written are kept.
     static func unsavedKey(_ backupKey: String) -> String { backupKey + "-unsaved" }
 
+    // MARK: Changes kept at an earlier lock
+
+    /// Changes an earlier lock could not write (newest first); offered after unlock.
+    public private(set) var keptChanges: [BackupItem] = []
+
+    /// Looks for changes kept at an earlier lock (after unlock).
+    func findKeptChanges() {
+        guard let store = services.backupStore() else { return }
+        keptChanges = (try? store.list(key: Self.unsavedKey(backupKey))) ?? []
+    }
+
+    /// Merges every kept copy into the vault (they open with this database's key), then
+    /// saves; the copies are deleted once the file holds them.
+    public func mergeKeptChanges() async {
+        guard let store = services.backupStore(), !keptChanges.isEmpty else { return }
+        let key = Self.unsavedKey(backupKey)
+        let vault = vault
+        let now = services.now()
+        for item in keptChanges.reversed() {
+            guard let data = try? store.restore(item, key: key) else { continue }
+            do {
+                let report = try await offMain {
+                    try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+                }
+                if report.changed { lastMerge = report }
+            } catch {
+                _ = fail(.cannotMerge)
+                return
+            }
+        }
+        changed()
+        if await save() || !hasUnsavedChanges {
+            try? store.deleteAll(key: key)
+            keptChanges = []
+        }
+    }
+
+    /// Deletes the kept copies without merging them.
+    public func discardKeptChanges() {
+        guard let store = services.backupStore() else { return }
+        try? store.deleteAll(key: Self.unsavedKey(backupKey))
+        keptChanges = []
+    }
+
     /// Stops watching and saving. The session locks the vault.
     func discard() {
         discarded = true
