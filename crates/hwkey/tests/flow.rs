@@ -173,3 +173,28 @@ fn without_a_hardware_key_the_composite_key_is_unchanged() {
     let bytes = vault.save(&base(), &VaultSaveOptions::default()).unwrap();
     assert!(Vault::open(&bytes, &base()).is_ok());
 }
+
+#[test]
+fn an_argon2_salt_that_is_not_32_bytes_is_refused_before_the_device_is_asked() {
+    let mut kdf = Kdf::new_argon2id(8 << 20, 1, 1).unwrap();
+    if let Kdf::Argon2 { salt, .. } = &mut kdf {
+        salt.truncate(16);
+    }
+    let dev = SoftwareKey::new(SECRET);
+    let err = prepare_save(&base(), &kdf, false, &dev, None).unwrap_err();
+    assert!(matches!(err, HwKeyError::UnsupportedChallenge));
+    assert!(dev.challenges_asked().is_empty());
+}
+
+#[test]
+fn the_open_proof_accepts_the_same_device_and_refuses_another() {
+    use kpz_hwkey::unlock_key_with_proof;
+    let dev = SoftwareKey::new(SECRET);
+    let vault = new_vault(Kdf::new_aes(10).unwrap());
+    let (bytes, _) = save(&vault, &dev).unwrap();
+    let header = kpz_kdbx::read_header(&bytes).unwrap();
+    let (_, proof) = unlock_key_with_proof(&base(), &header, &dev).unwrap();
+    proof.check(&dev).unwrap();
+    let other = SoftwareKey::new(b"another-slot-secret");
+    assert!(matches!(proof.check(&other), Err(HwKeyError::Mismatch)));
+}

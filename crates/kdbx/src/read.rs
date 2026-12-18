@@ -182,6 +182,9 @@ fn open4(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadO
         .get(used..)
         .ok_or(Error::damaged("inner header: truncated"))?;
     let key = crate::secret::SessionKey::new()?;
+    // The inner header's binaries were copied out of the payload: held next to it while the
+    // XML is parsed, so charge them too (the attachments' bytes are most of that header).
+    budget.charge(used)?;
     let base = budget.used();
     let document = crate::xml::parse_budgeted(xml, &mut stream, &key, &mut budget)?;
     budget.release(base);
@@ -306,28 +309,40 @@ pub fn gunzip_budgeted(data: &[u8], limit: usize, budget: &mut MemoryBudget) -> 
 
 fn gunzip_inner(data: &[u8], limit: usize, budget: &mut MemoryBudget) -> Result<SecretBytes> {
     let mut decoder = flate2::read::GzDecoder::new(data);
-    let mut out = SecretBytes::new(Vec::with_capacity(
-        data.len().saturating_mul(4).max(4096).min(limit),
-    ));
+    // Nothing is allocated before it is charged: the buffer grows by doubling (never beyond
+    // `limit`), and each growth charges the NEW capacity first. `reserved` is what the budget
+    // holds for the buffer; the unused part is given back at the end.
+    let mut out = SecretBytes::new(Vec::new());
+    let mut reserved = 0usize;
     let mut chunk = Zeroizing::new([0u8; 64 * 1024]);
     loop {
         let n = decoder
             .read(chunk.as_mut_slice())
             .map_err(|_| Error::damaged("gzip"))?;
+        let len = out.len();
         if n == 0 {
+            budget.release(reserved.saturating_sub(len));
             return Ok(out);
         }
-        let len = out.len();
         if len.saturating_add(n) > limit {
+            budget.release(reserved);
             return Err(Error::LimitExceeded("payload"));
         }
-        budget.charge(n)?;
-        if len + n > out.as_mut_vec().capacity() {
+        if len + n > reserved {
+            let wanted = (len + n)
+                .max(len.saturating_mul(2))
+                .max(4096)
+                .min(limit)
+                .max(len + n);
+            if let Err(e) = budget.charge(wanted - reserved) {
+                budget.release(reserved);
+                return Err(e);
+            }
             // Grow by hand: copy into a larger buffer and let the old one be wiped on drop.
-            let wanted = (len + n).max(len.saturating_mul(2)).min(limit);
             let mut bigger = Vec::with_capacity(wanted);
             bigger.extend_from_slice(out.as_bytes());
             out = SecretBytes::new(bigger);
+            reserved = wanted;
         }
         out.as_mut_vec()
             .extend_from_slice(chunk.get(..n).unwrap_or_default());
@@ -385,6 +400,35 @@ mod tests {
             32 << 20
         );
         assert_eq!(roomy.used(), 32 << 20);
+    }
+
+    #[test]
+    fn gunzip_charges_before_it_allocates() {
+        // Incompressible input is about as large as its output; a budget below the output
+        // refuses it at the first growth, and what the stream held is given back.
+        let mut x = 0x2545_f491u32;
+        let data: Vec<u8> = (0..200_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x.to_le_bytes()[0]
+            })
+            .collect();
+        let gz = gzip(&data);
+        let mut tight = MemoryBudget::new(1000);
+        assert_eq!(
+            gunzip_budgeted(&gz, MAX_PAYLOAD, &mut tight).unwrap_err(),
+            Error::LimitExceeded("memory")
+        );
+        assert_eq!(tight.used(), 0);
+        // A budget that holds the output succeeds and ends charged for exactly the output.
+        let mut roomy = MemoryBudget::new(1 << 20);
+        assert_eq!(
+            gunzip_budgeted(&gz, MAX_PAYLOAD, &mut roomy).unwrap().len(),
+            data.len()
+        );
+        assert_eq!(roomy.used(), data.len());
     }
 
     #[test]

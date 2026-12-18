@@ -89,3 +89,7 @@ was not done in this pass.
 
 - `CompositeKey::from_composed` (quick unlock) cannot be combined with a per-save response:
   the composed value is final. A hardware-key database needs the base parts kept.
+
+## Security review fixes (F)
+- `kpz_hwkey::OpenProof`: keyed hash (random per-session salt, SHA-256) of the open-time challenge and response. `unlock_key_with_proof` returns it; `HwState.proof` keeps it; `save_hardware` calls `proof.check(device)` before the first save of the session and after any device error (`proof_checked` reset), so another device or a non-deterministic one gives `VaultError::HardwareKeyMismatch` (new variant; Swift bindings must be regenerated and any exhaustive `switch` on `VaultError` gets a case) and nothing is written. A created database takes its proof from the first save. Cost: one extra touch before the first save of an opened database. Limit: a swap with no device error in between is not noticed within the session.
+- An Argon2 salt (or any challenge) that is not 32 bytes: `HwKeyError::UnsupportedChallenge` -> `VaultError::Unsupported`, before the device is asked (unverified convention, see the hand check).

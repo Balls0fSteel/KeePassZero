@@ -286,3 +286,71 @@ fn merge_of_a_copy_with_another_seed_asks_the_device_for_that_seed() {
     // The merged session saves with a fresh response.
     assert_eq!(titles(&open(&save(&a).unwrap(), "pw", &dev).unwrap()), 1);
 }
+
+// ---------------------------------------------------------------- review fixes
+
+/// A device whose slot secret can be exchanged: another key plugged into the same port.
+struct Swappable(std::sync::Mutex<SoftwareKey>);
+
+impl Swappable {
+    fn new(secret: &[u8]) -> Arc<Self> {
+        Arc::new(Swappable(std::sync::Mutex::new(SoftwareKey::new(secret))))
+    }
+    fn swap_to(&self, secret: &[u8]) {
+        *self.0.lock().unwrap() = SoftwareKey::new(secret);
+    }
+}
+
+impl HardwareKey for Swappable {
+    fn respond(&self, challenge: Vec<u8>) -> Result<Vec<u8>, HardwareKeyError> {
+        let r = self
+            .0
+            .lock()
+            .unwrap()
+            .respond(&challenge)
+            .map_err(|_| HardwareKeyError::Failed)?;
+        Ok(r.as_bytes().to_vec())
+    }
+}
+
+#[test]
+fn another_device_cannot_save_into_an_opened_database() {
+    let dev = Fake::new(SECRET);
+    let bytes = save(&new_vault(&dev)).unwrap();
+    let swap = Swappable::new(SECRET);
+    let d: Arc<dyn HardwareKey> = swap.clone();
+    let v = Vault::open_with_hardware_key(bytes.clone(), password("pw"), d, None).unwrap();
+    add_titled(&v);
+    let revision = v.revision().unwrap();
+
+    // The user plugs in another key (or the device is not deterministic): the save is
+    // refused and nothing is produced, instead of re-keying the file to the other secret.
+    swap.swap_to(b"another-slot-secret");
+    assert_eq!(
+        v.save(SaveOptions::default(), None).unwrap_err(),
+        VaultError::HardwareKeyMismatch
+    );
+    assert_eq!(v.revision().unwrap(), revision);
+    assert_eq!(titles(&v), 1, "the edit is still in memory");
+
+    // The right key again: the save goes through and opens with the original secret.
+    swap.swap_to(SECRET);
+    let saved = save(&v).unwrap();
+    assert_eq!(titles(&open(&saved, "pw", &dev).unwrap()), 1);
+}
+
+#[test]
+fn a_device_error_makes_the_next_save_check_again() {
+    let dev = Fake::new(SECRET);
+    let d: Arc<dyn HardwareKey> = dev.clone();
+    let v = Vault::create_with_hardware_key(settings(), password("pw"), d, NOW).unwrap();
+    save(&v).unwrap();
+    dev.unplug();
+    assert_eq!(
+        v.save(SaveOptions::default(), None).unwrap_err(),
+        VaultError::HardwareKeyMissing
+    );
+    // After the error the open-time answer is asked again; the same key passes.
+    dev.plug();
+    save(&v).unwrap();
+}

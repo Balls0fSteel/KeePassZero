@@ -48,6 +48,10 @@ pub enum VaultError {
     HardwareKeyNotTouched,
     /// The hardware key gave an unusable answer, or failed in another way.
     HardwareKeyFailed,
+    /// The hardware key answered the open-time challenge differently now (another device or
+    /// slot secret, or a device that is not deterministic). Nothing was saved: a save would
+    /// have changed the database's key.
+    HardwareKeyMismatch,
     /// A failure of the system (random generator) or a bug.
     Internal,
 }
@@ -73,6 +77,7 @@ impl std::fmt::Display for VaultError {
             VaultError::HardwareKeyTimeout => "the hardware key did not answer in time",
             VaultError::HardwareKeyNotTouched => "the hardware key was not touched",
             VaultError::HardwareKeyFailed => "the hardware key failed",
+            VaultError::HardwareKeyMismatch => "the hardware key is not the one that opened this database",
             VaultError::Internal => "internal error",
         })
     }
@@ -175,7 +180,8 @@ impl From<kpz_hwkey::HwKeyError> for VaultError {
             H::TouchNotGiven => VaultError::HardwareKeyNotTouched,
             H::Cancelled => VaultError::Cancelled,
             H::BadResponse => VaultError::HardwareKeyFailed,
-            H::UnsupportedFormat => VaultError::Unsupported,
+            H::UnsupportedFormat | H::UnsupportedChallenge => VaultError::Unsupported,
+            H::Mismatch => VaultError::HardwareKeyMismatch,
             H::Kdbx(k) => k.into(),
             // Variants added later.
             _ => VaultError::Internal,

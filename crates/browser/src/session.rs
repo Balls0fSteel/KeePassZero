@@ -1,12 +1,12 @@
 //! One browser connection: key exchange, the encrypted envelope, and the actions.
 
-use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app::{AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, PairingDecision, SaveLogin};
 use crate::crypto::{KEY_LEN, KeyPair, NONCE_LEN, NonceBytes, increment_nonce};
@@ -73,8 +73,10 @@ pub struct Session {
     client_key: Option<[u8; KEY_LEN]>,
     seen: HashSet<NonceBytes>,
     order: VecDeque<NonceBytes>,
-    /// Association names proven in this session (by `associate` or `test-associate`).
-    verified: BTreeSet<String>,
+    /// Associations proven in this session (by `associate` or `test-associate`): name and
+    /// the identification key proven under it. Every use re-checks the key against the
+    /// association stored now, so a revoked or replaced pairing loses its rights at once.
+    verified: BTreeMap<String, [u8; KEY_LEN]>,
 }
 
 impl Session {
@@ -90,7 +92,7 @@ impl Session {
             client_key: None,
             seen: HashSet::new(),
             order: VecDeque::new(),
-            verified: BTreeSet::new(),
+            verified: BTreeMap::new(),
         }
     }
 
@@ -148,7 +150,7 @@ impl Session {
         let reply_nonce = increment_nonce(&nonce);
         self.remember(reply_nonce);
 
-        let inner = match serde_json::from_slice::<Value>(&plain) {
+        let mut inner = match serde_json::from_slice::<Value>(&plain) {
             Ok(Value::Object(m)) => m,
             _ => return error_reply(&action, ErrorCode::BadRequest, Some(reply_nonce)),
         };
@@ -171,12 +173,20 @@ impl Session {
             "lock-database" => self.lock_database(app),
             _ => Err(Failure(ErrorCode::UnknownAction)),
         };
+        // The request's JSON tree can hold a password (`set-login`): wipe its strings now.
+        // What remains in memory: serde_json's own parse buffers and the copies the OS and
+        // the socket layer make, which we do not control.
+        wipe_map(&mut inner);
         match result {
             Ok(mut body) => {
                 body.insert("version".into(), json!(PROTOCOL_VERSION));
                 body.insert("success".into(), json!("true"));
                 body.insert("nonce".into(), json!(STANDARD.encode(reply_nonce)));
-                let Ok(bytes) = serde_json::to_vec(&Value::Object(body)).map(Zeroizing::new) else {
+                let mut body = Value::Object(body);
+                let bytes = serde_json::to_vec(&body).map(Zeroizing::new);
+                // The reply tree holds passwords and codes: wipe it once serialized.
+                wipe(&mut body);
+                let Ok(bytes) = bytes else {
                     return error_reply(&action, ErrorCode::Failed, Some(reply_nonce));
                 };
                 match self.keys.seal(&client_key, &reply_nonce, &bytes) {
@@ -201,12 +211,16 @@ impl Session {
         ) else {
             return error_reply(action, ErrorCode::BadRequest, None);
         };
-        // A new key exchange starts the session over.
+        // A request nonce is never accepted twice, also not across key exchanges: the
+        // memory is kept so that a captured message cannot be replayed after a new
+        // `change-public-keys` with the same client key.
+        if self.seen.contains(&nonce) {
+            return error_reply(action, ErrorCode::CannotDecrypt, None);
+        }
+        // A new key exchange starts the session over (rights are proven again).
         self.client_key = Some(key);
         self.client_id = Some(id.to_owned());
         self.verified.clear();
-        self.seen.clear();
-        self.order.clear();
         let reply_nonce = increment_nonce(&nonce);
         self.remember(nonce);
         self.remember(reply_nonce);
@@ -240,7 +254,7 @@ impl Session {
             _ => return Err(Failure(ErrorCode::AssociationFailed)),
         };
         app.store_association(&name, id_key)?;
-        self.verified.insert(name.clone());
+        self.verified.insert(name.clone(), id_key);
         Ok(obj([("id", json!(name)), ("hash", json!(hash))]))
     }
 
@@ -248,8 +262,8 @@ impl Session {
         let id = str_of(inner, "id").unwrap_or_default();
         let key = str_of(inner, "key").and_then(b64_array::<KEY_LEN>);
         match (app.association(id), key) {
-            (Some(stored), Some(given)) if stored == given => {
-                self.verified.insert(id.to_owned());
+            (Some(stored), Some(given)) if ct_eq(&stored, &given) => {
+                self.verified.insert(id.to_owned(), given);
                 Ok(obj([("id", json!(id)), ("hash", json!(hash))]))
             }
             _ => Err(Failure(ErrorCode::AssociationFailed)),
@@ -266,8 +280,8 @@ impl Session {
             else {
                 continue;
             };
-            if app.association(id) == Some(key) {
-                self.verified.insert(id.to_owned());
+            if app.association(id).is_some_and(|stored| ct_eq(&stored, &key)) {
+                self.verified.insert(id.to_owned(), key);
                 return Some(id.to_owned());
             }
         }
@@ -311,7 +325,7 @@ impl Session {
         // `set-login` names the association but carries no key, so it must have been
         // proven earlier in this session and must still exist.
         let id = str_of(inner, "id").unwrap_or_default();
-        if !self.verified.contains(id) || app.association(id).is_none() {
+        if !self.is_verified(app, id) {
             return Err(Failure(ErrorCode::AssociationFailed));
         }
         let field = |k: &str| {
@@ -320,6 +334,11 @@ impl Session {
                 .unwrap_or_default()
                 .to_owned()
         };
+        // A page must not store a reference to another entry (`{REF:...}`): filling it later
+        // would hand over that entry's value.
+        if has_ref(&field("login")) || has_ref(&field("password")) {
+            return Err(Failure(ErrorCode::BadRequest));
+        }
         let login = SaveLogin {
             url: url.to_owned(),
             submit_url: field("submitUrl"),
@@ -339,11 +358,20 @@ impl Session {
         ]))
     }
 
+    /// `name` was proven in this session and the stored association still holds the same
+    /// key (not revoked, not replaced by a re-pairing under the same name).
+    fn is_verified(&self, app: &dyn BrowserApp, name: &str) -> bool {
+        match (self.verified.get(name), app.association(name)) {
+            (Some(proven), Some(stored)) => ct_eq(proven, &stored),
+            _ => false,
+        }
+    }
+
     /// Any association proven in this session (the lowest name, for a stable choice).
     fn any_verified(&self, app: &dyn BrowserApp) -> Result<String, Failure> {
         self.verified
-            .iter()
-            .find(|n| app.association(n).is_some())
+            .keys()
+            .find(|n| self.is_verified(app, n))
             .cloned()
             .ok_or(Failure(ErrorCode::AssociationFailed))
     }
@@ -359,11 +387,15 @@ impl Session {
 
     fn get_totp(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>) -> Reply {
         let assoc = self.any_verified(app)?;
+        // A code is bound to a site and an entry: the request must name the page's URL, the
+        // consent names that site, and the app only answers for an entry that matches it.
+        let url = str_of(inner, "url").unwrap_or_default();
+        let site = site_of(url).ok_or(Failure(ErrorCode::NoUrl))?;
         let uuid = str_of(inner, "uuid")
             .filter(|s| !s.is_empty() && s.len() <= MAX_NAME)
             .ok_or(Failure(ErrorCode::BadRequest))?;
-        ask(app, ConsentKind::Totp, "", &assoc)?;
-        let code = app.totp(uuid)?;
+        ask(app, ConsentKind::Totp, &site, &assoc)?;
+        let code = app.totp(url, uuid)?;
         Ok(obj([("totp", json!(code.as_str()))]))
     }
 
@@ -423,22 +455,40 @@ fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= MAX_NAME && !n.chars().any(char::is_control)
 }
 
-/// `scheme://host[:port]` in lower case, for http(s) pages only.
+/// `scheme://host[:port]` in lower case, for http(s) pages only. Parsed by the URL matcher
+/// of `kpz-core`, so the consent prompt and the match always agree on the host.
 fn site_of(url: &str) -> Option<String> {
-    if url.is_empty() || url.len() > MAX_URL || url.chars().any(|c| c.is_control() || c == ' ') {
+    if url.is_empty() || url.len() > MAX_URL {
         return None;
     }
-    let (scheme, rest) = url.split_once("://")?;
-    let scheme = scheme.to_ascii_lowercase();
-    if scheme != "http" && scheme != "https" {
-        return None;
+    kpz_core::site_of(url)
+}
+
+/// Whether `text` holds a `{REF:` placeholder (any case).
+fn has_ref(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("{ref:")
+}
+
+/// Constant-time equality of two keys.
+///
+/// Keys here are public identification keys, but a compare that does not stop at the first
+/// difference costs nothing. (A plain loop, not the `subtle` crate, so no new direct dependency.)
+fn ct_eq(a: &[u8; KEY_LEN], b: &[u8; KEY_LEN]) -> bool {
+    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+fn wipe_map(m: &mut Map<String, Value>) {
+    m.values_mut().for_each(wipe);
+}
+
+/// Overwrite every string inside `v` with zeros before it is dropped.
+fn wipe(v: &mut Value) {
+    match v {
+        Value::String(s) => s.zeroize(),
+        Value::Array(a) => a.iter_mut().for_each(wipe),
+        Value::Object(m) => m.values_mut().for_each(wipe),
+        _ => {}
     }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    if authority.is_empty() {
-        return None;
-    }
-    Some(format!("{scheme}://{}", authority.to_ascii_lowercase()))
 }
 
 #[cfg(test)]

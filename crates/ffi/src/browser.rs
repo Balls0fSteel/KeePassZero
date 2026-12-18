@@ -25,7 +25,7 @@ use kpz_browser::{
     association_custom_data_key, decode_association_value, encode_association_value,
 };
 use kpz_core::generator::{self, CharsetProfile, Profile};
-use kpz_core::{EntryChange, FieldValue, MatchOptions, Timestamp, Uuid};
+use kpz_core::{EntryChange, FieldValue, MatchLevel, MatchOptions, Timestamp, Uuid};
 use kpz_kdbx::secret::{SecretString, Text};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
@@ -44,7 +44,7 @@ pub enum BrowserConsentKind {
     Fill,
     /// Create or change an entry for a site.
     Save,
-    /// Give the one-time code of an entry (the site is empty then).
+    /// Give the one-time code of an entry of the page's site.
     Totp,
 }
 
@@ -79,7 +79,7 @@ pub trait BrowserHost: Send + Sync {
     /// fingerprint.
     fn approve_pairing(&self, fingerprint: String) -> Result<Option<String>, BrowserHostError>;
 
-    /// Allow this request? `site` is `scheme://host[:port]` (empty for `Totp`);
+    /// Allow this request? `site` is `scheme://host[:port]` (for `Totp` too: the page's site);
     /// `association` is the pairing the request came in under.
     fn consent(
         &self,
@@ -224,11 +224,33 @@ fn value_for(v: &kpz_core::Vault, entry: &Uuid, field: &str, value: &str) -> Fie
     }
 }
 
-/// An entry that exists, is not in the recycle bin, and matches `url`.
+/// What a browser request may see: entries of the same host as the page (and the same port
+/// when both give one), which is what the consent prompt names. The default matcher level
+/// (any subdomain of the registrable domain) would hand `bank.example.com`'s login to a
+/// page on `blog.example.com`.
+fn site_options() -> MatchOptions {
+    MatchOptions {
+        include_recycle_bin: false,
+        min_level: Some(MatchLevel::Host),
+    }
+}
+
+/// An entry that exists, is not in the recycle bin, and matches `url` at [`site_options`].
 fn matching_entry(v: &kpz_core::Vault, id: &Uuid, url: &str) -> bool {
-    v.match_url(url, &MatchOptions::default())
-        .iter()
-        .any(|m| &m.entry == id)
+    v.match_url(url, &site_options()).iter().any(|m| &m.entry == id)
+}
+
+/// A field's value for the browser. Text with a `{REF:` placeholder comes back literally:
+/// resolving it would let a page that saved `{REF:P@T:Bank}` read another entry's password.
+/// (Entries that rely on references therefore fill their literal text; documented in
+/// SECURITY_DESIGN.md.) Everything else is resolved as usual.
+fn browser_text(v: &kpz_core::Vault, id: &Uuid, field: &str) -> Option<Zeroizing<String>> {
+    let raw = v.reveal(id, field)?;
+    if raw.as_str().to_ascii_lowercase().contains("{ref:") {
+        return Some(Zeroizing::new(raw.as_str().to_owned()));
+    }
+    v.resolve(id, field)
+        .map(|s| Zeroizing::new(s.as_str().to_owned()))
 }
 
 impl VaultApp<'_> {
@@ -316,19 +338,19 @@ impl BrowserApp for VaultApp<'_> {
         let at = now();
         self.vault
             .read_core(|v| {
-                v.match_url(url, &MatchOptions::default())
+                v.match_url(url, &site_options())
                     .into_iter()
                     .filter_map(|m| {
                         let entry = v.entry(&m.entry)?;
                         if entry.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at) {
                             return None;
                         }
-                        let text = |field: &str| v.resolve(&m.entry, field).map(|s| s.as_str().to_owned());
+                        let text = |field: &str| browser_text(v, &m.entry, field);
                         Some(Login {
                             uuid: m.entry.to_string(),
-                            name: text("Title").unwrap_or_default(),
-                            login: text("UserName").unwrap_or_default(),
-                            password: Zeroizing::new(text("Password").unwrap_or_default()),
+                            name: text("Title").map(|t| (*t).clone()).unwrap_or_default(),
+                            login: text("UserName").map(|t| (*t).clone()).unwrap_or_default(),
+                            password: text("Password").unwrap_or_default(),
                             expired: false,
                         })
                     })
@@ -431,13 +453,13 @@ impl BrowserApp for VaultApp<'_> {
         Ok(Zeroizing::new(secret.as_str().to_owned()))
     }
 
-    fn totp(&mut self, uuid: &str) -> Result<Zeroizing<String>, AppError> {
+    fn totp(&mut self, url: &str, uuid: &str) -> Result<Zeroizing<String>, AppError> {
         let id = Uuid::from_hex(uuid).ok_or(AppError::NotFound)?;
         let at = now();
         self.vault
             .read_core(|v| {
-                let live = v.entries(false).iter().any(|i| i.entry.id() == id);
-                if !live {
+                // Bound to the site the user consented for: an entry of another site is "not found".
+                if !matching_entry(v, &id, url) {
                     return Err(AppError::NotFound);
                 }
                 match v.otp(&id, at) {

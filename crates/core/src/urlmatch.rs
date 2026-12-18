@@ -476,6 +476,23 @@ pub fn host_of(url: &str) -> Option<String> {
     parse(url, Side::Stored).map(|p| p.host)
 }
 
+/// `scheme://host[:port]` of an `http` or `https` page URL, parsed with exactly the rules
+/// [`Vault::match_url`] uses for a request (so `https://good.com\@evil.com/` names the
+/// same host here and there). The scheme must be present; the port appears only when the
+/// URL gives one. `None` for other schemes and for URLs the matcher refuses. Browser
+/// consent prompts name this site.
+pub fn site_of(url: &str) -> Option<String> {
+    let p = parse(url, Side::Request)?;
+    let scheme = p.scheme?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    Some(match p.port {
+        Some(port) => format!("{scheme}://{}:{port}", p.host),
+        None => format!("{scheme}://{}", p.host),
+    })
+}
+
 /// The registrable domain (public suffix plus one label) of `host`, in ASCII form;
 /// `None` for an IP address, a bare public suffix or a single-label host. Private-section
 /// suffixes (`github.io`, `blogspot.com`) count as public suffixes. `host` is a bare host

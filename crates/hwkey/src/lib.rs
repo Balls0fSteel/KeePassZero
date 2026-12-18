@@ -19,7 +19,10 @@ mod flow;
 mod software;
 
 pub use device::{ChallengeResponse, HwKeyError, RESPONSE_LEN, Response};
-pub use flow::{SaveKeys, challenge_for_kdf, key_part, prepare_save, unlock_key, unlock_key_for_header};
+pub use flow::{
+    OpenProof, SaveKeys, challenge_for_kdf, key_part, prepare_save, unlock_key, unlock_key_for_header,
+    unlock_key_with_proof,
+};
 pub use software::SoftwareKey;
 
 pub type Result<T> = std::result::Result<T, HwKeyError>;

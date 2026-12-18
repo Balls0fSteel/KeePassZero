@@ -386,11 +386,12 @@ private final class FakeKey: HardwareKey, @unchecked Sendable {
     let reopened = try Vault.openWithHardwareKey(
         bytes: bytes, credentials: .password("pw"), device: key)
     #expect(try reopened.usesHardwareKey())
-    // A save asks the device again, for the renewed seed.
+    // The first save of an opened database repeats the open-time challenge (proof that the
+    // same device is still there), then asks for the renewed seed.
     let next = try reopened.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: true))
     try reopened.verifySaved(bytes: next)
-    #expect(key.asked.count == 3)
-    #expect(Set(key.asked).count == 2)  // the open re-asked the first seed, the save a new one
+    #expect(key.asked.count == 4)
+    #expect(Set(key.asked).count == 2)  // the open and the proof used the first seed, the save a new one
 
     // No device: typed error, and a quick-unlock request is refused.
     key.setPlugged(false)

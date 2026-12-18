@@ -22,6 +22,73 @@ pub fn challenge_for_kdf(kdf: &Kdf) -> Vec<u8> {
     }
 }
 
+/// Length of every challenge this crate sends: the 32-byte AES-KDF seed or Argon2 salt.
+const CHALLENGE_LEN: usize = 32;
+
+/// [`challenge_for_kdf`], refusing a challenge that is not 32 bytes (an Argon2 salt of
+/// another length): how a device and KeePassXC treat that is unverified (M7 hand check), so
+/// no hardware key is used with it (`UnsupportedChallenge`) before the device is asked.
+fn checked_challenge(kdf: &Kdf) -> Result<Vec<u8>> {
+    let c = challenge_for_kdf(kdf);
+    if c.len() == CHALLENGE_LEN {
+        Ok(c)
+    } else {
+        Err(HwKeyError::UnsupportedChallenge)
+    }
+}
+
+/// Proof of the device that opened the database: a keyed hash of the open-time challenge
+/// and response, kept for the session. Before the first save the device is asked the same
+/// challenge again ([`OpenProof::check`]); another device, another slot secret or a
+/// non-deterministic one would otherwise re-key the file on that save without a word.
+///
+/// The key is a random per-session salt; the response itself is not kept.
+pub struct OpenProof {
+    salt: [u8; 32],
+    challenge: Vec<u8>,
+    tag: [u8; 32],
+}
+
+impl OpenProof {
+    fn new(challenge: &[u8], response: &Response) -> Result<Self> {
+        let salt = kpz_kdbx::crypto::random::bytes::<32>()?;
+        let tag = Self::tag_of(&salt, challenge, response);
+        Ok(OpenProof {
+            salt,
+            challenge: challenge.to_vec(),
+            tag,
+        })
+    }
+
+    fn tag_of(salt: &[u8; 32], challenge: &[u8], response: &Response) -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(salt);
+        h.update(challenge);
+        h.update(response.as_bytes());
+        h.finalize().into()
+    }
+
+    /// Ask `device` the open-time challenge again. `Mismatch` when the answer differs;
+    /// device errors pass through.
+    pub fn check(&self, device: &dyn ChallengeResponse) -> Result<()> {
+        let response = device.respond(&self.challenge)?;
+        let tag = Self::tag_of(&self.salt, &self.challenge, &response);
+        // Constant time, though the tag is no secret worth a timing attack.
+        let diff = tag.iter().zip(self.tag.iter()).fold(0u8, |a, (x, y)| a | (x ^ y));
+        if diff == 0 {
+            Ok(())
+        } else {
+            Err(HwKeyError::Mismatch)
+        }
+    }
+}
+
+impl std::fmt::Debug for OpenProof {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenProof(..)")
+    }
+}
+
 /// The 32-byte composite-key part a response becomes. THE one place that decides how a
 /// response enters the key: SHA-256 of the 20 response bytes, appended to the composite
 /// key after the password and key-file parts ([`CompositeKey::with_part`]).
@@ -33,14 +100,15 @@ pub fn key_part(response: &Response) -> Key32 {
     Zeroizing::new(Sha256::digest(response.as_bytes()).into())
 }
 
-/// `base` plus the response part for `challenge`.
+/// `base` plus the response part for `challenge`, and the proof of that answer.
 fn with_response(
     base: &CompositeKey,
     challenge: &[u8],
     device: &dyn ChallengeResponse,
-) -> Result<CompositeKey> {
+) -> Result<(CompositeKey, OpenProof)> {
     let response = device.respond(challenge)?;
-    Ok(base.clone().with_part(key_part(&response)))
+    let proof = OpenProof::new(challenge, &response)?;
+    Ok((base.clone().with_part(key_part(&response)), proof))
 }
 
 /// The key that opens the database whose header is `header`: `base` (password, key file)
@@ -51,10 +119,19 @@ pub fn unlock_key_for_header(
     header: &OuterHeader,
     device: &dyn ChallengeResponse,
 ) -> Result<CompositeKey> {
+    unlock_key_with_proof(base, header, device).map(|(key, _)| key)
+}
+
+/// [`unlock_key_for_header`] plus the [`OpenProof`] to keep for the session.
+pub fn unlock_key_with_proof(
+    base: &CompositeKey,
+    header: &OuterHeader,
+    device: &dyn ChallengeResponse,
+) -> Result<(CompositeKey, OpenProof)> {
     if header.version.major < 4 {
         return Err(HwKeyError::UnsupportedFormat);
     }
-    with_response(base, &challenge_for_kdf(&header.kdf), device)
+    with_response(base, &checked_challenge(&header.kdf)?, device)
 }
 
 /// [`unlock_key_for_header`] reading the header from the database bytes.
@@ -69,6 +146,9 @@ pub struct SaveKeys {
     pub derived: DerivedKey,
     /// `base` plus the response for the renewed seed: opens the file the save writes.
     pub composite: CompositeKey,
+    /// Proof of the device's answer to the NEW seed: the session keeps it when it has none
+    /// yet (a database created in this session).
+    pub proof: OpenProof,
 }
 
 impl std::fmt::Debug for SaveKeys {
@@ -97,7 +177,11 @@ pub fn prepare_save(
         kdf.renew_seed()?;
     }
     kdf.check()?;
-    let composite = with_response(base, &challenge_for_kdf(&kdf), device)?;
+    let (composite, proof) = with_response(base, &checked_challenge(&kdf)?, device)?;
     let derived = DerivedKey::derive(kdf, &composite, cancel)?;
-    Ok(SaveKeys { derived, composite })
+    Ok(SaveKeys {
+        derived,
+        composite,
+        proof,
+    })
 }
