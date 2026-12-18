@@ -16,16 +16,24 @@ public struct RecentDatabase: Codable, Sendable, Identifiable, Equatable {
     public var keyFileBookmark: Data?
     /// When it was last opened.
     public var lastOpened: Date
+    /// Bookmarks of the database file the AutoFill extension can resolve (the app's own
+    /// `bookmark` resolves only in the app); nil without an app group.
+    public var shared: SharedFileReference?
+    /// The same for the remembered key file.
+    public var sharedKeyFile: SharedFileReference?
 
     public init(
         id: UUID = UUID(), displayName: String, bookmark: Data, keyFileBookmark: Data? = nil,
-        lastOpened: Date = .now
+        lastOpened: Date = .now, shared: SharedFileReference? = nil,
+        sharedKeyFile: SharedFileReference? = nil
     ) {
         self.id = id
         self.displayName = displayName
         self.bookmark = bookmark
         self.keyFileBookmark = keyFileBookmark
         self.lastOpened = lastOpened
+        self.shared = shared
+        self.sharedKeyFile = sharedKeyFile
     }
 }
 
@@ -59,8 +67,12 @@ public final class RecentDatabases {
     ///   - limit: the most entries kept.
     ///   - isEnabled: used when nothing is stored yet; a stored choice wins (the app keeps
     ///     it in step with `AppSettings.recentListEnabled`).
+    /// The UserDefaults key the app uses.
+    public nonisolated static let defaultKey = "recentDatabases"
+
     public init(
-        defaults: UserDefaults = .standard, key: String = "recentDatabases", limit: Int = 10,
+        defaults: UserDefaults = .standard, key: String = RecentDatabases.defaultKey,
+        limit: Int = 10,
         isEnabled: Bool = true
     ) {
         self.defaults = defaults
@@ -101,6 +113,19 @@ public final class RecentDatabases {
     public func updateBookmark(id: UUID, bookmark: Data) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].bookmark = bookmark
+        save()
+    }
+
+    /// Replaces the bookmarks the AutoFill extension uses for an entry, keeping its place.
+    public func updateShared(
+        id: UUID, database: SharedFileReference?, keyFile: SharedFileReference?
+    ) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        guard items[index].shared != database || items[index].sharedKeyFile != keyFile else {
+            return
+        }
+        items[index].shared = database
+        items[index].sharedKeyFile = keyFile
         save()
     }
 

@@ -38,9 +38,16 @@ protocol DatabaseFileAccess: Sendable {
     func create(
         _ data: Data, at url: URL, verify: @escaping @Sendable (Data) async throws -> Void
     ) async throws -> FileIdentity
+    /// Bookmarks the AutoFill extension can resolve, for the file of the app's bookmark
+    /// `bookmark`; nil when there is no app group or the system refuses.
+    func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference?
 }
 
 extension DatabaseFileAccess {
+    func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
+        nil
+    }
+
     func makeBookmark(for url: URL) -> Data? { makeBookmark(for: url, readWrite: false) }
 
     func readSnapshot(_ url: URL) async throws -> FileSnapshot {
@@ -53,6 +60,16 @@ extension DatabaseFileAccess {
 struct PlatformFileAccess: DatabaseFileAccess {
     var bookmarks: BookmarkStore
     var reader: FileReader
+    /// The app group's owner file for document-scoped bookmarks; nil without an app group
+    /// (then no shared bookmarks are made).
+    var sharedOwner: URL? = nil
+
+    func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
+        guard let sharedOwner, let url = try? bookmarks.resolve(bookmark).url else { return nil }
+        return try? bookmarks.withAccess(to: url) {
+            bookmarks.makeSharedReference(for: url, readWrite: readWrite, owner: sharedOwner)
+        }
+    }
 
     func read(_ url: URL) async throws -> Data {
         // A URL from the open panel or a resolved bookmark is security-scoped; others
@@ -167,6 +184,10 @@ public enum UnlockFailure: Sendable, Equatable {
     case unreadable
     case quickUnlockExpired
     case quickUnlockFailed
+    /// AutoFill: the file's key derivation needs more memory than the extension may use.
+    case unlockInApp
+    /// AutoFill: the extension cannot reach the file (the app has not shared it yet).
+    case openInAppFirst
     case other
 
     /// The text the unlock form shows.
@@ -186,6 +207,10 @@ public enum UnlockFailure: Sendable, Equatable {
             String(localized: "Quick unlock has expired. Enter the password.", bundle: .module)
         case .quickUnlockFailed:
             String(localized: "Quick unlock did not work. Enter the password.", bundle: .module)
+        case .unlockInApp:
+            String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or turn on Touch ID for it there.", bundle: .module)
+        case .openInAppFirst:
+            String(localized: "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.", bundle: .module)
         case .other: String(localized: "The database could not be opened.", bundle: .module)
         }
     }

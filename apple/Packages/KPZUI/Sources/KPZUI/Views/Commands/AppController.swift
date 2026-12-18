@@ -84,6 +84,9 @@ public final class AppController {
     /// watchers that keep services in step with the settings. `triggers` is for tests.
     public func start(triggers: LockTriggers? = nil) {
         guard lockTriggers == nil else { return }
+        // Fresh bookmarks the AutoFill extension can resolve (the plain ones end with a
+        // restart of the Mac).
+        app.refreshSharedBookmarks()
         let settings = app.settings
         let triggers = triggers ?? LockTriggers(idleMinutes: settings.idleLockMinutes, settings: settings)
         lockTriggers = triggers

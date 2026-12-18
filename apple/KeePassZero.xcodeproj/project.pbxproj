@@ -9,18 +9,64 @@
 /* Begin PBXBuildFile section */
 		AA0000000000000000000301 /* KPZUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000501 /* KPZUI */; };
 		AA0000000000000000000302 /* KPZPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000502 /* KPZPlatform */; };
+		AA0000000000000000001301 /* KPZUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000001501 /* KPZUI */; };
+		AA0000000000000000001302 /* KPZPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000001502 /* KPZPlatform */; };
+		AA0000000000000000001303 /* KeePassZeroAutoFill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA0000000000000000001101 /* KeePassZeroAutoFill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AA0000000000000000001701 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000701 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000001601;
+			remoteInfo = KeePassZeroAutoFill;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AA0000000000000000000404 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AA0000000000000000001303 /* KeePassZeroAutoFill.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AA0000000000000000000101 /* KeePassZero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeePassZero.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000102 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000103 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
+		AA0000000000000000001101 /* KeePassZeroAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KeePassZeroAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		AA0000000000000000001202 /* Exceptions for "AutoFill-macOS" folder in "KeePassZeroAutoFill" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = AA0000000000000000001601 /* KeePassZeroAutoFill */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		AA0000000000000000000201 /* App-macOS */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = "App-macOS";
+			sourceTree = "<group>";
+		};
+		AA0000000000000000001201 /* AutoFill-macOS */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				AA0000000000000000001202 /* Exceptions for "AutoFill-macOS" folder in "KeePassZeroAutoFill" target */,
+			);
+			path = "AutoFill-macOS";
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -35,6 +81,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000001401 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000001301 /* KPZUI in Frameworks */,
+				AA0000000000000000001302 /* KPZPlatform in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -42,6 +97,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000201 /* App-macOS */,
+				AA0000000000000000001201 /* AutoFill-macOS */,
 				AA0000000000000000000003 /* Config */,
 				AA0000000000000000000002 /* Products */,
 			);
@@ -51,6 +107,7 @@
 			isa = PBXGroup;
 			children = (
 				AA0000000000000000000101 /* KeePassZero.app */,
+				AA0000000000000000001101 /* KeePassZeroAutoFill.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -74,10 +131,12 @@
 				AA0000000000000000000402 /* Sources */,
 				AA0000000000000000000401 /* Frameworks */,
 				AA0000000000000000000403 /* Resources */,
+				AA0000000000000000000404 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AA0000000000000000001801 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA0000000000000000000201 /* App-macOS */,
@@ -90,6 +149,30 @@
 			productName = KeePassZero;
 			productReference = AA0000000000000000000101 /* KeePassZero.app */;
 			productType = "com.apple.product-type.application";
+		};
+		AA0000000000000000001601 /* KeePassZeroAutoFill */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA0000000000000000001802 /* Build configuration list for PBXNativeTarget "KeePassZeroAutoFill" */;
+			buildPhases = (
+				AA0000000000000000001402 /* Sources */,
+				AA0000000000000000001401 /* Frameworks */,
+				AA0000000000000000001403 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA0000000000000000001201 /* AutoFill-macOS */,
+			);
+			name = KeePassZeroAutoFill;
+			packageProductDependencies = (
+				AA0000000000000000001501 /* KPZUI */,
+				AA0000000000000000001502 /* KPZPlatform */,
+			);
+			productName = KeePassZeroAutoFill;
+			productReference = AA0000000000000000001101 /* KeePassZeroAutoFill.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -120,12 +203,20 @@
 			projectRoot = "";
 			targets = (
 				AA0000000000000000000601 /* KeePassZero */,
+				AA0000000000000000001601 /* KeePassZeroAutoFill */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		AA0000000000000000000403 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA0000000000000000001403 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -142,7 +233,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AA0000000000000000001402 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AA0000000000000000001801 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000001601 /* KeePassZeroAutoFill */;
+			targetProxy = AA0000000000000000001701 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		AA0000000000000000000901 /* Debug */ = {
@@ -220,6 +326,46 @@
 			};
 			name = Release;
 		};
+		AA0000000000000000001905 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(KPZ_AUTOFILL_ENTITLEMENTS)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "AutoFill-macOS/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = KeePassZero;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).autofill";
+				PRODUCT_NAME = KeePassZeroAutoFill;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		AA0000000000000000001906 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "$(KPZ_AUTOFILL_ENTITLEMENTS)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "AutoFill-macOS/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = KeePassZero;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_ID_PREFIX).autofill";
+				PRODUCT_NAME = KeePassZeroAutoFill;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -237,6 +383,15 @@
 			buildConfigurations = (
 				AA0000000000000000000903 /* Debug */,
 				AA0000000000000000000904 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA0000000000000000001802 /* Build configuration list for PBXNativeTarget "KeePassZeroAutoFill" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA0000000000000000001905 /* Debug */,
+				AA0000000000000000001906 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -261,6 +416,16 @@
 			productName = KPZUI;
 		};
 		AA0000000000000000000502 /* KPZPlatform */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000512 /* XCLocalSwiftPackageReference "Packages/KPZPlatform" */;
+			productName = KPZPlatform;
+		};
+		AA0000000000000000001501 /* KPZUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000511 /* XCLocalSwiftPackageReference "Packages/KPZUI" */;
+			productName = KPZUI;
+		};
+		AA0000000000000000001502 /* KPZPlatform */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000512 /* XCLocalSwiftPackageReference "Packages/KPZPlatform" */;
 			productName = KPZPlatform;

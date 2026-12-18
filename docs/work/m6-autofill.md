@@ -33,9 +33,9 @@ limit is measured and documented.
 
 ## Checklist
 
-- [ ] A. Core and FFI: passkey create and assert, KeePassXC fields, credential listing
+- [x] A. Core and FFI: passkey create and assert, KeePassXC fields, credential listing
       by relying party, identity export (no secrets); tests with WebAuthn vectors.
-- [ ] B. Extension target, app group, unlock UI, password and one-time-code fill.
+- [x] B. Extension target, app group, unlock UI, password and one-time-code fill.
 - [ ] C. Passkey registration and assertion requests in the extension; saving new
       credentials through the safe-save path.
 - [ ] D. Identity store (opt-in) and its settings text; memory measurement of the
@@ -46,6 +46,8 @@ limit is measured and documented.
 
 | Part | Worker | State |
 |---|---|---|
+| A. Passkeys in core and FFI | Claude Opus | done, reviewed, committed |
+| B. Extension target, unlock, password and code fill | Claude Opus | done, reviewed, committed |
 
 ## Findings
 
@@ -58,5 +60,21 @@ limit is measured and documented.
 - App-scoped bookmarks do not resolve in the extension (different code-signing
   identity); document-scoped bookmarks relative to an owning file in the app-group
   container should (hand check in the signed build).
+
+- **Memory, measured** (fresh test process per case, peak physical footprint, Apple
+  Silicon; `KPZ_MEASURE_MEMORY=open64|open256|quick256 swift test --filter
+  measureUnlockFootprint` in KPZUI): password unlock with Argon2d 64 MiB grows the
+  process by 64.5 MiB, Argon2id 256 MiB by 256.4 MiB, Touch ID unlock of the 256 MiB file
+  by 0.3 MiB (no key derivation). The real extension adds SwiftUI's baseline on top.
+- **Budget:** a password unlock in the Mac extension is refused above 128 MiB of Argon2
+  memory (or half the remaining process limit when the system reports a smaller one),
+  with a pointer to unlock in the app or turn on Touch ID; Touch ID is allowed above it.
+  The iPhone extension (M9) will need a lower figure.
+- **Sharing with the extension:** with an app group (signed builds only), settings and the
+  recent list live in the group's defaults, migrated once from the app's own. Each recent
+  database also carries a document-scoped bookmark relative to an anchor file in the
+  group container, and a plain bookmark (valid until restart) as a fallback. With the
+  recent list off the extension offers nothing. Ad-hoc builds embed the extension, but
+  macOS runs it only team-signed.
 
 ## Hand checks for the owner

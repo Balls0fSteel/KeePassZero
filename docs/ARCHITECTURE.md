@@ -125,7 +125,7 @@ apple/
     Local.xcconfig           untracked: team, bundle prefix (D10)
   App-macOS/                 app entry point, menus, window and tab management,
                              entitlements (sandbox, user-selected read-only, bookmarks)
-  AutoFill/                  credential provider extension
+  AutoFill-macOS/                  credential provider extension
   App-iOS/                   later
   Packages/
     KPZCore/                 generated bindings + XCFramework + Swift conveniences

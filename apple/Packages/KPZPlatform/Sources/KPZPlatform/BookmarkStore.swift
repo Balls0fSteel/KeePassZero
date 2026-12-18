@@ -19,6 +19,23 @@ public struct ResolvedBookmark: Sendable, Equatable {
     }
 }
 
+/// Bookmarks of one file that another process of the app can resolve (`BookmarkStore.
+/// makeSharedReference`). Not secret, but they name a file: never logged.
+public struct SharedFileReference: Codable, Sendable, Equatable {
+    /// Document-scoped security-scoped bookmark relative to the app group's owner file
+    /// (`SharedContainer.bookmarkOwnerFile()`); lasts across restarts.
+    public var documentScoped: Data?
+    /// Plain bookmark carrying the app's access; lasts until the Mac restarts.
+    public var plain: Data?
+
+    public init(documentScoped: Data? = nil, plain: Data? = nil) {
+        self.documentScoped = documentScoped
+        self.plain = plain
+    }
+
+    public var isEmpty: Bool { documentScoped == nil && plain == nil }
+}
+
 /// Creates and resolves security-scoped bookmarks and opens access to them.
 public struct BookmarkStore: Sendable {
     public init() {}
@@ -106,6 +123,79 @@ public struct BookmarkStore: Sendable {
             throw PlatformError.accessDenied
         }
         return try body()
+    }
+
+    // MARK: - Sharing with the AutoFill extension
+
+    /// Bookmarks of a file that another process of the app (the AutoFill extension) can
+    /// resolve. An app-scoped security-scoped bookmark resolves only in the process that
+    /// made it, so the app makes these too, while it has access (M6).
+    public func makeSharedReference(
+        for url: URL, readWrite: Bool, owner: URL?
+    ) -> SharedFileReference? {
+        var reference = SharedFileReference()
+        #if os(macOS)
+            // Document-scoped: relative to a file in the app-group container; any sandboxed
+            // process that can read that file resolves it, across relaunches and restarts.
+            // Not possible for files inside ~/Library or for folders.
+            if let owner {
+                reference.documentScoped = try? url.bookmarkData(
+                    options: Self.creationOptions(readWrite: readWrite),
+                    includingResourceValuesForKeys: nil, relativeTo: owner)
+            }
+        #endif
+        // A plain bookmark made while access is open carries that access to the process
+        // that resolves it (Apple: "Share file access between processes with URL
+        // bookmarks"). It does not survive a restart of the Mac; the app makes a fresh
+        // one each launch.
+        reference.plain = try? url.bookmarkData(
+            options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        return reference.isEmpty ? nil : reference
+    }
+
+    /// Runs `body` with access to the file `reference` names: the document-scoped
+    /// bookmark first, then the plain one. Throws `PlatformError.accessDenied` when
+    /// neither gives a readable file (the app has to make them again: open it there once).
+    public func withSharedAccess<T: Sendable>(
+        to reference: SharedFileReference, owner: URL?, _ body: (URL) async throws -> T
+    ) async throws -> T {
+        for url in resolveShared(reference, owner: owner) {
+            let opened = startAccess(url)
+            defer { if opened { stopAccess(url) } }
+            guard opened || FileManager.default.isReadableFile(atPath: url.path) else {
+                continue
+            }
+            return try await body(url)
+        }
+        throw PlatformError.accessDenied
+    }
+
+    /// The URLs `reference` resolves to, best first; each may still lack access.
+    func resolveShared(_ reference: SharedFileReference, owner: URL?) -> [URL] {
+        var urls: [URL] = []
+        var stale = false
+        #if os(macOS)
+            if let data = reference.documentScoped, let owner,
+                let url = try? URL(
+                    resolvingBookmarkData: data, options: Self.resolutionOptions,
+                    relativeTo: owner, bookmarkDataIsStale: &stale)
+            {
+                urls.append(url)
+            }
+            let plainOptions: URL.BookmarkResolutionOptions = [
+                .withoutUI, .withoutMounting, .withoutImplicitStartAccessing,
+            ]
+        #else
+            let plainOptions: URL.BookmarkResolutionOptions = [.withoutUI]
+        #endif
+        if let data = reference.plain,
+            let url = try? URL(
+                resolvingBookmarkData: data, options: plainOptions, relativeTo: nil,
+                bookmarkDataIsStale: &stale)
+        {
+            urls.append(url)
+        }
+        return urls
     }
 
     /// The async form of `withAccess(to:_:)`, for coordinated reads.

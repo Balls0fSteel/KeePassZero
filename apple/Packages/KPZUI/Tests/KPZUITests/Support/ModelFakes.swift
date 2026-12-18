@@ -45,6 +45,11 @@ final class FakeFileAccess: DatabaseFileAccess {
 
     func makeBookmark(for url: URL, readWrite: Bool) -> Data? { Data(url.path.utf8) }
 
+    /// The shared bookmark is the path too (plain), as the AutoFill fakes read it.
+    func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
+        SharedFileReference(plain: bookmark)
+    }
+
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
         ResolvedBookmark(url: URL(filePath: String(decoding: bookmark, as: UTF8.self)), isStale: false)
     }

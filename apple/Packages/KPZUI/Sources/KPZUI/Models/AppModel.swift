@@ -39,6 +39,10 @@ public final class AppModel {
     @ObservationIgnored public let bookmarks: BookmarkStore
     @ObservationIgnored public let fileReader: FileReader
 
+    /// The recent list lives in an app group the AutoFill extension reads: the app keeps
+    /// bookmarks there that the extension can resolve (`RecentDatabase.shared`).
+    @ObservationIgnored public internal(set) var sharesWithExtension = false
+
     @ObservationIgnored let services: SessionServices
     @ObservationIgnored private var triggerTask: Task<Void, Never>?
 
@@ -47,14 +51,19 @@ public final class AppModel {
     public convenience init(
         settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
         quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore = BookmarkStore(),
-        fileReader: FileReader = FileReader(), defaults: UserDefaults = .standard
+        fileReader: FileReader = FileReader(), defaults: UserDefaults = .standard,
+        sharedContainer: SharedContainer? = nil
     ) {
+        let shares = sharedContainer?.isShared == true
         self.init(
             settings: settings, recents: recents, clipboard: clipboard, quickUnlock: quickUnlock,
             bookmarks: bookmarks, fileReader: fileReader,
             quickUnlockClient: CoreQuickUnlockClient(),
-            files: PlatformFileAccess(bookmarks: bookmarks, reader: fileReader),
+            files: PlatformFileAccess(
+                bookmarks: bookmarks, reader: fileReader,
+                sharedOwner: shares ? sharedContainer?.bookmarkOwnerFile() : nil),
             defaults: defaults, now: { .now })
+        sharesWithExtension = shares
     }
 
     /// The full initializer: tests pass fakes for files, quick unlock and the clock.
@@ -277,9 +286,37 @@ public final class AppModel {
     private func record(_ session: DatabaseSession) {
         guard settings.recentListEnabled, recents.isEnabled, let bookmark = session.bookmark
         else { return }
+        let shared = sharedReferences(database: bookmark, keyFile: session.keyFileBookmark)
         recents.record(
             RecentDatabase(
                 id: session.id, displayName: session.displayName, bookmark: bookmark,
-                keyFileBookmark: session.keyFileBookmark, lastOpened: services.now()))
+                keyFileBookmark: session.keyFileBookmark, lastOpened: services.now(),
+                shared: shared.database, sharedKeyFile: shared.keyFile))
+    }
+
+    // MARK: Sharing with the AutoFill extension
+
+    /// Makes fresh bookmarks the AutoFill extension can resolve for every recent database
+    /// (the plain ones last until the Mac restarts). Call at launch; does nothing without
+    /// an app group.
+    public func refreshSharedBookmarks() {
+        guard sharesWithExtension else { return }
+        for item in recents.items {
+            let shared = sharedReferences(database: item.bookmark, keyFile: item.keyFileBookmark)
+            // A failure keeps what is stored: the document-scoped one may still resolve.
+            recents.updateShared(
+                id: item.id, database: shared.database ?? item.shared,
+                keyFile: shared.keyFile ?? item.sharedKeyFile)
+        }
+    }
+
+    private func sharedReferences(database: Data, keyFile: Data?) -> (
+        database: SharedFileReference?, keyFile: SharedFileReference?
+    ) {
+        guard sharesWithExtension else { return (nil, nil) }
+        return (
+            services.files.makeSharedReference(fromBookmark: database, readWrite: true),
+            keyFile.flatMap { services.files.makeSharedReference(fromBookmark: $0, readWrite: false) }
+        )
     }
 }

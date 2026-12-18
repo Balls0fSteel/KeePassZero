@@ -138,6 +138,7 @@
         }
       }
     },
+    "(no title)": {},
     "A file with this name already exists there. Choose another name; existing files are never replaced.": {},
     "Add Field": {},
     "Add File…": {},
@@ -157,6 +158,7 @@
     "All changes are saved": {},
     "Another field has this name.": {},
     "Attachments": {},
+    "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.": {},
     "Avoid look-alikes (l, 1, O, 0…)": {},
     "Backups to keep": {},
     "Cancel": {
@@ -270,6 +272,7 @@
     "Database Settings": {},
     "Database Settings…": {},
     "Database options": {},
+    "Databases": {},
     "Default user name": {},
     "Delete": {},
     "Delete Entry": {},
@@ -568,6 +571,7 @@
     "New Entry": {},
     "New Group": {},
     "New Master Key": {},
+    "No Databases": {},
     "No Earlier Versions": {},
     "No Entries": {
       "extractionState": "manual",
@@ -591,6 +595,7 @@
         }
       }
     },
+    "No One-Time Codes": {},
     "No Version Selected": {},
     "None": {},
     "Not Saved": {},
@@ -642,6 +647,7 @@
         }
       }
     },
+    "Open a database in KeePassZero first. AutoFill offers the databases in its recent list.": {},
     "Open in New Tab…": {},
     "Opens this database.": {
       "extractionState": "manual",
@@ -667,6 +673,8 @@
       }
     },
     "Optional. Picks a key file to unlock with.": {},
+    "Other Database": {},
+    "Other Entries": {},
     "Parallelism: %lld": {},
     "Passphrase": {},
     "Password": {
@@ -910,8 +918,10 @@
         }
       }
     },
+    "Stop": {},
     "Strength": {},
     "Strong": {},
+    "Suggested": {},
     "Symbols (!@#…)": {},
     "Tags": {
       "extractionState": "manual",
@@ -959,8 +969,10 @@
     },
     "This database is too large to open.": {},
     "This database must be saved in the newer format first.": {},
+    "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or turn on Touch ID for it there.": {},
     "This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. The file also lacks the check that would have shown tampering with its header, so saving it in the newer format is recommended.": {},
     "This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. Your changes are not saved until you allow it.": {},
+    "This entry has nothing to fill.": {},
     "This file is damaged.": {},
     "This format is not supported.": {},
     "This is not a KeePass database.": {},
@@ -1061,6 +1073,7 @@
     "Wrong password or key file.": {},
     "Your edits have not been saved yet.": {},
     "database details updated": {},
+    "fill from “%@”": {},
     "unlock “%@”": {}
   }
 }

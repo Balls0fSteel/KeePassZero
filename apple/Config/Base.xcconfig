@@ -22,6 +22,14 @@ LOCALIZATION_PREFERS_STRING_CATALOGS = YES
 // Enclave quick-unlock store needs (it requires a provisioning profile, so an ad-hoc
 // build cannot carry it).
 KPZ_ENTITLEMENTS = App-macOS/KeePassZero.entitlements
+// The AutoFill extension's entitlements, switched the same way. The signed variant adds the
+// app group, the keychain access group shared with the app and the AutoFill capability; an
+// ad-hoc build compiles and embeds the extension, but macOS only runs it team-signed.
+KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill.entitlements
+// The app group the app and the extension share (settings, recent list, bookmarks): the
+// team prefix plus the bundle prefix, as macOS wants for groups without a profile. Used
+// only by the signed entitlements; Xcode sets TeamIdentifierPrefix from the team.
+KPZ_APP_GROUP = $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX)
 ENABLE_HARDENED_RUNTIME = YES
 DEAD_CODE_STRIPPING = YES
 

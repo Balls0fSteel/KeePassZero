@@ -19,5 +19,7 @@ BUNDLE_ID_PREFIX = org.example.keepasszero
 // CODE_SIGN_IDENTITY = Apple Development
 
 // With a team: the entitlements with the keychain access group, so Touch ID quick unlock
-// can store its key. Keep commented out for ad-hoc builds.
+// can store its key, and the app group the AutoFill extension shares (both lines). Keep
+// commented out for ad-hoc builds.
 // KPZ_ENTITLEMENTS = App-macOS/KeePassZero-Signed.entitlements
+// KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill-Signed.entitlements

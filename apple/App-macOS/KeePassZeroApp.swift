@@ -40,12 +40,23 @@ struct KeePassZeroApp: App {
 /// clears the clipboard if it still holds our copy.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let controller = AppController(
-        app: AppModel(
-            settings: AppSettings(),
-            recents: RecentDatabases(),
-            clipboard: SystemClipboard(),
-            quickUnlock: SecureEnclaveQuickUnlockStore()))
+    let controller: AppController
+
+    override init() {
+        // Settings and the recent list live in the app group the AutoFill extension shares
+        // (a team-signed build); an ad-hoc build keeps them in the standard defaults. The
+        // first launch with the group copies the older settings over.
+        let container = SharedContainer.current()
+        container.migrate(from: .standard)
+        controller = AppController(
+            app: AppModel(
+                settings: AppSettings(defaults: container.defaults),
+                recents: RecentDatabases(defaults: container.defaults),
+                clipboard: SystemClipboard(),
+                quickUnlock: SecureEnclaveQuickUnlockStore(),
+                sharedContainer: container))
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.start()
