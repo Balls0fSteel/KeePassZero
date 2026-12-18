@@ -122,8 +122,8 @@ key (owner's approval each time).
 
 | # | Check | Steps | Result |
 |---|---|---|---|
-| 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | |
-| 2 | Password fill in Safari | Open the database once in the app (so the extension gets its bookmarks). On a login page whose URL is in an entry, click the password field, choose KeePassZero: it says "Sign in to <site>", unlock with the password, the matching entry is first, Return fills. | |
+| 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | Passed 2026-12-18 (installed in /Applications). |
+| 2 | Password fill in Safari | Open the database once in the app (so the extension gets its bookmarks). On a login page whose URL is in an entry, click the password field, choose KeePassZero: it says "Sign in to <site>", unlock with the password, the matching entry is first, Return fills. | Passed 2026-12-18 (Safari, password unlock). |
 | 3 | After a restart | Restart the Mac, do not open the app, repeat 2: the database is still offered and opens (document-scoped bookmark). | |
 | 4 | Another app | Same in a third-party app with a login form. | |
 | 5 | One-time code | A site asking for a code, with an entry that has a code: KeePassZero fills the current code. | |
