@@ -17,7 +17,8 @@ use kpz_kdbx::header::Compression;
 use kpz_store::{Backups, FileIdentity, StoreError};
 use zeroize::Zeroizing;
 
-use crate::{Args, credentials, exit_code};
+use crate::{Args, credentials, exit_code, hw_device, read_key};
+use kpz_hwkey::SoftwareKey;
 
 /// Provisional default for new databases until M2 measures the AutoFill budget
 /// (KDBX.md, "New databases"): Argon2id, 64 MiB, 2 iterations, 2 lanes.
@@ -81,6 +82,15 @@ impl From<SaveError> for Failure {
             SaveError::UpgradeNotAllowed => {
                 Failure::other("this is a KDBX 3.1 database; saving converts it to KDBX 4.1 (add --upgrade)")
             }
+            other => Failure::other(other.to_string()),
+        }
+    }
+}
+
+impl From<kpz_hwkey::HwKeyError> for Failure {
+    fn from(e: kpz_hwkey::HwKeyError) -> Self {
+        match e {
+            kpz_hwkey::HwKeyError::Kdbx(k) => k.into(),
             other => Failure::other(other.to_string()),
         }
     }
@@ -171,7 +181,7 @@ fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
             Zeroizing::new(std::fs::read(path).map_err(|_| Failure::other("cannot read the key file"))?);
         key = key.with_key_file(&bytes)?;
     }
-    if key.is_empty() {
+    if key.is_empty() && !args.hwkey_fake {
         return Err(Failure::other("the new credentials are empty"));
     }
     Ok(key)
@@ -206,6 +216,26 @@ fn parse_kdf(s: Option<&str>) -> Result<Kdf, Failure> {
     }
 }
 
+/// Serialize and encrypt `vault` with `key` (password and key file). With a hardware key
+/// the device is asked for the response to the new KDF seed first, before anything is
+/// written. Returns the bytes and the full key that opens them.
+fn encrypt(
+    vault: &Vault,
+    key: &CompositeKey,
+    hw: Option<&SoftwareKey>,
+    options: &VaultSaveOptions,
+) -> Result<(Vec<u8>, CompositeKey), Failure> {
+    let Some(dev) = hw else {
+        return Ok((vault.save(key, options)?, key.clone()));
+    };
+    vault.check_savable(options.allow_upgrade)?;
+    let keys = kpz_hwkey::prepare_save(key, &vault.header().kdf, options.kdbx.renew_kdf_seed, dev, None)?;
+    Ok((
+        vault.save_derived(&keys.derived, options.allow_upgrade)?,
+        keys.composite,
+    ))
+}
+
 /// Encrypt with `key`, then save through `kpz-store`. `identity: None` creates a new file
 /// and never replaces one. When the file changed since `identity` was taken, open it as
 /// it is now with `read_key` (the old credentials for `passwd`), merge it into `vault`
@@ -214,14 +244,15 @@ fn save(
     path: &Path,
     vault: &mut Vault,
     key: &CompositeKey,
-    read_key: &CompositeKey,
+    read_base: &CompositeKey,
     identity: Option<&FileIdentity>,
     args: &Args,
 ) -> Result<(), Failure> {
+    let hw = hw_device(args).map_err(Failure::other)?;
     if identity.is_none() {
-        let bytes = vault.save(key, &VaultSaveOptions::default())?;
+        let (bytes, full) = encrypt(vault, key, hw.as_ref(), &VaultSaveOptions::default())?;
         let v: &Vault = vault;
-        kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, key).is_ok())?;
+        kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, &full).is_ok())?;
         return Ok(());
     }
     let options = VaultSaveOptions {
@@ -231,15 +262,16 @@ fn save(
     let backups = backups(args);
     let mut expected = identity.cloned();
     for attempt in 0..2 {
-        let bytes = vault.save(key, &options)?;
+        let (bytes, full) = encrypt(vault, key, hw.as_ref(), &options)?;
         let v: &Vault = vault;
         match kpz_store::save(path, &bytes, expected.as_ref(), backups.as_ref(), |b| {
-            v.verify_saved(b, key).is_ok()
+            v.verify_saved(b, &full).is_ok()
         }) {
             Ok(_) => return Ok(()),
             Err(StoreError::Changed) if attempt == 0 => {
                 let loaded = kpz_store::load(path)?;
-                let theirs = Vault::open(&loaded.bytes, read_key)?;
+                let theirs_key = read_key(read_base, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
+                let theirs = Vault::open(&loaded.bytes, &theirs_key)?;
                 let report = vault
                     .merge(&theirs, now())
                     .map_err(|e| Failure::other(e.to_string()))?;
@@ -296,7 +328,9 @@ fn create(args: &Args) -> Result<(), Failure> {
 fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure> {
     let loaded = kpz_store::load(&args.file)?;
     let key = credentials(args).map_err(Failure::other)?;
-    let vault = Vault::open(&loaded.bytes, &key)?;
+    let hw = hw_device(args).map_err(Failure::other)?;
+    let full = read_key(&key, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
+    let vault = Vault::open(&loaded.bytes, &full)?;
     Ok((loaded, key, vault))
 }
 
@@ -316,7 +350,9 @@ fn merge(args: &Args) -> Result<(), Failure> {
     let other_path = args.other.as_ref().ok_or_else(Failure::usage)?;
     let other_bytes =
         std::fs::read(other_path).map_err(|_| Failure::other("cannot read the other database file"))?;
-    let other = Vault::open(&other_bytes, &key)?;
+    let hw = hw_device(args).map_err(Failure::other)?;
+    let other_key = read_key(&key, hw.as_ref(), &other_bytes).map_err(Failure::other)?;
+    let other = Vault::open(&other_bytes, &other_key)?;
     let report = vault
         .merge(&other, now())
         .map_err(|e| Failure::other(e.to_string()))?;
@@ -342,8 +378,9 @@ fn verify(args: &Args) -> Result<(), Failure> {
         allow_upgrade: true,
         ..VaultSaveOptions::default()
     };
-    let bytes = vault.save(&key, &options)?;
-    vault.verify_saved(&bytes, &key)?;
+    let hw = hw_device(args).map_err(Failure::other)?;
+    let (bytes, full) = encrypt(&vault, &key, hw.as_ref(), &options)?;
+    vault.verify_saved(&bytes, &full)?;
     let c = vault.counts();
     println!("ok\tgroups {}\tentries {}", c.groups, c.entries);
     if c.duplicate_uuids > 0 {

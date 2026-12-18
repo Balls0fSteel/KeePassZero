@@ -857,6 +857,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "kpz-core",
+ "kpz-hwkey",
  "kpz-kdbx",
  "kpz-store",
  "rpassword",
@@ -892,6 +893,18 @@ dependencies = [
  "sha2",
  "uniffi",
  "windows-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "kpz-hwkey"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "kpz-core",
+ "kpz-kdbx",
+ "sha1",
+ "sha2",
  "zeroize",
 ]
 

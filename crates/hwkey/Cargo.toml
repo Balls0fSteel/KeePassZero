@@ -1,0 +1,22 @@
+[package]
+name = "kpz-hwkey"
+description = "Hardware-key challenge-response (HMAC-SHA1): protocol and key composition; the transport is a trait (D15)"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+kpz-kdbx.workspace = true
+hmac.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+kpz-core.workspace = true
+
+[lints]
+workspace = true

@@ -73,9 +73,21 @@ SHA-256). New key files are written as XML version 2.
 ### Hardware keys
 
 Challenge-response with HMAC-SHA1: the device's response becomes one more part of the
-composite key. Believed: for KDBX 4 the challenge is the KDF seed, so the response changes
-only when that seed does. **Verify** the challenge, padding and position in the composite
-key black-box against a database KeePassXC protects with a YubiKey, before M7.
+composite key. Implemented in `kpz-hwkey` (`crates/hwkey`) as we believe KeePassXC does it:
+
+- **Challenge:** for KDBX 4 the KDF seed (AES-KDF seed or Argon2 salt, 32 bytes), handed to
+  the transport as it is; padding the device protocol needs is the transport's job.
+- **Part:** SHA-256 of the 20-byte response, appended after the password and key-file parts.
+  The one place that decides this is `kpz_hwkey::key_part`.
+- **KDBX 3.1:** refused (`UnsupportedFormat`) before the device is asked; the 3.1
+  convention is not known to us.
+- **Saves:** the KDF seed is renewed on every save (D18), so a save asks the device again
+  with the NEW seed (`kpz_hwkey::prepare_save`) before anything is written; a missing
+  device fails the save cleanly.
+
+**Not verified:** the challenge, the hash and the position are beliefs. Verify them
+black-box against a database KeePassXC protects with a YubiKey (M7 hand check,
+[work/m7-hwkey.md](work/m7-hwkey.md)).
 
 ## Lossless policy (D4)
 

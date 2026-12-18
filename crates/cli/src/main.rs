@@ -35,6 +35,7 @@ use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use kpz_hwkey::SoftwareKey;
 use kpz_kdbx::CompositeKey;
 use zeroize::Zeroizing;
 
@@ -58,6 +59,9 @@ credentials:
   --password-stdin   read the password from the first line of stdin
   --key-file <path>  add a key file
   --no-password      no password part (key file only)
+  --hwkey-fake       TEST ONLY: a software stand-in for a hardware key. Its secret
+                     (hex) comes from the environment variable KPZ_TEST_HWKEY_FAKE_SECRET,
+                     never from an argument; unset means no device is plugged in.
 
 new credentials (create, passwd):
   (default)              prompt twice; with --password-stdin the next stdin line
@@ -104,6 +108,8 @@ pub(crate) struct Args {
     pub backups: Option<PathBuf>,
     pub keep: Option<usize>,
     pub upgrade: bool,
+    /// Test-only: use the software fake as the hardware key (secret from the environment).
+    pub hwkey_fake: bool,
     pub kdf: Option<String>,
     pub cipher: Option<String>,
     pub script: bool,
@@ -179,6 +185,7 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
                 );
             }
             "--upgrade" => args.upgrade = true,
+            "--hwkey-fake" => args.hwkey_fake = true,
             "--script" => args.script = true,
             "--kdf" => {
                 args.kdf = Some(
@@ -267,10 +274,10 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
     if args.no_password && args.password_stdin {
         return Err("--no-password and --password-stdin exclude each other");
     }
-    if args.no_password && args.key_file.is_none() && args.command != "create" {
+    if args.no_password && args.key_file.is_none() && !args.hwkey_fake && args.command != "create" {
         return Err("--no-password needs --key-file");
     }
-    if args.new_no_password && args.new_key_file.is_none() {
+    if args.new_no_password && args.new_key_file.is_none() && !args.hwkey_fake {
         return Err("--new-no-password needs --new-key-file");
     }
     if args.command == "create" && (args.no_password || args.key_file.is_some()) {
@@ -307,6 +314,45 @@ pub(crate) fn credentials(args: &Args) -> Result<CompositeKey, String> {
         key = key.with_key_file(&bytes).map_err(|e| e.to_string())?;
     }
     Ok(key)
+}
+
+/// The test-only fake hardware key, when `--hwkey-fake` asks for it. Its secret is read
+/// (hex) from `KPZ_TEST_HWKEY_FAKE_SECRET`; without the variable the fake is "not plugged
+/// in". There is no real transport in the CLI yet (D15: the Mac app brings it).
+pub(crate) fn hw_device(args: &Args) -> Result<Option<SoftwareKey>, String> {
+    if !args.hwkey_fake {
+        return Ok(None);
+    }
+    let Some(hex) = std::env::var_os("KPZ_TEST_HWKEY_FAKE_SECRET") else {
+        return Ok(Some(SoftwareKey::absent()));
+    };
+    let hex = Zeroizing::new(hex.to_string_lossy().into_owned());
+    let h = hex.trim().as_bytes();
+    if h.is_empty() || !h.len().is_multiple_of(2) || !h.iter().all(u8::is_ascii_hexdigit) {
+        return Err("KPZ_TEST_HWKEY_FAKE_SECRET is not hex".into());
+    }
+    let mut secret = Zeroizing::new(Vec::with_capacity(h.len() / 2));
+    for pair in h.as_chunks::<2>().0 {
+        let byte = std::str::from_utf8(pair)
+            .ok()
+            .and_then(|p| u8::from_str_radix(p, 16).ok())
+            .ok_or("KPZ_TEST_HWKEY_FAKE_SECRET is not hex")?;
+        secret.push(byte);
+    }
+    Ok(Some(SoftwareKey::new(&secret)))
+}
+
+/// The key that opens `bytes`: `base`, plus the device's response to the file's KDF seed
+/// when a hardware key is in use.
+pub(crate) fn read_key(
+    base: &CompositeKey,
+    hw: Option<&SoftwareKey>,
+    bytes: &[u8],
+) -> Result<CompositeKey, String> {
+    match hw {
+        None => Ok(base.clone()),
+        Some(dev) => kpz_hwkey::unlock_key(base, bytes, dev).map_err(|e| e.to_string()),
+    }
 }
 
 fn main() -> ExitCode {

@@ -17,7 +17,7 @@ pub trait KeyPartProvider {
 }
 
 /// The credentials that open a database. Holds only hashed parts, never the password text.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct CompositeKey {
     password: Option<Key32>,
     key_file: Option<Key32>,

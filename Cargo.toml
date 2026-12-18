@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kdbx", "crates/core", "crates/store", "crates/ffi", "crates/cli"]
+members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates/ffi", "crates/cli"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -15,6 +15,7 @@ publish = false
 kpz-kdbx = { path = "crates/kdbx" }
 kpz-core = { path = "crates/core" }
 kpz-store = { path = "crates/store" }
+kpz-hwkey = { path = "crates/hwkey" }
 
 # Primitives (RustCrypto, D3). One `cipher` 0.5 generation across all of them.
 aes = { version = "0.9", features = ["zeroize"] }

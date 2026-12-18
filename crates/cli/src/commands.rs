@@ -7,7 +7,7 @@ use kpz_core::uuid::Uuid;
 use kpz_core::{Entry, EntryItem, Vault};
 use kpz_kdbx::header::Compression;
 
-use crate::{Args, credentials, exit_code};
+use crate::{Args, credentials, exit_code, hw_device, read_key};
 
 pub(crate) fn run(args: &Args, bytes: &[u8]) -> ExitCode {
     match args.command.as_str() {
@@ -22,6 +22,14 @@ pub(crate) fn run(args: &Args, bytes: &[u8]) -> ExitCode {
 
 fn open(args: &Args, bytes: &[u8]) -> Result<Vault, ExitCode> {
     let key = credentials(args).map_err(|msg| {
+        eprintln!("kpz: {msg}");
+        ExitCode::from(5)
+    })?;
+    let hw = hw_device(args).map_err(|msg| {
+        eprintln!("kpz: {msg}");
+        ExitCode::from(5)
+    })?;
+    let key = read_key(&key, hw.as_ref(), bytes).map_err(|msg| {
         eprintln!("kpz: {msg}");
         ExitCode::from(5)
     })?;
@@ -58,7 +66,7 @@ fn info(args: &Args, bytes: &[u8]) -> ExitCode {
     println!("cipher\t{}", header.cipher.name());
     println!("kdf\t{}", header.kdf.describe());
     println!("compression\t{}", compression_name(header.compression));
-    if !(args.password_stdin || args.key_file.is_some()) {
+    if !(args.password_stdin || args.key_file.is_some() || args.hwkey_fake) {
         return ExitCode::SUCCESS;
     }
     let vault = match open(args, bytes) {

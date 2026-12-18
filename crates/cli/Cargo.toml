@@ -16,6 +16,7 @@ path = "src/main.rs"
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
 kpz-store.workspace = true
+kpz-hwkey.workspace = true
 rpassword.workspace = true
 zeroize.workspace = true
 
