@@ -99,6 +99,60 @@ When a merge keeps another version of an edited entry and its custom fields, tag
 attachments or standard fields differ from what was saved, the edit stays in
 **Recover…** as a pending draft.
 
+## New database, master key and settings
+
+**New database…** (Ctrl+Shift+D, also on the unlock screen) asks for a new
+`.kdbx` file name, a database name (blank: the file name), the master password
+twice and a key file: none, an existing file, or a new one. A password, a key
+file or both are needed; mismatching passwords and blank credentials are
+refused inside the form. The file must not exist: the form refuses an existing
+name and the write itself never replaces anything (the same create-only,
+read-back-checked write as **Save recovered copy…**, so it needs a local NTFS
+folder). The database is KDBX 4.1 with the core's default key derivation
+(Argon2id). A **new key file** is an XML 2.0 file with 32 random bytes, written
+the same create-only way before the database. Keep it safe: without it the
+database cannot be opened, and nothing else holds a copy. If another
+database is open it is locked first; the form is refused while an edit is in
+progress. The new file then opens unlocked, with the same checkpoint and
+monitoring as an unlock.
+
+**Database…** (browsing, top right) offers four actions. Each saves at once
+through the verified, merging write, with backups and the consent before
+upgrading a 3.1 file.
+
+- **Change master key…** takes a new password twice and a key file choice, as
+  above. Blank password with no key file is refused. The previous version stays
+  in Backups and still opens with the old key. The window goes on with the new
+  key and offers the new key file at the next unlock. Hardware-key databases
+  are refused. Quick unlock does not exist on Windows yet; when it does, it must
+  forget the stored material after a key change.
+- **Database settings…** edits the name, description, default user name,
+  recycle bin on or off and the history limits (versions per entry, size per
+  entry in MiB; blank is no limit), plus the key derivation function
+  (Argon2id, Argon2d or AES-KDF with its numbers) and the cipher (AES-256,
+  ChaCha20 or Twofish). Boxes left alone keep the stored values exactly. The
+  form refuses numbers the preview would not open again: Argon2 memory 8 to
+  512 MiB, iterations 1 to 1000, parallelism 1 to 64, memory times iterations at
+  most 16 GiB, AES-KDF 10000 to 200 million rounds. The core offers no time
+  estimate, so the form only says that bigger numbers slow every unlock. When
+  you change the function also change the numbers: the boxes keep the old ones.
+- **Empty the recycle bin…** asks first (the default answer is No) and removes
+  everything in the bin for good.
+- **Move the selected group…** lists every group except the group itself,
+  everything below it, its present parent and the recycle bin. Groups cannot
+  move into or out of the recycle bin (deleting is the way in). The root
+  cannot move.
+
+**Merge on save.** The merge keeps the disk copy's header, so a key, key
+derivation or cipher change would be lost if the file changed on disk first.
+The save therefore merges the snapshot from before the change into the new
+disk copy and then applies the change again to the merged database. After a
+master key change the disk copy still has the old credentials until the save
+lands, and only that old-credential snapshot opens it. If the disk copy cannot
+be opened with them (another program changed the key), the save stops with
+the usual conflict message, the file stays as it is and the encrypted local
+version is kept under **Recover…** as a pending file.
+
 ## Groups, moving and deleting
 
 Browsing mode has **New group**, **Rename group** and **Delete group** under
@@ -114,7 +168,7 @@ the recycle bin, the recycle bin itself, a group that holds it, or anything
 in a database with the recycle bin turned off removes it for good. That
 case asks first, and Cancel is the default. The root group cannot be deleted.
 **Move entry to…** lists every other group except the recycle bin. Moving an
-entry out of the recycle bin restores it. Groups cannot be moved yet.
+entry out of the recycle bin restores it. Move a group with **Database…**.
 
 Every one of these commands saves exactly like an entry edit: the same
 verified write, backups, merge with a changed file, lock and watch
@@ -320,6 +374,6 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Moving groups, emptying the recycle bin, undo, editing one-time-code and passkey fields, in-place attachment replacement, multiple
-tabs, Windows Hello and browser integration remain open. Distribution is decided (D22): the
-Microsoft Store and a portable executable on GitHub; no release has been published yet.
+Undo, editing one-time-code and passkey fields, in-place attachment replacement, several
+windows, Windows Hello and browser integration remain open. Distribution is decided (D22):
+the Microsoft Store and a portable executable on GitHub; no release has been published yet.

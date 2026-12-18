@@ -13,9 +13,9 @@ pub const CLIPBOARD: Duration = Duration::from_secs(30);
 type Result<T> = std::result::Result<T, &'static str>;
 const READ_ERROR: &str = "Cannot read this file. Check access, size and offline availability.";
 pub const DB_LIMIT: u64 = 512 << 20;
-const KEY_LIMIT: u64 = 16 << 20;
+pub const KEY_LIMIT: u64 = 16 << 20;
 
-fn read(path: &Path, limit: u64) -> Result<SecretBytes> {
+pub fn read(path: &Path, limit: u64) -> Result<SecretBytes> {
     let file = File::open(path).map_err(|_| READ_ERROR)?;
     let meta = file.metadata().map_err(|_| READ_ERROR)?;
     if !meta.is_file() || meta.len() > limit {
@@ -69,12 +69,18 @@ pub struct Pending {
 
 impl Pending {
     pub fn start(path: PathBuf, key: Option<PathBuf>, password: Option<SecretBytes>) -> Result<Self> {
+        Self::spawn(move |cancel| unlock(path, key, password, cancel))
+    }
+
+    /// Run any job that ends in an open database (an unlock, or creating a new
+    /// file) on a worker. Dropping the `Pending` cancels its token.
+    pub fn spawn(job: impl FnOnce(Arc<CancelToken>) -> Result<Opened> + Send + 'static) -> Result<Self> {
         let token = Arc::new(CancelToken::new());
         let cancel = token.clone();
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .spawn(move || {
-                let _ = tx.send(unlock(path, key, password, cancel));
+                let _ = tx.send(job(cancel));
             })
             .map_err(|_| "Cannot start unlock.")?;
         Ok(Self { token, rx })

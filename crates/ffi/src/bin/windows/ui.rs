@@ -3,8 +3,8 @@
 use super::{
     attachments,
     clipboard::Clipboard,
-    dialog, fields, genbox, groups, history, passgen,
-    saving::{self, Change, FIELDS, Failure, Target, Write},
+    dbsettings, dialog, fields, genbox, groups, history, newdb, passgen,
+    saving::{self, Change, FIELDS, Failure, KeyChange, Target, Write},
     session::{self, Pending},
     watch::Watch,
 };
@@ -71,6 +71,8 @@ const CF_EDIT: usize = 132;
 const CF_REMOVE: usize = 133;
 const CF_PROTECT: usize = 134;
 const HISTORY: usize = 135;
+const NEW_DB: usize = 136;
+const DATABASE: usize = 137;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -126,6 +128,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | CF_REMOVE
                         | CF_PROTECT
                         | HISTORY
+                        | NEW_DB
+                        | DATABASE
                 ))
             {
                 send(Event::Command(id));
@@ -227,6 +231,8 @@ struct Window {
     title: Control,
     status: Control,
     open: Control,
+    new_db: Control,
+    database: Control,
     file: Control,
     key: Control,
     pass_label: Control,
@@ -284,6 +290,8 @@ struct Window {
     generator: passgen::Settings,
     /// Past-tense text for the group or placement command being saved.
     structural: Option<&'static str>,
+    /// The key file the open database will use once a master key change is saved.
+    rekey: Option<Option<PathBuf>>,
     fields: [(Control, Control); 5],
     blocked: [bool; 5],
     editing: Option<Target>,
@@ -511,6 +519,8 @@ impl Window {
                 title: label!("KeePassZero"),
                 status: label!("Choose a database to get started."),
                 open: button!(OPEN, "Open database…"),
+                new_db: button!(NEW_DB, "New database…   Ctrl+Shift+D"),
+                database: button!(DATABASE, "Database…"),
                 file: label!("No database selected"),
                 pass_label: label!("Master password"),
                 pass: child(w!("EDIT"), PASS, "", edit | ES_PASSWORD as u32),
@@ -561,6 +571,7 @@ impl Window {
                 attachments: RefCell::new(Vec::new()),
                 generator: passgen::Settings::default(),
                 structural: None,
+                rekey: None,
                 fields: [
                     (label!("Title"), child(w!("EDIT"), 201, "", edit)),
                     (label!("Username"), child(w!("EDIT"), 202, "", edit)),
@@ -640,6 +651,9 @@ impl Window {
         let browsing = unlocked && !editing;
         let emergency = self.emergency.is_some();
         self.recover.show(!unlocked && !busy && !emergency);
+        self.new_db.show(!unlocked && !busy && !emergency);
+        self.database.show(browsing && !self.recovering);
+        self.database.enable(!writing);
         self.new_entry.show(browsing && !self.recovering);
         self.edit.show(browsing && !self.recovering);
         self.merge.show(browsing && !self.recovering);
@@ -776,7 +790,8 @@ impl Window {
             let b = w * 62 / 100;
             place(self.title, 22, 18, a - 20, 40);
             place(self.find_label, a, 27, 64, 26);
-            place(self.find, a + 65, 20, w - a - 364, 33);
+            place(self.find, a + 65, 20, w - a - 504, 33);
+            place(self.database, w - 424, 18, 130, 37);
             place(self.merge, w - 282, 18, 130, 37);
             place(self.lock, w - 144, 18, 122, 37);
             place(self.group_label, 22, 82, a - 32, 26);
@@ -826,6 +841,7 @@ impl Window {
                 place(self.export, x, y + 120, 440, 48);
             }
             place(self.cancel, x + 230, y + 316, 210, 36);
+            place(self.new_db, x + 230, y + 316, 210, 36);
         }
     }
     fn update_recovery_hint(&self) {
@@ -1323,6 +1339,144 @@ impl Window {
             _ => return Ok(()),
         };
         self.save_structure(change, done, info.needs_upgrade)
+    }
+
+    /// File > New database: ask, lock any open database first, then make the
+    /// file on a worker and open it like an unlock does.
+    fn new_database(&mut self) {
+        if self.editing.is_some() {
+            self.status.set("Save or cancel the edit first.");
+            return;
+        }
+        if self.pending.is_some() || self.writing.is_some() {
+            return;
+        }
+        let Some(request) = newdb::ask_new(self.root) else {
+            return;
+        };
+        self.last = Instant::now();
+        self.create_database(request);
+    }
+
+    /// Lock any open database, then make the new file on a worker. The form ran
+    /// a nested message loop, so the window state is checked again first.
+    fn create_database(&mut self, request: newdb::Request) {
+        if self.pending.is_some() || self.writing.is_some() || self.editing.is_some() {
+            self.status.set("The window is busy. Try again in a moment.");
+            return;
+        }
+        if self.vault.is_some() {
+            self.lock();
+        }
+        if self.vault.is_some() || self.emergency.is_some() || self.writing.is_some() {
+            return;
+        }
+        let (path, key) = (request.path.clone(), request.key.key.path());
+        match Pending::spawn(move |token| newdb::create(request, token)) {
+            Ok(worker) => {
+                self.pending = Some(worker);
+                self.recovering = false;
+                self.wipe_pass();
+                self.file
+                    .set(&path.file_name().unwrap_or_default().to_string_lossy());
+                self.path = Some(path);
+                self.key.set(if key.is_some() {
+                    "Remove key file"
+                } else {
+                    "Add key file…"
+                });
+                self.key_path = key;
+                self.status.set("Creating the database…");
+                self.layout();
+                self.cancel.focus();
+            }
+            Err(message) => self.status.set(message),
+        }
+    }
+
+    /// The Database button: master key, settings, recycle bin and group moves.
+    /// Each ends in the same verified, merging write as an entry edit.
+    fn database_command(&mut self) -> saving::Result<()> {
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        let actions = dbsettings::ACTIONS.iter().map(|a| (*a).to_owned()).collect();
+        let Some(choice) = dialog::choose(self.root, "Database", "Choose an action", actions) else {
+            return Ok(());
+        };
+        // The dialogs run a nested message loop: re-check before going on.
+        if self.vault.is_none() || self.writing.is_some() || self.editing.is_some() {
+            return Ok(());
+        }
+        let (change, done, rekey) = match choice {
+            0 => {
+                if vault.uses_hardware_key().unwrap_or(true) {
+                    return Err(
+                        "This database uses a hardware key. Changing its master key is not supported yet.",
+                    );
+                }
+                let Some(request) = newdb::ask_key(self.root) else {
+                    return Ok(());
+                };
+                let (credentials, key_path) = newdb::credentials(request)?;
+                (
+                    Change::Key(KeyChange(credentials)),
+                    "Master key changed.",
+                    Some(key_path),
+                )
+            }
+            1 => {
+                let current = dbsettings::Current {
+                    settings: vault.database_settings().map_err(|_| saving::FAILED)?,
+                    kdf: info.kdf,
+                    cipher: info.cipher,
+                };
+                let Some(change) = dbsettings::ask_settings(self.root, current) else {
+                    return Ok(());
+                };
+                (Change::Settings(change), "Database settings saved.", None)
+            }
+            2 => {
+                let items = dbsettings::bin_items(&info, &self.folders)?;
+                if !self.confirm(&dbsettings::empty_bin_text(items), w!("Empty the recycle bin")) {
+                    return Ok(());
+                }
+                (Change::EmptyRecycleBin, "Recycle bin emptied.", None)
+            }
+            3 => {
+                let group = dbsettings::can_move_group(self.selected_group())?.clone();
+                let targets = dbsettings::move_group_targets(&self.folders, &group.id);
+                if targets.is_empty() {
+                    return Err("There is no other group to move it to.");
+                }
+                let labels = targets.iter().map(|(_, label)| label.clone()).collect();
+                let Some(at) =
+                    dialog::choose(self.root, "Move group", "Move the selected group into", labels)
+                else {
+                    return Ok(());
+                };
+                let (to, _) = targets.into_iter().nth(at).ok_or(saving::FAILED)?;
+                (Change::MoveGroup { id: group.id, to }, "Group moved.", None)
+            }
+            _ => return Ok(()),
+        };
+        self.upgrade_consent(&info)?;
+        self.save_database_change(change, done, rekey, info.needs_upgrade)
+    }
+
+    /// Start the save of a database-level change. `rekey` is the key file the
+    /// database uses afterwards, when the change is a new master key.
+    fn save_database_change(
+        &mut self,
+        change: Change,
+        done: &'static str,
+        rekey: Option<Option<PathBuf>>,
+        upgrade: bool,
+    ) -> saving::Result<()> {
+        self.save_structure(change, done, upgrade)?;
+        if self.writing.is_some() {
+            self.rekey = rekey;
+        }
+        Ok(())
     }
 
     /// Save one group or placement change through the verified, merging write.
@@ -1959,12 +2113,24 @@ impl Window {
     fn complete(&mut self, result: saving::Outcome) {
         self.writing = None;
         let structural = self.structural.take();
+        let rekey = self.rekey.take();
         let background = self.editing.is_none();
         if !background {
             self.last = Instant::now();
         }
         match result {
             Ok(saved) => {
+                // The next unlock needs the new key file, even if the window locked meanwhile.
+                if let Some(key) = rekey
+                    && !saved.draft_kept
+                {
+                    self.key.set(if key.is_some() {
+                        "Remove key file"
+                    } else {
+                        "Add key file…"
+                    });
+                    self.key_path = key;
+                }
                 let opening = background && self.folders.is_empty();
                 let changed = structural.filter(|_| !saved.draft_kept).map(|done| {
                     if saved.merged {
@@ -2143,6 +2309,10 @@ impl Window {
         if self.writing.is_some() {
             return;
         }
+        if id == NEW_DB {
+            self.new_database();
+            return;
+        }
         if self.editing.is_some() {
             match id {
                 SAVE => {
@@ -2176,6 +2346,11 @@ impl Window {
                 }
                 NEW_GROUP | RENAME_GROUP | DELETE_GROUP | MOVE_ENTRY | DELETE_ENTRY if !self.recovering => {
                     if let Err(message) = self.structure_command(id) {
+                        self.status.set(message);
+                    }
+                }
+                DATABASE if !self.recovering => {
+                    if let Err(message) = self.database_command() {
                         self.status.set(message);
                     }
                 }
@@ -2281,6 +2456,7 @@ impl Window {
                     self.find.focus()
                 }
                 VK_O if self.vault.is_none() => self.command(OPEN),
+                VK_D if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => self.command(NEW_DB),
                 _ => return false,
             }
         } else if key == VK_DELETE && self.vault.is_some() && self.editing.is_none() && !self.recovering {
@@ -2921,6 +3097,152 @@ mod tests {
                 .input()
                 .is_some_and(|s| s.starts_with("Cannot apply"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn native_new_database_master_key_settings_bin_and_group_move() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use kpz_ffi::{CipherKind, Credentials, KdfSettings};
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let dir = scratch()?;
+        let path = dir.0.join("fresh.kdbx");
+        window.backups = Some(dir.0.join("backups"));
+        let password = |p: &str| Some(SecretBytes::new(p.as_bytes().to_vec()));
+        // A new database opens unlocked, with its own groups and name.
+        window.create_database(newdb::Request {
+            path: path.clone(),
+            name: "Fresh".into(),
+            key: newdb::KeyRequest {
+                password: password("first pass"),
+                key: newdb::KeyChoice::None,
+            },
+        });
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("created database did not open")?;
+        assert!(!window.folders.is_empty() && window.path.as_deref() == Some(path.as_path()));
+        assert_eq!(vault.info()?.name.as_deref(), Some("Fresh"));
+        let root = window.folders.first().ok_or("root")?.id.clone();
+        // Change the master key to a new password plus a new key file.
+        let key_file = dir.0.join("fresh.keyx");
+        let request = newdb::KeyRequest {
+            password: password("second pass"),
+            key: newdb::KeyChoice::Create(key_file.clone()),
+        };
+        let (credentials, key_path) = newdb::credentials(request)?;
+        window.save_database_change(
+            Change::Key(KeyChange(credentials)),
+            "Master key changed.",
+            Some(key_path),
+            false,
+        )?;
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.key_path.as_deref() == Some(key_file.as_path()));
+        assert!(
+            window
+                .status
+                .input()
+                .is_some_and(|s| s.starts_with("Master key changed."))
+        );
+        window.lock();
+        // The old credentials no longer open it; the new ones do.
+        window.pass.set("first pass");
+        window.key_path = None;
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.vault.is_none());
+        window.key_path = Some(key_file.clone());
+        window.pass.set("second pass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("new credentials did not open it")?;
+        // Settings: name, bin, history, KDF and cipher.
+        let mut settings = vault.database_settings()?;
+        settings.name = "Renamed".into();
+        settings.history_max_items = 3;
+        let kdf = KdfSettings::AesKdf { rounds: 20_000 };
+        window.save_database_change(
+            Change::Settings(saving::SettingsChange {
+                settings,
+                kdf: Some(kdf),
+                cipher: Some(CipherKind::ChaCha20),
+            }),
+            "Database settings saved.",
+            None,
+            false,
+        )?;
+        wait(&mut window)?;
+        let info = window.vault.as_ref().ok_or("session")?.info()?;
+        assert!(info.kdf == kdf && info.cipher == CipherKind::ChaCha20);
+        assert_eq!(info.name.as_deref(), Some("Renamed"));
+        // A group moves under another; an entry is deleted and the bin emptied.
+        for name in ["One", "Two"] {
+            window.save_structure(
+                Change::AddGroup {
+                    parent: root.clone(),
+                    name: name.into(),
+                },
+                "Group added.",
+                false,
+            )?;
+            wait(&mut window)?;
+        }
+        let find = |window: &Window, name: &str| {
+            window
+                .folders
+                .iter()
+                .find(|g| g.name == name)
+                .map(|g| g.id.clone())
+                .ok_or("group")
+        };
+        let (one, two) = (find(&window, "One")?, find(&window, "Two")?);
+        window.save_database_change(
+            Change::MoveGroup {
+                id: one.clone(),
+                to: two.clone(),
+            },
+            "Group moved.",
+            None,
+            false,
+        )?;
+        wait(&mut window)?;
+        assert!(
+            window
+                .folders
+                .iter()
+                .any(|g| g.id == one && g.parent_id.as_deref() == Some(two.as_str()))
+        );
+        window.command(NEW);
+        type_field(&window, 0, "Doomed")?;
+        window.command(SAVE);
+        wait(&mut window)?;
+        let entry = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
+        window.save_structure(
+            Change::DeleteEntry { id: entry.clone() },
+            "Entry moved to the recycle bin.",
+            false,
+        )?;
+        wait(&mut window)?;
+        window.save_database_change(Change::EmptyRecycleBin, "Recycle bin emptied.", None, false)?;
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("session")?;
+        assert!(vault.entry(entry).is_err() && vault.info()?.entries_in_recycle_bin == 0);
+        // The file on disk matches: only the new credentials open it.
+        window.lock();
+        let bytes = std::fs::read(&path)?;
+        let key_bytes = std::fs::read(&key_file)?;
+        let open = |pw: &str, key: Option<&[u8]>| {
+            kpz_ffi::Vault::open(
+                bytes.clone(),
+                Credentials {
+                    password: password(pw),
+                    key_file: key.map(|k| SecretBytes::new(k.to_vec())),
+                },
+                None,
+            )
+        };
+        assert!(open("second pass", Some(&key_bytes)).is_ok());
+        assert!(open("second pass", None).is_err() && open("first pass", None).is_err());
         Ok(())
     }
 

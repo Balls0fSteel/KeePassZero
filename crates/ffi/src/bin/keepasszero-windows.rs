@@ -7,12 +7,18 @@ mod attachments;
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
+#[cfg(any(windows, test))]
+#[path = "windows/dbsettings.rs"]
+mod dbsettings;
 #[cfg(windows)]
 #[path = "windows/dialog.rs"]
 mod dialog;
 #[cfg(any(windows, test))]
 #[path = "windows/fields.rs"]
 mod fields;
+#[cfg(windows)]
+#[path = "windows/form.rs"]
+mod form;
 #[cfg(windows)]
 #[path = "windows/genbox.rs"]
 mod genbox;
@@ -22,6 +28,9 @@ mod groups;
 #[cfg(any(windows, test))]
 #[path = "windows/history.rs"]
 mod history;
+#[cfg(any(windows, test))]
+#[path = "windows/newdb.rs"]
+mod newdb;
 #[cfg(any(windows, test))]
 #[path = "windows/passgen.rs"]
 mod passgen;
