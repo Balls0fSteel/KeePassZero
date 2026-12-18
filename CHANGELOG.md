@@ -2,6 +2,32 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_235638_1797634598: Wave 7 phase 2: Windows settings, recent files, separate windows
+
+- `%APPDATA%\KeePassZero\settings.json` (version 1): lock after 1-720 minutes idle
+  (default 5) or, with an explicit checkbox, never; clipboard clear 5-600 s (default 30);
+  lock on minimize (on); browser support (stored, off); recent files (on, at most 10
+  database paths, never key files). Atomic writes. A damaged file is set aside, a newer
+  version is never overwritten, and unknown keys are kept. Values apply to every
+  window at once.
+- A File menu (Open, New database, New window Ctrl+Shift+N, Clear recent list,
+  Settings Ctrl+,, Close window) and a recent list on the unlock screen.
+- Separate windows in one process, each with its own session, lock, watcher and
+  saves. Events are tagged by window; the process ends when the last window
+  closes. Opening a database already open elsewhere raises that window; files
+  are compared by file identity, so a hard link counts as the same file. Session
+  lock reaches every window. Known limit: a modal dialog in one window delays
+  the others' queued locks until it closes.
+- `kpz-ffi`'s `windows-ui` feature now pulls `serde_json` (already a workspace
+  dependency).
+- Mac: 572 tests, fmt, Clippy. Windows VM: 568 workspace tests; clippy for the
+  workspace and the client; release build. Client tests: 130 passed in 5 of 6 full
+  runs. In the sixth, three native window tests failed together
+  (`native_attachments_and_password_strength`,
+  `native_resume_after_lock_restart_and_live_conflict` and one more); they pass
+  alone and in serial runs. This is treated as a race between parallel native tests
+  and is open for the phase-4 fix worker.
+
 ## 2026-12-18_233930_1797633570: Wave 7 phase 1: Windows database lifecycle, browser transport, packaging
 
 Decisions D22 (Windows in 1.0: Store MSIX and a portable exe with `SHA256SUMS` on

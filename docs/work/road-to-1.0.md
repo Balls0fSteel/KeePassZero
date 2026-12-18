@@ -52,7 +52,7 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
   and tags (wave 5).
 - [x] Create a new database; change master key; database settings (wave 7).
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
-- [ ] Several databases open at once, as separate windows (wave 7).
+- [x] Several databases open at once, as separate windows (wave 7).
 - [ ] Windows Hello quick unlock (D23, wave 7).
 - [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
 - [ ] Browser support on Windows: native-messaging host registration (after M8 core).
@@ -98,4 +98,5 @@ the CHANGELOG. Windows items, fixed in wave 6:
 - [x] `commit_at` applies `AddEntry` then `EditEntry` in memory before staging; if the
   edit fails, an empty entry stays in the session. Undo or apply both atomically.
 | 7 | Sonnet | Phase 1: database lifecycle; browser transport for Windows; packaging | merged; 111 client and 568 workspace tests on Windows |
-| 7 | Sonnet | Phase 2: app settings, recent files, separate windows | running |
+| 7 | Sonnet | Phase 2: app settings, recent files, separate windows | merged; 130 client tests, one intermittent native-test failure (1 of 6 runs) open |
+| 7 | Sonnet | Phase 3: Windows Hello (D23) | next |
