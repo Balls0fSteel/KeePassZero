@@ -53,6 +53,40 @@ Stop on any unexpected overwrite or missing recovery copy.
   prompts (name, move target) are reachable with Tab, have spoken names and
   work with Enter and Escape.
 
+## Generator, strength and attachments
+
+- [ ] **Generator.** In the editor choose **Generate…** (and Ctrl+G).
+  A candidate appears at once and changes with each setting. Try a length
+  of 8 and 64, only digits, look-alikes off and on, then passphrase with a
+  separator, capitalize and add a digit. Zero, a blank length and no
+  character class show a message and disable **Use**. **Use** fills the
+  masked box. Cancel leaves it as it was. Reopen the dialog in the same run:
+  the last choices are back. After restarting they are the defaults.
+- [ ] **Strength line.** Type `password`, a short word, then a long random
+  one. The line moves from very weak to strong and never shows the text. An
+  empty box on an existing entry says the current password stays.
+  Save a generated password and confirm it in KeePassXC.
+- [ ] **Add and list.** Select an entry. Add a small text file, a file with
+  a non-Latin name and one of about 15 MiB. Each appears with its size and
+  saves at once. A file over 16 MiB is refused with no save. Adding the same
+  name again is refused. Open the database in KeePassXC and check names and
+  bytes.
+- [ ] **Save as.** Choose **Save as…**. The warning names an unencrypted
+  copy and No is the default. Save over an existing file (Windows asks), then
+  compare the bytes with the original. No `.tmp` file stays behind. Try a
+  read-only folder: a message, no partial file.
+- [ ] **Remove.** Choose **Remove** and answer No, then Yes. The list
+  empties and the saved file has no attachment. The earlier version is in
+  the entry history in KeePassXC.
+- [ ] **Safe saving.** Add an attachment while the file changed on disk
+  (add an entry in KeePassXC first): expect a merge message, both changes
+  and no pending file. Change the same entry in KeePassXC later than the
+  attachment and expect the pending-draft message and a file in
+  **Recover…**. Lock right after **Add…** and check the file after unlocking.
+  Add and Remove are not offered in the recycle bin or a recovered copy.
+- [ ] **Screen reader and keyboard.** The generator controls, the attachment
+  list and its three buttons are reachable with Tab and have spoken names.
+
 ## Automatic conflict merging
 
 Use two windows on the same local test file. Open both before editing.

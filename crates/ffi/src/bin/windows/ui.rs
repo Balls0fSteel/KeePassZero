@@ -1,13 +1,14 @@
 //! Single-window Win32 shell. Window callbacks enqueue actions only, so a
 //! nested message pump never borrows the session or aliases a Rust reference.
 use super::{
+    attachments,
     clipboard::Clipboard,
-    dialog, groups,
+    dialog, genbox, groups, passgen,
     saving::{self, Change, FIELDS, Failure, Target, Write},
     session::{self, Pending},
     watch::Watch,
 };
-use kpz_ffi::{EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
+use kpz_ffi::{AttachmentInfo, EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -59,6 +60,13 @@ const RENAME_GROUP: usize = 121;
 const DELETE_GROUP: usize = 122;
 const MOVE_ENTRY: usize = 123;
 const DELETE_ENTRY: usize = 124;
+const GENERATE: usize = 125;
+const ADD_ATTACH: usize = 126;
+const SAVE_ATTACH: usize = 127;
+const REMOVE_ATTACH: usize = 128;
+const ATTACH: usize = 129;
+/// The edit box for the new password.
+const PW_FIELD: usize = 204;
 
 enum Event {
     Command(usize),
@@ -76,30 +84,36 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_COMMAND => {
             let id = wp & 0xffff;
             let notice = (wp >> 16) as u32;
-            if matches!((id, notice), (FIND, EN_CHANGE) | (GROUP | ENTRY, LBN_SELCHANGE))
-                || (notice == BN_CLICKED
-                    && matches!(
-                        id,
-                        OPEN | KEY
-                            | UNLOCK
-                            | LOCK
-                            | USER
-                            | PASSWORD
-                            | CODE
-                            | CANCEL
-                            | NEW
-                            | EDIT
-                            | SAVE
-                            | DISCARD
-                            | RECOVER
-                            | MERGE
-                            | EXPORT
-                            | NEW_GROUP
-                            | RENAME_GROUP
-                            | DELETE_GROUP
-                            | MOVE_ENTRY
-                            | DELETE_ENTRY
-                    ))
+            if matches!(
+                (id, notice),
+                (FIND | PW_FIELD, EN_CHANGE) | (GROUP | ENTRY | ATTACH, LBN_SELCHANGE)
+            ) || (notice == BN_CLICKED
+                && matches!(
+                    id,
+                    OPEN | KEY
+                        | UNLOCK
+                        | LOCK
+                        | USER
+                        | PASSWORD
+                        | CODE
+                        | CANCEL
+                        | NEW
+                        | EDIT
+                        | SAVE
+                        | DISCARD
+                        | RECOVER
+                        | MERGE
+                        | EXPORT
+                        | NEW_GROUP
+                        | RENAME_GROUP
+                        | DELETE_GROUP
+                        | MOVE_ENTRY
+                        | DELETE_ENTRY
+                        | GENERATE
+                        | ADD_ATTACH
+                        | SAVE_ATTACH
+                        | REMOVE_ATTACH
+                ))
             {
                 send(Event::Command(id));
             }
@@ -126,7 +140,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let scale = GetDpiForSystem() as i32;
                 (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
                     x: 780 * scale / 96,
-                    y: 500 * scale / 96,
+                    y: 640 * scale / 96,
                 };
             }
         }
@@ -230,6 +244,17 @@ struct Window {
     delete_group: Control,
     move_entry: Control,
     delete_entry: Control,
+    generate: Control,
+    strength: Control,
+    attach_label: Control,
+    attach_list: Control,
+    attach_add: Control,
+    attach_save: Control,
+    attach_remove: Control,
+    /// The selected entry's attachments, in list order.
+    attachments: RefCell<Vec<AttachmentInfo>>,
+    /// Generator choices, kept for this run only.
+    generator: passgen::Settings,
     /// Past-tense text for the group or placement command being saved.
     structural: Option<&'static str>,
     fields: [(Control, Control); 5],
@@ -299,6 +324,51 @@ fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool)
     Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
 }
 
+/// A file dialog for any file: open one to attach (`save_as` is `None`), or
+/// choose where to write an attachment copy.
+fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
+    let mut buffer = vec![0u16; 32768];
+    if let Some(name) = save_as {
+        for (slot, unit) in buffer.iter_mut().zip(name.encode_utf16().take(260)) {
+            *slot = unit;
+        }
+    }
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFile: buffer.as_mut_ptr(),
+        nMaxFile: buffer.len() as u32,
+        lpstrFilter: w!("All files\0*.*\0"),
+        lpstrTitle: if save_as.is_some() {
+            w!("Save an unencrypted copy of the attachment")
+        } else {
+            w!("Choose a file to attach (up to 16 MiB)")
+        },
+        Flags: OFN_EXPLORER
+            | OFN_PATHMUSTEXIST
+            | OFN_DONTADDTORECENT
+            | OFN_NOCHANGEDIR
+            | if save_as.is_some() {
+                OFN_OVERWRITEPROMPT
+            } else {
+                OFN_FILEMUSTEXIST
+            },
+        ..Default::default()
+    };
+    // SAFETY: the dialog is modal and all buffers outlive it.
+    if unsafe {
+        if save_as.is_some() {
+            GetSaveFileNameW(&mut dialog)
+        } else {
+            GetOpenFileNameW(&mut dialog)
+        }
+    } == 0
+    {
+        return None;
+    }
+    Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
+}
+
 impl Window {
     fn create() -> Option<Self> {
         // SAFETY: window class, strings and handles are used on this UI thread.
@@ -323,7 +393,7 @@ impl Window {
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1000 * scale / 96,
-                640 * scale / 96,
+                680 * scale / 96,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -440,6 +510,15 @@ impl Window {
                 delete_group: button!(DELETE_GROUP, "Delete group"),
                 move_entry: button!(MOVE_ENTRY, "Move entry to…"),
                 delete_entry: button!(DELETE_ENTRY, "Delete entry"),
+                generate: button!(GENERATE, "Generate…"),
+                strength: label!(""),
+                attach_label: label!("Attachments"),
+                attach_list: list!(ATTACH),
+                attach_add: button!(ADD_ATTACH, "Add…"),
+                attach_save: button!(SAVE_ATTACH, "Save as…"),
+                attach_remove: button!(REMOVE_ATTACH, "Remove"),
+                attachments: RefCell::new(Vec::new()),
+                generator: passgen::Settings::default(),
                 structural: None,
                 fields: [
                     (label!("Title"), child(w!("EDIT"), 201, "", edit)),
@@ -447,7 +526,7 @@ impl Window {
                     (label!("Website"), child(w!("EDIT"), 203, "", edit)),
                     (
                         label!("New password"),
-                        child(w!("EDIT"), 204, "", edit | ES_PASSWORD as u32),
+                        child(w!("EDIT"), PW_FIELD, "", edit | ES_PASSWORD as u32),
                     ),
                     (
                         label!("Notes"),
@@ -534,6 +613,15 @@ impl Window {
         self.export.show(emergency || (browsing && self.recovering));
         self.save.show(editing && !writing);
         self.discard.show(editing && !writing);
+        self.generate.show(editing && !writing);
+        self.strength.show(editing);
+        self.generate.enable(!writing);
+        for c in [self.attach_label, self.attach_list, self.attach_save] {
+            c.show(browsing);
+        }
+        for c in [self.attach_add, self.attach_remove] {
+            c.show(browsing && !self.recovering);
+        }
         for ((label, control), blocked) in self.fields.into_iter().zip(self.blocked) {
             label.show(editing);
             control.show(editing);
@@ -579,6 +667,7 @@ impl Window {
             self.delete_group,
             self.move_entry,
             self.delete_entry,
+            self.attach_list,
             self.find,
             self.groups,
             self.entries,
@@ -597,10 +686,14 @@ impl Window {
             place(self.title, x, 18, 400, 40);
             place(self.lock, x + 518, 17, 122, 37);
             for (i, (label, control)) in self.fields.iter().enumerate() {
-                let y = 72 + 46 * i as i32;
+                // Notes start lower: the strength line sits under the password.
+                let y = 72 + 46 * i as i32 + if i == 4 { 18 } else { 0 };
                 place(*label, x, y + 5, 168, 38);
-                place(*control, x + 170, y, 470, if i == 4 { h - y - 122 } else { 33 });
+                let width = if i == 3 { 350 } else { 470 };
+                place(*control, x + 170, y, width, if i == 4 { h - y - 122 } else { 33 });
             }
+            place(self.generate, x + 530, 72 + 46 * 3, 110, 33);
+            place(self.strength, x + 170, 72 + 46 * 3 + 36, 470, 26);
             place(self.discard, x + 308, h - 103, 150, 38);
             place(self.save, x + 470, h - 103, 170, 38);
             place(self.status, x, h - 56, 640, 52);
@@ -620,8 +713,19 @@ impl Window {
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, h - 394);
+            place(self.details, b, 110, w - b - 24, 80);
             let half = (w - b - 32) / 2;
+            // Attachments fill the room between the details and the buttons.
+            let third = (w - b - 22 - 16) / 3;
+            let list_bottom = h - 276 - 44;
+            place(self.attach_label, b, 194, w - b - 22, 24);
+            place(self.attach_list, b, 220, w - b - 22, (list_bottom - 220).max(40));
+            for (i, c) in [self.attach_add, self.attach_save, self.attach_remove]
+                .into_iter()
+                .enumerate()
+            {
+                place(c, b + i as i32 * (third + 8), list_bottom + 6, third, 32);
+            }
             place(self.new_entry, b, h - 276, half, 36);
             place(self.edit, b + half + 10, h - 276, half, 36);
             place(self.move_entry, b, h - 232, half, 36);
@@ -735,6 +839,8 @@ impl Window {
         self.rows.clear();
         self.folders.clear();
         self.details.set("");
+        self.attach_list.reset();
+        self.attachments.borrow_mut().clear();
         self.update_recovery_hint();
         self.status.set("Locked. Enter your credentials to unlock.");
         self.layout();
@@ -949,7 +1055,7 @@ impl Window {
         self.code.enable(row.is_some_and(|r| r.has_otp));
         if let Some(row) = row {
             self.details.set(&format!(
-                "{}\r\n\r\nUsername\r\n{}\r\n\r\nWebsite\r\n{}",
+                "{}\r\nUsername: {}\r\nWebsite: {}",
                 row.title.as_deref().unwrap_or("Untitled"),
                 row.user_name.as_deref().unwrap_or("—"),
                 row.url.as_deref().unwrap_or("—")
@@ -957,6 +1063,32 @@ impl Window {
         } else {
             self.details.set("No entry selected");
         }
+        self.show_attachments(row);
+    }
+
+    /// Fill the attachment list for `row`, keeping the selection when the
+    /// same row is shown again (a resize or refresh repeats this).
+    fn show_attachments(&self, row: Option<&EntrySummary>) {
+        let list = row
+            .zip(self.vault.as_ref())
+            .and_then(|(r, v)| v.entry(r.id.clone()).ok())
+            .map(|e| e.attachments)
+            .unwrap_or_default();
+        let kept = self.attach_list.message(LB_GETCURSEL, 0, 0);
+        let same = list.len() == self.attachments.borrow().len() && kept >= 0;
+        self.attach_list.reset();
+        for a in &list {
+            self.attach_list.add(&attachments::describe(a));
+        }
+        if !list.is_empty() {
+            let at = if same { kept as usize } else { 0 };
+            self.attach_list.message(LB_SETCURSEL, at.min(list.len() - 1), 0);
+        }
+        let writable = row.is_some_and(|r| !r.in_recycle_bin);
+        self.attach_add.enable(writable);
+        self.attach_save.enable(!list.is_empty());
+        self.attach_remove.enable(writable && !list.is_empty());
+        *self.attachments.borrow_mut() = list;
     }
 
     /// The group chosen on the left, or `None` for "All entries".
@@ -1120,6 +1252,155 @@ impl Window {
         Ok(())
     }
 
+    /// Update the line under the password box. It rates what is typed and
+    /// never shows or stores it.
+    fn update_strength(&self) {
+        if self.editing.is_none() {
+            return;
+        }
+        let Some((_, input)) = self.fields.get(3) else {
+            return;
+        };
+        let text = match input.input() {
+            None => "Cannot read the password box.".to_owned(),
+            Some(typed) if typed.is_empty() => {
+                passgen::empty_text(matches!(self.editing, Some(Target::Existing(_)))).to_owned()
+            }
+            Some(typed) => passgen::strength_text(&kpz_ffi::estimate_strength(SecretBytes::new(
+                typed.as_bytes().to_vec(),
+            ))),
+        };
+        self.strength.set(&text);
+    }
+
+    /// Open the generator and put the chosen password in the masked box.
+    fn generate_password(&mut self) {
+        if self.editing.is_none() || self.writing.is_some() {
+            return;
+        }
+        let chosen = genbox::generate_password_dialog(self.root, &mut self.generator);
+        self.last = Instant::now();
+        // The dialog ran a nested message loop: the edit may have ended.
+        if self.editing.is_none() {
+            return;
+        }
+        if let (Some(password), Some((_, input))) = (chosen, self.fields.get(3)) {
+            input.set(&password);
+            input.message(EM_SETMODIFY, 1, 0);
+            input.focus();
+            self.update_strength();
+            self.status.set("Password generated. Save to keep it.");
+        }
+    }
+
+    /// The row and the attachment chosen in the details pane.
+    fn chosen_attachment(&self) -> saving::Result<(EntrySummary, AttachmentInfo)> {
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .cloned()
+            .ok_or("Select an entry first.")?;
+        let at = usize::try_from(self.attach_list.message(LB_GETCURSEL, 0, 0))
+            .map_err(|_| "Select an attachment first.")?;
+        let info = self
+            .attachments
+            .borrow()
+            .get(at)
+            .cloned()
+            .ok_or("Select an attachment first.")?;
+        Ok((row, info))
+    }
+
+    /// Add, save as and remove for attachments. Add and remove save through the
+    /// same verified, merging write as an entry edit.
+    fn attachment_command(&mut self, id: usize) -> saving::Result<()> {
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        if id == SAVE_ATTACH {
+            let (row, info) = self.chosen_attachment()?;
+            let bytes = Zeroizing::new(
+                vault
+                    .attachment(row.id, info.name.clone())
+                    .map_err(|_| "Cannot read this attachment.")?,
+            );
+            if !self.confirm(attachments::WARNING, w!("Save unencrypted copy")) {
+                return Ok(());
+            }
+            let Some(destination) =
+                pick_attachment(self.root, Some(&attachments::suggested_file_name(&info.name)))
+            else {
+                return Ok(());
+            };
+            self.last = Instant::now();
+            attachments::save_copy(&destination, &bytes)?;
+            self.status
+                .set("Saved a copy. It is not encrypted. Delete it when you are done.");
+            return Ok(());
+        }
+        if self.backups.is_none() {
+            return Err("Backup storage is unavailable. Cannot save changes.");
+        }
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|r| !r.in_recycle_bin)
+            .cloned()
+            .ok_or("Select an entry outside the recycle bin.")?;
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        let (edit, done) = if id == ADD_ATTACH {
+            let Some(file) = pick_attachment(self.root, None) else {
+                return Ok(());
+            };
+            let name = attachments::name_for(&file)?;
+            attachments::check_new(&self.attachments.borrow(), &name)?;
+            let bytes = attachments::read_bounded(&file, attachments::LIMIT)?;
+            (
+                EntryEdit::SetAttachment {
+                    name,
+                    data: SecretBytes::new(bytes.to_vec()),
+                    protected: false,
+                },
+                "Attachment added.",
+            )
+        } else {
+            let (_, chosen) = self.chosen_attachment()?;
+            if !self.confirm(attachments::confirm_remove(), w!("Remove attachment")) {
+                return Ok(());
+            }
+            (
+                EntryEdit::RemoveAttachment { name: chosen.name },
+                "Attachment removed.",
+            )
+        };
+        self.save_attachment_edit(row.id, edit, done, info.needs_upgrade)
+    }
+
+    /// Save one attachment change through the verified, merging write.
+    fn save_attachment_edit(
+        &mut self,
+        entry: String,
+        edit: EntryEdit,
+        done: &'static str,
+        upgrade: bool,
+    ) -> saving::Result<()> {
+        // The dialogs ran a nested message loop: re-check before writing.
+        if self.vault.is_none() || self.writing.is_some() || self.editing.is_some() {
+            return Ok(());
+        }
+        self.last = Instant::now();
+        self.spawn_write(Write {
+            path: self.path.clone().ok_or(saving::FAILED)?,
+            expected: self.identity.clone().ok_or(saving::FAILED)?,
+            target: Target::Existing(entry),
+            changes: vec![edit],
+            upgrade,
+            draft_only: false,
+            folder: self.backups.clone().ok_or(saving::FAILED)?,
+        })?;
+        self.structural = Some(done);
+        Ok(())
+    }
+
     fn copy(&mut self, id: usize) -> Option<()> {
         let vault = self.vault.as_ref()?;
         let row = self.rows.get(self.entries.index())?;
@@ -1145,6 +1426,7 @@ impl Window {
             input.message(EM_SETMODIFY, 0, 0);
         }
         self.editing = None;
+        self.strength.set("");
         self.title.set("KeePassZero");
         self.upgrade = false;
     }
@@ -1213,6 +1495,7 @@ impl Window {
             input.message(EM_SETMODIFY, 0, 0);
         }
         self.layout();
+        self.update_strength();
         self.status.set(if new {
             "Save creates the entry. Lock keeps an unfinished draft in Recover."
         } else {
@@ -1290,7 +1573,7 @@ impl Window {
         match result {
             Ok(saved) => {
                 let opening = background && self.folders.is_empty();
-                let changed = structural.map(|done| {
+                let changed = structural.filter(|_| !saved.draft_kept).map(|done| {
                     if saved.merged {
                         format!("{done} Merged with changes from disk and verified.")
                     } else {
@@ -1474,6 +1757,8 @@ impl Window {
                         self.unstaged(message);
                     }
                 }
+                GENERATE => self.generate_password(),
+                PW_FIELD => self.update_strength(),
                 DISCARD => {
                     self.clear_editor();
                     self.layout();
@@ -1496,6 +1781,17 @@ impl Window {
                         self.status.set(message);
                     }
                 }
+                ADD_ATTACH | REMOVE_ATTACH if !self.recovering => {
+                    if let Err(message) = self.attachment_command(id) {
+                        self.status.set(message);
+                    }
+                }
+                SAVE_ATTACH => {
+                    if let Err(message) = self.attachment_command(id) {
+                        self.status.set(message);
+                    }
+                }
+                ATTACH => {}
                 MERGE if !self.recovering => {
                     if let Some(copy) = pick(self.root, false, None, false)
                         && let Some(watch) = self.watch.take()
@@ -1575,6 +1871,7 @@ impl Window {
             match key {
                 VK_L => self.lock(),
                 VK_S if self.editing.is_some() => self.command(SAVE),
+                VK_G if self.editing.is_some() => self.command(GENERATE),
                 VK_N if self.vault.is_some() => self.command(NEW),
                 VK_E if self.vault.is_some() => self.command(EDIT),
                 VK_F if self.vault.is_some() && self.editing.is_none() && self.writing.is_none() => {
@@ -2219,6 +2516,90 @@ mod tests {
                 .input()
                 .is_some_and(|s| s.starts_with("Cannot apply"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn native_attachments_and_password_strength() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        window.path = Some(path.clone());
+        window.backups = Some(dir.0.join("backups"));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        // The strength line follows the typed password and never shows it.
+        window.command(NEW);
+        type_field(&window, 0, "With files")?;
+        let line = |window: &Window| window.strength.input().map(|t| t.to_string()).unwrap_or_default();
+        assert_eq!(line(&window), passgen::empty_text(false));
+        type_field(&window, 3, "password")?;
+        window.command(PW_FIELD);
+        assert!(line(&window).starts_with("Strength: very weak") && !line(&window).contains("password"));
+        type_field(&window, 3, "k7#Qv9!zLm2$Xr8@Wd4&")?;
+        window.command(PW_FIELD);
+        assert!(line(&window).starts_with("Strength: ") && !line(&window).contains("Qv9"));
+        window.command(SAVE);
+        wait(&mut window)?;
+        let id = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
+        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
+        // Add: the list shows name and size, and the file survives a relock.
+        let payload = vec![0xA5u8; 3000];
+        window.save_attachment_edit(
+            id.clone(),
+            EntryEdit::SetAttachment {
+                name: "note.bin".into(),
+                data: SecretBytes::new(payload.clone()),
+                protected: false,
+            },
+            "Attachment added.",
+            false,
+        )?;
+        wait(&mut window)?;
+        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 1);
+        assert_eq!(
+            window.attachments.borrow().first().map(|a| a.size),
+            Some(Some(3000))
+        );
+        assert!(
+            window
+                .status
+                .input()
+                .is_some_and(|s| s.starts_with("Attachment added."))
+        );
+        window.lock();
+        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let i = window.rows.iter().position(|r| r.id == id).ok_or("row")?;
+        window.entries.message(LB_SETCURSEL, i, 0);
+        window.command(ENTRY);
+        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 1);
+        // Save as writes the exact bytes through a temporary file.
+        let (row, info) = window.chosen_attachment()?;
+        let vault = window.vault.clone().ok_or("session")?;
+        let bytes = Zeroizing::new(vault.attachment(row.id, info.name)?);
+        let copy = dir.0.join("copy.bin");
+        attachments::save_copy(&copy, &bytes)?;
+        assert_eq!(std::fs::read(&copy)?, payload);
+        // Remove saves and empties the list.
+        window.save_attachment_edit(
+            id,
+            EntryEdit::RemoveAttachment {
+                name: "note.bin".into(),
+            },
+            "Attachment removed.",
+            false,
+        )?;
+        wait(&mut window)?;
+        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
+        assert!(window.vault.is_some() && window.writing.is_none());
         Ok(())
     }
 }

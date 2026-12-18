@@ -24,11 +24,41 @@ Start with the [Windows manual checklist](WINDOWS-MANUAL-TESTS.md). The Mac rele
 ## Editing
 
 Choose **New entry** (Ctrl+N) in the selected group or **Edit** (Ctrl+E).
-Edit the title, username, website, password and notes. Protected non-password
+Edit the title, username, website, password and notes (see
+[Passwords and attachments](#passwords-and-attachments)). Protected non-password
 fields are disabled. The masked password box accepts a replacement only.
 Leave it blank to keep the current password. **Cancel edit** discards changes.
 Ctrl+S saves to the open file. Writing uses KDBX 4.1 and editing a 3.1 file
 requires upgrade consent. Declining leaves it untouched.
+
+## Passwords and attachments
+
+**Generate…** (Ctrl+G in the editor) sits beside the password box. The dialog
+offers characters (length 1 to 1024; lowercase, uppercase, digits, symbols;
+leave out look-alikes) or a passphrase (1 to 64 words, separator, capitalize,
+add a digit). It shows a fresh candidate and updates it with every change;
+**Generate again** makes another. **Use** puts the candidate in the masked
+password box, so it is saved with the entry like a typed password. Cancel
+changes nothing. The choices last until the window closes and are never written
+to disk. The generator and the strength estimate are the core's.
+
+Under the password box a line rates what is typed (very weak to very strong,
+estimated bits, the first weakness). It never shows the password. An empty
+box says the current password stays.
+
+The details pane lists the selected entry's attachments with their sizes.
+**Add…** attaches any file up to 16 MiB. The name is the file's name. An
+entry that already has an attachment of that name refuses the add: remove the
+old one first. **Save as…** writes a copy through a temporary file and a
+rename, after warning that the copy is not encrypted. **Remove** asks first.
+Add and remove save at once through the same verified, merging write as an
+entry edit (backups, consent before upgrading a 3.1 file, lock and watch
+behavior). If a merge keeps another version of the entry and the attachment
+change is not in it, the change stays in **Recover…** as a pending draft.
+Add and remove are off for entries in the recycle bin and while browsing a
+recovered copy. Large attachments make saving slower and count toward the
+512 MiB database limit. Replacing an attachment's bytes in place, protected
+attachments and drag and drop remain open.
 
 ## Groups, moving and deleting
 
@@ -188,6 +218,6 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Moving groups, emptying the recycle bin, undo, attachment editing, multiple
+Moving groups, emptying the recycle bin, undo, in-place attachment replacement, multiple
 tabs, Windows Hello, browser integration and signed packaging remain open. No Windows release
 date or distribution channel has been selected.
