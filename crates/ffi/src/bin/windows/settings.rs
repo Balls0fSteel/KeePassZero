@@ -30,7 +30,7 @@ pub struct Settings {
     pub idle_minutes: Option<u32>,
     pub clipboard_seconds: u32,
     pub lock_on_minimize: bool,
-    /// Stored only for now: browser support is wired in separately.
+    /// Browser support (M8, D24): one named-pipe server per process while it is on.
     pub browser_support: bool,
     pub remember_recent: bool,
     /// D23: offer Windows Hello unlock after a password unlock (when Hello is set up).
@@ -405,7 +405,8 @@ mod dialog {
                 initial: now.remember_recent,
             },
             Item::Check {
-                label: "Browser support (saved only; not active in this version)".into(),
+                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see File > Browser integration)"
+                    .into(),
                 initial: now.browser_support,
             },
             Item::Check {

@@ -1,0 +1,1445 @@
+//! Browser support in the Windows client (M8, D16, D24): the glue between the pipe server
+//! (`browser.rs`), the windows (`ui.rs`) and the native-messaging registration
+//! (`browser_manifest.rs`). The portable rules (gate, which window answers, dirty) are in
+//! `browser_gate.rs`.
+//!
+//! - **One server per process.** [`Hub`] owns the [`PipeServer`]; the Browser support setting
+//!   starts and stops it ([`follow_setting`]). Start failures come back as plain messages and
+//!   the caller turns the setting off again.
+//! - **Which database answers.** Every window keeps a [`Link`] into the hub. A new browser
+//!   connection is bound (when it connects) to the unlocked window used last: the one that
+//!   was in front, or took input, most recently; locked windows never answer, and with none
+//!   unlocked the connection is closed. The browser is never asked to pick: whichever
+//!   window is in front when the browser connects answers until the connection ends. When
+//!   that window saves, locks or closes, its connections are closed and the browser
+//!   reconnects to whichever window answers then.
+//! - **Questions** (pairing, consent) go to the window that answers, are modal to it and
+//!   default to Deny. Anything but a click on Allow or Pair is a refusal: Escape, the close
+//!   box, two minutes without an answer, the window locking or closing, the idle time
+//!   running out, the browser connection ending.
+//! - **Edits from the browser** change the visible vault outside the edit form. The window
+//!   saves them through `saving::Flush` (the same verified path as any save) and finds out
+//!   that it must by comparing the vault's live revision with the one the last save covered
+//!   ([`Link::is_dirty`]), not by a flag.
+//!
+//! Nothing here logs; no message carries a URL, user name, title or path.
+use super::browser::{Binding, BrowserEvent, PipeServer, ServerConfig, VaultProvider};
+use super::browser_gate::{self as rules, Candidate, Gate};
+use super::browser_manifest::{self as manifest, Browser, Registration};
+use super::dialog::{Template, wide};
+use super::form;
+use kpz_ffi::{BrowserConsentKind, Vault};
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::io;
+use std::path::Path;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::EM_SETLIMITTEXT;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+pub const MSG_PROXY_MISSING: &str =
+    "Browser support needs keepasszero-proxy.exe in the same folder as this program, and it is not there.";
+pub const MSG_IN_USE: &str = "The browser connection is already in use by another program or another copy of \
+     KeePassZero. Close it and turn Browser support on again.";
+pub const MSG_START_FAILED: &str = "Browser support could not start.";
+
+/// How long a save waits for browser requests that are already inside the vault.
+const QUIET: Duration = Duration::from_millis(1500);
+/// A little shorter than the server's two minutes, so the window answers first.
+const PROMPT_LIMIT: Duration = Duration::from_secs(115);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+// ------------------------------------------------------------------ the hub
+
+struct Slot {
+    owner: u64,
+    vault: Option<Arc<Vault>>,
+    gate: Option<Arc<Gate>>,
+    stamp: u64,
+}
+
+#[derive(Default)]
+struct State {
+    slots: Vec<Slot>,
+    server: Option<PipeServer>,
+    rx: Option<mpsc::Receiver<BrowserEvent>>,
+    backlog: VecDeque<BrowserEvent>,
+}
+
+/// The browser side of the process: the windows' slots and the one pipe server.
+pub struct Hub {
+    state: Mutex<State>,
+    next_owner: AtomicU64,
+}
+
+static GLOBAL: OnceLock<Arc<Hub>> = OnceLock::new();
+
+/// The hub of this process.
+pub fn global() -> Arc<Hub> {
+    GLOBAL.get_or_init(Hub::new).clone()
+}
+
+fn gate_of(event: &BrowserEvent) -> &Arc<Gate> {
+    match event {
+        BrowserEvent::Pairing { gate, .. }
+        | BrowserEvent::Consent { gate, .. }
+        | BrowserEvent::SaveNeeded { gate, .. }
+        | BrowserEvent::LockRequested { gate, .. } => gate,
+    }
+}
+
+fn explain(e: &io::Error) -> &'static str {
+    match e.kind() {
+        io::ErrorKind::NotFound => MSG_PROXY_MISSING,
+        io::ErrorKind::AddrInUse => MSG_IN_USE,
+        _ => MSG_START_FAILED,
+    }
+}
+
+impl Hub {
+    pub fn new() -> Arc<Hub> {
+        Arc::new(Hub {
+            state: Mutex::new(State::default()),
+            next_owner: AtomicU64::new(1),
+        })
+    }
+
+    fn register(&self) -> u64 {
+        let owner = self.next_owner.fetch_add(1, Ordering::SeqCst);
+        lock(&self.state).slots.push(Slot {
+            owner,
+            vault: None,
+            gate: None,
+            stamp: 0,
+        });
+        owner
+    }
+
+    fn unregister(&self, owner: u64) {
+        lock(&self.state).slots.retain(|s| s.owner != owner);
+    }
+
+    fn publish(&self, owner: u64, bound: Option<(Arc<Vault>, Arc<Gate>)>) {
+        if let Some(slot) = lock(&self.state).slots.iter_mut().find(|s| s.owner == owner) {
+            if bound.is_some() {
+                slot.stamp = rules::next_stamp();
+            }
+            let (vault, gate) = bound.unzip();
+            slot.vault = vault;
+            slot.gate = gate;
+        }
+    }
+
+    fn touch(&self, owner: u64) {
+        if let Some(slot) = lock(&self.state).slots.iter_mut().find(|s| s.owner == owner) {
+            slot.stamp = rules::next_stamp();
+        }
+    }
+
+    /// The rule: the unlocked window used last. See the module documentation.
+    fn pick_binding(&self) -> Option<Binding> {
+        let state = lock(&self.state);
+        let candidates: Vec<Candidate> = state
+            .slots
+            .iter()
+            .map(|s| Candidate {
+                owner: s.owner,
+                answers: s.vault.is_some() && s.gate.as_ref().is_some_and(|g| g.is_open()),
+                stamp: s.stamp,
+            })
+            .collect();
+        let owner = rules::pick(&candidates)?;
+        let slot = state.slots.iter().find(|s| s.owner == owner)?;
+        Some(Binding {
+            vault: slot.vault.clone()?,
+            gate: slot.gate.clone()?,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn pick_binding_for_test(&self) -> Option<Arc<Vault>> {
+        self.pick_binding().map(|b| b.vault)
+    }
+
+    fn provider(self: &Arc<Self>) -> VaultProvider {
+        let hub = self.clone();
+        Arc::new(move || hub.pick_binding())
+    }
+
+    fn disconnect(&self, gate: &Arc<Gate>) {
+        if let Some(server) = &lock(&self.state).server {
+            server.disconnect_gate(gate);
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        lock(&self.state).server.is_some()
+    }
+
+    /// Start the one pipe server of this process (no-op when it runs).
+    pub fn start(self: &Arc<Self>) -> Result<(), &'static str> {
+        self.start_with(ServerConfig::for_current_user)
+    }
+
+    /// As [`start`](Hub::start), with the configuration made by `make` (tests use their own
+    /// pipe name and proxy path).
+    pub fn start_with(
+        self: &Arc<Self>,
+        make: impl FnOnce(VaultProvider, Sender<BrowserEvent>) -> io::Result<ServerConfig>,
+    ) -> Result<(), &'static str> {
+        if self.running() {
+            return Ok(());
+        }
+        let (tx, rx) = mpsc::channel();
+        let config = make(self.provider(), tx).map_err(|e| explain(&e))?;
+        let server = PipeServer::start(config).map_err(|e| explain(&e))?;
+        let mut state = lock(&self.state);
+        state.server = Some(server);
+        state.rx = Some(rx);
+        Ok(())
+    }
+
+    /// Stop the server and disconnect every browser. Open questions are refused.
+    pub fn stop(&self) {
+        let (server, rx, backlog) = {
+            let mut state = lock(&self.state);
+            (
+                state.server.take(),
+                state.rx.take(),
+                std::mem::take(&mut state.backlog),
+            )
+        };
+        if let Some(mut server) = server {
+            server.stop();
+        }
+        // The events hold the reply senders: dropping them refuses the questions.
+        drop((rx, backlog));
+    }
+
+    /// The next event for window `owner`. Events nobody can answer any more are dropped
+    /// first (which refuses their questions): those whose window or gate is gone, and
+    /// questions whose gate is not open.
+    pub fn next_event(&self, owner: u64) -> Option<BrowserEvent> {
+        let mut state = lock(&self.state);
+        let State {
+            slots, rx, backlog, ..
+        } = &mut *state;
+        if let Some(rx) = rx {
+            while let Ok(event) = rx.try_recv() {
+                backlog.push_back(event);
+            }
+        }
+        backlog.retain(|event| {
+            let gate = gate_of(event);
+            let current = slots
+                .iter()
+                .any(|s| s.gate.as_ref().is_some_and(|g| Arc::ptr_eq(g, gate)));
+            let question = matches!(event, BrowserEvent::Pairing { .. } | BrowserEvent::Consent { .. });
+            current && !gate.is_retired() && (!question || gate.is_open())
+        });
+        let at = backlog.iter().position(|e| gate_of(e).owner() == owner)?;
+        backlog.remove(at)
+    }
+}
+
+/// Make the server follow the Browser support setting. `Err` is a message for the user; the
+/// caller turns the setting off again.
+pub fn follow_setting(hub: &Arc<Hub>, on: bool) -> Result<(), &'static str> {
+    if on {
+        hub.start()
+    } else {
+        hub.stop();
+        Ok(())
+    }
+}
+
+// ------------------------------------------------------------------ one window's link
+
+/// A window's side of the hub: its gate, and which revision of its vault a save has covered.
+pub struct Link {
+    hub: Arc<Hub>,
+    owner: u64,
+    gate: Option<Arc<Gate>>,
+    /// The revision the visible vault had when it was opened or last replaced by a save.
+    clean: Option<u64>,
+    /// The revision of the snapshot a write in flight was made from.
+    snapped: Option<u64>,
+    /// A flush of this revision was refused before it started; do not retry it every tick.
+    refused: Option<u64>,
+}
+
+impl Link {
+    pub fn new(hub: Arc<Hub>) -> Self {
+        let owner = hub.register();
+        Link {
+            hub,
+            owner,
+            gate: None,
+            clean: None,
+            snapped: None,
+            refused: None,
+        }
+    }
+
+    /// A new visible vault (unlocked, or replaced by a save): the old gate is retired and
+    /// its browser connections closed, a fresh gate opens, and the revision is the clean one.
+    pub fn attach(&mut self, vault: &Arc<Vault>) {
+        self.retire();
+        let gate = Gate::new(self.owner);
+        self.clean = vault.revision().ok();
+        self.snapped = None;
+        self.refused = None;
+        self.gate = Some(gate.clone());
+        self.hub.publish(self.owner, Some((vault.clone(), gate)));
+    }
+
+    /// The window is locked: nothing answers for it.
+    pub fn detach(&mut self) {
+        self.retire();
+        self.clean = None;
+        self.snapped = None;
+        self.refused = None;
+        self.hub.publish(self.owner, None);
+    }
+
+    fn retire(&mut self) {
+        if let Some(gate) = self.gate.take() {
+            gate.retire();
+            self.hub.disconnect(&gate);
+        }
+    }
+
+    /// Refuse new browser requests now (a lock or close is starting). Does not wait.
+    pub fn stop_requests(&self) {
+        if let Some(gate) = &self.gate {
+            gate.pause();
+        }
+    }
+
+    /// Pause the gate, wait for requests already inside, then snapshot `vault` for a write.
+    /// `None` when a request did not leave in time or the snapshot failed (the gate is
+    /// open again). While the snapshot is being written no browser edit can land.
+    pub fn snapshot(&mut self, vault: &Arc<Vault>) -> Option<Arc<Vault>> {
+        let gate = self.gate.clone()?;
+        gate.pause();
+        if !gate.wait_quiet(QUIET) {
+            gate.resume();
+            return None;
+        }
+        let revision = vault.revision().ok();
+        match vault.edit_snapshot() {
+            Ok(snapshot) if revision.is_some() => {
+                self.snapped = revision;
+                Some(snapshot)
+            }
+            _ => {
+                gate.resume();
+                None
+            }
+        }
+    }
+
+    /// A write ended and the visible vault stays: admit browser requests again. (When the
+    /// vault was replaced, [`attach`](Link::attach) already made a fresh open gate.)
+    pub fn resume(&mut self) {
+        self.snapped = None;
+        if let Some(gate) = &self.gate {
+            gate.resume();
+        }
+    }
+
+    /// Whether `vault` holds changes the last save did not cover (read live from its
+    /// revision). A write in flight covers what its snapshot held.
+    pub fn is_dirty(&self, vault: Option<&Vault>) -> bool {
+        rules::dirty(vault.and_then(|v| v.revision().ok()), self.snapped.or(self.clean))
+    }
+
+    /// Dirty, and not a revision whose save was refused before it began.
+    pub fn needs_flush(&self, vault: &Vault) -> bool {
+        self.is_dirty(Some(vault)) && self.refused != vault.revision().ok()
+    }
+
+    /// Remember that the flush of the current revision cannot start (do not retry it).
+    pub fn flush_refused(&mut self, vault: &Vault) {
+        self.refused = vault.revision().ok();
+    }
+
+    /// This window was used or is in front now.
+    pub fn touch(&self) {
+        self.hub.touch(self.owner);
+    }
+
+    pub fn next_event(&self) -> Option<BrowserEvent> {
+        self.hub.next_event(self.owner)
+    }
+
+    #[cfg(test)]
+    pub fn gate(&self) -> Option<Arc<Gate>> {
+        self.gate.clone()
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.retire();
+        self.hub.unregister(self.owner);
+    }
+}
+
+// ------------------------------------------------------------------ handling events
+
+/// What the window does after an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Nothing,
+    /// The browser changed the database: save it (the window checks the live revision).
+    Save,
+    /// The browser asked to lock: save unsaved changes, then lock.
+    Lock,
+}
+
+/// What a question shows.
+pub enum Ask {
+    Pairing {
+        asked_by: String,
+        fingerprint: String,
+    },
+    Consent {
+        asked_by: String,
+        kind: BrowserConsentKind,
+        site: String,
+        association: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// Pair under this name.
+    Pair(String),
+    Allow,
+    Deny,
+}
+
+#[cfg(test)]
+pub type TestAnswer = Box<dyn Fn(&Ask) -> Answer>;
+
+#[cfg(test)]
+thread_local! {
+    /// A test answers the questions of this thread instead of showing a dialog.
+    pub static TEST_ANSWER: std::cell::RefCell<Option<TestAnswer>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Show one event. A question is shown modal to `owner` and answered; anything but an
+/// explicit Allow or Pair is a refusal. `abort` is polled while the question is open (a lock
+/// or close of the window is waiting, say).
+pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Next {
+    match event {
+        BrowserEvent::Pairing {
+            asked_by,
+            fingerprint,
+            reply,
+            gate,
+            ..
+        } => {
+            let ask = Ask::Pairing {
+                asked_by,
+                fingerprint,
+            };
+            let answer = present(owner, &ask, &|| !gate.is_open() || abort());
+            let _ = reply.send(match answer {
+                Answer::Pair(name) => Some(name),
+                _ => None,
+            });
+            Next::Nothing
+        }
+        BrowserEvent::Consent {
+            asked_by,
+            kind,
+            site,
+            association,
+            reply,
+            gate,
+            ..
+        } => {
+            let ask = Ask::Consent {
+                asked_by,
+                kind,
+                site,
+                association,
+            };
+            let answer = present(owner, &ask, &|| !gate.is_open() || abort());
+            let _ = reply.send(answer == Answer::Allow);
+            Next::Nothing
+        }
+        BrowserEvent::SaveNeeded { .. } => Next::Save,
+        BrowserEvent::LockRequested { .. } => Next::Lock,
+    }
+}
+
+/// A default name for a new pairing: the browser that asked, if it is a plain name.
+pub fn default_pairing_name(asked_by: &str) -> String {
+    let name: String = asked_by.chars().filter(|c| !c.is_control()).take(40).collect();
+    let name = name.trim();
+    if name.is_empty() || name == super::browser::UNKNOWN_PROCESS {
+        "Browser".to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+fn kind_text(kind: BrowserConsentKind) -> &'static str {
+    match kind {
+        BrowserConsentKind::Fill => "fill saved logins for",
+        BrowserConsentKind::Save => "save a login for",
+        BrowserConsentKind::Totp => "get a one-time code for",
+    }
+}
+
+/// Title and text of a question.
+pub fn describe(ask: &Ask) -> (&'static str, String) {
+    match ask {
+        Ask::Pairing {
+            asked_by,
+            fingerprint,
+        } => (
+            "Connect a browser",
+            format!(
+                "A browser extension wants to connect to this database.\n\nAsked by: {asked_by}\n\
+                 Key fingerprint: {fingerprint}\n\nOnly allow this if you just started it from your \
+                 browser. Name this connection:"
+            ),
+        ),
+        Ask::Consent {
+            asked_by,
+            kind,
+            site,
+            association,
+        } => (
+            "Browser request",
+            format!(
+                "Allow the browser to {} {site}?\n\nAsked by: {asked_by}\nConnection: {association}",
+                kind_text(*kind)
+            ),
+        ),
+    }
+}
+
+// ------------------------------------------------------------------ the question dialog
+
+const ALLOW: u16 = 2001;
+const NAME: u16 = 2002;
+const TIMER: usize = 1;
+const COLUMNS: usize = 56;
+
+struct Ctx<'a> {
+    abort: &'a dyn Fn() -> bool,
+    deadline: Instant,
+    pairing: bool,
+    name: &'a str,
+    allowed: Cell<bool>,
+    out: std::cell::RefCell<String>,
+}
+
+fn lines(text: &str) -> i16 {
+    text.split('\n')
+        .map(|l| l.chars().count().div_ceil(COLUMNS).max(1))
+        .sum::<usize>()
+        .min(14) as i16
+}
+
+fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
+    #[cfg(test)]
+    if let Some(answer) = TEST_ANSWER.with_borrow(|hook| hook.as_ref().map(|f| f(ask))) {
+        return answer;
+    }
+    if abort() {
+        return Answer::Deny;
+    }
+    let (title, text) = describe(ask);
+    let pairing = matches!(ask, Ask::Pairing { .. });
+    let name = match ask {
+        Ask::Pairing { asked_by, .. } => default_pairing_name(asked_by),
+        Ask::Consent { .. } => String::new(),
+    };
+    let height = lines(&text) * 9;
+    let width = 300i16;
+    let edit_y = 7 + height + 4;
+    let button_y = if pairing { edit_y + 20 } else { edit_y + 4 };
+    let template = Template::build(title, [width, button_y + 21], |t| {
+        t.item(0x0082, 0, 0xFFFF, [7, 7, width - 14, height], &text);
+        let mut count = 1u16;
+        if pairing {
+            t.item(
+                0x0081,
+                WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+                NAME,
+                [7, edit_y, width - 14, 14],
+                "",
+            );
+            count += 1;
+        }
+        t.item(
+            0x0080,
+            BS_PUSHBUTTON as u32 | WS_TABSTOP,
+            ALLOW,
+            [width - 112, button_y, 50, 14],
+            if pairing { "Pair" } else { "Allow" },
+        );
+        // Deny is the default button and has the focus: Enter and Escape both refuse.
+        t.item(
+            0x0080,
+            BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
+            IDCANCEL as u16,
+            [width - 56, button_y, 50, 14],
+            "Deny",
+        );
+        count + 2
+    });
+    let ctx = Ctx {
+        abort,
+        deadline: Instant::now() + PROMPT_LIMIT,
+        pairing,
+        name: &name,
+        allowed: Cell::new(false),
+        out: std::cell::RefCell::new(String::new()),
+    };
+    let aligned = template.aligned();
+    // SAFETY: the template and `ctx` outlive the call; the procedure only reads `ctx` through
+    // the pointer it is given, on this thread, while the call runs.
+    unsafe {
+        DialogBoxIndirectParamW(
+            GetModuleHandleW(null_mut()),
+            aligned.as_ptr().cast(),
+            owner,
+            Some(procedure),
+            &ctx as *const Ctx<'_> as LPARAM,
+        );
+    }
+    if !ctx.allowed.get() {
+        Answer::Deny
+    } else if pairing {
+        Answer::Pair(ctx.out.take())
+    } else {
+        Answer::Allow
+    }
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    // SAFETY: after WM_INITDIALOG the user data holds the `Ctx` of the running `present`.
+    let ctx = |h: HWND| unsafe { (GetWindowLongPtrW(h, GWLP_USERDATA) as *const Ctx<'_>).as_ref() };
+    match msg {
+        WM_INITDIALOG => {
+            // SAFETY: `lp` is the pointer `present` passed; the dialog is being created here.
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
+                if let Some(c) = ctx(hwnd) {
+                    let edit = GetDlgItem(hwnd, i32::from(NAME));
+                    if !edit.is_null() {
+                        SendMessageW(edit, EM_SETLIMITTEXT, 64, 0);
+                        SetWindowTextW(edit, wide(c.name).as_ptr());
+                    }
+                }
+                SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
+                SetTimer(hwnd, TIMER, 200, None);
+                SetForegroundWindow(hwnd);
+                let deny = GetDlgItem(hwnd, IDCANCEL);
+                if !deny.is_null() {
+                    SetFocus(deny);
+                }
+            }
+            0 // the focus was set above
+        }
+        WM_TIMER => {
+            if let Some(c) = ctx(hwnd)
+                && (Instant::now() >= c.deadline || (c.abort)())
+            {
+                // SAFETY: closes this dialog.
+                unsafe {
+                    KillTimer(hwnd, TIMER);
+                    EndDialog(hwnd, 0);
+                }
+            }
+            0
+        }
+        WM_COMMAND => {
+            let id = (wp & 0xffff) as u16;
+            if id == ALLOW {
+                if let Some(c) = ctx(hwnd) {
+                    if c.pairing {
+                        // SAFETY: reads the name box of this dialog.
+                        let typed = unsafe {
+                            let edit = GetDlgItem(hwnd, i32::from(NAME));
+                            let n = GetWindowTextLengthW(edit).max(0) as usize;
+                            let mut buffer = vec![0u16; n + 1];
+                            let got = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0);
+                            buffer.truncate(got as usize);
+                            String::from_utf16_lossy(&buffer)
+                        };
+                        *c.out.borrow_mut() = typed.trim().to_owned();
+                    }
+                    c.allowed.set(true);
+                }
+                // SAFETY: closes this dialog.
+                unsafe {
+                    KillTimer(hwnd, TIMER);
+                    EndDialog(hwnd, 1);
+                }
+                1
+            } else if i32::from(id) == IDCANCEL {
+                // SAFETY: closes this dialog.
+                unsafe {
+                    KillTimer(hwnd, TIMER);
+                    EndDialog(hwnd, 0);
+                }
+                1
+            } else if i32::from(id) == IDOK {
+                // Enter in the name box does nothing: only a click can allow.
+                1
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
+// ------------------------------------------------------------------ browser integration
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Install,
+    Remove,
+}
+
+/// The text a registration shows in the Browser integration dialog.
+pub fn status_text(registration: &io::Result<Registration>) -> &'static str {
+    match registration {
+        Ok(Registration::None) => "not installed",
+        Ok(Registration::Ours) => "installed",
+        Ok(Registration::Other(_)) => "registered for another program (probably KeePassXC)",
+        Err(_) => "cannot be read",
+    }
+}
+
+/// Install or remove the registration of `browser` under `root` (the real one is
+/// `manifest::REGISTRY_ROOT`; tests use their own key). Installing over another program's
+/// registration needs `replace()` to say yes; removing never touches another program's.
+/// The messages hold no paths.
+pub fn apply(
+    root: &str,
+    browser: Browser,
+    action: Action,
+    proxy: &Path,
+    dir: &Path,
+    replace: &dyn Fn() -> bool,
+) -> Result<&'static str, &'static str> {
+    let found =
+        manifest::registration(root, browser, dir).map_err(|_| "Cannot read the browser's registration.")?;
+    match action {
+        Action::Install => {
+            if !proxy.is_file() {
+                return Err(MSG_PROXY_MISSING);
+            }
+            if matches!(found, Registration::Other(_)) && !replace() {
+                return Ok("Nothing was changed. The other program's registration was kept.");
+            }
+            manifest::install(root, browser, proxy, dir).map_err(|_| "Cannot write the registration.")?;
+            Ok("Installed. Restart the browser, then connect the extension.")
+        }
+        Action::Remove => match found {
+            Registration::Other(_) => {
+                Ok("This browser is registered for another program, so nothing was removed.")
+            }
+            Registration::None => Ok("It was not installed."),
+            Registration::Ours => {
+                manifest::remove(root, browser, dir).map_err(|_| "Cannot remove the registration.")?;
+                Ok("Removed.")
+            }
+        },
+    }
+}
+
+const OTHER_WARNING: &str = "Another program is registered for this browser, most likely KeePassXC. Installing \
+     replaces its registration, so KeePassXC stops working in this browser until you restore it in \
+     KeePassXC's settings.\n\nReplace it?";
+
+/// The Browser integration dialog: install or remove the registration per browser, and say
+/// what is registered now. Repeats until Cancel.
+pub fn integrate(owner: HWND) {
+    let Some(dir) = manifest::default_manifest_dir() else {
+        message(owner, "Cannot find the folder for the browser files.");
+        return;
+    };
+    let proxy = super::browser::default_proxy_path().unwrap_or_default();
+    loop {
+        let mut note = String::from(
+            "Lets the KeePassXC-Browser extension fill and save logins from the open database. \
+             It talks to this program only on this PC.\n\nNow:",
+        );
+        for b in Browser::ALL {
+            let found = manifest::registration(manifest::REGISTRY_ROOT, b, &dir);
+            note.push_str(&format!("\n  {}: {}", b.title(), status_text(&found)));
+        }
+        if !manifest::EXTENSION_IDS_VERIFIED {
+            note.push_str(
+                "\n\nThe extension IDs this version registers have not been checked against the real \
+                 extension. If a browser says access to the native messaging host is forbidden, that is why.",
+            );
+        }
+        if !proxy.is_file() {
+            note.push_str(
+                "\n\nkeepasszero-proxy.exe is missing next to this program: Install is not possible.",
+            );
+        }
+        note.push_str("\n\nApply runs the action for the chosen browser. Cancel closes this window.");
+        let items = vec![
+            form::Item::Note(note),
+            form::Item::Combo {
+                label: "Browser".into(),
+                items: Browser::ALL.iter().map(|b| b.title().to_owned()).collect(),
+                selected: 0,
+            },
+            form::Item::Combo {
+                label: "Action".into(),
+                items: vec!["Install".into(), "Remove".into()],
+                selected: 0,
+            },
+        ];
+        let Some(answers) = form::run(owner, "Browser integration", items, "Apply", |_| Ok(())) else {
+            return;
+        };
+        let Some(browser) = Browser::ALL.get(answers.choice(1)).copied() else {
+            return;
+        };
+        let action = if answers.choice(2) == 1 {
+            Action::Remove
+        } else {
+            Action::Install
+        };
+        let result = apply(manifest::REGISTRY_ROOT, browser, action, &proxy, &dir, &|| {
+            ask_yes_no(owner, OTHER_WARNING)
+        });
+        message(owner, result.unwrap_or_else(|e| e));
+    }
+}
+
+fn message(owner: HWND, text: &str) {
+    // SAFETY: a modal message box owned by one of our windows.
+    unsafe {
+        MessageBoxW(
+            owner,
+            wide(text).as_ptr(),
+            wide("Browser integration").as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+/// A Yes/No question where No is the default.
+fn ask_yes_no(owner: HWND, text: &str) -> bool {
+    // SAFETY: a modal message box owned by one of our windows.
+    unsafe {
+        MessageBoxW(
+            owner,
+            wide(text).as_ptr(),
+            wide("Browser integration").as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+
+/// A message about Browser support that could not start, owned by `owner` (may be null).
+pub fn warn_not_started(owner: HWND, text: &str) {
+    // SAFETY: a modal message box.
+    unsafe {
+        MessageBoxW(
+            owner,
+            wide(text).as_ptr(),
+            wide("Browser support").as_ptr(),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+/// Start the server at launch when the setting is on. On failure the setting goes back off
+/// and the message is shown.
+pub fn start_at_launch() {
+    if super::settings::current().browser_support
+        && let Err(text) = global().start()
+    {
+        let _ = super::settings::update(|s| s.browser_support = false);
+        warn_not_started(null_mut(), text);
+    }
+}
+
+/// The program is ending: stop the server.
+pub fn shutdown() {
+    global().stop();
+}
+
+#[cfg(test)]
+pub mod fake {
+    //! An independent browser-protocol client over the pipe (NaCl box, JSON, base64), as the
+    //! extension would be, for the native tests. It shares no code with `kpz-browser`.
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic
+    )]
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
+    use kpz_browser::framing;
+    use kpz_browser::winpipe::Pipe;
+    use serde_json::{Value, json};
+
+    pub struct Client {
+        pipe: Pipe,
+        secret: SecretKey,
+        host_key: Option<PublicKey>,
+        id_secret: SecretKey,
+        counter: u8,
+    }
+
+    fn nonce(seed: u8, n: u8) -> [u8; 24] {
+        let mut a = [seed; 24];
+        a[23] = n;
+        a
+    }
+
+    impl Client {
+        pub fn connect(name: &str) -> std::io::Result<Client> {
+            Ok(Client {
+                pipe: Pipe::connect(name)?,
+                secret: SecretKey::from([9; 32]),
+                host_key: None,
+                id_secret: SecretKey::from([109; 32]),
+                counter: 0,
+            })
+        }
+
+        /// One plain request; `None` when the connection is closed.
+        pub fn raw(&mut self, request: &[u8]) -> Option<Vec<u8>> {
+            framing::write_message(&mut self.pipe, request).ok()?;
+            framing::read_message(&mut self.pipe).ok().flatten()
+        }
+
+        pub fn key_exchange(&mut self) {
+            let req = json!({
+                "action": "change-public-keys",
+                "publicKey": B64.encode(self.secret.public_key().as_bytes()),
+                "nonce": B64.encode(nonce(1, 0)),
+                "clientID": "client-id-0123456789",
+            });
+            let reply = self.raw(&serde_json::to_vec(&req).unwrap()).unwrap();
+            let r: Value = serde_json::from_slice(&reply).unwrap();
+            assert_eq!(r["success"], "true");
+            let pk: [u8; 32] = B64
+                .decode(r["publicKey"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            self.host_key = Some(PublicKey::from(pk));
+        }
+
+        fn bx(&self) -> SalsaBox {
+            SalsaBox::new(self.host_key.as_ref().unwrap(), &self.secret)
+        }
+
+        /// An encrypted request: the outer reply, and the decrypted inner one when there is one.
+        /// `None` when the connection was closed.
+        pub fn call(&mut self, action: &str, mut inner: Value) -> Option<(Value, Option<Value>)> {
+            self.counter += 1;
+            let n = nonce(2, self.counter);
+            inner["action"] = json!(action);
+            let c = self
+                .bx()
+                .encrypt(&Nonce::from(n), serde_json::to_vec(&inner).unwrap().as_slice())
+                .unwrap();
+            let req = serde_json::to_vec(&json!({
+                "action": action, "message": B64.encode(c), "nonce": B64.encode(n),
+                "clientID": "client-id-0123456789",
+            }))
+            .unwrap();
+            let outer: Value = serde_json::from_slice(&self.raw(&req)?).unwrap();
+            let Some(msg) = outer.get("message") else {
+                return Some((outer, None));
+            };
+            let rn: [u8; 24] = B64
+                .decode(outer["nonce"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let plain = self
+                .bx()
+                .decrypt(
+                    &Nonce::from(rn),
+                    B64.decode(msg.as_str().unwrap()).unwrap().as_slice(),
+                )
+                .unwrap();
+            Some((outer, Some(serde_json::from_slice(&plain).unwrap())))
+        }
+
+        pub fn associate(&mut self) -> Option<Value> {
+            let inner = json!({
+                "key": B64.encode(self.secret.public_key().as_bytes()),
+                "idKey": B64.encode(self.id_secret.public_key().as_bytes()),
+            });
+            self.call("associate", inner)?.1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic
+    )]
+    use super::*;
+    use kpz_ffi::{Credentials, SecretBytes};
+    use std::sync::atomic::AtomicU32;
+
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    /// The question dialogs of these tests find their window by title: one at a time.
+    static DIALOGS: Mutex<()> = Mutex::new(());
+    const NOW: i64 = 1_700_000_000;
+
+    pub fn test_pipe(tag: &str) -> String {
+        format!(
+            r"\\.\pipe\kpz-test-ui-{}-{}-{tag}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        )
+    }
+
+    fn vault() -> Arc<Vault> {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
+        Vault::open(
+            std::fs::read(path).unwrap(),
+            Credentials {
+                password: Some(SecretBytes::new(b"demopass".to_vec())),
+                key_file: None,
+            },
+            None,
+        )
+        .unwrap()
+    }
+
+    fn answers(hub: &Arc<Hub>) -> Option<Arc<Vault>> {
+        hub.pick_binding().map(|b| b.vault)
+    }
+
+    #[test]
+    fn the_frontmost_unlocked_window_answers_and_a_locked_one_never_does() {
+        let hub = Hub::new();
+        let (mut a, mut b) = (Link::new(hub.clone()), Link::new(hub.clone()));
+        assert!(answers(&hub).is_none(), "all locked: the connection is closed");
+        let (va, vb) = (vault(), vault());
+        a.attach(&va);
+        b.attach(&vb);
+        assert!(
+            Arc::ptr_eq(&answers(&hub).unwrap(), &vb),
+            "unlocked last = used last"
+        );
+        a.touch();
+        assert!(Arc::ptr_eq(&answers(&hub).unwrap(), &va), "A came to the front");
+        a.detach();
+        assert!(
+            Arc::ptr_eq(&answers(&hub).unwrap(), &vb),
+            "a locked window never answers"
+        );
+        b.stop_requests();
+        assert!(
+            answers(&hub).is_none(),
+            "a window that is saving, locking or closing does not answer"
+        );
+        b.resume();
+        assert!(answers(&hub).is_some());
+        drop(b);
+        assert!(answers(&hub).is_none(), "a closed window is gone");
+    }
+
+    #[test]
+    fn dirty_is_read_from_the_live_revision_and_a_snapshot_covers_what_it_held() {
+        let hub = Hub::new();
+        let mut link = Link::new(hub.clone());
+        let v = vault();
+        link.attach(&v);
+        assert!(!link.is_dirty(Some(&v)));
+        v.set_database_custom_data("KPXC_BROWSER_x", Some("k"), NOW)
+            .unwrap();
+        assert!(
+            link.is_dirty(Some(&v)) && link.needs_flush(&v),
+            "a browser edit moved the revision"
+        );
+        let snapshot = link.snapshot(&v).unwrap();
+        assert!(
+            !link.gate().unwrap().is_open(),
+            "no request can land behind the snapshot"
+        );
+        assert!(!link.is_dirty(Some(&v)), "the snapshot holds the edit");
+        assert!(snapshot.revision().is_ok());
+        // The write failed and the vault stays: dirty again, requests admitted again.
+        link.resume();
+        assert!(link.is_dirty(Some(&v)) && link.gate().unwrap().is_open());
+        // A flush that cannot start is not retried for the same revision, but a new edit is.
+        link.flush_refused(&v);
+        assert!(!link.needs_flush(&v));
+        v.set_database_custom_data("KPXC_BROWSER_y", Some("k"), NOW)
+            .unwrap();
+        assert!(link.needs_flush(&v));
+        // The vault is replaced by the saved one: clean again, the old gate is shut for good.
+        let old = link.gate().unwrap();
+        let saved = vault();
+        link.attach(&saved);
+        assert!(old.is_retired() && !link.is_dirty(Some(&saved)));
+        assert!(!link.is_dirty(None), "a locked window holds nothing");
+    }
+
+    #[test]
+    fn a_snapshot_waits_for_requests_inside_and_gives_up_when_one_stays() {
+        let hub = Hub::new();
+        let mut link = Link::new(hub);
+        let v = vault();
+        link.attach(&v);
+        let gate = link.gate().unwrap();
+        std::thread::scope(|scope| {
+            let inside = gate.enter().unwrap();
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                drop(inside);
+            });
+            assert!(link.snapshot(&v).is_some(), "it waited for the request to leave");
+        });
+        link.resume();
+        let _stuck = gate.enter().unwrap();
+        let start = Instant::now();
+        assert!(
+            link.snapshot(&v).is_none(),
+            "a request that stays refuses the snapshot"
+        );
+        assert!(
+            start.elapsed() >= QUIET && gate.is_open(),
+            "and the gate is open again"
+        );
+    }
+
+    #[test]
+    fn events_go_to_their_window_and_stale_questions_are_refused() {
+        let hub = Hub::new();
+        let (mut a, mut b) = (Link::new(hub.clone()), Link::new(hub.clone()));
+        let (va, vb) = (vault(), vault());
+        a.attach(&va);
+        b.attach(&vb);
+        let (tx, rx) = mpsc::channel();
+        hub.state.lock().unwrap().rx = Some(rx);
+        let ga = a.gate().unwrap();
+        let gb = b.gate().unwrap();
+        let (rtx_a, rrx_a) = mpsc::channel();
+        let (rtx_b, rrx_b) = mpsc::channel();
+        let consent = |gate: &Arc<Gate>, vault: &Arc<Vault>, reply: Sender<bool>| BrowserEvent::Consent {
+            database: vault.clone(),
+            gate: gate.clone(),
+            asked_by: "t".into(),
+            kind: BrowserConsentKind::Fill,
+            site: "https://example.com".into(),
+            association: "x".into(),
+            reply,
+        };
+        tx.send(consent(&ga, &va, rtx_a)).unwrap();
+        tx.send(consent(&gb, &vb, rtx_b)).unwrap();
+        tx.send(BrowserEvent::SaveNeeded {
+            database: va.clone(),
+            gate: ga.clone(),
+        })
+        .unwrap();
+        assert!(
+            matches!(b.next_event(), Some(BrowserEvent::Consent { .. })),
+            "B gets only its own"
+        );
+        assert!(b.next_event().is_none());
+        // A saves: its gate is paused, so its waiting question is refused (dropped) and the
+        // save notice stays for it.
+        a.stop_requests();
+        assert!(matches!(a.next_event(), Some(BrowserEvent::SaveNeeded { .. })));
+        assert!(rrx_a.recv().is_err(), "the reply sender was dropped: a refusal");
+        assert!(rrx_b.try_recv().is_err());
+        // Nothing is delivered for a vault that was replaced.
+        tx.send(BrowserEvent::SaveNeeded {
+            database: va.clone(),
+            gate: ga.clone(),
+        })
+        .unwrap();
+        a.attach(&vault());
+        assert!(a.next_event().is_none());
+    }
+
+    fn test_config(
+        name: String,
+        proxy: std::path::PathBuf,
+    ) -> impl FnOnce(VaultProvider, Sender<BrowserEvent>) -> io::Result<ServerConfig> {
+        move |vault, events| {
+            Ok(ServerConfig {
+                pipe_name: name,
+                proxy_path: proxy,
+                vault,
+                events,
+                prompt_timeout: Duration::from_secs(10),
+            })
+        }
+    }
+
+    #[test]
+    fn the_setting_starts_and_stops_one_server_and_failures_say_why() {
+        let hub = Hub::new();
+        let me = std::env::current_exe().unwrap();
+        // The real configuration: the proxy is not next to the test program.
+        assert_eq!(follow_setting(&hub, true), Err(MSG_PROXY_MISSING));
+        assert!(!hub.running());
+        let name = test_pipe("setting");
+        assert!(hub.start_with(test_config(name.clone(), me.clone())).is_ok());
+        assert!(hub.running());
+        assert!(
+            hub.start_with(test_config(name.clone(), me.clone())).is_ok(),
+            "one server, not two"
+        );
+        // Another instance owning the name: a clear message, and the second hub stays off.
+        let other = Hub::new();
+        assert_eq!(
+            other.start_with(test_config(name.clone(), me.clone())),
+            Err(MSG_IN_USE)
+        );
+        assert!(!other.running());
+        // A client is connected, then the setting goes off: it is disconnected.
+        let mut link = Link::new(hub.clone());
+        link.attach(&vault());
+        let mut client = fake::Client::connect(&name).unwrap();
+        assert!(client.raw(b"not json").is_some());
+        assert!(follow_setting(&hub, false).is_ok());
+        assert!(!hub.running());
+        assert!(client.raw(b"{}").is_none(), "stopping disconnects the browser");
+        assert!(fake::Client::connect(&name).is_err(), "and nobody listens");
+        // It can be turned on again.
+        assert!(hub.start_with(test_config(name, me)).is_ok() && hub.running());
+        hub.stop();
+    }
+
+    #[test]
+    fn install_and_remove_work_under_a_test_root_and_never_take_another_programs_entry_unasked() {
+        let root = format!(r"Software\KpzTest\ui-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("kpz-ui-manifest-{}", std::process::id()));
+        let proxy = std::env::current_exe().unwrap();
+        let yes = || true;
+        let no = || false;
+        for b in Browser::ALL {
+            assert_eq!(
+                apply(&root, b, Action::Remove, &proxy, &dir, &no),
+                Ok("It was not installed.")
+            );
+            assert!(
+                apply(&root, b, Action::Install, &proxy, &dir, &no)
+                    .unwrap()
+                    .starts_with("Installed")
+            );
+            assert_eq!(
+                manifest::registration(&root, b, &dir).unwrap(),
+                Registration::Ours
+            );
+            assert_eq!(status_text(&manifest::registration(&root, b, &dir)), "installed");
+            assert_eq!(apply(&root, b, Action::Remove, &proxy, &dir, &no), Ok("Removed."));
+            assert_eq!(
+                manifest::registration(&root, b, &dir).unwrap(),
+                Registration::None
+            );
+        }
+        // Another program's registration (KeePassXC): kept unless the user says replace.
+        let theirs = r"C:\Other\other.json";
+        manifest::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
+        assert!(status_text(&manifest::registration(&root, Browser::Edge, &dir)).contains("another program"));
+        let kept = apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).unwrap();
+        assert!(kept.starts_with("Nothing was changed"));
+        assert_eq!(
+            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            Registration::Other(theirs.into())
+        );
+        assert!(
+            apply(&root, Browser::Edge, Action::Remove, &proxy, &dir, &yes)
+                .unwrap()
+                .contains("another program")
+        );
+        assert_eq!(
+            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            Registration::Other(theirs.into()),
+            "Remove only removes ours"
+        );
+        assert!(
+            apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &yes)
+                .unwrap()
+                .starts_with("Installed")
+        );
+        assert_eq!(
+            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            Registration::Ours
+        );
+        // No proxy next to the program: no registration that would point nowhere.
+        let missing = dir.join("nothing.exe");
+        assert_eq!(
+            apply(&root, Browser::Brave, Action::Install, &missing, &dir, &yes),
+            Err(MSG_PROXY_MISSING)
+        );
+        assert_eq!(
+            manifest::registration(&root, Browser::Brave, &dir).unwrap(),
+            Registration::None
+        );
+        manifest::delete_tree(&root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn question_texts_name_who_asks_what_and_where() {
+        let pairing = describe(&Ask::Pairing {
+            asked_by: "chrome".into(),
+            fingerprint: "ab cd ef".into(),
+        });
+        assert!(pairing.1.contains("Asked by: chrome") && pairing.1.contains("ab cd ef"));
+        let consent = describe(&Ask::Consent {
+            asked_by: "firefox".into(),
+            kind: BrowserConsentKind::Save,
+            site: "https://example.com".into(),
+            association: "laptop".into(),
+        });
+        assert!(consent.1.contains("save a login for https://example.com"));
+        assert!(consent.1.contains("Asked by: firefox") && consent.1.contains("Connection: laptop"));
+        assert_eq!(default_pairing_name("chrome"), "chrome");
+        assert_eq!(
+            default_pairing_name(super::super::browser::UNKNOWN_PROCESS),
+            "Browser"
+        );
+        assert_eq!(default_pairing_name("  \u{7}"), "Browser");
+    }
+
+    fn ask() -> Ask {
+        Ask::Consent {
+            asked_by: "tester".into(),
+            kind: BrowserConsentKind::Fill,
+            site: "https://example.com".into(),
+            association: "laptop".into(),
+        }
+    }
+
+    fn pairing() -> Ask {
+        Ask::Pairing {
+            asked_by: "tester".into(),
+            fingerprint: "ab cd".into(),
+        }
+    }
+
+    /// Find the dialog by title from another thread, then drive it.
+    fn drive(
+        title: &'static str,
+        act: impl FnOnce(HWND) -> bool + Send + 'static,
+    ) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                // SAFETY: plain lookups and messages to a window of this process.
+                let found = unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) };
+                if !found.is_null() {
+                    std::thread::sleep(Duration::from_millis(250));
+                    return act(found);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        })
+    }
+
+    #[test]
+    fn the_question_dialog_defaults_to_deny_and_only_a_click_allows() {
+        let _one = lock(&DIALOGS);
+        // Enter on the default button, Escape and the close box all deny; Enter in a box does nothing.
+        let driver = drive("Browser request", |d| unsafe {
+            let default = SendMessageW(d, DM_GETDEFID, 0, 0) as u32 & 0xffff;
+            let ok_ignored = {
+                SendMessageW(d, WM_COMMAND, IDOK as usize, 0);
+                IsWindow(d) != 0
+            };
+            PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0);
+            default == IDCANCEL as u32 && ok_ignored
+        });
+        assert_eq!(present(null_mut(), &ask(), &|| false), Answer::Deny);
+        assert!(
+            driver.join().unwrap(),
+            "Deny is the default button and Enter alone never allows"
+        );
+        let driver = drive("Browser request", |d| unsafe {
+            PostMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            true
+        });
+        assert_eq!(present(null_mut(), &ask(), &|| false), Answer::Allow);
+        assert!(driver.join().unwrap());
+        let driver = drive("Browser request", |d| unsafe {
+            PostMessageW(d, WM_CLOSE, 0, 0);
+            true
+        });
+        assert_eq!(
+            present(null_mut(), &ask(), &|| false),
+            Answer::Deny,
+            "the close box denies"
+        );
+        assert!(driver.join().unwrap());
+        // A lock or close waiting (the abort check) denies an open question by itself.
+        let waiting = Cell::new(false);
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        let driver = drive("Browser request", |_| true);
+        let start = Instant::now();
+        let answer = present(null_mut(), &ask(), &|| {
+            if start.elapsed() > Duration::from_millis(800) {
+                flag.store(true, Ordering::SeqCst);
+            }
+            waiting.set(true);
+            flag.load(Ordering::SeqCst)
+        });
+        assert_eq!(answer, Answer::Deny);
+        assert!(driver.join().unwrap() && waiting.get());
+    }
+
+    #[test]
+    fn a_pairing_names_the_connection_and_a_blank_name_is_left_to_the_server() {
+        let _one = lock(&DIALOGS);
+        let driver = drive("Connect a browser", |d| unsafe {
+            let edit = GetDlgItem(d, i32::from(NAME));
+            let mut text = vec![0u16; 64];
+            let n = GetWindowTextW(edit, text.as_mut_ptr(), 64);
+            let prefilled = String::from_utf16_lossy(&text[..n as usize]) == "tester";
+            SendMessageW(edit, WM_SETTEXT, 0, wide("  My laptop ").as_ptr() as isize);
+            PostMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            prefilled
+        });
+        assert_eq!(
+            present(null_mut(), &pairing(), &|| false),
+            Answer::Pair("My laptop".into())
+        );
+        assert!(driver.join().unwrap(), "the name starts as the asking program");
+        let driver = drive("Connect a browser", |d| unsafe {
+            PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0);
+            true
+        });
+        assert_eq!(present(null_mut(), &pairing(), &|| false), Answer::Deny);
+        assert!(driver.join().unwrap());
+    }
+}

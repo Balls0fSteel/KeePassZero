@@ -439,6 +439,55 @@ impl Write {
     }
 }
 
+/// Save what the vault already holds: changes that came from the browser (a saved login, a
+/// pairing). The same verified path as an edit from the form: encrypt, stage a recovery copy,
+/// replace the file only if it is still the one this session read, verify the readback, and
+/// merge with a changed disk copy (the merge keeps the local changes). No entry values are
+/// submitted, so the merge has no draft to keep apart.
+pub struct Flush {
+    pub path: PathBuf,
+    pub expected: FileIdentity,
+    pub folder: PathBuf,
+    pub upgrade: bool,
+    /// Only stage the encrypted copy in the recovery folder (the file needs an upgrade the
+    /// user has not agreed to, and the window is locking).
+    pub draft_only: bool,
+}
+
+impl Flush {
+    /// `vault` is a private snapshot (`edit_snapshot`) taken while no browser request could
+    /// change the visible vault.
+    pub fn commit(self, vault: Arc<Vault>) -> Outcome {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| FAILED)?
+            .as_secs() as i64;
+        let bytes = encrypt(&vault, self.upgrade)?;
+        let pending = match stage(&self.folder, &bytes, &vault) {
+            Ok(path) => path,
+            Err(_) => {
+                vault.verify_saved(bytes.clone(), None).map_err(|_| FAILED)?;
+                return Err(Failure::InMemory(bytes));
+            }
+        };
+        if self.draft_only {
+            return Err(Failure::Stored(DRAFT));
+        }
+        Revision {
+            path: self.path,
+            folder: self.folder,
+            selected: String::new(),
+            bytes,
+        }
+        .finish(
+            vault,
+            Some(pending),
+            now,
+            Mode::Save(&self.expected, self.upgrade, None),
+        )
+    }
+}
+
 /// A verified local revision. A late provider replacement must be merged
 /// before any write, even if it races back to the original file identity.
 pub struct Revision {

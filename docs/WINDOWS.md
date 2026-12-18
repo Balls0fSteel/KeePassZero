@@ -34,7 +34,7 @@ open window and apply at once.
 | Clear a copied value after seconds | 30 | 5 to 600 |
 | Lock when the window is minimized | on | |
 | Remember recent database files | on | |
-| Browser support | off | stored only; it does nothing yet |
+| Browser support | off | starts the browser connection; see Browser support below |
 | Unlock with Windows Hello | on | needs Windows Hello set up; see below |
 
 "Never lock because of inactivity" is a separate, explicit box and is not
@@ -474,4 +474,64 @@ the Microsoft Store and a portable executable on GitHub; no release has been pub
 
 ## Browser support
 
-The transport is built and tested (named pipe with a current-user-only DACL, `keepasszero-proxy.exe`, registry registration for Chrome, Edge, Brave, Vivaldi, Chromium and Firefox) but not yet in the UI. Registering replaces KeePassXC's registration of the same host name. Details: [work/m8-browser.md](work/m8-browser.md).
+Browser support (M8, D16, D24) lets the unmodified KeePassXC-Browser extension fill and save
+logins from the open database. It is off by default.
+
+**Switching it on** (File > Settings…) starts one named-pipe server for the whole program, not
+one per window; switching it off stops it and disconnects every browser. If it cannot start,
+a message says why and the setting stays off: `keepasszero-proxy.exe` is missing next to the
+program, or another program (or another copy of KeePassZero) already owns the pipe. With the
+setting on at launch the server starts then, with the same message on failure.
+
+**File > Browser integration…** shows what is registered per browser (Google Chrome, Chromium,
+Microsoft Edge, Brave, Vivaldi, Firefox) and installs or removes the registration (a registry
+value under HKCU plus a manifest in `%LOCALAPPDATA%\KeePassZero`; no administrator rights). The
+host name is KeePassXC's, so **Install replaces KeePassXC's registration**: when another program
+is registered, the dialog says so and asks (No is the default); **Remove only removes ours**. The
+extension IDs and host name are unverified until the owner's hand check
+(`EXTENSION_IDS_VERIFIED` is false) and the dialog says so.
+
+**Which database answers.** A browser connection is bound when it connects to the unlocked
+window that was used last (in front, or taking input; a window unlocked later counts as used
+then). A locked window never answers, nor does a window that is saving, locking or closing. With
+no unlocked window the connection is closed at once. The browser is not asked to choose. When
+the answering window saves (any save replaces its vault), locks or closes, its browser
+connections are closed and the extension reconnects to whichever window answers then (pairings
+are stored in the database, so a reconnect needs no new pairing).
+
+**Questions.** Pairing (names the connection, shows "Asked by <program>" and the key
+fingerprint) and Consent (site, kind: fill, save or one-time code, and the connection) are
+modal to the window that answers and **Deny is the default button and has the focus**. Only a click
+on Allow or Pair says yes; Enter, Escape, the close box, two minutes without an answer, the
+window locking, closing or running out of idle time, or the browser leaving all refuse. A
+window never locks silently under a question: the question is refused first. Limits as on the
+Mac: 8 clients, one open question per connection, 4 open questions overall.
+
+**Edits from the browser** (a new login, a pairing) change the open vault outside the edit form.
+They are saved through the normal verified path (`saving::Flush`: encrypt, recovery copy, replace
+only the file this session read, verify the readback; a changed disk copy is merged, and the merge keeps
+the browser's edit). Whether a save is due is read live from the vault's revision against the revision
+the last save covered, never from a flag, so a missed event cannot lose an edit. A flush waits
+while an edit form is open (the form's own save includes the browser's changes). A **gate** per open
+database keeps edits from landing behind a save: before any save snapshot the window refuses new
+browser requests ("Database not opened"), refuses waiting questions and waits (up to 1.5 s) for
+requests already inside; when the save ends the vault is replaced and a fresh gate opens. Locking or
+closing refuses requests first, then saves what the browser changed (a lock request from the
+browser does the same), then locks. A file that still needs the upgrade to KDBX 4 is not saved
+silently: the status says so, and a lock stages the encrypted copy in Recover.
+
+**MSIX.** Neither the portable zip nor the MSIX package contains `keepasszero-proxy.exe` yet
+(`tools/windows/package.ps1` copies only `KeePassZero.exe`), so browser support cannot start there
+until the packaging adds it. Inside an MSIX the image path itself is not the risk:
+`QueryFullProcessImageNameW` returns the real install path under `C:\Program Files\WindowsApps\<package>`,
+the same path `current_exe` gives, so the peer comparison holds if the proxy sits next to the
+exe. The risk is **virtualisation**: a full-trust MSIX app's writes to HKCU\Software and to
+`%LOCALAPPDATA%` are redirected to a per-package store that the browser never reads, so Install
+would silently register nothing. The manifest needs registry and file-system write virtualisation
+turned off (the `unvirtualizedResources` restricted capability) before Install is useful there.
+None of this could be checked here (no MSIX is installed); it is an owner hand check in
+[WINDOWS-MANUAL-TESTS.md](WINDOWS-MANUAL-TESTS.md).
+
+Details and the transport: [work/m8-browser.md](work/m8-browser.md). Code: `browser.rs` (pipe
+server), `browser_ui.rs` (hub, prompts, integration dialog), `browser_gate.rs` (gate, which window
+answers, dirty), `browser_manifest.rs` (registry).

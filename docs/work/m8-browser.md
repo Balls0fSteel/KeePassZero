@@ -116,10 +116,10 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - **Session:** `verified` is name -> proven key, re-checked on every use against the live association (constant-time compare, plain loop, no new dependency); the nonce memory is kept across `change-public-keys` (chosen over rotating the host key: the replay window is what matters and rotation would break clients that reconnect with the same key pair).
 - **Wiping:** the decrypted request map and the reply tree have every string zeroized after use. Remaining: serde_json parser and number/key strings, the `Login` copies inside `json!` are wiped, the OS socket buffers are not ours.
 
-## Windows transport (built, not yet in the UI; D24)
+## Windows transport (D24; the UI is wired, see "Windows UI" below)
 Code: `crates/browser/src/winpipe.rs` (named-pipe plumbing, the crate's only `unsafe`),
 `winrelay.rs`, `keepasszero-proxy` on Windows; `crates/ffi/src/bin/windows/browser.rs` (pipe
-server) and `browser_manifest.rs` (registry). `ui.rs` does not call either yet.
+server) and `browser_manifest.rs` (registry).
 - **Pipe:** `\\.\pipe\keepasszero-browser-<first 8 bytes of SHA-256 of the user's SID, hex>`;
   the proxy and the app compute it the same way, so another user's pipe is never used. Proxy
   overrides for tests: `--pipe <name>`, `KEEPASSZERO_BROWSER_PIPE`. Exit codes as on Unix
@@ -164,3 +164,50 @@ server) and `browser_manifest.rs` (registry). `ui.rs` does not call either yet.
   keys; Chrome launching the proxy from the manifest path with spaces in it; the proxy found next
   to the client in the portable exe and in the MSIX package (the MSIX image path may be a
   virtualised or redirected one: re-check the peer comparison there).
+
+## Windows UI (built; hand checks open)
+Code: `browser_ui.rs` (hub with the one server, `Link` per window, question dialog, Browser
+integration dialog), `browser_gate.rs` (portable: `Gate`, `pick`, `dirty`), small hooks in `ui.rs`
+(`link`, `lock`, `finish_lock`, `tick` > `poll_browser`, `complete`, the three snapshot sites),
+`settings.rs` (label), `saving::Flush`. User-facing description: `docs/WINDOWS.md` "Browser support".
+- **Provider rule:** the unlocked window used last (stamp bumped at unlock, on input and while in
+  front); locked windows and windows with a closed gate never answer; none = connection closed.
+  Bound at connect time. `VaultProvider` now returns `Binding { vault, gate }`; each event carries its gate.
+- **Why connections are closed on a save:** the Windows window never edits the visible vault; every
+  save works on `edit_snapshot()` and the saved (or merged) vault *replaces* the visible one. A
+  `BrowserConnection` is bound to one `Arc<Vault>`, so after a replacement it would answer "database
+  not opened" forever. The window retires the old gate and `PipeServer::disconnect_gate` closes its
+  clients; the extension reconnects (pairings live in the database). Not verified with the real extension.
+- **Gate (mirror of `BrowserGate`):** `snapshot()` pauses the gate, waits up to 1.5 s for requests
+  already inside (`wait_quiet`; waiting questions notice the pause within 200 ms and refuse), then
+  snapshots and records the revision it held. `lock()` pauses first (`stop_requests`), also on close.
+  Retired/paused gates answer the plain `Database not opened` error without calling the vault. If a
+  request stays inside past 1.5 s the snapshot is refused (a UI save reports its usual failure; a
+  flush is not retried for that revision).
+- **Dirty:** `Link::is_dirty` = live `vault.revision()` against `snapped.or(clean)`; `clean` is the
+  revision when the vault was opened or replaced by a save. `tick` calls `sync_browser` when no write,
+  edit form or unlock is running; `SaveNeeded` is therefore only a nudge. Lock saves first when dirty
+  (`flush_browser(true)`; skipped when the lock's own draft write already holds the changes).
+- **Save path:** `saving::Flush` (new, in `saving.rs`): encrypt, stage a pending copy, `Revision::finish`
+  with `Mode::Save` (replace only the identity this session read, verify the readback, on `Changed`
+  merge with the disk copy through `merged_for_save` and write the merge). The merge keeps the local
+  (browser) changes; a test merges a concurrent external group with a browser pairing item.
+- **Not built:** revoke pairings from the UI (the FFI has `revoke_browser_association`), per-request
+  database choice, `get-database-groups`.
+- **Known limits:** requests during a save (about the KDF time) are refused; a save from the UI drops
+  the browser connection; a request stuck inside the vault for over 1.5 s could in theory land after a
+  lock's snapshot (never seen: the only blocking call is a question, which the gate cancels).
+- **MSIX (not verifiable here):** the image path reported for a process started from an MSIX is the real
+  path under `C:\Program Files\WindowsApps\...`, so the peer check should hold. Real risks: the package
+  holds no `keepasszero-proxy.exe` (`package.ps1` copies only `KeePassZero.exe`), and HKCU and
+  `%LOCALAPPDATA%` writes of a packaged app are virtualised, so Install would register nothing the
+  browser can see unless `unvirtualizedResources` and write virtualisation off are set in the manifest.
+  Hand check in `docs/WINDOWS-MANUAL-TESTS.md`.
+- **Tests (VM):** `browser_gate` (rule, gate, dirty), `browser` (gate refusal, paused question,
+  disconnect), `browser_ui` (provider, dirty, snapshot waiting, event routing, settings start/stop and
+  messages, install/remove under a test registry root, dialog default Deny and abort, pairing name),
+  `ui` native (fake client pairs, consent, saves a login that survives reopen; denied changes nothing;
+  closed gate answers "not opened", lock saves a browser edit and merges with an external change;
+  frontmost rule over real windows).
+- **Hand checks:** see `docs/WINDOWS-MANUAL-TESTS.md` "Browser support".
+

@@ -1,6 +1,6 @@
 //! Browser support on Windows, app side (M8, D16, D24): a named-pipe server that
-//! `keepasszero-proxy` connects to. Not yet called from the UI: a later change wires
-//! [`PipeServer`] and the [`BrowserEvent`] channel into `ui.rs`.
+//! `keepasszero-proxy` connects to. `browser_ui.rs` owns the one server of the process and
+//! turns the [`BrowserEvent`]s into prompts and saves.
 //!
 //! - **Pipe:** `\\.\pipe\keepasszero-browser-<hash of the user's SID>` (see
 //!   `kpz_browser::winpipe`). Created with a protected DACL that grants only the current
@@ -20,7 +20,7 @@
 //!   sender in the event. A dropped sender, a stopped server or an error is a refusal.
 //!
 //! Nothing here logs; no event or error carries a URL, user name, title or path.
-#![allow(dead_code)] // until ui.rs uses it
+#![allow(dead_code)] // some accessors are only used by tests
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use super::browser_gate::{Gate, NOT_OPENED};
 use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
 use kpz_ffi::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
@@ -72,6 +73,7 @@ pub enum BrowserEvent {
     /// name is replaced by one made from the fingerprint) or `None` to refuse.
     Pairing {
         database: Arc<Vault>,
+        gate: Arc<Gate>,
         asked_by: String,
         fingerprint: String,
         reply: Sender<Option<String>>,
@@ -79,6 +81,7 @@ pub enum BrowserEvent {
     /// Allow this request? `site` is `scheme://host[:port]`. Answer `true` to allow.
     Consent {
         database: Arc<Vault>,
+        gate: Arc<Gate>,
         asked_by: String,
         kind: BrowserConsentKind,
         site: String,
@@ -86,14 +89,21 @@ pub enum BrowserEvent {
         reply: Sender<bool>,
     },
     /// The browser changed the database (a pairing or a saved login): save it.
-    SaveNeeded { database: Arc<Vault> },
+    SaveNeeded { database: Arc<Vault>, gate: Arc<Gate> },
     /// The browser asked to lock the database: save unsaved changes, then lock.
-    LockRequested { database: Arc<Vault> },
+    LockRequested { database: Arc<Vault>, gate: Arc<Gate> },
+}
+
+/// The database a connection talks to and the gate of its window (see `browser_gate`).
+#[derive(Clone)]
+pub struct Binding {
+    pub vault: Arc<Vault>,
+    pub gate: Arc<Gate>,
 }
 
 /// Which database a new connection talks to: the unlocked one used last, or `None` (the
 /// connection is closed at once).
-pub type VaultProvider = Arc<dyn Fn() -> Option<Arc<Vault>> + Send + Sync>;
+pub type VaultProvider = Arc<dyn Fn() -> Option<Binding> + Send + Sync>;
 
 pub struct ServerConfig {
     /// `\\.\pipe\...`; use [`ServerConfig::for_current_user`] outside tests.
@@ -134,6 +144,8 @@ struct Shared {
     next_id: AtomicU64,
     open_prompts: AtomicUsize,
     clients: Mutex<Vec<(u64, Pipe)>>,
+    /// The gate each served client is bound to.
+    bound: Mutex<Vec<(u64, Arc<Gate>)>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -144,6 +156,7 @@ impl Shared {
             next_id: AtomicU64::new(1),
             open_prompts: AtomicUsize::new(0),
             clients: Mutex::new(Vec::new()),
+            bound: Mutex::new(Vec::new()),
             threads: Mutex::new(Vec::new()),
         })
     }
@@ -199,6 +212,22 @@ impl PipeServer {
         let handles: Vec<_> = lock(&self.shared.threads).drain(..).collect();
         for h in handles {
             let _ = h.join();
+        }
+    }
+
+    /// Disconnect every client bound to `gate` (its vault was replaced, locked or closed), so
+    /// the browser reconnects to whichever database answers next.
+    pub fn disconnect_gate(&self, gate: &Arc<Gate>) {
+        let ids: Vec<u64> = lock(&self.shared.bound)
+            .iter()
+            .filter(|(_, g)| Arc::ptr_eq(g, gate))
+            .map(|(id, _)| *id)
+            .collect();
+        for (id, pipe) in lock(&self.shared.clients).iter() {
+            if ids.contains(id) {
+                pipe.shutdown();
+                pipe.disconnect();
+            }
         }
     }
 
@@ -272,9 +301,10 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
     let handle = thread::Builder::new()
         .name("kpz-browser-client".into())
         .spawn(move || {
-            serve(&shared2, &client, &peer.asked_by, &vault, events, timeout);
+            serve(&shared2, id, &client, &peer.asked_by, &vault, events, timeout);
             client.shutdown();
             client.disconnect();
+            lock(&shared2.bound).retain(|(i, _)| *i != id);
             lock(&shared2.clients).retain(|(i, _)| *i != id);
         });
     let mut threads = lock(&shared.threads);
@@ -287,19 +317,24 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
 
 fn serve(
     shared: &Arc<Shared>,
+    id: u64,
     pipe: &Pipe,
     asked_by: &str,
     vault: &VaultProvider,
     events: Sender<BrowserEvent>,
     timeout: Duration,
 ) {
-    let Some(vault) = vault() else { return };
+    let Some(Binding { vault, gate }) = vault() else {
+        return;
+    };
+    lock(&shared.bound).push((id, gate.clone()));
     let state = Arc::new(ConnState::default());
     let host = Arc::new(PromptHost {
         shared: shared.clone(),
         state: state.clone(),
         events,
         vault: vault.clone(),
+        gate: gate.clone(),
         asked_by: asked_by.to_owned(),
         timeout,
     });
@@ -309,7 +344,12 @@ fn serve(
     let mut reader = pipe.clone();
     let mut writer = pipe.clone();
     while let Ok(Some(request)) = framing::read_message(&mut reader) {
-        let reply = connection.handle(request);
+        // A closed gate (the window is saving, locking or closing, or its database was
+        // replaced) answers "Database not opened" and the request never reaches the vault.
+        let reply = match gate.enter() {
+            Some(_inside) => connection.handle(request),
+            None => NOT_OPENED.to_vec(),
+        };
         if state.dropped.load(Ordering::SeqCst) || shared.stopped.load(Ordering::SeqCst) {
             return;
         }
@@ -349,6 +389,7 @@ struct PromptHost {
     state: Arc<ConnState>,
     events: Sender<BrowserEvent>,
     vault: Arc<Vault>,
+    gate: Arc<Gate>,
     asked_by: String,
     timeout: Duration,
 }
@@ -356,6 +397,9 @@ struct PromptHost {
 impl PromptHost {
     /// Ask the UI; `None` is a refusal (limit, timeout, stop, no UI).
     fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> BrowserEvent) -> Option<T> {
+        if !self.gate.is_open() {
+            return None;
+        }
         let before = self.state.open.fetch_add(1, Ordering::SeqCst);
         let mut slot = Slot {
             state: &self.state,
@@ -375,7 +419,10 @@ impl PromptHost {
         self.events.send(make(tx)).ok()?;
         let deadline = Instant::now() + self.timeout;
         loop {
-            if self.shared.stopped.load(Ordering::SeqCst) || self.state.dropped.load(Ordering::SeqCst) {
+            if self.shared.stopped.load(Ordering::SeqCst)
+                || self.state.dropped.load(Ordering::SeqCst)
+                || !self.gate.is_open()
+            {
                 return None;
             }
             let left = deadline.checked_duration_since(Instant::now())?;
@@ -393,6 +440,7 @@ impl BrowserHost for PromptHost {
         Ok(self
             .ask(|reply| BrowserEvent::Pairing {
                 database: self.vault.clone(),
+                gate: self.gate.clone(),
                 asked_by: self.asked_by.clone(),
                 fingerprint,
                 reply,
@@ -409,6 +457,7 @@ impl BrowserHost for PromptHost {
         Ok(self
             .ask(|reply| BrowserEvent::Consent {
                 database: self.vault.clone(),
+                gate: self.gate.clone(),
                 asked_by: self.asked_by.clone(),
                 kind,
                 site,
@@ -421,12 +470,14 @@ impl BrowserHost for PromptHost {
     fn save_needed(&self) {
         let _ = self.events.send(BrowserEvent::SaveNeeded {
             database: self.vault.clone(),
+            gate: self.gate.clone(),
         });
     }
 
     fn lock_requested(&self) {
         let _ = self.events.send(BrowserEvent::LockRequested {
             database: self.vault.clone(),
+            gate: self.gate.clone(),
         });
     }
 }
@@ -642,6 +693,7 @@ mod tests {
         proxy: PathBuf,
     ) -> (PipeServer, String, Arc<AtomicUsize>, mpsc::Receiver<BrowserEvent>) {
         let vault = fixture_vault();
+        let gate = Gate::new(1);
         let calls = Arc::new(AtomicUsize::new(0));
         let calls2 = calls.clone();
         let (tx, rx) = mpsc::channel();
@@ -651,7 +703,10 @@ mod tests {
             proxy_path: proxy,
             vault: Arc::new(move || {
                 calls2.fetch_add(1, Ordering::SeqCst);
-                Some(vault.clone())
+                Some(Binding {
+                    vault: vault.clone(),
+                    gate: gate.clone(),
+                })
             }),
             events: tx,
             prompt_timeout: Duration::from_millis(300),
@@ -805,6 +860,7 @@ mod tests {
             state: Arc::new(ConnState::default()),
             events: tx,
             vault: fixture_vault(),
+            gate: Gate::new(1),
             asked_by: "Test browser".into(),
             timeout,
         })
@@ -918,6 +974,45 @@ mod tests {
         let _ev = rx.recv().unwrap();
         shared.stopped.store(true, Ordering::SeqCst);
         assert!(!t.join().unwrap());
+    }
+
+    #[test]
+    fn a_paused_gate_refuses_a_waiting_question_and_new_questions() {
+        let shared = Shared::new();
+        let (tx, rx) = mpsc::channel();
+        let h = host(&shared, tx, Duration::from_secs(30));
+        let t = thread::spawn({
+            let h = h.clone();
+            move || consent(&h)
+        });
+        let _ev = rx.recv().unwrap();
+        h.gate.pause();
+        assert!(!t.join().unwrap(), "the waiting question is a refusal");
+        assert!(!consent(&h), "and no new one is even shown");
+        assert!(rx.try_recv().is_err());
+        assert_eq!(shared.open_prompts.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_closed_gate_answers_not_opened_without_touching_the_vault() {
+        let (mut server, name, _calls, _rx) = start("gate", me());
+        let mut client = Pipe::connect(&name).unwrap();
+        framing::write_message(&mut client, b"not json").unwrap();
+        let first = framing::read_message(&mut client).unwrap().unwrap();
+        assert!(String::from_utf8(first).unwrap().contains("error"));
+        let gate = lock(&server.shared.bound)
+            .first()
+            .map(|(_, g)| g.clone())
+            .unwrap();
+        gate.pause();
+        framing::write_message(&mut client, b"{}").unwrap();
+        let second = framing::read_message(&mut client).unwrap().unwrap();
+        assert_eq!(second, NOT_OPENED);
+        // Retiring and disconnecting ends the client.
+        gate.retire();
+        server.disconnect_gate(&gate);
+        assert!(framing::read_message(&mut client).map_or(true, |m| m.is_none()));
+        server.stop();
     }
 
     #[test]

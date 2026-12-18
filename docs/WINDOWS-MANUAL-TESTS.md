@@ -423,3 +423,46 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
 - [ ] **Other user and PC.** Another Windows user, or the same file copied to another PC,
   cannot use the `.bin` file (DPAPI).
 
+## Browser support (M8, D24)
+
+Needs the unmodified KeePassXC-Browser extension in Chrome, Edge and Firefox, and a demo
+database. Nothing here has been run against a real browser yet; the tests cover the pipe, the
+prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.exe` with
+`keepasszero-proxy.exe` in the same folder.
+
+- [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
+  `keepasszero-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
+  second copy of the program that already has it on): the setting stays off and a message names the cause.
+- [ ] **Install.** File > Browser integration…: the status lists each browser; the note warns the
+  extension IDs are unchecked. Install for Chrome, Edge and Firefox. Check
+  `HKCU\Software\Google\Chrome\NativeMessagingHosts\org.keepassxc.keepassxc_browser` (and the Edge and
+  Mozilla keys) point at manifests in `%LOCALAPPDATA%\KeePassZero`, and the manifest path is the proxy.
+- [ ] **Wrong IDs.** If a browser says "access to the native messaging host is forbidden", the ids
+  in `browser_manifest.rs` are wrong; note the real ones.
+- [ ] **KeePassXC installed.** Status says "registered for another program"; Install asks and
+  defaults to No; Yes replaces it; Remove afterwards removes ours and leaves KeePassXC's key alone if
+  it is registered again.
+- [ ] **Pair.** Unlock a database, click the extension's Connect: a question appears over that
+  window: "Asked by: chrome" (the browser), a fingerprint, a name box and Deny focused. Enter denies;
+  Pair connects. Deny gives an error in the extension and stores nothing.
+- [ ] **Fill.** On a site with a saved login: consent shows the site; Allow fills; Deny does not.
+- [ ] **Save a login.** Submit a new login in the browser: consent (save), then the status says
+  "Saved changes made from the browser" and the new entry is in the list under "Browser Passwords" and in
+  the file after lock and reopen. The extension reconnects by itself afterwards (a save closes its connection).
+- [ ] **One-time code.** An entry with a code on the site: consent (one-time code) and the code is filled.
+- [ ] **Two windows.** Unlock two databases; the one last in front answers. Lock it: the
+  extension reconnects to the other. Lock both: the extension says the database is not open.
+- [ ] **Lock under a question.** Leave a consent open and press Ctrl+L, or let the idle time run out:
+  the question closes as refused, the window locks.
+- [ ] **Edit while the browser saves.** Open an entry for editing, save a login from the browser:
+  the edit form is not disturbed; after Save both changes are in the file.
+- [ ] **Closing.** Save a login in the browser, then at once close the window: no browser change is lost
+  (reopen and check), no prompt stays open.
+- [ ] **Another app changed the file.** Save a login in the browser while OneDrive or another program has
+  just replaced the file: the status says merged and both changes are there.
+- [ ] **Chrome with spaces in the path.** Run the program from a folder with spaces: Chrome starts the proxy.
+- [ ] **Brave, Vivaldi, Chromium.** Install and connect (the Vivaldi and Chromium keys are guesses).
+- [ ] **MSIX.** In the Store package (once the proxy is in it): does Browser integration > Install
+  write a registration the browser can see (registry and file virtualisation), does the proxy start from
+  `WindowsApps`, and does the peer check accept it? Expect to need `unvirtualizedResources` in the manifest.
+

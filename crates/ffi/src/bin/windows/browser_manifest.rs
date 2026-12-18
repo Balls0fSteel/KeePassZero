@@ -15,7 +15,7 @@
 //!
 //! The extension ids are from memory of the store listings (as on the Mac) and
 //! [`EXTENSION_IDS_VERIFIED`] stays false until the hand check; the UI must say so.
-#![allow(dead_code)] // until ui.rs uses it
+#![cfg_attr(not(windows), allow(dead_code))] // only the Windows build uses the registry
 
 use std::path::{Path, PathBuf};
 
@@ -158,8 +158,9 @@ pub enum Registration {
     Other(String),
 }
 
+#[cfg(all(windows, test))]
+pub use registry::{delete_tree, set_default};
 #[cfg(windows)]
-#[allow(unused_imports)] // until ui.rs uses them
 pub use registry::{install, registration, remove};
 
 #[cfg(windows)]
@@ -297,7 +298,7 @@ mod registry {
     }
 
     #[cfg(test)]
-    pub(super) fn delete_tree(root: &str) {
+    pub fn delete_tree(root: &str) {
         use windows_sys::Win32::System::Registry::RegDeleteTreeW;
         let w = wide(root);
         // SAFETY: valid key name; a missing key is fine.
@@ -305,7 +306,7 @@ mod registry {
     }
 
     #[cfg(test)]
-    pub(super) fn set_default(key: &str, value: &str) -> io::Result<()> {
+    pub fn set_default(key: &str, value: &str) -> io::Result<()> {
         let wkey = wide(key);
         let mut h: HKEY = null_mut();
         // SAFETY: as in `install`.

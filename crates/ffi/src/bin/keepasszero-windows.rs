@@ -8,8 +8,14 @@ mod attachments;
 #[path = "windows/browser.rs"]
 mod browser;
 #[cfg(any(windows, test))]
+#[path = "windows/browser_gate.rs"]
+mod browser_gate;
+#[cfg(any(windows, test))]
 #[path = "windows/browser_manifest.rs"]
 mod browser_manifest;
+#[cfg(windows)]
+#[path = "windows/browser_ui.rs"]
+mod browser_ui;
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
