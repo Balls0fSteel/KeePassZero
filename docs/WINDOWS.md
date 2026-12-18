@@ -49,8 +49,32 @@ When the merged entry lacks the edited values, a separate local draft stays
 in **Recover…**. If the file is missing, credentials or identity differ, merging
 is unsafe or the file changes again, inspect the pending draft and the disk
 copy. Windows waits up to two seconds for a cooperating writer. Another
-program can race the last check. Changes delivered after saving and separate
-provider conflict files are outside this save-time check.
+program can race the last check.
+
+## Changes arriving after a save
+
+After a successful save, keep the database open and unlocked on the entry
+list. KeePassZero watches that file in the local OneDrive folder or any
+other folder. The provider handles syncing. No account connection is used
+by KeePassZero. The monitor checks file metadata every two seconds and
+content at least every 30 seconds. It waits for the same changed contents
+twice before merging. A byte-identical download causes no update.
+
+- **Updated from disk** means the incoming database already contained the
+  local changes. The view refreshes without writing another file.
+- **Merged changes from disk** means the incoming file was missing local
+  data. Windows backed up the incoming version and verified the combined save.
+- If the last edited entry loses values, **Recover…** retains the preceding
+  encrypted local file. If the file stays unavailable for three checks, or
+  merging fails, Windows tries to preserve the local copy and locks. Check
+  the recovery notice before continuing.
+
+A change detected while editing waits for Save or Cancel edit. Saving uses
+the latest disk revision. Cancel resumes the check. A lock stops monitoring
+and lets an in-progress merge finish without reopening the session. A new
+unlock reads disk and monitoring starts again after the next save. No
+monitor runs in recovery, while locked, or after exit. Separate provider
+conflict files require manual comparison.
 
 ## Recovery
 

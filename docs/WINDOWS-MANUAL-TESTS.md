@@ -83,7 +83,46 @@ look for its encrypted draft under **Recover…** even if history was pruned.
   the export, decline discard on exit, then export and verify. Restore
   permissions. Skip this check if the profile contains any real data.
 
-## OneDrive first
+## Late arrivals through OneDrive
+
+Use two devices and a fresh synthetic test file. On Windows, mark the file
+**Always keep on this device**. Keep the window visible, unlocked and on
+the entry list after saving. Do not press Save again to trigger detection.
+Start timing when the replacement reaches the local folder. Allow about
+4 seconds normally, or 35 seconds if the timestamp and size were preserved,
+plus decryption and verification time.
+
+- [ ] **Remote addition.** Save a new entry on Windows. After sync completes,
+  open that version on the second device, add a different entry and save.
+  Both entries should appear automatically on Windows. Expect **Updated from
+  disk**. Check OneDrive version history for an unexpected repeat upload.
+- [ ] **Divergent copies.** Keep an older duplicate outside OneDrive. Add
+  a local entry on Windows and save. On the other device add a different
+  entry to the older duplicate and put it back at the same synced filename
+  once the Windows revision has uploaded. Expect **Merged changes from disk**.
+  Wait for upload, then reopen in KeePassXC on the second device. Verify
+  both additions and recover the incoming version from Backups.
+- [ ] **Stale download.** Repeat with the untouched older duplicate. Confirm
+  the Windows entry survives even though the download added nothing.
+  Wait a minute and check that uploads settle without a loop.
+- [ ] **Competing password.** After a Windows save, update the same entry
+  on the other device using a different synthetic password. Wait at least
+  two seconds between saves. Check the newer password, history and the
+  previous local copy in **Recover…**. Verify the old copy independently.
+- [ ] **Editing and locking.** Start another edit after saving. Deliver a
+  remote addition. Confirm typing stays intact. Cancel and check automatic
+  refresh. Repeat with Save. Lock during a merge and check that the window
+  stays locked. With no input, remote updates must not delay idle locking.
+- [ ] **Unavailable or unrelated file.** Move a disposable test copy away
+  after saving. Leave it absent for ten seconds. Expect a lock, a pending
+  local copy and no automatic recreation. Repeat with an unrelated KDBX
+  at the watched path. Confirm that file remains untouched.
+
+If the provider creates a separately named conflict copy, keep both files
+and record that result separately. Only the original path is monitored.
+Changes arriving while locked or closed require checking on reopen.
+
+## Additional provider checks
 
 - [ ] Sync a fresh synthetic duplicate, make it available offline, edit
   on Windows and wait for sync. Open on a second device. Reverse the

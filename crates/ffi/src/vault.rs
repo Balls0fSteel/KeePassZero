@@ -216,9 +216,10 @@ impl Vault {
     /// Rebase a private Windows edit on authenticated disk contents. Keep the
     /// disk header (including KDF settings and unknown records) and use the same
     /// two-direction compatibility checks as reconcile_file. Neither input is
-    /// mutated. Callers must bound the incoming KDF before calling this.
+    /// mutated. The flag says whether the incoming disk copy lacks local
+    /// data. Callers must bound the incoming KDF before calling this.
     #[cfg(feature = "windows-ui")]
-    pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<Arc<Self>, VaultError> {
+    pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<(Arc<Self>, bool), VaultError> {
         let now = timestamp(now_unix)?;
         let key = self.with(|s| Ok(s.composite()))?;
         let mut disk = kpz_core::Vault::open_with_cache(bytes, &key, &[], None)?;
@@ -231,12 +232,16 @@ impl Vault {
             {
                 return Err(VaultError::MergeConflict);
             }
-            if disk.vault.merge(&s.vault, now)?.skipped_ambiguous != 0
+            let report = disk.vault.merge(&s.vault, now)?;
+            if report.skipped_ambiguous != 0
                 || s.vault.clone().merge(&disk.vault, now)?.skipped_ambiguous != 0
             {
                 return Err(VaultError::MergeConflict);
             }
-            Ok(Self::new(State::opened(disk, &key, UnlockPath::Credentials)))
+            Ok((
+                Self::new(State::opened(disk, &key, UnlockPath::Credentials)),
+                report.changed(),
+            ))
         })
     }
 

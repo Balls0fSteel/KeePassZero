@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-18_123947_1797593987
+Updated: 2026-12-18_130851_1797595731
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -25,11 +25,12 @@ universal Release archive). Hosted CI awaits an authorized push.
 4. After the personal trial, tackle M7 hardware keys and M8 browser integration.
    M9 uses TestFlight and the Mac App Store only (D21).
 
-**Windows preview.** The [native editor](docs/WINDOWS.md) supports verified
-entry saves, encrypted backups and recovery. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md)
-on disposable copies, local then OneDrive. Check both architectures on hardware.
-Check save-time merges, lock during encryption and provider changes arriving
-after a save before daily use. Mac 1.0 remains separate.
+**Windows preview.** The [native editor](docs/WINDOWS.md) merges on save and
+monitors the same file for late changes while unlocked after saving. Run the
+[Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) with disposable local files,
+then [two-device OneDrive checks](docs/WINDOWS-MANUAL-TESTS.md#late-arrivals-through-onedrive).
+Check both architectures on hardware. Separate conflict files and changes
+while locked still need manual comparison. Mac 1.0 remains separate.
 
 **Questions for the owner:**
 

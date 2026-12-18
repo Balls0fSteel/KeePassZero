@@ -13,6 +13,9 @@ mod session;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
+#[cfg(any(windows, test))]
+#[path = "windows/watch.rs"]
+mod watch;
 
 #[cfg(windows)]
 fn main() {

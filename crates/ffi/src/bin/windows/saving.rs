@@ -36,6 +36,8 @@ pub struct Saved {
     pub selected: String,
     pub merged: bool,
     pub draft_kept: bool,
+    pub encrypted: Vec<u8>,
+    pub refreshed: bool,
 }
 
 #[cfg(windows)]
@@ -189,7 +191,7 @@ impl Write {
                 now,
             )
             .map_err(|_| "Cannot apply these changes.")?;
-        let mut bytes = encrypt(&vault, self.upgrade)?;
+        let bytes = encrypt(&vault, self.upgrade)?;
         let pending = match stage(&self.folder, &bytes, &vault) {
             Ok(path) => path,
             Err(_) => {
@@ -200,6 +202,51 @@ impl Write {
         if self.draft_only {
             return Err(Failure::Stored(DRAFT));
         }
+        Revision {
+            path: self.path,
+            folder: self.folder,
+            selected,
+            bytes,
+        }
+        .finish(vault, pending, now, Some(&self.expected), self.upgrade)
+    }
+}
+
+/// A verified local revision. A late provider replacement must be merged
+/// before any write, even if it races back to the original file identity.
+pub struct Revision {
+    pub path: PathBuf,
+    pub folder: PathBuf,
+    pub selected: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Revision {
+    pub fn reconcile(self, vault: Arc<Vault>) -> Outcome {
+        // Preserve the exact last verified ciphertext, including when a
+        // provider has replaced the file with an unreadable or unrelated one.
+        let pending = fs::create_dir_all(&self.folder)
+            .map_err(|_| FAILED)
+            .and_then(|_| pending_path(&self.folder))
+            .and_then(|p| export_encrypted(&self.bytes, &p).map(|_| p));
+        let Ok(pending) = pending else {
+            return Err(Failure::InMemory(self.bytes));
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| Failure::Stored(KEPT))?
+            .as_secs() as i64;
+        self.finish(vault, pending, now, None, false)
+    }
+
+    fn finish(
+        self,
+        vault: Arc<Vault>,
+        pending: PathBuf,
+        now: i64,
+        expected: Option<&FileIdentity>,
+        upgrade: bool,
+    ) -> Outcome {
         // Serialize cooperating Windows instances. Stale lock files are harmless:
         // the lock is held by the handle, never by the existence of the file.
         let guard = OpenOptions::new()
@@ -220,14 +267,17 @@ impl Write {
                 Err(_) => return Err(Failure::Stored(KEPT)),
             }
         }
-        if fs::metadata(&self.path).is_ok_and(|m| m.permissions().readonly()) {
-            return Err(Failure::Stored(KEPT));
-        }
         let policy = Backups {
             dir: self.folder,
             keep: 10,
         };
         let write = |v: &Vault, data: &[u8], expected: &FileIdentity| {
+            if fs::metadata(&self.path).is_ok_and(|m| m.permissions().readonly()) {
+                return Err(StoreError::Io {
+                    step: kpz_store::Step::Replace,
+                    kind: std::io::ErrorKind::PermissionDenied,
+                });
+            }
             kpz_store::replace_verified(
                 &self.path,
                 data,
@@ -242,27 +292,35 @@ impl Write {
         let mut merged = false;
         let mut draft_kept = false;
         let mut vault = vault;
-        let identity = match write(&vault, &bytes, &self.expected) {
-            Ok(id) => id,
-            Err(StoreError::Changed) => {
+        let selected = self.selected;
+        let mut refreshed = false;
+        let bytes = self.bytes;
+        let identity = match expected.map(|id| write(&vault, &bytes, id)) {
+            Some(Ok(id)) => id,
+            None | Some(Err(StoreError::Changed)) => {
                 drop(bytes);
                 let disk =
                     kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;
                 super::session::check_cost(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
-                let combined = vault
+                let (combined, needs_write) = vault
                     .merged_for_save(&disk.bytes, now)
                     .map_err(|_| Failure::Stored(CONFLICT))?;
                 drop(disk.bytes);
                 draft_kept = !same_fields(&vault, &combined, &selected);
                 vault = combined;
                 merged = true;
-                bytes = encrypt(&vault, self.upgrade).map_err(|_| Failure::Stored(KEPT))?;
-                write(&vault, &bytes, &disk.identity).map_err(|e| match e {
-                    StoreError::Changed => Failure::Stored(CONFLICT),
-                    _ => Failure::Stored(KEPT),
-                })?
+                if expected.is_none() && !needs_write {
+                    refreshed = true;
+                    disk.identity
+                } else {
+                    let merged_bytes = encrypt(&vault, upgrade).map_err(|_| Failure::Stored(KEPT))?;
+                    write(&vault, &merged_bytes, &disk.identity).map_err(|e| match e {
+                        StoreError::Changed => Failure::Stored(CONFLICT),
+                        _ => Failure::Stored(KEPT),
+                    })?
+                }
             }
-            Err(_) => return Err(Failure::Stored(KEPT)),
+            Some(Err(_)) => return Err(Failure::Stored(KEPT)),
         };
         // Never retire the recovery file if an uncoordinated writer won the swap.
         let current = kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(KEPT))?;
@@ -280,6 +338,8 @@ impl Write {
             selected,
             merged,
             draft_kept,
+            encrypted: current.bytes,
+            refreshed,
         })
     }
 }
@@ -373,6 +433,162 @@ mod tests {
             identity: file.identity,
         })
     }
+    fn revision(d: &Scratch, saved: &Saved) -> Revision {
+        Revision {
+            path: d.0.join("test.kdbx"),
+            folder: d.0.join("Backups"),
+            selected: saved.selected.clone(),
+            bytes: saved.encrypted.clone(),
+        }
+    }
+
+    #[test]
+    fn late_sibling_is_merged_once_and_incoming_superset_is_not_rewritten() -> Test {
+        use super::super::watch::Watch;
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let local = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        let watch = Watch::start(revision(&d, &local), local.opened.identity.clone())?;
+        assert!(!watch.ready());
+        let sibling = base.vault.edit_snapshot()?;
+        let remote_id = sibling
+            .apply(
+                Command::AddEntry {
+                    group_id: sibling.info()?.root_group_id,
+                },
+                1_800_000_000,
+            )?
+            .created_id
+            .ok_or(FAILED)?;
+        sibling.apply(
+            Command::EditEntry {
+                entry_id: remote_id.clone(),
+                changes: vec![EntryEdit::SetField {
+                    name: "Title".into(),
+                    value: SecretString::new("Provider edit".into()),
+                    protect: None,
+                }],
+            },
+            1_800_000_000,
+        )?;
+        let incoming = encrypt(&sibling, false)?;
+        let download = d.0.join("download");
+        fs::write(&download, &incoming)?;
+        replace(&download, &path)?;
+        let start = std::time::Instant::now();
+        while !watch.ready() {
+            if start.elapsed().as_secs() > 12 {
+                return Err("monitor timeout".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let combined = watch.revision.reconcile(local.opened.vault.edit_snapshot()?)?;
+        assert!(combined.merged && !combined.refreshed && !combined.draft_kept);
+        let reopened = open(&path, false)?;
+        reopened.vault.entry(local.selected.clone())?;
+        reopened.vault.entry(remote_id)?;
+        if let Some(out) = std::env::var_os("KPZ_PROVIDER_OUTPUT") {
+            recover(&path, &reopened.identity, Path::new(&out))?;
+        }
+        assert!(
+            d.copies("kpz-backup-")
+                .iter()
+                .any(|b| fs::read(b).is_ok_and(|v| v == incoming))
+        );
+        // A provider echo containing both edits must not cause another upload.
+        let echo = revision(&d, &local).reconcile(local.opened.vault.edit_snapshot()?)?;
+        assert!(echo.refreshed && echo.opened.identity == reopened.identity);
+        let remote = d.write(&reopened)?.commit(reopened.vault.edit_snapshot()?)?;
+        let count = d.copies("kpz-backup-").len();
+        let refreshed = revision(&d, &combined).reconcile(combined.opened.vault.edit_snapshot()?)?;
+        assert!(refreshed.refreshed && refreshed.opened.identity == remote.opened.identity);
+        refreshed.opened.vault.entry(remote.selected)?;
+        assert_eq!(d.copies("kpz-backup-").len(), count);
+        assert!(d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn late_competing_edit_preserves_history_and_verified_local_copy() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let local = d
+            .write(&base)?
+            .commit_at(base.vault.edit_snapshot()?, 1_800_000_000)?;
+        let other = local.opened.vault.edit_snapshot()?;
+        other.apply(
+            Command::EditEntry {
+                entry_id: local.selected.clone(),
+                changes: vec![EntryEdit::SetField {
+                    name: "Title".into(),
+                    value: SecretString::new("Updated".into()),
+                    protect: None,
+                }],
+            },
+            1_800_000_010,
+        )?;
+        let incoming = encrypt(&other, false)?;
+        fs::write(&path, &incoming)?;
+        let result = revision(&d, &local).reconcile(local.opened.vault.edit_snapshot()?)?;
+        assert!(result.refreshed && result.draft_kept);
+        assert!(fs::read(&path)? == incoming);
+        assert!(
+            result
+                .opened
+                .vault
+                .entry(local.selected.clone())?
+                .title
+                .as_deref()
+                == Some("Updated")
+        );
+        assert!(!result.opened.vault.entry_history(local.selected)?.is_empty());
+        assert!(fs::read(d.copies("pending-").pop().ok_or(FAILED)?)? == local.encrypted);
+        Ok(())
+    }
+
+    #[test]
+    fn late_invalid_or_missing_file_preserves_verified_local_ciphertext() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let local = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        fs::write(&path, b"incomplete")?;
+        let attempt = || -> Outcome {
+            revision(&d, &local).reconcile(local.opened.vault.edit_snapshot().map_err(|_| FAILED)?)
+        };
+        assert!(matches!(attempt(), Err(Failure::Stored(CONFLICT))));
+        assert!(fs::read(&path)? == b"incomplete");
+        fs::remove_file(&path)?;
+        assert!(matches!(attempt(), Err(Failure::Stored(CONFLICT))));
+        assert!(!path.exists());
+        let copies = d.copies("pending-");
+        assert_eq!(copies.len(), 2);
+        for copy in copies {
+            assert!(fs::read(&copy)? == local.encrypted);
+            open(&copy, false)?.vault.entry(local.selected.clone())?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn stale_delivery_restores_previously_saved_edit_without_new_input() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let local = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        fs::copy(fixture(FAST), &path)?;
+        let result = revision(&d, &local).reconcile(local.opened.vault.edit_snapshot()?)?;
+        assert!(!result.refreshed);
+        open(&path, false)?.vault.entry(local.selected)?;
+        Ok(())
+    }
+
     #[test]
     fn encrypted_roundtrip_history_rotation_and_restore() -> Test {
         let d = Scratch::new()?;

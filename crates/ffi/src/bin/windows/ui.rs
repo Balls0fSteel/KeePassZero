@@ -4,6 +4,7 @@ use super::{
     clipboard::Clipboard,
     saving::{self, FIELDS, Failure, Target, Write},
     session::{self, Pending},
+    watch::Watch,
 };
 use kpz_ffi::{EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
 use std::{
@@ -218,6 +219,7 @@ struct Window {
     backups: Option<PathBuf>,
     recovering: bool,
     writing: Option<mpsc::Receiver<saving::Outcome>>,
+    watch: Option<Watch>,
     emergency: Option<Vec<u8>>,
     closing: bool,
     path: Option<PathBuf>,
@@ -441,6 +443,7 @@ impl Window {
                 backups: saving::folder(),
                 recovering: false,
                 writing: None,
+                watch: None,
                 emergency: None,
                 closing: false,
                 path: None,
@@ -529,6 +532,21 @@ impl Window {
         }
         self.title.show(true);
         self.status.show(true);
+        for control in [
+            self.new_entry,
+            self.edit,
+            self.find,
+            self.groups,
+            self.entries,
+            self.user,
+            self.password,
+            self.code,
+        ] {
+            control.enable(!writing);
+        }
+        if browsing && !writing {
+            self.detail();
+        }
         self.lock.show(unlocked);
         if editing {
             let x = (w - 640) / 2;
@@ -651,6 +669,7 @@ impl Window {
 
     fn finish_lock(&mut self) {
         self.clear_editor();
+        self.watch = None;
         self.identity = None;
         self.title.set("KeePassZero");
         self.pending = None;
@@ -723,6 +742,14 @@ impl Window {
             self.lock();
             return;
         }
+        if self.writing.is_none()
+            && self.editing.is_none()
+            && self.watch.as_ref().is_some_and(Watch::ready)
+            && let Some(watch) = self.watch.take()
+        {
+            self.sync_change(watch.revision);
+            return;
+        }
         let Some(result) = self.pending.as_ref().and_then(Pending::poll) else {
             return;
         };
@@ -745,6 +772,32 @@ impl Window {
                 self.find.focus();
             }
         }
+    }
+
+    fn sync_change(&mut self, revision: saving::Revision) {
+        let Some(snapshot) = self.vault.as_ref().and_then(|v| v.edit_snapshot().ok()) else {
+            self.complete(Err(Failure::InMemory(revision.bytes)));
+            return;
+        };
+        let (tx, rx) = mpsc::channel();
+        // Keep ownership of the verified ciphertext until the worker starts.
+        let (send, receive) = mpsc::channel::<saving::Revision>();
+        let worker = std::thread::Builder::new().spawn(move || {
+            if let Ok(revision) = receive.recv() {
+                let _ = tx.send(revision.reconcile(snapshot));
+            }
+        });
+        if worker.is_err() {
+            self.complete(Err(Failure::InMemory(revision.bytes)));
+            return;
+        }
+        if let Err(e) = send.send(revision) {
+            self.complete(Err(Failure::InMemory(e.0.bytes)));
+            return;
+        }
+        self.writing = Some(rx);
+        self.layout();
+        self.status.set("Checking changes from disk…");
     }
 
     fn reload_groups(&mut self) -> bool {
@@ -991,6 +1044,7 @@ impl Window {
                 let _ = tx.send(request.commit(snapshot));
             })
             .map_err(|_| saving::FAILED)?;
+        self.watch = None;
         self.writing = Some(rx);
         self.layout();
         self.status.set("Encrypting and verifying…");
@@ -999,11 +1053,18 @@ impl Window {
 
     fn complete(&mut self, result: saving::Outcome) {
         self.writing = None;
-        self.last = Instant::now();
+        let background = self.editing.is_none();
+        if !background {
+            self.last = Instant::now();
+        }
         match result {
             Ok(saved) => {
                 let message = if saved.draft_kept {
                     "Merged. Another version won. Your edit is in Recover → pending."
+                } else if saved.refreshed {
+                    "Updated from disk. No write needed."
+                } else if background {
+                    "Merged changes from disk and saved the combined database."
                 } else if saved.merged {
                     "Merged and verified. The previous disk version is in Recover."
                 } else {
@@ -1015,6 +1076,33 @@ impl Window {
                     self.status.set(&format!("Locked. {message}"));
                     return;
                 }
+                let selection = if background {
+                    self.rows.get(self.entries.index()).map(|r| r.id.clone())
+                } else {
+                    Some(saved.selected.clone())
+                };
+                let group = self
+                    .groups
+                    .index()
+                    .checked_sub(1)
+                    .and_then(|i| self.folders.get(i))
+                    .map(|g| g.id.clone());
+                self.watch = self
+                    .path
+                    .clone()
+                    .zip(self.backups.clone())
+                    .and_then(|(path, folder)| {
+                        Watch::start(
+                            saving::Revision {
+                                path,
+                                folder,
+                                selected: saved.selected,
+                                bytes: saved.encrypted,
+                            },
+                            saved.opened.identity.clone(),
+                        )
+                        .ok()
+                    });
                 self.clear_editor();
                 self.identity = Some(saved.opened.identity);
                 if let Some(old) = self.vault.replace(saved.opened.vault) {
@@ -1023,14 +1111,33 @@ impl Window {
                 if saved.merged && !self.reload_groups() {
                     return;
                 }
+                if background && let Some(i) = self.folders.iter().position(|g| Some(&g.id) == group.as_ref())
+                {
+                    self.groups.message(LB_SETCURSEL, i + 1, 0);
+                }
                 self.layout();
                 self.refresh();
-                if let Some(i) = self.rows.iter().position(|row| row.id == saved.selected) {
+                if let Some(i) = self
+                    .rows
+                    .iter()
+                    .position(|row| Some(&row.id) == selection.as_ref())
+                {
                     self.entries.message(LB_SETCURSEL, i, 0);
                     self.detail();
+                } else if background {
+                    // A removed selection must never silently switch the
+                    // copy buttons to a different account.
+                    self.entries.message(LB_SETCURSEL, usize::MAX, 0);
+                    self.detail();
                 }
-                self.entries.focus();
-                self.status.set(message);
+                if !background {
+                    self.entries.focus();
+                }
+                self.status.set(if self.watch.is_some() {
+                    message
+                } else {
+                    "Saved. Cannot monitor changes. Reopen before editing again."
+                });
             }
             Err(Failure::InMemory(bytes)) => {
                 self.closing = false;
@@ -1195,7 +1302,9 @@ impl Window {
                 VK_S if self.editing.is_some() => self.command(SAVE),
                 VK_N if self.vault.is_some() => self.command(NEW),
                 VK_E if self.vault.is_some() => self.command(EDIT),
-                VK_F if self.vault.is_some() && self.editing.is_none() => self.find.focus(),
+                VK_F if self.vault.is_some() && self.editing.is_none() && self.writing.is_none() => {
+                    self.find.focus()
+                }
                 VK_O if self.vault.is_none() => self.command(OPEN),
                 _ => return false,
             }
@@ -1444,6 +1553,93 @@ mod tests {
             );
             assert!(kpz_store::identity(&path)? == initial);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn native_late_delivery_defers_during_edit_and_never_resets_idle()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        let fixture =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
+        std::fs::copy(&fixture, &path)?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.path = Some(path.clone());
+        window.backups = Some(dir.0.join("backups"));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.watch.is_none());
+        let before = window.rows.len();
+        window.command(NEW);
+        type_field(&window, 0, "saved locally")?;
+        window.command(SAVE);
+        wait(&mut window)?;
+        assert!(window.watch.is_some());
+        let last = window.last;
+        let old_selection = window
+            .rows
+            .get(window.entries.index())
+            .ok_or("selection")?
+            .id
+            .clone();
+        window.command(EDIT);
+        type_field(&window, 0, "still typing")?;
+        std::fs::copy(&fixture, &path)?;
+        let incoming = kpz_store::identity(&path)?;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(5) {
+            window.tick();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(window.writing.is_none() && window.editing.is_some());
+        assert!(
+            window
+                .fields
+                .first()
+                .and_then(|(_, c)| c.input())
+                .is_some_and(|v| *v == "still typing")
+        );
+        assert!(kpz_store::identity(&path)? == incoming);
+        window.command(DISCARD);
+        for lock in [false, true] {
+            if lock {
+                std::fs::copy(&fixture, &path)?;
+            }
+            let start = Instant::now();
+            while window.writing.is_none() {
+                window.tick();
+                if start.elapsed().as_secs() > 12 {
+                    return Err("monitor timeout".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if lock {
+                window.lock();
+                assert_locked(&window);
+            }
+            wait(&mut window)?;
+            assert!(window.last == last);
+            if lock {
+                assert_locked(&window);
+                assert!(window.watch.is_none());
+            } else {
+                assert_eq!(window.rows.len(), before + 1);
+                assert!(
+                    window
+                        .rows
+                        .get(window.entries.index())
+                        .is_some_and(|row| row.id == old_selection)
+                );
+                assert!(window.watch.is_some());
+                assert!(window.identity.as_ref() == Some(&kpz_store::identity(&path)?));
+            }
+        }
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert_eq!(window.rows.len(), before + 1);
         Ok(())
     }
 

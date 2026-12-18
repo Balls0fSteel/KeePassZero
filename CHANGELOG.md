@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_130851_1797595731: Windows merges changes delivered after saving
+
+- Watch the same file after a successful save while unlocked. Wait for
+  stable contents, defer during edits and stop on lock. A periodic hash
+  catches replacements with identical size and modification time.
+- Stage the exact verified local ciphertext before reconciling. Refresh
+  without rewriting a complete incoming file. Save a verified merge if
+  the incoming version lacks local changes. Preserve selection and idle time.
+- Windows ARM64 VM passed 511 workspace and eight slow tests. Native ARM64
+  and emulated x64 releases each passed 23 client tests. Mac passed 507
+  plus eight slow tests. KeePassXC found both edits exactly once in the
+  Windows merge. The VM simulated provider replacements. Live OneDrive
+  still needs the [two-device trial](docs/WINDOWS-MANUAL-TESTS.md#late-arrivals-through-onedrive).
+
 ## 2026-12-18_123947_1797593987: Windows save-time merging and locking on failure
 
 - Merge an authenticated revision of the same database on save. Preserve disk
