@@ -1,0 +1,52 @@
+# M6: AutoFill extension (SWAT push)
+
+**Goal (ROADMAP M6):** a credential-provider extension for passwords, one-time codes and
+passkeys (create and sign in); extension unlock inside its memory limit; an opt-in
+identity store with its explanation; saving new logins and passkeys.
+
+**Done when:** fill works in Safari and in a third-party app for all three credential
+kinds; a passkey made here signs in from KeePassXC and the other way round; the memory
+limit is measured and documented.
+
+## Design
+
+- **Passkeys in the core (Rust):** stored in the entry fields KeePassXC documents for its
+  passkeys (`KPEX_PASSKEY_*`, public documentation only, D5), so both apps share them.
+  Registration makes a P-256 key (audited RustCrypto `p256`, D3/D17), "none" attestation,
+  COSE public key; assertion signs authenticator data + client-data hash (ES256). The
+  private key leaves the core never; the FFI takes request data and returns the
+  structures the system needs.
+- **Extension (`KeePassZeroAutoFill`, macOS first):** `ASCredentialProviderViewController`
+  in its own target, sandboxed, sharing an app group container with the app for the
+  recent list (bookmarks) and the quick-unlock keychain access group. It opens the
+  database read-only for fills; saving a new passkey or login goes through the same
+  safe-save path (D11) as the app, coordinated, so app and extension never overwrite
+  each other.
+- **Unlock in the extension:** Touch ID quick unlock (D20) first, password second; an
+  unusual KDF cost is refused there (it would exceed the memory limit), with a message to
+  unlock in the app.
+- **Identity store (opt-in, off by default):** service identifiers and user names (no
+  secrets) of entries go to `ASCredentialIdentityStore` so the system can offer them
+  before unlock; Settings explains what is shared with the system.
+- **Signing:** the extension and app groups need the team (Local.xcconfig); the ad-hoc
+  build still compiles and runs the app without the extension's group features.
+
+## Checklist
+
+- [ ] A. Core and FFI: passkey create and assert, KeePassXC fields, credential listing
+      by relying party, identity export (no secrets); tests with WebAuthn vectors.
+- [ ] B. Extension target, app group, unlock UI, password and one-time-code fill.
+- [ ] C. Passkey registration and assertion requests in the extension; saving new
+      credentials through the safe-save path.
+- [ ] D. Identity store (opt-in) and its settings text; memory measurement of the
+      extension unlock; docs.
+- [ ] Reviews (Codex security, Gemini UI); fixes; hand checks for the owner.
+
+## Workers
+
+| Part | Worker | State |
+|---|---|---|
+
+## Findings
+
+## Hand checks for the owner
