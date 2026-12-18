@@ -60,6 +60,42 @@ recovered copy. Large attachments make saving slower and count toward the
 512 MiB database limit. Replacing an attachment's bytes in place, protected
 attachments and drag and drop remain open.
 
+## Tags, custom fields and entry history
+
+The editor has a **Tags** box (commas or semicolons, trimmed, repeats removed
+ignoring case) and a **Custom fields** list with **Add…**, **Edit…**,
+**Remove** and **Protect on/off**. Both save with the entry (Ctrl+S) in the
+same edit, so they follow the same verified, merging write as the other boxes.
+The details pane shows an entry's tags. Search already matches tags, custom
+field names and the values of unprotected fields.
+
+A name must not be empty, longer than 256 characters, hold control characters,
+repeat another custom field or be one of Title, UserName, Password, URL and
+Notes. Fields that carry one-time codes or passkeys (`otp`, `TOTP Seed`,
+`TimeOtp-*`, `KPEX_PASSKEY_*`) are not listed and their names are refused, so
+an edit cannot break a code or a passkey. A protected value is masked, shown
+as "protected" in the list and replace-only: a blank replacement keeps it. A
+new value is typed into a masked prompt. Renaming a protected field or turning
+protection off reads the stored value for that step only; turning protection
+off asks first and then shows the value in the list.
+
+**History…** under the attachments opens the entry's earlier versions, newest
+first, with the modification time (UTC), title and user name. No password or
+other protected value is read for the list. Choose a version, then:
+
+- **Compare with the current entry** lists field names as changed, added or
+  removed since that version, plus tags and attachments. It never shows values.
+- **Restore this version** asks first. The version becomes the current entry
+  and the present one goes to history. It saves at once like any edit.
+- **Delete this version** asks first and saves at once.
+
+Restore and delete are off for entries in the recycle bin and for recovered
+copies; compare still works. Restore and delete carry no field edit, so a merge
+with a changed file follows the core merge rules and keeps no separate draft.
+When a merge keeps another version of an edited entry and its custom fields, tags,
+attachments or standard fields differ from what was saved, the edit stays in
+**Recover…** as a pending draft.
+
 ## Groups, moving and deleting
 
 Browsing mode has **New group**, **Rename group** and **Delete group** under
@@ -218,6 +254,6 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Moving groups, emptying the recycle bin, undo, in-place attachment replacement, multiple
+Moving groups, emptying the recycle bin, undo, editing one-time-code and passkey fields, in-place attachment replacement, multiple
 tabs, Windows Hello, browser integration and signed packaging remain open. No Windows release
 date or distribution channel has been selected.

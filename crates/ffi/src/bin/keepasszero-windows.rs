@@ -10,12 +10,18 @@ mod clipboard;
 #[cfg(windows)]
 #[path = "windows/dialog.rs"]
 mod dialog;
+#[cfg(any(windows, test))]
+#[path = "windows/fields.rs"]
+mod fields;
 #[cfg(windows)]
 #[path = "windows/genbox.rs"]
 mod genbox;
 #[cfg(any(windows, test))]
 #[path = "windows/groups.rs"]
 mod groups;
+#[cfg(any(windows, test))]
+#[path = "windows/history.rs"]
+mod history;
 #[cfg(any(windows, test))]
 #[path = "windows/passgen.rs"]
 mod passgen;

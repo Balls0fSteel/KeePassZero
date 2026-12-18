@@ -30,11 +30,33 @@ pub enum Target {
 /// One group or placement command. Deletion follows the core's recycle bin rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    AddGroup { parent: String, name: String },
-    RenameGroup { id: String, name: String },
-    DeleteGroup { id: String },
-    DeleteEntry { id: String },
-    MoveEntry { id: String, to: String },
+    AddGroup {
+        parent: String,
+        name: String,
+    },
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    DeleteGroup {
+        id: String,
+    },
+    DeleteEntry {
+        id: String,
+    },
+    MoveEntry {
+        id: String,
+        to: String,
+    },
+    /// Make history version `index` the current entry; the present one goes to history.
+    RestoreHistory {
+        id: String,
+        index: u32,
+    },
+    DeleteHistory {
+        id: String,
+        index: u32,
+    },
 }
 
 impl Change {
@@ -51,6 +73,8 @@ impl Change {
                 entry_id: id,
                 to_group_id: to,
             },
+            Change::RestoreHistory { id, index } => Command::RestoreHistory { entry_id: id, index },
+            Change::DeleteHistory { id, index } => Command::DeleteHistory { entry_id: id, index },
         }
     }
 }
@@ -188,19 +212,41 @@ fn same_fields(local: &Vault, merged: &Vault, id: &str) -> bool {
     let Ok(merged_entry) = merged.entry(id.into()) else {
         return false;
     };
+    let local_entry = local.entry(id.into()).ok();
     // An attachment added or removed locally must show the same way after the merge.
-    let attachments = |v: Option<kpz_ffi::EntryDetail>| {
+    let attachments = |v: Option<&kpz_ffi::EntryDetail>| {
         v.map(|e| {
             let mut list: Vec<_> = e.attachments.iter().map(|a| (a.name.clone(), a.size)).collect();
             list.sort();
             list
         })
     };
-    if attachments(local.entry(id.into()).ok()) != attachments(Some(merged_entry)) {
+    // Custom fields (names and protection) and tags must survive the merge too.
+    let shape = |v: Option<&kpz_ffi::EntryDetail>| {
+        v.map(|e| {
+            let mut fields: Vec<_> = e.fields.iter().map(|f| (f.name.clone(), f.protected)).collect();
+            fields.sort();
+            let mut tags: Vec<_> = e.tags.iter().map(|t| t.to_lowercase()).collect();
+            tags.sort();
+            (fields, tags)
+        })
+    };
+    if attachments(local_entry.as_ref()) != attachments(Some(&merged_entry))
+        || shape(local_entry.as_ref()) != shape(Some(&merged_entry))
+    {
         return false;
     }
-    FIELDS.iter().all(|field| {
-        let read = |v: &Vault| v.reveal(id.into(), (*field).into()).map(Zeroizing::new);
+    // Every field of either side, the standard five included, must hold the same value.
+    let mut names: Vec<String> = FIELDS.iter().map(|f| (*f).to_owned()).collect();
+    for e in local_entry.iter().chain(Some(&merged_entry)) {
+        for f in &e.fields {
+            if !names.contains(&f.name) {
+                names.push(f.name.clone());
+            }
+        }
+    }
+    names.iter().all(|field| {
+        let read = |v: &Vault| v.reveal(id.into(), field.clone()).map(Zeroizing::new);
         match (read(local), read(merged)) {
             (Ok(a), Ok(b)) => *a == *b,
             (Err(kpz_ffi::VaultError::NotFound), Err(kpz_ffi::VaultError::NotFound)) => true,
@@ -1514,6 +1560,223 @@ mod tests {
             .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
         assert!(result.merged && result.draft_kept);
         assert!(!d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    fn set(name: &str, value: &str, protect: Option<bool>) -> EntryEdit {
+        EntryEdit::SetField {
+            name: name.into(),
+            value: SecretString::new(value.into()),
+            protect,
+        }
+    }
+
+    fn custom(vault: &Vault, id: &str) -> Result<Vec<(String, bool)>> {
+        let mut list: Vec<_> = vault
+            .entry(id.into())
+            .map_err(|_| FAILED)?
+            .fields
+            .into_iter()
+            .filter(|f| !FIELDS.contains(&f.name.as_str()))
+            .map(|f| (f.name, f.protected))
+            .collect();
+        list.sort();
+        Ok(list)
+    }
+
+    #[test]
+    fn custom_fields_and_tags_save_verified_and_survive_reopen() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let base = d.write(&initial)?.commit(initial.vault.edit_snapshot()?)?;
+        let id = base.selected.clone();
+        let mut job = attach(&d, &base.opened, &id, set("Pin", "1234", Some(false)))?;
+        job.changes.push(set("Token", "s3cret Café", Some(true)));
+        job.changes.push(EntryEdit::SetTags {
+            tags: Some("work;bank".into()),
+        });
+        let added = job.commit(base.opened.vault.edit_snapshot()?)?;
+        assert!(!added.draft_kept && d.copies("pending-").is_empty());
+        let disk = open(&path, false)?;
+        assert_eq!(
+            custom(&disk.vault, &id)?,
+            [("Pin".to_string(), false), ("Token".to_string(), true)]
+        );
+        assert!(disk.vault.reveal(id.clone(), "Token".into())? == "s3cret Café".as_bytes());
+        assert_eq!(disk.vault.entry(id.clone())?.tags, ["work", "bank"]);
+        // Protect the plain field, rename the protected one (value revealed), drop the tags.
+        let mut job = attach(
+            &d,
+            &added.opened,
+            &id,
+            EntryEdit::RemoveField { name: "Pin".into() },
+        )?;
+        job.changes.push(set("Pin", "1234", Some(true)));
+        job.changes.push(EntryEdit::RemoveField { name: "Token".into() });
+        job.changes.push(set("Token2", "s3cret Café", Some(true)));
+        job.changes.push(EntryEdit::SetTags { tags: None });
+        let changed = job.commit(added.opened.vault.edit_snapshot()?)?;
+        assert!(!changed.draft_kept);
+        let disk = open(&path, false)?;
+        assert_eq!(
+            custom(&disk.vault, &id)?,
+            [("Pin".to_string(), true), ("Token2".to_string(), true)]
+        );
+        assert!(disk.vault.entry(id.clone())?.tags.is_empty());
+        // Remove one field again.
+        let removed = attach(
+            &d,
+            &changed.opened,
+            &id,
+            EntryEdit::RemoveField { name: "Pin".into() },
+        )?
+        .commit(changed.opened.vault.edit_snapshot()?)?;
+        assert!(!removed.draft_kept);
+        assert_eq!(
+            custom(&open(&path, false)?.vault, &id)?,
+            [("Token2".to_string(), true)]
+        );
+        // A refused name leaves the file alone.
+        let before = fs::read(&path)?;
+        assert!(
+            attach(
+                &d,
+                &removed.opened,
+                &id,
+                EntryEdit::RemoveField { name: "Title".into() }
+            )?
+            .commit(removed.opened.vault.edit_snapshot()?)
+            .is_err()
+        );
+        assert!(fs::read(&path)? == before);
+        Ok(())
+    }
+
+    #[test]
+    fn custom_field_change_merges_with_a_changed_disk_file() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let root = initial.vault.info()?.root_group_id;
+        let remote = base.opened.vault.edit_snapshot()?;
+        remote.apply(Command::AddEntry { group_id: root }, start + 1)?;
+        fs::write(&path, encrypt(&remote, false)?)?;
+        let mut job = attach(&d, &base.opened, &id, set("Token", "kept", Some(true)))?;
+        job.changes.push(EntryEdit::SetTags {
+            tags: Some("merged".into()),
+        });
+        let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(result.merged && !result.draft_kept);
+        let disk = open(&path, false)?;
+        assert_eq!(custom(&disk.vault, &id)?, [("Token".to_string(), true)]);
+        assert!(disk.vault.reveal(id.clone(), "Token".into())? == b"kept");
+        assert_eq!(disk.vault.entry(id)?.tags, ["merged"]);
+        assert!(d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn custom_field_or_tag_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+        for edit in [
+            vec![set("Token", "lost", Some(true))],
+            vec![EntryEdit::SetTags {
+                tags: Some("lost".into()),
+            }],
+        ] {
+            let d = Scratch::new()?;
+            let path = d.0.join("test.kdbx");
+            fs::copy(fixture(FAST), &path)?;
+            let initial = open(&path, false)?;
+            let start = 1_800_000_000;
+            let base = d
+                .write(&initial)?
+                .commit_at(initial.vault.edit_snapshot()?, start)?;
+            let id = base.selected.clone();
+            let remote = base.opened.vault.edit_snapshot()?;
+            remote.apply(
+                Command::EditEntry {
+                    entry_id: id.clone(),
+                    changes: vec![set("Notes", "remote", None)],
+                },
+                start + 5,
+            )?;
+            fs::write(&path, encrypt(&remote, false)?)?;
+            let mut job = attach(&d, &base.opened, &id, set("Pin", "1", Some(false)))?;
+            job.changes = edit;
+            let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+            assert!(result.merged && result.draft_kept);
+            assert!(!d.copies("pending-").is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn restore_and_delete_history_versions_save_verified_and_survive_reopen() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let mut current = base;
+        for (i, notes) in ["second", "third"].into_iter().enumerate() {
+            current = attach(&d, &current.opened, &id, set("Notes", notes, None))?
+                .commit_at(current.opened.vault.edit_snapshot()?, start + 10 + i as i64)?;
+        }
+        let versions = current.opened.vault.entry_history(id.clone())?;
+        assert!(versions.len() >= 2);
+        let before = versions.len();
+        // The oldest stored version had no notes; the comparison names the field only.
+        let compare = current.opened.vault.compare_history(id.clone(), 0)?;
+        assert!(super::super::history::compare_text(&compare).contains("Notes"));
+        let restored = structural(
+            &d,
+            &current.opened,
+            Change::RestoreHistory {
+                id: id.clone(),
+                index: 0,
+            },
+        )?
+        .commit_at(current.opened.vault.edit_snapshot()?, start + 20)?;
+        assert!(!restored.draft_kept);
+        let disk = open(&path, false)?;
+        assert!(
+            disk.vault
+                .reveal(id.clone(), "Notes".into())
+                .is_ok_and(|n| n.is_empty())
+                || disk.vault.reveal(id.clone(), "Notes".into()).is_err()
+        );
+        assert_eq!(disk.vault.entry_history(id.clone())?.len(), before + 1);
+        let deleted = structural(
+            &d,
+            &restored.opened,
+            Change::DeleteHistory {
+                id: id.clone(),
+                index: 0,
+            },
+        )?
+        .commit_at(restored.opened.vault.edit_snapshot()?, start + 30)?;
+        assert!(!deleted.draft_kept);
+        assert_eq!(open(&path, false)?.vault.entry_history(id.clone())?.len(), before);
+        // An index that does not exist changes nothing.
+        let bytes = fs::read(&path)?;
+        assert!(
+            structural(&d, &deleted.opened, Change::RestoreHistory { id, index: 999 })?
+                .commit_at(deleted.opened.vault.edit_snapshot()?, start + 40)
+                .is_err()
+        );
+        assert!(fs::read(&path)? == bytes);
         Ok(())
     }
 }

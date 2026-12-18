@@ -92,7 +92,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 unsafe {
                     let edit = GetDlgItem(hwnd, EDIT_ID as i32);
                     if !edit.is_null() {
-                        SendMessageW(edit, EM_SETLIMITTEXT, 1024, 0);
+                        SendMessageW(edit, EM_SETLIMITTEXT, 32768, 0);
                         SetWindowTextW(edit, wide(&s.initial).as_ptr());
                         SendMessageW(edit, EM_SETSEL, 0, -1);
                         SetFocus(edit);
@@ -126,6 +126,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                             let got = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0);
                             buffer.truncate(got as usize);
                             s.text = Some(String::from_utf16_lossy(&buffer));
+                            zeroize::Zeroize::zeroize(&mut buffer);
                         }
                         if !list.is_null() {
                             let i = SendMessageW(list, LB_GETCURSEL, 0, 0);
@@ -183,11 +184,20 @@ fn buttons(t: &mut Template, y: i16, width: i16) {
 
 /// Ask for one line of text. `None` on Cancel.
 pub fn text(owner: HWND, title: &str, label: &str, initial: &str) -> Option<String> {
+    line(owner, title, label, initial, false)
+}
+
+/// Ask for one line of text shown as dots, for a protected value. `None` on Cancel.
+pub fn secret(owner: HWND, title: &str, label: &str) -> Option<zeroize::Zeroizing<String>> {
+    line(owner, title, label, "", true).map(zeroize::Zeroizing::new)
+}
+
+fn line(owner: HWND, title: &str, label: &str, initial: &str, masked: bool) -> Option<String> {
     let template = Template::build(title, [220, 74], |t| {
         t.item(0x0082, 0, 0xFFFF, [7, 7, 206, 10], label);
         t.item(
             0x0081,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32 | if masked { ES_PASSWORD as u32 } else { 0 },
             EDIT_ID,
             [7, 20, 206, 14],
             "",

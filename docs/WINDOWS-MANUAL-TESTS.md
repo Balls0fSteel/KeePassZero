@@ -87,6 +87,39 @@ Stop on any unexpected overwrite or missing recovery copy.
 - [ ] **Screen reader and keyboard.** The generator controls, the attachment
   list and its three buttons are reachable with Tab and have spoken names.
 
+## Tags, custom fields and entry history
+
+- [ ] **Tags.** In the editor type ` work; bank, WORK ;; ` and save. The
+  details pane shows `work; bank`. KeePassXC shows two tags. Clear the box and
+  save: the tags are gone. Search for a tag finds the entry.
+- [ ] **Custom fields.** Add a plain field (`Pin`) and a protected one
+  (`Token`). The list shows the plain value and "protected" for the other,
+  never its value. Save and check both in KeePassXC, the second as protected.
+  Edit again: leave the protected value blank and save a rename only; the
+  value is unchanged in KeePassXC. Replace it, toggle **Protect on/off**
+  (the unprotect question defaults to No), remove a field. Standard names
+  (`Title`, `Password`...), an empty or repeated name and `otp` are refused
+  with a message that never repeats the value.
+- [ ] **Draft safety.** Edit a custom field or tags, then lock: the edit is in
+  **Recover…** as a pending draft with the field and tags. Change the same
+  entry in KeePassXC later and save the Windows edit: the merge message says
+  another version won and the edit is in **Recover…**.
+- [ ] **History list.** After several edits in KeePassXC and Windows choose
+  **History…**. Versions come newest first with time, title and user name and
+  no password. An entry with no versions says so.
+- [ ] **Compare.** Pick a version and **Compare**: changed, added and removed
+  fields and tags are named and no value appears. Cancel returns to the list.
+- [ ] **Restore.** Answer No, then Yes. The entry holds the old values, the
+  old current version is in the history (KeePassXC) and the status says
+  restored. Lock right after and reopen: the file is as saved.
+- [ ] **Delete version.** Answer No, then Yes. The version is gone from the
+  list and from KeePassXC. Restore and delete are refused in the recycle bin
+  and in a recovered copy.
+- [ ] **Screen reader and keyboard.** The tags box, the custom field list and
+  its four buttons, the history button and the two choice dialogs are
+  reachable with Tab, have spoken names and work with Enter and Escape. The
+  editor and the details pane fit at the smallest window size.
+
 ## Automatic conflict merging
 
 Use two windows on the same local test file. Open both before editing.
