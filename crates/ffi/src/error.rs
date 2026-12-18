@@ -3,6 +3,7 @@
 
 use kpz_core::generator::GeneratorError;
 use kpz_core::otp::OtpError;
+use kpz_core::passkey::PasskeyError;
 use kpz_core::{EditError, SaveError};
 
 /// Why a call failed. Swift sees `VaultError` with one case per variant.
@@ -135,6 +136,19 @@ impl From<GeneratorError> for VaultError {
         match e {
             GeneratorError::Invalid(_) => VaultError::InvalidArgument,
             GeneratorError::Random => VaultError::Internal,
+        }
+    }
+}
+
+impl From<PasskeyError> for VaultError {
+    fn from(e: PasskeyError) -> Self {
+        match e {
+            PasskeyError::Missing => VaultError::NotFound,
+            PasskeyError::Malformed(_) | PasskeyError::InvalidInput(_) | PasskeyError::AlreadyPresent => {
+                VaultError::InvalidArgument
+            }
+            PasskeyError::Random => VaultError::Internal,
+            PasskeyError::Edit(e) => e.into(),
         }
     }
 }

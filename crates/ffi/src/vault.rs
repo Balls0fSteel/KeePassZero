@@ -34,9 +34,10 @@ use crate::error::VaultError;
 use crate::locked::{LockedKeys, Slot};
 use crate::quick::Material;
 use crate::records::{
-    ApplyResult, CustomIconInfo, DEFAULT_KDF, DatabaseSettings, DeletionKind, EntryDetail, EntrySummary,
-    GroupInfo, HistoryVersion, MatchOptions, MergeReport, NewVaultSettings, OtpCode, SaveOptions,
-    SearchOptions, TagInfo, UndoState, UnlockPath, UrlMatch, VaultInfo,
+    ApplyResult, CredentialIdentity, CustomIconInfo, DEFAULT_KDF, DatabaseSettings, DeletionKind,
+    EntryDetail, EntrySummary, GroupInfo, HistoryVersion, MatchOptions, MergeReport, NewVaultSettings,
+    OtpCode, PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo,
+    UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 use crate::records::{CipherKind, CompressionKind};
 use crate::undo::History;
@@ -442,6 +443,73 @@ impl Vault {
         })
     }
 
+    /// Passkeys for relying party `rp_id` (exact domain, case ignored), in document
+    /// order; the recycle bin and entries with unreadable passkey fields are left out. No
+    /// private key: sign with `passkey_assert`.
+    pub fn passkeys(&self, rp_id: String) -> Result<Vec<PasskeyInfo>, VaultError> {
+        self.with(|s| {
+            Ok(s.vault
+                .passkeys(&rp_id)
+                .into_iter()
+                .map(PasskeyInfo::from)
+                .collect())
+        })
+    }
+
+    /// Sign in with the passkey of entry `entry_id`: authenticator data (UP, UV, BE, BS,
+    /// counter 0) and an ES256 signature over it and `client_data_hash` (32 bytes, else
+    /// `InvalidArgument`). Changes nothing in the vault; `now_unix` is checked like every
+    /// time argument and kept for a later usage record. `NotFound` when the entry has no
+    /// passkey, `InvalidArgument` when its fields are unreadable.
+    pub fn passkey_assert(
+        &self,
+        entry_id: String,
+        client_data_hash: Vec<u8>,
+        now_unix: i64,
+    ) -> Result<PasskeyAssertion, VaultError> {
+        let id = uuid(&entry_id)?;
+        timestamp(now_unix)?;
+        self.with(|s| {
+            let a = s.vault.passkey(&id)?.assert(&client_data_hash)?;
+            Ok(PasskeyAssertion {
+                credential_id: a.credential_id,
+                authenticator_data: a.authenticator_data,
+                signature: a.signature,
+                user_handle: a.user_handle,
+            })
+        })
+    }
+
+    /// The registration answer for the passkey of entry `entry_id` (after
+    /// `Command.createPasskey`): credential id, authenticator data with the attested
+    /// credential data (AAGUID all zeros, COSE ES256 key) and a "none" attestation object.
+    pub fn passkey_registration(&self, entry_id: String) -> Result<PasskeyRegistration, VaultError> {
+        let id = uuid(&entry_id)?;
+        self.with(|s| {
+            let r = s.vault.passkey(&id)?.registration();
+            Ok(PasskeyRegistration {
+                credential_id: r.credential_id,
+                attestation_object: r.attestation_object,
+                authenticator_data: r.authenticator_data,
+            })
+        })
+    }
+
+    /// Identities for the system's credential identity store, with no secret values:
+    /// per entry outside the recycle bin, a password identity per URL host when it has a
+    /// password, a one-time-code identity per host when it has OTP settings, and a passkey
+    /// identity (relying party, user name, credential id, user handle) when it holds one.
+    /// Only unprotected URL and user-name fields are used; references are not resolved.
+    pub fn credential_identities(&self) -> Result<Vec<CredentialIdentity>, VaultError> {
+        self.with(|s| {
+            Ok(s.vault
+                .credential_identities()
+                .into_iter()
+                .map(CredentialIdentity::from)
+                .collect())
+        })
+    }
+
     /// Perform one edit. A refused edit changes nothing and keeps the revision. An
     /// undoable command (all but `SetKdf`, `SetCipher`, `SetCompression` and
     /// `ChangeCredentials`, which clear undo and redo) can be reverted with `undo`; any
@@ -827,6 +895,21 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
             s.keys.clear(Slot::Pending);
             s.composite_checked = true;
             s.key_epoch = s.key_epoch.wrapping_add(1);
+        }
+        Command::CreatePasskey {
+            group_id,
+            entry_id,
+            rp_id,
+            user_name,
+            user_handle,
+        } => {
+            let target = match (group_id, entry_id) {
+                (Some(g), None) => kpz_core::PasskeyTarget::NewEntryIn(uuid(&g)?),
+                (None, Some(e)) => kpz_core::PasskeyTarget::Entry(uuid(&e)?),
+                _ => return Err(VaultError::InvalidArgument),
+            };
+            let (id, _) = v.create_passkey(target, &rp_id, &user_name, &user_handle, now)?;
+            created = Some(id);
         }
     }
     Ok((created, deletion))

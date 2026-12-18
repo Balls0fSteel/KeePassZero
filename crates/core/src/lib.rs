@@ -12,6 +12,7 @@
 pub mod generator;
 pub mod model;
 pub mod otp;
+pub mod passkey;
 pub mod refs;
 pub mod search;
 pub mod settings;
@@ -43,6 +44,7 @@ pub use generator::Profile;
 pub use merge::MergeReport;
 pub use model::{Attachment, Entry, Field, Group, Meta};
 pub use otp::{OtpCode, OtpSettings};
+pub use passkey::{CredentialIdentity, IdentityKind, Passkey, PasskeyError, PasskeyInfo, PasskeyTarget};
 pub use save::{SaveError, VaultSaveOptions};
 pub use search::{SearchOptions, TagCount};
 pub use settings::{CustomIconInfo, DatabaseSettings, GroupChange, MAX_CUSTOM_ICON_BYTES};

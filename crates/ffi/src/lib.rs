@@ -65,10 +65,11 @@ pub use error::VaultError;
 /// The wiping containers secrets cross the FFI in (see the `secret` module).
 pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
-    ApplyResult, AttachmentInfo, CipherKind, CompressionKind, CustomIconInfo, DatabaseSettings, DeletionKind,
-    EntryDetail, EntrySummary, FieldInfo, GroupInfo, HistoryVersion, KdfSettings, MatchLevel, MatchOptions,
-    MergeReport, NewVaultSettings, OtpCode, SaveOptions, SearchOptions, TagInfo, UndoState, UnlockPath,
-    UrlMatch, VaultInfo,
+    ApplyResult, AttachmentInfo, CipherKind, CompressionKind, CredentialIdentity, CredentialKind,
+    CustomIconInfo, DatabaseSettings, DeletionKind, EntryDetail, EntrySummary, FieldInfo, GroupInfo,
+    HistoryVersion, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,
+    PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo, UndoState,
+    UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
     CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,

@@ -886,6 +886,8 @@ dependencies = [
  "kpz-core",
  "kpz-kdbx",
  "libc",
+ "p256",
+ "sha2",
  "uniffi",
 ]
 

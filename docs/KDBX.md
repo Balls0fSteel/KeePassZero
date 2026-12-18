@@ -149,12 +149,46 @@ Rows marked **verified** were checked black-box against `keepassxc-cli` 2.8.0
 | Feature | Convention to follow |
 |---|---|
 | One-time codes | **Verified** (M3). An `otp` entry attribute holding an `otpauth://` URI (KeePassXC). Also read: KeePass 2.x's `TimeOtp-*` and `HmacOtp-*` attributes (secret as UTF-8, hex, base32 or base64) and the older `TOTP Seed` / `TOTP Settings` (`period;digits`, `S` for Steam) pair; precedence in that order. KeePassXC reads all three and gives the same codes as we do. Written back in the entry's own form, or as an `otp` URI when that form cannot express the settings. Steam: `encoder=steam`; without a `digits` parameter KeePassXC shows 6 characters, we show Steam's 5, and we always write `digits=5`. |
-| Passkeys | Entry attributes with the `KPEX_PASSKEY_` prefix (credential id, private key in PEM, relying party, user name, user handle) as KeePassXC stores them. |
+| Passkeys | Entry attributes with the `KPEX_PASSKEY_` prefix as KeePassXC stores them; see "Passkeys" below. |
 | Extra URLs | Attributes `KP2A_URL`, `KP2A_URL_1`, ... as used by several apps for additional URLs to match. |
 | Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
 | Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
 | Favourites | KDBX has none. Use a tag, and check what other apps use first. |
 | References and placeholders | **Verified** for `{REF:U@T:..}` / `{REF:P@T:..}` (M3): KeePassXC resolves references we store. `{REF:...}` with every letter of KeePass's help page and the entry, URL-part, group and database placeholders are resolved for display, copy and AutoFill, and stored unresolved. Environment variables, commands, date/time and auto-type key codes are never resolved. Search looks at stored, unresolved text. |
+
+## Passkeys
+
+Source: the attribute names KeePassXC publicly uses for its passkeys (they show as plain
+attributes in any KeePass app); nothing was taken from any KeePass app's source (D5). `kpz-core/src/passkey.rs` reads and writes:
+
+| Attribute | Value | Protected |
+|---|---|---|
+| `KPEX_PASSKEY_CREDENTIAL_ID` | credential id, base64url without padding (ours: 32 random bytes) | no |
+| `KPEX_PASSKEY_PRIVATE_KEY_PEM` | P-256 private key, PKCS#8 PEM (`BEGIN PRIVATE KEY`), LF line ends | yes |
+| `KPEX_PASSKEY_RELYING_PARTY` | relying-party id (a domain, stored lower case) | no |
+| `KPEX_PASSKEY_USERNAME` | the account's user name at the relying party | no |
+| `KPEX_PASSKEY_USER_HANDLE` | user handle, base64url without padding | no |
+
+Reading accepts base64url or standard base64 with or without padding, and PEM with CRLF.
+A new passkey entry also gets the rp id as `Title`, the user name as `UserName` and
+`https://<rp id>` as `URL`; a passkey added to an existing entry fills only those that are
+empty, and an entry that already holds a passkey is refused. An entry counts as holding a
+passkey when the private-key attribute is not empty.
+
+What we answer: authenticator data with flags UP, UV, BE and BS (a key in a synced file
+is a multi-device credential), signature counter 0 always, AAGUID all zeros, attestation
+format "none", COSE key EC2/P-256/ES256 in canonical CTAP2 order; signatures are ES256
+(deterministic ECDSA, RFC 6979) in ASN.1 DER.
+
+**Verified (black box, `keepassxc-cli` 2.8.0):** a database with a passkey made here opens
+in `keepassxc-cli`; `show --all` lists the five attributes with our names and values and
+reports the private key as `PROTECTED` unless `-s` is given; the PEM reads back whole.
+
+**Not verified yet:** that the KeePassXC app (GUI and browser extension) offers a passkey
+made here and signs in with it, and the other way round; which flags KeePassXC sets (a
+relying party may refuse a credential whose BE flag changes between apps); whether
+KeePassXC writes other attributes or tags with a passkey. These are hand checks for M6
+(ROADMAP "done when").
 
 ## New databases
 

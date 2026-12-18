@@ -303,6 +303,19 @@ pub enum Command {
     ChangeCredentials {
         credentials: Credentials,
     },
+    /// Make a passkey (new P-256 key, random 32-byte credential id) and store it in the
+    /// KeePassXC fields: in a new entry of `group_id`, or in the existing entry
+    /// `entry_id` (exactly one of the two; an entry that already holds a passkey is
+    /// refused). `rp_id` is the relying party's domain, `user_handle` 1 to 64 bytes.
+    /// `created_id` names the entry; `Vault.passkeyRegistration` gives the answer for the
+    /// system. Undoable.
+    CreatePasskey {
+        group_id: Option<String>,
+        entry_id: Option<String>,
+        rp_id: String,
+        user_name: String,
+        user_handle: Vec<u8>,
+    },
 }
 
 impl std::fmt::Debug for Command {
@@ -335,6 +348,7 @@ pub enum CommandKind {
     SetCipher,
     SetCompression,
     ChangeCredentials,
+    CreatePasskey,
 }
 
 impl CommandKind {
@@ -375,6 +389,7 @@ impl Command {
             Command::SetCipher { .. } => CommandKind::SetCipher,
             Command::SetCompression { .. } => CommandKind::SetCompression,
             Command::ChangeCredentials { .. } => CommandKind::ChangeCredentials,
+            Command::CreatePasskey { .. } => CommandKind::CreatePasskey,
         }
     }
 }

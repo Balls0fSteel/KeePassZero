@@ -604,7 +604,8 @@ impl VaultInfo {
 pub struct ApplyResult {
     /// The vault's revision after the change.
     pub revision: u64,
-    /// The new entry or group, for `AddEntry` and `AddGroup`.
+    /// The new entry or group, for `AddEntry`, `AddGroup`, `DuplicateEntry`,
+    /// `AddCustomIcon` and `CreatePasskey` (the entry holding the passkey).
     pub created_id: Option<String>,
     /// For deletes: whether the object went to the recycle bin or was removed.
     pub deletion: Option<DeletionKind>,
@@ -823,6 +824,100 @@ impl Default for SaveOptions {
         SaveOptions {
             allow_upgrade: false,
             renew_kdf_seed: true,
+        }
+    }
+}
+
+// ------------------------------------------------------------------ passkeys and identities
+
+/// A passkey as the AutoFill extension lists it: no private key. Ids and handles are raw
+/// bytes (Swift `Data`), as the system's passkey types take them.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PasskeyInfo {
+    pub entry_id: String,
+    pub credential_id: Vec<u8>,
+    pub user_name: String,
+    /// Empty when the entry stores none.
+    pub user_handle: Vec<u8>,
+    pub rp_id: String,
+}
+redacted_debug!(PasskeyInfo { entry_id });
+
+impl From<kpz_core::PasskeyInfo> for PasskeyInfo {
+    fn from(p: kpz_core::PasskeyInfo) -> Self {
+        PasskeyInfo {
+            entry_id: id(p.entry),
+            credential_id: p.credential_id,
+            user_name: p.user_name,
+            user_handle: p.user_handle,
+            rp_id: p.rp_id,
+        }
+    }
+}
+
+/// A passkey sign-in for the system (`ASPasskeyAssertionCredential`). The signature is
+/// ES256 in ASN.1 DER over `authenticator_data || client_data_hash`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PasskeyAssertion {
+    pub credential_id: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub user_handle: Vec<u8>,
+}
+redacted_debug!(PasskeyAssertion {});
+
+/// A passkey registration for the system (`ASPasskeyRegistrationCredential`): "none"
+/// attestation, the attestation object in CBOR.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PasskeyRegistration {
+    pub credential_id: Vec<u8>,
+    pub attestation_object: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+}
+redacted_debug!(PasskeyRegistration {});
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CredentialKind {
+    Password,
+    OneTimeCode,
+    Passkey,
+}
+
+impl From<kpz_core::IdentityKind> for CredentialKind {
+    fn from(k: kpz_core::IdentityKind) -> Self {
+        match k {
+            kpz_core::IdentityKind::Password => CredentialKind::Password,
+            kpz_core::IdentityKind::OneTimeCode => CredentialKind::OneTimeCode,
+            kpz_core::IdentityKind::Passkey => CredentialKind::Passkey,
+        }
+    }
+}
+
+/// One identity for the system's credential identity store: no secret values.
+/// `service` is a host (passwords, one-time codes) or the relying-party id (passkeys).
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CredentialIdentity {
+    pub entry_id: String,
+    pub kind: CredentialKind,
+    pub service: String,
+    pub user_name: String,
+    /// Passkeys only.
+    pub credential_id: Option<Vec<u8>>,
+    /// Passkeys only.
+    pub user_handle: Option<Vec<u8>>,
+}
+redacted_debug!(CredentialIdentity { entry_id, kind });
+
+impl From<kpz_core::CredentialIdentity> for CredentialIdentity {
+    fn from(c: kpz_core::CredentialIdentity) -> Self {
+        let passkey = c.kind == kpz_core::IdentityKind::Passkey;
+        CredentialIdentity {
+            entry_id: id(c.entry),
+            kind: c.kind.into(),
+            service: c.service,
+            user_name: c.user_name,
+            credential_id: passkey.then_some(c.credential_id),
+            user_handle: passkey.then_some(c.user_handle),
         }
     }
 }

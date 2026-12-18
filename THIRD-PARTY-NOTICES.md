@@ -22,6 +22,7 @@ MPL-2.0 used unmodified (D19). Their own dependencies are listed in `Cargo.lock`
 | `sha1` | MIT OR Apache-2.0 | HMAC-SHA-1 for one-time codes (RFC 4226/6238 default) | RustCrypto |
 | `psl` | MIT OR Apache-2.0 (code); the embedded public-suffix list is MPL-2.0, unmodified (D19) | Registrable domains for URL matching | Compiles the list into code, no runtime parsing, no network |
 | `uniffi` (and its `uniffi_*` crates) | MPL-2.0, unmodified (D19) | Swift bindings for `kpz-ffi` (D7) | The binding generator D7 chose; proc-macros, no IDL file |
+| `p256` (with `ecdsa`, `elliptic-curve`, `pkcs8`, `sec1`, `der`, `rfc6979` and their RustCrypto parts) | Apache-2.0 OR MIT (`subtle`: BSD-3-Clause) | Passkeys (`kpz-core`): P-256 keys, ES256 signatures, PKCS#8 PEM of the stored key | RustCrypto, audited family (D3); the same generation as `sha2` and `hmac` |
 | `libc` | MIT OR Apache-2.0 | `setrlimit` in `kpz-ffi` to turn core dumps off (D12) | The standard binding to the C library |
 
 Build tools only (`kpz-ffi`'s `bindgen` feature, used by `tools/build-xcframework.sh`;
