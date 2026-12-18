@@ -35,9 +35,9 @@ use crate::locked::{LockedKeys, Slot};
 use crate::quick::Material;
 use crate::records::{
     ApplyResult, CredentialIdentity, CustomIconInfo, DEFAULT_KDF, DatabaseSettings, DeletionKind,
-    EntryDetail, EntrySummary, GroupInfo, HistoryVersion, MatchOptions, MergeReport, NewVaultSettings,
-    OtpCode, PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo,
-    UndoState, UnlockPath, UrlMatch, VaultInfo,
+    EntryDetail, EntrySummary, GroupInfo, HistoryComparison, HistoryVersion, MatchOptions, MergeReport,
+    NewVaultSettings, OtpCode, PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions,
+    SearchOptions, TagInfo, UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 use crate::records::{CipherKind, CompressionKind};
 use crate::undo::History;
@@ -654,6 +654,20 @@ impl Vault {
                     entry: EntryDetail::from(v),
                 })
                 .collect())
+        })
+    }
+
+    pub fn compare_history(&self, id: String, index: u32) -> Result<HistoryComparison, VaultError> {
+        let id = uuid(&id)?;
+        let index = usize::try_from(index).map_err(|_| VaultError::NotFound)?;
+        self.with(|s| {
+            let (previous, current, changed_fields) =
+                s.vault.compare_history(&id, index).ok_or(VaultError::NotFound)?;
+            Ok(HistoryComparison {
+                previous: EntryDetail::from(&previous),
+                current: EntryDetail::from(&current),
+                changed_fields,
+            })
         })
     }
 

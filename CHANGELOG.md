@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_112245_1797589365: Signed Mac build and editor improvements
+
+- Provisioned both targets for development. Verified both profiles, signatures,
+  shared entitlements, app launch and AutoFill registration. Live fills and the
+  OneDrive trial are still pending.
+- Added field comparisons against the current entry. Rust compares protected fields
+  without sending their values to the view. Added tests for redaction and changes
+  in protection. The picker now offers embedded custom icons.
+- Copy and Use remember generator settings per mode. The generator always draws
+  a fresh candidate. Drag references expire on lock and cannot move entries or
+  groups in a different tab containing the same IDs.
+- 488 Rust tests plus 7 release tests, 14 + 60 + 164 Swift tests, formatting,
+  Clippy, ad-hoc build and team-signed build passed. Reviewed headless snapshots.
+
 ## 2026-12-18_110857_1797588537: Mac daily use and offline edits
 
 - OneDrive comes first. TestFlight and Mac App Store only (D21). Direct remote storage

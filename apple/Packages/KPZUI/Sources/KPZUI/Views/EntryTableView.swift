@@ -51,7 +51,10 @@ public struct EntryTableView: View {
             ForEach(library.visibleEntries) { row in
                 // Dragged onto a sidebar group, the entry moves there.
                 TableRow(row)
-                    .itemProvider { actions == nil ? nil : ItemReference.entry(row.id).itemProvider() }
+                    .itemProvider {
+                        guard actions != nil else { return nil }
+                        return ItemReference.entry(row.id).itemProvider(scope: library.dragScope)
+                    }
             }
         }
         .contextMenu(forSelectionType: EntryRow.ID.self) { ids in

@@ -67,9 +67,9 @@ pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
     ApplyResult, AttachmentInfo, CipherKind, CompressionKind, CredentialIdentity, CredentialKind,
     CustomIconInfo, DatabaseSettings, DeletionKind, EntryDetail, EntrySummary, FieldInfo, GroupInfo,
-    HistoryVersion, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,
-    PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo, UndoState,
-    UnlockPath, UrlMatch, VaultInfo,
+    HistoryComparison, HistoryVersion, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings,
+    OtpCode, PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo,
+    UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
     CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,

@@ -70,14 +70,21 @@ public struct HistoryView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let row = model.versions.first(where: { $0.id == model.selection }) {
-                        Text(row.title.isEmpty ? String(localized: "Untitled", bundle: .module) : row.title)
-                            .font(.title2.weight(.semibold))
-                            .padding(.bottom, 12)
-                            .accessibilityAddTraits(.isHeader)
-                    }
+                    Text(L("Selected version"))
+                        .font(.title2.weight(.semibold))
+                        .padding(.bottom, 6)
+                        .accessibilityAddTraits(.isHeader)
                     ForEach(model.fields) { field in
                         HistoryFieldRow(model: model, field: field)
+                        Divider()
+                    }
+                    ForEach(model.addedFields) { field in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(field.label).font(.caption).foregroundStyle(.secondary)
+                            CurrentFieldValue(field: field, added: true)
+                        }
+                        .padding(.vertical, 10)
+                        .accessibilityElement(children: .combine)
                         Divider()
                     }
                     if !model.tags.isEmpty {
@@ -133,6 +140,26 @@ public struct HistoryView: View {
     }
 }
 
+private struct CurrentFieldValue: View {
+    let field: FieldRow
+    let added: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(added ? L("Added since this version") : L("Changed since this version"),
+                  systemImage: added ? "plus.circle" : "arrow.turn.down.right")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            if field.isConcealed {
+                Text(L("Hidden"))
+            } else {
+                Text(verbatim: field.value ?? "")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 /// One field of a history version: label, value (concealed until revealed), reveal button.
 struct HistoryFieldRow: View {
     let model: EntryHistoryModel
@@ -176,6 +203,16 @@ struct HistoryFieldRow: View {
                         Text(isRevealed ? L("Hide \(field.label)") : L("Show \(field.label)")))
                     .help(Text(isRevealed ? L("Hide") : L("Show")))
                 }
+            }
+            switch model.differences[field.id] {
+            case .changed(let current):
+                CurrentFieldValue(field: current, added: false)
+            case .removed:
+                Label(L("Removed or cleared since this version"), systemImage: "minus.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            case nil:
+                EmptyView()
             }
         }
         .padding(.vertical, 10)

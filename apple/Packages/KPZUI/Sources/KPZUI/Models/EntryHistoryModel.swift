@@ -33,6 +33,14 @@ public final class EntryHistoryModel: Identifiable {
     }
     /// The selected version's fields (same rows as the detail column).
     public private(set) var fields: [FieldRow] = []
+    /// Differences from the selected version to today's entry. New and cleared
+    /// values are classified by the same nonempty rows the detail column shows.
+    public enum Difference: Equatable {
+        case changed(FieldRow)
+        case removed
+    }
+    public private(set) var differences: [FieldRow.ID: Difference] = [:]
+    public private(set) var addedFields: [FieldRow] = []
     /// The selected version's tags and attachment names.
     public private(set) var tags: [String] = []
     public private(set) var attachments: [String] = []
@@ -80,25 +88,44 @@ public final class EntryHistoryModel: Identifiable {
 
     private func loadSelected() {
         revealed = []
-        guard let index = selection else {
-            fields = []
-            tags = []
-            attachments = []
-            return
-        }
+        fields = []
+        differences = [:]
+        addedFields = []
+        tags = []
+        attachments = []
+        guard let index = selection else { return }
         if editor == nil {
             fields = previewFields[index] ?? []
             return
         }
         guard let vault = editor?.vault,
-            let version = try? vault.entryHistory(id: entryID).first(where: { $0.index == index })
-        else {
-            fields = []
-            return
+            let comparison = try? vault.compareHistory(id: entryID, index: index)
+        else { return }
+        let current = EntryDetailModel.rows(comparison.current.fields, includeTitle: true)
+        let byName = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let changed = Set(comparison.changedFields)
+        var previous = EntryDetailModel.rows(comparison.previous.fields, includeTitle: true)
+        let oldNames = Set(previous.map(\.id))
+        addedFields = current.filter { !oldNames.contains($0.id) }
+        for i in previous.indices {
+            let id = previous[i].id
+            guard var now = byName[id] else {
+                differences[id] = .removed
+                continue
+            }
+            guard changed.contains(id) else { continue }
+            // A change in protection must never expose the other side by default.
+            if previous[i].isConcealed || now.isConcealed {
+                previous[i].isConcealed = true
+                previous[i].value = nil
+                now.isConcealed = true
+                now.value = nil
+            }
+            differences[id] = .changed(now)
         }
-        fields = EntryDetailModel.rows(version.entry.fields)
-        tags = version.entry.tags
-        attachments = version.entry.attachments.map(\.name)
+        fields = previous
+        tags = comparison.previous.tags
+        attachments = comparison.previous.attachments.map(\.name)
     }
 
     // MARK: Reveal
@@ -168,7 +195,10 @@ public final class EntryHistoryModel: Identifiable {
     /// Forgets every value read (sheet closed, lock).
     public func discard() {
         for field in revealed { hide(field) }
+        selection = nil
         revealed = []
+        differences = [:]
+        addedFields = []
         fields = []
         tags = []
         attachments = []

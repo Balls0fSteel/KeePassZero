@@ -194,6 +194,41 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
 }
 
 @MainActor
+@Test func historyComparesFieldsWithoutRevealingEitherPassword() async throws {
+    let (t, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    try editor.apply(.editEntry(entryId: id, changes: [
+        .setField(name: "Old field", value: "former", protect: false),
+        .setField(name: "Private", value: "example", protect: false),
+    ]))
+    t.clock.advance(days: 1)
+    try editor.apply(.editEntry(entryId: id, changes: [
+        .removeField(name: "Old field"),
+        .setField(name: "New field", value: "new", protect: false),
+        .setField(name: "Private", value: "example", protect: true),
+        .setField(name: "Password", value: "test-only", protect: true),
+    ]))
+    let history = try #require(EntryHistoryModel(editor: editor, entryID: id))
+    #expect(history.addedFields.map(\.id) == ["New field"])
+    #expect(history.differences["Old field"] == .removed)
+    #expect(history.differences["Title"] == nil)
+    for key in ["Private", "Password"] {
+        let previous = try #require(history.fields.first { $0.id == key })
+        guard case .changed(let current) = history.differences[key] else {
+            Issue.record("Missing change indicator")
+            return
+        }
+        #expect(previous.isConcealed && previous.value == nil)
+        #expect(current.isConcealed && current.value == nil)
+    }
+    try Snapshot.write(
+        HistoryView(model: history), name: "History-comparison",
+        size: CGSize(width: 720, height: 700), mode: .hostingView)
+    history.discard()
+    #expect(history.differences.isEmpty && history.addedFields.isEmpty && history.fields.isEmpty)
+}
+
+@MainActor
 @Test func historyListsVersionsNewestFirstAndRestores() async throws {
     let (t, session, editor, id) = try await openEditable()
     defer { session.lock() }
@@ -211,6 +246,12 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
     #expect(history.versions.first?.title == "Demo Second")
     #expect(history.versions.dropFirst().first?.title == "test entry")
     #expect(history.selection == history.versions.first?.id)
+    guard case .changed(let current) = history.differences["Title"] else {
+        Issue.record("Expected a title comparison")
+        return
+    }
+    #expect(current.value == "Demo Third")
+    #expect(history.differences["Password"] == nil)
 
     // Concealed until revealed.
     history.selection = history.versions[1].id

@@ -2,6 +2,7 @@
 // fields, generator, strength, tags, expiry, custom fields, attachments and icon; Cancel
 // (Escape) and Save (Command-Return).
 
+import ImageIO
 import KPZCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -140,18 +141,19 @@ public struct EntryEditorView: View {
         Button {
             showIcons = true
         } label: {
-            Image(systemName: StandardIcon.symbol(model.draft.iconID))
-                .frame(width: 20)
+            if let id = model.draft.customIconID {
+                DatabaseIcon(model: model, id: id).frame(width: 20, height: 20)
+            } else {
+                Image(systemName: StandardIcon.symbol(model.draft.iconID))
+                    .frame(width: 20)
+            }
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(L("Icon")))
-        .accessibilityValue(Text(L("Icon \(model.draft.iconID)")))
+        .accessibilityValue(Text(model.draft.customIconID == nil ? L("Icon \(model.draft.iconID)") : L("Custom Icon")))
         .help(Text(L("Choose Icon")))
         .popover(isPresented: $showIcons, arrowEdge: .bottom) {
-            IconPicker(selection: model.draft.customIconID == nil ? model.draft.iconID : nil) {
-                model.setIcon($0)
-                showIcons = false
-            }
+            IconPicker(model: model) { showIcons = false }
         }
     }
 
@@ -380,16 +382,81 @@ struct CustomFieldEditorRow: View {
     }
 }
 
-/// A grid of the standard icons.
-struct IconPicker: View {
-    var selection: Int?
-    var pick: (Int) -> Void
+/// Decode only a small thumbnail of an embedded icon.
+private struct DatabaseIcon: View {
+    let model: EntryEditorModel
+    let id: String
+    @State private var thumbnail: CGImage?
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 4), count: 10), spacing: 4) {
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 2).resizable().scaledToFit()
+            } else {
+                Image(systemName: "photo")
+            }
+        }
+        .task(id: id) {
+            thumbnail = nil
+            guard let data = model.customIconData(id),
+                let source = CGImageSourceCreateWithData(data as CFData, nil),
+                CGImageSourceGetType(source) as String? == UTType.png.identifier
+            else { return }
+            thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 64,
+            ] as CFDictionary)
+        }
+    }
+}
+
+/// Custom icons use the database's UUIDs. Picking a standard icon clears that UUID.
+struct IconPicker: View {
+    let model: EntryEditorModel
+    var done: () -> Void
+    private let columns = Array(repeating: GridItem(.fixed(28), spacing: 4), count: 10)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !model.customIcons.isEmpty {
+                Text(L("Custom Icons")).font(.headline)
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 4) {
+                        ForEach(model.customIcons, id: \.id) { icon in
+                            let selected = model.draft.customIconID == icon.id
+                            Button {
+                                model.setCustomIcon(icon.id)
+                                done()
+                            } label: {
+                                DatabaseIcon(model: model, id: icon.id)
+                                    .frame(width: 20, height: 20)
+                                    .padding(3)
+                                    .background(selected ? Color.accentColor.opacity(0.25) : .clear,
+                                                in: .rect(cornerRadius: 5))
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(Text(icon.name ?? String(localized: "Custom Icon", bundle: .module)))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+                .frame(width: 320, height: CGFloat(min(4, (model.customIcons.count + 9) / 10) * 32))
+                Divider()
+                Text(L("Standard Icons")).font(.headline)
+            }
+            standardIcons
+        }
+        .frame(width: 320)
+        .padding(10)
+    }
+
+    private var standardIcons: some View {
+        let selection = model.draft.customIconID == nil ? model.draft.iconID : nil
+        return LazyVGrid(columns: columns, spacing: 4) {
             ForEach(0...EntryEditorModel.maxIconID, id: \.self) { id in
                 Button {
-                    pick(id)
+                    model.setIcon(id)
+                    done()
                 } label: {
                     Image(systemName: StandardIcon.symbol(id))
                         .frame(width: 26, height: 26)
@@ -402,7 +469,6 @@ struct IconPicker: View {
                 .accessibilityAddTraits(selection == id ? .isSelected : [])
             }
         }
-        .padding(10)
     }
 }
 

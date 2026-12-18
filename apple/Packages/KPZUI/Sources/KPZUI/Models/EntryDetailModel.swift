@@ -121,7 +121,7 @@ public final class EntryDetailModel {
     /// Rows for the detail column: user name, password, URL, then custom fields in file
     /// order, then notes. The title is the header, not a row; one-time-code settings show as
     /// the code. Empty fields are left out.
-    static func rows(_ fields: [FieldInfo]) -> [FieldRow] {
+    static func rows(_ fields: [FieldInfo], includeTitle: Bool = false) -> [FieldRow] {
         func row(_ field: FieldInfo, label: String) -> FieldRow {
             let concealed = field.protected || field.sensitive
             return FieldRow(
@@ -130,6 +130,9 @@ public final class EntryDetailModel {
         }
         let byName = Dictionary(fields.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [FieldRow] = []
+        if includeTitle, let title = byName["Title"], title.hasValue {
+            out.append(row(title, label: String(localized: "Title", bundle: .module)))
+        }
         for (key, label) in standardLabels {
             if let field = byName[key], field.hasValue { out.append(row(field, label: label)) }
         }

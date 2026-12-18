@@ -10,7 +10,7 @@ import Observation
 @MainActor
 @Observable
 public final class GeneratorModel {
-    public enum Mode: String, CaseIterable, Identifiable, Sendable {
+    public enum Mode: String, CaseIterable, Identifiable, Sendable, Codable {
         case characters, passphrase
         public var id: String { rawValue }
     }
@@ -46,10 +46,75 @@ public final class GeneratorModel {
     public static let wordRange = 3...20
 
     @ObservationIgnored private let services: SessionServices?
+    // Keep an explicit list of settings. Never encode the model or the candidate.
+    private struct Preferences: Codable {
+        var mode: Mode = .characters
+        var length = 20
+        var lower = true
+        var upper = true
+        var digits = true
+        var symbols = true
+        var excludeLookalikes = false
+        var exclude = ""
+        var words = 6
+        var separator = "-"
+        var capitalize = false
+        var addDigit = false
+    }
+
+    static let preferencesKey = "generator.profiles.v1"
+
+    private static func preferences(in defaults: UserDefaults) -> Preferences {
+        guard let data = defaults.data(forKey: preferencesKey),
+            let settings = try? JSONDecoder().decode(Preferences.self, from: data)
+        else { return Preferences() }
+        return settings
+    }
 
     init(services: SessionServices?) {
         self.services = services
+        if let services {
+            let saved = Self.preferences(in: services.settings.storage)
+            mode = saved.mode
+            length = saved.length.clamped(to: Self.lengthRange)
+            lower = saved.lower
+            upper = saved.upper
+            digits = saved.digits
+            symbols = saved.symbols
+            excludeLookalikes = saved.excludeLookalikes
+            exclude = saved.exclude
+            words = saved.words.clamped(to: Self.wordRange)
+            separator = saved.separator
+            capitalize = saved.capitalize
+            addDigit = saved.addDigit
+        }
         regenerate()
+    }
+
+    /// Remember only the settings actually used. Another open generator may
+    /// have saved the other mode since this window opened.
+    func rememberProfile() {
+        guard let defaults = services?.settings.storage, !password.isEmpty else { return }
+        var saved = Self.preferences(in: defaults)
+        saved.mode = mode
+        switch mode {
+        case .characters:
+            saved.length = length
+            saved.lower = lower
+            saved.upper = upper
+            saved.digits = digits
+            saved.symbols = symbols
+            saved.excludeLookalikes = excludeLookalikes
+            saved.exclude = exclude
+        case .passphrase:
+            saved.words = words
+            saved.separator = separator
+            saved.capitalize = capitalize
+            saved.addDigit = addDigit
+        }
+        if let data = try? JSONEncoder().encode(saved) {
+            defaults.set(data, forKey: Self.preferencesKey)
+        }
     }
 
     /// A generator with no clipboard (previews, tests).
@@ -92,6 +157,7 @@ public final class GeneratorModel {
     /// Copies the candidate with the clipboard rules.
     public func copy() {
         guard let services, !password.isEmpty else { return }
+        rememberProfile()
         services.clipboard.copy(secret: password, clearAfter: services.settings.clipboardClearAfter)
     }
 }

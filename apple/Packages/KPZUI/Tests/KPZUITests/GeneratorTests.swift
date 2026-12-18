@@ -40,6 +40,36 @@ import Testing
 }
 
 @MainActor
+@Test func generatorRemembersUsedSettingsWithoutSavingCandidates() throws {
+    let t = TestApp()
+    let first = GeneratorModel(services: t.app.services)
+    let second = GeneratorModel(services: t.app.services)
+    first.length = 33
+    first.symbols = false
+    first.exclude = "0O"
+    first.copy()
+    second.mode = .passphrase
+    second.words = 7
+    second.separator = "."
+    second.capitalize = true
+    second.rememberProfile()
+    let data = try #require(t.defaults.data(forKey: GeneratorModel.preferencesKey))
+    #expect(data.range(of: first.password) == nil)
+    #expect(data.range(of: second.password) == nil)
+    let reopened = GeneratorModel(services: t.app.services)
+    #expect(reopened.mode == .passphrase)
+    #expect(reopened.words == 7 && reopened.separator == "." && reopened.capitalize)
+    #expect(reopened.password != second.password)
+    reopened.mode = .characters
+    #expect(reopened.length == 33 && !reopened.symbols && reopened.exclude == "0O")
+    reopened.digits = false
+    reopened.lower = false
+    reopened.upper = false
+    reopened.rememberProfile()
+    #expect(t.defaults.data(forKey: GeneratorModel.preferencesKey) == data)
+}
+
+@MainActor
 @Test func generatorSnapshots() throws {
     let model = GeneratorModel()
     for (scheme, suffix) in [(ColorScheme.light, "light"), (.dark, "dark")] {

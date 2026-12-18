@@ -4,16 +4,16 @@
 
 ## Now
 
-Updated: 2026-12-18_110857_1797588537
+Updated: 2026-12-18_112245_1797589365
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. See the
 [daily-use checklist](docs/work/mac-daily-use.md). M4–M6 are built. Local checks pass
-(488 Rust plus 7 release, 14 + 60 + 160 Swift, ad-hoc app with AutoFill). CI now
+(488 Rust plus 7 release, 14 + 60 + 164 Swift, ad-hoc and team-signed builds). CI now
 includes the Mac build and awaits an authorized push.
 
-1. Xcode reports no developer account or profiles. The owner signs into Xcode,
-   then retry automatic development provisioning for both targets. Keep the existing
-   team so quick unlock stays valid across updates.
+1. The signed app launches and macOS registered the embedded extension. Enable
+   KeePassZero in AutoFill & Passwords. Open each test copy once in the signed app
+   so it can share access with the extension.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
@@ -84,11 +84,9 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - M6 gaps: no password saving from AutoFill on the Mac (no macOS API); the extension's
   bookmarks need one open of each database in a signed build; a passkey whose sheet
   closes mid-save stays in the file without the site knowing.
-- M5 gaps: the field-by-field history comparison, remembered generator profiles,
-  choosing custom icons in the editor, a declared type for in-app drag and drop. Saving
-  inside the sandbox (`replaceItemAt` for a granted file, iCloud and other providers) is
-  checked by hand only. A writer that ignores file coordination can still slip in
-  between the last check and the swap.
+- M5 checks remain for sandboxed file replacement, backups and cloud providers.
+  A writer that ignores file coordination can still change a file between the
+  last check and replacement.
 - Mac app gaps: package tests do not run
   through `xcodebuild test` (use `swift test` per package); headless snapshots cannot
   draw toolbars, the settings tab bar or the sidebar's vibrancy.

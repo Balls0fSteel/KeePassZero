@@ -14,6 +14,32 @@ use crate::uuid::Uuid;
 use crate::vault::{EntryItem, Vault};
 
 impl Vault {
+    /// Compare just the selected version. Only field names and ordinary redacted
+    /// snapshots leave the vault, even when a password changed.
+    pub fn compare_history(
+        &self,
+        entry: &Uuid,
+        index: usize,
+    ) -> Option<(EntrySnapshot, EntrySnapshot, Vec<String>)> {
+        let current = self.entry_item(entry)?;
+        let old = current.entry.history().get(index)?;
+        let changed = old
+            .fields
+            .iter()
+            .filter_map(|field| {
+                let now = current.entry.field(field.name())?;
+                (field.value != now.value || field.is_protected() != now.is_protected())
+                    .then(|| field.key.clone())
+            })
+            .collect();
+        let now = self.snapshot_of(&current);
+        let previous = self.snapshot_of(&EntryItem {
+            entry: old,
+            ..current
+        });
+        Some((previous, now, changed))
+    }
+
     /// Snapshots of the history versions of the first current entry with this UUID, in
     /// stored order (index 0 first). No secret values. `None` when there is no such entry.
     /// Each snapshot carries the entry's current group and recycle-bin state.

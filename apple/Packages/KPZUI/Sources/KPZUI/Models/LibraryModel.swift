@@ -74,6 +74,10 @@ public enum SidebarItem: Sendable, Hashable {
 @MainActor
 @Observable
 public final class LibraryModel {
+    /// Two tabs can be copies with identical entry and group IDs. A drag belongs
+    /// only to the unlocked library where it began.
+    private(set) var dragScope = UUID()
+
     /// The sidebar tree: the root group and its sub-groups (recycle bin left out).
     public var groups: [GroupNode]
     /// Every tag used outside the recycle bin, sorted.
@@ -274,6 +278,7 @@ public final class LibraryModel {
 
     /// Drops every snapshot and revealed value (lock).
     func discard() {
+        dragScope = UUID()
         searchTask?.cancel()
         searchGeneration += 1
         detail?.discard()

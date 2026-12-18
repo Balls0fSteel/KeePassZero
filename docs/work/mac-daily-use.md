@@ -16,9 +16,12 @@ any personal trial and all signing details outside the repository.
 - [x] Check recovery with a missing item. Do not remove unprocessed copies.
 - [x] Add next and previous search commands, including wraparound in sorted results.
 - [ ] Verify CI, including dependency checks, after the first authorized push.
-- [ ] Build with team signing. Automatic provisioning is approved for development.
-  Xcode reported no account and no profiles for either target. Sign in through Xcode
-  before retrying. Do not put account information in test records.
+- [x] Development provisioning for both targets. Both embedded profiles are present.
+  Verified signatures, sandbox, shared app and keychain groups, AutoFill entitlement,
+  background launch and extension registration. Enabling the provider and filling
+  credentials still require hands-on checks.
+- [x] Add field comparisons in history, remember generator settings on Copy and Use,
+  pick existing database icons and limit drag references to the original unlock.
 
 ## Provider trial
 

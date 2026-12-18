@@ -40,6 +40,37 @@ private func reopen(_ url: URL, password: String = fastPassword) throws -> Vault
 }
 
 @MainActor
+@Test func existingCustomIconSurvivesSavingAndCanBeReplaced() async throws {
+    let t = TestApp()
+    let (session, actions, url) = try await editing(t, fixture: "k41_aeskdf100_aes_pw_customdata.kdbx")
+    defer {
+        session.lock()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+    let editor = try #require(session.editor)
+    let id = try #require(actions.library.visibleEntries.first).id
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    let icon = try #require(model.customIcons.first)
+    #expect(model.customIconData(icon.id) != nil)
+    model.setCustomIcon(icon.id)
+    #expect(model.draft.customIconID == icon.id)
+    try Snapshot.write(
+        IconPicker(model: model, done: {}), name: "Custom-icon-picker",
+        size: CGSize(width: 360, height: 380), mode: .hostingView)
+    #expect(model.save())
+    #expect(model.customIcons.isEmpty)
+    #expect(await editor.save())
+    let copy = try reopen(url)
+    defer { copy.lock() }
+    #expect(try copy.entry(id: id).customIconId == icon.id)
+    let again = try #require(EntryEditorModel(editor: editor, entryID: id))
+    again.setIcon(12)
+    #expect(again.save())
+    #expect(try editor.vault.entry(id: id).customIconId == nil)
+    #expect(try editor.vault.customIcons().contains { $0.id == icon.id })
+}
+
+@MainActor
 @Test func aNewGroupIsRenamedAndTakesAnEntry() async throws {
     let t = TestApp()
     let (session, actions, url) = try await editing(t)
@@ -253,6 +284,20 @@ private func reopen(_ url: URL, password: String = fastPassword) throws -> Vault
     model.form.confirmation = ""
     model.form.keyFileURL = URL(filePath: "/demo/demo.keyx")
     #expect(model.isComplete)  // a key file alone
+}
+
+@MainActor
+@Test func dragReferencesStayInTheOriginalUnlock() {
+    let rows = [EntryRow(id: "same", title: "Test")]
+    let source = LibraryModel(entries: rows)
+    let copy = LibraryModel(entries: rows)
+    for reference in [ItemReference.entry("same"), .group("same")] {
+        let data = reference.payload(scope: source.dragScope)
+        #expect(ItemReference(payload: data, scope: source.dragScope) == reference)
+        #expect(ItemReference(payload: data, scope: copy.dragScope) == nil)
+        source.discard()
+        #expect(ItemReference(payload: data, scope: source.dragScope) == nil)
+    }
 }
 
 @Test func dragReferencesRoundTrip() {

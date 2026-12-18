@@ -264,12 +264,12 @@ struct GroupRow: View {
         }
         .onDrag {
             // The root stays where it is; a read-only library drags nothing.
-            guard actions != nil, actions?.rootGroupID != group.id else { return NSItemProvider() }
-            return ItemReference.group(group.id).itemProvider()
+            guard let actions, actions.rootGroupID != group.id else { return NSItemProvider() }
+            return ItemReference.group(group.id).itemProvider(scope: actions.library.dragScope)
         }
         .onDrop(of: [ItemReference.type], isTargeted: $dropTargeted) { providers in
             guard let actions else { return false }
-            return ItemReference.load(from: providers) { reference in
+            return ItemReference.load(from: providers, into: actions.library) { reference in
                 switch reference {
                 case .entry(let id): actions.moveEntry(id, to: group.id)
                 case .group(let id): actions.moveGroup(id, to: group.id)
@@ -311,7 +311,7 @@ enum ItemReference: Equatable, Sendable {
     case entry(String)
     case group(String)
 
-    static let type = UTType(exportedAs: "org.keepasszero.item-reference")
+    static let type = UTType(exportedAs: "org.keepasszero.item-reference", conformingTo: .data)
 
     var string: String {
         switch self {
@@ -330,9 +330,19 @@ enum ItemReference: Equatable, Sendable {
         }
     }
 
-    func itemProvider() -> NSItemProvider {
+    func payload(scope: UUID) -> Data {
+        Data("\(scope.uuidString):\(string)".utf8)
+    }
+
+    init?(payload: Data, scope: UUID) {
+        let prefix = scope.uuidString + ":"
+        guard let text = String(data: payload, encoding: .utf8), text.hasPrefix(prefix) else { return nil }
+        self.init(string: String(text.dropFirst(prefix.count)))
+    }
+
+    func itemProvider(scope: UUID) -> NSItemProvider {
         let provider = NSItemProvider()
-        let data = Data(string.utf8)
+        let data = payload(scope: scope)
         provider.registerDataRepresentation(
             forTypeIdentifier: Self.type.identifier, visibility: .ownProcess
         ) { completion in
@@ -345,7 +355,8 @@ enum ItemReference: Equatable, Sendable {
     /// Reads the first reference among `providers` and hands it to `perform` on the main
     /// actor. False when none carries one.
     static func load(
-        from providers: [NSItemProvider], perform: @escaping @MainActor (ItemReference) -> Void
+        from providers: [NSItemProvider], into library: LibraryModel,
+        perform: @escaping @MainActor (ItemReference) -> Void
     ) -> Bool {
         guard
             let provider = providers.first(where: {
@@ -353,9 +364,11 @@ enum ItemReference: Equatable, Sendable {
             })
         else { return false }
         _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
-            guard let data, let reference = ItemReference(string: String(decoding: data, as: UTF8.self))
-            else { return }
-            Task { @MainActor in perform(reference) }
+            Task { @MainActor in
+                guard let data, let reference = ItemReference(payload: data, scope: library.dragScope)
+                else { return }
+                perform(reference)
+            }
         }
         return true
     }

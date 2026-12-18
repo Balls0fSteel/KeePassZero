@@ -314,6 +314,23 @@ fn history_list_reveal_restore_delete() {
     );
     let versions = v.entry_history(id.clone()).unwrap();
     assert_eq!(versions.len(), 2);
+    let comparison = v.compare_history(id.clone(), 1).unwrap();
+    assert!(comparison.changed_fields.iter().any(|k| k == "Password"));
+    assert!(comparison.changed_fields.iter().any(|k| k == "Title"));
+    for snapshot in [&comparison.previous, &comparison.current] {
+        assert!(
+            snapshot
+                .fields
+                .iter()
+                .any(|f| f.name == "Password" && f.value.is_none())
+        );
+    }
+    let wire = <kpz_ffi::HistoryComparison as uniffi::Lower<kpz_ffi::UniFfiTag>>::lower(comparison)
+        .destroy_into_vec();
+    for secret in [SECRET, "pw2"] {
+        assert!(!wire.windows(secret.len()).any(|w| w == secret.as_bytes()));
+    }
+    assert_eq!(v.compare_history(id.clone(), 2), Err(VaultError::NotFound));
     assert_eq!(versions[1].index, 1);
     assert_eq!(versions[1].entry.title.as_deref(), Some(TITLE));
     assert_eq!(versions[1].entry.id, id);

@@ -81,9 +81,9 @@ Wave 3
   and the swap (a narrow window; coordinated writers, iCloud and other apps using
   `NSFileCoordinator` cannot).
 - The core adds no history version for two edits of one entry within the same second.
-- Not built yet: the field-by-field history comparison, remembered generator profiles,
-  custom icon picking in the editor (the core supports custom icons), and a declared
-  type for in-app drag and drop (works undeclared; hand check).
+- Built and tested locally: history field comparisons, remembered generator settings,
+  existing database icons in the editor and a declared, process-only drag type. Check
+  drag and drop in a signed window and between tabs with copies of the same file.
 
 ## Hand checks for the owner
 

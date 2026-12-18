@@ -145,6 +145,7 @@
     "Add File…": {},
     "Add a digit": {},
     "Add an entry to the selected group": {},
+    "Added since this version": {},
     "All Entries": {
       "extractionState": "manual",
       "localizations": {
@@ -268,6 +269,11 @@
     "Copy Password": {},
     "Copy URL": {},
     "Copy User Name": {},
+    "Changed since this version": {},
+    "Selected version": {},
+    "Custom Icon": {},
+    "Custom Icons": {},
+    "Standard Icons": {},
     "Create": {},
     "Create an empty KeePass database": {},
     "Create…": {},
@@ -791,6 +797,7 @@
     },
     "Remove %@": {},
     "Remove Field": {},
+    "Removed or cleared since this version": {},
     "Remove from Recent Databases": {
       "extractionState": "manual",
       "localizations": {

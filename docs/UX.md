@@ -32,7 +32,8 @@ the starting design, to be refined against real builds. Decision numbers refer t
 Three columns in a split view:
 
 1. **Sidebar:** the group tree; below it smart lists (All Entries, One-Time Codes, Passkeys,
-   Expiring, Recycle Bin) and tags. Groups accept drops of entries and groups.
+   Expiring, Recycle Bin) and tags. Groups accept drops of entries and groups
+   from the same unlocked tab. A drag expires on lock.
 2. **Entry table:** columns Title, User Name, URL, Modified by default; Notes, Tags,
    Created, Expires, Group, Attachments on request. Sortable, reorderable, resizable,
    remembered per database. Multi-selection for move, tag and delete. A compact list style
@@ -58,7 +59,11 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
   Each saved edit adds a history item.
 - New Entry opens the same editor with the generator one click away.
 - Password generator: length, character classes, exclusions, word-based passphrases;
-  profiles are remembered. Available as a popover in the editor and as its own window.
+  Copy and Use Password remember settings for the active mode, including exclusions
+  or a separator. Reopening the popover or standalone window draws a fresh candidate.
+- The entry icon picker offers the database's existing custom PNG icons up to
+  256 KiB and the standard icons. Choosing a standard icon clears the entry's custom
+  selection and leaves the database icon available to other entries.
 - Deleting moves to the recycle bin when the database has one; emptying the bin and
   deleting without a bin ask for confirmation.
 - **Auto-save is on by default:** each committed edit is saved with the safe-save path
@@ -66,8 +71,9 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
   closing a tab and quitting always save first; changes the file cannot take are kept,
   encrypted, and offered at the next unlock ("Merge Them In" or "Discard").
 - History view: list of earlier versions with a field-by-field comparison and Restore.
-  As built (M5): versions newest first, each viewable with reveal, Restore and Delete; the
-  comparison is still to come.
+  Versions appear newest first. The selected version marks fields added, cleared,
+  removed or changed since that edit. If either value is protected, both start hidden.
+  Reveal shows only the historical value. Restore and Delete act on the selection.
 - Undo and Redo (Command-Z, Shift-Command-Z) undo edits and moves in the database while no
   text field is being edited; in a text field they act on its text.
 - Status: the close button's dot marks unsaved changes; the toolbar shows Saved, Save,

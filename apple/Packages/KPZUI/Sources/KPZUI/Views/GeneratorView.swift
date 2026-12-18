@@ -48,7 +48,10 @@ public struct GeneratorView: View {
                 Button(action: model.copy) { Text(L("Copy")) }
                     .disabled(model.password.isEmpty)
                 if let use {
-                    Button { use(model.password) } label: { Text(L("Use Password")) }
+                    Button {
+                        model.rememberProfile()
+                        use(model.password)
+                    } label: { Text(L("Use Password")) }
                         .keyboardShortcut(.defaultAction)
                         .disabled(model.password.isEmpty)
                 }

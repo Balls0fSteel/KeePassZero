@@ -105,11 +105,9 @@ limit is measured and documented.
 
 ## Hand checks for the owner
 
-The extension runs only in a **team-signed build** (as for Touch ID in M4: you unlock the
-development keychain, then I build with `Local.xcconfig.signing`). Then System Settings >
-General > AutoFill & Passwords: turn on KeePassZero. Try everything on a **copy** of a
-database first. Touch ID parts wait for a community tester (no Touch ID here); everything
-else works with the password.
+The team-signed Debug build launched and macOS registered its extension. Open
+System Settings > General > AutoFill & Passwords and turn on KeePassZero. Use
+synthetic copies first. A tester with Touch ID handles the biometric checks.
 
 | # | Check | Steps | Result |
 |---|---|---|---|

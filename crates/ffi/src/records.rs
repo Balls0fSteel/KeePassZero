@@ -229,6 +229,16 @@ pub struct HistoryVersion {
 }
 redacted_debug!(HistoryVersion { index, entry });
 
+/// Fields present in both versions whose value or protection changed. The UI
+/// derives additions and removals from the two snapshots.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HistoryComparison {
+    pub previous: EntryDetail,
+    pub current: EntryDetail,
+    pub changed_fields: Vec<String>,
+}
+redacted_debug!(HistoryComparison { previous, current });
+
 /// A custom icon's metadata; the PNG bytes come from `Vault.customIcon`.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct CustomIconInfo {

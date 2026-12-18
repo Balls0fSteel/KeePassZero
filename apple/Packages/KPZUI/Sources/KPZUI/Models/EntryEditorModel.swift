@@ -128,6 +128,8 @@ public final class EntryEditorModel {
     public private(set) var isClosed = false
     /// The entry is in the recycle bin.
     public private(set) var inRecycleBin = false
+    /// Keep only metadata in the editor. Fetch image bytes as the picker scrolls.
+    public private(set) var customIcons: [CustomIconInfo] = []
     /// Custom fields shown in clear text.
     public var revealedFields: Set<CustomFieldDraft.ID> = []
 
@@ -149,6 +151,10 @@ public final class EntryEditorModel {
         self.original = loaded.draft
         self.draft = loaded.draft
         self.inRecycleBin = loaded.inRecycleBin
+        var seen = Set<String>()
+        customIcons = ((try? editor.vault.customIcons()) ?? []).filter {
+            $0.size > 0 && $0.size <= 256 * 1024 && seen.insert($0.id).inserted
+        }
         updateStrength()
     }
 
@@ -314,6 +320,16 @@ public final class EntryEditorModel {
 
     // MARK: Icon
 
+    func customIconData(_ id: String) -> Data? {
+        guard customIcons.contains(where: { $0.id == id }) else { return nil }
+        return try? editor?.vault.customIcon(id: id)
+    }
+
+    func setCustomIcon(_ id: String) {
+        guard customIcons.contains(where: { $0.id == id }) else { return }
+        draft.customIconID = id
+    }
+
     /// Picks standard icon `id` (0 to 68); a custom icon is dropped.
     public func setIcon(_ id: Int) {
         draft.iconID = min(max(id, 0), Self.maxIconID)
@@ -401,6 +417,7 @@ public final class EntryEditorModel {
         draft.clear()
         original.clear()
         passwordStrength = nil
+        customIcons = []
         revealedFields = []
         editor = nil
         isClosed = true
