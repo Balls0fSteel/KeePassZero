@@ -6,10 +6,24 @@ import SwiftUI
 /// Settings scene content.
 public struct SettingsView: View {
     @Bindable var settings: AppSettings
+    #if os(macOS)
+        let browser: BrowserBridge?
+    #endif
 
     public init(settings: AppSettings) {
         self.settings = settings
+        #if os(macOS)
+            self.browser = nil
+        #endif
     }
+
+    #if os(macOS)
+        /// With the Browser tab (M8): `browser` is the app's browser support.
+        public init(settings: AppSettings, browser: BrowserBridge) {
+            self.settings = settings
+            self.browser = browser
+        }
+    #endif
 
     public var body: some View {
         TabView {
@@ -48,6 +62,13 @@ public struct SettingsView: View {
             Tab(L("Security"), systemImage: "lock.shield") {
                 SecuritySettings(settings: settings)
             }
+            #if os(macOS)
+                if let browser {
+                    Tab(L("Browser"), systemImage: "globe") {
+                        BrowserSettings(settings: settings, bridge: browser)
+                    }
+                }
+            #endif
         }
         .frame(width: 480, height: 580)
     }

@@ -39,6 +39,11 @@ public final class AppModel {
     @ObservationIgnored public let bookmarks: BookmarkStore
     @ObservationIgnored public let fileReader: FileReader
 
+    #if os(macOS)
+        /// Browser support (M8): the local socket, pairings, questions, manifest install.
+        public let browser: BrowserBridge
+    #endif
+
     /// The recent list lives in an app group the AutoFill extension reads: the app keeps
     /// bookmarks there that the extension can resolve (`RecentDatabase.shared`).
     @ObservationIgnored public internal(set) var sharesWithExtension = false
@@ -62,7 +67,7 @@ public final class AppModel {
             files: PlatformFileAccess(
                 bookmarks: bookmarks, reader: fileReader,
                 sharedOwner: shares ? sharedContainer?.bookmarkOwnerFile() : nil),
-            defaults: defaults, now: { .now })
+            defaults: defaults, now: { .now }, sharedContainer: sharedContainer)
         sharesWithExtension = shares
     }
 
@@ -71,9 +76,13 @@ public final class AppModel {
         settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
         quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore, fileReader: FileReader,
         quickUnlockClient: any QuickUnlockClient, files: any DatabaseFileAccess,
-        defaults: UserDefaults, now: @escaping @Sendable () -> Date
+        defaults: UserDefaults, now: @escaping @Sendable () -> Date,
+        sharedContainer: SharedContainer? = nil
     ) {
         self.settings = settings
+        #if os(macOS)
+            self.browser = BrowserBridge(settings: settings, sharedContainer: sharedContainer)
+        #endif
         self.recents = recents
         self.clipboard = clipboard
         self.quickUnlock = quickUnlock
@@ -87,6 +96,9 @@ public final class AppModel {
         services.identitySync.isInRecentList = { [weak recents] id in
             recents?.contains(id: id) ?? false
         }
+        #if os(macOS)
+            browser.sessions = { [weak self] in self?.sessions ?? [] }
+        #endif
     }
 
     /// The identity store follows the setting and the recent list (M6).
@@ -100,6 +112,10 @@ public final class AppModel {
             } else {
                 identitySync.removeAll()
             }
+        case .browserSupportEnabled:
+            #if os(macOS)
+                browser.refresh()
+            #endif
         case .recentListEnabled:
             // AutoFill reaches databases through the recent list: without it, no identities.
             if !settings.recentListEnabled { identitySync.removeAll() }

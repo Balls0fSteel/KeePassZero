@@ -1,0 +1,368 @@
+// Browser support in the app (M8, D16): the socket the browser proxy connects to, one FFI
+// `BrowserConnection` per connection, and the questions the user answers (pairing, consent per
+// request). Everything off by default (setting `browserSupportEnabled`); the socket exists
+// only while the setting is on. Socket work and the connection's calls run on background
+// threads; the host callbacks block their thread while a prompt is on screen and never
+// auto-allow: no answer within two minutes is a refusal.
+
+#if os(macOS)
+    import Foundation
+    import KPZCore
+    import KPZPlatform
+    import Observation
+
+    /// What a browser asks for.
+    public enum BrowserRequestKind: Sendable, Equatable {
+        case fill, save, totp
+    }
+
+    /// A question for the user. No secrets: a site, a pairing name, a key fingerprint.
+    public struct BrowserPrompt: Identifiable, Sendable, Equatable {
+        public enum Kind: Sendable, Equatable {
+            /// A new browser wants to pair; `fingerprint` identifies its key.
+            case pairing(fingerprint: String)
+            /// One request; `site` is empty for a one-time code; `association` names the
+            /// pairing it came in under.
+            case consent(BrowserRequestKind, site: String, association: String)
+        }
+
+        public let id: UUID
+        /// The database tab the question belongs to (the sheet shows in its window).
+        public let sessionID: UUID
+        public let kind: Kind
+
+        init(sessionID: UUID, kind: Kind) {
+            self.id = UUID()
+            self.sessionID = sessionID
+            self.kind = kind
+        }
+    }
+
+    enum BrowserAnswer: Sendable, Equatable {
+        case denied
+        case allowed(name: String)
+    }
+
+    /// A thread waiting for the user's answer.
+    final class PromptTicket: @unchecked Sendable {
+        private let semaphore = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var answer: BrowserAnswer?
+
+        func resolve(_ new: BrowserAnswer) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard answer == nil else { return }
+            answer = new
+            semaphore.signal()
+        }
+
+        /// The answer; a timeout is a refusal.
+        func wait(timeout: TimeInterval) -> BrowserAnswer {
+            if semaphore.wait(timeout: .now() + timeout) == .timedOut { resolve(.denied) }
+            lock.lock()
+            defer { lock.unlock() }
+            return answer ?? .denied
+        }
+    }
+
+    /// Browser support: listener, prompts, pairings, manifest install.
+    @MainActor
+    @Observable
+    public final class BrowserBridge {
+        /// Why browser support cannot run.
+        public enum Unavailable: Sendable, Equatable {
+            /// No app group (an ad-hoc build): the proxy has no common place to meet the app.
+            case noSharedContainer
+            /// The socket path would be longer than a Unix socket allows.
+            case pathTooLong
+            /// The socket could not be created.
+            case listenFailed
+        }
+
+        public enum Status: Sendable, Equatable {
+            case off, listening, unavailable(Unavailable)
+        }
+
+        public private(set) var status: Status = .off
+        /// Questions waiting, oldest first.
+        public private(set) var prompts: [BrowserPrompt] = []
+        /// Pairings of the database browsers connect to now.
+        public private(set) var associations: [String] = []
+        /// Display name of that database; nil when none is unlocked.
+        public private(set) var targetName: String?
+        /// Browsers a manifest was installed for.
+        public private(set) var installedBrowsers: [NativeMessagingBrowser] = []
+        /// The result of the last manifest install, for display.
+        public private(set) var installMessage: InstallMessage?
+
+        public enum InstallMessage: Sendable, Equatable {
+            case installed(NativeMessagingBrowser)
+            case failed(NativeMessagingBrowser, NativeMessagingError)
+        }
+
+        /// Asks the app to come forward when a question needs the user (set by the app).
+        @ObservationIgnored public var onNeedsAttention: (@MainActor () -> Void)?
+        /// The time a question waits for an answer.
+        @ObservationIgnored nonisolated(unsafe) var promptTimeout: TimeInterval = 120
+
+        @ObservationIgnored private let settings: AppSettings
+        @ObservationIgnored private let container: SharedContainer?
+        @ObservationIgnored private let installer: NativeMessagingInstaller
+        @ObservationIgnored let proxyURL: URL?
+        @ObservationIgnored var sessions: @MainActor () -> [DatabaseSession] = { [] }
+        @ObservationIgnored private var server: BrowserSocketServer?
+        @ObservationIgnored private var tickets: [UUID: PromptTicket] = [:]
+        @ObservationIgnored private var activeSessionID: UUID?
+        /// A socket path for tests (instead of the app group's).
+        @ObservationIgnored var socketPathOverride: String?
+
+        /// The proxy inside the app bundle (see `tools/embed-proxy.sh`).
+        public static var bundledProxy: URL {
+            Bundle.main.bundleURL.appending(path: "Contents/Helpers/keepasszero-proxy")
+        }
+
+        public init(
+            settings: AppSettings, sharedContainer: SharedContainer?,
+            proxyURL: URL? = BrowserBridge.bundledProxy
+        ) {
+            self.settings = settings
+            self.container = sharedContainer
+            self.proxyURL = proxyURL
+            self.installer = NativeMessagingInstaller(defaults: settings.storage)
+            installedBrowsers = installer.installedBrowsers
+        }
+
+        // MARK: Listener
+
+        /// Starts or stops the listener to match the setting. Safe to call often.
+        public func refresh() {
+            guard settings.browserSupportEnabled else {
+                stop()
+                status = .off
+                return
+            }
+            guard server == nil else { return }
+            let path: String
+            if let override = socketPathOverride {
+                path = override
+            } else {
+                guard let directory = container?.directory else {
+                    status = .unavailable(.noSharedContainer)
+                    return
+                }
+                guard let made = browserSocketPath(container: directory.path) else {
+                    status = .unavailable(.pathTooLong)
+                    return
+                }
+                path = made
+            }
+            let server = BrowserSocketServer(path: path) { [weak self] in
+                guard let self else { return nil }
+                return onMainThread { self.makeHandler() }
+            }
+            do {
+                try server.start()
+                self.server = server
+                status = .listening
+            } catch BrowserSocketError.pathTooLong {
+                status = .unavailable(.pathTooLong)
+            } catch {
+                status = .unavailable(.listenFailed)
+            }
+        }
+
+        /// Closes the socket and refuses every waiting question (quit, setting turned off).
+        public func stop() {
+            server?.stop()
+            server = nil
+            for ticket in tickets.values { ticket.resolve(.denied) }
+            tickets.removeAll()
+            prompts.removeAll()
+            if status == .listening { status = .off }
+        }
+
+        /// The socket's path while listening (tests).
+        var socketPath: String? { server?.path }
+
+        /// Runs on the accepting thread for each client: the vault of the target database
+        /// is bound to a new `BrowserConnection`. Nil (connection closed) when no database
+        /// is unlocked.
+        private func makeHandler() -> BrowserFrameHandler? {
+            guard let session = targetSession(), let vault = session.browserVault else { return nil }
+            let host = BridgeHost(bridge: self, sessionID: session.id)
+            guard let connection = try? BrowserConnection(vault: vault, host: host) else { return nil }
+            return { request in Data(connection.handle(request: request)) }
+        }
+
+        // MARK: Target database
+
+        /// The tab the user used last, when unlocked, else the first unlocked one.
+        func targetSession() -> DatabaseSession? {
+            let all = sessions()
+            if let id = activeSessionID,
+                let session = all.first(where: { $0.id == id && $0.state == .unlocked })
+            {
+                return session
+            }
+            return all.first { $0.state == .unlocked }
+        }
+
+        /// A database tab came to the front.
+        public func noteActive(_ sessionID: UUID) {
+            activeSessionID = sessionID
+        }
+
+        /// Reads the pairings of the target database (settings window shown, after a change).
+        public func refreshAssociations() {
+            installedBrowsers = installer.installedBrowsers
+            guard let session = targetSession(), let vault = session.browserVault else {
+                associations = []
+                targetName = nil
+                return
+            }
+            targetName = session.displayName
+            associations = (try? vault.browserAssociations()) ?? []
+        }
+
+        /// Removes the pairing `name` from the target database; the database is then saved
+        /// like after an edit. The browser's next request is refused.
+        public func revoke(_ name: String) {
+            guard let session = targetSession(), let vault = session.browserVault else { return }
+            let now = Int64(Date.now.timeIntervalSince1970)
+            if (try? vault.revokeBrowserAssociation(name: name, nowUnix: now)) == true {
+                session.editor?.changed()
+            }
+            refreshAssociations()
+        }
+
+        // MARK: Questions
+
+        /// The oldest question for the tab `sessionID`.
+        public func prompt(for sessionID: UUID?) -> BrowserPrompt? {
+            guard let sessionID else { return nil }
+            return prompts.first { $0.sessionID == sessionID }
+        }
+
+        /// The user answered. `name` is the pairing's name (pairing only).
+        public func answer(_ prompt: BrowserPrompt, allow: Bool, name: String = "") {
+            guard let ticket = tickets[prompt.id] else { return }
+            ticket.resolve(allow ? .allowed(name: name) : .denied)
+            remove(prompt.id)
+        }
+
+        private func remove(_ id: UUID) {
+            tickets[id] = nil
+            prompts.removeAll { $0.id == id }
+        }
+
+        fileprivate func enqueue(_ prompt: BrowserPrompt, _ ticket: PromptTicket) {
+            guard server != nil else {
+                ticket.resolve(.denied)
+                return
+            }
+            tickets[prompt.id] = ticket
+            prompts.append(prompt)
+            onNeedsAttention?()
+        }
+
+        fileprivate func dismiss(_ id: UUID) { remove(id) }
+
+        /// Called on a connection's thread; returns when the user has answered.
+        nonisolated func ask(_ sessionID: UUID, _ kind: BrowserPrompt.Kind) -> BrowserAnswer {
+            let ticket = PromptTicket()
+            let prompt = BrowserPrompt(sessionID: sessionID, kind: kind)
+            Task { @MainActor [weak self] in
+                guard let self else { return ticket.resolve(.denied) }
+                self.enqueue(prompt, ticket)
+            }
+            let answer = ticket.wait(timeout: promptTimeout)
+            Task { @MainActor [weak self] in self?.dismiss(prompt.id) }
+            return answer
+        }
+
+        fileprivate func saveNeeded(_ sessionID: UUID) {
+            guard let session = sessions().first(where: { $0.id == sessionID }) else { return }
+            session.editor?.changed()
+            if session.id == targetSession()?.id { refreshAssociations() }
+        }
+
+        fileprivate func lockRequested(_ sessionID: UUID) {
+            // Saves unsaved changes first, then locks (a lock never drops an edit).
+            sessions().first { $0.id == sessionID }?.lockSoon()
+        }
+
+        // MARK: Manifest install
+
+        /// Writes the browser's manifest into the folder the user picked. Replaces a
+        /// manifest of the same name (KeePassXC uses the same host name).
+        public func install(_ browser: NativeMessagingBrowser, into folder: URL) {
+            guard let proxyURL else {
+                installMessage = .failed(browser, .noProxy)
+                return
+            }
+            do {
+                try installer.install(browser, into: folder, proxy: proxyURL)
+                installMessage = .installed(browser)
+            } catch let error as NativeMessagingError {
+                installMessage = .failed(browser, error)
+            } catch {
+                installMessage = .failed(browser, .writeFailed)
+            }
+            installedBrowsers = installer.installedBrowsers
+        }
+
+        /// Writes the manifests again through the remembered folders (the app was moved).
+        public func refreshManifests() {
+            guard let proxyURL else { return }
+            installer.refreshAll(proxy: proxyURL)
+        }
+    }
+
+    /// The `BrowserHost` of one connection. Methods run on that connection's thread.
+    private final class BridgeHost: BrowserHost, @unchecked Sendable {
+        private weak var bridge: BrowserBridge?
+        private let sessionID: UUID
+
+        init(bridge: BrowserBridge, sessionID: UUID) {
+            self.bridge = bridge
+            self.sessionID = sessionID
+        }
+
+        func approvePairing(fingerprint: String) throws -> String? {
+            guard let bridge else { return nil }
+            switch bridge.ask(sessionID, .pairing(fingerprint: fingerprint)) {
+            case .allowed(let name): return name
+            case .denied: return nil
+            }
+        }
+
+        func consent(kind: BrowserConsentKind, site: String, association: String) throws -> Bool {
+            guard let bridge else { return false }
+            let mapped: BrowserRequestKind =
+                switch kind {
+                case .fill: .fill
+                case .save: .save
+                case .totp: .totp
+                }
+            return bridge.ask(sessionID, .consent(mapped, site: site, association: association))
+                != .denied
+        }
+
+        func saveNeeded() {
+            let id = sessionID
+            Task { @MainActor [weak bridge] in bridge?.saveNeeded(id) }
+        }
+
+        func lockRequested() {
+            let id = sessionID
+            Task { @MainActor [weak bridge] in bridge?.lockRequested(id) }
+        }
+    }
+
+    /// Runs `body` on the main actor and waits; from the main thread itself it runs directly.
+    private func onMainThread<T: Sendable>(_ body: @MainActor @Sendable () -> T) -> T {
+        if Thread.isMainThread { return MainActor.assumeIsolated(body) }
+        return DispatchQueue.main.sync { MainActor.assumeIsolated(body) }
+    }
+#endif

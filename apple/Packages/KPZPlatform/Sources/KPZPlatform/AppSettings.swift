@@ -18,6 +18,9 @@ public final class AppSettings {
         case identityStoreEnabled
         /// M6: the identity records remembered per database (`IdentityStoreSync`).
         case identityStoreRecords
+        /// M8: let browser extensions (KeePassXC-Browser) use the open database through
+        /// the local socket. Off by default (D1, D16).
+        case browserSupportEnabled
     }
 
     /// The range `backupCount` is clamped to.
@@ -50,6 +53,11 @@ public final class AppSettings {
     /// Off by default.
     public var identityStoreEnabled: Bool {
         didSet { save(.identityStoreEnabled, identityStoreEnabled) }
+    }
+    /// Allow browser extensions (KeePassXC-Browser) to ask the open database for logins,
+    /// through a local socket and the app's own proxy; nothing leaves the Mac. Off by default.
+    public var browserSupportEnabled: Bool {
+        didSet { save(.browserSupportEnabled, browserSupportEnabled) }
     }
     /// Backups kept per database (0 turns backups off); clamped to `backupCountRange`.
     public var backupCount: Int {
@@ -106,6 +114,7 @@ public final class AppSettings {
         autoSave = bool(.autoSave, true)
         backupCount = Self.clampBackupCount(int(.backupCount, 10))
         identityStoreEnabled = bool(.identityStoreEnabled, false)
+        browserSupportEnabled = bool(.browserSupportEnabled, false)
         let table = defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
         var records: [UUID: TimeInterval] = [:]
         for (key, value) in table {

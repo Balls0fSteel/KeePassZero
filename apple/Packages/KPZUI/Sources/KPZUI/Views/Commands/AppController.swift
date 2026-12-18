@@ -87,6 +87,11 @@ public final class AppController {
         // Fresh bookmarks the AutoFill extension can resolve (the plain ones end with a
         // restart of the Mac).
         app.refreshSharedBookmarks()
+        #if os(macOS)
+            app.browser.onNeedsAttention = { NSApp.activate() }
+            app.browser.refreshManifests()
+            app.browser.refresh()
+        #endif
         let settings = app.settings
         let triggers = triggers ?? LockTriggers(idleMinutes: settings.idleLockMinutes, settings: settings)
         lockTriggers = triggers
@@ -126,6 +131,9 @@ public final class AppController {
     /// still holds our copy. Synchronous: the lock-trigger stream would not run in time.
     public func finishTermination() {
         if !isTerminating { prepareForTermination() }
+        #if os(macOS)
+            app.browser.stop()
+        #endif
         app.lockAll()
         app.clipboard.clearIfOurs()
         lockTriggers?.stop()
@@ -262,6 +270,9 @@ public final class AppController {
         keyCounter += 1
         guard let slot = slots[token] else { return }
         slot.lastKey = keyCounter
+        #if os(macOS)
+            if let id = slot.sessionID { app.browser.noteActive(id) }
+        #endif
         guard let session = session(for: slot.sessionID) else { return }
         session.refreshQuickUnlockButton()
         guard session.state == .locked, session.unlockForm.canQuickUnlock,

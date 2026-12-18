@@ -51,3 +51,21 @@ Settings → General → AutoFill & Passwords, then open the database once in th
 app to grant access. Keep the file available locally. Pre-unlock suggestions are
 optional and share site and account information with macOS. Turn them off in
 Settings → General if you prefer to search after unlocking.
+
+## Browser extensions (KeePassXC-Browser)
+
+Needs a team-signed build (the proxy and the app meet in the app group's folder) and
+is off until you turn it on in Settings → Browser. Then:
+
+1. Unlock the database. Browsers talk to the database you used last (else the first
+   unlocked one); a locked app refuses them.
+2. In Settings → Browser, press Install… for your browser, choose the folder the open
+   panel suggests (its `NativeMessagingHosts` folder, or the folder that contains it)
+   and press Choose. KeePassZero writes one small file there that points at its helper
+   program. It replaces the same file written by KeePassXC, so use one app per browser.
+   Restart the browser.
+3. In the KeePassXC-Browser extension press Connect. KeePassZero asks to pair: check the
+   fingerprint, name the browser, press Pair.
+4. Every fill, save and one-time code asks again: Allow Once or Deny. Nothing is allowed
+   by default and there is no "always".
+5. Revoke a browser in Settings → Browser (the database is then saved like after an edit).

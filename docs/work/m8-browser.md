@@ -15,9 +15,19 @@ binary, the Unix socket, the sandbox manifest install and the browser hand check
 - [x] Dependencies and notices
 - [x] App wiring: `BrowserApp` over the FFI vault (`crates/ffi/src/browser.rs`), `BrowserConnection` + `BrowserHost` callback interface, associations in database custom data (`kpz-core` `dbdata.rs`)
 - [x] `keepasszero-proxy` stdio relay (`crates/browser/src/relay.rs`, `src/bin/keepasszero-proxy.rs`), tests over socketpairs and the real binary
-- [ ] Mac app: listen on the Unix socket (one `BrowserConnection` per accepted connection, frames as in `framing`), implement `BrowserHost` (pairing sheet, consent prompt, save on `saveNeeded`), write `keepasszero-socket` next to the proxy, short socket path (macOS limit 104 bytes)
-- [ ] Native-messaging manifest install from the sandbox (BACKLOG spike)
-- [ ] **Browser hand check** (Chrome, Firefox; a KeePassXC-paired database)
+- [x] Proxy socket path computed by the proxy itself (`crates/browser/src/socket.rs`, build-time `KPZ_BROWSER_GROUP`), nothing written into the bundle (review note below is resolved)
+- [x] Mac app (headless-tested): `BrowserSocketServer` (KPZPlatform), `BrowserBridge` + sheets + Browser settings tab (KPZUI), one `BrowserConnection` per accepted client, `BrowserHost` implemented, save on `saveNeeded`, revoke through the FFI
+- [x] Native-messaging manifest install from the sandbox: generation, folder logic and bookmark (`NativeMessagingManifest.swift`), open panel in `BrowserViews.swift` (the panel itself is a hand check)
+- [x] Proxy embedded in the app bundle (`Contents/Helpers/keepasszero-proxy`) by the "Embed browser proxy" build phase (`tools/embed-proxy.sh`)
+- [ ] **Browser hand check** (below)
+
+## Hand checks (owner, team-signed build; not done)
+1. Chrome and Firefox with the unmodified KeePassXC-Browser extension: Install… writes the manifest, the extension connects, pairing sheet appears, fill, save a new login, one-time code.
+2. The extension IDs and host name in `NativeMessagingManifest.swift` are from memory (TODO-verify): if Chrome says "access to the native messaging host is forbidden", the origin is wrong.
+3. A database already paired with KeePassXC: the pairing keeps working (association format, ambiguity 6 below), and revoke removes it.
+4. The sandboxed proxy (`KeePassZeroProxy-Signed.entitlements`: app sandbox + the app group) launches from Chrome/Firefox and reaches the socket in the group container (BACKLOG spike). If the sandbox blocks it, sign the proxy without the sandbox entitlement (Developer ID builds) and re-check; App Store rules may need the sandbox.
+5. Socket path length with the real team id and a long user name (the settings tab says so if it is too long).
+6. Edge, Brave, Vivaldi, Chromium folders in the open panel.
 
 ## Source used (clean room, D5)
 Only the protocol description `keepassxc-protocol.md` of keepassxc-browser, branch
@@ -65,7 +75,7 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 - **get-logins:** `match_url` default options (recycle bin excluded), entries with an expiry at or before now excluded, references resolved. The form's `submitUrl` is ignored on purpose: a page chooses it, and another site's entries must not leave under this site's consent.
 - **set-login:** new entry goes to `groupUuid`, else a group named `group`, else a group "Browser Passwords" under the root (created); never the recycle bin. Title is the host. With `uuid` it updates only an entry that matches the request URL, only when user name or password differ (history keeps the old one). One undoable step; `saveNeeded` follows.
 - **Time** is the system clock (requests carry none); tests do not depend on it.
-- **Proxy:** `keepasszero-proxy`, in `kpz-browser` (std only). Local Unix socket only (D1). Frames are the same on the socket as on stdio (4-byte native-order length + JSON, 1 MiB cap checked before allocation, both directions). Socket path: `--socket PATH`, else `KEEPASSZERO_BROWSER_SOCKET`, else first line of `keepasszero-socket` next to the executable. The group-container name depends on the signing team (kept out of tracked files), so the app writes that file when browser support is turned on; browsers cannot pass arguments to a manifest-launched host (Chrome adds only the origin, Firefox the manifest path), hence the file. Exit codes 0/1/2 (no path)/3 (cannot connect)/4 (not Unix); fixed stderr text without paths. Non-Unix builds only print "unsupported".
+- **Proxy:** `keepasszero-proxy`, in `kpz-browser` (std only). Local Unix socket only (D1). Frames are the same on the socket as on stdio (4-byte native-order length + JSON, 1 MiB cap checked before allocation, both directions). Socket path: `--socket PATH`, else `KEEPASSZERO_BROWSER_SOCKET`, else computed from the build-time app group (superseded: the first design read a file next to the executable, which a signed app cannot write; see the Mac side section). Exit codes 0/1/2 (no path)/3 (cannot connect)/4 (not Unix)/5 (path too long); fixed stderr text without paths. Non-Unix builds only print "unsupported".
 - **Not done:** the app side of the socket (listener, permissions 0600 in the group folder), the manifest install (BACKLOG spike), `database-locked` push signals, `get-database-groups`, the hand check.
 - Extra dev-dependencies of `kpz-ffi` (tests only): `crypto_box`, `serde_json`, `base64`; `sha2` and `zeroize` are now normal dependencies of `kpz-ffi` (already in the workspace).
 
@@ -78,3 +88,14 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
   app-group container path derived from a group identifier baked into the proxy at
   build time (from `Local.xcconfig`, never tracked), or read from the proxy's own
   embedded Info.plist. Keep `--socket` and the environment variable for tests.
+
+## Mac side (third step): design and decisions
+- **Socket path:** `<real home>/Library/Group Containers/<group>/kpz-b.sock`. The app asks the system for the group folder and gets the full path from the FFI (`browser_socket_path`, one copy of the file name and the 103-byte check); the proxy builds it from `HOME` (a sandboxed process's `HOME` is stripped back from `.../Library/Containers/<id>/Data`) and the group identifier compiled in from `KPZ_BROWSER_GROUP`. Too long: the proxy exits 5, the app shows "unavailable". `KPZ_BROWSER_GROUP` is `$(KPZ_APP_GROUP)` from `Local.xcconfig` only (empty in ad-hoc builds: proxy exit 2 without `--socket`/env, and the app says browser support needs a team-signed build). `--socket` and `KEEPASSZERO_BROWSER_SOCKET` stay for tests.
+- **Listener:** POSIX socket on its own thread, `poll` with 200 ms ticks, file chmod 0600 before `listen`, `getpeereid` must equal our uid, a thread per client, frames as in `framing` (4-byte native-order length, 1 MiB cap before allocation). Created when the setting is on and removed on turn-off and quit.
+- **Which database:** a connection is bound at accept time to the unlocked tab used last, else the first unlocked; none unlocked closes the connection. Locking the tab makes the vault answer "database not opened".
+- **Questions:** sheets in the tab's window (`BrowserPromptSheet`), queued; the connection thread blocks on a semaphore (never the main thread); Escape, a turn-off, quit or two minutes without answer is a refusal. The app comes forward when a question arrives. Pairing asks for a name and shows the fingerprint.
+- **FFI change (data-loss fix):** `lock-database` no longer locks the vault inside the FFI (that dropped unsaved edits, against rule 1). `BrowserHost.database_locked` became `lock_requested`; the app calls `lockSoon()` (save, then lock). The browser still gets "database not opened". Added `Vault.browser_associations()`, `Vault.revoke_browser_association(name, now)` and `browser_socket_path(container)`.
+- **Manifest:** host name `org.keepassxc.keepassxc_browser` (same as KeePassXC's: installing replaces its file, the UI says so). Chrome family gets `allowed_origins`, Firefox `allowed_extensions` (IDs TODO-verify). The user picks the browser's `NativeMessagingHosts` folder or its parent (anything else refused); a read-write security-scoped bookmark is kept in the shared defaults, and `refreshManifests()` rewrites the files at launch so a moved app keeps working.
+- **Proxy in the bundle:** `tools/embed-proxy.sh` from a Run Script phase (user-script sandboxing off for the app target): cargo per arch, lipo, `Contents/Helpers/keepasszero-proxy`, signed with the build identity and, with `KPZ_PROXY_ENTITLEMENTS`, sandboxed with the app group. Skipped signing when `CODE_SIGNING_ALLOWED=NO`.
+- **Tests:** Rust 22+ (`socket.rs` path tests, proxy exit code 2, FFI revoke/list/socket path, lock request), KPZPlatform socket and manifest tests, KPZUI bridge tests (listener follows setting and is 0600, connection bound to the unlocked database and error reply on garbage, refusals by timeout/turn-off, answer paths) and snapshots (pairing, consent, Browser tab).
+- **Not done:** `database-locked` push signals to the browser, `get-database-groups`, choosing the database per request, the hand checks above.
