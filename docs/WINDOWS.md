@@ -34,8 +34,23 @@ Saving encrypts a snapshot, stages a verified pending file, checks the
 source version, verifies the temporary file and previous-version backup,
 and calls ReplaceFileW. The client checks the resulting contents before
 retiring the pending file. A successful save confirms local storage only.
-Avoid simultaneous writers. Another program can race the last check or a
-provider can deliver a later revision. There is no automatic conflict merge.
+
+## Automatic merging on save
+
+If the file changed on disk, Windows opens that revision with the current
+credentials and checks the database root and key derivation limits. It merges
+the local snapshot into the disk version, preserving disk encryption settings,
+then verifies the result and retries replacement once against that exact revision.
+Independent entries combine. The latest whole entry wins and equal timestamps
+favor the disk version. History limits apply. Moves and recorded deletions
+follow the [core merge rules](SECURITY_DESIGN.md#saving-d11).
+
+When the merged entry lacks the edited values, a separate local draft stays
+in **Recover…**. If the file is missing, credentials or identity differ, merging
+is unsafe or the file changes again, inspect the pending draft and the disk
+copy. Windows waits up to two seconds for a cooperating writer. Another
+program can race the last check. Changes delivered after saving and separate
+provider conflict files are outside this save-time check.
 
 ## Recovery
 
@@ -46,7 +61,8 @@ Lock and choose **Recover…**. The default folder is
   triggers rotation to ten per source path. A failed replacement can leave an
   extra backup.
 - `pending-*.bak` holds encrypted edits from a conflict, interrupted save or
-  unfinished edit on lock or close. A normal lock waits for staging. The app
+  unfinished edit on lock or close. Lock clears the interface immediately
+  while a private worker finishes staging. Closing waits for that work. The app
   does not save every keystroke. A crash before staging can lose changes.
 
 Unlock a copy with its original password and key file as applicable.
@@ -56,9 +72,10 @@ compare with the current database before reconciling changes. Export leaves
 the backup in place. Remove stale pending files manually only after verification.
 
 If backup storage fails, a verified draft may be available only in memory.
-Export it before quitting. If the editor says **Still unlocked**, encryption
-or preparation failed. Stay at the computer and retry, or explicitly cancel
-the edit and lock. No recovery copy is guaranteed in that case.
+Export it before quitting. If preparation or encryption fails before a
+verified draft exists, the app still locks and clears the edit. **Draft may
+be lost** means you should check the last saved file and **Recover…**.
+There is no plaintext fallback.
 
 ## Build and test
 

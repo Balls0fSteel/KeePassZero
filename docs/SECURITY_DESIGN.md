@@ -199,11 +199,19 @@ the newer location-changed time, deletions are honoured through deleted-object r
 
 ### Windows preview
 
-Windows uses explicit saves. A detected external change stops the write
-before replacement. Automatic merging remains pending. Lock or close
-stages a changed draft separately. See [recovery](WINDOWS.md#recovery)
-for retention and the in-memory fallback. If preparation or encryption
-fails, the editor can remain unlocked to allow retry. Native controls
+Windows stages a verified encrypted copy before attempting replacement.
+If the source changed, [save-time merging](WINDOWS.md#automatic-merging-on-save)
+authenticates the disk revision, checks for a matching non-nil root and
+merges into the disk copy. It retains the disk header settings, favors
+disk on timestamp ties and refuses ambiguous matches. One verified retry
+uses the observed revision as its precondition. A later change or rejected
+merge leaves a pending copy. There is no background provider watcher.
+
+A lock clears the editor, visible vault, search and clipboard while an
+independent save worker finishes. A late result cannot reopen the session.
+If preparation or encryption fails before staging, the app locks even
+though the most recent edit may be lost. See [recovery](WINDOWS.md#recovery)
+for retention and the encrypted in-memory fallback. Native controls
 can retain plaintext. Startup checks the Windows Error Reporting no-heap
 flag. Administrator-configured dumps and debuggers remain outside that policy.
 

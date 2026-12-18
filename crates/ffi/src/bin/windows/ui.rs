@@ -219,7 +219,6 @@ struct Window {
     recovering: bool,
     writing: Option<mpsc::Receiver<saving::Outcome>>,
     emergency: Option<Vec<u8>>,
-    lock_after: bool,
     closing: bool,
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
@@ -443,7 +442,6 @@ impl Window {
                 recovering: false,
                 writing: None,
                 emergency: None,
-                lock_after: false,
                 closing: false,
                 path: None,
                 key_path: None,
@@ -483,7 +481,7 @@ impl Window {
             MoveWindow(c.0, s(x), s(y), s(width), s(height), 1);
         };
         let unlocked = self.vault.is_some();
-        let busy = self.pending.is_some();
+        let busy = self.pending.is_some() || self.writing.is_some();
         let editing = self.editing.is_some();
         let writing = self.writing.is_some();
         let browsing = unlocked && !editing;
@@ -495,8 +493,8 @@ impl Window {
         self.save.show(editing && !writing);
         self.discard.show(editing && !writing);
         for ((label, control), blocked) in self.fields.into_iter().zip(self.blocked) {
-            label.show(editing && !self.lock_after);
-            control.show(editing && !self.lock_after);
+            label.show(editing);
+            control.show(editing);
             control.enable(!writing && !blocked);
         }
         for c in [
@@ -512,7 +510,7 @@ impl Window {
         for c in [self.open, self.key, self.pass, self.unlock] {
             c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
         }
-        self.cancel.show(busy);
+        self.cancel.show(self.pending.is_some());
         for c in [
             self.find_label,
             self.find,
@@ -531,7 +529,7 @@ impl Window {
         }
         self.title.show(true);
         self.status.show(true);
-        self.lock.show(unlocked && !self.lock_after);
+        self.lock.show(unlocked);
         if editing {
             let x = (w - 640) / 2;
             place(self.title, x, 18, 400, 40);
@@ -630,27 +628,28 @@ impl Window {
             return;
         }
         self.clipboard.clear(self.root, true);
-        if self.editing.is_some() {
-            if self.writing.is_none()
-                && let Err(message) = self.submit(true)
-            {
-                self.closing = false;
-                self.last = Instant::now();
-                self.status.set(&format!("Still unlocked. {message}"));
-                return;
-            }
-            if self.writing.is_some() {
-                self.lock_after = true;
-                self.layout();
-                self.status.set("Finishing encrypted recovery before locking…");
-                return;
-            }
+        if self.editing.is_some()
+            && self.writing.is_none()
+            && let Err(message) = self.submit(true)
+        {
+            self.unstaged(message);
+            return;
         }
+        // The worker owns an independent snapshot. Wipe the interactive
+        // session now, including while encryption or a merge is running.
         self.finish_lock();
+        if self.writing.is_some() {
+            self.status.set("Locked. Finishing encrypted save…");
+        }
+    }
+
+    fn unstaged(&mut self, message: &str) {
+        self.closing = false;
+        self.finish_lock();
+        self.status.set(&format!("Locked. Draft may be lost. {message}"));
     }
 
     fn finish_lock(&mut self) {
-        self.lock_after = false;
         self.clear_editor();
         self.identity = None;
         self.title.set("KeePassZero");
@@ -671,7 +670,7 @@ impl Window {
         self.status.set("Locked. Enter your credentials to unlock.");
         self.layout();
         self.pass.focus();
-        if self.closing {
+        if self.closing && self.writing.is_none() {
             unsafe {
                 PostQuitMessage(0);
             }
@@ -707,11 +706,11 @@ impl Window {
             match rx.try_recv() {
                 Ok(result) => self.complete(result),
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.complete(Err(Failure::Retry("Save interrupted. Check recovery copies.")))
+                    self.complete(Err(Failure::Unstaged("Save interrupted. Check recovery copies.")))
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
-            if self.writing.is_none() || self.lock_after {
+            if self.writing.is_none() || self.vault.is_none() {
                 return;
             }
         }
@@ -737,29 +736,34 @@ impl Window {
             Ok(opened) => {
                 self.identity = Some(opened.identity);
                 let v = opened.vault;
-                let Ok(groups) = v.groups() else {
-                    self.lock();
-                    return;
-                };
-                self.folders = groups;
                 self.vault = Some(v);
-                if !self.groups.add("All entries")
-                    || self.folders.iter().any(|g| {
-                        !self
-                            .groups
-                            .add(&format!("{}{}", "  ".repeat(g.depth as usize), g.name))
-                    })
-                {
-                    self.lock();
-                    self.status.set("Cannot display groups.");
+                if !self.reload_groups() {
                     return;
                 }
-                self.groups.first();
                 self.layout();
                 self.refresh();
                 self.find.focus();
             }
         }
+    }
+
+    fn reload_groups(&mut self) -> bool {
+        self.groups.reset();
+        if let Some(groups) = self.vault.as_ref().and_then(|v| v.groups().ok()) {
+            self.folders = groups;
+            if self.groups.add("All entries")
+                && self.folders.iter().all(|g| {
+                    self.groups
+                        .add(&format!("{}{}", "  ".repeat(g.depth as usize), g.name))
+                })
+            {
+                self.groups.first();
+                return true;
+            }
+        }
+        self.lock();
+        self.status.set("Cannot display groups.");
+        false
     }
 
     fn refresh(&mut self) {
@@ -961,10 +965,10 @@ impl Window {
             });
         }
         if changes.is_empty() {
-            if draft_only {
-                return Ok(());
+            if !draft_only {
+                self.status.set("No changes to save.");
             }
-            return Err("No changes to save.");
+            return Ok(());
         }
         let request = Write {
             path: self.path.clone().ok_or(saving::FAILED)?,
@@ -998,16 +1002,26 @@ impl Window {
         self.last = Instant::now();
         match result {
             Ok(saved) => {
-                if self.lock_after {
+                let message = if saved.draft_kept {
+                    "Merged. Another version won. Your edit is in Recover → pending."
+                } else if saved.merged {
+                    "Merged and verified. The previous disk version is in Recover."
+                } else {
+                    "Saved and verified locally. The previous version is in Recover."
+                };
+                if self.vault.is_none() {
                     saved.opened.vault.lock();
                     self.finish_lock();
-                    self.status.set("Saved and locked.");
+                    self.status.set(&format!("Locked. {message}"));
                     return;
                 }
                 self.clear_editor();
                 self.identity = Some(saved.opened.identity);
                 if let Some(old) = self.vault.replace(saved.opened.vault) {
                     old.lock();
+                }
+                if saved.merged && !self.reload_groups() {
+                    return;
                 }
                 self.layout();
                 self.refresh();
@@ -1016,8 +1030,7 @@ impl Window {
                     self.detail();
                 }
                 self.entries.focus();
-                self.status
-                    .set("Saved and verified locally. The previous version is in Recover.");
+                self.status.set(message);
             }
             Err(Failure::InMemory(bytes)) => {
                 self.closing = false;
@@ -1030,13 +1043,7 @@ impl Window {
                 self.finish_lock();
                 self.status.set(message);
             }
-            Err(Failure::Retry(message)) => {
-                self.closing = false;
-                self.lock_after = false;
-                self.layout();
-                self.status
-                    .set(&format!("Still unlocked. {message} Retry or cancel the edit."));
-            }
+            Err(Failure::Unstaged(message)) => self.unstaged(message),
         }
     }
 
@@ -1094,7 +1101,7 @@ impl Window {
             match id {
                 SAVE => {
                     if let Err(message) = self.submit(false) {
-                        self.status.set(message);
+                        self.unstaged(message);
                     }
                 }
                 DISCARD => {
@@ -1355,22 +1362,146 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn native_editor_saves_cancels_and_recovers_on_lock() -> Result<(), Box<dyn std::error::Error>> {
-        let mut window = Window::create().ok_or("no Windows desktop")?;
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch() -> Result<Scratch, Box<dyn std::error::Error>> {
         let mut nonce = [0u8; 8];
         getrandom::fill(&mut nonce).map_err(|_| "missing random source")?;
         let temp = std::env::temp_dir().join(format!("kpz-ui-{:016x}", u64::from_be_bytes(nonce)));
         std::fs::create_dir(&temp)?;
-        struct Scratch(PathBuf);
-        impl Drop for Scratch {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
+        Ok(Scratch(temp))
+    }
+
+    fn assert_locked(window: &Window) {
+        assert!(window.vault.is_none() && window.editing.is_none() && window.identity.is_none());
+        assert!(window.rows.is_empty() && window.folders.is_empty());
+        for control in window
+            .fields
+            .iter()
+            .map(|(_, c)| *c)
+            .chain([window.find, window.pass, window.details])
+        {
+            assert!(control.input().is_some_and(|t| t.is_empty()));
         }
-        let _dir = Scratch(temp.clone());
-        let path = temp.join("test.kdbx");
-        let backups = temp.join("backups");
+    }
+
+    #[test]
+    fn encryption_refusal_and_setup_errors_always_lock() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/k3_aeskdf6000_salsa20_pw.kdbx"),
+            &path,
+        )?;
+        let initial = kpz_store::identity(&path)?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.path = Some(path.clone());
+        for mode in 0..5 {
+            window.backups = Some(dir.0.join("backups"));
+            window.pass.set("demopass");
+            window.command(UNLOCK);
+            wait(&mut window)?;
+            let v = window.vault.clone().ok_or("unlock")?;
+            // Exercise a real rejection from Vault::save without opening
+            // the interactive 3.1 consent dialog or injecting a mock result.
+            window.editing = Some(Target::New(v.info()?.root_group_id));
+            window.upgrade = false;
+            type_field(&window, 3, "synthetic")?;
+            match mode {
+                0 => window.command(SAVE),
+                1 => window.lock(),
+                2 => {
+                    window.closing = true;
+                    window.lock();
+                }
+                3 => {
+                    window.backups = None;
+                    window.lock();
+                }
+                _ => {
+                    window.last = Instant::now() - session::IDLE;
+                    window.tick();
+                }
+            }
+            if mode != 0 {
+                assert_locked(&window);
+                assert!(v.info().is_err());
+            }
+            wait(&mut window)?;
+            assert_locked(&window);
+            assert!(v.info().is_err() && !window.closing);
+            assert!(
+                window
+                    .status
+                    .input()
+                    .is_some_and(|s| s.contains("Draft may be lost"))
+            );
+            assert!(kpz_store::identity(&path)? == initial);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_editor_merges_groups_and_locks_during_save() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.path = Some(path.clone());
+        window.backups = Some(dir.0.join("backups"));
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        for lock in [false, true] {
+            let groups = window.folders.len();
+            let rows = window.rows.len();
+            let external = window.vault.as_ref().ok_or("unlock")?.edit_snapshot()?;
+            window.command(NEW);
+            type_field(&window, 0, "local")?;
+            external.apply(
+                kpz_ffi::Command::AddGroup {
+                    parent_id: external.info()?.root_group_id,
+                    name: "remote".into(),
+                },
+                1_800_000_000,
+            )?;
+            std::fs::write(&path, external.save(Default::default(), None)?)?;
+            window.command(SAVE);
+            if lock {
+                window.lock();
+                assert_locked(&window);
+                window.command(UNLOCK);
+                assert!(window.pending.is_none());
+            }
+            wait(&mut window)?;
+            assert!(window.status.input().is_some_and(|s| s.contains("Merged")));
+            if lock {
+                assert_locked(&window);
+                window.pass.set("demopass");
+                window.command(UNLOCK);
+                wait(&mut window)?;
+            }
+            assert_eq!(window.folders.len(), groups + 1);
+            assert_eq!(window.rows.len(), rows + 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_editor_saves_cancels_and_recovers_on_lock() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let dir = scratch()?;
+        let path = dir.0.join("test.kdbx");
+        let backups = dir.0.join("backups");
         std::fs::copy(
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
             &path,

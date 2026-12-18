@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_123947_1797593987: Windows save-time merging and locking on failure
+
+- Merge an authenticated revision of the same database on save. Preserve disk
+  settings, keep the disk entry current on ties, retain losing local edits in
+  encrypted drafts and retry once against the exact merged revision.
+- Lock clears the interactive session while a save finishes. Failure before
+  a verified draft exists now locks with a warning that the edit may be lost.
+- Windows ARM64 VM passed 505 workspace and eight slow tests. Native ARM64
+  and emulated x64 releases each launched, closed and passed 17 client tests.
+  Three concurrency and lock tests passed ten more times per architecture.
+  Mac passed 502 plus eight slow tests. KeePassXC verified both versions
+  of a password merged on Windows. Device and provider checks remain in the
+  [manual checklist](docs/WINDOWS-MANUAL-TESTS.md).
+
 ## 2026-12-18_122421_1797593061: Windows entry editing and recovery
 
 - Added entry creation and editing, explicit 3.1 upgrade consent, background

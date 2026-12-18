@@ -34,6 +34,8 @@ pub struct Write {
 pub struct Saved {
     pub opened: Opened,
     pub selected: String,
+    pub merged: bool,
+    pub draft_kept: bool,
 }
 
 #[cfg(windows)]
@@ -88,7 +90,7 @@ fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
 pub type Outcome = std::result::Result<Saved, Failure>;
 
 pub enum Failure {
-    Retry(&'static str),
+    Unstaged(&'static str),
     Stored(&'static str),
     // Storage failed, but the verified KDBX can still be exported after locking.
     InMemory(Vec<u8>),
@@ -96,13 +98,13 @@ pub enum Failure {
 
 impl From<&'static str> for Failure {
     fn from(reason: &'static str) -> Self {
-        Self::Retry(reason)
+        Self::Unstaged(reason)
     }
 }
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Retry(message) | Self::Stored(message) => message,
+            Self::Unstaged(message) | Self::Stored(message) => message,
             Self::InMemory(_) => "Encrypted draft awaits export.",
         })
     }
@@ -122,6 +124,39 @@ fn stage(folder: &Path, bytes: &[u8], vault: &Vault) -> Result<PathBuf> {
     })
     .map_err(|_| FAILED)?;
     Ok(pending)
+}
+
+fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
+    let bytes = vault
+        .save(
+            SaveOptions {
+                allow_upgrade: upgrade,
+                ..Default::default()
+            },
+            None,
+        )
+        .map_err(|_| "Cannot encrypt these changes. Check the file format.")?;
+    if bytes.len() as u64 > DB_LIMIT {
+        return Err("The edited database exceeds 512 MiB.");
+    }
+    Ok(bytes)
+}
+
+// History can be disabled or pruned, and a deletion can win. Retain the
+// staged local KDBX if the merged entry no longer shows the submitted values.
+fn same_fields(local: &Vault, merged: &Vault, id: &str) -> bool {
+    use zeroize::Zeroizing;
+    if merged.entry(id.into()).is_err() {
+        return false;
+    }
+    FIELDS.iter().all(|field| {
+        let read = |v: &Vault| v.reveal(id.into(), (*field).into()).map(Zeroizing::new);
+        match (read(local), read(merged)) {
+            (Ok(a), Ok(b)) => *a == *b,
+            (Err(kpz_ffi::VaultError::NotFound), Err(kpz_ffi::VaultError::NotFound)) => true,
+            _ => false,
+        }
+    })
 }
 
 impl Write {
@@ -154,18 +189,7 @@ impl Write {
                 now,
             )
             .map_err(|_| "Cannot apply these changes.")?;
-        let bytes = vault
-            .save(
-                SaveOptions {
-                    allow_upgrade: self.upgrade,
-                    ..Default::default()
-                },
-                None,
-            )
-            .map_err(|_| "Cannot encrypt these changes. Check the file format.")?;
-        if bytes.len() as u64 > DB_LIMIT {
-            return Err("The edited database exceeds 512 MiB.".into());
-        }
+        let mut bytes = encrypt(&vault, self.upgrade)?;
         let pending = match stage(&self.folder, &bytes, &vault) {
             Ok(path) => path,
             Err(_) => {
@@ -184,7 +208,18 @@ impl Write {
             .write(true)
             .open(self.folder.join("writer.lock"))
             .map_err(|_| Failure::Stored(KEPT))?;
-        guard.try_lock().map_err(|_| Failure::Stored(KEPT))?;
+        // Let two near-simultaneous saves serialize, then reconcile the
+        // second against the first. Never wait indefinitely for another app.
+        let start = std::time::Instant::now();
+        loop {
+            match guard.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if start.elapsed().as_secs() < 2 => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(_) => return Err(Failure::Stored(KEPT)),
+            }
+        }
         if fs::metadata(&self.path).is_ok_and(|m| m.permissions().readonly()) {
             return Err(Failure::Stored(KEPT));
         }
@@ -192,33 +227,59 @@ impl Write {
             dir: self.folder,
             keep: 10,
         };
-        let identity = kpz_store::replace_verified(
-            &self.path,
-            &bytes,
-            &self.expected,
-            &policy,
-            |data| vault.verify_saved(data.to_vec(), None).is_ok(),
-            replace,
-        )
-        .map_err(|err| {
-            if matches!(err, StoreError::Changed) {
-                Failure::Stored(CONFLICT)
-            } else {
-                Failure::Stored(KEPT)
+        let write = |v: &Vault, data: &[u8], expected: &FileIdentity| {
+            kpz_store::replace_verified(
+                &self.path,
+                data,
+                expected,
+                &policy,
+                |readback| v.verify_saved(readback.to_vec(), None).is_ok(),
+                replace,
+            )
+        };
+        // One bounded retry. Never write a merge against anything except
+        // the exact disk revision that participated in it.
+        let mut merged = false;
+        let mut draft_kept = false;
+        let mut vault = vault;
+        let identity = match write(&vault, &bytes, &self.expected) {
+            Ok(id) => id,
+            Err(StoreError::Changed) => {
+                drop(bytes);
+                let disk =
+                    kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;
+                super::session::check_cost(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
+                let combined = vault
+                    .merged_for_save(&disk.bytes, now)
+                    .map_err(|_| Failure::Stored(CONFLICT))?;
+                drop(disk.bytes);
+                draft_kept = !same_fields(&vault, &combined, &selected);
+                vault = combined;
+                merged = true;
+                bytes = encrypt(&vault, self.upgrade).map_err(|_| Failure::Stored(KEPT))?;
+                write(&vault, &bytes, &disk.identity).map_err(|e| match e {
+                    StoreError::Changed => Failure::Stored(CONFLICT),
+                    _ => Failure::Stored(KEPT),
+                })?
             }
-        })?;
+            Err(_) => return Err(Failure::Stored(KEPT)),
+        };
         // Never retire the recovery file if an uncoordinated writer won the swap.
         let current = kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(KEPT))?;
         if current.identity.sha256 != identity.sha256 {
             return Err(Failure::Stored(CONFLICT));
         }
-        let _ = fs::remove_file(pending);
+        if !draft_kept {
+            let _ = fs::remove_file(pending);
+        }
         Ok(Saved {
             opened: Opened {
                 vault,
                 identity: current.identity,
             },
             selected,
+            merged,
+            draft_kept,
         })
     }
 }
@@ -462,10 +523,12 @@ mod tests {
         let before = source.vault.info()?;
         assert!(before.attachment_count > 0);
         d.write(&source)?.commit(source.vault.edit_snapshot()?)?;
+        let merged = d.write(&source)?.commit(source.vault.edit_snapshot()?)?;
+        assert!(merged.merged && !merged.draft_kept);
         assert!(open(&path, false).is_err());
         let after = open(&path, true)?.vault.info()?;
         assert!(
-            after.attachment_count == before.attachment_count && after.entry_count == before.entry_count + 1
+            after.attachment_count == before.attachment_count && after.entry_count == before.entry_count + 2
         );
         Ok(())
     }
@@ -503,23 +566,190 @@ mod tests {
     }
 
     #[test]
-    fn independent_sessions_never_overwrite_another_save() -> Test {
+    fn independent_sessions_merge_and_back_up_exact_disk_copy() -> Test {
         let d = Scratch::new()?;
         let path = d.0.join("test.kdbx");
         fs::copy(fixture(FAST), &path)?;
         let first = open(&path, false)?;
         let second = open(&path, false)?;
         let first_saved = d.write(&first)?.commit(first.vault.edit_snapshot()?)?;
-        let stale = d.write(&second)?.commit(second.vault.edit_snapshot()?);
-        assert!(matches!(stale, Err(Failure::Stored(CONFLICT))));
-        assert!(open(&path, false)?.identity.sha256 == first_saved.opened.identity.sha256);
-        let pending = d.copies("pending-").pop().ok_or(FAILED)?;
-        let alternate = open(&pending, false)?;
-        assert!(alternate.vault.entry(first_saved.selected).is_err());
+        let saved = d.write(&second)?.commit(second.vault.edit_snapshot()?)?;
+        assert!(saved.merged && !saved.draft_kept && d.copies("pending-").is_empty());
+        let disk = open(&path, false)?;
+        assert!(disk.identity == saved.opened.identity);
+        disk.vault.entry(first_saved.selected)?;
+        disk.vault.entry(saved.selected)?;
         assert_eq!(
-            alternate.vault.info()?.entry_count,
-            first_saved.opened.vault.info()?.entry_count
+            disk.vault.info()?.entry_count,
+            second.vault.info()?.entry_count + 2
         );
+        assert!(
+            d.copies("kpz-backup-")
+                .iter()
+                .any(|b| kpz_store::identity(b)
+                    .is_ok_and(|id| id.sha256 == first_saved.opened.identity.sha256))
+        );
+        let next = d
+            .write(&saved.opened)?
+            .commit(saved.opened.vault.edit_snapshot()?)?;
+        assert!(!next.merged);
+        Ok(())
+    }
+
+    #[test]
+    fn simultaneous_saves_combine_both_additions() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let spawn = || -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let job = d.write(&base)?;
+            let snapshot = base.vault.edit_snapshot()?;
+            let barrier = barrier.clone();
+            Ok(std::thread::spawn(move || {
+                barrier.wait();
+                job.commit(snapshot)
+            }))
+        };
+        let (a, b) = (spawn()?, spawn()?);
+        let first = a.join().map_err(|_| FAILED)??;
+        let second = b.join().map_err(|_| FAILED)??;
+        assert_ne!(first.merged, second.merged);
+        let disk = open(&path, false)?;
+        disk.vault.entry(first.selected)?;
+        disk.vault.entry(second.selected)?;
+        assert!(d.copies("pending-").is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn newer_deletion_and_changed_disk_kdf_survive_merge() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let remote = base.opened.vault.edit_snapshot()?;
+        let delete = Command::DeleteEntry {
+            entry_id: base.selected.clone(),
+        };
+        remote.apply(delete.clone(), start + 5)?;
+        if remote.entry(base.selected.clone()).is_ok() {
+            remote.apply(delete, start + 6)?;
+        }
+        let kdf = kpz_ffi::KdfSettings::AesKdf { rounds: 1000 };
+        remote.apply(Command::SetKdf { kdf }, start + 7)?;
+        fs::write(&path, encrypt(&remote, false)?)?;
+        let mut job = d.write(&base.opened)?;
+        job.target = Target::Existing(base.selected.clone());
+        job.changes = vec![EntryEdit::SetField {
+            name: "Title".into(),
+            value: SecretString::new("edited".into()),
+            protect: None,
+        }];
+        let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 1)?;
+        assert!(result.merged && result.draft_kept);
+        let disk = open(&path, false)?;
+        assert!(disk.vault.info()?.kdf == kdf);
+        assert!(disk.vault.entry(base.selected.clone()).is_err());
+        let draft = open(&d.copies("pending-").pop().ok_or(FAILED)?, false)?;
+        assert!(draft.vault.entry(base.selected)?.title.as_deref() == Some("edited"));
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_password_edits_keep_history_and_recover_losing_draft() -> Test {
+        let start = 1_800_000_000;
+        for offset in [-1, 0, 1] {
+            let d = Scratch::new()?;
+            let path = d.0.join("test.kdbx");
+            fs::copy(fixture(FAST), &path)?;
+            let source = open(&path, false)?;
+            let base = d
+                .write(&source)?
+                .commit_at(source.vault.edit_snapshot()?, start)?;
+            let edit = |value: &str, time| -> Outcome {
+                let mut job = d.write(&base.opened)?;
+                job.target = Target::Existing(base.selected.clone());
+                job.changes = vec![EntryEdit::SetField {
+                    name: "Password".into(),
+                    value: SecretString::new(value.into()),
+                    protect: Some(true),
+                }];
+                job.commit_at(base.opened.vault.edit_snapshot().map_err(|_| FAILED)?, time)
+            };
+            edit("disk", start + 10)?;
+            let result = edit("local", start + 10 + offset)?;
+            let (winner, other) = if offset > 0 {
+                ("local", "disk")
+            } else {
+                ("disk", "local")
+            };
+            assert!(result.merged && result.draft_kept == (offset <= 0));
+            let disk = open(&path, false)?;
+            let id = base.selected;
+            assert!(disk.vault.reveal(id.clone(), "Password".into())? == winner.as_bytes());
+            assert!(disk.vault.entry_history(id.clone())?.iter().any(|item| {
+                disk.vault
+                    .reveal_history(id.clone(), item.index, "Password".into())
+                    .is_ok_and(|b| b == other.as_bytes())
+            }));
+            let drafts = d.copies("pending-");
+            assert_eq!(drafts.len(), usize::from(offset <= 0));
+            for draft in drafts {
+                assert!(open(&draft, false)?.vault.reveal(id.clone(), "Password".into())? == b"local");
+            }
+            if offset > 0
+                && let Some(out) = std::env::var_os("KPZ_MERGE_OUTPUT")
+            {
+                recover(&path, &disk.identity, Path::new(&out))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn different_root_or_changed_credentials_stop_replacement() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let credentials = |pw: &str| Credentials {
+            password: Some(SecretBytes::new(pw.as_bytes().to_vec())),
+            key_file: None,
+        };
+        let other = Vault::create(
+            kpz_ffi::NewVaultSettings {
+                name: "Other".into(),
+                cipher: None,
+                compression: None,
+                kdf: Some(kpz_ffi::KdfSettings::AesKdf { rounds: 10 }),
+            },
+            credentials("demopass"),
+            1_800_000_000,
+        )?;
+        let rekeyed = base.vault.edit_snapshot()?;
+        rekeyed.apply(
+            Command::ChangeCredentials {
+                credentials: credentials("changed"),
+            },
+            1_800_000_001,
+        )?;
+        for disk in [other, rekeyed] {
+            let bytes = encrypt(&disk, false)?;
+            fs::write(&path, &bytes)?;
+            assert!(matches!(
+                d.write(&base)?.commit(base.vault.edit_snapshot()?),
+                Err(Failure::Stored(CONFLICT))
+            ));
+            assert!(fs::read(&path)? == bytes);
+        }
+        assert_eq!(d.copies("pending-").len(), 2);
+        assert!(d.copies("kpz-backup-").is_empty());
         Ok(())
     }
 }

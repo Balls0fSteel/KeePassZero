@@ -36,6 +36,14 @@ pub struct Opened {
     pub identity: kpz_store::FileIdentity,
 }
 
+pub fn check_cost(bytes: &[u8]) -> Result<()> {
+    let cost = kpz_ffi::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
+    if cost.unusual || cost.memory_bytes > 512 << 20 {
+        return Err("Key derivation exceeds the Windows preview limit.");
+    }
+    Ok(())
+}
+
 fn unlock(
     path: PathBuf,
     key: Option<PathBuf>,
@@ -44,10 +52,7 @@ fn unlock(
 ) -> Result<Opened> {
     let kpz_store::Loaded { bytes, identity } =
         kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
-    let cost = kpz_ffi::kdf_cost_slice(&bytes).map_err(|_| "Cannot read the KDBX header.")?;
-    if cost.unusual || cost.memory_bytes > 512 << 20 {
-        return Err("Key derivation exceeds the Windows preview limit.");
-    }
+    check_cost(&bytes)?;
     let key_file = key.as_deref().map(|p| read(p, KEY_LIMIT)).transpose()?;
     if token.is_cancelled() {
         return Err("Cancelled.");

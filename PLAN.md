@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-18_122421_1797593061
+Updated: 2026-12-18_123947_1797593987
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -28,8 +28,8 @@ universal Release archive). Hosted CI awaits an authorized push.
 **Windows preview.** The [native editor](docs/WINDOWS.md) supports verified
 entry saves, encrypted backups and recovery. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md)
 on disposable copies, local then OneDrive. Check both architectures on hardware.
-Automatic merging remains open. Check lock failures under resource pressure
-before daily use. Mac 1.0 remains separate.
+Check save-time merges, lock during encryption and provider changes arriving
+after a save before daily use. Mac 1.0 remains separate.
 
 **Questions for the owner:**
 
@@ -72,7 +72,7 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 - Merging stops for conflicting recycle bins, unsupported attachment references or
   extensions that cannot be preserved. Keep both files for manual resolution. Equal
-  modification times still prefer our side. Lookups are linear.
+  modification times favor the merge destination (disk on Windows). Lookups are linear.
 - The gzip encoder's internal window is not wiped after a save (`flate2` keeps it).
 - A group deleted in another app comes back after a merge if that app does not record
   the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x

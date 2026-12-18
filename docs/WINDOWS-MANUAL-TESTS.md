@@ -24,6 +24,43 @@ Stop on any unexpected overwrite or missing recovery copy.
   a 3.1 file and check the same. Accept on another copy, save, verify 4.1
   in KeePassXC and recover the original 3.1 version below.
 
+## Automatic conflict merging
+
+Use two windows on the same local test file. Open both before editing.
+Keep both visible so minimizing does not lock the editor. Save one window
+at a time unless testing simultaneous saves.
+
+- [ ] **Different entries.** Add a different entry in each window. Save A,
+  then B. Expect a merge message in B. Reopen in KeePassXC and check both.
+  Recover the newest backup from B and confirm it contains A’s version.
+  Save another edit in B and check both previous additions still exist.
+- [ ] **Same entry.** Use a database with history enabled. Enter different
+  synthetic passwords for one entry. Save A, wait two seconds, then save B.
+  Expect B’s password as current and A’s in history. Compare the whole
+  entry in KeePassXC. Separate changes to one entry are resolved as versions.
+- [ ] **Groups and file settings.** With a local edit open, add a group
+  and move an unrelated entry into it in KeePassXC. Change the database
+  encryption settings within the [preview limits](WINDOWS.md#boundaries).
+  Save there first, then in Windows. Check the refreshed group list, moved
+  entry, local changes and settings after reopening.
+- [ ] **Refused merge.** In KeePassXC change the disposable database’s
+  master password while the old session has edits. Save there first.
+  Save in the old window. Expect a lock and a pending copy. The disk file
+  must open with the new credentials and the draft with the old ones.
+  Repeat by substituting an unrelated test database with the same password.
+- [ ] **Overlapping saves.** Save different new entries almost simultaneously.
+  Expect both on disk, or a clear warning with the uncommitted edit in
+  **Recover…** if the other writer stays busy. Check both versions before
+  discarding any test copies.
+- [ ] **Lock during merge.** Repeat the first test, immediately pressing
+  Ctrl+L after B saves. The editor must clear immediately and stay locked
+  after completion. Unlock and check the merged entries.
+
+The VM tests cover equal timestamps, a newer permanent deletion and a
+forced encryption refusal. No clock changes or deliberate disk failures
+are needed. A tie keeps the disk entry current. If a local value loses,
+look for its encrypted draft under **Recover…** even if history was pruned.
+
 ## Backups and interrupted edits
 
 - [ ] Lock and choose **Recover…**. Sort by date and unlock the latest
@@ -39,8 +76,7 @@ Stop on any unexpected overwrite or missing recovery copy.
   A forced termination before staging can lose an edit.
 - [ ] Mark a disposable copy read-only after unlocking. Save a change.
   Expect the original intact and a pending copy. Remove the attribute
-  afterwards. Repeat after another app saves a different edit first.
-  Compare both versions. Never discard either until reconciled.
+  afterwards. Verify the draft before removing it.
 - [ ] In an isolated test profile only, deny creation in the [backup
   folder](WINDOWS.md#recovery) while leaving another NTFS folder writable.
   Save. Expect a locked window and an encrypted draft in memory. Cancel
@@ -52,9 +88,10 @@ Stop on any unexpected overwrite or missing recovery copy.
 - [ ] Sync a fresh synthetic duplicate, make it available offline, edit
   on Windows and wait for sync. Open on a second device. Reverse the
   direction and verify both entries. Repeat after downloading an online-only file.
-- [ ] Leave an unsaved Windows edit open. Change the same entry elsewhere.
-  Wait for that revision to reach the Windows disk before saving. Expect
-  the incoming version and a recoverable pending edit. Compare in KeePassXC.
+- [ ] Leave a Windows edit open. Change a different entry elsewhere.
+  Wait for that revision to reach the Windows disk before saving locally.
+  Expect a merge. Wait for sync and confirm both entries on the second
+  device. Repeat the same-entry test above and check history there.
 - [ ] With two offline clients, save distinct edits and reconnect. Record
   conflict files and provider version history. Verify both edits can be
   accounted for. A local save cannot detect a change still offline.
@@ -71,5 +108,7 @@ Stop on any unexpected overwrite or missing recovery copy.
   Check Win+V and clipboard sync on a test account.
 - [ ] Try sleep, Windows lock, switching accounts and five minutes idle
   during browsing, unlock and editing. Expect a fresh unlock, cleared
-  fields and a pending copy for changed edits. Treat **Still unlocked**
-  as a failure. Stay with the machine until you retry or cancel and lock.
+  fields and a pending copy for changed edits. If **Draft may be lost**
+  appears, confirm the editor is locked, check the last saved file and
+  inspect **Recover…**. Record any visible secrets or automatic reopening
+  as a failure.

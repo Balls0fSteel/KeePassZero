@@ -213,6 +213,33 @@ impl Vault {
         })
     }
 
+    /// Rebase a private Windows edit on authenticated disk contents. Keep the
+    /// disk header (including KDF settings and unknown records) and use the same
+    /// two-direction compatibility checks as reconcile_file. Neither input is
+    /// mutated. Callers must bound the incoming KDF before calling this.
+    #[cfg(feature = "windows-ui")]
+    pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<Arc<Self>, VaultError> {
+        let now = timestamp(now_unix)?;
+        let key = self.with(|s| Ok(s.composite()))?;
+        let mut disk = kpz_core::Vault::open_with_cache(bytes, &key, &[], None)?;
+        self.with(|s| {
+            let root = s.vault.root().id();
+            if root.is_nil()
+                || root != disk.vault.root().id()
+                || (disk.vault.needs_upgrade() && !s.vault.needs_upgrade())
+                || (disk.vault.needs_upgrade() && disk.vault.meta().header_hash.is_none())
+            {
+                return Err(VaultError::MergeConflict);
+            }
+            if disk.vault.merge(&s.vault, now)?.skipped_ambiguous != 0
+                || s.vault.clone().merge(&disk.vault, now)?.skipped_ambiguous != 0
+            {
+                return Err(VaultError::MergeConflict);
+            }
+            Ok(Self::new(State::opened(disk, &key, UnlockPath::Credentials)))
+        })
+    }
+
     /// Isolate a Windows save from the visible vault. Only credential-based
     /// sessions with a checked composite can start an independent write.
     #[cfg(feature = "windows-ui")]
