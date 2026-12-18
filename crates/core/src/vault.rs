@@ -36,6 +36,10 @@ static EMPTY_META: LazyLock<Meta> = LazyLock::new(Meta::default);
 /// re-seals everything taken from the other vault before it returns. Dropping the vault
 /// (locking) drops the key; clones of entries taken out of it keep the key alive until
 /// they are dropped too.
+///
+/// A clone of the vault (an undo snapshot) shares the session key: its sealed values stay
+/// sealed, under the same key, and nothing is opened to make the copy.
+#[derive(Clone)]
 pub struct Vault {
     pub(crate) header: OuterHeader,
     pub(crate) inner_header: Option<InnerHeader>,
@@ -50,6 +54,7 @@ pub struct Vault {
     pub(crate) key: SessionKey,
 }
 
+#[derive(Clone)]
 pub(crate) struct V3Binary {
     pub(crate) id: Option<String>,
     /// `None` when the base64 or gzip data does not decode.
@@ -328,7 +333,7 @@ impl Vault {
         self.entry_item(uuid).map(|i| i.entry)
     }
 
-    fn entry_item(&self, uuid: &Uuid) -> Option<EntryItem<'_>> {
+    pub(crate) fn entry_item(&self, uuid: &Uuid) -> Option<EntryItem<'_>> {
         self.entries(true)
             .into_iter()
             .find(|i| i.entry.uuid.as_ref() == Some(uuid))
@@ -424,6 +429,34 @@ impl Vault {
         match &self.inner_header {
             Some(ih) => ih.binaries.len(),
             None => self.v3_pool.len(),
+        }
+    }
+
+    /// Exchange the content of this vault (document and binary pool) with `other`'s,
+    /// keeping each one's outer header (cipher, KDF, compression, seeds). For undo, where
+    /// `other` is an earlier clone of this vault. Refused (`false`, nothing exchanged)
+    /// unless both seal under the same session key, so the invariant on [`Vault`] holds.
+    pub fn swap_content(&mut self, other: &mut Vault) -> bool {
+        if !self.key.same(&other.key) {
+            return false;
+        }
+        std::mem::swap(&mut self.file, &mut other.file);
+        std::mem::swap(&mut self.inner_header, &mut other.inner_header);
+        std::mem::swap(&mut self.v3_pool, &mut other.v3_pool);
+        std::mem::swap(&mut self.pool_original, &mut other.pool_original);
+        true
+    }
+
+    /// Bytes held by the binary pool (attachments). A measure of what a copy of the vault
+    /// costs, for bounding undo snapshots.
+    pub fn pool_bytes(&self) -> usize {
+        match &self.inner_header {
+            Some(ih) => ih.binaries.iter().map(|b| b.data.len()).sum(),
+            None => self
+                .v3_pool
+                .iter()
+                .map(|b| b.data.as_ref().map_or(0, SecretBytes::len))
+                .sum(),
         }
     }
 

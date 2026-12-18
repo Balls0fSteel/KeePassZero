@@ -31,8 +31,9 @@
 //! 5. **DeletedObjects:** union; a UUID we already list gets the later time.
 //! 6. **Meta:** name, description, default user name, recycle bin and entry templates
 //!    group follow their newer `*Changed` time; custom icons and custom data items are a
-//!    union by UUID or key, the newer `LastModificationTime` winning where both have one;
-//!    everything else stays ours.
+//!    union by UUID or key, the newer `LastModificationTime` winning where both have one
+//!    (an icon only in `other` stays out when a deletion record names it at or after its
+//!    last change); everything else stays ours.
 //!
 //! The merge never stamps a time of its own: every time written comes from one of the two
 //! files, so merging the same file twice changes nothing the second time.
@@ -529,6 +530,8 @@ impl Vault {
             return false;
         };
         let had = self.file.meta.is_some();
+        // Deletion records (ours and, merged just before, theirs) that name an icon.
+        let deleted = deletions(self);
         let mut m: Meta = self.file.meta.take().unwrap_or_default();
         let mut changed = false;
 
@@ -564,6 +567,13 @@ impl Vault {
                         }
                     }
                     None => {
+                        // An icon removed here at or after its last change stays removed.
+                        if deleted
+                            .get(&id)
+                            .is_some_and(|d| Some(*d) >= tv(icon.last_modification_time.as_ref()))
+                        {
+                            continue;
+                        }
                         m.custom_icons
                             .get_or_insert_with(Default::default)
                             .icons

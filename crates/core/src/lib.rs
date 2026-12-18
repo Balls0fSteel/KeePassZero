@@ -14,6 +14,7 @@ pub mod model;
 pub mod otp;
 pub mod refs;
 pub mod search;
+pub mod settings;
 pub mod snapshot;
 pub mod strength;
 pub mod time;
@@ -23,6 +24,7 @@ pub mod vault;
 mod xmlutil;
 
 mod edit;
+mod history;
 mod merge;
 mod save;
 mod tree;
@@ -36,13 +38,14 @@ mod save_tests;
 #[cfg(test)]
 mod tests;
 
-pub use edit::{Deletion, EntryChange, NewDatabase};
+pub use edit::{Deletion, EntryChange, MAX_ICON_ID, NewDatabase};
 pub use generator::Profile;
 pub use merge::MergeReport;
 pub use model::{Attachment, Entry, Field, Group, Meta};
 pub use otp::{OtpCode, OtpSettings};
 pub use save::{SaveError, VaultSaveOptions};
 pub use search::{SearchOptions, TagCount};
+pub use settings::{CustomIconInfo, DatabaseSettings, GroupChange, MAX_CUSTOM_ICON_BYTES};
 pub use snapshot::{EntrySnapshot, GroupSnapshot};
 pub use strength::Strength;
 pub use time::{Time, Timestamp};

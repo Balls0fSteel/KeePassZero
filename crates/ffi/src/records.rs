@@ -218,6 +218,40 @@ impl From<&EntrySnapshot> for EntryDetail {
     }
 }
 
+/// One history version of an entry (`Vault.entryHistory`). `index` addresses it in
+/// `revealHistory`, `historyAttachment`, `RestoreHistory` and `DeleteHistory`. Like
+/// `EntryDetail`, no secret values; `id`, `group_id` and `group_path` are the entry's
+/// current ones, `history_count` is 0.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HistoryVersion {
+    pub index: u32,
+    pub entry: EntryDetail,
+}
+redacted_debug!(HistoryVersion { index, entry });
+
+/// A custom icon's metadata; the PNG bytes come from `Vault.customIcon`.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CustomIconInfo {
+    pub id: String,
+    pub name: Option<String>,
+    /// Bytes of image data; 0 when it did not decode.
+    pub size: u64,
+    /// Unix seconds.
+    pub modified: Option<i64>,
+}
+redacted_debug!(CustomIconInfo { id, size, modified });
+
+impl From<&kpz_core::CustomIconInfo> for CustomIconInfo {
+    fn from(i: &kpz_core::CustomIconInfo) -> Self {
+        CustomIconInfo {
+            id: id(i.uuid),
+            name: i.name.clone(),
+            size: u64::try_from(i.size).unwrap_or(u64::MAX),
+            modified: unix(i.modified),
+        }
+    }
+}
+
 /// One group, in tree order from `Vault.groups`.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct GroupInfo {
@@ -430,13 +464,77 @@ pub(crate) const DEFAULT_KDF: KdfSettings = KdfSettings::Argon2id {
     parallelism: 2,
 };
 
+/// The database settings sheet: read with `Vault.databaseSettings`, written with
+/// `Command.setDatabaseSettings`. Missing elements read as KeePass's defaults.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DatabaseSettings {
+    pub name: String,
+    pub description: String,
+    pub default_user_name: String,
+    pub recycle_bin_enabled: bool,
+    /// Versions kept per entry; `-1`: no limit.
+    pub history_max_items: i32,
+    /// Bytes of history per entry; `-1`: no limit.
+    pub history_max_size: i64,
+    /// `#RRGGBB`, or empty for none.
+    pub color: String,
+}
+redacted_debug!(DatabaseSettings {
+    recycle_bin_enabled,
+    history_max_items,
+    history_max_size
+});
+
+impl From<kpz_core::DatabaseSettings> for DatabaseSettings {
+    fn from(s: kpz_core::DatabaseSettings) -> Self {
+        DatabaseSettings {
+            name: s.name,
+            description: s.description,
+            default_user_name: s.default_user_name,
+            recycle_bin_enabled: s.recycle_bin_enabled,
+            history_max_items: s.history_max_items,
+            history_max_size: s.history_max_size,
+            color: s.color,
+        }
+    }
+}
+
+impl From<DatabaseSettings> for kpz_core::DatabaseSettings {
+    fn from(s: DatabaseSettings) -> Self {
+        kpz_core::DatabaseSettings {
+            name: s.name,
+            description: s.description,
+            default_user_name: s.default_user_name,
+            recycle_bin_enabled: s.recycle_bin_enabled,
+            history_max_items: s.history_max_items,
+            history_max_size: s.history_max_size,
+            color: s.color,
+        }
+    }
+}
+
+/// What `Vault.undo` and `Vault.redo` would do now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct UndoState {
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// The kind of the command an undo reverts (for the menu title).
+    pub undo_kind: Option<crate::command::CommandKind>,
+    pub redo_kind: Option<crate::command::CommandKind>,
+}
+
 /// Database-level facts for the info panel and the settings sheet.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct VaultInfo {
     pub version_major: u16,
     pub version_minor: u16,
-    /// Saving writes KDBX 4.1; a 3.1 file needs `SaveOptions.allowUpgrade`.
+    /// The file was KDBX 3.1: saving writes KDBX 4.1 and needs
+    /// `SaveOptions.allowUpgrade` (ask the user first).
     pub needs_upgrade: bool,
+    /// A KDBX 3.1 file without `Meta/HeaderHash`: its header was not checked against
+    /// tampering when it was read. Worth a word in the upgrade question. Always `false`
+    /// for KDBX 4 (its header has an HMAC).
+    pub missing_header_hash: bool,
     pub cipher: CipherKind,
     pub kdf: KdfSettings,
     pub compression: CompressionKind,
@@ -459,6 +557,7 @@ redacted_debug!(VaultInfo {
     version_major,
     version_minor,
     needs_upgrade,
+    missing_header_hash,
     cipher,
     kdf,
     compression,
@@ -476,6 +575,7 @@ impl VaultInfo {
             version_major: info.version.major,
             version_minor: info.version.minor,
             needs_upgrade: v.needs_upgrade(),
+            missing_header_hash: v.needs_upgrade() && meta.header_hash.is_none(),
             cipher: v.header().cipher.into(),
             kdf: (&v.header().kdf).into(),
             compression: info.compression.into(),

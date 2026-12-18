@@ -63,7 +63,21 @@ pub enum EntryChange {
     SetTags(Option<String>),
     /// `None` clears expiry.
     SetExpiry(Option<Timestamp>),
+    /// The standard icon (`None` keeps it; at most [`MAX_ICON_ID`]) and the custom icon
+    /// (`None` removes it; it must exist in `Meta/CustomIcons`).
+    SetIcon {
+        icon_id: Option<u32>,
+        custom_icon: Option<Uuid>,
+    },
+    /// Text and background colors as `#RRGGBB`; `None` clears a color.
+    SetColors {
+        foreground: Option<String>,
+        background: Option<String>,
+    },
 }
+
+/// The highest standard icon number (KeePass has 69 standard icons, 0 to 68).
+pub const MAX_ICON_ID: u32 = 68;
 
 impl std::fmt::Debug for NewDatabase {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -84,6 +98,8 @@ impl std::fmt::Debug for EntryChange {
             EntryChange::RemoveAttachment(_) => "RemoveAttachment(<redacted>)",
             EntryChange::SetTags(_) => "SetTags(<redacted>)",
             EntryChange::SetExpiry(_) => "SetExpiry(..)",
+            EntryChange::SetIcon { .. } => "SetIcon(..)",
+            EntryChange::SetColors { .. } => "SetColors(..)",
         })
     }
 }
@@ -240,6 +256,24 @@ impl Vault {
         if adds_attachment && !self.pool_convertible() {
             return Err(EditError::CannotConvertPool);
         }
+        for c in &changes {
+            match c {
+                EntryChange::SetIcon { icon_id, custom_icon } => {
+                    self.check_icon(*icon_id, custom_icon.as_ref())?
+                }
+                EntryChange::SetColors {
+                    foreground,
+                    background,
+                } if [foreground, background]
+                    .into_iter()
+                    .flatten()
+                    .any(|c| !valid_color(c)) =>
+                {
+                    return Err(EditError::InvalidValue);
+                }
+                _ => {}
+            }
+        }
         {
             let e: &Entry = self.entry_mut(entry)?;
             let mut fields: Vec<&str> = e.fields.iter().map(|f| f.key.as_str()).collect();
@@ -277,7 +311,10 @@ impl Vault {
                         }
                         atts.retain(|a| *a != name.as_str());
                     }
-                    EntryChange::SetTags(_) | EntryChange::SetExpiry(_) => {}
+                    EntryChange::SetTags(_)
+                    | EntryChange::SetExpiry(_)
+                    | EntryChange::SetIcon { .. }
+                    | EntryChange::SetColors { .. } => {}
                 }
             }
         }
@@ -333,15 +370,19 @@ impl Vault {
                     e.attachments.retain(|a| a.name != name);
                 }
                 Resolved::Other(EntryChange::SetTags(tags)) => e.tags = tags,
-                Resolved::Other(EntryChange::SetExpiry(expiry)) => {
-                    let t = e.times.get_or_insert_with(Times::default);
-                    match expiry {
-                        Some(ts) => {
-                            t.expires = Some(true);
-                            t.expiry_time = Some(Time::kdbx4(ts));
-                        }
-                        None => t.expires = Some(false),
+                Resolved::Other(EntryChange::SetExpiry(expiry)) => set_expiry(&mut e.times, expiry),
+                Resolved::Other(EntryChange::SetIcon { icon_id, custom_icon }) => {
+                    if icon_id.is_some() {
+                        e.icon_id = icon_id;
                     }
+                    e.custom_icon_uuid = custom_icon;
+                }
+                Resolved::Other(EntryChange::SetColors {
+                    foreground,
+                    background,
+                }) => {
+                    set_color(&mut e.foreground_color, foreground);
+                    set_color(&mut e.background_color, background);
                 }
                 // Already resolved above.
                 Resolved::Other(EntryChange::SetAttachment { .. }) => {}
@@ -479,7 +520,7 @@ impl Vault {
 
     // ------------------------------------------------------------ helpers
 
-    fn meta_mut(&mut self) -> &mut Meta {
+    pub(crate) fn meta_mut(&mut self) -> &mut Meta {
         self.file.meta.get_or_insert_with(Meta::default)
     }
 
@@ -560,6 +601,31 @@ impl Vault {
             ..DeletedObject::default()
         }));
     }
+}
+
+/// Set or clear an expiry time.
+pub(crate) fn set_expiry(times: &mut Option<Times>, expiry: Option<Timestamp>) {
+    let t = times.get_or_insert_with(Times::default);
+    match expiry {
+        Some(ts) => {
+            t.expires = Some(true);
+            t.expiry_time = Some(Time::kdbx4(ts));
+        }
+        None => t.expires = Some(false),
+    }
+}
+
+/// `#RRGGBB`, as KeePass writes colors.
+pub(crate) fn valid_color(c: &str) -> bool {
+    c.len() == 7 && c.starts_with('#') && c.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
+}
+
+/// A cleared color stays an empty element when the file had one, else stays absent.
+fn set_color(slot: &mut Option<String>, value: Option<String>) {
+    *slot = match value {
+        Some(c) => Some(c),
+        None => slot.as_ref().map(|_| String::new()),
+    };
 }
 
 enum Resolved {

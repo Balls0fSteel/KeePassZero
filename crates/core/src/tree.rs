@@ -37,6 +37,13 @@ pub enum EditError {
     CannotConvertPool,
     /// Groups would nest deeper than [`MAX_GROUP_DEPTH`].
     TooDeep,
+    /// No custom icon with that UUID.
+    NoSuchIcon,
+    /// The entry has no history version at that index.
+    NoSuchVersion,
+    /// A value out of range or malformed (an icon number, a color, a history limit, image
+    /// data that is not a PNG or is too large).
+    InvalidValue,
     Kdbx(kpz_kdbx::Error),
 }
 
@@ -57,6 +64,9 @@ impl std::fmt::Display for EditError {
                 f.write_str("the KDBX 3.1 attachments cannot be converted without loss")
             }
             EditError::TooDeep => f.write_str("groups would nest too deep"),
+            EditError::NoSuchIcon => f.write_str("no such custom icon"),
+            EditError::NoSuchVersion => f.write_str("no such history version"),
+            EditError::InvalidValue => f.write_str("invalid value"),
             EditError::Kdbx(e) => e.fmt(f),
         }
     }

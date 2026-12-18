@@ -8,7 +8,7 @@ use crate::edit::GENERATOR;
 use crate::model::{Attachment, CustomData, Entry, Group, KeePassFile, Times};
 use crate::time::Time;
 use crate::uuid::Uuid;
-use crate::vault::{V3Binary, Vault};
+use crate::vault::Vault;
 
 /// Why a save was refused or failed. Holds no content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,21 +181,7 @@ impl Vault {
 
     /// A copy of this vault converted to KDBX 4.1 form (see [`Vault::to_kdbx4`]).
     fn converted(&self) -> Vault {
-        let mut v = Vault {
-            header: self.header.clone(),
-            inner_header: self.inner_header.clone(),
-            file: self.file.clone(),
-            v3_pool: self
-                .v3_pool
-                .iter()
-                .map(|b| V3Binary {
-                    id: b.id.clone(),
-                    data: b.data.clone(),
-                })
-                .collect(),
-            pool_original: self.pool_original,
-            key: self.key.clone(),
-        };
+        let mut v = self.clone();
         v.ensure_kdbx4_pool();
         v.drop_unused_binaries();
         v.refs_from_pool_index();

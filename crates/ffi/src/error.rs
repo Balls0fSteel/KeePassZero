@@ -84,13 +84,18 @@ impl From<kpz_kdbx::Error> for VaultError {
 impl From<EditError> for VaultError {
     fn from(e: EditError) -> Self {
         match e {
-            EditError::NoSuchEntry | EditError::NoSuchGroup | EditError::NoSuchField => VaultError::NotFound,
+            EditError::NoSuchEntry
+            | EditError::NoSuchGroup
+            | EditError::NoSuchField
+            | EditError::NoSuchIcon
+            | EditError::NoSuchVersion => VaultError::NotFound,
             EditError::Ambiguous
             | EditError::RootGroup
             | EditError::IntoOwnSubgroup
             | EditError::StandardField
             | EditError::AmbiguousName
-            | EditError::TooDeep => VaultError::InvalidArgument,
+            | EditError::TooDeep
+            | EditError::InvalidValue => VaultError::InvalidArgument,
             EditError::CannotConvertPool => VaultError::Unsupported,
             EditError::Kdbx(k) => k.into(),
             // Variants added later: a refusal of the model.

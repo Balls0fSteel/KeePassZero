@@ -1,13 +1,13 @@
 //! Inputs: credentials and the edit commands `Vault.apply` takes. `Debug` never shows a
 //! value, name or key.
 
-use kpz_core::{EntryChange, FieldValue, Timestamp};
+use kpz_core::{EntryChange, FieldValue, GroupChange, Timestamp};
 use kpz_kdbx::CompositeKey;
 use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
 use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 
 use crate::error::VaultError;
-use crate::records::{CipherKind, CompressionKind, KdfSettings};
+use crate::records::{CipherKind, CompressionKind, DatabaseSettings, KdfSettings};
 
 /// What opens a database. The bytes are lifted straight into wiped buffers
 /// ([`crate::secret`]), so they are wiped however the call ends; the Swift `Data` the
@@ -82,6 +82,18 @@ pub enum EntryEdit {
     SetExpiry {
         expires_at: Option<i64>,
     },
+    /// `icon_id`: a standard icon, 0 to 68 (`nil` keeps the current one).
+    /// `custom_icon_id`: a custom icon of this database (`Vault.customIcons`); `nil`
+    /// removes the custom icon, so the standard one shows.
+    SetIcon {
+        icon_id: Option<u32>,
+        custom_icon_id: Option<String>,
+    },
+    /// Colors as `#RRGGBB`; `nil` clears one.
+    SetColors {
+        foreground: Option<String>,
+        background: Option<String>,
+    },
 }
 
 impl std::fmt::Debug for EntryEdit {
@@ -93,6 +105,8 @@ impl std::fmt::Debug for EntryEdit {
             EntryEdit::RemoveAttachment { .. } => "RemoveAttachment(<redacted>)",
             EntryEdit::SetTags { .. } => "SetTags(<redacted>)",
             EntryEdit::SetExpiry { .. } => "SetExpiry(..)",
+            EntryEdit::SetIcon { .. } => "SetIcon(..)",
+            EntryEdit::SetColors { .. } => "SetColors(..)",
         })
     }
 }
@@ -128,6 +142,77 @@ impl EntryEdit {
             EntryEdit::SetExpiry { expires_at } => {
                 EntryChange::SetExpiry(expires_at.map(timestamp).transpose()?)
             }
+            EntryEdit::SetIcon {
+                icon_id,
+                custom_icon_id,
+            } => EntryChange::SetIcon {
+                icon_id,
+                custom_icon: custom_icon_id.as_deref().map(uuid).transpose()?,
+            },
+            EntryEdit::SetColors {
+                foreground,
+                background,
+            } => EntryChange::SetColors {
+                foreground,
+                background,
+            },
+        })
+    }
+}
+
+/// One change to a group, mirroring `kpz_core::GroupChange`. A list of them is applied as
+/// one edit.
+#[derive(Clone, uniffi::Enum)]
+pub enum GroupEdit {
+    SetName {
+        name: String,
+    },
+    SetNotes {
+        notes: String,
+    },
+    /// As `EntryEdit.setIcon`.
+    SetIcon {
+        icon_id: Option<u32>,
+        custom_icon_id: Option<String>,
+    },
+    /// The raw tags string; `nil` removes the element.
+    SetTags {
+        tags: Option<String>,
+    },
+    /// Unix seconds; `nil` clears the expiry.
+    SetExpiry {
+        expires_at: Option<i64>,
+    },
+}
+
+impl std::fmt::Debug for GroupEdit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            GroupEdit::SetName { .. } => "SetName(<redacted>)",
+            GroupEdit::SetNotes { .. } => "SetNotes(<redacted>)",
+            GroupEdit::SetIcon { .. } => "SetIcon(..)",
+            GroupEdit::SetTags { .. } => "SetTags(<redacted>)",
+            GroupEdit::SetExpiry { .. } => "SetExpiry(..)",
+        })
+    }
+}
+
+impl GroupEdit {
+    pub(crate) fn into_change(self) -> Result<GroupChange, VaultError> {
+        Ok(match self {
+            GroupEdit::SetName { name } => GroupChange::SetName(name),
+            GroupEdit::SetNotes { notes } => GroupChange::SetNotes(notes),
+            GroupEdit::SetIcon {
+                icon_id,
+                custom_icon_id,
+            } => GroupChange::SetIcon {
+                icon_id,
+                custom_icon: custom_icon_id.as_deref().map(uuid).transpose()?,
+            },
+            GroupEdit::SetTags { tags } => GroupChange::SetTags(tags),
+            GroupEdit::SetExpiry { expires_at } => {
+                GroupChange::SetExpiry(expires_at.map(timestamp).transpose()?)
+            }
         })
     }
 }
@@ -142,6 +227,11 @@ pub enum Command {
     RenameGroup {
         group_id: String,
         name: String,
+    },
+    /// Name, notes, icon, tags, expiry: one edit, one new modification time.
+    EditGroup {
+        group_id: String,
+        changes: Vec<GroupEdit>,
     },
     MoveGroup {
         group_id: String,
@@ -166,8 +256,40 @@ pub enum Command {
     DeleteEntry {
         entry_id: String,
     },
+    /// A copy with a new id right after the entry, without history; `created_id` names it.
+    DuplicateEntry {
+        entry_id: String,
+    },
+    /// Make history version `index` (`Vault.entryHistory`) the current version; the
+    /// current version goes to history first.
+    RestoreHistory {
+        entry_id: String,
+        index: u32,
+    },
+    /// Remove history version `index`.
+    DeleteHistory {
+        entry_id: String,
+        index: u32,
+    },
     EmptyRecycleBin,
-    /// A new seed comes with the new parameters.
+    /// Name, description, default user name, recycle bin, history limits, color. Only the
+    /// settings that differ are written, each with its `*Changed` time.
+    SetDatabaseSettings {
+        settings: DatabaseSettings,
+    },
+    /// A PNG image of at most 256 KiB as a new custom icon; `created_id` names it (an
+    /// icon with the same bytes is reused).
+    AddCustomIcon {
+        png: Vec<u8>,
+        name: Option<String>,
+    },
+    /// Remove a custom icon; groups and entries that showed it fall back to their
+    /// standard icon.
+    RemoveCustomIcon {
+        icon_id: String,
+    },
+    /// A new seed comes with the new parameters. Not undoable: clears undo and redo, as
+    /// do `SetCipher`, `SetCompression` and `ChangeCredentials`.
     SetKdf {
         kdf: KdfSettings,
     },
@@ -185,21 +307,75 @@ pub enum Command {
 
 impl std::fmt::Debug for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Command::AddGroup { .. } => "AddGroup",
-            Command::RenameGroup { .. } => "RenameGroup",
-            Command::MoveGroup { .. } => "MoveGroup",
-            Command::DeleteGroup { .. } => "DeleteGroup",
-            Command::AddEntry { .. } => "AddEntry",
-            Command::EditEntry { .. } => "EditEntry",
-            Command::MoveEntry { .. } => "MoveEntry",
-            Command::DeleteEntry { .. } => "DeleteEntry",
-            Command::EmptyRecycleBin => "EmptyRecycleBin",
-            Command::SetKdf { .. } => "SetKdf",
-            Command::SetCipher { .. } => "SetCipher",
-            Command::SetCompression { .. } => "SetCompression",
-            Command::ChangeCredentials { .. } => "ChangeCredentials",
-        })
+        write!(f, "{:?}", self.kind())
+    }
+}
+
+/// What kind of command an undo or redo step would revert or repeat. Names the kind
+/// only, never what it touched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum CommandKind {
+    AddGroup,
+    RenameGroup,
+    EditGroup,
+    MoveGroup,
+    DeleteGroup,
+    AddEntry,
+    EditEntry,
+    MoveEntry,
+    DeleteEntry,
+    DuplicateEntry,
+    RestoreHistory,
+    DeleteHistory,
+    EmptyRecycleBin,
+    SetDatabaseSettings,
+    AddCustomIcon,
+    RemoveCustomIcon,
+    SetKdf,
+    SetCipher,
+    SetCompression,
+    ChangeCredentials,
+}
+
+impl CommandKind {
+    /// Changes of the key or the outer header (KDF, cipher, compression, credentials) are
+    /// not undoable: undo restores content only, and the key bookkeeping of the vault
+    /// follows these.
+    pub(crate) fn undoable(self) -> bool {
+        !matches!(
+            self,
+            CommandKind::SetKdf
+                | CommandKind::SetCipher
+                | CommandKind::SetCompression
+                | CommandKind::ChangeCredentials
+        )
+    }
+}
+
+impl Command {
+    pub fn kind(&self) -> CommandKind {
+        match self {
+            Command::AddGroup { .. } => CommandKind::AddGroup,
+            Command::RenameGroup { .. } => CommandKind::RenameGroup,
+            Command::EditGroup { .. } => CommandKind::EditGroup,
+            Command::MoveGroup { .. } => CommandKind::MoveGroup,
+            Command::DeleteGroup { .. } => CommandKind::DeleteGroup,
+            Command::AddEntry { .. } => CommandKind::AddEntry,
+            Command::EditEntry { .. } => CommandKind::EditEntry,
+            Command::MoveEntry { .. } => CommandKind::MoveEntry,
+            Command::DeleteEntry { .. } => CommandKind::DeleteEntry,
+            Command::DuplicateEntry { .. } => CommandKind::DuplicateEntry,
+            Command::RestoreHistory { .. } => CommandKind::RestoreHistory,
+            Command::DeleteHistory { .. } => CommandKind::DeleteHistory,
+            Command::EmptyRecycleBin => CommandKind::EmptyRecycleBin,
+            Command::SetDatabaseSettings { .. } => CommandKind::SetDatabaseSettings,
+            Command::AddCustomIcon { .. } => CommandKind::AddCustomIcon,
+            Command::RemoveCustomIcon { .. } => CommandKind::RemoveCustomIcon,
+            Command::SetKdf { .. } => CommandKind::SetKdf,
+            Command::SetCipher { .. } => CommandKind::SetCipher,
+            Command::SetCompression { .. } => CommandKind::SetCompression,
+            Command::ChangeCredentials { .. } => CommandKind::ChangeCredentials,
+        }
     }
 }
 

@@ -29,15 +29,17 @@ use kpz_kdbx::secret::{Key32, SecretBytes};
 use kpz_kdbx::{CachedKey, CompositeKey, DerivedKey};
 
 use crate::cancel::CancelToken;
-use crate::command::{Command, Credentials, EntryEdit, kdf, timestamp, uuid};
+use crate::command::{Command, Credentials, EntryEdit, GroupEdit, kdf, timestamp, uuid};
 use crate::error::VaultError;
 use crate::locked::{LockedKeys, Slot};
 use crate::quick::Material;
 use crate::records::{
-    ApplyResult, DEFAULT_KDF, EntryDetail, EntrySummary, GroupInfo, MatchOptions, MergeReport,
-    NewVaultSettings, OtpCode, SaveOptions, SearchOptions, TagInfo, UnlockPath, UrlMatch, VaultInfo,
+    ApplyResult, CustomIconInfo, DEFAULT_KDF, DatabaseSettings, DeletionKind, EntryDetail, EntrySummary,
+    GroupInfo, HistoryVersion, MatchOptions, MergeReport, NewVaultSettings, OtpCode, SaveOptions,
+    SearchOptions, TagInfo, UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 use crate::records::{CipherKind, CompressionKind};
+use crate::undo::History;
 
 /// How often `save` starts again when the credentials or KDF settings change while its KDF
 /// runs, before it gives up with `Internal`.
@@ -60,9 +62,12 @@ struct State {
     composite_checked: bool,
     /// Moves on when the credentials or the KDF settings change.
     key_epoch: u64,
-    /// Moves on with every change (`apply`, a merge that changed something).
+    /// Moves on with every change (`apply`, `undo`, `redo`, a merge that changed
+    /// something).
     revision: u64,
     unlock: UnlockPath,
+    /// Undo and redo snapshots (the `undo` module).
+    history: History,
 }
 
 impl State {
@@ -79,6 +84,7 @@ impl State {
             key_epoch: 0,
             revision: 0,
             unlock,
+            history: History::default(),
         }
     }
 
@@ -436,75 +442,135 @@ impl Vault {
         })
     }
 
-    /// Perform one edit. A refused edit changes nothing and keeps the revision.
+    /// Perform one edit. A refused edit changes nothing and keeps the revision. An
+    /// undoable command (all but `SetKdf`, `SetCipher`, `SetCompression` and
+    /// `ChangeCredentials`, which clear undo and redo) can be reverted with `undo`; any
+    /// new edit clears redo.
     pub fn apply(&self, command: Command, now_unix: i64) -> Result<ApplyResult, VaultError> {
         let now = timestamp(now_unix)?;
+        let kind = command.kind();
         self.with_mut(|s| {
-            let mut created = None;
-            let mut deletion = None;
-            let v = &mut s.vault;
-            match command {
-                Command::AddGroup { parent_id, name } => {
-                    created = Some(v.add_group(&uuid(&parent_id)?, &name, now)?);
-                }
-                Command::RenameGroup { group_id, name } => v.rename_group(&uuid(&group_id)?, &name, now)?,
-                Command::MoveGroup {
-                    group_id,
-                    to_parent_id,
-                } => v.move_group(&uuid(&group_id)?, &uuid(&to_parent_id)?, now)?,
-                Command::DeleteGroup { group_id } => {
-                    deletion = Some(v.delete_group(&uuid(&group_id)?, now)?);
-                }
-                Command::AddEntry { group_id } => {
-                    created = Some(v.add_entry(&uuid(&group_id)?, now)?);
-                }
-                Command::EditEntry { entry_id, changes } => {
-                    let id = uuid(&entry_id)?;
-                    let changes = changes
-                        .into_iter()
-                        .map(|c: EntryEdit| c.into_change(|name| v.should_protect(&id, name)))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    v.edit_entry(&id, changes, now)?;
-                }
-                Command::MoveEntry {
-                    entry_id,
-                    to_group_id,
-                } => {
-                    v.move_entry(&uuid(&entry_id)?, &uuid(&to_group_id)?, now)?;
-                }
-                Command::DeleteEntry { entry_id } => {
-                    deletion = Some(v.delete_entry(&uuid(&entry_id)?, now)?);
-                }
-                Command::EmptyRecycleBin => v.empty_recycle_bin(now)?,
-                Command::SetKdf { kdf: settings } => {
-                    v.set_kdf(kdf(settings)?, now);
-                    s.key_epoch = s.key_epoch.wrapping_add(1);
-                }
-                Command::SetCipher { cipher } => v.set_cipher(cipher.into(), now),
-                Command::SetCompression { compression } => v.set_compression(compression.into(), now),
-                Command::ChangeCredentials { credentials } => {
-                    let key = credentials.into_key()?;
-                    if key.is_empty() {
-                        return Err(VaultError::NoCredentials);
+            // Taken before the change: the undo step, and what a refused command restores
+            // (core edits check first, but a command never leaves half a change behind).
+            let before = s.vault.clone();
+            match perform(s, command, now) {
+                Ok((created, deletion)) => {
+                    if kind.undoable() {
+                        s.history.record(before, kind);
+                    } else {
+                        s.history.clear();
                     }
-                    v.credentials_changed(now);
-                    s.keys.set(Slot::Composite, &key.compose());
-                    s.key_empty = false;
-                    // No file opens with the new key until a save is verified.
-                    s.file_kdf = None;
-                    s.pending_kdf = None;
-                    s.keys.clear(Slot::File);
-                    s.keys.clear(Slot::Pending);
-                    s.composite_checked = true;
-                    s.key_epoch = s.key_epoch.wrapping_add(1);
+                    s.revision = s.revision.saturating_add(1);
+                    Ok(ApplyResult {
+                        revision: s.revision,
+                        created_id: created.map(|u| u.to_string()),
+                        deletion,
+                    })
+                }
+                Err(e) => {
+                    s.vault = before;
+                    Err(e)
                 }
             }
+        })
+    }
+
+    /// Revert the last undoable command; returns the new revision (an undo is a change).
+    /// `NotFound` when there is nothing to undo.
+    pub fn undo(&self) -> Result<u64, VaultError> {
+        self.with_mut(|s| {
+            let mut step = s.history.pop_undo().ok_or(VaultError::NotFound)?;
+            if !s.vault.swap_content(&mut step.vault) {
+                s.history.clear();
+                return Err(VaultError::Internal);
+            }
+            s.history.push_redo(step);
             s.revision = s.revision.saturating_add(1);
-            Ok(ApplyResult {
-                revision: s.revision,
-                created_id: created.map(|u| u.to_string()),
-                deletion: deletion.map(Into::into),
-            })
+            Ok(s.revision)
+        })
+    }
+
+    /// Repeat the last undone command; returns the new revision. `NotFound` when there is
+    /// nothing to redo.
+    pub fn redo(&self) -> Result<u64, VaultError> {
+        self.with_mut(|s| {
+            let mut step = s.history.pop_redo().ok_or(VaultError::NotFound)?;
+            if !s.vault.swap_content(&mut step.vault) {
+                s.history.clear();
+                return Err(VaultError::Internal);
+            }
+            s.history.push_undo(step);
+            s.revision = s.revision.saturating_add(1);
+            Ok(s.revision)
+        })
+    }
+
+    /// Whether undo and redo are possible and the kind of command each would affect.
+    pub fn undo_state(&self) -> Result<UndoState, VaultError> {
+        self.with(|s| Ok(s.history.state()))
+    }
+
+    /// The history versions of entry `id`, in stored order (oldest first in files KeePass
+    /// apps write). No secret values, as in `entry`.
+    pub fn entry_history(&self, id: String) -> Result<Vec<HistoryVersion>, VaultError> {
+        let id = uuid(&id)?;
+        self.with(|s| {
+            let versions = s.vault.history_snapshots(&id).ok_or(VaultError::NotFound)?;
+            Ok(versions
+                .iter()
+                .enumerate()
+                .map(|(i, v)| HistoryVersion {
+                    index: u32::try_from(i).unwrap_or(u32::MAX),
+                    entry: EntryDetail::from(v),
+                })
+                .collect())
+        })
+    }
+
+    /// The value of one field of history version `index`, as stored. An explicit reveal,
+    /// as `reveal`.
+    pub fn reveal_history(&self, id: String, index: u32, field: String) -> Result<Vec<u8>, VaultError> {
+        let id = uuid(&id)?;
+        let index = usize::try_from(index).map_err(|_| VaultError::NotFound)?;
+        self.with(|s| {
+            let value = s
+                .vault
+                .reveal_history(&id, index, &field)
+                .ok_or(VaultError::NotFound)?;
+            Ok(value.as_str().as_bytes().to_vec())
+        })
+    }
+
+    /// An attachment's bytes in history version `index`.
+    pub fn history_attachment(&self, id: String, index: u32, name: String) -> Result<Vec<u8>, VaultError> {
+        let id = uuid(&id)?;
+        let index = usize::try_from(index).map_err(|_| VaultError::NotFound)?;
+        self.with(|s| {
+            s.vault
+                .history_attachment_data(&id, index, &name)
+                .map(|d| d.as_bytes().to_vec())
+                .ok_or(VaultError::NotFound)
+        })
+    }
+
+    /// The settings `Command.setDatabaseSettings` writes.
+    pub fn database_settings(&self) -> Result<DatabaseSettings, VaultError> {
+        self.with(|s| Ok(s.vault.database_settings().into()))
+    }
+
+    /// Every custom icon of the database.
+    pub fn custom_icons(&self) -> Result<Vec<CustomIconInfo>, VaultError> {
+        self.with(|s| Ok(s.vault.custom_icons().iter().map(CustomIconInfo::from).collect()))
+    }
+
+    /// A custom icon's image bytes (PNG in practice). Not secret.
+    pub fn custom_icon(&self, id: String) -> Result<Vec<u8>, VaultError> {
+        let id = uuid(&id)?;
+        self.with(|s| {
+            s.vault
+                .custom_icon_data(&id)
+                .map(<[u8]>::to_vec)
+                .ok_or(VaultError::NotFound)
         })
     }
 
@@ -607,7 +673,8 @@ impl Vault {
     /// saves with does not change; use `ChangeCredentials` to adopt new ones. Cancelling
     /// `cancel` ends the key derivation with `Cancelled` and changes nothing. The other
     /// copy is opened without holding the vault; with this vault's key, a copy whose KDF
-    /// is unchanged opens without running the KDF.
+    /// is unchanged opens without running the KDF. A merge that changed anything clears
+    /// undo and redo; a refused one changes nothing.
     #[uniffi::method(default(cancel = None))]
     pub fn merge(
         &self,
@@ -628,9 +695,20 @@ impl Vault {
             .map_err(|e| self.stopped(e.into()))?;
         drop((key, cached));
         self.with_mut(|s| {
-            let report = s.vault.merge(&other.vault, now)?;
+            let before = s.vault.clone();
+            let report = match s.vault.merge(&other.vault, now) {
+                Ok(r) => r,
+                Err(e) => {
+                    // A refused merge leaves nothing of itself behind.
+                    s.vault = before;
+                    return Err(e.into());
+                }
+            };
+            drop(before);
             if report.changed() {
                 s.revision = s.revision.saturating_add(1);
+                // Undo across a merge could drop the other copy's changes.
+                s.history.clear();
             }
             Ok(MergeReport::of(&report, s.revision))
         })
@@ -656,4 +734,94 @@ impl Vault {
             .unwrap_or_else(PoisonError::into_inner)
             .is_none()
     }
+}
+
+type Applied = (Option<kpz_core::Uuid>, Option<DeletionKind>);
+
+/// The work of `Vault::apply`: perform `command` on the state. On `Err` the caller restores
+/// the vault; key changes happen only after every check has passed.
+fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<Applied, VaultError> {
+    let mut created = None;
+    let mut deletion = None;
+    let v = &mut s.vault;
+    match command {
+        Command::AddGroup { parent_id, name } => {
+            created = Some(v.add_group(&uuid(&parent_id)?, &name, now)?);
+        }
+        Command::RenameGroup { group_id, name } => v.rename_group(&uuid(&group_id)?, &name, now)?,
+        Command::EditGroup { group_id, changes } => {
+            let changes = changes
+                .into_iter()
+                .map(GroupEdit::into_change)
+                .collect::<Result<Vec<_>, _>>()?;
+            v.edit_group(&uuid(&group_id)?, changes, now)?;
+        }
+        Command::MoveGroup {
+            group_id,
+            to_parent_id,
+        } => v.move_group(&uuid(&group_id)?, &uuid(&to_parent_id)?, now)?,
+        Command::DeleteGroup { group_id } => {
+            deletion = Some(v.delete_group(&uuid(&group_id)?, now)?.into());
+        }
+        Command::AddEntry { group_id } => {
+            created = Some(v.add_entry(&uuid(&group_id)?, now)?);
+        }
+        Command::EditEntry { entry_id, changes } => {
+            let id = uuid(&entry_id)?;
+            let changes = changes
+                .into_iter()
+                .map(|c: EntryEdit| c.into_change(|name| v.should_protect(&id, name)))
+                .collect::<Result<Vec<_>, _>>()?;
+            v.edit_entry(&id, changes, now)?;
+        }
+        Command::MoveEntry {
+            entry_id,
+            to_group_id,
+        } => {
+            v.move_entry(&uuid(&entry_id)?, &uuid(&to_group_id)?, now)?;
+        }
+        Command::DeleteEntry { entry_id } => {
+            deletion = Some(v.delete_entry(&uuid(&entry_id)?, now)?.into());
+        }
+        Command::DuplicateEntry { entry_id } => {
+            created = Some(v.duplicate_entry(&uuid(&entry_id)?, now)?);
+        }
+        Command::RestoreHistory { entry_id, index } => {
+            let index = usize::try_from(index).map_err(|_| VaultError::NotFound)?;
+            v.restore_history(&uuid(&entry_id)?, index, now)?;
+        }
+        Command::DeleteHistory { entry_id, index } => {
+            let index = usize::try_from(index).map_err(|_| VaultError::NotFound)?;
+            v.delete_history(&uuid(&entry_id)?, index)?;
+        }
+        Command::EmptyRecycleBin => v.empty_recycle_bin(now)?,
+        Command::SetDatabaseSettings { settings } => v.set_database_settings(&settings.into(), now)?,
+        Command::AddCustomIcon { png, name } => {
+            created = Some(v.add_custom_icon(png, name, now)?);
+        }
+        Command::RemoveCustomIcon { icon_id } => v.remove_custom_icon(&uuid(&icon_id)?, now)?,
+        Command::SetKdf { kdf: settings } => {
+            v.set_kdf(kdf(settings)?, now);
+            s.key_epoch = s.key_epoch.wrapping_add(1);
+        }
+        Command::SetCipher { cipher } => v.set_cipher(cipher.into(), now),
+        Command::SetCompression { compression } => v.set_compression(compression.into(), now),
+        Command::ChangeCredentials { credentials } => {
+            let key = credentials.into_key()?;
+            if key.is_empty() {
+                return Err(VaultError::NoCredentials);
+            }
+            v.credentials_changed(now);
+            s.keys.set(Slot::Composite, &key.compose());
+            s.key_empty = false;
+            // No file opens with the new key until a save is verified.
+            s.file_kdf = None;
+            s.pending_kdf = None;
+            s.keys.clear(Slot::File);
+            s.keys.clear(Slot::Pending);
+            s.composite_checked = true;
+            s.key_epoch = s.key_epoch.wrapping_add(1);
+        }
+    }
+    Ok((created, deletion))
 }

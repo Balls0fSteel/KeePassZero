@@ -18,7 +18,9 @@
 //!   call: [`Vault::reveal`], [`Vault::resolve`], [`Vault::attachment`], [`Vault::totp`],
 //!   [`generate_password`].
 //! - **Edits are commands.** [`Vault::apply`] performs one [`Command`] and returns the new
-//!   revision; a refused command changes nothing.
+//!   revision; a refused command changes nothing. [`Vault::undo`] and [`Vault::redo`] step
+//!   through whole-model snapshots (the `undo` module); key and header changes, a merge
+//!   that changed something, and lock clear them.
 //! - **Ids** cross as 32 lower-case hex digits (`kpz_core::Uuid`'s `Display`), times as
 //!   `i64` Unix seconds.
 //! - **Errors** are [`VaultError`], variants without data, so no message can carry a
@@ -54,17 +56,19 @@ mod quick;
 mod records;
 mod secret;
 mod tools;
+mod undo;
 mod vault;
 
 pub use cancel::CancelToken;
-pub use command::{Command, Credentials, EntryEdit};
+pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;
 /// The wiping containers secrets cross the FFI in (see the `secret` module).
 pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
-    ApplyResult, AttachmentInfo, CipherKind, CompressionKind, DeletionKind, EntryDetail, EntrySummary,
-    FieldInfo, GroupInfo, KdfSettings, MatchLevel, MatchOptions, MergeReport, NewVaultSettings, OtpCode,
-    SaveOptions, SearchOptions, TagInfo, UnlockPath, UrlMatch, VaultInfo,
+    ApplyResult, AttachmentInfo, CipherKind, CompressionKind, CustomIconInfo, DatabaseSettings, DeletionKind,
+    EntryDetail, EntrySummary, FieldInfo, GroupInfo, HistoryVersion, KdfSettings, MatchLevel, MatchOptions,
+    MergeReport, NewVaultSettings, OtpCode, SaveOptions, SearchOptions, TagInfo, UndoState, UnlockPath,
+    UrlMatch, VaultInfo,
 };
 pub use tools::{
     CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,
