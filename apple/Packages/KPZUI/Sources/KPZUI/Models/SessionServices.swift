@@ -14,6 +14,8 @@ final class SessionServices {
     let quickUnlockClient: any QuickUnlockClient
     let quickUnlockRegistry: QuickUnlockRegistry
     let files: any DatabaseFileAccess
+    /// Hands identities to the system's AutoFill store while the setting is on (M6).
+    let identitySync: IdentityStoreSync
     /// The current time (tests fix it).
     let now: @Sendable () -> Date
     /// Reads the library of a freshly opened vault off the main actor (tests slow it down
@@ -36,6 +38,7 @@ final class SessionServices {
         self.quickUnlockClient = quickUnlockClient
         self.quickUnlockRegistry = quickUnlockRegistry
         self.files = files
+        self.identitySync = IdentityStoreSync(settings: settings)
         self.now = now
     }
 

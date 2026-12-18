@@ -13,6 +13,11 @@ public final class AppSettings {
         case clipboardSeconds, recentListEnabled, quickUnlockDays, searchProtected
         case blockScreenCapture, quickUnlockDatabases, approvedKdfCosts
         case autoSave, backupCount
+        /// M6: hand site names and user names to the system's AutoFill identity store.
+        /// The AutoFill extension reads this key.
+        case identityStoreEnabled
+        /// M6: the identity records remembered per database (`IdentityStoreSync`).
+        case identityStoreRecords
     }
 
     /// The range `backupCount` is clamped to.
@@ -40,6 +45,12 @@ public final class AppSettings {
     }
     /// Save shortly after each edit and before lock, tab close and quit.
     public var autoSave: Bool { didSet { save(.autoSave, autoSave) } }
+    /// Offer logins in AutoFill suggestions before a database is unlocked: site names, user
+    /// names and passkey ids go to the system's identity store, never passwords or codes.
+    /// Off by default.
+    public var identityStoreEnabled: Bool {
+        didSet { save(.identityStoreEnabled, identityStoreEnabled) }
+    }
     /// Backups kept per database (0 turns backups off); clamped to `backupCountRange`.
     public var backupCount: Int {
         didSet {
@@ -67,6 +78,13 @@ public final class AppSettings {
 
     @ObservationIgnored private let defaults: UserDefaults
 
+    /// Called after a setting is stored (not while loading), with its key.
+    @ObservationIgnored public var onChange: ((Key) -> Void)?
+
+    /// The defaults the settings live in (the shared container's when there is one), for
+    /// records kept beside them (`IdentityStoreSync`).
+    public var storage: UserDefaults { defaults }
+
     /// Reads the settings from `defaults`; missing keys take the defaults.
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -87,6 +105,7 @@ public final class AppSettings {
         blockScreenCapture = bool(.blockScreenCapture, false)
         autoSave = bool(.autoSave, true)
         backupCount = Self.clampBackupCount(int(.backupCount, 10))
+        identityStoreEnabled = bool(.identityStoreEnabled, false)
         let table = defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
         var records: [UUID: TimeInterval] = [:]
         for (key, value) in table {
@@ -161,5 +180,6 @@ public final class AppSettings {
 
     private func save(_ key: Key, _ value: some Any) {
         defaults.set(value, forKey: key.rawValue)
+        onChange?(key)
     }
 }

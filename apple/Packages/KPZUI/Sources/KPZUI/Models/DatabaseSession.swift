@@ -466,12 +466,24 @@ public final class DatabaseSession: Identifiable {
             // Typing the new credentials is a full unlock for the material's expiry (D20).
             if credentialsChanged { self.fullUnlockAt = self.services.now() }
             self.storeQuickUnlockMaterial(vault)
+            Task { await self.refreshIdentities() }
         }
         self.editor = editor
         editor.startWatching()
         editor.findKeptChanges()
         state = .unlocked
         unlockForm.reset()
+        Task { await refreshIdentities() }
+    }
+
+    /// Hands this database's identities to the system's AutoFill store (setting on only).
+    /// Runs off the main actor and never blocks or fails an unlock or a save.
+    func refreshIdentities() async {
+        guard services.settings.identityStoreEnabled, let vault else { return }
+        guard let identities = try? await offMain({ try vault.credentialIdentities() }),
+            self.vault === vault
+        else { return }
+        services.identitySync.update(database: id, identities: identities)
     }
 
     /// The attempt `generation` failed or was cancelled: when it is still the current one,

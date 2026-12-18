@@ -83,6 +83,31 @@ public final class AppModel {
             settings: settings, clipboard: clipboard, quickUnlockStore: quickUnlock,
             quickUnlockClient: quickUnlockClient,
             quickUnlockRegistry: QuickUnlockRegistry(settings: settings), files: files, now: now)
+        settings.onChange = { [weak self] key in self?.settingChanged(key) }
+    }
+
+    /// The identity store follows the setting and the recent list (M6).
+    var identitySync: IdentityStoreSync { services.identitySync }
+
+    private func settingChanged(_ key: AppSettings.Key) {
+        switch key {
+        case .identityStoreEnabled:
+            if settings.identityStoreEnabled {
+                for session in sessions { Task { await session.refreshIdentities() } }
+            } else {
+                identitySync.removeAll()
+            }
+        case .recentListEnabled:
+            // AutoFill reaches databases through the recent list: without it, no identities.
+            if !settings.recentListEnabled { identitySync.removeAll() }
+        default: break
+        }
+    }
+
+    /// Removes a database from the recent list and drops its identities.
+    public func removeRecent(id: UUID) {
+        recents.remove(id: id)
+        identitySync.forget(database: id)
     }
 
     /// A model with in-memory services and its own defaults suite, for previews and tests.

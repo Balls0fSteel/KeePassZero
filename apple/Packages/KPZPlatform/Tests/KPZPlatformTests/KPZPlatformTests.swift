@@ -26,6 +26,7 @@ import Testing
     #expect(!settings.searchProtected)
     #expect(!settings.blockScreenCapture)
     #expect(settings.quickUnlockDatabases.isEmpty)
+    #expect(!settings.identityStoreEnabled)
 }
 
 @MainActor
@@ -39,6 +40,22 @@ import Testing
     #expect(reread.idleLockMinutes == 3)
     #expect(reread.blockScreenCapture)
     #expect(reread.clipboardClearAfter == nil)
+}
+
+@MainActor
+@Test func identityStoreSettingPersistsUnderItsKeyAndReportsChanges() {
+    let defaults = freshDefaults()
+    let settings = AppSettings(defaults: defaults)
+    var changed: [AppSettings.Key] = []
+    settings.onChange = { changed.append($0) }
+    settings.identityStoreEnabled = true
+    #expect(changed == [.identityStoreEnabled])
+    // The AutoFill extension reads this exact key.
+    #expect(defaults.object(forKey: "identityStoreEnabled") as? Bool == true)
+    #expect(AppSettings(defaults: defaults).identityStoreEnabled)
+    settings.identityStoreEnabled = false
+    #expect(!AppSettings(defaults: defaults).identityStoreEnabled)
+    #expect(settings.storage === defaults)
 }
 
 @MainActor

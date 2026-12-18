@@ -63,7 +63,7 @@ public struct WelcomeView: View {
                     open: { recent in
                         if let onOpenRecent { onOpenRecent(recent) } else { app.open(recent: recent) }
                     },
-                    remove: { app.recents.remove(id: $0.id) })
+                    remove: { app.removeRecent(id: $0.id) })
             }
         }
         .padding(40)

@@ -158,6 +158,7 @@
     "All changes are saved": {},
     "Another field has this name.": {},
     "Attachments": {},
+    "AutoFill": {},
     "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.": {},
     "Avoid look-alikes (l, 1, O, 0…)": {},
     "Backups to keep": {},
@@ -904,6 +905,7 @@
     },
     "Show Password": {},
     "Show Value": {},
+    "Show logins in AutoFill suggestions before unlocking": {},
     "Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.": {},
     "Size: %lld MiB": {},
     "Small letters (a–z)": {},
@@ -1001,6 +1003,7 @@
       }
     },
     "Try Again": {},
+    "Turning this on gives macOS the site names and user names of your entries, and the ids of your passkeys. Passwords and one-time codes are never given. macOS keeps them so it can suggest a login before the database is unlocked. Turning this off removes them.": {},
     "URL": {
       "extractionState": "manual",
       "localizations": {

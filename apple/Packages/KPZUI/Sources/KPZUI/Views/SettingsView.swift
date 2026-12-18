@@ -33,6 +33,12 @@ public struct SettingsView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
+                    Section(L("AutoFill")) {
+                        Toggle(L("Show logins in AutoFill suggestions before unlocking"), isOn: $settings.identityStoreEnabled)
+                        Text(L("Turning this on gives macOS the site names and user names of your entries, and the ids of your passkeys. Passwords and one-time codes are never given. macOS keeps them so it can suggest a login before the database is unlocked. Turning this off removes them."))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .formStyle(.grouped)
             }
