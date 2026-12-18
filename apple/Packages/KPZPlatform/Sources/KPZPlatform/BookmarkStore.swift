@@ -159,13 +159,34 @@ public struct BookmarkStore: Sendable {
     public func withSharedAccess<T: Sendable>(
         to reference: SharedFileReference, owner: URL?, _ body: (URL) async throws -> T
     ) async throws -> T {
+        try await withSharedAccess(to: reference, owner: owner, retryDenied: false, body)
+    }
+
+    /// `withSharedAccess` for a write (the AutoFill extension saving a new passkey): when
+    /// `body` throws `PlatformError.accessDenied` with one bookmark (a scope that opened
+    /// read-only), the next one is tried. Only a refusal moves on, so a write that started
+    /// is never repeated through another URL.
+    public func withSharedWriteAccess<T: Sendable>(
+        to reference: SharedFileReference, owner: URL?, _ body: (URL) async throws -> T
+    ) async throws -> T {
+        try await withSharedAccess(to: reference, owner: owner, retryDenied: true, body)
+    }
+
+    private func withSharedAccess<T: Sendable>(
+        to reference: SharedFileReference, owner: URL?, retryDenied: Bool,
+        _ body: (URL) async throws -> T
+    ) async throws -> T {
         for url in resolveShared(reference, owner: owner) {
             let opened = startAccess(url)
             defer { if opened { stopAccess(url) } }
             guard opened || FileManager.default.isReadableFile(atPath: url.path) else {
                 continue
             }
-            return try await body(url)
+            do {
+                return try await body(url)
+            } catch PlatformError.accessDenied where retryDenied {
+                continue
+            }
         }
         throw PlatformError.accessDenied
     }

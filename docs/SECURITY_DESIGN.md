@@ -205,7 +205,19 @@ the newer location-changed time, deletions are honoured through deleted-object r
 - URL matching is done by registrable domain using an embedded public-suffix list, with
   exact-host and extra-URL rules; a credential is never offered to a different registrable
   domain unless the user picks it by hand.
-- Passkeys are matched by relying-party id exactly as WebAuthn requires.
+- Passkeys are matched by relying-party id exactly as WebAuthn requires. A sign-in offers
+  only the site's `allowedCredentials` when it names any; an identity-store pick signs
+  with exactly that credential. Registration needs ES256 in the site's algorithms and is
+  refused when the database already holds one of its `excludedCredentials`.
+- **Saving from the extension (M6).** Fills open the database read-only; a new passkey is
+  written with the app's safe save (`DatabaseFileWriter`, D11) through the read-write
+  shared bookmarks the app makes: coordinated, change check, read back and verified by the
+  core, backup, atomic replace. A file changed meanwhile is merged once and written again;
+  other credentials, a merge conflict, an unusual or over-budget KDF in the newer file, or
+  a KDBX 3.1 file (upgrade is the app's question) stop the save. The passkey is handed to
+  the site only after the file holds it; on any failure the file is unchanged, the sheet
+  says why, and closing it reports a failed request. The extension's backups go to the app
+  group's container (`Backups/<database id>/`), or its own container without a group.
 
 ## Browser support (D16)
 

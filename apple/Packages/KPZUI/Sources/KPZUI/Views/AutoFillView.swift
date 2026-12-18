@@ -1,5 +1,6 @@
-// The AutoFill extension's sheet (M6): databases, unlock, entries. Hosted by the
-// extension's ASCredentialProviderViewController; all state is in `AutoFillModel`.
+// The AutoFill extension's sheet (M6): databases, unlock, entries and passkeys, or the page
+// that saves a new passkey. Hosted by the extension's ASCredentialProviderViewController;
+// all state is in `AutoFillModel`.
 
 import KPZCore
 import KPZPlatform
@@ -21,16 +22,26 @@ public struct AutoFillView: View {
             case .locked, .unlocking:
                 AutoFillUnlockForm(model: model)
             case .unlocked:
-                AutoFillEntryList(model: model)
+                if model.mode == .passkeyRegistration {
+                    AutoFillRegistrationForm(model: model)
+                } else {
+                    AutoFillEntryList(model: model)
+                }
+            case .refused:
+                AutoFillRefusal(model: model)
             }
             Divider()
             HStack {
-                if model.phase != .choosing, model.databases.count > 1 {
+                if model.phase != .choosing, model.phase != .refused, model.databases.count > 1 {
                     Button(L("Other Database")) { model.showDatabases() }
+                        .disabled(model.isSaving)
                 }
                 Spacer()
-                Button(L("Cancel"), role: .cancel) { model.cancel() }
-                    .keyboardShortcut(.cancelAction)
+                Button(model.failure == nil ? L("Cancel") : L("Close"), role: .cancel) {
+                    model.cancel()
+                }
+                .keyboardShortcut(.cancelAction)
+                .disabled(model.isSaving)
             }
             .padding(12)
         }
@@ -140,13 +151,22 @@ struct AutoFillEntryList: View {
             if let error = model.fillError {
                 Text(error).foregroundStyle(.red).padding(.horizontal, 12)
             }
-            if model.suggested.isEmpty && model.others.isEmpty {
+            if model.suggested.isEmpty && model.others.isEmpty && model.passkeys.isEmpty {
                 ContentUnavailableView(
-                    model.mode == .oneTimeCode ? L("No One-Time Codes") : L("No Entries"),
+                    emptyTitle,
                     systemImage: "magnifyingglass")
             } else {
                 List {
-                    if !model.suggested.isEmpty {
+                    if !model.passkeys.isEmpty {
+                        Section(L("Passkeys")) {
+                            ForEach(model.passkeys) { passkeyRow($0) }
+                        }
+                    }
+                    if model.mode == .passkey, !model.suggested.isEmpty {
+                        Section(L("Passwords")) {
+                            ForEach(model.suggested) { row($0) }
+                        }
+                    } else if !model.suggested.isEmpty {
                         Section(L("Suggested")) {
                             ForEach(model.suggested) { row($0) }
                         }
@@ -159,6 +179,38 @@ struct AutoFillEntryList: View {
                 }
             }
         }
+    }
+
+    private var emptyTitle: LocalizedStringResource {
+        switch model.mode {
+        case .oneTimeCode: L("No One-Time Codes")
+        case .passkey: L("No Passkeys for This Site")
+        default: L("No Entries")
+        }
+    }
+
+    private func passkeyRow(_ passkey: AutoFillPasskey) -> some View {
+        Button {
+            model.choose(passkey)
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Group {
+                        if passkey.userName.isEmpty { Text(L("(no user name)")) } else { Text(passkey.userName) }
+                    }
+                    .lineLimit(1)
+                    Text(passkey.title.isEmpty ? passkey.relyingParty : passkey.title)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } icon: {
+                Image(systemName: "person.badge.key").accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func row(_ entry: AutoFillEntry) -> some View {
@@ -179,5 +231,76 @@ struct AutoFillEntryList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// Saves a new passkey: where it goes, then Save. A failed save shows why and can be tried
+/// again; nothing reaches the site until the file holds the passkey.
+struct AutoFillRegistrationForm: View {
+    @Bindable var model: AutoFillModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(L("Save a Passkey"), systemImage: "person.badge.key")
+                .font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            if let request = model.registration {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                    GridRow {
+                        Text(L("Site")).foregroundStyle(.secondary)
+                        Text(request.relyingParty).lineLimit(1).textSelection(.enabled)
+                    }
+                    GridRow {
+                        Text(L("User Name")).foregroundStyle(.secondary)
+                        Text(request.userName).lineLimit(1).textSelection(.enabled)
+                    }
+                }
+            }
+            Picker(L("Group"), selection: $model.groupID) {
+                ForEach(model.groups) { group in
+                    Text(group.path).tag(Optional(group.id))
+                }
+            }
+            .disabled(model.isSaving)
+            if let failure = model.failure {
+                Label {
+                    Text(failure.message)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityLabel(Text(L("Error")))
+                }
+                .foregroundStyle(.red)
+                .accessibilityElement(children: .combine)
+            }
+            Spacer(minLength: 0)
+            HStack {
+                if model.isSaving {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(L("Saving…")).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(model.failure == nil ? L("Save Passkey") : L("Try Again")) {
+                    Task { await model.registerPasskey() }
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isSaving || model.groups.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// The request cannot be served here; Close tells the system it failed.
+struct AutoFillRefusal: View {
+    var model: AutoFillModel
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(L("Cannot Continue"), systemImage: "exclamationmark.triangle")
+        } description: {
+            Text(model.failure?.message ?? "")
+        }
     }
 }

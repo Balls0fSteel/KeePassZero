@@ -9,15 +9,37 @@ import Testing
 
 @testable import KPZUI
 
-/// Reads the file whose path is the plain shared bookmark (as `FakeFileAccess` makes them).
+/// Reads and writes the file whose path is the plain shared bookmark (as `FakeFileAccess`
+/// makes them). Writes go through the real `DatabaseFileWriter`; `failVerify` makes the
+/// verification of the bytes read back fail, as a damaged write would.
 struct FakeAutoFillFiles: AutoFillFileAccess {
-    func read(_ reference: SharedFileReference) async throws -> FileSnapshot {
+    var failVerify = false
+
+    private func url(_ reference: SharedFileReference) throws -> URL {
         guard let plain = reference.plain else { throw PlatformError.accessDenied }
         let url = URL(filePath: String(decoding: plain, as: UTF8.self))
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw PlatformError.accessDenied
         }
-        return try await FileReader().read(url)
+        return url
+    }
+
+    func read(_ reference: SharedFileReference) async throws -> FileSnapshot {
+        try await FileReader().read(url(reference))
+    }
+
+    func save(
+        _ data: Data, to reference: SharedFileReference, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void, backups: BackupPolicy?
+    ) async throws -> FileIdentity {
+        let failVerify = failVerify
+        return try await DatabaseFileWriter().save(
+            data: data, to: url(reference), expected: expected,
+            verify: { read in
+                if failVerify { throw VaultError.SaveFailed }
+                try await verify(read)
+            },
+            backups: backups)
     }
 }
 

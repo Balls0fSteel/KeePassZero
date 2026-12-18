@@ -13,6 +13,148 @@ import Observation
 public enum AutoFillMode: Sendable, Equatable {
     case password
     case oneTimeCode
+    /// A passkey sign-in (`PasskeyAssertionRequest`); passwords for the site are offered
+    /// beside the passkeys.
+    case passkey
+    /// A new passkey to make and save (`PasskeyRegistrationRequest`).
+    case passkeyRegistration
+}
+
+/// A passkey sign-in as the system asks for it. Not secret (the client-data hash is a
+/// digest of public request data), but it names a site: never logged.
+public struct PasskeyAssertionRequest: Sendable, Equatable {
+    /// The relying party's id (a domain).
+    public var relyingParty: String
+    /// SHA-256 of the client data; signed together with the authenticator data.
+    public var clientDataHash: Data
+    /// Credential ids the site accepts; empty accepts any passkey of the relying party.
+    public var allowedCredentials: [Data]
+
+    public init(relyingParty: String, clientDataHash: Data, allowedCredentials: [Data] = []) {
+        self.relyingParty = relyingParty
+        self.clientDataHash = clientDataHash
+        self.allowedCredentials = allowedCredentials
+    }
+}
+
+/// A passkey registration as the system asks for it.
+public struct PasskeyRegistrationRequest: Sendable, Equatable {
+    public var relyingParty: String
+    public var userName: String
+    /// The site's id for the account (1 to 64 bytes).
+    public var userHandle: Data
+    public var clientDataHash: Data
+    /// COSE algorithm ids the site accepts, in its order of preference.
+    public var supportedAlgorithms: [Int]
+    /// Credential ids the site already knows for this account: making another one in a
+    /// database that holds one of them is refused.
+    public var excludedCredentials: [Data]
+
+    /// COSE ES256 (ECDSA P-256 with SHA-256), the only algorithm the core makes.
+    public static let es256 = -7
+
+    public init(
+        relyingParty: String, userName: String, userHandle: Data, clientDataHash: Data,
+        supportedAlgorithms: [Int], excludedCredentials: [Data] = []
+    ) {
+        self.relyingParty = relyingParty
+        self.userName = userName
+        self.userHandle = userHandle
+        self.clientDataHash = clientDataHash
+        self.supportedAlgorithms = supportedAlgorithms
+        self.excludedCredentials = excludedCredentials
+    }
+
+    /// An empty list means the site left it out; WebAuthn then defaults to ES256 and RS256.
+    var acceptsES256: Bool {
+        supportedAlgorithms.isEmpty || supportedAlgorithms.contains(Self.es256)
+    }
+}
+
+/// The identity of a newly saved passkey, for the system's identity store (opt-in). No
+/// secret.
+public struct PasskeyIdentityRecord: Sendable, Equatable {
+    public var record: CredentialRecordID
+    public var relyingParty: String
+    public var userName: String
+    public var credentialID: Data
+    public var userHandle: Data
+}
+
+/// Why a request was refused or a passkey not saved, in words the user can act on. No
+/// case carries a path, a name or a secret.
+public enum AutoFillFailure: Sendable, Equatable {
+    /// The site accepts no passkey algorithm the core makes (ES256).
+    case unsupportedAlgorithm
+    /// The database already holds a passkey the site listed as excluded.
+    case excludedCredential
+    /// A KDBX 3.1 file: the app asks before writing it as 4.1.
+    case needsUpgrade
+    /// The core could not make or read the passkey.
+    case passkeyFailed
+    /// The passkey was made but the file could not be written; the file is unchanged.
+    case saveFailed(SaveFailure)
+
+    public var message: String {
+        switch self {
+        case .unsupportedAlgorithm:
+            String(localized: "This site asks for a kind of passkey KeePassZero cannot make.", bundle: .module)
+        case .excludedCredential:
+            String(localized: "This database already holds a passkey for this account.", bundle: .module)
+        case .needsUpgrade, .saveFailed(.needsUpgrade):
+            String(localized: "This database uses an older format. Save it once in KeePassZero, then try again.", bundle: .module)
+        case .passkeyFailed:
+            String(localized: "The passkey could not be made.", bundle: .module)
+        case .saveFailed(.readOnly):
+            String(localized: "AutoFill cannot write to this database. Open it once in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.fileMissing):
+            String(localized: "The database file was moved or deleted. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.otherCredentials):
+            String(localized: "The database was changed elsewhere with a different password or key file. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.cannotMerge):
+            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.writeFailed):
+            String(localized: "The passkey could not be saved. The database file is unchanged.", bundle: .module)
+        }
+    }
+}
+
+/// One passkey row in the extension's list. No secrets.
+public struct AutoFillPasskey: Sendable, Equatable, Identifiable {
+    /// The entry holding the passkey.
+    public var id: String
+    public var title: String
+    public var userName: String
+    public var relyingParty: String
+    public var credentialID: Data
+}
+
+/// A group the registration page offers to keep the new passkey in.
+public struct AutoFillGroup: Sendable, Equatable, Identifiable {
+    public var id: String
+    /// Names from the root group down, joined for display.
+    public var path: String
+}
+
+/// Which passkeys a sign-in may use (pure, for tests).
+enum PasskeyFilter {
+    /// The passkeys of `relyingParty` (case ignored, as the core matches), limited to
+    /// `allowed` credential ids when the site gave any.
+    static func offered(_ passkeys: [PasskeyInfo], relyingParty: String, allowed: [Data])
+        -> [PasskeyInfo]
+    {
+        let rp = relyingParty.lowercased()
+        let allowedSet = Set(allowed)
+        return passkeys.filter {
+            $0.rpId.lowercased() == rp && (allowedSet.isEmpty || allowedSet.contains($0.credentialId))
+        }
+    }
+
+    /// True when any passkey in `passkeys` has an id in `excluded`.
+    static func holdsExcluded(_ passkeys: [PasskeyInfo], excluded: [Data]) -> Bool {
+        let set = Set(excluded)
+        return passkeys.contains { set.contains($0.credentialId) }
+    }
 }
 
 /// A site or app the request is for, as the system names it.
@@ -44,6 +186,13 @@ public enum AutoFillResult: Sendable, Equatable, CustomStringConvertible,
 {
     case password(user: String, password: String)
     case oneTimeCode(String)
+    /// A signed passkey sign-in for `ASPasskeyAssertionCredential`.
+    case passkeyAssertion(relyingParty: String, clientDataHash: Data, assertion: PasskeyAssertion)
+    /// A passkey made and saved, for `ASPasskeyRegistrationCredential`; `identity` for the
+    /// system's identity store (opt-in).
+    case passkeyRegistration(
+        relyingParty: String, clientDataHash: Data, registration: PasskeyRegistration,
+        identity: PasskeyIdentityRecord)
 
     public var description: String { "AutoFillResult(redacted)" }
     public var debugDescription: String { description }
@@ -124,25 +273,6 @@ public enum AutoFillLimits {
     }
 }
 
-/// How the extension reads a database the app shared (`RecentDatabase.shared`).
-protocol AutoFillFileAccess: Sendable {
-    func read(_ reference: SharedFileReference) async throws -> FileSnapshot
-}
-
-/// The real access: the shared bookmarks, resolved relative to the app group's owner file.
-struct SharedBookmarkFileAccess: AutoFillFileAccess {
-    var bookmarks: BookmarkStore
-    var reader: FileReader
-    var owner: URL?
-
-    func read(_ reference: SharedFileReference) async throws -> FileSnapshot {
-        let reader = reader
-        return try await bookmarks.withSharedAccess(to: reference, owner: owner) { url in
-            try await reader.read(url)
-        }
-    }
-}
-
 /// The extension's state: one database at a time, one vault at most.
 @MainActor
 @Observable
@@ -154,8 +284,10 @@ public final class AutoFillModel {
         case locked
         /// A key derivation or Touch ID prompt runs.
         case unlocking
-        /// The entry list.
+        /// The entry list (or, for a registration, the page that saves the new passkey).
         case unlocked
+        /// The request cannot be served (`failure` says why); Cancel reports the failure.
+        case refused
     }
 
     public private(set) var phase: Phase = .choosing
@@ -180,11 +312,29 @@ public final class AutoFillModel {
     public private(set) var others: [AutoFillEntry] = []
     /// Set when filling failed after the pick (the field could not be read).
     public private(set) var fillError: String?
+    /// Passkeys for the sign-in (`mode == .passkey`), in the database's order.
+    public private(set) var passkeys: [AutoFillPasskey] = []
+    /// The sign-in being answered (`mode == .passkey`).
+    public private(set) var assertion: PasskeyAssertionRequest?
+    /// The registration being answered (`mode == .passkeyRegistration`).
+    public private(set) var registration: PasskeyRegistrationRequest?
+    /// Groups a new passkey can go to (registration, after unlock).
+    public private(set) var groups: [AutoFillGroup] = []
+    /// The group the new passkey goes to; the root group unless the user picks another.
+    public var groupID: String?
+    /// A registration is being saved.
+    public private(set) var isSaving = false
+    /// Why the request was refused or the passkey not saved; shown in the sheet. Once
+    /// set, Cancel reports a failure to the system instead of a user cancel.
+    public private(set) var failure: AutoFillFailure?
 
     /// Hands the pick to the system (set by the extension).
     @ObservationIgnored public var onComplete: (@MainActor (AutoFillResult) -> Void)?
     /// The user cancelled (set by the extension).
     @ObservationIgnored public var onCancel: (@MainActor () -> Void)?
+    /// The request ended in `failure` (set by the extension): the user closed the sheet
+    /// after a refusal or a failed save.
+    @ObservationIgnored public var onFail: (@MainActor (AutoFillFailure) -> Void)?
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let quickUnlockStore: any QuickUnlockStore
@@ -197,6 +347,15 @@ public final class AutoFillModel {
     @ObservationIgnored private var attempt = 0
     /// Matches for the current request, computed once per unlock.
     @ObservationIgnored private var matchLevels: [String: MatchLevel] = [:]
+    /// The record the system picked from its identity store: after unlocking that
+    /// database, its entry is filled without the list.
+    @ObservationIgnored private var target: CredentialRecordID?
+    /// The file as the unlock read it: a save must find it unchanged (or merge).
+    @ObservationIgnored private var fileIdentity: FileIdentity?
+    /// The entry a registration made (kept so a retried save does not make another).
+    @ObservationIgnored private var createdEntryID: String?
+    /// Where a registration keeps the backup of the file it replaces.
+    @ObservationIgnored private let backupStore: @Sendable () -> BackupStore?
 
     /// The extension's model over the app group's shared settings and recent list.
     public convenience init(container: SharedContainer, quickUnlock: any QuickUnlockStore) {
@@ -208,15 +367,28 @@ public final class AutoFillModel {
             files: SharedBookmarkFileAccess(
                 bookmarks: BookmarkStore(), reader: FileReader(),
                 owner: container.bookmarkOwnerFile()),
-            now: { .now }, argon2Budget: { AutoFillLimits.currentArgon2Budget() })
+            now: { .now }, argon2Budget: { AutoFillLimits.currentArgon2Budget() },
+            backupStore: { AutoFillModel.backupStore(in: container) })
+    }
+
+    /// Backups made by the extension: in the app group's container (`Backups/<database
+    /// id>/`), which the app can reach too, or in the extension's own container when there
+    /// is no group.
+    nonisolated static func backupStore(in container: SharedContainer) -> BackupStore? {
+        if let directory = container.directory {
+            return BackupStore(root: directory.appending(path: "Backups", directoryHint: .isDirectory))
+        }
+        return try? BackupStore.standard()
     }
 
     init(
         settings: AppSettings, databases: [RecentDatabase], quickUnlockStore: any QuickUnlockStore,
         quickUnlockClient: any QuickUnlockClient, files: any AutoFillFileAccess,
         now: @escaping @Sendable () -> Date,
-        argon2Budget: @escaping @Sendable () -> UInt64 = { AutoFillLimits.argon2MemoryBudget }
+        argon2Budget: @escaping @Sendable () -> UInt64 = { AutoFillLimits.argon2MemoryBudget },
+        backupStore: @escaping @Sendable () -> BackupStore? = { nil }
     ) {
+        self.backupStore = backupStore
         self.settings = settings
         self.databases = settings.recentListEnabled ? databases.filter { $0.shared != nil } : []
         self.quickUnlockStore = quickUnlockStore
@@ -232,17 +404,55 @@ public final class AutoFillModel {
 
     // MARK: Request
 
-    /// Starts a request. With a single database it goes straight to its unlock form.
-    public func begin(mode: AutoFillMode, services: [AutoFillService]) {
+    /// Starts a password or one-time-code request. With a single database it goes straight
+    /// to its unlock form. `target` is the record the system picked from its identity store:
+    /// its database is selected and, once unlocked, its entry filled without the list.
+    public func begin(
+        mode: AutoFillMode, services: [AutoFillService], target: CredentialRecordID? = nil
+    ) {
         self.mode = mode
         self.services = services
+        self.target = target
         fillError = nil
+        failure = nil
         if isUnlocked {
             computeMatches()
             reloadEntries()
+        } else if let target, let database = databases.first(where: { $0.id == target.database }) {
+            select(database)
         } else if databases.count == 1, let only = databases.first {
             select(only)
         }
+    }
+
+    /// Starts a passkey sign-in: after unlock, the passkeys of the relying party (only
+    /// those in `allowedCredentials` when the site gave any), then the site's passwords.
+    /// With `target`, that entry's passkey signs in right after the unlock.
+    public func beginPasskeyAssertion(
+        _ request: PasskeyAssertionRequest, target: CredentialRecordID? = nil
+    ) {
+        assertion = request
+        registration = nil
+        begin(
+            mode: .passkey,
+            services: [AutoFillService(identifier: request.relyingParty, isURL: false)],
+            target: target)
+    }
+
+    /// Starts a passkey registration. Refused at once when the site accepts no ES256 key;
+    /// otherwise the user picks and unlocks a database, then a group, and the passkey is
+    /// made, saved, and only then handed to the system.
+    public func beginPasskeyRegistration(_ request: PasskeyRegistrationRequest) {
+        registration = request
+        assertion = nil
+        guard request.acceptsES256 else {
+            mode = .passkeyRegistration
+            refuse(.unsupportedAlgorithm)
+            return
+        }
+        begin(
+            mode: .passkeyRegistration,
+            services: [AutoFillService(identifier: request.relyingParty, isURL: false)])
     }
 
     /// Shows the unlock form of `database`.
@@ -260,10 +470,24 @@ public final class AutoFillModel {
         phase = .choosing
     }
 
-    /// The user cancelled the request.
+    /// The user cancelled the request, or closed the sheet after a failure (then the
+    /// system is told the request failed).
     public func cancel() {
+        guard !isSaving else { return }
+        let failure = failure
         lock()
-        onCancel?()
+        if let failure {
+            onFail?(failure)
+        } else {
+            onCancel?()
+        }
+    }
+
+    /// Ends the request with `failure`, shown in the sheet until the user closes it.
+    private func refuse(_ failure: AutoFillFailure) {
+        lock()
+        self.failure = failure
+        phase = .refused
     }
 
     // MARK: Unlock
@@ -296,7 +520,7 @@ public final class AutoFillModel {
                 let vault = try await offMain {
                     try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
                 }
-                adopt(vault, generation: generation)
+                adopt(vault, identity: snapshot.identity, generation: generation)
             } catch {
                 fail(error, generation: generation)
             }
@@ -335,7 +559,7 @@ public final class AutoFillModel {
                 let vault = try await offMain {
                     try client.open(bytes: bytes, material: material, cancel: token)
                 }
-                adopt(vault, generation: generation)
+                adopt(vault, identity: snapshot.identity, generation: generation)
             } catch VaultError.WrongKey {
                 fail(.quickUnlockFailed, generation: generation)
             } catch PlatformError.notFound {
@@ -366,11 +590,17 @@ public final class AutoFillModel {
         endAttempt()
         vault?.lock()
         vault = nil
+        fileIdentity = nil
+        createdEntryID = nil
         matchLevels = [:]
         suggested = []
         others = []
+        passkeys = []
+        groups = []
+        groupID = nil
         searchText = ""
         fillError = nil
+        failure = nil
         if phase == .unlocked { phase = .locked }
         unlockForm.reset()
         refreshQuickUnlockButton()
@@ -379,33 +609,180 @@ public final class AutoFillModel {
     // MARK: Fill
 
     /// The value to fill for `entry`: user name and password (references resolved), or the
-    /// current one-time code. Locks afterwards and passes the result to `onComplete`.
+    /// current one-time code. Locks afterwards and passes the result to `onComplete`. In a
+    /// passkey sign-in the entry rows are the site's passwords.
     public func choose(_ entry: AutoFillEntry) {
-        guard let result = fill(entryID: entry.id) else {
+        let result = mode == .passkey ? passwordResult(entry.id) : fill(entryID: entry.id)
+        guard let result else {
             fillError = String(localized: "This entry has nothing to fill.", bundle: .module)
             return
         }
-        lock()
-        onComplete?(result)
+        finish(with: result)
+    }
+
+    /// Signs in with `passkey` (passkey sign-in only). Locks afterwards and passes the
+    /// result to `onComplete`.
+    public func choose(_ passkey: AutoFillPasskey) {
+        guard let result = passkeyResult(passkey.id) else {
+            fillError = String(localized: "This passkey cannot be used.", bundle: .module)
+            return
+        }
+        finish(with: result)
     }
 
     /// The result for `entryID` in the current mode, without the list (the system asks for
     /// a known record while a vault is open). Nil when locked or the entry has nothing.
     public func fill(entryID: String) -> AutoFillResult? {
-        guard let vault, isUnlocked else { return nil }
+        guard vault != nil, isUnlocked else { return nil }
         switch mode {
-        case .password:
-            guard let password = try? vault.resolve(id: entryID, field: "Password") else {
-                return nil
-            }
-            let user = (try? vault.resolve(id: entryID, field: "UserName")) ?? Data()
-            return .password(
-                user: String(decoding: user, as: UTF8.self),
-                password: String(decoding: password, as: UTF8.self))
+        case .password: return passwordResult(entryID)
         case .oneTimeCode:
-            guard let code = try? vault.totp(id: entryID, at: now()) else { return nil }
+            guard let code = try? vault?.totp(id: entryID, at: now()) else { return nil }
             return .oneTimeCode(code.code)
+        case .passkey: return passkeyResult(entryID)
+        case .passkeyRegistration: return nil
         }
+    }
+
+    private func finish(with result: AutoFillResult) {
+        lock()
+        onComplete?(result)
+    }
+
+    private func passwordResult(_ entryID: String) -> AutoFillResult? {
+        guard let vault, isUnlocked,
+            let password = try? vault.resolve(id: entryID, field: "Password")
+        else { return nil }
+        let user = (try? vault.resolve(id: entryID, field: "UserName")) ?? Data()
+        return .password(
+            user: String(decoding: user, as: UTF8.self),
+            password: String(decoding: password, as: UTF8.self))
+    }
+
+    /// Signs the sign-in with the passkey of `entryID`, which must be one the request
+    /// allows (relying party, allowed credentials).
+    private func passkeyResult(_ entryID: String) -> AutoFillResult? {
+        guard let vault, isUnlocked, let request = assertion,
+            offeredPasskeys().contains(where: { $0.entryId == entryID }),
+            let signed = try? vault.passkeyAssert(
+                entryId: entryID, clientDataHash: request.clientDataHash,
+                nowUnix: now().unixSeconds)
+        else { return nil }
+        return .passkeyAssertion(
+            relyingParty: request.relyingParty, clientDataHash: request.clientDataHash,
+            assertion: signed)
+    }
+
+    private func offeredPasskeys() -> [PasskeyInfo] {
+        guard let vault, let request = assertion else { return [] }
+        let all = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
+        return PasskeyFilter.offered(
+            all, relyingParty: request.relyingParty, allowed: request.allowedCredentials)
+    }
+
+    // MARK: Registration
+
+    /// Makes the passkey in the chosen group, saves the database safely (D11) and, only
+    /// once the file holds it, hands the registration to the system. On a failure the file
+    /// is unchanged, `failure` says why, and nothing is handed over: the user can try again
+    /// or close the sheet (the system is then told the request failed).
+    public func registerPasskey() async {
+        guard mode == .passkeyRegistration, isUnlocked, !isSaving, let request = registration,
+            let vault, let database = selected, let shared = database.shared,
+            let identity = fileIdentity
+        else { return }
+        isSaving = true
+        failure = nil
+        defer { isSaving = false }
+
+        let entryID: String
+        if let created = createdEntryID {
+            entryID = created
+        } else {
+            guard let group = groupID ?? groups.first?.id else {
+                failure = .passkeyFailed
+                return
+            }
+            do {
+                let applied = try vault.apply(
+                    .createPasskey(
+                        groupId: group, entryId: nil, rpId: request.relyingParty,
+                        userName: request.userName, userHandle: request.userHandle),
+                    now: now())
+                guard let created = applied.createdId else { throw VaultError.NotFound }
+                entryID = created
+                createdEntryID = created
+            } catch {
+                failure = .passkeyFailed
+                return
+            }
+        }
+        let answer: PasskeyRegistration
+        do {
+            answer = try vault.passkeyRegistration(entryId: entryID)
+        } catch {
+            failure = .passkeyFailed
+            return
+        }
+
+        let keep = settings.backupCount
+        var backups: BackupPolicy?
+        if keep > 0 {
+            // Backups are on but cannot be kept: no replace (as in the app).
+            guard let store = backupStore() else {
+                failure = .saveFailed(.writeFailed)
+                return
+            }
+            backups = BackupPolicy(store: store, key: database.id.uuidString, keep: keep)
+        }
+        let budget = argon2Budget()
+        let result = await AutoFillSaver.save(
+            vault: vault, identity: identity, reference: shared, files: files, backups: backups,
+            now: now(), mayMerge: { Self.mayRunKdf(of: $0, budget: budget) })
+        // Locked meanwhile (the sheet went away): nothing is handed over.
+        guard self.vault === vault, phase == .unlocked else { return }
+        switch result {
+        case .failure(let saveFailure):
+            failure = .saveFailed(saveFailure)
+        case .success(let newIdentity):
+            fileIdentity = newIdentity
+            let record = PasskeyIdentityRecord(
+                record: CredentialRecordID(database: database.id, entry: entryID),
+                relyingParty: request.relyingParty, userName: request.userName,
+                credentialID: answer.credentialId, userHandle: request.userHandle)
+            finish(
+                with: .passkeyRegistration(
+                    relyingParty: request.relyingParty, clientDataHash: request.clientDataHash,
+                    registration: answer, identity: record))
+        }
+    }
+
+    /// After unlocking for a registration: refuse what cannot be saved here, else list the
+    /// groups.
+    private func prepareRegistration(_ vault: Vault, request: PasskeyRegistrationRequest) {
+        if (try? vault.info().needsUpgrade) == true {
+            refuse(.needsUpgrade)
+            return
+        }
+        let existing = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
+        if PasskeyFilter.holdsExcluded(existing, excluded: request.excludedCredentials) {
+            refuse(.excludedCredential)
+            return
+        }
+        let all = (try? vault.groups()) ?? []
+        groups = all.filter { !$0.isRecycleBin && !$0.inRecycleBin }.map {
+            AutoFillGroup(id: $0.id, path: $0.path.joined(separator: " › "))
+        }
+        let root = try? vault.info().rootGroupId
+        groupID = groups.first { $0.id == root }?.id ?? groups.first?.id
+    }
+
+    /// False when a file's key derivation is not to be run in the extension (an unusual
+    /// cost, or Argon2 memory above the budget): such a file is not merged here.
+    nonisolated private static func mayRunKdf(of bytes: Data, budget: UInt64) -> Bool {
+        guard let cost = try? kdfCost(bytes: bytes) else { return true }
+        if cost.unusual { return false }
+        return cost.family == .aesKdf || cost.memoryBytes <= budget
     }
 
     // MARK: Internals
@@ -447,17 +824,35 @@ public final class AutoFillModel {
         guard isCurrent(generation) else { throw CancellationError() }
     }
 
-    private func adopt(_ vault: Vault, generation: Int) {
+    private func adopt(_ vault: Vault, identity: FileIdentity, generation: Int) {
         guard isCurrent(generation) else {
             vault.lock()
             return
         }
         cancelToken = nil
         self.vault = vault
+        fileIdentity = identity
         phase = .unlocked
         unlockForm.reset()
+        if mode == .passkeyRegistration, let registration {
+            prepareRegistration(vault, request: registration)
+            return
+        }
         computeMatches()
         reloadEntries()
+        fillTarget()
+    }
+
+    /// The system picked a record from its identity store: fill it now, or say why not and
+    /// leave the list.
+    private func fillTarget() {
+        guard let target, let selected, target.database == selected.id else { return }
+        self.target = nil
+        if let result = fill(entryID: target.entry) {
+            finish(with: result)
+        } else {
+            fillError = String(localized: "The chosen login is no longer in this database.", bundle: .module)
+        }
     }
 
     private func fail(_ failure: UnlockFailure, generation: Int) {
@@ -509,9 +904,10 @@ public final class AutoFillModel {
     }
 
     private func reloadEntries() {
-        guard let vault else {
+        guard let vault, mode != .passkeyRegistration else {
             suggested = []
             others = []
+            passkeys = []
             return
         }
         let options = SearchOptions(hasOtp: mode == .oneTimeCode)
@@ -522,5 +918,20 @@ public final class AutoFillModel {
                 match: matchLevels[$0.id])
         }
         (suggested, others) = AutoFillRanking.split(rows)
+        guard mode == .passkey else {
+            passkeys = []
+            return
+        }
+        // A sign-in lists the site's passwords below its passkeys; the rest only on search.
+        if searchText.isEmpty { others = [] }
+        let titles = Dictionary(
+            summaries.map { ($0.id, $0.title ?? "") }, uniquingKeysWith: { first, _ in first })
+        let shown = Set(summaries.map(\.id))
+        passkeys = offeredPasskeys().filter { searchText.isEmpty || shown.contains($0.entryId) }
+            .map {
+                AutoFillPasskey(
+                    id: $0.entryId, title: titles[$0.entryId] ?? "", userName: $0.userName,
+                    relyingParty: $0.rpId, credentialID: $0.credentialId)
+            }
     }
 }

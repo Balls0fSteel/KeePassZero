@@ -36,9 +36,9 @@ limit is measured and documented.
 - [x] A. Core and FFI: passkey create and assert, KeePassXC fields, credential listing
       by relying party, identity export (no secrets); tests with WebAuthn vectors.
 - [x] B. Extension target, app group, unlock UI, password and one-time-code fill.
-- [ ] C. Passkey registration and assertion requests in the extension; saving new
+- [x] C. Passkey registration and assertion requests in the extension; saving new
       credentials through the safe-save path.
-- [ ] D. Identity store (opt-in) and its settings text; memory measurement of the
+- [x] D. Identity store (opt-in) and its settings text; memory measurement of the
       extension unlock; docs.
 - [ ] Reviews (Codex security, Gemini UI); fixes; hand checks for the owner.
 
@@ -48,6 +48,9 @@ limit is measured and documented.
 |---|---|---|
 | A. Passkeys in core and FFI | Claude Opus | done, reviewed, committed |
 | B. Extension target, unlock, password and code fill | Claude Opus | done, reviewed, committed |
+| C. Passkey sign-in and registration in the extension | Claude Opus | done, reviewed, committed |
+| D. Identity store (opt-in) | Claude Sonnet | done, reviewed, committed |
+| Passkey engine review | Codex | 4 findings, all fixed |
 
 ## Findings
 
@@ -76,5 +79,17 @@ limit is measured and documented.
   group container, and a plain bookmark (valid until restart) as a fallback. With the
   recent list off the extension offers nothing. Ad-hoc builds embed the extension, but
   macOS runs it only team-signed.
+- **Saving new passwords from AutoFill is not possible on the Mac:** the save-password
+  request API (`ASSavePasswordRequest`) is iOS/visionOS 26.2 only in the macOS 27.3 SDK.
+  Noted for the iPhone extension (M9).
+- **Saving from the extension** (passkey registration): same D11 path as the app, never
+  upgrades a 3.1 file, merges a file changed meanwhile once and retries; backups go to the
+  group container's `Backups/<database id>/`. The site hears of the passkey only after the
+  file holds it. If the sheet closes mid-save, the passkey may be in the file without the
+  site knowing (harmless, removable).
+- A passkey made in the extension goes into the system identity store at once (setting
+  on), but the app's per-database list learns of it only at that database's next unlock
+  or save; a replace caused by another database in between drops the suggestion until
+  then.
 
 ## Hand checks for the owner
