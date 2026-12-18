@@ -2,6 +2,36 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_223157_1797629517: Security review of the new code, and its fixes
+
+A read-only Sonnet review of today's browser, hardware-key, budget, merge and Windows
+code found one high and several medium issues. Two workers fixed them with
+regression tests (eight of which failed on the old code).
+
+- **High (rule 1):** browser edits reached the vault before the editor knew, so a lock
+  or a merge in flight could drop them. Dirtiness is now read live from the vault
+  revision at lock, close, quit, save and merge. A gate refuses browser requests
+  while an editor closes, and requests already running are waited for and saved.
+- **Browser:** fills, updates and one-time codes match only the host the consent
+  names (Domain level leaked sibling subdomains). Saving `{REF:` values is refused,
+  and existing references fill as literal text. One-time codes need the page URL
+  and a matching entry. The consent site uses the matcher's own URL parser. The
+  session re-checks the paired key on every use and keeps its nonce memory across
+  key exchanges. Decrypted messages are wiped after use.
+- **Mac socket:** the peer must be the bundled proxy (path, and the team signature
+  in signed builds). There are limits on clients and open prompts. The socket is
+  bound in a private folder, another live server's socket is never unlinked, and
+  prompts name the asking app. Unverified extension IDs show a warning.
+- **Hardware keys:** before the first save of a session, the device must answer the
+  open-time challenge as it did at open, so a swapped key cannot silently re-key the
+  file (`HardwareKeyMismatch`). Argon2 salts other than 32 bytes are refused.
+- **Engine:** gunzip charges the budget before it allocates, and the inner-header
+  copy is charged.
+- Open, for the Windows lane: attachment Save as can overwrite the database, and a
+  failed edit can leave an empty entry in memory.
+- 572 Rust tests plus 9 slow, fmt, Clippy, 15 + 76 + 184 Swift tests (the socket and
+  UI suites three more times), unsigned Debug app build.
+
 ## 2026-12-18_220922_1797628162: Road to 1.0, wave 4
 
 - **M8 on the Mac:** the proxy computes its socket path from the app group set at build
