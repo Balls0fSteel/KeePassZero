@@ -20,8 +20,8 @@ Details: [M4 work file](docs/work/m4-mac-read.md).
 **Next steps:**
 
 1. **Owner:** run the M4 hand checks in the [work file](docs/work/m4-mac-read.md#hand-checks-for-the-owner)
-   (tabs, keyboard, clipboard, sleep and screen lock, Touch ID with a team, VoiceOver).
-   Touch ID needs a one-time signing setup; the steps are there.
+   (tabs, keyboard, clipboard, sleep and screen lock, VoiceOver). The Touch ID check
+   waits for a community tester with Touch ID hardware; a team-signed build exists.
 2. Then M5 (Mac app, edit): editing, safe save through file coordination, history,
    generator UI, database settings.
 3. Make fixtures with KeePassXC's desktop app: KDBX 4 defaults, custom icons, passkeys.

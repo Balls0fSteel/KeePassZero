@@ -149,7 +149,7 @@ needs `-allowProvisioningUpdates` with an App Store Connect API key.
 | 8 | Idle | Settings: lock after 1 minute. Leave the Mac alone for about 75 s: locked. | |
 | 9 | Screen capture | Settings > Security > "Hide windows from screenshots": Shift-Command-5 shows the window blank. | |
 | 10 | Touch ID, ad hoc | Without a team: File > "Use Touch ID for This Database" is off and says why. | |
-| 11 | Touch ID, signed | With a team: turn it on, lock, click the tab: Touch ID is offered. Cancel: the password form stays. Unlock with Touch ID: instant. After 7 days (or set 1 day and change the clock): the password is asked. Enrol a new finger: Touch ID no longer opens it. | |
+| 11 | Touch ID, signed | With a team: turn it on, lock, click the tab: Touch ID is offered. Cancel: the password form stays. Unlock with Touch ID: instant. After 7 days (or set 1 day and change the clock): the password is asked. Enrol a new finger: Touch ID no longer opens it. || Deferred: the owner has no Touch ID hardware; to be checked by a community tester (signed build exists). |
 | 12 | Recent list | Quit, move the database file in Finder, start: the recent entry still opens it. | |
 | 13 | VoiceOver | Command-F5, move through welcome, unlock form, sidebar, table, detail, settings: every control is announced with a name; the tab says "Locked"; copying says "Password copied". | |
 | 14 | Full Keyboard Access | System Settings > Accessibility > Keyboard > Full Keyboard Access on; Tab reaches every control. | |
