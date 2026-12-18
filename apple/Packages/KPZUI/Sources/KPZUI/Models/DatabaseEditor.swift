@@ -10,8 +10,11 @@ import Observation
 
 /// Why the last save did not happen. No paths or values (AGENTS.md rule 4).
 public enum SaveFailure: Sendable, Equatable {
-    /// The sandbox refuses writing: the file was opened read-only (M4 bookmark).
+    /// The file refuses writing: locked in Finder, or no write permission.
     case readOnly
+    /// The file accepts writes but this app was given read access only (a bookmark from
+    /// the read-only M4 build): choosing the file again gives write access.
+    case noWriteAccess
     /// The file is gone (moved away or deleted).
     case fileMissing
     /// The file was changed elsewhere with other credentials: it cannot be merged.
@@ -231,7 +234,7 @@ public final class DatabaseEditor {
             } catch PlatformError.fileMissing {
                 return fail(.fileMissing)
             } catch PlatformError.accessDenied {
-                return fail(.readOnly)
+                return fail(services.files.writeAccess(url) == .readOnlyGrant ? .noWriteAccess : .readOnly)
             } catch {
                 return fail(.writeFailed)
             }
@@ -242,6 +245,32 @@ public final class DatabaseEditor {
     private func fail(_ failure: SaveFailure) -> Bool {
         lastFailure = failure
         return false
+    }
+
+    // MARK: Write access
+
+    /// Takes a file the user chose again to give the app write access (the session makes
+    /// a read-write bookmark and tells the recent list and AutoFill). False when it is
+    /// another file. Set by the session.
+    @ObservationIgnored var grantWriteAccess: (@MainActor (URL) -> Bool)?
+
+    /// The folder of the database file, for the panel that chooses it again.
+    var fileFolder: URL? { (try? location())?.deletingLastPathComponent() }
+
+    /// Says at once, before any edit, when the app may only read the file although the
+    /// file itself accepts writes (a bookmark from the read-only M4 build), so the user
+    /// can choose it again before an edit is refused.
+    func checkWriteAccess() {
+        guard lastFailure == nil, let url = try? location() else { return }
+        if services.files.writeAccess(url) == .readOnlyGrant { lastFailure = .noWriteAccess }
+    }
+
+    /// The user chose the file again (`grantWriteAccess` said yes): clears the refusal
+    /// and saves what waits.
+    func writeAccessGranted() {
+        guard lastFailure == .noWriteAccess || lastFailure == .readOnly else { return }
+        lastFailure = nil
+        if hasUnsavedChanges { Task { _ = await save() } }
     }
 
     /// nil when backups are off; throws when they are on but the store is unavailable.

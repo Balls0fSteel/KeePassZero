@@ -55,7 +55,7 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
         groupsUpdated: 0, groupsMoved: 0, groupsDeleted: 0, historyAdded: 1, deletedRecords: 0,
         metaUpdated: false, skippedAmbiguous: 0, changed: true, needsWriteBack: false, revision: 3)
     let failures: [SaveFailure] = [
-        .readOnly, .fileMissing, .otherCredentials, .cannotMerge, .writeFailed,
+        .readOnly, .noWriteAccess, .fileMissing, .otherCredentials, .cannotMerge, .writeFailed,
     ]
     let banners = VStack(spacing: 0) {
         KeptChangesBanner(

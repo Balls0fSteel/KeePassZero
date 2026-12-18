@@ -1141,6 +1141,12 @@
     "database details updated": {},
     "fill from “%@”": {},
     "save a passkey in “%@”": {},
-    "unlock “%@”": {}
+    "unlock “%@”": {},
+    "Allow Saving…": {},
+    "That is another file": {},
+    "Choose this database's own file to allow saving it.": {},
+    "Changes are not saved: the database file is locked or read-only on disk (for example Locked in the Finder's Get Info window). Unlock it there, then edit again.": {},
+    "KeePassZero may only read this file, because an earlier version opened it, so changes cannot be saved. Choose the file again to allow saving.": {},
+    "AutoFill cannot write to this database. In KeePassZero, choose File > Open and pick the database file again (or unlock it in the Finder if it is locked there), then try again. The passkey was not saved.": {}
   }
 }

@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_153944_1797604784: Mac AutoFill live; read-only access from M4 fixed
+
+- First live AutoFill run (team-signed build in /Applications): the extension is
+  listed and fills a password in Safari. System Settings lists a provider only when
+  the containing app also has the AutoFill credential-provider entitlement.
+- Passkey saving was refused for a database first opened by the read-only M4 build:
+  its kept bookmark (and so the one shared with AutoFill) grants reading only. The
+  app now tells that apart from a file locked on disk (`FileWriteAccess`), says so at
+  unlock with **Allow Saving…**, and choosing the file again (the banner, or File >
+  Open on an open database) stores a read-write bookmark, refreshes AutoFill's and
+  saves what waits. The extension's message points to File > Open.
+- Signing moved to a development certificate in the login keychain (no unlock step).
+- KPZPlatform 63 and KPZUI 170 tests pass; signed Debug build verified.
+
 ## 2026-12-18_151336_1797603216: Windows merges across locks and restarts
 
 - Keep a verified encrypted checkpoint per path. After successful KDBX 4

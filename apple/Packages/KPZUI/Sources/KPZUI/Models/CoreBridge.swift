@@ -41,12 +41,16 @@ protocol DatabaseFileAccess: Sendable {
     /// Bookmarks the AutoFill extension can resolve, for the file of the app's bookmark
     /// `bookmark`; nil when there is no app group or the system refuses.
     func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference?
+    /// Whether the file may be written, and if not, whether choosing it again would help.
+    func writeAccess(_ url: URL) -> FileWriteAccess
 }
 
 extension DatabaseFileAccess {
     func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
         nil
     }
+
+    func writeAccess(_ url: URL) -> FileWriteAccess { .writable }
 
     func makeBookmark(for url: URL) -> Data? { makeBookmark(for: url, readWrite: false) }
 
@@ -69,6 +73,12 @@ struct PlatformFileAccess: DatabaseFileAccess {
         return try? bookmarks.withAccess(to: url) {
             bookmarks.makeSharedReference(for: url, readWrite: readWrite, owner: sharedOwner)
         }
+    }
+
+    func writeAccess(_ url: URL) -> FileWriteAccess {
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return FileWriteAccess.of(url)
     }
 
     func read(_ url: URL) async throws -> Data {

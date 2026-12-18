@@ -31,6 +31,17 @@ final class FakeFileAccess: DatabaseFileAccess {
 
     var reads: Int { state.withLock { $0.reads } }
 
+    /// Paths this "process" may only read although the file accepts writes (a read-only
+    /// bookmark from the M4 build): saves are refused, and a read-write bookmark made for
+    /// the path (the user chose it again) lifts it.
+    private let readOnlyGrants = Mutex<Set<String>>([])
+    func grantReadOnly(_ url: URL) { readOnlyGrants.withLock { _ = $0.insert(url.path) } }
+    private func isReadOnlyGrant(_ url: URL) -> Bool { readOnlyGrants.withLock { $0.contains(url.path) } }
+
+    func writeAccess(_ url: URL) -> FileWriteAccess {
+        isReadOnlyGrant(url) ? .readOnlyGrant : FileWriteAccess.of(url)
+    }
+
     /// Every read waits this long first (to catch an unlock in flight).
     func setDelay(_ delay: Duration?) { state.withLock { $0.delay = delay } }
 
@@ -43,7 +54,10 @@ final class FakeFileAccess: DatabaseFileAccess {
         return try Data(contentsOf: url)
     }
 
-    func makeBookmark(for url: URL, readWrite: Bool) -> Data? { Data(url.path.utf8) }
+    func makeBookmark(for url: URL, readWrite: Bool) -> Data? {
+        if readWrite { readOnlyGrants.withLock { _ = $0.remove(url.path) } }
+        return Data(url.path.utf8)
+    }
 
     /// The shared bookmark is the path too (plain), as the AutoFill fakes read it.
     func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
@@ -66,7 +80,8 @@ final class FakeFileAccess: DatabaseFileAccess {
         verify: @escaping @Sendable (Data) async throws -> Void,
         backups: BackupPolicy?, watcher: FileChangeWatcher?
     ) async throws -> FileIdentity {
-        try await DatabaseFileWriter().save(
+        if isReadOnlyGrant(url) { throw PlatformError.accessDenied }
+        return try await DatabaseFileWriter().save(
             data: data, to: url, expected: expected, verify: verify, backups: backups,
             presenter: watcher)
     }

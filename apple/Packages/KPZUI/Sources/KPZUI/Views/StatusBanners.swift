@@ -9,6 +9,8 @@ import SwiftUI
 /// The banners of one unlocked database, newest concern first.
 public struct EditorStatusBanners: View {
     let editor: DatabaseEditor
+    @State private var choosingFile = false
+    @State private var choseOtherFile = false
     /// The file has no header hash (KDBX 3.1): the upgrade question warns about it.
     let missingHeaderHash: Bool
     public init(editor: DatabaseEditor) {
@@ -32,11 +34,23 @@ public struct EditorStatusBanners: View {
                     upgrade: {
                         editor.allowUpgrade = true
                         Task { await editor.save() }
-                    })
+                    },
+                    chooseFile: { choosingFile = true })
             }
             if let merge = editor.lastMerge {
                 MergeBanner(report: merge, dismiss: editor.dismissMergeNotice)
             }
+        }
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
+            // A cancelled picker changes nothing; another file is refused with a word.
+            guard case .success(let url) = result else { return }
+            if editor.grantWriteAccess?(url) != true { choseOtherFile = true }
+        }
+        .fileDialogDefaultDirectory(editor.fileFolder)
+        .alert(Text(L("That is another file")), isPresented: $choseOtherFile) {
+            Button(L("OK"), role: .cancel) {}
+        } message: {
+            Text(L("Choose this database's own file to allow saving it."))
         }
         .animation(.default, value: editor.lastFailure)
         .animation(.default, value: editor.lastMerge)
@@ -78,6 +92,7 @@ struct SaveFailureBanner: View {
     let isSaving: Bool
     let retry: () -> Void
     let upgrade: () -> Void
+    var chooseFile: () -> Void = {}
 
     var body: some View {
         if failure == .needsUpgrade {
@@ -93,7 +108,10 @@ struct SaveFailureBanner: View {
                 symbol: "exclamationmark.triangle.fill", tint: .red,
                 message: Text(Self.message(failure))
             ) {
-                if failure != .readOnly {
+                if failure == .noWriteAccess {
+                    Button(L("Allow Saving…"), action: chooseFile)
+                        .disabled(isSaving)
+                } else if failure != .readOnly {
                     Button(L("Try Again"), action: retry)
                         .disabled(isSaving)
                 }
@@ -111,7 +129,9 @@ struct SaveFailureBanner: View {
     static func message(_ failure: SaveFailure) -> LocalizedStringResource {
         switch failure {
         case .readOnly:
-            L("Changes are not saved: this database was opened read-only. Close the tab and open the file again with File > Open to allow saving.")
+            L("Changes are not saved: the database file is locked or read-only on disk (for example Locked in the Finder's Get Info window). Unlock it there, then edit again.")
+        case .noWriteAccess:
+            L("KeePassZero may only read this file, because an earlier version opened it, so changes cannot be saved. Choose the file again to allow saving.")
         case .fileMissing:
             L("Changes are not saved: the database file was moved or deleted. Your changes are kept until the database locks.")
         case .otherCredentials:

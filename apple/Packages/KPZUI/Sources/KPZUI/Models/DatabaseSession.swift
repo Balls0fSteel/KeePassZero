@@ -59,7 +59,8 @@ public final class DatabaseSession: Identifiable {
     @ObservationIgnored private var fullUnlockAt: Date?
     /// The tab was closed: the session never unlocks again.
     @ObservationIgnored private(set) var isClosed = false
-    /// Told when the remembered key file changes (the app updates the recent list).
+    /// Told when the remembered key file or the database's bookmark changes (the app
+    /// updates the recent list and the bookmarks AutoFill uses).
     @ObservationIgnored var onKeyFileBookmarkChange: (@MainActor (DatabaseSession) -> Void)?
 
     private enum AttemptKind {
@@ -420,6 +421,21 @@ public final class DatabaseSession: Identifiable {
         pendingIdentity = identity
     }
 
+    /// The user chose this database's file again (File > Open, or the banner's Allow
+    /// Saving): keeps a read-write bookmark for it, tells the recent list and AutoFill, and
+    /// saves what waits. False when `url` is another file or no bookmark could be made.
+    @discardableResult
+    func grantWriteAccess(to url: URL) -> Bool {
+        guard refers(to: url),
+            let fresh = services.files.makeBookmark(for: url, readWrite: true)
+        else { return false }
+        bookmark = fresh
+        fileURL = url
+        onKeyFileBookmarkChange?(self)
+        editor?.writeAccessGranted()
+        return true
+    }
+
     /// The database file's URL, from the bookmark when there is one.
     private func resolveLocation() throws -> URL {
         if let bookmark {
@@ -472,9 +488,11 @@ public final class DatabaseSession: Identifiable {
             guard let self, let vault, self.vault === vault else { return }
             Task { await self.refreshIdentities() }
         }
+        editor.grantWriteAccess = { [weak self] url in self?.grantWriteAccess(to: url) ?? false }
         self.editor = editor
         editor.startWatching()
         editor.findKeptChanges()
+        editor.checkWriteAccess()
         state = .unlocked
         unlockForm.reset()
         Task { await refreshIdentities() }

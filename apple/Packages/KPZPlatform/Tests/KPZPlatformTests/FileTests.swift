@@ -107,3 +107,25 @@ import Testing
         try store.withAccess(to: missing) { try Data(contentsOf: missing) }
     }
 }
+
+@Test func writeAccessTellsLockedFilesFromWritableOnes() throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("db.kdbx")
+    try Data([1, 2, 3]).write(to: file)
+    #expect(FileWriteAccess.of(file) == .writable)
+
+    // Finder's Locked: refused for everyone, choosing the file again would not help.
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file.path)
+    #expect(FileWriteAccess.of(file) == .lockedFile)
+    try FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+
+    // No write permission for the owner.
+    try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: file.path)
+    #expect(FileWriteAccess.of(file) == .lockedFile)
+    try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+
+    // A file that is not there cannot be fixed by choosing it again either.
+    #expect(FileWriteAccess.of(dir.appendingPathComponent("gone.kdbx")) == .lockedFile)
+    // `.readOnlyGrant` needs a sandbox; the signed app's hand check covers it.
+}

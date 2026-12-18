@@ -124,9 +124,9 @@ Finding (check 6, first try): "AutoFill cannot write" came from a recent-list en
 opened by the M4 build, whose bookmark grants read access only (M4 asked for read-only;
 opening from the recent list reuses the stored bookmark). The app is refused writes to it
 too (sandbox log), so the shared bookmark the extension gets is read-only as well.
-Workaround: open the file once with File > Open, which stores a read-write bookmark. Open
-item: when a recent bookmark turns out read-only, the app should offer to choose the file
-again instead of failing on save (and the extension's message should say File > Open).
+Fixed: the app says so at unlock and offers **Allow Saving…** (or File > Open on the open
+database), which stores a read-write bookmark and refreshes AutoFill's; a file locked on
+disk gets its own message.
 
 | # | Check | Steps | Result |
 |---|---|---|---|

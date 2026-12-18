@@ -309,3 +309,52 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(try backups.restore(copy, key: key) == original)
     session.lock()
 }
+
+@MainActor
+@Test func aReadOnlyGrantIsShownAtUnlockAndChoosingTheFileAgainSaves() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    t.app.services.backupStore = { backups }
+    t.app.settings.autoSave = false
+    let session = t.app.open(url: url)
+    // As a bookmark kept from the read-only M4 build: readable, not writable.
+    t.files.grantReadOnly(url)
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    let editor = try #require(session.editor)
+    #expect(editor.lastFailure == .noWriteAccess)  // said at once, before any edit
+
+    try addEntry(editor, title: "Waiting Entry")
+    #expect(!(await editor.save()))
+    #expect(editor.lastFailure == .noWriteAccess)
+    #expect(!(try titles(in: url).contains("Waiting Entry")))
+
+    // Another file is refused and changes nothing.
+    let other = url.deletingLastPathComponent().appending(path: "other.kdbx")
+    try FileManager.default.copyItem(at: url, to: other)
+    #expect(editor.grantWriteAccess?(other) == false)
+    #expect(editor.lastFailure == .noWriteAccess)
+
+    // File > Open on the same file renews the bookmark and saves what waits.
+    #expect(t.app.open(url: url) === session)
+    let saved = await waitFor { editor.hasUnsavedChanges ? nil : true }
+    #expect(saved == true)
+    #expect(editor.lastFailure == nil)
+    #expect(try titles(in: url).contains("Waiting Entry"))
+    session.lock()
+}
+
+@MainActor
+@Test func aLockedFileIsReadOnlyNotAMissingGrant() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    #expect(editor.lastFailure == nil)
+    try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: url.path)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: url.path) }
+    try addEntry(editor, title: "Refused")
+    #expect(!(await editor.save()))
+    #expect(editor.lastFailure == .readOnly)
+    session.lock()
+}

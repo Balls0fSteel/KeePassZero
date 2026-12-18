@@ -131,7 +131,12 @@ public final class AppModel {
     /// Makes a bookmark and records the file in the recent list when that is on.
     @discardableResult
     public func open(url: URL) -> DatabaseSession {
-        if let open = sessions.first(where: { $0.refers(to: url) }) { return open }
+        // Choosing an open database again renews its access: a bookmark from the read-only
+        // M4 build becomes read-write (for the app and for AutoFill).
+        if let open = sessions.first(where: { $0.refers(to: url) }) {
+            open.grantWriteAccess(to: url)
+            return open
+        }
         let bookmark = services.files.makeBookmark(for: url, readWrite: true)
         let known = recents.items.first { recent in
             guard let resolved = try? services.files.resolve(recent.bookmark) else {
@@ -139,7 +144,10 @@ public final class AppModel {
             }
             return sameFile(resolved.url, url)
         }
-        if let known, let open = sessions.first(where: { $0.id == known.id }) { return open }
+        if let known, let open = sessions.first(where: { $0.id == known.id }) {
+            open.grantWriteAccess(to: url)
+            return open
+        }
         let session = DatabaseSession(
             id: known?.id ?? UUID(), displayName: url.deletingPathExtension().lastPathComponent,
             fileURL: url, bookmark: bookmark, keyFileBookmark: known?.keyFileBookmark,

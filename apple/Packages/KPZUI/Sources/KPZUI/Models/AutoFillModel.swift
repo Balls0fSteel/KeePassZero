@@ -124,8 +124,8 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "This database uses an older format. Save it once in KeePassZero, then try again.", bundle: .module)
         case .passkeyFailed:
             String(localized: "The passkey could not be made.", bundle: .module)
-        case .saveFailed(.readOnly):
-            String(localized: "AutoFill cannot write to this database. Open it once in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.readOnly), .saveFailed(.noWriteAccess):
+            String(localized: "AutoFill cannot write to this database. In KeePassZero, choose File > Open and pick the database file again (or unlock it in the Finder if it is locked there), then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.fileMissing):
             String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.otherCredentials):
