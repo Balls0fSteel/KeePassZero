@@ -1,0 +1,44 @@
+name: Windows package
+
+# Builds the portable executables and unsigned MSIX packages (D22). Manual runs and version
+# tags only. Nothing is published and no secret is used: the Store signs the MSIX, and a
+# GitHub release is made by hand from the artifact.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  package:
+    name: Package x64 and ARM64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain and both Windows targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, hash and package
+        shell: pwsh
+        run: ./tools/windows/package.ps1 -Bundle
+      - name: Check hashes
+        shell: pwsh
+        run: |
+          Get-Content dist/SHA256SUMS | ForEach-Object {
+            $hash, $name = $_ -split '  ', 2
+            $actual = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
+            if ($actual -ne $hash) { throw "Hash mismatch for $name" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keepasszero-windows-dist
+          path: dist/
+          if-no-files-found: error

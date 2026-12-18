@@ -1,0 +1,51 @@
+# Windows release (D22)
+
+Goal: ship the Windows client with 1.0 through the Microsoft Store (MSIX, signed by the
+Store) and as portable executables with `SHA256SUMS` on GitHub Releases.
+
+Done when: a Store submission passed certification, and a GitHub release holds both
+executables and `SHA256SUMS`. Every step below needs the owner's word; no agent registers
+accounts, submits, tags or publishes.
+
+How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
+`tools/windows/package.ps1` makes `dist/` (portable exe, `SHA256SUMS`) and `dist/store/`
+(MSIX per architecture, optional bundle). The `windows-package.yml` workflow does the same
+on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
+
+## Before either release
+
+- [ ] Windows hand checks from [WINDOWS-MANUAL-TESTS.md](../WINDOWS-MANUAL-TESTS.md) pass
+      on x64 and on ARM64 (the Store package is the one people will run).
+- [ ] Version in the workspace `Cargo.toml` is the release version; CHANGELOG entry written.
+- [ ] A packaged build from a clean checkout started and unlocked the demo database.
+
+## Microsoft Store checklist (owner)
+
+- [ ] Partner Center developer account (individual or company; the owner's registration
+      and fee).
+- [ ] Reserve the app name (for example "KeePassZero").
+- [ ] Copy the **Product identity** values (Package/Identity/Name, Package/Identity/Publisher,
+      Publisher display name) into an untracked `packaging/windows/store-identity.local.json`
+      (`Name`, `Publisher`, `PublisherDisplayName`) or the `KPZ_MSIX_*` variables. They are
+      never committed.
+- [ ] Build with the identity: `tools/windows/package.ps1 -Bundle`; upload
+      `dist/store/KeePassZero-<version>.msixbundle` (or the per-architecture `.msix` files).
+- [ ] Age rating questionnaire (no user-generated content, no network, no purchases).
+- [ ] Privacy policy URL: the app collects, stores and sends nothing (D1). The policy text
+      says exactly that; the owner hosts it at a URL of their choosing.
+- [ ] Store listing: description, category (Utilities & tools or Productivity), screenshots
+      from the demo database only (metadata stripped; check window titles, taskbar and file
+      dialogs for paths and names), the license (PolyForm Noncommercial 1.0.0).
+- [ ] Declare the `runFullTrust` restricted capability with its justification (a classic
+      desktop app packaged as MSIX).
+- [ ] Submit for certification; fix findings; publish when it passes.
+
+## GitHub release checklist (owner)
+
+- [ ] Tag `v<version>` on the release commit (the owner pushes the tag).
+- [ ] Wait for the `Windows package` workflow; download `keepasszero-windows-dist`.
+- [ ] Check the hashes with `Get-FileHash` against `SHA256SUMS`.
+- [ ] Create the release; attach only `keepasszero-windows-<version>-x64.exe`,
+      `-arm64.exe` and `SHA256SUMS`. Do not attach the MSIX files (Store only).
+- [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
+      Store link, that the app never checks for updates (D1).

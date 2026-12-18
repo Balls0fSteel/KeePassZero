@@ -59,3 +59,8 @@ __pycache__/
 
 # Local app builds (docs/work/m4-mac-read.md hand checks)
 /build/
+
+# Windows packaging output (tools/windows/package.ps1)
+/packaging/windows/build/
+# Local Store identity (Partner Center values never enter Git)
+/packaging/windows/*.local.*

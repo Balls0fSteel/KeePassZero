@@ -250,6 +250,69 @@ hidden window without sending input to another app or changing the clipboard.
 CI runs noninteractive session, store, crash policy and save tests and builds
 the executable. Run the full client tests on a logged-in desktop as above.
 
+## Packaging
+
+Two artifacts per architecture (D22). Both come from one script, run from the
+repository root in PowerShell 7 or Windows PowerShell 5.1:
+
+```powershell
+.\tools\windows\package.ps1            # x64 and ARM64, portable exe and MSIX
+.\tools\windows\package.ps1 -Arch x64 -SkipMsix
+.\tools\windows\package.ps1 -Bundle    # also one .msixbundle
+```
+
+It builds with `--locked` and the path-remapping flags above (plus `/PDBALTPATH`, so the
+debug directory holds only a file name), copies the executables to
+`dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe`, writes
+`dist\SHA256SUMS` (`sha256sum` format) and scans every shipped file for the builder's user
+name and home path. A match fails the run. The MSIX packages land in
+`dist\store\` and need `makeappx.exe` from the Windows SDK. `dist\` and
+`packaging\windows\build\` are untracked. The GitHub workflow `windows-package.yml` runs
+the same script on manual dispatch and `v*` tags and uploads `dist\` as an artifact. It
+publishes nothing.
+
+**Verify a download.** In PowerShell, in the folder of the files:
+
+```powershell
+Get-Content SHA256SUMS
+(Get-FileHash -Algorithm SHA256 .\keepasszero-windows-<version>-x64.exe).Hash
+```
+
+The hash must equal the one in `SHA256SUMS`, compared case-insensitively. The portable
+executable is unsigned, so Windows SmartScreen warns on first start ("Windows protected
+your PC"). Choose **More info**, then **Run anyway**, only after the hash matches. The
+Microsoft Store package is signed by the Store and does not show this warning.
+
+**The Store identity.** `packaging\windows\AppxManifest.xml` is a template with
+placeholders. Partner Center's identity values (package name, publisher, publisher
+display name) are passed with `-IdentityName`, `-Publisher`, `-PublisherDisplayName`, the
+variables `KPZ_MSIX_NAME`, `KPZ_MSIX_PUBLISHER` and `KPZ_MSIX_PUBLISHER_DISPLAY_NAME`, or an
+untracked `packaging\windows\store-identity.local.json`
+(`{"Name": "...", "Publisher": "CN=...", "PublisherDisplayName": "..."}`). Never commit
+them. Without them the package carries `Placeholder` values and cannot be submitted.
+
+**Testing an MSIX on a machine.** The package is unsigned. Either install it unsigned
+where the PowerShell on that Windows build supports it
+(`(Get-Command Add-AppxPackage).Parameters.ContainsKey('AllowUnsigned')`; then
+`Add-AppxPackage -Path <msix> -AllowUnsigned`, which may need Developer Mode), or sign a
+copy with a throwaway certificate. Create the certificate locally, never commit it, and
+remove it afterwards. The publisher in the certificate subject must equal the package's
+`Publisher`:
+
+```powershell
+$cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Placeholder" `
+  -KeyUsage DigitalSignature -FriendlyName "KPZ test" -CertStoreLocation Cert:\CurrentUser\My `
+  -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+# Trusting it installs it in the machine store (administrator): a test machine only.
+Export-Certificate -Cert $cert -FilePath $env:TEMP\kpz-test.cer
+Import-Certificate -FilePath $env:TEMP\kpz-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+signtool sign /fd SHA256 /sha1 $cert.Thumbprint .\copy-of.msix
+Add-AppxPackage .\copy-of.msix
+# Clean up: Remove-AppxPackage, delete the certificate from both stores.
+```
+
+The owner's release steps are in [work/windows-release.md](work/windows-release.md).
+
 ## Boundaries
 
 Databases are limited to 512 MiB and key files to 16 MiB. The preview refuses
@@ -258,5 +321,5 @@ clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
 Moving groups, emptying the recycle bin, undo, editing one-time-code and passkey fields, in-place attachment replacement, multiple
-tabs, Windows Hello, browser integration and signed packaging remain open. No Windows release
-date or distribution channel has been selected.
+tabs, Windows Hello and browser integration remain open. Distribution is decided (D22): the
+Microsoft Store and a portable executable on GitHub; no release has been published yet.

@@ -1,0 +1,195 @@
+<#
+.SYNOPSIS
+  Builds the KeePassZero Windows client and packages it (D22): portable executables with
+  SHA256SUMS for GitHub, and unsigned MSIX packages for the Microsoft Store.
+
+.DESCRIPTION
+  Run from anywhere; the repository root is found from this script. Works in PowerShell 7
+  and Windows PowerShell 5.1. Needs the MSVC Rust toolchain with the x86_64 and aarch64
+  targets, the Visual C++ build tools and the Windows SDK (makeappx.exe).
+
+  Output (untracked):
+    dist\keepasszero-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
+    dist\store\KeePassZero-<version>-<arch>.msix (and .msixbundle with -Bundle)
+
+  The Store identity (Partner Center "Product identity") is never tracked. Pass it as
+  parameters, environment variables (KPZ_MSIX_NAME, KPZ_MSIX_PUBLISHER,
+  KPZ_MSIX_PUBLISHER_DISPLAY_NAME) or in an untracked
+  packaging\windows\store-identity.local.json with keys Name, Publisher, PublisherDisplayName.
+  Without it the MSIX gets obvious placeholders and cannot be submitted.
+
+.EXAMPLE
+  pwsh tools\windows\package.ps1
+  pwsh tools\windows\package.ps1 -Arch x64 -SkipMsix
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('x64', 'arm64')][string[]]$Arch = @('x64', 'arm64'),
+    [string]$OutDir,
+    [string]$IdentityName,
+    [string]$Publisher,
+    [string]$PublisherDisplayName,
+    [switch]$SkipMsix,
+    [switch]$Bundle,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+if (-not $OutDir) { $OutDir = Join-Path $root 'dist' }
+$targets = @{ x64 = 'x86_64-pc-windows-msvc'; arm64 = 'aarch64-pc-windows-msvc' }
+
+# --- version from the workspace manifest -------------------------------------------------
+$cargoToml = Get-Content -Raw (Join-Path $root 'Cargo.toml')
+if ($cargoToml -notmatch '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"(\d+)\.(\d+)\.(\d+)[^"]*"') {
+    throw 'Cannot read the workspace version from Cargo.toml'
+}
+$version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$cargoToml -match '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"' | Out-Null
+$fullVersion = $Matches[1]
+$msixVersion = "$version.0"   # the Store reserves the last part for itself: it must be 0
+Write-Host "KeePassZero $fullVersion (MSIX version $msixVersion)"
+
+# --- reproducible, path-free build flags (docs/WINDOWS.md) -------------------------------
+$sep = [char]0x1f
+$flags = @("--remap-path-prefix=$root=src")
+if ($env:CARGO_HOME) { $flags += "--remap-path-prefix=$($env:CARGO_HOME)=cargo" }
+if ($env:RUSTUP_HOME) { $flags += "--remap-path-prefix=$($env:RUSTUP_HOME)=rustup" }
+if ($env:USERPROFILE) { $flags += "--remap-path-prefix=$($env:USERPROFILE)=build" }
+$flags += '-Clink-arg=/PDBALTPATH:%_PDB%'   # the debug directory keeps only the file name
+$env:CARGO_ENCODED_RUSTFLAGS = ($flags -join $sep)
+Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
+$env:CARGO_INCREMENTAL = '0'
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+
+# --- build -------------------------------------------------------------------------------
+Push-Location $root
+try {
+    foreach ($a in $Arch) {
+        $t = $targets[$a]
+        if (-not $SkipBuild) {
+            if ((& rustup target list --installed) -notcontains $t) {
+                throw "Rust target $t is missing for the pinned toolchain: run 'rustup target add $t'"
+            }
+            Write-Host "== cargo build ($a, $t)"
+            & cargo build --locked --release --target $t -p kpz-ffi --features windows-ui --bin keepasszero-windows
+            if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $t" }
+        }
+    }
+} finally { Pop-Location }
+
+# --- dist --------------------------------------------------------------------------------
+New-Item -ItemType Directory -Force $OutDir | Out-Null
+Get-ChildItem $OutDir -Filter 'keepasszero-windows-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+$sums = @()
+$exes = @{}
+foreach ($a in $Arch) {
+    $built = Join-Path $targetDir "$($targets[$a])\release\keepasszero-windows.exe"
+    if (-not (Test-Path $built)) { throw "Missing build output: $built" }
+    $name = "keepasszero-windows-$fullVersion-$a.exe"
+    $dest = Join-Path $OutDir $name
+    Copy-Item $built $dest -Force
+    $exes[$a] = $dest
+    $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+    $sums += "$hash  $name"
+}
+# sha256sum format, LF endings, no byte order mark.
+$sumsPath = Join-Path $OutDir 'SHA256SUMS'
+[IO.File]::WriteAllText($sumsPath, (($sums -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
+
+# --- privacy scan: the builder's name and home path must not be in a shipped file --------
+function Get-Needles {
+    $n = New-Object System.Collections.Generic.List[string]
+    foreach ($p in @($env:USERPROFILE, $root, $env:CARGO_HOME, $env:RUSTUP_HOME, $HOME)) {
+        if ($p -and $p.Length -ge 4) { $n.Add($p) }
+    }
+    $u = $env:USERNAME
+    if ($u -and $u.Length -ge 4) { $n.Add($u) }
+    if ($u) { $n.Add("\Users\$u\"); $n.Add("/Users/$u/") }
+    $n | Select-Object -Unique
+}
+function Test-Private([string]$Path) {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
+    $hits = @()
+    foreach ($needle in (Get-Needles)) {
+        $wide = ($needle.ToCharArray() | ForEach-Object { "$_" }) -join [string][char]0
+        foreach ($form in @($needle, $wide)) {
+            if ($text.IndexOf($form, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hits += $needle; break }
+        }
+    }
+    if ($hits.Count -gt 0) {
+        # Report only that something matched, not the value.
+        throw "Privacy scan failed: $Path contains $($hits.Count) builder-specific string(s)"
+    }
+}
+foreach ($a in $Arch) { Test-Private $exes[$a]; Write-Host "privacy scan ok: $(Split-Path -Leaf $exes[$a])" }
+
+if ($SkipMsix) { Write-Host "dist: $OutDir"; return }
+
+# --- MSIX --------------------------------------------------------------------------------
+function Find-SdkTool([string]$Name) {
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+    $host_ = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+    $found = Get-ChildItem $kits -Directory -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^10\.' } | Sort-Object { [version]$_.Name } -Descending |
+        ForEach-Object { foreach ($d in @($host_, 'x64', 'x86')) { Join-Path $_.FullName "$d\$Name" } } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $found) { throw "$Name not found: install the Windows SDK" }
+    $found
+}
+$makeappx = Find-SdkTool 'makeappx.exe'
+
+$idFile = Join-Path $root 'packaging\windows\store-identity.local.json'
+$local = $null
+if (Test-Path $idFile) { $local = Get-Content -Raw $idFile | ConvertFrom-Json }
+function Pick($param, $envName, $localKey, $default) {
+    if ($param) { return $param }
+    $e = [Environment]::GetEnvironmentVariable($envName)
+    if ($e) { return $e }
+    if ($local -and $local.$localKey) { return $local.$localKey }
+    $default
+}
+$idName = Pick $IdentityName 'KPZ_MSIX_NAME' 'Name' 'Placeholder.KeePassZero'
+$idPublisher = Pick $Publisher 'KPZ_MSIX_PUBLISHER' 'Publisher' 'CN=Placeholder'
+$idDisplay = Pick $PublisherDisplayName 'KPZ_MSIX_PUBLISHER_DISPLAY_NAME' 'PublisherDisplayName' 'Placeholder'
+if ($idName -eq 'Placeholder.KeePassZero') {
+    Write-Warning 'No Store identity given: the MSIX carries placeholders and cannot be submitted.'
+}
+foreach ($v in @($idName, $idPublisher, $idDisplay)) {
+    if ($v -match '[<>&"]') { throw 'Identity values must not contain < > & or quotes' }
+}
+
+$storeDir = Join-Path $OutDir 'store'
+New-Item -ItemType Directory -Force $storeDir | Out-Null
+Get-ChildItem "$storeDir\*" -Include *.msix, *.msixbundle -ErrorAction SilentlyContinue | Remove-Item -Force
+$template = Get-Content -Raw (Join-Path $root 'packaging\windows\AppxManifest.xml')
+$msixFiles = @()
+foreach ($a in $Arch) {
+    $stage = Join-Path $root "packaging\windows\build\$a"
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+    New-Item -ItemType Directory -Force (Join-Path $stage 'Assets') | Out-Null
+    Copy-Item $exes[$a] (Join-Path $stage 'KeePassZero.exe')
+    Copy-Item (Join-Path $root 'packaging\windows\Assets\*.png') (Join-Path $stage 'Assets')
+    $manifest = $template.Replace('@IDENTITY_NAME@', $idName).Replace('@PUBLISHER@', $idPublisher).
+        Replace('@PUBLISHER_DISPLAY_NAME@', $idDisplay).Replace('@VERSION@', $msixVersion).Replace('@ARCH@', $a)
+    [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
+    $msix = Join-Path $storeDir "KeePassZero-$fullVersion-$a.msix"
+    & $makeappx pack /d $stage /p $msix /o | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed for $a" }
+    foreach ($f in (Get-ChildItem $stage -Recurse -File)) { Test-Private $f.FullName }
+    $msixFiles += $msix
+    Write-Host "msix ok: $(Split-Path -Leaf $msix)"
+}
+if ($Bundle -and $Arch.Count -gt 1) {
+    $bdir = Join-Path $root 'packaging\windows\build\bundle'
+    if (Test-Path $bdir) { Remove-Item -Recurse -Force $bdir }
+    New-Item -ItemType Directory -Force $bdir | Out-Null
+    $msixFiles | ForEach-Object { Copy-Item $_ $bdir }
+    $bundlePath = Join-Path $storeDir "KeePassZero-$fullVersion.msixbundle"
+    & $makeappx bundle /d $bdir /p $bundlePath /bv $msixVersion /o | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'makeappx bundle failed' }
+    Write-Host "bundle ok: $(Split-Path -Leaf $bundlePath)"
+}
+Write-Host "dist: $OutDir"
