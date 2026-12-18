@@ -2,6 +2,24 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_225211_1797630731: Windows tags, custom fields, history and review fixes
+
+- **Windows editor:** tags (split on `,` or `;`, de-duplicated), custom fields
+  (protected values replace-only, standard, one-time-code and passkey names refused
+  and hidden) and entry history (list, compare by field name without values,
+  restore, delete). A merge that loses a custom-field or tag edit keeps a draft.
+  The window is now at least 780 x 720.
+- **Windows review fixes:** attachment Save as refuses the open database, its key
+  file and the backups folder (by file identity, so hard links count), writes off
+  the UI thread and removes stale temporary copies. A failed new-entry edit is
+  undone completely in memory.
+- A test that picked the first pending file now picks the newest (it flaked when a
+  save interrupted by a lock left an older one).
+- Mac: 572 Rust tests plus 9 slow, fmt. Windows ARM64 VM: 563 workspace tests, 69
+  client tests (twice), clippy for the workspace and the client, release build. Two
+  existing KDF cancel-timing tests (1 s bound) failed once on a freshly booted VM and
+  passed on rerun. None of the new dialogs has been looked at by a person yet.
+
 ## 2026-12-18_223157_1797629517: Security review of the new code, and its fixes
 
 A read-only Sonnet review of today's browser, hardware-key, budget, merge and Windows

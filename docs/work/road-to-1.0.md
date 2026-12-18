@@ -48,7 +48,8 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
   Moving groups, emptying the bin and undo remain.
 - [x] Attachments: view, add, save out, remove (wave 4). Replace in place remains.
 - [x] Password generator and strength line in the editor (wave 4).
-- [ ] Entry history view and restore; custom fields; tags editing.
+- [x] Entry history (list, compare without values, restore, delete), custom fields
+  and tags (wave 5).
 - [ ] Create a new database; change master key; database settings.
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
 - [ ] Several databases open at once (tabs or windows).
@@ -81,16 +82,19 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 | 3 | Sonnet | Indexed merge for large vaults | merged |
 | 4 | Sonnet | Windows generator, strength and attachments | merged; 51 client and 549 workspace tests on Windows |
 | 4 | Sonnet | M8 Mac side: socket path, listener, settings, consent prompts, manifest install | merged; browser hand checks open |
+| 5 | Sonnet | Windows history, custom fields, tags | merged; 66 client and 563 workspace tests on Windows |
+| 5 | Sonnet | Security review (read-only), then Rust and Swift fixes | merged |
+| 6 | Sonnet | Windows review fixes (Save as guard, atomic new entry) | merged; 69 client and 563 workspace tests on Windows |
 
 ## Security review of waves 1 to 4 (2026-12-18)
 
 A read-only Sonnet review of the new browser, hardware-key, budget, merge and Windows
 code. Fixed and merged (Rust: findings 2-4, 6, 8, 9, 12, 13; Swift: 1, 5, 10, 11); see
-the CHANGELOG. Waiting for the Windows lane:
+the CHANGELOG. Windows items, fixed in wave 6:
 
-- [ ] Attachment **Save as** can overwrite the open database, its key file or a backup
+- [x] Attachment **Save as** can overwrite the open database, its key file or a backup
   (only the overwrite prompt guards it). Refuse those destinations by file ID; write the
   plaintext temp file owner-only and clean up stale `.kpz-attachment-*.tmp` files; move
   the write off the UI thread.
-- [ ] `commit_at` applies `AddEntry` then `EditEntry` in memory before staging; if the
+- [x] `commit_at` applies `AddEntry` then `EditEntry` in memory before staging; if the
   edit fails, an empty entry stays in the session. Undo or apply both atomically.

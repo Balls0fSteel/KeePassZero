@@ -4,13 +4,15 @@
 
 ## Now
 
-Updated: 2026-12-18_223157_1797629517
+Updated: 2026-12-18_225211_1797630731
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
 morning: `kpz-hwkey` with FFI (M7 Rust half), `kpz-browser` with FFI and proxy (M8
-engine half and Mac wiring), engine budgets and indexed merge (M9), Windows groups,
-generator and attachments.
+engine half and Mac wiring), engine budgets and indexed merge (M9), a security review
+with its fixes, and on Windows groups, generator, attachments, tags, custom fields and
+history. Next Windows gaps: new database, master key, settings, several databases,
+Windows Hello, packaging.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
