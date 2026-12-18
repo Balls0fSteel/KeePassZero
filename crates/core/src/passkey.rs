@@ -67,8 +67,10 @@ pub const FLAG_BE: u8 = 0x08;
 pub const FLAG_BS: u8 = 0x10;
 pub const FLAG_AT: u8 = 0x40;
 
-/// The flags of an assertion; registration adds [`FLAG_AT`].
-pub const ASSERTION_FLAGS: u8 = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
+/// The flags of an assertion; registration adds [`FLAG_AT`]. A key in a database file can
+/// be copied and synced, so it is backup eligible (BE); whether a copy exists right now is
+/// unknown, so backup state (BS, which may change between uses) stays clear.
+pub const ASSERTION_FLAGS: u8 = FLAG_UP | FLAG_UV | FLAG_BE;
 /// The AAGUID in registrations: all zeros ("none" attestation).
 pub const AAGUID: [u8; 16] = [0; 16];
 /// Length of a credential id made here.
@@ -263,10 +265,13 @@ impl PasskeyInfo {
             Some(h) => decode_b64(&h).ok_or(PasskeyError::Malformed("user handle"))?,
             None => Vec::new(),
         };
+        if user_handle.len() > MAX_USER_HANDLE_LEN {
+            return Err(PasskeyError::Malformed("user handle length"));
+        }
         Ok(Some(PasskeyInfo {
             entry: id,
             credential_id,
-            rp_id: rp_id.trim().to_owned(),
+            rp_id: canonical_rp(&rp_id),
             user_name,
             user_handle,
         }))
@@ -275,8 +280,15 @@ impl PasskeyInfo {
     /// Whether this passkey belongs to relying party `rp_id` (exact, ASCII case ignored,
     /// as host names compare).
     pub fn matches_rp(&self, rp_id: &str) -> bool {
-        self.rp_id.eq_ignore_ascii_case(rp_id.trim())
+        self.rp_id == canonical_rp(rp_id)
     }
+}
+
+/// The one form an rp id is compared and hashed in, for ids made here and ids read from
+/// other apps alike: trimmed, ASCII lower case, without a trailing dot. (Making a passkey
+/// is stricter: [`normalize_rp_id`].)
+fn canonical_rp(rp_id: &str) -> String {
+    rp_id.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
 /// A passkey with its private key, read from an entry or just made. `Debug` shows nothing

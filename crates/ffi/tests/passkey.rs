@@ -109,7 +109,7 @@ fn create_register_assert_and_reopen() {
         &reg.authenticator_data[..32],
         Sha256::digest(RP.as_bytes()).as_slice()
     );
-    assert_eq!(reg.authenticator_data[32], 0x5d); // UP UV BE BS AT
+    assert_eq!(reg.authenticator_data[32], 0x4d); // UP UV BE AT
     let public = public_key(&reg);
 
     let listed = v.passkeys(RP.to_uppercase()).unwrap();
@@ -126,7 +126,7 @@ fn create_register_assert_and_reopen() {
     assert_eq!(a.credential_id, reg.credential_id);
     assert_eq!(a.user_handle, HANDLE);
     assert_eq!(a.authenticator_data.len(), 37);
-    assert_eq!(a.authenticator_data[32], 0x1d); // UP UV BE BS
+    assert_eq!(a.authenticator_data[32], 0x0d); // UP UV BE
     verify(&public, &a, &cdh);
     assert_eq!(
         v.passkey_assert(id.clone(), vec![0; 16], NOW).unwrap_err(),
@@ -150,11 +150,18 @@ fn create_is_undoable_and_checks_its_target() {
     let v = new_vault();
     let r = root(&v);
     let id = create(&v, Some(r.clone()), None).unwrap();
+    let before = v.passkey_registration(id.clone()).unwrap();
     v.undo().unwrap();
     assert_eq!(v.entry(id.clone()).unwrap_err(), VaultError::NotFound);
     assert!(v.passkeys(RP.into()).unwrap().is_empty());
     v.redo().unwrap();
     assert_eq!(v.passkeys(RP.into()).unwrap().len(), 1);
+    // The same key and credential id come back (the attestation object holds both), and
+    // the key still signs.
+    let after = v.passkey_registration(id.clone()).unwrap();
+    assert_eq!(after.attestation_object, before.attestation_object);
+    assert_eq!(after.credential_id, before.credential_id);
+    assert!(v.passkey_assert(id.clone(), vec![7u8; 32], NOW).is_ok());
 
     // Exactly one of group and entry.
     assert_eq!(create(&v, None, None).unwrap_err(), VaultError::InvalidArgument);

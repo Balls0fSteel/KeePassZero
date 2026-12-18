@@ -175,9 +175,9 @@ A new passkey entry also gets the rp id as `Title`, the user name as `UserName` 
 empty, and an entry that already holds a passkey is refused. An entry counts as holding a
 passkey when the private-key attribute is not empty.
 
-What we answer: authenticator data with flags UP, UV, BE and BS (a key in a synced file
-is a multi-device credential), signature counter 0 always, AAGUID all zeros, attestation
-format "none", COSE key EC2/P-256/ES256 in canonical CTAP2 order; signatures are ES256
+What we answer: authenticator data with flags UP, UV and BE (a key in a database file
+can be copied and synced; BS, "backed up now", stays clear as unknown), signature
+counter 0 always, AAGUID all zeros, attestation format "none", COSE key EC2/P-256/ES256 in canonical CTAP2 order; signatures are ES256
 (deterministic ECDSA, RFC 6979) in ASN.1 DER.
 
 **Verified (black box, `keepassxc-cli` 2.8.0):** a database with a passkey made here opens

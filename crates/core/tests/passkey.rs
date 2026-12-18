@@ -153,7 +153,8 @@ fn reads_a_key_written_elsewhere_and_signs_verifiably() {
         &a.authenticator_data[..32],
         Sha256::digest(RP.as_bytes()).as_slice()
     );
-    assert_eq!(a.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
+    assert_eq!(a.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE);
+    assert_eq!(a.authenticator_data[32] & FLAG_BS, 0);
     assert_eq!(a.authenticator_data[32], ASSERTION_FLAGS);
     assert_eq!(&a.authenticator_data[33..37], &[0, 0, 0, 0]);
     verify(&hex(TEST_PUB), &a.authenticator_data, &cdh, &a.signature);
@@ -483,4 +484,37 @@ fn identities_carry_no_secrets() {
             .filter(|i| i.entry == pk)
             .all(|i| i.kind == IdentityKind::Passkey)
     );
+}
+
+#[test]
+fn imported_handles_over_64_bytes_are_refused() {
+    let mut v = vault();
+    let long = encode_b64url(&[7u8; 65]);
+    let e = imported(&mut v, TEST_PEM, "AAAA", &long);
+    assert_eq!(
+        v.passkey(&e).unwrap_err(),
+        PasskeyError::Malformed("user handle length")
+    );
+    let ok = imported(&mut v, TEST_PEM, "AAAB", &encode_b64url(&[7u8; 64]));
+    assert!(v.passkey(&ok).is_ok());
+}
+
+#[test]
+fn imported_rp_ids_compare_and_hash_in_one_form() {
+    let mut v = vault();
+    let e = imported(&mut v, TEST_PEM, "AAAA", "");
+    v.edit_entry(
+        &e,
+        vec![plain(F_RELYING_PARTY, " Example.COM. ")],
+        ts(1_800_000_002),
+    )
+    .unwrap();
+    let pk = v.passkey(&e).unwrap();
+    assert_eq!(pk.info.rp_id, "example.com");
+    assert!(pk.info.matches_rp("EXAMPLE.com."));
+    assert!(!pk.info.matches_rp("evil-example.com"));
+    assert!(!pk.info.matches_rp("sub.example.com"));
+    assert_eq!(v.passkeys("example.com").len(), 1);
+    let rp_hash = Sha256::digest(b"example.com");
+    assert_eq!(&pk.authenticator_data(false)[..32], rp_hash.as_slice());
 }
