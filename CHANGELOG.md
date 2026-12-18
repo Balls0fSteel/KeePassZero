@@ -2,6 +2,30 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_005310_1797637990: Wave 7 phase 3b: browser support in the Windows UI
+
+- One pipe server per process, started and stopped by the Browser support setting (off by
+  default). A new connection binds to the unlocked window used last. Locked windows and
+  windows that are saving, locking or closing never answer.
+- File > Browser integration: Install and Remove per browser. It warns when another app's
+  registration would be replaced and says that the extension IDs are unverified.
+- Questions name the asking process; Deny is the default; errors, closing and timeouts are
+  refusals.
+- Each vault has a gate. It closes before every save snapshot, lock and close: new requests
+  and waiting questions are refused, and requests already inside get up to 1.5 s. Dirty
+  is a live revision check. Browser edits save through the verified path (`saving::Flush`)
+  and merge with outside changes. A lock saves first. A save replaces the vault, so its
+  browser connections close and the extension has to reconnect (not yet seen with a real
+  extension).
+- Open for phase 4: a request still running after the 1.5 s wait could land after a lock's
+  final snapshot. `package.ps1` does not ship `keepasszero-proxy.exe`. Inside an MSIX,
+  HKCU and `%LOCALAPPDATA%` writes are probably virtualised, so a browser would never see
+  the registration (owner hand check, or a manifest change).
+- Mac: 572 tests, fmt, Clippy. VM (the worker's runs on this exact tree): 568 workspace
+  tests, 171 client tests, clippy clean. 2 of 11 client runs failed: one known
+  intermittent test each time, plus once a test of the worker's own that it has since
+  fixed.
+
 ## 2026-12-19_002641_1797636401: Wave 7 phase 3a: Windows Hello quick unlock (D23)
 
 - `hello.rs`: an RSA-2048 key in the Microsoft Passport key storage provider (NCrypt
