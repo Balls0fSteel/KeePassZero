@@ -41,8 +41,16 @@
 //!   holding the vault, so [`Vault::lock`] returns at once (and cancels that KDF).
 //!
 //! Limits: bytes that cross into Swift (`Data`, `String`) are copies the Swift runtime
-//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Hardware-key
-//! credentials (challenge-response) arrive in M7 as a callback interface.
+//! frees without wiping, and UniFFI's transfer buffers are freed unwiped too (that includes
+//! a hardware key's 20-byte response, which crosses as `Data`).
+//!
+//! - **Hardware keys (D15, M7).** [`Vault::open_with_hardware_key`] and
+//!   [`Vault::create_with_hardware_key`] take a [`HardwareKey`] callback interface the
+//!   platform implements (`respond(challenge) -> 20 bytes`). The device may block while it
+//!   waits for a touch, and `save` asks it again for every new KDF seed (D18): call every API
+//!   of such a vault off the main thread, as for the KDF. `lock` cannot interrupt a wait
+//!   inside the device. Such a vault refuses quick unlock (`Unsupported`) and
+//!   `ChangeCredentials`.
 //!
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Native
 //! calls cover crash policy in [`harden_process`], best-effort key memory locking
@@ -51,6 +59,7 @@
 mod cancel;
 mod command;
 mod error;
+mod hwkey;
 mod locked;
 mod quick;
 mod records;
@@ -62,6 +71,7 @@ mod vault;
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;
+pub use hwkey::{HardwareKey, HardwareKeyError};
 /// The wiping containers secrets cross the FFI in (see the `secret` module).
 pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{

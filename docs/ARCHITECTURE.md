@@ -49,7 +49,7 @@ Edition 2024, resolver 3, toolchain pinned in `rust-toolchain.toml`, workspace l
 | `kpz-kdbx` | `crates/kdbx` | Outer header, KDFs, ciphers, HMAC/hashed block streams, compression, inner header, inner random stream, XML read and lossless write (D4), key composition (password, key file, challenge-response). KDBX 3.1 and 4.x in, 4.1 out. See [KDBX.md](KDBX.md). |
 | `kpz-core` | `crates/core` | The `Vault`: groups, entries, history, recycle bin, attachments, custom icons, tags, custom data; commands that edit it; merge (D11); search; field references and placeholders; password generator and strength estimate; TOTP; passkeys; URL matching for AutoFill and browsers. |
 | `kpz-store` | `crates/store` | Safe file I/O for non-Apple callers and the CLI: verified atomic save, backups, change detection (D11). Apple frontends use the platform layer instead. |
-| `kpz-hwkey` | `crates/hwkey` | Challenge-response protocol for hardware keys: `ChallengeResponse` transport trait (the platform implements it), the one place the response enters the composite key, unlock and save flows, and `SoftwareKey`, a fake device for tests and the CLI (`--hwkey-fake`, test only). Rust API only so far; the FFI callback interface comes with the Mac transport (D15). |
+| `kpz-hwkey` | `crates/hwkey` | Challenge-response protocol for hardware keys: `ChallengeResponse` transport trait (the platform implements it), the one place the response enters the composite key, unlock and save flows, and `SoftwareKey`, a fake device for tests and the CLI (`--hwkey-fake`, test only). The FFI exposes it as the `HardwareKey` callback interface (`crates/ffi/src/hwkey.rs`); the Mac transport (D15) is still to come. |
 | `kpz-browser` | `crates/browser` | KeePassXC-Browser protocol: message types, key exchange, encryption, request handling against a `Vault`. Also the bin `keepasszero-proxy` (D16). |
 | `kpz-ffi` | `crates/ffi` | UniFFI surface over the crates above (D7), plus the bin that generates the Swift bindings. |
 | `kpz-cli` | `crates/cli` | Bin `kpz`: list, show, create, edit, merge, verify. Built for tests and interop checks first; may become a user tool later. |
@@ -93,7 +93,10 @@ calls the core off the main thread. As built:
 - The vault keeps the transformed key of the file it read and of its last save, so verify
   reuses the key the save derived and a save that keeps the seed runs no KDF.
 - `Credentials`: password bytes and key-file bytes. The challenge-response part (D15)
-  comes in M7 as a callback interface the platform implements.
+  is the `HardwareKey` callback interface the platform implements, passed to
+  `Vault.openWithHardwareKey` / `createWithHardwareKey`: the session keeps the base key
+  parts and asks the device on open and at every save (new KDF seed, D18); such vaults refuse
+  quick unlock. The device may block for a touch, so call these off the main thread.
 - `VaultError` is a flat enum without data (wrong key, not KDBX, damaged, unsupported,
   too large, invalid key file, no credentials, locked, not found, invalid argument,
   cancelled, upgrade required, save failed, internal): it cannot carry secret data.

@@ -15,7 +15,7 @@
 use kpz_kdbx::secret::{Key32, key32, wipe};
 
 const KEY: usize = 32;
-const SLOTS: usize = 3;
+const SLOTS: usize = 5;
 /// The largest page size we build for (Apple silicon: 16 KiB; Intel: 4 KiB).
 const PAGE: usize = 16 * 1024;
 
@@ -36,9 +36,13 @@ pub(crate) enum Slot {
     File = 1,
     /// The transformed key of the bytes the last `save` returned, until verified.
     Pending = 2,
+    /// First and second base part of a hardware-key database (password, key file): the
+    /// composite key without the device's response.
+    BaseA = 3,
+    BaseB = 4,
 }
 
-/// Three 32-byte keys in a page of their own, locked in RAM where the system allows.
+/// Five 32-byte keys in a page of their own, locked in RAM where the system allows.
 pub(crate) struct LockedKeys {
     page: Box<Page>,
     locked: bool,

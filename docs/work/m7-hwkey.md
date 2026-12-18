@@ -27,7 +27,10 @@ a real key come later.
       enter the final hash as raw 20 bytes rather than as a hashed 32-byte part,
       `CompositeKey` needs a raw-part variant; only `key_part` and `with_response` change.
 - [ ] Mac transport (USB HID vs smart card; entitlements; BACKLOG spike).
-- [ ] FFI callback interface and Swift wiring (below).
+- [x] FFI callback interface (`HardwareKey`, `HardwareKeyError`), `Vault.openWithHardwareKey`,
+      `createWithHardwareKey`, `usesHardwareKey`, typed `VaultError.HardwareKey*`; tests in
+      `crates/ffi/tests/hwkey.rs` and KPZCore Swift tests. DONE (Rust side and bindings).
+- [ ] Swift/app wiring: the Mac transport implementing `HardwareKey`, UI for "use hardware key".
 
 ## Decisions
 
@@ -41,7 +44,33 @@ a real key come later.
   UI thread. Cancellation is the transport's (`HwKeyError::Cancelled`).
 - No new dependencies (hmac, sha1, sha2, zeroize already in the workspace).
 
-## FFI design (not built)
+## FFI decisions (built)
+
+- The session keeps the base parts (hashed password, hashed key file; slots `BaseA`/`BaseB`
+  in the locked page), never a response. `save` calls `prepare_save` with the base and the
+  renewed seed, outside the vault lock, then `save_derived`; it stores the new composite and
+  the KDF fingerprint it belongs to (`HwState.composite_fp`). A missing device fails before
+  anything changes: edits and revision stay.
+- `verify_saved` and `merge` open the other bytes with the stored composite when the file's
+  KDF fingerprint matches `composite_fp` (no second touch), else ask the device for that
+  file's seed (an external-change merge). `merge` with `other_credentials` on such a vault is
+  `InvalidArgument` (it would skip the device).
+- **Quick unlock (D20): refused.** `quick_unlock_material` gives `Unsupported` for these
+  vaults; the app keeps asking for credentials plus the device. Reason: the composed key
+  holds one response, good for one KDF seed, and every save renews the seed (D18); wrapping
+  only the base parts would need a second wrapped format and still a touch per unlock, so
+  quick unlock would save nothing worth the added surface. Revisit with the Mac transport.
+- `ChangeCredentials` on such a vault is `Unsupported` for now (parts and response would
+  need re-composition with a device ask); `edit_snapshot` and `merged_for_save` (Windows
+  preview) refuse them too.
+- Errors: `HardwareKeyMissing`, `HardwareKeyTimeout`, `HardwareKeyNotTouched`,
+  `HardwareKeyFailed` (bad length, transport failure, unexpected foreign error), `Cancelled`.
+- The device callback blocks (touch): frontends call open/save/verify/merge off the main
+  thread, as for the KDF. `lock` cannot interrupt a wait inside the device. The 20-byte
+  response crosses as `Data` (unwiped on the Swift side, like other FFI bytes); the Rust
+  side wipes its copy.
+
+## FFI design sketch (original, kept for reference)
 
 UniFFI callback interface `HardwareKey { fn respond(challenge: Vec<u8>) -> Result<Vec<u8>, HwKeyFailure> }`
 implemented by Swift, wrapped in a Rust adapter that checks the length (`Response::from_bytes`)
