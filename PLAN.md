@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-18_130851_1797595731
+Updated: 2026-12-18_134825_1797598105
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -26,7 +26,8 @@ universal Release archive). Hosted CI awaits an authorized push.
    M9 uses TestFlight and the Mac App Store only (D21).
 
 **Windows preview.** The [native editor](docs/WINDOWS.md) merges on save and
-monitors the same file for late changes while unlocked after saving. Run the
+monitors the same file for late changes while unlocked after saving. UTM
+shared-folder trials passed with the Mac OneDrive client. Run the
 [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) with disposable local files,
 then [two-device OneDrive checks](docs/WINDOWS-MANUAL-TESTS.md#late-arrivals-through-onedrive).
 Check both architectures on hardware. Separate conflict files and changes

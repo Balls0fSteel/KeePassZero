@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_134825_1797598105: Windows trials through a Mac OneDrive folder
+
+- Shared an isolated synthetic folder through UTM WebDAV. The ARM64 client
+  merged a divergent Mac replacement. KeePassXC verified both entries exactly
+  once. The emulated x64 client picked up a complete replacement without
+  changing its hash. macOS reported both final files uploaded.
+- The guest briefly read cached contents. Both trials took about 63 seconds
+  end to end. These were local replacements on one synced Mac. A download
+  from an independent OneDrive client remains a [manual check](docs/WINDOWS-MANUAL-TESTS.md#late-arrivals-through-onedrive).
+
 ## 2026-12-18_130851_1797595731: Windows merges changes delivered after saving
 
 - Watch the same file after a successful save while unlocked. Wait for

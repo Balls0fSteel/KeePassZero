@@ -85,6 +85,16 @@ look for its encrypted draft under **Recover…** even if history was pruned.
 
 ## Late arrivals through OneDrive
 
+**Already checked with UTM.** The Windows VM saved through a shared
+subfolder of the Mac’s active OneDrive folder. A divergent replacement
+merged on ARM64. A complete replacement refreshed on emulated x64 without
+a rewrite. macOS reported both results uploaded. The shared mount briefly
+returned old bytes, so allow extra time when repeating through WebDAV.
+
+**Still to check with two independent sync clients.** The shared-folder
+trial delivered changes locally on the Mac. The checks below exercise
+cloud delivery, provider conflicts and version history.
+
 Use two devices and a fresh synthetic test file. On Windows, mark the file
 **Always keep on this device**. Keep the window visible, unlocked and on
 the entry list after saving. Do not press Save again to trigger detection.
