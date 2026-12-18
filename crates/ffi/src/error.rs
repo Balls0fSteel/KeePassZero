@@ -36,6 +36,9 @@ pub enum VaultError {
     UpgradeRequired,
     /// The saved bytes did not read back as the vault: nothing may be written.
     SaveFailed,
+    /// A merge would have to skip objects (ambiguous or clashing UUIDs): nothing was
+    /// merged, so nothing of the other copy can be lost by writing over it.
+    MergeConflict,
     /// A failure of the system (random generator) or a bug.
     Internal,
 }
@@ -56,6 +59,7 @@ impl std::fmt::Display for VaultError {
             VaultError::Cancelled => "cancelled",
             VaultError::UpgradeRequired => "saving converts this KDBX 3.1 database to KDBX 4.1",
             VaultError::SaveFailed => "the saved database did not read back the same",
+            VaultError::MergeConflict => "merge conflict",
             VaultError::Internal => "internal error",
         })
     }

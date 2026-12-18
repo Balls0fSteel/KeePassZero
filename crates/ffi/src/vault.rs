@@ -704,11 +704,17 @@ impl Vault {
                     return Err(e.into());
                 }
             };
+            if report.skipped_ambiguous > 0 {
+                // Writing the result would drop what was skipped: refuse the whole merge.
+                s.vault = before;
+                return Err(VaultError::MergeConflict);
+            }
             drop(before);
+            // Undo across any accepted merge could drop the other copy's changes, even
+            // when the merge itself changed nothing here.
+            s.history.clear();
             if report.changed() {
                 s.revision = s.revision.saturating_add(1);
-                // Undo across a merge could drop the other copy's changes.
-                s.history.clear();
             }
             Ok(MergeReport::of(&report, s.revision))
         })

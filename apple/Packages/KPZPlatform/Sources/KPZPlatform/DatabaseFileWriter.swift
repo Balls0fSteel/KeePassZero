@@ -120,6 +120,8 @@ public struct DatabaseFileWriter: Sendable {
         if current.identity.differs(from: expected) {
             throw PlatformError.fileChanged(current)
         }
+        // A file this app could not read back is never written (the reader's limit).
+        guard Int64(data.count) <= maximumSize else { throw PlatformError.writeFailed(.write) }
 
         let folder = try replacementDirectory(for: target)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -135,6 +137,18 @@ public struct DatabaseFileWriter: Sendable {
         }
 
         try step(.replace) {
+            // A writer that does not coordinate may have changed the file while ours was
+            // written and verified: look again right before the swap (size and date; the
+            // narrow race left is noted in SECURITY_DESIGN.md).
+            let now = try FileReader.identity(at: Self.fresh(target))
+            if now.size != current.identity.size
+                || now.modificationDate != current.identity.modificationDate
+            {
+                let bytes = try FileReader.readExactly(target, size: now.size)
+                var identity = now
+                identity.contentDigest = Self.digest(bytes)
+                throw PlatformError.fileChanged(FileSnapshot(data: bytes, identity: identity))
+            }
             _ = try FileManager.default.replaceItemAt(target, withItemAt: temporary)
         }
         return newIdentity(at: target, data: data)

@@ -79,21 +79,21 @@ public struct BackupStore: Sendable {
         guard keep > 0 else { return }
         let folder = try folder(for: key, create: true)
         let stamp = Self.formatter.string(from: now)
-        var written = false
-        for attempt in 0..<100 where !written {
+        var written: String?
+        for attempt in 0..<100 where written == nil {
             let name = attempt == 0 ? "\(stamp).kdbx" : "\(stamp)-\(attempt).kdbx"
             let url = folder.appendingPathComponent(name, isDirectory: false)
             do {
                 try data.write(to: url, options: [.withoutOverwriting])
-                written = true
+                written = name
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 continue
             } catch {
                 throw PlatformError.writeFailed(.backup)
             }
         }
-        guard written else { throw PlatformError.writeFailed(.backup) }
-        try? prune(key: key, keep: keep)
+        guard let written else { throw PlatformError.writeFailed(.backup) }
+        try? prune(key: key, keep: keep, sparing: written)
     }
 
     /// The backups under `key`, newest first. Empty when there are none.
@@ -139,8 +139,18 @@ public struct BackupStore: Sendable {
 
     /// Deletes all but the newest `keep` backups under `key`.
     public func prune(key: String, keep: Int) throws {
+        try prune(key: key, keep: keep, sparing: nil)
+    }
+
+    /// As `prune`, never deleting `sparing` (the copy just written, even when the clock
+    /// went back and it sorts as the oldest).
+    func prune(key: String, keep: Int, sparing: String?) throws {
         let folder = try folder(for: key, create: false)
-        for item in try list(key: key).dropFirst(max(0, keep)) {
+        var items = try list(key: key)
+        if let sparing, let index = items.firstIndex(where: { $0.id == sparing }) {
+            items.insert(items.remove(at: index), at: 0)
+        }
+        for item in items.dropFirst(max(0, keep)) {
             try? FileManager.default.removeItem(
                 at: folder.appendingPathComponent(item.id, isDirectory: false))
         }

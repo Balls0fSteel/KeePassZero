@@ -161,3 +161,36 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(try backups.list(key: DatabaseEditor.unsavedKey(session.id.uuidString)).isEmpty)
     session.lock()
 }
+
+@MainActor
+@Test func aLockThatCanNeitherSaveNorKeepLeavesTheDatabaseOpen() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    t.app.services.backupStore = { nil }  // nowhere to keep anything
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Must Survive")
+    try FileManager.default.removeItem(at: url)
+    let locked = await session.lockSavingFirst()
+    #expect(!locked)
+    #expect(session.state == .unlocked)
+    // Backups are on but have nowhere to go: the save stops before the file.
+    #expect(editor.lastFailure == .writeFailed)
+    #expect(editor.hasUnsavedChanges)
+    #expect(!editor.isClosing)  // edits work again
+    try addEntry(editor, title: "Still Editable")
+    session.lock()
+}
+
+@MainActor
+@Test func editsAreRefusedWhileALockSaves() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Before Lock")
+    editor.beginClosing()
+    #expect(throws: EditorError.self) { try addEntry(editor, title: "Too Late") }
+    #expect(await session.lockSavingFirst())
+    #expect(try titles(in: url).contains("Before Lock"))
+}

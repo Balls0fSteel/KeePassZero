@@ -128,7 +128,6 @@ public final class DatabaseSession: Identifiable {
                 let location = try resolveLocation()
                 let snapshot = try await files.readSnapshot(location)
                 let bytes = snapshot.data
-                pendingIdentity = snapshot.identity
                 try checkCurrent(generation)
                 if let cost = unapprovedUnusualCost(of: bytes) {
                     unlockForm.password = password  // kept for "Unlock Anyway"
@@ -143,7 +142,7 @@ public final class DatabaseSession: Identifiable {
                 let vault = try await offMain {
                     try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
                 }
-                try adopt(vault, generation: generation)
+                try adopt(vault, identity: snapshot.identity, generation: generation)
                 try await finish(generation: generation, token: token, quick: false)
                 fullUnlockAt = services.now()
                 updateKeyFileBookmark(keyFile: keyFile, remember: rememberKeyFile)
@@ -185,7 +184,9 @@ public final class DatabaseSession: Identifiable {
 
     /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
     public func lockSoon() {
-        guard let editor, state == .unlocked, editor.hasUnsavedChanges else {
+        guard let editor, state == .unlocked,
+            editor.hasUnsavedChanges || editor.isSaving
+        else {
             lock()
             return
         }
@@ -193,10 +194,25 @@ public final class DatabaseSession: Identifiable {
     }
 
     /// Saves unsaved changes (or keeps them in the container when the file cannot take
-    /// them), then locks. Automatic locks and Command-L go through here.
-    public func lockSavingFirst() async {
-        if let editor, state == .unlocked { await editor.saveBeforeLock() }
+    /// them), then locks. Automatic locks and Command-L go through here. When neither
+    /// works, the database stays open and the editor shows why: a lock never drops an
+    /// edit (AGENTS.md rule 1). False then.
+    @discardableResult
+    public func lockSavingFirst() async -> Bool {
+        if let editor, state == .unlocked {
+            guard await editor.saveBeforeLock() else { return false }
+            // Another lock path may have run while saving.
+            guard self.editor === editor else { return true }
+        }
         lock()
+        return true
+    }
+
+    /// The tab is closing: save first like a lock; false keeps the tab (nothing locked).
+    func closeSavingFirst() async -> Bool {
+        guard await lockSavingFirst() else { return false }
+        close()
+        return true
     }
 
     /// Rebuilds the library from the vault after a change (edit, undo, merge). The
@@ -270,7 +286,6 @@ public final class DatabaseSession: Identifiable {
         do {
             let snapshot = try await services.files.readSnapshot(try resolveLocation())
             let bytes = snapshot.data
-            pendingIdentity = snapshot.identity
             try checkCurrent(generation)
             if let cost = unapprovedUnusualCost(of: bytes) {
                 ask(cost, quick: true)
@@ -280,7 +295,7 @@ public final class DatabaseSession: Identifiable {
             let vault = try await offMain {
                 try client.open(bytes: bytes, material: material, cancel: token)
             }
-            try adopt(vault, generation: generation)
+            try adopt(vault, identity: snapshot.identity, generation: generation)
             try await finish(generation: generation, token: token, quick: true)
             // The expiry still counts from the last full unlock (D20).
             fullUnlockAt = envelope.storedAt
@@ -380,6 +395,7 @@ public final class DatabaseSession: Identifiable {
         attemptKind = nil
         pendingVault?.lock()
         pendingVault = nil
+        pendingIdentity = nil
     }
 
     /// True while `generation` is the running attempt and its task is not cancelled.
@@ -394,12 +410,14 @@ public final class DatabaseSession: Identifiable {
 
     /// Takes the vault an attempt opened: kept as pending while the attempt is current,
     /// locked at once otherwise.
-    private func adopt(_ vault: Vault, generation: Int) throws {
+    private func adopt(_ vault: Vault, identity: FileIdentity, generation: Int) throws {
         guard isCurrent(generation) else {
             vault.lock()
             throw CancellationError()
         }
         pendingVault = vault
+        // Published with its vault: a late read of a cancelled attempt cannot replace it.
+        pendingIdentity = identity
     }
 
     /// The database file's URL, from the bookmark when there is one.
@@ -436,7 +454,7 @@ public final class DatabaseSession: Identifiable {
         let editor = DatabaseEditor(
             vault: vault,
             identity: pendingIdentity ?? FileIdentity(size: -1, modificationDate: nil),
-            services: services, backupKey: id.uuidString,
+            services: services, backupKey: id.uuidString, databaseID: id,
             location: { [weak self] in
                 guard let self else { throw PlatformError.notFound }
                 return try self.resolveLocation()

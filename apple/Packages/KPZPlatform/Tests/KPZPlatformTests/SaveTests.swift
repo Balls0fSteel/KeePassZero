@@ -388,3 +388,32 @@ private actor EventLog {
     defaults.set(1000, forKey: AppSettings.Key.backupCount.rawValue)
     #expect(AppSettings(defaults: defaults).backupCount == 100)
 }
+
+@Test func aCopyWrittenAfterTheClockWentBackIsKept() throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = BackupStore(root: dir)
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    for i in 0..<3 {
+        try store.add(Data([UInt8(i)]), key: "abc", keep: 3, now: start + Double(i))
+    }
+    try store.add(Data([9]), key: "abc", keep: 3, now: start - 3600)
+    let restored = try store.list(key: "abc").map { try store.restore($0, key: "abc") }
+    #expect(restored.contains(Data([9])))
+    #expect(restored.count == 3)
+}
+
+@Test func saveRefusesBytesLargerThanTheReaderAccepts() async throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("db.kdbx")
+    try bytes(1, count: 100).write(to: file)
+    let snapshot = try await FileReader().read(file)
+    let writer = DatabaseFileWriter(maximumSize: 1000)
+    await #expect(throws: PlatformError.writeFailed(.write)) {
+        _ = try await writer.save(
+            data: bytes(2, count: 2000), to: file, expected: snapshot.identity,
+            verify: accept, backups: nil)
+    }
+    #expect(try Data(contentsOf: file) == bytes(1, count: 100))
+}

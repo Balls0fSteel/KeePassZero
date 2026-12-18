@@ -24,7 +24,17 @@ public enum SaveFailure: Sendable, Equatable {
     case needsUpgrade
 }
 
+/// Edits refused while the database is being saved for a lock, tab close or quit.
+public enum EditorError: Error, Sendable {
+    case closing
+}
+
 /// The editing side of an unlocked session. Created at unlock, discarded at lock.
+///
+/// Every file operation (save, merge of the file as changed elsewhere, merge of kept
+/// changes, the save before a lock) runs through one queue, one at a time, so their
+/// bookkeeping (`identity`, `savedRevision`) never interleaves. Edits come from the main
+/// actor and are counted (`localEdits`), so a merge running meanwhile never marks them saved.
 @MainActor
 @Observable
 public final class DatabaseEditor {
@@ -37,6 +47,8 @@ public final class DatabaseEditor {
     public private(set) var lastMerge: MergeReport?
     /// The first save may write a KDBX 3.1 file as 4.1 (asked once, UX.md).
     public var allowUpgrade = false
+    /// A lock, tab close or quit is saving: edits are refused until it ends.
+    public private(set) var isClosing = false
 
     @ObservationIgnored let vault: Vault
     @ObservationIgnored private let services: SessionServices
@@ -44,8 +56,11 @@ public final class DatabaseEditor {
     @ObservationIgnored private let backupKey: String
     @ObservationIgnored private(set) var identity: FileIdentity
     @ObservationIgnored private var savedRevision: UInt64
+    /// Edits, undos and redos made here (not merges).
+    @ObservationIgnored private var localEdits = 0
     @ObservationIgnored private var autoSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var saveTask: Task<Bool, Never>?
+    /// The last operation queued; the next one waits for it.
+    @ObservationIgnored private var queueTail: Task<Void, Never>?
     @ObservationIgnored private var watcher: FileChangeWatcher?
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var discarded = false
@@ -53,15 +68,18 @@ public final class DatabaseEditor {
     @ObservationIgnored var onChange: (@MainActor () -> Void)?
     /// How long auto-save waits after the last edit.
     @ObservationIgnored var autoSaveDelay: Duration = .seconds(2)
+    /// The database's id, for the per-database KDF approval (merges, D12 review item).
+    @ObservationIgnored private let databaseID: UUID?
 
     init(
         vault: Vault, identity: FileIdentity, services: SessionServices, backupKey: String,
-        location: @escaping @MainActor () throws -> URL
+        databaseID: UUID? = nil, location: @escaping @MainActor () throws -> URL
     ) {
         self.vault = vault
         self.identity = identity
         self.services = services
         self.backupKey = backupKey
+        self.databaseID = databaseID
         self.location = location
         self.savedRevision = (try? vault.revision()) ?? 0
         self.allowUpgrade = !((try? vault.info().needsUpgrade) ?? false)
@@ -69,10 +87,13 @@ public final class DatabaseEditor {
 
     // MARK: Edits
 
-    /// Performs one edit; the library reloads and auto-save is scheduled.
+    /// Performs one edit; the library reloads and auto-save is scheduled. Refused with
+    /// `EditorError.closing` while a lock or close is saving.
     @discardableResult
     public func apply(_ command: Command) throws -> ApplyResult {
+        guard !isClosing, !discarded else { throw EditorError.closing }
         let result = try vault.apply(command, now: services.now())
+        localEdits += 1
         changed()
         return result
     }
@@ -81,16 +102,20 @@ public final class DatabaseEditor {
 
     /// What Edit > Undo and Redo can do now.
     public private(set) var undoState = UndoState(canUndo: false, canRedo: false, undoKind: nil, redoKind: nil)
-    public var canUndo: Bool { undoState.canUndo }
-    public var canRedo: Bool { undoState.canRedo }
+    public var canUndo: Bool { undoState.canUndo && !isClosing }
+    public var canRedo: Bool { undoState.canRedo && !isClosing }
 
     public func undo() throws {
+        guard !isClosing, !discarded else { throw EditorError.closing }
         _ = try vault.undo()
+        localEdits += 1
         changed()
     }
 
     public func redo() throws {
+        guard !isClosing, !discarded else { throw EditorError.closing }
         _ = try vault.redo()
+        localEdits += 1
         changed()
     }
 
@@ -106,7 +131,7 @@ public final class DatabaseEditor {
 
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
-        guard hasUnsavedChanges, services.settings.autoSave, !discarded else { return }
+        guard hasUnsavedChanges, services.settings.autoSave, !discarded, !isClosing else { return }
         let delay = autoSaveDelay
         autoSaveTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -115,29 +140,39 @@ public final class DatabaseEditor {
         }
     }
 
+    // MARK: The queue
+
+    /// Runs `body` after every operation queued before it; operations never overlap.
+    private func serialized<T: Sendable>(_ body: @escaping @MainActor () async -> T) async -> T {
+        let previous = queueTail
+        let task = Task { @MainActor in
+            await previous?.value
+            return await body()
+        }
+        queueTail = Task { _ = await task.value }
+        return await task.value
+    }
+
     // MARK: Saving
 
-    /// Saves now (Command-S, auto-save, before lock). Waits for a save already running and
-    /// saves again if edits came in meanwhile. True when the file holds every change.
+    /// Saves now (Command-S, auto-save). True when the file holds every change.
     @discardableResult
     public func save() async -> Bool {
         autoSaveTask?.cancel()
-        if let running = saveTask { _ = await running.value }
-        guard !discarded else { return false }
-        guard hasUnsavedChanges else { return true }
-        let task = Task { await self.runSave() }
-        saveTask = task
-        let ok = await task.value
-        if saveTask == task { saveTask = nil }
-        return ok
+        return await serialized { [weak self] in
+            guard let self, !self.discarded else { return false }
+            guard self.hasUnsavedChanges else { return true }
+            return await self.runSave()
+        }
     }
 
+    /// One save, run from the queue: merges a file changed elsewhere and writes again
+    /// until the file holds this vault, or fails.
     private func runSave() async -> Bool {
         isSaving = true
         defer { isSaving = false }
         let vault = vault
         let options = SaveOptions(allowUpgrade: allowUpgrade, renewKdfSeed: true)
-        // A file changed elsewhere is merged and the save starts again; a few rounds at most.
         for _ in 0..<4 {
             guard !discarded else { return false }
             let url: URL
@@ -153,7 +188,10 @@ public final class DatabaseEditor {
             } catch {
                 return fail(.writeFailed)
             }
-            let policy = backupPolicy()
+            let policy: BackupPolicy?
+            do { policy = try backupPolicy() } catch {
+                return fail(.writeFailed)  // backups are on but cannot be kept: no replace
+            }
             do {
                 let newIdentity = try await services.files.save(
                     bytes, to: url, expected: identity,
@@ -193,9 +231,11 @@ public final class DatabaseEditor {
         return false
     }
 
-    private func backupPolicy() -> BackupPolicy? {
+    /// nil when backups are off; throws when they are on but the store is unavailable.
+    private func backupPolicy() throws -> BackupPolicy? {
         let keep = services.settings.backupCount
-        guard keep > 0, let store = services.backupStore() else { return nil }
+        guard keep > 0 else { return nil }
+        guard let store = services.backupStore() else { throw PlatformError.writeFailed(.backup) }
         return BackupPolicy(store: store, key: backupKey, keep: keep)
     }
 
@@ -211,37 +251,57 @@ public final class DatabaseEditor {
         watchTask = Task { [weak self] in
             for await event in events {
                 guard let self else { return }
-                if case .changed = event { await self.fileChangedElsewhere() }
+                switch event {
+                case .changed, .moved: await self.fileChangedElsewhere()
+                case .deleted: self.fileDeletedElsewhere()
+                }
             }
         }
     }
 
-    /// Another app or device wrote the file: merge it in, and write the result back when
-    /// this side has something the file lacks.
+    /// Another app or device wrote the file: queued behind any save, the file is read
+    /// again, merged in, and written back when this side has something the file lacks.
     func fileChangedElsewhere() async {
-        guard !discarded, saveTask == nil, let url = try? location() else { return }
-        guard let newer = try? await services.files.readSnapshot(url),
-            newer.identity.differs(from: identity)
-        else { return }
-        guard await mergeIn(newer) else { return }
-        if hasUnsavedChanges { await save() }
+        await serialized { [weak self] in
+            guard let self, !self.discarded, let url = try? self.location(),
+                let newer = try? await self.services.files.readSnapshot(url),
+                newer.identity.differs(from: self.identity)
+            else { return }
+            guard await self.mergeIn(newer) else { return }
+            if self.hasUnsavedChanges { _ = await self.runSave() }
+        }
     }
 
-    /// Merges `newer` (the file as it is now) into the vault. False when it cannot be.
+    private func fileDeletedElsewhere() {
+        // The vault stays open; the next save says the file is missing.
+        if hasUnsavedChanges { lastFailure = .fileMissing }
+    }
+
+    /// Merges `newer` (the file as it is now) into the vault, from the queue. False when
+    /// it cannot be: then nothing of it was merged and `identity` is unchanged, so no save
+    /// writes over it.
     private func mergeIn(_ newer: FileSnapshot) async -> Bool {
+        if let id = databaseID, let cost = try? kdfCost(bytes: newer.data), cost.unusual {
+            let key = "\(cost.family):\(cost.rounds):\(cost.memoryBytes):\(cost.lanes)"
+            // A replacement asking for an unusual key derivation is not opened unasked.
+            guard services.settings.isKdfCostApproved(key, for: id) else {
+                return fail(.cannotMerge)
+            }
+        }
         let vault = vault
         let data = newer.data
         let now = services.now()
-        let before = currentRevision
+        let wasSaved = !hasUnsavedChanges
+        let editsBefore = localEdits
         do {
             let report = try await offMain {
                 try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
             }
             identity = newer.identity
             if report.changed { lastMerge = report }
-            // With nothing unsaved before, the vault now equals the newer file; otherwise
-            // this side's changes still have to be written.
-            if before == savedRevision { savedRevision = currentRevision }
+            // With nothing unsaved before and no edit since, the vault now equals the
+            // newer file; otherwise this side's changes still have to be written.
+            if wasSaved, localEdits == editsBefore { savedRevision = currentRevision }
             changed()
             return true
         } catch VaultError.WrongKey {
@@ -255,22 +315,49 @@ public final class DatabaseEditor {
 
     // MARK: Lock
 
-    /// Before a lock: write what is unsaved. When the file cannot take it, the encrypted
-    /// bytes (they open with this database's credentials) are kept in the container to be
-    /// offered at the next unlock, so a lock never drops an edit.
-    func saveBeforeLock() async {
-        guard hasUnsavedChanges, !discarded else { return }
-        if await save() { return }
+    /// Stops taking edits now (quit: every database before the first save starts).
+    func beginClosing() {
+        autoSaveTask?.cancel()
+        isClosing = true
+    }
+
+    /// Before a lock, tab close or quit. Edits stop; what is unsaved is written, or, when
+    /// the file cannot take it, its encrypted bytes (they open only with this database's
+    /// credentials) are kept in the container and read back to prove it. True when no
+    /// change can be lost by locking; false keeps the database open (edits resume).
+    func saveBeforeLock() async -> Bool {
+        guard !discarded else { return true }
+        autoSaveTask?.cancel()
+        isClosing = true
+        let safe = await serialized { [weak self] () -> Bool in
+            guard let self else { return true }
+            guard self.hasUnsavedChanges else { return true }
+            if await self.runSave() { return true }
+            return await self.keepUnsaved()
+        }
+        if !safe { isClosing = false }
+        return safe
+    }
+
+    /// Keeps the current state as an encrypted copy beside the backups, verified.
+    private func keepUnsaved() async -> Bool {
         let vault = vault
         let options = SaveOptions(allowUpgrade: true, renewKdfSeed: true)
-        guard let bytes = try? await offMain({ try vault.save(options: options, cancel: nil) }),
-            let store = services.backupStore()
-        else { return }
-        try? store.add(bytes, key: Self.unsavedKey(backupKey), keep: 5, now: services.now())
+        guard let store = services.backupStore(),
+            let bytes = try? await offMain({ try vault.save(options: options, cancel: nil) })
+        else { return false }
+        let key = Self.unsavedKey(backupKey)
+        guard (try? store.add(bytes, key: key, keep: Self.keptLimit, now: services.now())) != nil,
+            let items = try? store.list(key: key),
+            items.contains(where: { (try? store.restore($0, key: key)) == bytes })
+        else { return false }
+        return true
     }
 
     /// Where changes that could not be written are kept.
     static func unsavedKey(_ backupKey: String) -> String { backupKey + "-unsaved" }
+    /// Kept copies are not rotated away in practice (each holds edits nothing else has).
+    static let keptLimit = 100
 
     // MARK: Changes kept at an earlier lock
 
@@ -286,26 +373,30 @@ public final class DatabaseEditor {
     /// Merges every kept copy into the vault (they open with this database's key), then
     /// saves; the copies are deleted once the file holds them.
     public func mergeKeptChanges() async {
-        guard let store = services.backupStore(), !keptChanges.isEmpty else { return }
-        let key = Self.unsavedKey(backupKey)
-        let vault = vault
-        let now = services.now()
-        for item in keptChanges.reversed() {
-            guard let data = try? store.restore(item, key: key) else { continue }
-            do {
-                let report = try await offMain {
-                    try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+        await serialized { [weak self] in
+            guard let self, let store = self.services.backupStore(), !self.keptChanges.isEmpty
+            else { return }
+            let key = Self.unsavedKey(self.backupKey)
+            let vault = self.vault
+            let now = self.services.now()
+            for item in self.keptChanges.reversed() {
+                guard let data = try? store.restore(item, key: key) else { continue }
+                do {
+                    let report = try await offMain {
+                        try vault.merge(otherBytes: data, otherCredentials: nil, now: now)
+                    }
+                    if report.changed { self.lastMerge = report }
+                } catch {
+                    _ = self.fail(.cannotMerge)
+                    return
                 }
-                if report.changed { lastMerge = report }
-            } catch {
-                _ = fail(.cannotMerge)
-                return
             }
-        }
-        changed()
-        if await save() || !hasUnsavedChanges {
-            try? store.deleteAll(key: key)
-            keptChanges = []
+            self.localEdits += 1  // merged-in edits are this side's: they must be written
+            self.changed()
+            if await self.runSave() {
+                try? store.deleteAll(key: key)
+                self.keptChanges = []
+            }
         }
     }
 

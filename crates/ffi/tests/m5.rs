@@ -221,13 +221,11 @@ fn merge_that_changes_clears_undo() {
     edit(&other, &id, vec![set("Title", "theirs")], NOW + 10);
     let theirs = other.save(SaveOptions::default(), None).unwrap();
 
-    // Merging an unchanged copy keeps undo.
+    // Even merging an unchanged copy ends undo.
     let report = v.merge(base, None, NOW + 2, None).unwrap();
     assert!(!report.changed);
-    assert!(v.undo_state().unwrap().can_undo);
+    assert!(!v.undo_state().unwrap().can_undo);
 
-    v.undo().unwrap();
-    assert!(v.undo_state().unwrap().can_redo);
     let report = v.merge(theirs, None, NOW + 11, None).unwrap();
     assert!(report.changed);
     let s = v.undo_state().unwrap();
@@ -596,4 +594,26 @@ fn new_commands_print_no_content() {
     }
     let e = GroupEdit::SetName { name: SECRET.into() };
     assert!(!format!("{e:?}").contains(SECRET));
+}
+
+/// An accepted merge clears undo even when it changed nothing here (Codex M5 review).
+#[test]
+fn a_merge_that_changes_nothing_still_clears_undo() {
+    let vault = new_vault();
+    let root = vault.groups().unwrap()[0].id.clone();
+    vault
+        .apply(
+            Command::AddGroup {
+                parent_id: root,
+                name: "G".into(),
+            },
+            NOW,
+        )
+        .unwrap();
+    let bytes = vault.save(SaveOptions::default(), None).unwrap();
+    vault.verify_saved(bytes.clone(), None).unwrap();
+    assert!(vault.undo_state().unwrap().can_undo);
+    let report = vault.merge(bytes, None, NOW + 10, None).unwrap();
+    assert!(!report.changed);
+    assert!(!vault.undo_state().unwrap().can_undo);
 }
