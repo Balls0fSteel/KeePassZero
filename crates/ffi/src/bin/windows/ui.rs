@@ -2,9 +2,10 @@
 //! nested message pump never borrows the session or aliases a Rust reference.
 use super::{
     clipboard::Clipboard,
+    saving::{self, FIELDS, Failure, Target, Write},
     session::{self, Pending},
 };
-use kpz_ffi::{EntrySummary, GroupInfo, SecretBytes, Vault};
+use kpz_ffi::{EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -12,7 +13,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr::null_mut,
-    sync::Arc,
+    sync::{Arc, mpsc},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::{
@@ -21,7 +22,7 @@ use windows_sys::{
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, RemoteDesktop::*},
         UI::{
-            Controls::{Dialogs::*, EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT},
+            Controls::{Dialogs::*, EM_EMPTYUNDOBUFFER, EM_GETMODIFY, EM_SETLIMITTEXT, EM_SETMODIFY},
             HiDpi::*,
             Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
@@ -44,6 +45,13 @@ const CODE: usize = 110;
 const PASS: usize = 111;
 const CANCEL: usize = 112;
 
+const NEW: usize = 113;
+const EDIT: usize = 114;
+const SAVE: usize = 115;
+const DISCARD: usize = 116;
+const RECOVER: usize = 117;
+const EXPORT: usize = 118;
+
 enum Event {
     Command(usize),
     Resize,
@@ -62,7 +70,22 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let notice = (wp >> 16) as u32;
             if matches!((id, notice), (FIND, EN_CHANGE) | (GROUP | ENTRY, LBN_SELCHANGE))
                 || (notice == BN_CLICKED
-                    && matches!(id, OPEN | KEY | UNLOCK | LOCK | USER | PASSWORD | CODE | CANCEL))
+                    && matches!(
+                        id,
+                        OPEN | KEY
+                            | UNLOCK
+                            | LOCK
+                            | USER
+                            | PASSWORD
+                            | CODE
+                            | CANCEL
+                            | NEW
+                            | EDIT
+                            | SAVE
+                            | DISCARD
+                            | RECOVER
+                            | EXPORT
+                    ))
             {
                 send(Event::Command(id));
             }
@@ -181,6 +204,23 @@ struct Window {
     user: Control,
     password: Control,
     code: Control,
+    new_entry: Control,
+    edit: Control,
+    save: Control,
+    discard: Control,
+    recover: Control,
+    export: Control,
+    fields: [(Control, Control); 5],
+    blocked: [bool; 5],
+    editing: Option<Target>,
+    upgrade: bool,
+    identity: Option<kpz_store::FileIdentity>,
+    backups: Option<PathBuf>,
+    recovering: bool,
+    writing: Option<mpsc::Receiver<saving::Outcome>>,
+    emergency: Option<Vec<u8>>,
+    lock_after: bool,
+    closing: bool,
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
     pending: Option<Pending>,
@@ -191,23 +231,47 @@ struct Window {
     last: Instant,
 }
 
-fn pick(owner: HWND, key: bool) -> Option<PathBuf> {
+fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
+    use std::os::windows::ffi::OsStrExt;
+    let initial = backups.map(|dir| dir.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
     let mut dialog = OPENFILENAMEW {
+        lpstrInitialDir: initial.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
+        lpstrDefExt: if export { w!("kdbx") } else { std::ptr::null() },
+        lpstrTitle: if export {
+            w!("Save recovered copy under a new name")
+        } else if backups.is_some() {
+            w!("Choose a backup or pending edit to unlock")
+        } else {
+            std::ptr::null()
+        },
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
         lpstrFile: buffer.as_mut_ptr(),
         nMaxFile: buffer.len() as u32,
-        lpstrFilter: if key {
+        lpstrFilter: if backups.is_some() {
+            w!("Encrypted backups and pending changes\0*.bak\0")
+        } else if key {
             w!("Key files\0*.key;*.keyx\0All files\0*.*\0")
         } else {
             w!("KeePass databases\0*.kdbx\0")
         },
-        Flags: OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_DONTADDTORECENT | OFN_NOCHANGEDIR,
+        Flags: OFN_EXPLORER
+            | (if export { 0 } else { OFN_FILEMUSTEXIST })
+            | OFN_PATHMUSTEXIST
+            | OFN_DONTADDTORECENT
+            | OFN_NOCHANGEDIR,
         ..Default::default()
     };
     // SAFETY: the dialog is modal and all buffers outlive it.
-    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+    if unsafe {
+        if export {
+            GetSaveFileNameW(&mut dialog)
+        } else {
+            GetOpenFileNameW(&mut dialog)
+        }
+    } == 0
+    {
         return None;
     }
     Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
@@ -232,7 +296,7 @@ impl Window {
             let root = CreateWindowExW(
                 0,
                 class,
-                w!("KeePassZero  •  Read-only preview"),
+                w!("KeePassZero  •  Windows preview"),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -344,6 +408,43 @@ impl Window {
                 user: button!(USER, "Copy username"),
                 password: button!(PASSWORD, "Copy password"),
                 code: button!(CODE, "Copy one-time code"),
+                new_entry: button!(NEW, "New entry"),
+                edit: button!(EDIT, "Edit entry"),
+                recover: button!(RECOVER, "Recover…"),
+                export: button!(EXPORT, "Save recovered copy…"),
+                fields: [
+                    (label!("Title"), child(w!("EDIT"), 201, "", edit)),
+                    (label!("Username"), child(w!("EDIT"), 202, "", edit)),
+                    (label!("Website"), child(w!("EDIT"), 203, "", edit)),
+                    (
+                        label!("New password"),
+                        child(w!("EDIT"), 204, "", edit | ES_PASSWORD as u32),
+                    ),
+                    (
+                        label!("Notes"),
+                        child(
+                            w!("EDIT"),
+                            205,
+                            "",
+                            WS_TABSTOP
+                                | WS_BORDER
+                                | WS_VSCROLL
+                                | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32,
+                        ),
+                    ),
+                ],
+                save: button!(SAVE, "Save   Ctrl+S"),
+                discard: button!(DISCARD, "Cancel edit"),
+                blocked: [false; 5],
+                editing: None,
+                upgrade: false,
+                identity: None,
+                backups: saving::folder(),
+                recovering: false,
+                writing: None,
+                emergency: None,
+                lock_after: false,
+                closing: false,
                 path: None,
                 key_path: None,
                 pending: None,
@@ -362,6 +463,10 @@ impl Window {
             window.title.message(WM_SETFONT, heading as usize, 0);
             window.pass.message(EM_SETLIMITTEXT, 65535, 0);
             window.find.message(EM_SETLIMITTEXT, 1024, 0);
+            for (_, control) in window.fields {
+                control.message(EM_SETLIMITTEXT, 1_048_576, 0);
+            }
+            window.update_recovery_hint();
             window.layout();
             Some(window)
         }
@@ -379,6 +484,21 @@ impl Window {
         };
         let unlocked = self.vault.is_some();
         let busy = self.pending.is_some();
+        let editing = self.editing.is_some();
+        let writing = self.writing.is_some();
+        let browsing = unlocked && !editing;
+        let emergency = self.emergency.is_some();
+        self.recover.show(!unlocked && !busy && !emergency);
+        self.new_entry.show(browsing && !self.recovering);
+        self.edit.show(browsing && !self.recovering);
+        self.export.show(emergency || (browsing && self.recovering));
+        self.save.show(editing && !writing);
+        self.discard.show(editing && !writing);
+        for ((label, control), blocked) in self.fields.into_iter().zip(self.blocked) {
+            label.show(editing && !self.lock_after);
+            control.show(editing && !self.lock_after);
+            control.enable(!writing && !blocked);
+        }
         for c in [
             self.open,
             self.key,
@@ -387,7 +507,7 @@ impl Window {
             self.pass_label,
             self.pass,
         ] {
-            c.show(!unlocked);
+            c.show(!unlocked && !emergency);
         }
         for c in [self.open, self.key, self.pass, self.unlock] {
             c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
@@ -407,11 +527,24 @@ impl Window {
             self.password,
             self.code,
         ] {
-            c.show(unlocked);
+            c.show(browsing);
         }
         self.title.show(true);
         self.status.show(true);
-        if unlocked {
+        self.lock.show(unlocked && !self.lock_after);
+        if editing {
+            let x = (w - 640) / 2;
+            place(self.title, x, 18, 400, 40);
+            place(self.lock, x + 518, 17, 122, 37);
+            for (i, (label, control)) in self.fields.iter().enumerate() {
+                let y = 72 + 46 * i as i32;
+                place(*label, x, y + 5, 168, 38);
+                place(*control, x + 170, y, 470, if i == 4 { h - y - 122 } else { 33 });
+            }
+            place(self.discard, x + 308, h - 103, 150, 38);
+            place(self.save, x + 470, h - 103, 170, 38);
+            place(self.status, x, h - 56, 640, 52);
+        } else if unlocked {
             let a = w / 4;
             let b = w * 62 / 100;
             place(self.title, 22, 18, a - 20, 40);
@@ -423,7 +556,11 @@ impl Window {
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, h - 314);
+            place(self.details, b, 110, w - b - 24, h - 350);
+            let half = (w - b - 32) / 2;
+            place(self.new_entry, b, h - 232, half, 36);
+            place(self.edit, b + half + 10, h - 232, half, 36);
+            place(self.export, b, h - 232, w - b - 22, 36);
             for (i, c) in [self.user, self.password, self.code].into_iter().enumerate() {
                 place(c, b, h - 188 + i as i32 * 44, w - b - 22, 36);
             }
@@ -439,15 +576,84 @@ impl Window {
             place(self.key, x, y + 204, 210, 38);
             place(self.unlock, x + 230, y + 204, 210, 38);
             place(self.status, x, y + 262, 440, 52);
+            place(self.recover, x, y + 316, 210, 36);
+            if emergency {
+                place(self.export, x, y + 120, 440, 48);
+            }
             place(self.cancel, x + 230, y + 316, 210, 36);
         }
     }
+    fn update_recovery_hint(&self) {
+        let pending = self
+            .backups
+            .as_ref()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with("pending-") && name.ends_with(".bak")
+            })
+            .count();
+        if pending == 0 {
+            self.recover.set("Recover…");
+        } else {
+            self.recover.set(&format!("Recover… ({pending} pending)"));
+        }
+    }
+
     fn wipe_pass(&self) {
         self.pass.set("");
         self.pass.message(EM_EMPTYUNDOBUFFER, 0, 0);
     }
 
     fn lock(&mut self) {
+        if self.emergency.is_some() {
+            if self.closing {
+                self.closing = false;
+                if unsafe {
+                    MessageBoxW(
+                        self.root,
+                        w!("Your encrypted draft has not been saved to disk. Discard it and quit?"),
+                        w!("Unsaved draft"),
+                        MB_YESNO | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    unsafe {
+                        PostQuitMessage(0);
+                    }
+                }
+            }
+            return;
+        }
+        self.clipboard.clear(self.root, true);
+        if self.editing.is_some() {
+            if self.writing.is_none()
+                && let Err(message) = self.submit(true)
+            {
+                self.closing = false;
+                self.last = Instant::now();
+                self.status.set(&format!("Still unlocked. {message}"));
+                return;
+            }
+            if self.writing.is_some() {
+                self.lock_after = true;
+                self.layout();
+                self.status.set("Finishing encrypted recovery before locking…");
+                return;
+            }
+        }
+        self.finish_lock();
+    }
+
+    fn finish_lock(&mut self) {
+        self.lock_after = false;
+        self.clear_editor();
+        self.identity = None;
+        self.title.set("KeePassZero");
         self.pending = None;
         if let Some(v) = self.vault.take() {
             v.lock();
@@ -461,9 +667,15 @@ impl Window {
         self.rows.clear();
         self.folders.clear();
         self.details.set("");
+        self.update_recovery_hint();
         self.status.set("Locked. Enter your credentials to unlock.");
         self.layout();
         self.pass.focus();
+        if self.closing {
+            unsafe {
+                PostQuitMessage(0);
+            }
+        }
     }
 
     fn start(&mut self) {
@@ -491,6 +703,18 @@ impl Window {
     }
 
     fn tick(&mut self) {
+        if let Some(rx) = &self.writing {
+            match rx.try_recv() {
+                Ok(result) => self.complete(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.complete(Err(Failure::Retry("Save interrupted. Check recovery copies.")))
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+            if self.writing.is_none() || self.lock_after {
+                return;
+            }
+        }
         self.clipboard.clear(self.root, self.vault.is_none());
         if (self.vault.is_some()
             || self.pending.is_some()
@@ -510,7 +734,9 @@ impl Window {
                 self.layout();
                 self.pass.focus();
             }
-            Ok(v) => {
+            Ok(opened) => {
+                self.identity = Some(opened.identity);
+                let v = opened.vault;
                 let Ok(groups) = v.groups() else {
                     self.lock();
                     return;
@@ -571,7 +797,7 @@ impl Window {
                 }
                 self.entries.first();
                 self.status.set(&format!(
-                    "{} entries     •     Read-only     •     Locks after 5 minutes of inactivity",
+                    "{} entries     •     Locks after 5 minutes of inactivity",
                     self.rows.len()
                 ));
             }
@@ -582,6 +808,7 @@ impl Window {
 
     fn detail(&self) {
         let row = self.rows.get(self.entries.index());
+        self.edit.enable(row.is_some_and(|r| !r.in_recycle_bin));
         self.user.enable(row.is_some_and(|r| r.user_name.is_some()));
         self.password.enable(row.is_some_and(|r| r.has_password));
         self.code.enable(row.is_some_and(|r| r.has_otp));
@@ -615,16 +842,279 @@ impl Window {
         self.clipboard.copy(self.root, std::str::from_utf8(&value).ok()?)
     }
 
+    fn clear_editor(&mut self) {
+        for (_, input) in self.fields {
+            input.set("");
+            input.message(EM_EMPTYUNDOBUFFER, 0, 0);
+            input.message(EM_SETMODIFY, 0, 0);
+        }
+        self.editing = None;
+        self.title.set("KeePassZero");
+        self.upgrade = false;
+    }
+
+    fn begin_edit(&mut self, new: bool) -> saving::Result<()> {
+        let vault = self.vault.as_ref().ok_or(saving::FAILED)?;
+        if self.backups.is_none() {
+            return Err("Backup storage is unavailable. Cannot start editing.");
+        }
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        let target = if new {
+            let group = self
+                .groups
+                .index()
+                .checked_sub(1)
+                .and_then(|i| self.folders.get(i));
+            if group.is_some_and(|g| g.in_recycle_bin) {
+                return Err("Choose a group outside the recycle bin.");
+            }
+            Target::New(group.map_or(info.root_group_id, |g| g.id.clone()))
+        } else {
+            Target::Existing(
+                self.rows
+                    .get(self.entries.index())
+                    .filter(|row| !row.in_recycle_bin)
+                    .ok_or("Select an entry outside the recycle bin.")?
+                    .id
+                    .clone(),
+            )
+        };
+        if info.needs_upgrade {
+            let prompt = if info.missing_header_hash {
+                w!(
+                    "This 3.1 file has no header hash. Its header could not be authenticated. Save as KDBX 4.1 and retain the original in Backups?"
+                )
+            } else {
+                w!(
+                    "Saving upgrades this database to KDBX 4.1. The previous version will remain in Backups. Continue?"
+                )
+            };
+            if unsafe { MessageBoxW(self.root, prompt, w!("Upgrade on save"), MB_YESNO | MB_DEFBUTTON2) }
+                != IDYES
+            {
+                return Err("Upgrade cancelled.");
+            }
+        }
+        let entry = match &target {
+            Target::New(_) => None,
+            Target::Existing(id) => Some(vault.entry(id.clone()).map_err(|_| saving::FAILED)?),
+        };
+        self.clear_editor();
+        self.editing = Some(target);
+        self.upgrade = info.needs_upgrade;
+        self.title.set(if new { "New entry" } else { "Edit entry" });
+        for (((label, input), name), blocked) in self.fields.iter().zip(FIELDS).zip(&mut self.blocked) {
+            let field = entry
+                .as_ref()
+                .and_then(|e| e.fields.iter().find(|f| f.name == name));
+            let caption = match name {
+                "UserName" => "Username",
+                "URL" => "Website",
+                "Password" => "New password",
+                _ => name,
+            };
+            *blocked = name != "Password" && field.is_some_and(|f| f.sensitive);
+            if *blocked {
+                label.set(&format!("{caption} (protected)"));
+            } else {
+                label.set(caption);
+                if name != "Password"
+                    && let Some(value) = field.and_then(|f| f.value.as_ref())
+                {
+                    if name == "Notes" {
+                        input.set(&value.replace("\r\n", "\n").replace('\n', "\r\n"));
+                    } else {
+                        input.set(value);
+                    }
+                }
+            }
+            input.message(EM_SETMODIFY, 0, 0);
+        }
+        self.layout();
+        self.status.set(if new {
+            "Save creates the entry. Lock keeps an unfinished draft in Recover."
+        } else {
+            "Leave the new password blank to keep the current one. Lock keeps an unfinished draft in Recover."
+        });
+        if let Some((_, input)) = self.fields.first() {
+            input.focus();
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, draft_only: bool) -> saving::Result<()> {
+        let mut changes = Vec::new();
+        for (((_, input), name), blocked) in self.fields.iter().zip(FIELDS).zip(self.blocked) {
+            if blocked || input.message(EM_GETMODIFY, 0, 0) == 0 {
+                continue;
+            }
+            let mut value = input
+                .input()
+                .ok_or("Cannot read the edit. Check the text and retry.")?;
+            if name == "Password" && value.is_empty() {
+                continue;
+            }
+            changes.push(EntryEdit::SetField {
+                name: name.into(),
+                value: SecretString::new(std::mem::take(&mut *value)),
+                protect: (name == "Password").then_some(true),
+            });
+        }
+        if changes.is_empty() {
+            if draft_only {
+                return Ok(());
+            }
+            return Err("No changes to save.");
+        }
+        let request = Write {
+            path: self.path.clone().ok_or(saving::FAILED)?,
+            expected: self.identity.clone().ok_or(saving::FAILED)?,
+            target: self.editing.clone().ok_or(saving::FAILED)?,
+            changes,
+            upgrade: self.upgrade,
+            draft_only,
+            folder: self.backups.clone().ok_or(saving::FAILED)?,
+        };
+        let snapshot = self
+            .vault
+            .as_ref()
+            .ok_or(saving::FAILED)?
+            .edit_snapshot()
+            .map_err(|_| saving::FAILED)?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send(request.commit(snapshot));
+            })
+            .map_err(|_| saving::FAILED)?;
+        self.writing = Some(rx);
+        self.layout();
+        self.status.set("Encrypting and verifying…");
+        Ok(())
+    }
+
+    fn complete(&mut self, result: saving::Outcome) {
+        self.writing = None;
+        self.last = Instant::now();
+        match result {
+            Ok(saved) => {
+                if self.lock_after {
+                    saved.opened.vault.lock();
+                    self.finish_lock();
+                    self.status.set("Saved and locked.");
+                    return;
+                }
+                self.clear_editor();
+                self.identity = Some(saved.opened.identity);
+                if let Some(old) = self.vault.replace(saved.opened.vault) {
+                    old.lock();
+                }
+                self.layout();
+                self.refresh();
+                if let Some(i) = self.rows.iter().position(|row| row.id == saved.selected) {
+                    self.entries.message(LB_SETCURSEL, i, 0);
+                    self.detail();
+                }
+                self.entries.focus();
+                self.status
+                    .set("Saved and verified locally. The previous version is in Recover.");
+            }
+            Err(Failure::InMemory(bytes)) => {
+                self.closing = false;
+                self.emergency = Some(bytes);
+                self.finish_lock();
+                self.export.focus();
+                self.status.set("Locked. Backup storage failed. The encrypted draft is only in memory. Save a copy before quitting.");
+            }
+            Err(Failure::Stored(message)) => {
+                self.finish_lock();
+                self.status.set(message);
+            }
+            Err(Failure::Retry(message)) => {
+                self.closing = false;
+                self.lock_after = false;
+                self.layout();
+                self.status
+                    .set(&format!("Still unlocked. {message} Retry or cancel the edit."));
+            }
+        }
+    }
+
+    fn export_copy(&mut self) {
+        let Some(destination) = pick(self.root, false, None, true) else {
+            return;
+        };
+        if !destination
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("kdbx"))
+        {
+            self.status.set("Choose a new file ending in .kdbx.");
+            return;
+        }
+        let result = if let Some(bytes) = &self.emergency {
+            saving::export_encrypted(bytes, &destination)
+        } else if let (Some(path), Some(expected)) = (&self.path, &self.identity) {
+            saving::recover(path, expected, &destination)
+        } else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.emergency = None;
+                self.finish_lock();
+                self.file
+                    .set(&destination.file_name().unwrap_or_default().to_string_lossy());
+                self.path = Some(destination);
+                self.recovering = false;
+                self.status
+                    .set("Copy saved. Unlock it to check the recovered entries.");
+            }
+            Err(message) => self.status.set(message),
+        }
+    }
+
     fn command(&mut self, id: usize) {
         if id == LOCK || id == CANCEL {
             self.lock();
             return;
         }
+        if self.emergency.is_some() {
+            if id == EXPORT {
+                self.export_copy();
+            }
+            return;
+        }
         if self.pending.is_some() {
+            return;
+        }
+        if self.writing.is_some() {
+            return;
+        }
+        if self.editing.is_some() {
+            match id {
+                SAVE => {
+                    if let Err(message) = self.submit(false) {
+                        self.status.set(message);
+                    }
+                }
+                DISCARD => {
+                    self.clear_editor();
+                    self.layout();
+                    self.status.set("Edit cancelled.");
+                    self.entries.focus();
+                }
+                _ => {}
+            }
             return;
         }
         if self.vault.is_some() {
             match id {
+                NEW | EDIT if !self.recovering => {
+                    if let Err(message) = self.begin_edit(id == NEW) {
+                        self.status.set(message);
+                    }
+                }
+                EXPORT if self.recovering => self.export_copy(),
                 FIND | GROUP => self.refresh(),
                 ENTRY => self.detail(),
                 USER | PASSWORD | CODE => {
@@ -639,8 +1129,24 @@ impl Window {
             }
         } else {
             match id {
-                OPEN => {
-                    if let Some(path) = pick(self.root, false) {
+                OPEN | RECOVER => {
+                    let dir = if id == RECOVER {
+                        let Some(p) = self.backups.as_deref() else {
+                            self.status.set(saving::FAILED);
+                            return;
+                        };
+                        if !p.is_dir() {
+                            self.status.set("No local backups yet.");
+                            return;
+                        }
+                        Some(p)
+                    } else {
+                        None
+                    };
+                    if let Some(path) = pick(self.root, false, dir, false) {
+                        self.recovering = id == RECOVER
+                            || path.extension().is_none_or(|s| !s.eq_ignore_ascii_case("kdbx"))
+                            || self.backups.as_ref().is_some_and(|p| path.starts_with(p));
                         self.wipe_pass();
                         self.file
                             .set(&path.file_name().unwrap_or_default().to_string_lossy());
@@ -656,7 +1162,7 @@ impl Window {
                     if self.key_path.is_some() {
                         self.key_path = None;
                     } else {
-                        self.key_path = pick(self.root, true);
+                        self.key_path = pick(self.root, true, None, false);
                     }
                     self.key.set(if self.key_path.is_some() {
                         "Remove key file"
@@ -679,7 +1185,10 @@ impl Window {
         if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 {
             match key {
                 VK_L => self.lock(),
-                VK_F if self.vault.is_some() => self.find.focus(),
+                VK_S if self.editing.is_some() => self.command(SAVE),
+                VK_N if self.vault.is_some() => self.command(NEW),
+                VK_E if self.vault.is_some() => self.command(EDIT),
+                VK_F if self.vault.is_some() && self.editing.is_none() => self.find.focus(),
                 VK_O if self.vault.is_none() => self.command(OPEN),
                 _ => return false,
             }
@@ -717,6 +1226,17 @@ impl Drop for Window {
 }
 
 pub fn run() {
+    if !kpz_ffi::harden_process() {
+        unsafe {
+            MessageBoxW(
+                null_mut(),
+                w!("Could not configure Windows crash reporting. The vault will remain closed."),
+                w!("KeePassZero"),
+                MB_OK,
+            );
+        }
+        return;
+    }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     }
@@ -742,7 +1262,10 @@ pub fn run() {
                     Event::Command(id) => window.command(id),
                     Event::Resize => window.layout(),
                     Event::Tick => window.tick(),
-                    Event::Close => return,
+                    Event::Close => {
+                        window.closing = true;
+                        window.lock();
+                    }
                 }
             }
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
@@ -810,6 +1333,117 @@ mod tests {
         assert!(window.details.input().is_some_and(|s| s.is_empty()));
         assert!(window.entries.message(LB_GETCOUNT, 0, 0) == 0);
         assert!(window.groups.message(LB_GETCOUNT, 0, 0) == 0);
+        Ok(())
+    }
+
+    fn wait(window: &mut Window) -> Result<(), &'static str> {
+        let start = Instant::now();
+        while window.pending.is_some() || window.writing.is_some() {
+            if start.elapsed() > Duration::from_secs(30) {
+                return Err("worker timeout");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            window.tick();
+        }
+        Ok(())
+    }
+
+    fn type_field(window: &Window, index: usize, value: &str) -> Result<(), &'static str> {
+        let (_, input) = window.fields.get(index).ok_or("missing field")?;
+        input.set(value);
+        input.message(EM_SETMODIFY, 1, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn native_editor_saves_cancels_and_recovers_on_lock() -> Result<(), Box<dyn std::error::Error>> {
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        let mut nonce = [0u8; 8];
+        getrandom::fill(&mut nonce).map_err(|_| "missing random source")?;
+        let temp = std::env::temp_dir().join(format!("kpz-ui-{:016x}", u64::from_be_bytes(nonce)));
+        std::fs::create_dir(&temp)?;
+        struct Scratch(PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let _dir = Scratch(temp.clone());
+        let path = temp.join("test.kdbx");
+        let backups = temp.join("backups");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        window.path = Some(path.clone());
+        window.backups = Some(backups.clone());
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let before = window.rows.len();
+        window.command(NEW);
+        type_field(&window, 0, "Test entry")?;
+        type_field(&window, 3, "synthetic")?;
+        window.command(SAVE);
+        wait(&mut window)?;
+        assert_eq!(window.rows.len(), before + 1);
+        let id = window
+            .rows
+            .get(window.entries.index())
+            .ok_or("selection")?
+            .id
+            .clone();
+        let initial = kpz_store::identity(&path)?;
+        window.command(EDIT);
+        type_field(&window, 1, "cancelled")?;
+        window.command(DISCARD);
+        assert!(initial == kpz_store::identity(&path)?);
+        window.command(EDIT);
+        type_field(&window, 1, "saved")?;
+        window.command(SAVE);
+        window.lock();
+        wait(&mut window)?;
+        assert!(window.vault.is_none());
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let v = window.vault.as_ref().ok_or("unlock")?;
+        assert!(v.reveal(id.clone(), "UserName".into())? == b"saved");
+        assert!(v.reveal(id, "Password".into())? == b"synthetic");
+        let saved = kpz_store::identity(&path)?;
+        window.command(NEW);
+        type_field(&window, 0, "pending")?;
+        window.lock();
+        wait(&mut window)?;
+        assert!(window.vault.is_none() && kpz_store::identity(&path)? == saved);
+        let pending = std::fs::read_dir(backups)?
+            .flatten()
+            .find(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+            .ok_or("missing draft")?;
+        window.path = Some(pending.path());
+        window.recovering = true;
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.rows.iter().any(|r| r.title.as_deref() == Some("pending")));
+        window.command(EDIT);
+        assert!(window.editing.is_none());
+        window.lock();
+        assert!(window.recover.input().is_some_and(|s| s.contains("1 pending")));
+        window.recovering = false;
+        window.backups = Some(path.clone()); // a file cannot serve as a directory
+        window.path = Some(path.clone());
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        window.command(NEW);
+        type_field(&window, 0, "emergency")?;
+        window.lock();
+        wait(&mut window)?;
+        assert!(window.vault.is_none() && window.editing.is_none());
+        assert!(window.emergency.is_some() && kpz_store::identity(&path)? == saved);
+        window.command(UNLOCK);
+        assert!(window.pending.is_none());
         Ok(())
     }
 }

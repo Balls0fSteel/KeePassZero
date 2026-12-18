@@ -12,7 +12,7 @@ pub const CLIPBOARD: Duration = Duration::from_secs(30);
 
 type Result<T> = std::result::Result<T, &'static str>;
 const READ_ERROR: &str = "Cannot read this file. Check access, size and offline availability.";
-const DB_LIMIT: u64 = 512 << 20;
+pub const DB_LIMIT: u64 = 512 << 20;
 const KEY_LIMIT: u64 = 16 << 20;
 
 fn read(path: &Path, limit: u64) -> Result<SecretBytes> {
@@ -31,14 +31,19 @@ fn read(path: &Path, limit: u64) -> Result<SecretBytes> {
     Ok(bytes)
 }
 
+pub struct Opened {
+    pub vault: Arc<Vault>,
+    pub identity: kpz_store::FileIdentity,
+}
+
 fn unlock(
     path: PathBuf,
     key: Option<PathBuf>,
     password: Option<SecretBytes>,
     token: Arc<CancelToken>,
-) -> Result<Arc<Vault>> {
-    let mut data = read(&path, DB_LIMIT)?;
-    let bytes = std::mem::take(data.as_mut_vec());
+) -> Result<Opened> {
+    let kpz_store::Loaded { bytes, identity } =
+        kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
     let cost = kpz_ffi::kdf_cost_slice(&bytes).map_err(|_| "Cannot read the KDBX header.")?;
     if cost.unusual || cost.memory_bytes > 512 << 20 {
         return Err("Key derivation exceeds the Windows preview limit.");
@@ -47,13 +52,14 @@ fn unlock(
     if token.is_cancelled() {
         return Err("Cancelled.");
     }
-    Vault::open(bytes, Credentials { password, key_file }, Some(token))
-        .map_err(|_| "Cannot unlock. Check the password, key file and database.")
+    let vault = Vault::open(bytes, Credentials { password, key_file }, Some(token))
+        .map_err(|_| "Cannot unlock. Check the password, key file and database.")?;
+    Ok(Opened { vault, identity })
 }
 
 pub struct Pending {
     token: Arc<CancelToken>,
-    rx: mpsc::Receiver<Result<Arc<Vault>>>,
+    rx: mpsc::Receiver<Result<Opened>>,
 }
 
 impl Pending {
@@ -69,7 +75,7 @@ impl Pending {
         Ok(Self { token, rx })
     }
 
-    pub fn poll(&self) -> Option<Result<Arc<Vault>>> {
+    pub fn poll(&self) -> Option<Result<Opened>> {
         match self.rx.try_recv() {
             Ok(value) => Some(value),
             Err(mpsc::TryRecvError::Empty) => None,
@@ -115,7 +121,7 @@ mod tests {
         let start = Instant::now();
         let vault = loop {
             if let Some(result) = pending.poll() {
-                break result?;
+                break result?.vault;
             }
             if start.elapsed() > Duration::from_secs(15) {
                 return Err("worker timeout");

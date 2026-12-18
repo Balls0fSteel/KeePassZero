@@ -213,6 +213,22 @@ impl Vault {
         })
     }
 
+    /// Isolate a Windows save from the visible vault. Only credential-based
+    /// sessions with a checked composite can start an independent write.
+    #[cfg(feature = "windows-ui")]
+    pub fn edit_snapshot(&self) -> Result<Arc<Self>, VaultError> {
+        self.with(|s| {
+            if s.key_empty || !s.composite_checked {
+                return Err(VaultError::WrongKey);
+            }
+            Ok(Self::new(State::new(
+                s.vault.clone(),
+                &s.composite(),
+                UnlockPath::Credentials,
+            )))
+        })
+    }
+
     fn new(state: State) -> Arc<Self> {
         Arc::new(Vault {
             state: Mutex::new(Some(state)),

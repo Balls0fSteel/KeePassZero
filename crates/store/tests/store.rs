@@ -235,3 +235,32 @@ fn a_new_backup_folder_is_private() -> Test {
     assert_eq!(fs::metadata(&policy.dir)?.permissions().mode() & 0o777, 0o700);
     Ok(())
 }
+
+#[test]
+fn failed_replace_keeps_previous_backup_and_external_edit() -> Test {
+    let dir = Folder::new();
+    let path = dir.0.join("file");
+    let policy = Backups {
+        dir: dir.0.join("copies"),
+        keep: 1,
+    };
+    let id = save_new(&path, b"one", |_| true)?;
+    let id = save(&path, b"two", Some(&id), Some(&policy), |_| true)?;
+    let result = save_with_hook(&path, b"new", Some(&id), Some(&policy), |_| true, &mut |step| {
+        if step == Step::Replace {
+            fs::write(&path, b"ext")?;
+        }
+        Ok(())
+    });
+    assert!(matches!(result, Err(StoreError::Changed)));
+    assert!(fs::read(&path)? == b"ext");
+    let copies = fs::read_dir(&policy.dir)?
+        .map(|e| fs::read(e?.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    assert!(copies.iter().any(|b| b == b"one"));
+    assert!(copies.iter().any(|b| b == b"two"));
+    assert!(kpz_store::load_bounded(&path, 2).is_err());
+    assert!(kpz_store::load_bounded(&path, 3)?.bytes == b"ext");
+    dir.assert_clean()?;
+    Ok(())
+}

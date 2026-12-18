@@ -1,9 +1,9 @@
-# KeePassZero for Windows • read-only preview
+# KeePassZero for Windows • editing preview
 
 Use a disposable copy of a [synthetic test database](../tests/fixtures/MANIFEST.md).
 This is an unsigned development executable. Use ARM64 on Windows on Arm and x64
-on Intel or AMD machines. The app opens a single database and does not write
-to it. The Mac release process is unchanged.
+on Intel or AMD machines. The app edits one database at a time.
+Start with the [Windows manual checklist](WINDOWS-MANUAL-TESTS.md). The Mac release process is unchanged.
 
 ## Try it
 
@@ -20,6 +20,45 @@ to it. The Mac release process is unchanged.
 5. Press Ctrl+L or Escape to lock. Minimizing, session lock or disconnect,
    suspend and five minutes without input also trigger locking. Lock before
    opening another file. Unlock again to reload changes made elsewhere.
+
+## Editing
+
+Choose **New entry** (Ctrl+N) in the selected group or **Edit** (Ctrl+E).
+Edit the title, username, website, password and notes. Protected non-password
+fields are disabled. The masked password box accepts a replacement only.
+Leave it blank to keep the current password. **Cancel edit** discards changes.
+Ctrl+S saves to the open file. Writing uses KDBX 4.1 and editing a 3.1 file
+requires upgrade consent. Declining leaves it untouched.
+
+Saving encrypts a snapshot, stages a verified pending file, checks the
+source version, verifies the temporary file and previous-version backup,
+and calls ReplaceFileW. The client checks the resulting contents before
+retiring the pending file. A successful save confirms local storage only.
+Avoid simultaneous writers. Another program can race the last check or a
+provider can deliver a later revision. There is no automatic conflict merge.
+
+## Recovery
+
+Lock and choose **Recover…**. The default folder is
+`%LOCALAPPDATA%\KeePassZero\Backups`. Sort by modification time.
+
+- `kpz-backup-*.bak` holds previous encrypted versions. Successful replacement
+  triggers rotation to ten per source path. A failed replacement can leave an
+  extra backup.
+- `pending-*.bak` holds encrypted edits from a conflict, interrupted save or
+  unfinished edit on lock or close. A normal lock waits for staging. The app
+  does not save every keystroke. A crash before staging can lose changes.
+
+Unlock a copy with its original password and key file as applicable.
+Browse it read-only and use **Save recovered copy…** with a fresh .kdbx
+name on local NTFS. New files require hard links. Reopen the export and
+compare with the current database before reconciling changes. Export leaves
+the backup in place. Remove stale pending files manually only after verification.
+
+If backup storage fails, a verified draft may be available only in memory.
+Export it before quitting. If the editor says **Still unlocked**, encryption
+or preparation failed. Stay at the computer and retry, or explicitly cancel
+the edit and lock. No recovery copy is guaranteed in that case.
 
 ## Build and test
 
@@ -40,26 +79,8 @@ debug symbols private.
 
 The native control test requires a logged-in Windows desktop. It creates a
 hidden window without sending input to another app or changing the clipboard.
-CI runs the session tests and builds the executable. The Windows bindings and
-Win32 calls are confined to the optional executable in the FFI package.
-
-## Manual acceptance
-
-- [ ] Check the two synthetic copies in the [Mac checklist](MANUAL-TESTS.md).
-  Try a wrong password, cancel an unlock and retry. Confirm a password plus
-  key file and a key-only file work with their matching test credentials.
-- [ ] Resize the window, change system scaling, and check Tab, Shift+Tab,
-  arrow keys, Enter, Narrator and high contrast. Check long and non-Latin names.
-- [ ] Filter by group, search, clear the search and select a different entry.
-  Check username, resolved password and time-based code against KeePassXC.
-- [ ] Test expiry with synthetic text. Replace a copied value with unrelated
-  text before expiry and confirm the replacement remains. Check Win+V history,
-  lock and exit. Check again with clipboard sync enabled in a test account.
-- [ ] Minimize, sleep, switch accounts and lock Windows during use and during
-  unlock. Verify the list, search and password field clear. Idle for five
-  minutes and confirm a fresh unlock is required.
-- [ ] Compare the source file before and after the trial. A provider may
-  download a cloud file. The database contents must remain unchanged.
+CI runs noninteractive session, store, crash policy and save tests and builds
+the executable. Run the full client tests on a logged-in desktop as above.
 
 ## Boundaries
 
@@ -68,7 +89,6 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Editing, verified replacement and recovery, multiple tabs, Windows Hello,
-browser integration, signed packaging and Windows distribution remain open.
-Do not enable writes until Windows replacement, backup, conflict and recovery
-tests pass. No Windows release date or distribution channel has been selected.
+Group management, deletion, attachment editing, multiple tabs, Windows Hello,
+browser integration and signed packaging remain open. No Windows release
+date or distribution channel has been selected.

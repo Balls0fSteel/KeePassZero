@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_122421_1797593061: Windows entry editing and recovery
+
+- Added entry creation and editing, explicit 3.1 upgrade consent, background
+  verified saves, encrypted backup rotation, pending drafts and new-file recovery.
+  Detected conflicts stop replacement and keep the edit for comparison.
+- Added bounded store reads and checked backup contents before replacement.
+  Fixed the Windows crash policy and covered it in Windows CI.
+- Windows ARM64 VM passed 499 workspace tests and eight slow fixtures.
+  Final ARM64 and emulated x64 releases each passed 11 client tests and
+  launched and closed. Mac passed 498 plus eight slow tests. KeePassXC
+  confirmed a Windows-edited synthetic entry. Real provider and device
+  trials remain in the [manual checklist](docs/WINDOWS-MANUAL-TESTS.md).
+
 ## 2026-12-18_120155_1797591715: Native Windows read-only preview
 
 - Added an opt-in Win32 desktop executable to the FFI package. File selection,

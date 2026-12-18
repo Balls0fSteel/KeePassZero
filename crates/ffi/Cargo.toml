@@ -18,16 +18,20 @@ path = "src/bin/uniffi-bindgen-swift.rs"
 required-features = ["bindgen"]
 
 [features]
-windows-ui = ["dep:windows-sys", "dep:zeroize"]
+windows-ui = ["dep:kpz-store", "dep:getrandom", "dep:zeroize"]
 # The Swift binding generator (clap, cargo_metadata, askama, ...): only for the bin, never
 # linked into the library the apps ship.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
+kpz-store = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
+
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
 # The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it, and
@@ -57,8 +61,9 @@ path = "src/bin/keepasszero-windows.rs"
 required-features = ["windows-ui"]
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", optional = true, features = [
-    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange",
+windows-sys = { version = "0.61", features = [
+    "Win32_System_ErrorReporting", "Win32_System_Threading",
+    "Win32_Storage_FileSystem", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange",
     "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_RemoteDesktop",
     "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",

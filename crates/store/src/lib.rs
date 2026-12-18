@@ -101,15 +101,22 @@ impl Step {
 }
 
 fn read_file(path: &Path) -> io::Result<Loaded> {
-    read_handle(&mut File::open(path)?)
+    read_handle(&mut File::open(path)?, u64::MAX)
 }
 
 /// Read an open file from its start (the temporary file is read back through the handle
 /// that wrote it, so nobody can swap the file in between).
-fn read_handle(file: &mut File) -> io::Result<Loaded> {
+fn read_handle(file: &mut File, limit: u64) -> io::Result<Loaded> {
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     file.seek(SeekFrom::Start(0))?;
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.take(meta.len().saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let identity = FileIdentity {
         len: bytes.len() as u64,
         modified: file.metadata()?.modified().ok(),
@@ -123,15 +130,23 @@ pub fn load(path: &Path) -> Result<Loaded> {
     Step::Load.check(read_file(path))
 }
 
+/// Bound both the initial length and the actual read, including a growing file.
+pub fn load_bounded(path: &Path, limit: u64) -> Result<Loaded> {
+    let mut file = Step::Load.check(File::open(path))?;
+    Step::Load.check(read_handle(&mut file, limit))
+}
+
 /// The identity of the file as it is now.
 pub fn identity(path: &Path) -> Result<FileIdentity> {
     Ok(load(path)?.identity)
 }
 
 fn check_expected(path: &Path, expected: &FileIdentity) -> Result<()> {
-    match read_file(path) {
+    match File::open(path).and_then(|mut file| read_handle(&mut file, expected.len)) {
         Ok(current) if current.identity == *expected => Ok(()),
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Step::CheckUnchanged.check(Err(e)),
+        Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => {
+            Step::CheckUnchanged.check(Err(e))
+        }
         _ => Err(StoreError::Changed),
     }
 }
@@ -147,6 +162,12 @@ impl Pending {
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Keep other handles from modifying the file during verification.
+            options.share_mode(0);
         }
         let file = options.read(true).write(true).create_new(true).open(&path)?;
         Ok((Self(path), file))
@@ -181,7 +202,7 @@ fn backup_prefix(path: &Path) -> io::Result<String> {
     Ok(format!("kpz-backup-{hex}-"))
 }
 
-fn backup(path: &Path, policy: &Backups) -> io::Result<()> {
+fn backup(path: &Path, policy: &Backups, expected: Option<&FileIdentity>) -> io::Result<(String, PathBuf)> {
     // A new backup folder is private to the user (the backups are encrypted, but their
     // names and times are nobody else's business).
     let mut builder = fs::DirBuilder::new();
@@ -208,11 +229,41 @@ fn backup(path: &Path, policy: &Backups) -> io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    io::copy(&mut File::open(path)?, &mut dest)?;
+    let mut source = File::open(path)?;
+    let len = source.metadata()?.len();
+    if expected.is_some_and(|id| id.len != len) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut digest = Sha256::new();
+    let mut input = (&mut source).take(len.saturating_add(1));
+    let mut buffer = vec![0; 65536];
+    let mut copied = 0;
+    loop {
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        let chunk = buffer.get(..n).ok_or(io::ErrorKind::InvalidData)?;
+        digest.update(chunk);
+        dest.write_all(chunk)?;
+        copied += n as u64;
+    }
     dest.sync_all()?;
+    let hash: [u8; 32] = digest.finalize().into();
+    if copied != len
+        || expected.is_some_and(|id| id.sha256 != hash)
+        || read_handle(&mut dest, len)?.identity.sha256 != hash
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     drop(dest);
     pending.keep();
+    #[cfg(unix)]
+    File::open(&policy.dir)?.sync_all()?;
+    Ok((prefix, new_path))
+}
 
+fn prune(policy: &Backups, prefix: &str, new_path: &Path) -> io::Result<()> {
     let mut files = Vec::new();
     for entry in fs::read_dir(&policy.dir)? {
         let entry = entry?;
@@ -261,7 +312,7 @@ pub fn save(
 /// appears at `path` meanwhile (or a dangling link points there), [`StoreError::Exists`]
 /// and that file is untouched. Needs a file system with hard links.
 pub fn save_new(path: &Path, bytes: &[u8], verify: impl FnOnce(&[u8]) -> bool) -> Result<FileIdentity> {
-    save_inner(path, bytes, None, None, verify, &mut |_| Ok(()), true)
+    save_inner(path, bytes, None, None, verify, &mut |_| Ok(()), None)
 }
 
 #[doc(hidden)]
@@ -273,7 +324,39 @@ pub fn save_with_hook(
     verify: impl FnOnce(&[u8]) -> bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> Result<FileIdentity> {
-    save_inner(path, bytes, expected, backups, verify, hook, false)
+    save_inner(
+        path,
+        bytes,
+        expected,
+        backups,
+        verify,
+        hook,
+        Some(|from, to| fs::rename(from, to)),
+    )
+}
+
+type ReplaceFn = fn(&Path, &Path) -> io::Result<()>;
+
+/// Platform replacement (e.g. Windows ReplaceFileW). The callback receives the
+/// verified temporary path and existing destination, in that order. It must
+/// consume the temporary file on success, without a delete-and-copy fallback.
+pub fn replace_verified(
+    path: &Path,
+    bytes: &[u8],
+    expected: &FileIdentity,
+    backups: &Backups,
+    verify: impl FnOnce(&[u8]) -> bool,
+    replace: ReplaceFn,
+) -> Result<FileIdentity> {
+    save_inner(
+        path,
+        bytes,
+        Some(expected),
+        Some(backups),
+        verify,
+        &mut |_| Ok(()),
+        Some(replace),
+    )
 }
 
 fn save_inner(
@@ -283,10 +366,10 @@ fn save_inner(
     backups: Option<&Backups>,
     verify: impl FnOnce(&[u8]) -> bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-    no_replace: bool,
+    replace: Option<ReplaceFn>,
 ) -> Result<FileIdentity> {
     use Step::*;
-    if no_replace && fs::symlink_metadata(path).is_ok() {
+    if replace.is_none() && fs::symlink_metadata(path).is_ok() {
         return Err(StoreError::Exists);
     }
     // A symlinked database is saved where the link points; the link itself stays.
@@ -324,7 +407,7 @@ fn save_inner(
     SyncTemp.check(file.sync_all())?;
 
     start(ReadBack)?;
-    let written = ReadBack.check(read_handle(&mut file))?;
+    let written = ReadBack.check(read_handle(&mut file, bytes.len() as u64))?;
     start(Verify)?;
     if !verify(&written.bytes) || written.bytes != bytes {
         return Err(StoreError::Verify);
@@ -333,10 +416,12 @@ fn save_inner(
     if let Some(id) = expected {
         check_expected(path, id)?;
     }
-    if let Some(policy) = backups.filter(|p| p.keep > 0 && permissions.is_some()) {
+    let rotation = if let Some(policy) = backups.filter(|p| p.keep > 0 && permissions.is_some()) {
         start(Backup)?;
-        Backup.check(backup(path, policy))?;
-    }
+        Some((policy, Backup.check(backup(path, policy, expected))?))
+    } else {
+        None
+    };
 
     start(Replace)?;
     // Verification may take long enough for another app to save.
@@ -349,20 +434,32 @@ fn save_inner(
         Replace.check(file.set_permissions(mode.clone()))?;
     }
     drop(file);
-    if no_replace {
+    if let Some(replace) = replace {
+        Replace.check(replace(&temp.0, path))?;
+        temp.keep();
+    } else {
         // A link fails when the name exists; the temporary name then goes on drop.
         match fs::hard_link(&temp.0, path) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(StoreError::Exists),
             r => Replace.check(r)?,
         }
-    } else {
-        Replace.check(fs::rename(&temp.0, path))?;
-        temp.keep();
     }
     #[cfg(unix)]
     {
         start(SyncDir)?;
         SyncDir.check(File::open(dir).and_then(|folder| folder.sync_all()))?;
     }
+    // A failed replace must never rotate a good backup out of the store.
+    if let Some((policy, (prefix, new_path))) = rotation {
+        let _ = prune(policy, &prefix, &new_path);
+    }
+    // On Windows last-write time can settle only when the writer closes.
+    #[cfg(windows)]
+    {
+        let mut id = written.identity;
+        id.modified = fs::metadata(path).and_then(|m| m.modified()).ok();
+        Ok(id)
+    }
+    #[cfg(not(windows))]
     Ok(written.identity)
 }

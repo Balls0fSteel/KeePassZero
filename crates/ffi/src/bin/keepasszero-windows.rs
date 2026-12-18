@@ -1,9 +1,12 @@
-//! Native, read-only Windows client. Win32 calls stay inside the FFI package.
+//! Native Windows client. Win32 calls stay inside the FFI package.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
+#[cfg(any(windows, test))]
+#[path = "windows/saving.rs"]
+mod saving;
 #[cfg(any(windows, test))]
 #[path = "windows/session.rs"]
 mod session;

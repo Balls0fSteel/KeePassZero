@@ -466,7 +466,7 @@ fn argon2_settings_round_trip() {
 }
 
 #[test]
-fn harden_process_turns_off_core_dumps() {
+fn harden_process_applies_platform_crash_policy() {
     assert!(kpz_ffi::harden_process());
 }
 

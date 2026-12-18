@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-18_120155_1797591715
+Updated: 2026-12-18_122421_1797593061
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -25,10 +25,11 @@ universal Release archive). Hosted CI awaits an authorized push.
 4. After the personal trial, tackle M7 hardware keys and M8 browser integration.
    M9 uses TestFlight and the Mac App Store only (D21).
 
-**Windows preview.** The [native reader](docs/WINDOWS.md) is a separate
-opt-in target. Check real clipboard behavior, session transitions, assistive
-technology and display scaling on Windows. Verify Windows file replacement,
-recovery and merge behavior before adding writes. Mac 1.0 remains separate.
+**Windows preview.** The [native editor](docs/WINDOWS.md) supports verified
+entry saves, encrypted backups and recovery. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md)
+on disposable copies, local then OneDrive. Check both architectures on hardware.
+Automatic merging remains open. Check lock failures under resource pressure
+before daily use. Mac 1.0 remains separate.
 
 **Questions for the owner:**
 

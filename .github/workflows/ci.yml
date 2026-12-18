@@ -30,8 +30,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Lint native client
         run: cargo clippy --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- -D warnings
-      - name: Test sessions without an interactive desktop
-        run: cargo test --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- session::tests
+      - name: Test editing and recovery without an interactive desktop
+        run: |
+          cargo test --locked -p kpz-store
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p kpz-ffi --features windows-ui --test ffi harden_process
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- --skip ui::tests
       - name: Build Windows executable
         run: cargo build --release --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows
 

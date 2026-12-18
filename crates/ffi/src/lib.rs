@@ -44,9 +44,9 @@
 //! frees without wiping, and UniFFI's transfer buffers are freed unwiped too. Hardware-key
 //! credentials (challenge-response) arrive in M7 as a callback interface.
 //!
-//! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Our own
-//! is one `setrlimit` call in [`harden_process`] and the `mlock`/`munlock` calls that keep
-//! each vault's keys in a locked page (the `locked` module, best effort).
+//! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Native
+//! calls cover crash policy in [`harden_process`], best-effort key memory locking
+//! in `locked` and the optional Windows desktop executable.
 
 mod cancel;
 mod command;

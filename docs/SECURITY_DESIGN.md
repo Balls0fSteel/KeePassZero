@@ -197,6 +197,16 @@ Merge follows KeePass's synchronize behaviour: objects match by UUID, the newer
 modification time wins per object, the loser goes into the entry's history, moves follow
 the newer location-changed time, deletions are honoured through deleted-object records.
 
+### Windows preview
+
+Windows uses explicit saves. A detected external change stops the write
+before replacement. Automatic merging remains pending. Lock or close
+stages a changed draft separately. See [recovery](WINDOWS.md#recovery)
+for retention and the in-memory fallback. If preparation or encryption
+fails, the editor can remain unlocked to allow retry. Native controls
+can retain plaintext. Startup checks the Windows Error Reporting no-heap
+flag. Administrator-configured dumps and debuggers remain outside that policy.
+
 ## AutoFill extension
 
 - Runs in its own process with a tight memory limit. A database whose Argon2 memory setting

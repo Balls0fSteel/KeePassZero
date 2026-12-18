@@ -163,10 +163,9 @@ pub fn estimate_strength(password: SecretBytes) -> StrengthEstimate {
     }
 }
 
-/// Turn off core dumps for this process (`RLIMIT_CORE` = 0, soft and hard), so a crash
-/// does not write decrypted memory to disk (D12). Call once at launch, before any vault
-/// is opened. Returns whether the limit was set. Memory locking of key buffers is not
-/// done yet (M4).
+/// Set the process crash-reporting policy before opening any database.
+/// Unix disables core dumps. Windows requests no heap in Error Reporting.
+/// This does not control administrator-configured dumps or debuggers.
 #[uniffi::export]
 pub fn harden_process() -> bool {
     #[cfg(unix)]
@@ -181,7 +180,32 @@ pub fn harden_process() -> bool {
         let rc = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const limit) };
         rc == 0
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::{
+            ErrorReporting::{WER_FAULT_REPORTING_FLAG_NOHEAP, WerGetFlags, WerSetFlags},
+            Threading::GetCurrentProcess,
+        };
+        let mut flags = 0;
+        // SAFETY: the pseudo-handle refers to this process, and the output
+        // variable is live for each synchronous call. Preserve existing flags.
+        unsafe {
+            let process = GetCurrentProcess();
+            // Before the first call to WerSetFlags a new process may have
+            // no policy record (HRESULT_FROM_WIN32(ERROR_NOT_FOUND)).
+            match WerGetFlags(process, &mut flags) as u32 {
+                0 => {}
+                0x8007_0490 => flags = 0,
+                _ => return false,
+            }
+            if WerSetFlags(flags | WER_FAULT_REPORTING_FLAG_NOHEAP) < 0 {
+                return false;
+            }
+            flags = 0;
+            WerGetFlags(process, &mut flags) >= 0 && flags & WER_FAULT_REPORTING_FLAG_NOHEAP != 0
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         false
     }
