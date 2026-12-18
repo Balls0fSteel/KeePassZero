@@ -518,3 +518,35 @@ fn imported_rp_ids_compare_and_hash_in_one_form() {
     let rp_hash = Sha256::digest(b"example.com");
     assert_eq!(&pk.authenticator_data(false)[..32], rp_hash.as_slice());
 }
+
+#[test]
+fn a_protected_passkey_user_name_stays_out_of_identities() {
+    let mut v = vault();
+    let root = v.root().id();
+    let (pk, _) = v
+        .create_passkey(
+            PasskeyTarget::NewEntryIn(root),
+            RP,
+            USER,
+            HANDLE,
+            ts(1_800_000_010),
+        )
+        .unwrap();
+    v.edit_entry(
+        &pk,
+        vec![EntryChange::SetField {
+            name: F_USER_NAME.to_owned(),
+            value: FieldValue::Protected(SecretString::new("SENTINEL-HIDDEN".to_owned())),
+        }],
+        ts(1_800_000_011),
+    )
+    .unwrap();
+    let ids = v.credential_identities();
+    let p = ids
+        .iter()
+        .find(|i| i.entry == pk && i.kind == IdentityKind::Passkey)
+        .unwrap();
+    assert_eq!(p.user_name, "");
+    assert!(!p.credential_id.is_empty());
+    assert!(!format!("{ids:?}").contains("SENTINEL-HIDDEN"));
+}

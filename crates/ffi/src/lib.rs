@@ -74,7 +74,7 @@ pub use records::{
 pub use tools::{
     CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,
     UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness, estimate_strength,
-    generate_password, harden_process, kdf_cost, profile_entropy,
+    generate_password, harden_process, kdf_cost, profile_entropy, quick_unlock_skips_kdf,
 };
 pub use vault::Vault;
 

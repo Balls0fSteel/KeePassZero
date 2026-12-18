@@ -618,12 +618,21 @@ impl Vault {
         for item in self.entries(false) {
             let e = item.entry;
             let id = e.id();
-            if let Ok(Passkey { info: p, .. }) = Passkey::read(e) {
+            // The key itself is not needed (nor decrypted) here. A user name kept in a
+            // protected field stays out: only the passkey's ids go to the system then.
+            if let Ok(Some(p)) = PasskeyInfo::of(e)
+                && e.field(F_PRIVATE_KEY).is_some_and(|f| !f.is_empty())
+            {
+                let user_name = if e.field(F_USER_NAME).is_some_and(|f| f.is_protected()) {
+                    String::new()
+                } else {
+                    p.user_name
+                };
                 out.push(CredentialIdentity {
                     entry: id,
                     kind: IdentityKind::Passkey,
                     service: p.rp_id.to_ascii_lowercase(),
-                    user_name: p.user_name,
+                    user_name,
                     credential_id: p.credential_id,
                     user_handle: p.user_handle,
                 });

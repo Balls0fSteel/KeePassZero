@@ -255,3 +255,17 @@ pub fn kdf_cost(bytes: Vec<u8>) -> Result<KdfCost, VaultError> {
         },
     })
 }
+
+/// Whether `material` (from `Vault.quick_unlock_material`) opens `bytes` without running
+/// the KDF: true when the file's KDF still has the material's fingerprint (seed and
+/// parameters). When false, `Vault.open_with_quick_unlock` would run the full KDF, so a
+/// caller with a memory budget (the AutoFill extension) checks `kdf_cost` first. Reads the
+/// outer header only; malformed material or a file that is not KDBX gives false.
+#[uniffi::export]
+pub fn quick_unlock_skips_kdf(bytes: Vec<u8>, material: SecretBytes) -> bool {
+    let Some(m) = crate::quick::Material::parse(material.as_bytes()) else {
+        return false;
+    };
+    drop(material);
+    kpz_kdbx::read_header(&bytes).is_ok_and(|h| h.kdf.fingerprint() == m.fingerprint)
+}

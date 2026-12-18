@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use kpz_ffi::{
     CancelToken, Command, Credentials, EntryEdit, KdfSettings, NewVaultSettings, SaveOptions, SearchOptions,
-    SecretBytes, SecretString, UnlockPath, Vault, VaultError,
+    SecretBytes, SecretString, UnlockPath, Vault, VaultError, quick_unlock_skips_kdf,
 };
 use kpz_kdbx::crypto::kdf::kdf_runs_on_this_thread;
 
@@ -93,6 +93,19 @@ fn a_renewed_seed_takes_the_composite_path() {
     assert_eq!(runs(), before + 1);
     let fresh = v.quick_unlock_material().unwrap();
     assert_ne!(fresh, old, "a verified save describes the new file");
+
+    // Told beforehand, without any KDF: the old material no longer skips it, the fresh one
+    // does; junk never does.
+    let before = runs();
+    assert!(!quick_unlock_skips_kdf(saved.clone(), old.clone()));
+    assert!(quick_unlock_skips_kdf(saved.clone(), fresh.clone()));
+    assert!(quick_unlock_skips_kdf(fixture(FAST), old.clone()));
+    assert!(!quick_unlock_skips_kdf(
+        saved.clone(),
+        SecretBytes::new(vec![1, 2, 3])
+    ));
+    assert!(!quick_unlock_skips_kdf(b"not kdbx".to_vec(), fresh.clone()));
+    assert_eq!(runs(), before);
 
     let before = runs();
     let q = quick(&saved, &old).unwrap();
