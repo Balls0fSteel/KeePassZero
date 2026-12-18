@@ -20,10 +20,33 @@ func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async thro
 protocol DatabaseFileAccess: Sendable {
     /// Reads a whole file (database or key file), opening security-scoped access around it.
     func read(_ url: URL) async throws -> Data
-    /// A bookmark for a file the user picked; nil when the system refuses one.
-    func makeBookmark(for url: URL) -> Data?
+    /// A bookmark for a file the user picked; nil when the system refuses one. Databases
+    /// get read-write bookmarks (M5), key files read-only ones.
+    func makeBookmark(for url: URL, readWrite: Bool) -> Data?
     /// Resolves a stored bookmark.
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark
+    /// Reads a database with the identity it was read at (change detection, D11).
+    func readSnapshot(_ url: URL) async throws -> FileSnapshot
+    /// Safe save (D11): throws `PlatformError.fileChanged` with the newer file when the
+    /// file is no longer `expected`; on any failure the original is untouched.
+    func save(
+        _ data: Data, to url: URL, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void,
+        backups: BackupPolicy?, watcher: FileChangeWatcher?
+    ) async throws -> FileIdentity
+    /// Writes a new database; never replaces an existing file.
+    func create(
+        _ data: Data, at url: URL, verify: @escaping @Sendable (Data) async throws -> Void
+    ) async throws -> FileIdentity
+}
+
+extension DatabaseFileAccess {
+    func makeBookmark(for url: URL) -> Data? { makeBookmark(for: url, readWrite: false) }
+
+    func readSnapshot(_ url: URL) async throws -> FileSnapshot {
+        let data = try await read(url)
+        return FileSnapshot(data: data, identity: FileIdentity(size: Int64(data.count), modificationDate: nil))
+    }
 }
 
 /// The real access: `BookmarkStore` and `FileReader` from KPZPlatform.
@@ -39,14 +62,41 @@ struct PlatformFileAccess: DatabaseFileAccess {
         return try await reader.read(url).data
     }
 
-    func makeBookmark(for url: URL) -> Data? {
+    func makeBookmark(for url: URL, readWrite: Bool) -> Data? {
         let started = bookmarks.startAccess(url)
         defer { if started { bookmarks.stopAccess(url) } }
-        return try? bookmarks.makeBookmark(for: url)
+        return try? bookmarks.makeBookmark(for: url, readWrite: readWrite)
     }
 
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
         try bookmarks.resolve(bookmark)
+    }
+
+    func readSnapshot(_ url: URL) async throws -> FileSnapshot {
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return try await reader.read(url)
+    }
+
+    func save(
+        _ data: Data, to url: URL, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void,
+        backups: BackupPolicy?, watcher: FileChangeWatcher?
+    ) async throws -> FileIdentity {
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return try await DatabaseFileWriter(maximumSize: reader.maximumSize).save(
+            data: data, to: url, expected: expected, verify: verify, backups: backups,
+            presenter: watcher)
+    }
+
+    func create(
+        _ data: Data, at url: URL, verify: @escaping @Sendable (Data) async throws -> Void
+    ) async throws -> FileIdentity {
+        let started = bookmarks.startAccess(url)
+        defer { if started { bookmarks.stopAccess(url) } }
+        return try await DatabaseFileWriter(maximumSize: reader.maximumSize).create(
+            data: data, at: url, verify: verify)
     }
 }
 

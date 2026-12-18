@@ -94,7 +94,7 @@ public final class AppModel {
     @discardableResult
     public func open(url: URL) -> DatabaseSession {
         if let open = sessions.first(where: { $0.refers(to: url) }) { return open }
-        let bookmark = services.files.makeBookmark(for: url)
+        let bookmark = services.files.makeBookmark(for: url, readWrite: true)
         let known = recents.items.first { recent in
             guard let resolved = try? services.files.resolve(recent.bookmark) else {
                 return false
@@ -134,9 +134,26 @@ public final class AppModel {
 
     // MARK: Locking
 
-    /// Locks every open database (Shift-Command-L, lock triggers).
+    /// Locks every open database (Shift-Command-L, lock triggers). A database with unsaved
+    /// changes saves first (or keeps them in the container) and locks right after.
     public func lockAll() {
-        for session in sessions { session.lock() }
+        for session in sessions { session.lockSoon() }
+    }
+
+    /// Any open database has changes not yet in its file.
+    public var hasUnsavedChanges: Bool {
+        sessions.contains { $0.editor?.hasUnsavedChanges == true }
+    }
+
+    /// Writes every database's unsaved changes, or keeps them in the container (quit).
+    public func saveAllBeforeLock() async {
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions {
+                if let editor = session.editor, editor.hasUnsavedChanges {
+                    group.addTask { await editor.saveBeforeLock() }
+                }
+            }
+        }
     }
 
     /// Locks everything when `reason` is a trigger the settings turn on.

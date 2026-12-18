@@ -31,7 +31,7 @@
             }
             CommandGroup(after: .saveItem) {
                 Divider()
-                Button(L("Lock")) { session?.lock() }
+                Button(L("Lock")) { session?.lockSoon() }
                     .keyboardShortcut("l")
                     .disabled(session == nil || session?.state == .locked)
                 Button(L("Lock All")) { controller.app.lockAll() }

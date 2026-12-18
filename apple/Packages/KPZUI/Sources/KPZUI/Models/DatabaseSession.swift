@@ -28,6 +28,8 @@ public final class DatabaseSession: Identifiable {
     public let unlockForm: UnlockModel
     /// The library while unlocked; nil while locked.
     public private(set) var library: LibraryModel?
+    /// Editing and saving while unlocked; nil while locked.
+    public private(set) var editor: DatabaseEditor?
     /// The database file, when known (nil for a restored session until its bookmark
     /// resolves).
     public private(set) var fileURL: URL?
@@ -49,6 +51,8 @@ public final class DatabaseSession: Identifiable {
     /// A vault an attempt opened whose library is still being built; locked at once when
     /// the attempt ends.
     @ObservationIgnored private var pendingVault: Vault?
+    /// The identity of the file the pending vault was read from (D11 change detection).
+    @ObservationIgnored private var pendingIdentity: FileIdentity?
     /// When the last full unlock (password or key file) behind the open vault happened: set
     /// by a full unlock, taken from the stored envelope by a quick unlock. Quick-unlock
     /// material is always stored with this date, so its expiry is never renewed (D20).
@@ -122,7 +126,9 @@ public final class DatabaseSession: Identifiable {
         await withTaskCancellationHandler {
             do {
                 let location = try resolveLocation()
-                let bytes = try await files.read(location)
+                let snapshot = try await files.readSnapshot(location)
+                let bytes = snapshot.data
+                pendingIdentity = snapshot.identity
                 try checkCurrent(generation)
                 if let cost = unapprovedUnusualCost(of: bytes) {
                     unlockForm.password = password  // kept for "Unlock Anyway"
@@ -164,6 +170,8 @@ public final class DatabaseSession: Identifiable {
     public func lock() {
         if state == .unlocking { cancelUnlock() }
         endAttempt()
+        editor?.discard()
+        editor = nil
         library?.discard()
         library = nil
         vault?.lock()
@@ -174,6 +182,38 @@ public final class DatabaseSession: Identifiable {
         unlockForm.reset()
         prepareForm()
     }
+
+    /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
+    public func lockSoon() {
+        guard let editor, state == .unlocked, editor.hasUnsavedChanges else {
+            lock()
+            return
+        }
+        Task { await lockSavingFirst() }
+    }
+
+    /// Saves unsaved changes (or keeps them in the container when the file cannot take
+    /// them), then locks. Automatic locks and Command-L go through here.
+    public func lockSavingFirst() async {
+        if let editor, state == .unlocked { await editor.saveBeforeLock() }
+        lock()
+    }
+
+    /// Rebuilds the library from the vault after a change (edit, undo, merge). The
+    /// selection, search and sidebar choice stay.
+    func reloadLibrary() {
+        guard let vault, let library else { return }
+        let load = services.loadSnapshot
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self, weak library] in
+            guard let snapshot = try? await offMain({ try load(vault, nil) }),
+                !Task.isCancelled, let library, self?.library === library
+            else { return }
+            library.reload(snapshot)
+        }
+    }
+
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
 
     /// The tab closes: lock, and refuse every later unlock (a queued Touch ID offer, a late
     /// result).
@@ -228,7 +268,9 @@ public final class DatabaseSession: Identifiable {
             return
         }
         do {
-            let bytes = try await services.files.read(try resolveLocation())
+            let snapshot = try await services.files.readSnapshot(try resolveLocation())
+            let bytes = snapshot.data
+            pendingIdentity = snapshot.identity
             try checkCurrent(generation)
             if let cost = unapprovedUnusualCost(of: bytes) {
                 ask(cost, quick: true)
@@ -365,7 +407,7 @@ public final class DatabaseSession: Identifiable {
         if let bookmark {
             let resolved = try services.files.resolve(bookmark)
             fileURL = resolved.url
-            if resolved.isStale, let fresh = services.files.makeBookmark(for: resolved.url) {
+            if resolved.isStale, let fresh = services.files.makeBookmark(for: resolved.url, readWrite: true) {
                 self.bookmark = fresh
             }
             return resolved.url
@@ -389,7 +431,20 @@ public final class DatabaseSession: Identifiable {
         self.vault = vault
         cancelToken = nil
         attemptKind = nil
-        library = LibraryModel(vault: vault, snapshot: snapshot, services: services)
+        let library = LibraryModel(vault: vault, snapshot: snapshot, services: services)
+        self.library = library
+        let editor = DatabaseEditor(
+            vault: vault,
+            identity: pendingIdentity ?? FileIdentity(size: -1, modificationDate: nil),
+            services: services, backupKey: id.uuidString,
+            location: { [weak self] in
+                guard let self else { throw PlatformError.notFound }
+                return try self.resolveLocation()
+            })
+        pendingIdentity = nil
+        editor.onChange = { [weak self] in self?.reloadLibrary() }
+        self.editor = editor
+        editor.startWatching()
         state = .unlocked
         unlockForm.reset()
     }

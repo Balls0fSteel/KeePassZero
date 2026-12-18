@@ -43,10 +43,33 @@ final class FakeFileAccess: DatabaseFileAccess {
         return try Data(contentsOf: url)
     }
 
-    func makeBookmark(for url: URL) -> Data? { Data(url.path.utf8) }
+    func makeBookmark(for url: URL, readWrite: Bool) -> Data? { Data(url.path.utf8) }
 
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
         ResolvedBookmark(url: URL(filePath: String(decoding: bookmark, as: UTF8.self)), isStale: false)
+    }
+
+    /// Counted as a read; the identity comes from the real reader.
+    func readSnapshot(_ url: URL) async throws -> FileSnapshot {
+        _ = try await read(url)
+        return try await FileReader().read(url)
+    }
+
+    /// Saves through the real writer (temporary files in the test folders).
+    func save(
+        _ data: Data, to url: URL, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void,
+        backups: BackupPolicy?, watcher: FileChangeWatcher?
+    ) async throws -> FileIdentity {
+        try await DatabaseFileWriter().save(
+            data: data, to: url, expected: expected, verify: verify, backups: backups,
+            presenter: watcher)
+    }
+
+    func create(
+        _ data: Data, at url: URL, verify: @escaping @Sendable (Data) async throws -> Void
+    ) async throws -> FileIdentity {
+        try await DatabaseFileWriter().create(data: data, at: url, verify: verify)
     }
 }
 

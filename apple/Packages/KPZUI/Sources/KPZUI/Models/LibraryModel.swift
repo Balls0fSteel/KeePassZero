@@ -229,6 +229,22 @@ public final class LibraryModel {
         detail = EntryDetailModel(vault: vault, entryID: id, services: services)
     }
 
+    /// Shows a fresh snapshot after the vault changed; selection, search and sidebar choice
+    /// stay, the detail is read again.
+    func reload(_ snapshot: LibrarySnapshot) {
+        groups = snapshot.groups
+        allRows = snapshot.rows
+        let counts = LibraryFilter.tagCounts(snapshot.rows)
+        tagCounts = counts
+        tags = Self.sortedTags(counts)
+        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            recompute()
+        } else {
+            scheduleSearch()
+        }
+        updateDetail()
+    }
+
     /// Drops every snapshot and revealed value (lock).
     func discard() {
         searchTask?.cancel()

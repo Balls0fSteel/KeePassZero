@@ -45,7 +45,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         controller.prepareForTermination()
-        return .terminateNow
+        guard controller.app.hasUnsavedChanges else { return .terminateNow }
+        // Unsaved edits are written (or kept in the container) before the process ends.
+        Task { @MainActor in
+            await controller.app.saveAllBeforeLock()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {

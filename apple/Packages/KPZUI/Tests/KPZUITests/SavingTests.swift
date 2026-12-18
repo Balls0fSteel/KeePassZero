@@ -1,0 +1,140 @@
+// Editing and saving through the session (M5, D11): an edit reaches the file, a file
+// changed elsewhere is merged before writing, and a lock never drops an edit.
+
+import Foundation
+import KPZCore
+import KPZPlatform
+import Testing
+
+@testable import KPZUI
+
+/// A copy of the fast fixture in a fresh folder, and a backup store beside it.
+private func scratchCopy() throws -> (url: URL, backups: BackupStore) {
+    let dir = FileManager.default.temporaryDirectory
+        .appending(path: "KPZUISave-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appending(path: "db.kdbx")
+    try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+    return (url, BackupStore(root: dir.appending(path: "Backups")))
+}
+
+@MainActor
+private func openCopy(_ t: TestApp, _ url: URL, backups: BackupStore) async throws -> DatabaseSession {
+    t.app.services.backupStore = { backups }
+    t.app.settings.autoSave = false
+    let session = t.app.open(url: url)
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    #expect(session.state == .unlocked)
+    return session
+}
+
+private func titles(in url: URL) throws -> [String] {
+    let vault = try Vault.open(
+        bytes: Data(contentsOf: url), credentials: .password(fastPassword), cancel: nil)
+    defer { vault.lock() }
+    return try vault.entries(matching: "").compactMap(\.title)
+}
+
+@MainActor
+private func addEntry(_ editor: DatabaseEditor, title: String) throws {
+    let root = try #require(try editor.vault.groups().first).id
+    let id = try #require(try editor.apply(.addEntry(groupId: root)).createdId)
+    try editor.apply(.editEntry(entryId: id, changes: [
+        .setField(name: "Title", value: title, protect: nil)
+    ]))
+}
+
+@MainActor
+@Test func anEditReachesTheFileWithABackup() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Saved Entry")
+    #expect(editor.hasUnsavedChanges)
+    #expect(await editor.save())
+    #expect(!editor.hasUnsavedChanges)
+    #expect(try titles(in: url).contains("Saved Entry"))
+    #expect(try backups.list(key: session.id.uuidString).count == 1)
+    // The library shows the new entry.
+    let shown = await waitFor { session.library?.visibleEntries.contains { $0.title == "Saved Entry" } == true ? true : nil }
+    #expect(shown == true)
+    session.lock()
+}
+
+@MainActor
+@Test func autoSaveWritesAfterAPause() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    t.app.settings.autoSave = true
+    let editor = try #require(session.editor)
+    editor.autoSaveDelay = .milliseconds(50)
+    try addEntry(editor, title: "Auto Saved")
+    let done = await waitFor { editor.hasUnsavedChanges ? nil : true }
+    #expect(done == true)
+    #expect(try titles(in: url).contains("Auto Saved"))
+    session.lock()
+}
+
+@MainActor
+@Test func aFileChangedElsewhereIsMergedBeforeSaving() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+
+    // Another app adds an entry and saves the file.
+    let other = try Vault.open(
+        bytes: Data(contentsOf: url), credentials: .password(fastPassword), cancel: nil)
+    let root = try #require(try other.groups().first).id
+    let id = try #require(try other.apply(.addEntry(groupId: root)).createdId)
+    try other.apply(.editEntry(entryId: id, changes: [.setField(name: "Title", value: "From Elsewhere", protect: nil)]))
+    let bytes = try other.save(options: SaveOptions(), cancel: nil)
+    other.lock()
+    try bytes.write(to: url)
+
+    try addEntry(editor, title: "From Here")
+    #expect(await editor.save())
+    let names = try titles(in: url)
+    #expect(names.contains("From Elsewhere"))
+    #expect(names.contains("From Here"))
+    session.lock()
+}
+
+@MainActor
+@Test func aLockKeepsChangesTheFileCannotTake() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Kept")
+    try FileManager.default.removeItem(at: url)
+    await session.lockSavingFirst()
+    #expect(session.state == .locked)
+    let kept = try backups.list(key: DatabaseEditor.unsavedKey(session.id.uuidString))
+    #expect(kept.count == 1)
+    // The kept bytes open with the database's password and hold the edit.
+    let data = try backups.restore(try #require(kept.first), key: DatabaseEditor.unsavedKey(session.id.uuidString))
+    let dir = url.deletingLastPathComponent().appending(path: "kept.kdbx")
+    try data.write(to: dir)
+    #expect(try titles(in: dir).contains("Kept"))
+}
+
+@MainActor
+@Test func undoAndRedoGoThroughTheEditor() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Undone")
+    #expect(editor.canUndo)
+    try editor.undo()
+    try editor.undo()
+    #expect(!editor.canUndo)
+    #expect(editor.canRedo)
+    #expect(await editor.save())
+    #expect(try !titles(in: url).contains("Undone"))
+    session.lock()
+}

@@ -121,7 +121,7 @@ public struct SessionView: View {
 
     @ViewBuilder
     private func libraryView(_ library: LibraryModel) -> some View {
-        let view = LibraryView(library: library, onLock: { session.lock() })
+        let view = LibraryView(library: library, onLock: { session.lockSoon() })
         if let searchFocused {
             view
                 .searchFocused(searchFocused)

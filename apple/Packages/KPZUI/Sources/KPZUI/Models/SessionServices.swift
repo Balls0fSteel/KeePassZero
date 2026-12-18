@@ -18,6 +18,8 @@ final class SessionServices {
     let now: @Sendable () -> Date
     /// Reads the library of a freshly opened vault off the main actor (tests slow it down
     /// to catch a lock or a cancel while it runs).
+    /// Where backups and changes kept at a lock go (tests use a temporary folder).
+    var backupStore: @Sendable () -> BackupStore? = { try? BackupStore.standard() }
     var loadSnapshot: @Sendable (Vault, CancelToken?) throws -> LibrarySnapshot = {
         try LibrarySnapshot.load(from: $0, cancel: $1)
     }
