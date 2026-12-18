@@ -2,6 +2,28 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_002641_1797636401: Wave 7 phase 3a: Windows Hello quick unlock (D23)
+
+- `hello.rs`: an RSA-2048 key in the Microsoft Passport key storage provider (NCrypt
+  through `windows-sys`, no new dependency) signs SHA-256 of a random 32-byte
+  per-database challenge with PKCS#1 v1.5 (deterministic). SHA-256 of that signature is
+  the DPAPI entropy for the D20 material (`CryptProtectData`, current user, no UI).
+  Blobs live in `%LOCALAPPDATA%\KeePassZero\quick\<hash>.bin` with a versioned clear
+  header (challenge, dates, KDF fingerprint) repeated inside the encrypted part.
+- Written after a password unlock (one gesture), refreshed after saves without a
+  gesture (the entropy stays in memory until lock), removed on master-key change,
+  "Forget Windows Hello", Hello switched off, or any failure that can never recover;
+  kept on cancel. Hardware-key vaults never get one. Expiry is a fixed 7 days.
+- Hello is not set up in the VM: key creation answers `NTE_BAD_KEYSET`, so the real
+  prompt, key and signature determinism are owner hand checks
+  (`docs/WINDOWS-MANUAL-TESTS.md`). DPAPI and the quick-unlock path ran for real with a
+  fake signer.
+- Mac 572 tests, fmt, Clippy. VM (by the worker on this exact tree): 568 workspace
+  tests; 150 client tests; clippy clean. Intermittent failures are growing: 3 of 14
+  client runs failed one `saving.rs` test each on the `pending-` copies assertion, and
+  2 of 11 runs on the previous main failed native window tests. Open for the phase-4
+  fix worker.
+
 ## 2026-12-18_235638_1797634598: Wave 7 phase 2: Windows settings, recent files, separate windows
 
 - `%APPDATA%\KeePassZero\settings.json` (version 1): lock after 1-720 minutes idle

@@ -53,7 +53,7 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 - [x] Create a new database; change master key; database settings (wave 7).
 - [ ] Settings: lock timeout, clipboard time, start-up behaviour.
 - [x] Several databases open at once, as separate windows (wave 7).
-- [ ] Windows Hello quick unlock (D23, wave 7).
+- [x] Windows Hello quick unlock (D23, wave 7); real prompt is an owner hand check.
 - [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
 - [ ] Browser support on Windows: native-messaging host registration (after M8 core).
 - [x] Packaging: Store MSIX and portable exe with `SHA256SUMS` (D22, wave 7). Store
@@ -99,4 +99,5 @@ the CHANGELOG. Windows items, fixed in wave 6:
   edit fails, an empty entry stays in the session. Undo or apply both atomically.
 | 7 | Sonnet | Phase 1: database lifecycle; browser transport for Windows; packaging | merged; 111 client and 568 workspace tests on Windows |
 | 7 | Sonnet | Phase 2: app settings, recent files, separate windows | merged; 130 client tests, one intermittent native-test failure (1 of 6 runs) open |
-| 7 | Sonnet | Phase 3: Windows Hello (D23) | next |
+| 7 | Sonnet | Phase 3: Windows Hello (D23) | merged; 150 client tests; Hello unavailable in the VM |
+| 7 | Sonnet | Phase 3: browser support in the Windows UI | next |
