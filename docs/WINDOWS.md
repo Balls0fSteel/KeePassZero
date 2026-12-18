@@ -53,10 +53,10 @@ program can race the last check.
 
 ## Changes arriving after a save
 
-After a successful save, keep the database open and unlocked on the entry
-list. KeePassZero watches that file in the local OneDrive folder or any
-other folder. The provider handles syncing. No account connection is used
-by KeePassZero. The monitor checks file metadata every two seconds and
+After unlocking a KDBX 4 database, KeePassZero monitors the open file and
+recognized copies in the local OneDrive folder or any other folder. The provider handles
+syncing. KeePassZero uses no account connection. The monitor checks file
+metadata every two seconds and
 content at least every 30 seconds. It waits for the same changed contents
 twice before merging. A byte-identical download causes no update.
 
@@ -69,18 +69,53 @@ twice before merging. A byte-identical download causes no update.
   merging fails, Windows tries to preserve the local copy and locks. Check
   the recovery notice before continuing.
 
-A change detected while editing waits for Save or Cancel edit. Saving uses
-the latest disk revision. Cancel resumes the check. A lock stops monitoring
-and lets an in-progress merge finish without reopening the session. A new
-unlock reads disk and monitoring starts again after the next save. No
-monitor runs in recovery, while locked, or after exit. Separate provider
-conflict files require manual comparison.
+A change detected while editing waits for Save or Cancel edit. A lock stops
+monitoring and lets an in-progress merge finish without reopening the session.
+
+## Changes while locked or closed
+
+Unlock the primary at the same path using its current credentials. Windows
+compares it with the last authenticated encrypted copy kept locally for that
+path. It merges missing changes and backs up the incoming file before a
+verified replacement. A complete incoming file needs no rewrite. The app
+can update the primary on unlock without a separate Save. No credentials
+are saved to perform a merge while locked or after exit.
+
+For an intentional rollback, use **Recover…** and export to a new name in
+a separate folder. Restoring an old version over the monitored path can bring
+newer entries back. A rename or a different Windows profile starts a new
+checkpoint. If the primary is missing or its credentials have changed, use
+**Recover…** to inspect the local checkpoint with its original credentials.
+Recovery previews never start sync. Upgrade 3.1 files explicitly before sync.
+
+## Conflict copies
+
+For a primary named `Vault.kdbx`, Windows checks the same folder at unlock
+and while browsing. Recognized examples include `Vault-DESKTOP-123.kdbx`,
+`Vault-LAPTOP-456.kdbx`, `Vault-PC2.kdbx` and
+`Vault (conflicted copy 2026).kdbx`. Keep intentionally independent branches
+outside these patterns. File names alone cannot prove how a copy was made.
+
+For a custom computer name, a numbered duplicate or an unexpected suffix,
+open the primary and use **Merge copy…** to select the other KDBX. Check
+the status and inspect the resulting entries. Keep the original copy until
+you have independently verified the result. The app never moves or deletes
+a conflict file. Unchanged copies can stay in place.
+
+Only compatible KDBX 4 copies with matching credentials and the same database
+root qualify. Automatic discovery considers up to eight regular files and
+512 MiB total per scan. Links are skipped. Review skipped or incompatible
+copies separately. The primary keeps its encryption settings.
 
 ## Recovery
 
 Lock and choose **Recover…**. The default folder is
 `%LOCALAPPDATA%\KeePassZero\Backups`. Sort by modification time.
 
+- `checkpoint-*.bak` holds the most recent encrypted revision per primary
+  path, including databases opened without edits. The name uses a digest of
+  the path. Checkpoints remain until replaced or removed. When a checkpoint
+  needs its own backup, up to three prior generations are retained separately.
 - `kpz-backup-*.bak` holds previous encrypted versions. Successful replacement
   triggers rotation to ten per source path. A failed replacement can leave an
   extra backup.

@@ -128,9 +128,48 @@ plus decryption and verification time.
   local copy and no automatic recreation. Repeat with an unrelated KDBX
   at the watched path. Confirm that file remains untouched.
 
-If the provider creates a separately named conflict copy, keep both files
-and record that result separately. Only the original path is monitored.
-Changes arriving while locked or closed require checking on reopen.
+## Locked, closed and conflict copies
+
+**Already checked.** Native VM tests cover lock, a wrong password, a fresh
+window, live conflict detection and repeat unlocks. In a separate shared
+OneDrive trial we closed the Windows process, supplied a stale primary and
+a device-suffixed copy on the Mac, and reopened in a new process. Both edits
+survived on ARM64. On x64 we tested a sibling named with “conflicted copy”.
+Both trials used synthetic siblings. KeePassXC confirmed both edits and
+another restart left each file unchanged. Use two independent sync clients
+for the following checks.
+
+Start each test with a fresh disposable KDBX 4 copy. Keep the primary at
+the same path. Wait for each device to finish syncing before evaluating
+the result. Leave real databases out of the test folder.
+
+- [ ] **Locked.** Save a new entry on Windows and press Ctrl+L. On the other
+  device, replace the primary with an older branch containing a different
+  new entry. Confirm Windows stays locked. Try a wrong password. Confirm
+  no upload. Unlock correctly and verify both entries without pressing Save.
+- [ ] **Closed.** Repeat after completely quitting. Once the remote revision
+  arrives, launch Windows again and open the primary. Check both edits in
+  KeePassXC. Reopen twice. Expect no duplicate entries or repeated uploads.
+- [ ] **Conflict while closed.** For `Vault.kdbx`, put an independently
+  edited sibling called `Vault-DESKTOP-123.kdbx` beside the primary. Reopen
+  the primary. Expect a conflict merge notice. Verify the sibling is unchanged
+  and both entries reach the other device. Repeat with a conflict created by
+  OneDrive itself. Record the name pattern with device names removed.
+- [ ] **Conflict while open.** Deliver an additional `Vault-LAPTOP-456.kdbx`
+  during editing. Verify typing survives. Cancel the edit and check the new
+  entry appears. Repeat with Save. Leave both copies in place for one minute
+  and confirm uploads settle.
+- [ ] **Custom name.** Try `Vault (1).kdbx`. Expect no automatic import.
+  Choose **Merge copy…** from the primary and select the duplicate. Confirm
+  both edits, then select it again and verify no extra revision is created.
+- [ ] **Rejected copies.** Substitute an unrelated database with the same
+  password, a copy with changed credentials and a damaged copy, one at a time.
+  Check the warning and verify that neither file was overwritten.
+- [ ] **Recovery and privacy.** Repeat with a password plus key file. Verify
+  the correct key file is still required. Use **Recover…** to inspect a
+  `checkpoint-*.bak` and export under a fresh name outside the trial folder.
+  Recovery must leave the primary untouched. Lock during a merge and verify
+  the session stays locked when the worker finishes.
 
 ## Additional provider checks
 

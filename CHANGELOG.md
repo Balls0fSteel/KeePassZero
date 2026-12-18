@@ -2,6 +2,21 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_151336_1797603216: Windows merges across locks and restarts
+
+- Keep a verified encrypted checkpoint per path. After successful KDBX 4
+  authentication, reconcile missed revisions and compatible conflict copies
+  through the existing backup and verified save path. Preserve the siblings.
+  Add **Merge copy…** for ambiguous names. Document intentional rollbacks.
+- Windows passed 516 workspace tests plus 8 slow tests. ARM64 and emulated
+  x64 each passed 28 release tests, repeated merge checks and startup checks.
+  The Mac passed 511 plus 8 slow tests. Formatting, Clippy and dependency
+  policy checks passed.
+- Tested both architectures through a shared OneDrive folder with synthetic
+  conflict files. KeePassXC confirmed both edits exactly once. Reopening kept
+  the merged bytes unchanged. The manual checklist covers independent clients
+  and provider-generated copies.
+
 ## 2026-12-18_134825_1797598105: Windows trials through a Mac OneDrive folder
 
 - Shared an isolated synthetic folder through UTM WebDAV. The ARM64 client

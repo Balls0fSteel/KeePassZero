@@ -1,6 +1,6 @@
-//! One watch per verified save. Only the path and file identity enter the
-//! polling thread. Dropping the watch cancels it and discards late signals.
-use super::{saving::Revision, session::DB_LIMIT};
+//! One watch per authenticated revision. Only paths and file identities
+//! enter the polling thread. Dropping the watch cancels it and discards late signals.
+use super::{saving::Revision, session::DB_LIMIT, sync};
 use kpz_store::FileIdentity;
 use std::{path::Path, sync::mpsc, time::Duration};
 
@@ -11,14 +11,22 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn start(revision: Revision, expected: FileIdentity) -> std::io::Result<Self> {
+    pub fn start(revision: Revision, expected: FileIdentity, copies: sync::Copies) -> std::io::Result<Self> {
         let path = revision.path.clone();
         let (tx, signal) = mpsc::channel();
         let (cancel, stop) = mpsc::channel();
         std::thread::Builder::new().spawn(move || {
             let mut probe = Probe::new(expected);
+            let mut changed = None;
+            let mut ticks = 0u8;
             while let Err(mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(Duration::from_secs(2)) {
-                if probe.changed(&path) {
+                let primary = probe.changed(&path);
+                ticks = (ticks + 1) % 15;
+                let cache = (ticks != 0 && changed.is_none()).then_some(&copies);
+                let current = sync::scan(&path, cache);
+                let stable = changed.as_ref() == Some(&current);
+                changed = (current != copies).then_some(current);
+                if primary || stable {
                     let _ = tx.send(());
                     break;
                 }

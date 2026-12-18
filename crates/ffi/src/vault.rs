@@ -172,7 +172,7 @@ impl Vault {
                 .map_err(|e| self.stopped(e.into()))?;
         drop((key, cached));
         self.with_mut(|s| {
-            if reconcile && s.vault.root().id() != other.vault.root().id() {
+            if reconcile && (s.vault.root().id().is_nil() || s.vault.root().id() != other.vault.root().id()) {
                 return Err(VaultError::MergeConflict);
             }
             let before = s.vault.clone();

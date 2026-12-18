@@ -207,9 +207,18 @@ disk on timestamp ties and refuses ambiguous matches. One verified retry
 uses the observed revision as its precondition. A later change or rejected
 merge leaves a pending copy.
 
-After a save, the UI retains the last verified ciphertext until lock or
-replacement. The [file monitor](WINDOWS.md#changes-arriving-after-a-save)
-receives a local path and identity only. On a stable change the worker
+Normal KDBX 4 unlocks and saves also retain an exact encrypted checkpoint
+in the local backup folder, keyed by a full digest of the canonical path.
+It contains no additional credentials. Its existence, size and timing can
+reveal usage, and a guessed path can be tested against the digest. The next
+authenticated unlock can merge that copy and compatible conflict files
+without user input. Automatic discovery is bounded and name-based, so
+intentionally independent copies must use distinct names or folders.
+See [Windows sync](WINDOWS.md#changes-while-locked-or-closed).
+
+While unlocked, the UI also retains the verified ciphertext. The
+[file monitor](WINDOWS.md#changes-arriving-after-a-save) receives local
+paths and file identities only. On a stable change the worker
 stages the exact previous ciphertext, re-reads under the writer lock and
 applies the same authentication and merge checks. Only a merge that adds
 data to the incoming version causes a write. Polling and automatic merges

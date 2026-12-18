@@ -10,6 +10,9 @@ mod saving;
 #[cfg(any(windows, test))]
 #[path = "windows/session.rs"]
 mod session;
+#[cfg(any(windows, test))]
+#[path = "windows/sync.rs"]
+mod sync;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;

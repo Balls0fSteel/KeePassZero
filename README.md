@@ -8,7 +8,7 @@ A free, native password manager for KeePass databases. Apple platforms first, ot
 > [Mac recovery guide](docs/MAC-GUIDE.md) before testing.
 
 The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified saves, encrypted backups and recovery.
-It watches for changes to the open file after saving and merges late sync updates.
+It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
 
 ## What it will be

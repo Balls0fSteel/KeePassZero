@@ -192,13 +192,20 @@ fn random<const N: usize>() -> io::Result<[u8; N]> {
     Ok(buf)
 }
 
+/// Stable opaque identifier for per-file state in a local application directory.
+pub fn path_digest(path: &Path) -> io::Result<String> {
+    let full = fs::canonicalize(path)?;
+    Ok(Sha256::digest(full.as_os_str().as_encoded_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
+}
+
 /// Backup names start with `kpz-backup-` and 8 hex digits of a hash of the database's
 /// full path, so databases sharing a backup folder never prune each other's backups and
 /// no name of a database appears.
 fn backup_prefix(path: &Path) -> io::Result<String> {
-    let full = fs::canonicalize(path)?;
-    let h = Sha256::digest(full.as_os_str().as_encoded_bytes());
-    let hex: String = h.iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let hex: String = path_digest(path)?.chars().take(8).collect();
     Ok(format!("kpz-backup-{hex}-"))
 }
 

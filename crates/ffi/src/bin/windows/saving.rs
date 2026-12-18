@@ -1,6 +1,9 @@
 //! An editor works on a private snapshot. The displayed vault is replaced
 //! only after the encrypted bytes have been verified and committed.
-use super::session::{DB_LIMIT, Opened};
+use super::{
+    session::{DB_LIMIT, Opened},
+    sync,
+};
 use kpz_ffi::{Command, EntryEdit, SaveOptions, Vault};
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, OpenOptions};
@@ -38,6 +41,7 @@ pub struct Saved {
     pub draft_kept: bool,
     pub encrypted: Vec<u8>,
     pub refreshed: bool,
+    pub report: sync::Report,
 }
 
 #[cfg(windows)]
@@ -92,6 +96,7 @@ fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
 pub type Outcome = std::result::Result<Saved, Failure>;
 
 pub enum Failure {
+    Resume,
     Unstaged(&'static str),
     Stored(&'static str),
     // Storage failed, but the verified KDBX can still be exported after locking.
@@ -106,6 +111,7 @@ impl From<&'static str> for Failure {
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::Resume => "Cannot reconcile the previous session.",
             Self::Unstaged(message) | Self::Stored(message) => message,
             Self::InMemory(_) => "Encrypted draft awaits export.",
         })
@@ -208,7 +214,12 @@ impl Write {
             selected,
             bytes,
         }
-        .finish(vault, pending, now, Some(&self.expected), self.upgrade)
+        .finish(
+            vault,
+            Some(pending),
+            now,
+            Mode::Save(&self.expected, self.upgrade),
+        )
     }
 }
 
@@ -221,8 +232,35 @@ pub struct Revision {
     pub bytes: Vec<u8>,
 }
 
+enum Mode<'a> {
+    Save(&'a FileIdentity, bool),
+    Resume(&'a FileIdentity),
+    Update(Option<&'a Path>),
+}
+
+pub fn resume(path: PathBuf, folder: PathBuf, expected: FileIdentity, vault: Arc<Vault>) -> Outcome {
+    fs::create_dir_all(&folder).map_err(|_| Failure::Resume)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Failure::Resume)?
+        .as_secs() as i64;
+    Revision {
+        path,
+        folder,
+        selected: String::new(),
+        bytes: Vec::new(),
+    }
+    .finish(vault, None, now, Mode::Resume(&expected))
+    .map_err(|_| Failure::Resume)
+}
+
 impl Revision {
+    #[cfg(test)]
     pub fn reconcile(self, vault: Arc<Vault>) -> Outcome {
+        self.update(vault, None)
+    }
+
+    pub fn update(self, vault: Arc<Vault>, manual: Option<&Path>) -> Outcome {
         // Preserve the exact last verified ciphertext, including when a
         // provider has replaced the file with an unreadable or unrelated one.
         let pending = fs::create_dir_all(&self.folder)
@@ -236,17 +274,10 @@ impl Revision {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Failure::Stored(KEPT))?
             .as_secs() as i64;
-        self.finish(vault, pending, now, None, false)
+        self.finish(vault, Some(pending), now, Mode::Update(manual))
     }
 
-    fn finish(
-        self,
-        vault: Arc<Vault>,
-        pending: PathBuf,
-        now: i64,
-        expected: Option<&FileIdentity>,
-        upgrade: bool,
-    ) -> Outcome {
+    fn finish(self, vault: Arc<Vault>, pending: Option<PathBuf>, now: i64, mode: Mode<'_>) -> Outcome {
         // Serialize cooperating Windows instances. Stale lock files are harmless:
         // the lock is held by the handle, never by the existence of the file.
         let guard = OpenOptions::new()
@@ -295,25 +326,55 @@ impl Revision {
         let selected = self.selected;
         let mut refreshed = false;
         let bytes = self.bytes;
-        let identity = match expected.map(|id| write(&vault, &bytes, id)) {
+        let mut report = sync::Report::default();
+        let initial = match mode {
+            Mode::Save(id, _) => Some(write(&vault, &bytes, id)),
+            _ => None,
+        };
+        let identity = match initial {
             Some(Ok(id)) => id,
             None | Some(Err(StoreError::Changed)) => {
                 drop(bytes);
                 let disk =
                     kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;
                 super::session::check_cost(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
-                let (combined, needs_write) = vault
-                    .merged_for_save(&disk.bytes, now)
-                    .map_err(|_| Failure::Stored(CONFLICT))?;
+                let (combined, mut needs_write) = if let Mode::Resume(expected) = mode {
+                    if disk.identity != *expected {
+                        return Err(Failure::Resume);
+                    }
+                    (vault.clone(), false)
+                } else {
+                    vault
+                        .merged_for_save(&disk.bytes, now)
+                        .map_err(|_| Failure::Stored(CONFLICT))?
+                };
                 drop(disk.bytes);
-                draft_kept = !same_fields(&vault, &combined, &selected);
+                if !matches!(mode, Mode::Save(..)) {
+                    let previous = if matches!(mode, Mode::Resume(_)) {
+                        Some(sync::checkpoint(&policy.dir, &self.path).map_err(|_| Failure::Resume)?)
+                    } else {
+                        None
+                    };
+                    let manual = if let Mode::Update(p) = mode { p } else { None };
+                    report = sync::collect(
+                        &combined,
+                        &self.path,
+                        &disk.identity,
+                        previous.as_deref(),
+                        manual,
+                        now,
+                    );
+                    needs_write |= report.changed();
+                }
+                draft_kept = !selected.is_empty() && !same_fields(&vault, &combined, &selected);
                 vault = combined;
                 merged = true;
-                if expected.is_none() && !needs_write {
+                if !matches!(mode, Mode::Save(..)) && !needs_write {
                     refreshed = true;
                     disk.identity
                 } else {
-                    let merged_bytes = encrypt(&vault, upgrade).map_err(|_| Failure::Stored(KEPT))?;
+                    let merged_bytes = encrypt(&vault, matches!(mode, Mode::Save(_, true)))
+                        .map_err(|_| Failure::Stored(KEPT))?;
                     write(&vault, &merged_bytes, &disk.identity).map_err(|e| match e {
                         StoreError::Changed => Failure::Stored(CONFLICT),
                         _ => Failure::Stored(KEPT),
@@ -327,8 +388,22 @@ impl Revision {
         if current.identity.sha256 != identity.sha256 {
             return Err(Failure::Stored(CONFLICT));
         }
-        if !draft_kept {
-            let _ = fs::remove_file(pending);
+        if !report.checkpoint_failed {
+            report.checkpoint_failed = !sync::remember(
+                &policy.dir,
+                &self.path,
+                &current,
+                match mode {
+                    Mode::Save(old, _) => Some(old),
+                    _ => None,
+                },
+            );
+        }
+        if !draft_kept
+            && !report.checkpoint_failed
+            && let Some(file) = pending
+        {
+            let _ = fs::remove_file(file);
         }
         Ok(Saved {
             opened: Opened {
@@ -340,6 +415,7 @@ impl Revision {
             draft_kept,
             encrypted: current.bytes,
             refreshed,
+            report,
         })
     }
 }
@@ -442,6 +518,122 @@ mod tests {
         }
     }
 
+    fn reopen(d: &Scratch) -> std::result::Result<Saved, Box<dyn std::error::Error>> {
+        let path = d.0.join("test.kdbx");
+        let primary = open(&path, false)?;
+        Ok(resume(
+            path,
+            d.0.join("Backups"),
+            primary.identity,
+            primary.vault.edit_snapshot()?,
+        )?)
+    }
+
+    #[test]
+    fn closed_session_and_conflict_copies_reconcile_once() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let local = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        let checkpoint = sync::checkpoint(&d.0.join("Backups"), &path)?;
+        assert!(fs::read(&checkpoint)? == local.encrypted);
+        local.opened.vault.lock();
+        fs::copy(fixture(FAST), &path)?;
+        let mut sources = Vec::new();
+        for name in [
+            "test-DESKTOP-123.kdbx",
+            "test (conflicted copy 2026).KDBX",
+            "test-LAPTOP-1.kdbx",
+        ] {
+            let other = base.vault.edit_snapshot()?;
+            let id = other
+                .apply(
+                    Command::AddEntry {
+                        group_id: other.info()?.root_group_id,
+                    },
+                    1_800_000_000,
+                )?
+                .created_id
+                .ok_or(FAILED)?;
+            let bytes = encrypt(&other, false)?;
+            let file = d.0.join(name);
+            fs::write(&file, &bytes)?;
+            sources.push((id, file, bytes));
+        }
+        let combined = reopen(&d)?;
+        assert!(combined.report.restored && !combined.report.skipped && combined.report.message().is_some());
+        assert_eq!(combined.report.imported, 3);
+        assert!(combined.encrypted == fs::read(&checkpoint)?);
+        combined.opened.vault.entry(local.selected)?;
+        for (id, file, bytes) in sources {
+            combined.opened.vault.entry(id)?;
+            assert!(fs::read(file)? == bytes);
+        }
+        let again = reopen(&d)?;
+        assert!(again.refreshed && !again.report.changed());
+        assert!(combined.opened.identity == again.opened.identity);
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_checkpoint_and_unrelated_copies_do_not_replace_primary() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let first = reopen(&d)?;
+        let checkpoint = sync::checkpoint(&d.0.join("Backups"), &path)?;
+        fs::write(&checkpoint, b"bad")?;
+        fs::write(d.0.join("test-DESKTOP-X.kdbx"), b"bad")?;
+        let unrelated = Vault::create(
+            kpz_ffi::NewVaultSettings {
+                name: "Other".into(),
+                cipher: None,
+                compression: None,
+                kdf: Some(kpz_ffi::KdfSettings::AesKdf { rounds: 10 }),
+            },
+            Credentials {
+                password: Some(SecretBytes::new(b"demopass".to_vec())),
+                key_file: None,
+            },
+            1_800_000_000,
+        )?;
+        fs::write(d.0.join("test-PC-X.kdbx"), encrypt(&unrelated, false)?)?;
+        let next = reopen(&d)?;
+        assert!(next.report.skipped && next.report.checkpoint_failed && next.refreshed);
+        assert!(first.opened.identity == next.opened.identity);
+        assert!(fs::read(checkpoint)? == b"bad");
+        Ok(())
+    }
+
+    #[test]
+    fn custom_suffix_requires_explicit_selection() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let original = reopen(&d)?;
+        let sibling = original.opened.vault.edit_snapshot()?;
+        let id = sibling
+            .apply(
+                Command::AddEntry {
+                    group_id: sibling.info()?.root_group_id,
+                },
+                1_800_000_000,
+            )?
+            .created_id
+            .ok_or(FAILED)?;
+        let bytes = encrypt(&sibling, false)?;
+        let file = d.0.join("test-Archive.kdbx");
+        fs::write(&file, &bytes)?;
+        let untouched = reopen(&d)?;
+        assert!(untouched.opened.identity == original.opened.identity);
+        let merged = revision(&d, &untouched).update(untouched.opened.vault.edit_snapshot()?, Some(&file))?;
+        assert_eq!(merged.report.imported, 1);
+        open(&path, false)?.vault.entry(id)?;
+        assert!(fs::read(file)? == bytes);
+        Ok(())
+    }
+
     #[test]
     fn late_sibling_is_merged_once_and_incoming_superset_is_not_rewritten() -> Test {
         use super::super::watch::Watch;
@@ -450,7 +642,11 @@ mod tests {
         fs::copy(fixture(FAST), &path)?;
         let base = open(&path, false)?;
         let local = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
-        let watch = Watch::start(revision(&d, &local), local.opened.identity.clone())?;
+        let watch = Watch::start(
+            revision(&d, &local),
+            local.opened.identity.clone(),
+            sync::Copies::default(),
+        )?;
         assert!(!watch.ready());
         let sibling = base.vault.edit_snapshot()?;
         let remote_id = sibling
