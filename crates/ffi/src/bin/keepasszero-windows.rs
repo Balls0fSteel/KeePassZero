@@ -4,6 +4,12 @@
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
+#[cfg(windows)]
+#[path = "windows/dialog.rs"]
+mod dialog;
+#[cfg(any(windows, test))]
+#[path = "windows/groups.rs"]
+mod groups;
 #[cfg(any(windows, test))]
 #[path = "windows/saving.rs"]
 mod saving;

@@ -24,6 +24,35 @@ Stop on any unexpected overwrite or missing recovery copy.
   a 3.1 file and check the same. Accept on another copy, save, verify 4.1
   in KeePassXC and recover the original 3.1 version below.
 
+## Groups, moving and deleting
+
+- [ ] **New and rename.** Select a group, choose **New group** and enter a
+  non-Latin name. Confirm it appears inside the selected group, then in
+  KeePassXC after the save. With "All entries" selected the group goes in
+  the root. Rename it (button and F2 in the list). An empty name is refused.
+  Cancel in either prompt writes nothing. New group is disabled in the
+  recycle bin.
+- [ ] **Move.** Select an entry and choose **Move entry to…**. The list omits
+  the entry's own group and the recycle bin. Pick a subgroup and check the
+  list, the status line and KeePassXC. Move one back out of the recycle bin
+  and check it is restored.
+- [ ] **Delete to the recycle bin.** Delete an entry with the button and
+  with the Delete key in the entry list. No prompt appears, it shows under
+  the recycle bin group and in KeePassXC. Delete a group the same way.
+  Typing Delete in the Search box must not delete anything.
+- [ ] **Permanent delete.** Delete an entry inside the recycle bin. The
+  prompt names a permanent delete and Cancel (No) is the default. Choose No
+  and nothing changes. Repeat and choose Yes. Check KeePassXC. Repeat for the
+  recycle bin group and for a database with the recycle bin turned off.
+- [ ] **Safe saving.** Do a group command with a changed file on disk
+  (add an entry in KeePassXC first). Expect a merge message with both
+  changes, a backup in **Recover…** and no pending file. Try it on a 3.1
+  copy: declining the upgrade writes nothing. Lock right after choosing
+  Delete group and check the file after unlocking.
+- [ ] **Screen reader and keyboard.** The five new buttons and the two
+  prompts (name, move target) are reachable with Tab, have spoken names and
+  work with Enter and Escape.
+
 ## Automatic conflict merging
 
 Use two windows on the same local test file. Open both before editing.

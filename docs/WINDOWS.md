@@ -30,6 +30,29 @@ Leave it blank to keep the current password. **Cancel edit** discards changes.
 Ctrl+S saves to the open file. Writing uses KDBX 4.1 and editing a 3.1 file
 requires upgrade consent. Declining leaves it untouched.
 
+## Groups, moving and deleting
+
+Browsing mode has **New group**, **Rename group** and **Delete group** under
+the group list, and **Move entry to…** and **Delete entry** beside the entry
+buttons. **New group** adds a group inside the selected one (inside the root
+when "All entries" is selected). Not inside the recycle bin. Press F2 in the
+group list to rename and Delete in the entry or group list to delete.
+Delete does nothing inside a text box.
+
+Deleting uses the core's recycle bin rule. Entries and groups go to the
+recycle bin, where they stay recoverable. Deleting something already in
+the recycle bin, the recycle bin itself, a group that holds it, or anything
+in a database with the recycle bin turned off removes it for good. That
+case asks first, and Cancel is the default. The root group cannot be deleted.
+**Move entry to…** lists every other group except the recycle bin. Moving an
+entry out of the recycle bin restores it. Groups cannot be moved yet.
+
+Every one of these commands saves exactly like an entry edit: the same
+verified write, backups, merge with a changed file, lock and watch
+behavior, and the same consent before upgrading a 3.1 file. If the core
+refuses a change, the window says so and stays unlocked. A change that loses
+to a newer change on disk follows the [core merge rules](SECURITY_DESIGN.md#saving-d11).
+
 Saving encrypts a snapshot, stages a verified pending file, checks the
 source version, verifies the temporary file and previous-version backup,
 and calls ReplaceFileW. The client checks the resulting contents before
@@ -165,6 +188,6 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Group management, deletion, attachment editing, multiple tabs, Windows Hello,
-browser integration and signed packaging remain open. No Windows release
+Moving groups, emptying the recycle bin, undo, attachment editing, multiple
+tabs, Windows Hello, browser integration and signed packaging remain open. No Windows release
 date or distribution channel has been selected.
