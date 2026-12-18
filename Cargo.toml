@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates/ffi", "crates/cli"]
+members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates/ffi", "crates/cli", "crates/browser"]
 exclude = ["fuzz"]
 
 [workspace.package]
@@ -48,6 +48,12 @@ psl = "2"
 uniffi = { version = "0.33", default-features = false }
 # FFI only: `setrlimit` for `harden_process` (core dumps off, D12)
 libc = "0.2"
+
+# Browser protocol (M8, D16): NaCl box (X25519 + XSalsa20-Poly1305) as the KeePassXC-Browser
+# protocol uses it (RustCrypto nacl-compat, D3). Keys come from `getrandom`, so no `rand`.
+crypto_box = { version = "0.9", default-features = false, features = ["alloc", "salsa20"] }
+# JSON for the browser protocol messages (M8)
+serde_json = "1"
 
 # Randomness for seeds, IVs, keys and UUIDs (OS generator)
 getrandom = "0.4"

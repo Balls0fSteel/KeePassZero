@@ -1,0 +1,20 @@
+[package]
+name = "kpz-browser"
+description = "KeePassZero browser support: the KeePassXC-Browser native-messaging protocol as a state machine"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crypto_box.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+getrandom.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
