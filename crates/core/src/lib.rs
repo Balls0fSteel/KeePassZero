@@ -24,6 +24,7 @@ pub mod uuid;
 pub mod vault;
 mod xmlutil;
 
+mod dbdata;
 mod edit;
 mod history;
 mod merge;

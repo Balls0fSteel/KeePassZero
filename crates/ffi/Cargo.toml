@@ -18,7 +18,7 @@ path = "src/bin/uniffi-bindgen-swift.rs"
 required-features = ["bindgen"]
 
 [features]
-windows-ui = ["dep:kpz-store", "dep:getrandom", "dep:zeroize"]
+windows-ui = ["dep:kpz-store", "dep:getrandom"]
 # The Swift binding generator (clap, cargo_metadata, askama, ...): only for the bin, never
 # linked into the library the apps ship.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
@@ -26,10 +26,12 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 [dependencies]
 kpz-store = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
-zeroize = { workspace = true, optional = true }
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
 kpz-hwkey.workspace = true
+kpz-browser.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -54,7 +56,10 @@ indexing_slicing = "warn"
 [dev-dependencies]
 # Tests only: verify passkey signatures and hashes independently of the code under test.
 p256.workspace = true
-sha2.workspace = true
+# Tests only: an independent browser-protocol client (NaCl box, JSON, base64)
+crypto_box.workspace = true
+serde_json.workspace = true
+base64.workspace = true
 
 [[bin]]
 name = "keepasszero-windows"

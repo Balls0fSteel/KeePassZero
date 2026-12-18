@@ -52,10 +52,15 @@
 //!   inside the device. Such a vault refuses quick unlock (`Unsupported`) and
 //!   `ChangeCredentials`.
 //!
+//! - **Browser support (D16, M8).** [`BrowserConnection`] answers the raw messages of one
+//!   browser connection from the open [`Vault`]; the app implements [`BrowserHost`] to ask the
+//!   user (pairing, per-request consent) and to save. See the `browser` module.
+//!
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Native
 //! calls cover crash policy in [`harden_process`], best-effort key memory locking
 //! in `locked` and the optional Windows desktop executable.
 
+mod browser;
 mod cancel;
 mod command;
 mod error;
@@ -68,6 +73,7 @@ mod tools;
 mod undo;
 mod vault;
 
+pub use browser::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError};
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;

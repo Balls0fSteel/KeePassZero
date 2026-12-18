@@ -14,6 +14,8 @@
 pub mod app;
 pub mod crypto;
 pub mod framing;
+#[cfg(unix)]
+pub mod relay;
 mod session;
 
 pub use app::{

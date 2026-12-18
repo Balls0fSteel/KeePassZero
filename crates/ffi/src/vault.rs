@@ -441,6 +441,69 @@ impl Vault {
         }
     }
 
+    /// Rust-only (not exported): the value of database custom-data item `key`.
+    pub fn database_custom_data(&self, key: &str) -> Result<Option<String>, VaultError> {
+        self.with(|s| Ok(s.vault.database_custom_data(key).map(str::to_owned)))
+    }
+
+    /// Rust-only (not exported): set or remove database custom-data item `key`; returns
+    /// whether anything changed (then the revision moves on and undo and redo are cleared).
+    pub fn set_database_custom_data(
+        &self,
+        key: &str,
+        value: Option<&str>,
+        now_unix: i64,
+    ) -> Result<bool, VaultError> {
+        let now = timestamp(now_unix)?;
+        self.edit_core_lasting(|v| v.set_database_custom_data(key, value, now))
+    }
+
+    /// Read the core vault (for the browser connection, which lives in another module).
+    pub(crate) fn read_core<T>(&self, f: impl FnOnce(&kpz_core::Vault) -> T) -> Result<T, VaultError> {
+        self.with(|s| Ok(f(&s.vault)))
+    }
+
+    /// One undoable change of the core vault, made outside `apply` (the browser saving a
+    /// login): the vault is restored when `f` fails, otherwise the step is recorded as
+    /// `kind` and the revision moves on. The lock is held only while `f` runs.
+    pub(crate) fn edit_core<T>(
+        &self,
+        kind: crate::command::CommandKind,
+        f: impl FnOnce(&mut kpz_core::Vault) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
+        self.with_mut(|s| {
+            let before = s.vault.clone();
+            match f(&mut s.vault) {
+                Ok(v) => {
+                    s.history.record(before, kind);
+                    s.revision = s.revision.saturating_add(1);
+                    Ok(v)
+                }
+                Err(e) => {
+                    s.vault = before;
+                    Err(e)
+                }
+            }
+        })
+    }
+
+    /// A change that must outlive undo (database custom data): `f` says whether it changed
+    /// anything; if so the revision moves on and undo and redo are cleared, so that undoing
+    /// an older edit cannot take the change back with it.
+    pub(crate) fn edit_core_lasting(
+        &self,
+        f: impl FnOnce(&mut kpz_core::Vault) -> bool,
+    ) -> Result<bool, VaultError> {
+        self.with_mut(|s| {
+            let changed = f(&mut s.vault);
+            if changed {
+                s.history.clear();
+                s.revision = s.revision.saturating_add(1);
+            }
+            Ok(changed)
+        })
+    }
+
     /// Whether the key material of this vault sits in memory locked against swapping
     /// (best effort, see `crate::locked`). `false` once locked. Not exported to Swift.
     pub fn key_memory_locked(&self) -> bool {

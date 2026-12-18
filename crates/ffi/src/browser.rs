@@ -1,0 +1,446 @@
+//! Browser support over the FFI (M8, D16): a [`BrowserConnection`] per browser connection
+//! turns raw native-messaging JSON (bytes in, bytes out) into answers from the open
+//! [`Vault`], using `kpz-browser`'s protocol state machine.
+//!
+//! - **The app decides.** [`BrowserHost`] is the callback interface the Mac app implements:
+//!   it asks the user to approve a pairing, asks for consent per request (fill, save, code)
+//!   and is told when the database changed and needs saving. Nothing is allowed by default:
+//!   a callback that fails or throws counts as "no".
+//! - **Bytes only.** The app reads frames from its socket (`kpz-browser`'s framing is the
+//!   same on the socket as on the browser's stdio), hands each body to
+//!   [`BrowserConnection::handle`], and writes the reply back as one frame. A locked
+//!   vault answers with the protocol's "database not opened" error.
+//! - **Changes.** Saving a login is one undoable step like any edit. A new association is
+//!   written to the database's custom data (`KPXC_BROWSER_<name>`, other items untouched);
+//!   it is not undoable and clears undo and redo so that an older undo cannot take a pairing
+//!   away. Both call [`BrowserHost::save_needed`]; the app saves the way it saves edits.
+//! - **Time** is the system clock: browser requests carry none.
+//! - Errors and callbacks carry no URL, user name, password or title (AGENTS.md, rule 4).
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kpz_browser::{
+    AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin, Session,
+    association_custom_data_key, decode_association_value, encode_association_value,
+};
+use kpz_core::generator::{self, CharsetProfile, Profile};
+use kpz_core::{EntryChange, FieldValue, MatchOptions, Timestamp, Uuid};
+use kpz_kdbx::secret::{SecretString, Text};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use crate::command::CommandKind;
+use crate::error::VaultError;
+use crate::vault::Vault;
+
+/// Group that holds logins the browser saves when the extension names no group.
+const DEFAULT_GROUP: &str = "Browser Passwords";
+
+/// What a browser asks for; the user is asked once per request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BrowserConsentKind {
+    /// Hand the logins for a site to the page's extension.
+    Fill,
+    /// Create or change an entry for a site.
+    Save,
+    /// Give the one-time code of an entry (the site is empty then).
+    Totp,
+}
+
+/// A host callback failed (the Swift side threw). Treated as a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
+pub enum BrowserHostError {
+    Failed,
+}
+
+impl std::fmt::Display for BrowserHostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the browser host callback failed")
+    }
+}
+
+impl std::error::Error for BrowserHostError {}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for BrowserHostError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        BrowserHostError::Failed
+    }
+}
+
+/// The app's side of a browser connection. Methods run on the thread that called
+/// [`BrowserConnection::handle`], with no vault lock held, and may block while the user
+/// decides; call `handle` off the main thread.
+#[uniffi::export(with_foreign)]
+pub trait BrowserHost: Send + Sync {
+    /// A new browser wants to pair. `fingerprint` identifies its key (hex groups the user
+    /// can compare). Return the name to store the pairing under (shown in the extension and
+    /// in the database); `nil` refuses, an empty name is replaced by one made from the
+    /// fingerprint.
+    fn approve_pairing(&self, fingerprint: String) -> Result<Option<String>, BrowserHostError>;
+
+    /// Allow this request? `site` is `scheme://host[:port]` (empty for `Totp`);
+    /// `association` is the pairing the request came in under.
+    fn consent(
+        &self,
+        kind: BrowserConsentKind,
+        site: String,
+        association: String,
+    ) -> Result<bool, BrowserHostError>;
+
+    /// The database changed (a pairing or a saved login): save it.
+    fn save_needed(&self);
+
+    /// The browser asked to lock the database and it is locked now.
+    fn database_locked(&self);
+}
+
+/// One browser connection. Create one per socket connection; the protocol keys and nonce
+/// memory live in it and end with it.
+#[derive(uniffi::Object)]
+pub struct BrowserConnection {
+    session: Mutex<Session>,
+    vault: Arc<Vault>,
+    host: Arc<dyn BrowserHost>,
+}
+
+#[uniffi::export]
+impl BrowserConnection {
+    /// `Internal` when the system's random generator fails.
+    #[uniffi::constructor]
+    pub fn new(vault: Arc<Vault>, host: Arc<dyn BrowserHost>) -> Result<Arc<Self>, VaultError> {
+        let session = Session::new().map_err(|_| VaultError::Internal)?;
+        Ok(Arc::new(BrowserConnection {
+            session: Mutex::new(session),
+            vault,
+            host,
+        }))
+    }
+
+    /// Answer one request message (the JSON body of one frame). Always returns a reply
+    /// body; failures are `error` replies of the protocol. Requests of one connection are
+    /// handled one at a time.
+    pub fn handle(&self, request: Vec<u8>) -> Vec<u8> {
+        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut app = VaultApp {
+            vault: &self.vault,
+            host: &*self.host,
+        };
+        session.handle(&mut app, &request)
+    }
+}
+
+/// `kpz_browser::BrowserApp` over a [`Vault`] and a [`BrowserHost`].
+struct VaultApp<'a> {
+    vault: &'a Vault,
+    host: &'a dyn BrowserHost,
+}
+
+fn app_error(e: VaultError) -> AppError {
+    match e {
+        VaultError::Locked => AppError::Locked,
+        VaultError::NotFound => AppError::NotFound,
+        _ => AppError::Failed,
+    }
+}
+
+fn now() -> Timestamp {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0);
+    Timestamp::from_unix(secs).unwrap_or(Timestamp::YEAR_ONE)
+}
+
+/// Groups of four hex digits of the first 16 bytes of SHA-256 of the key.
+fn fingerprint(key: &[u8; 32]) -> String {
+    let digest = Sha256::digest(key);
+    let mut out = String::new();
+    for (i, b) in digest.iter().take(16).enumerate() {
+        if i > 0 && i % 2 == 0 {
+            out.push(' ');
+        }
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// The host part of a URL for a new entry's title.
+fn title_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    host.to_owned()
+}
+
+fn plain(s: &str) -> FieldValue {
+    FieldValue::Plain(Text::new(s.to_owned()))
+}
+
+fn value_for(v: &kpz_core::Vault, entry: &Uuid, field: &str, value: &str) -> FieldValue {
+    if v.should_protect(entry, field) {
+        FieldValue::Protected(SecretString::new(value.to_owned()))
+    } else {
+        plain(value)
+    }
+}
+
+/// An entry that exists, is not in the recycle bin, and matches `url`.
+fn matching_entry(v: &kpz_core::Vault, id: &Uuid, url: &str) -> bool {
+    v.match_url(url, &MatchOptions::default())
+        .iter()
+        .any(|m| &m.entry == id)
+}
+
+impl VaultApp<'_> {
+    fn association_value(&self, name: &str) -> Option<[u8; 32]> {
+        let key = association_custom_data_key(name);
+        self.vault
+            .read_core(|v| v.database_custom_data(&key).and_then(decode_association_value))
+            .ok()
+            .flatten()
+    }
+}
+
+impl BrowserApp for VaultApp<'_> {
+    fn database_identity(&self) -> Option<Vec<u8>> {
+        // The root group's UUID, as KeePass databases are told apart by it.
+        self.vault
+            .read_core(|v| v.root().id().0.to_vec())
+            .ok()
+            .filter(|id| id.iter().any(|b| *b != 0))
+    }
+
+    fn association(&self, name: &str) -> Option<[u8; 32]> {
+        self.association_value(name)
+    }
+
+    fn request_pairing(&mut self, id_key: &[u8; 32]) -> PairingDecision {
+        let fp = fingerprint(id_key);
+        match self.host.approve_pairing(fp.clone()) {
+            Ok(Some(name)) => {
+                let name = name.trim().to_owned();
+                let name = if name.is_empty() {
+                    format!(
+                        "browser-{}",
+                        fp.chars().take(9).collect::<String>().replace(' ', "")
+                    )
+                } else {
+                    name
+                };
+                if name.chars().any(char::is_control) {
+                    return PairingDecision::Deny;
+                }
+                PairingDecision::Allow { name }
+            }
+            _ => PairingDecision::Deny,
+        }
+    }
+
+    fn store_association(&mut self, name: &str, id_key: [u8; 32]) -> Result<(), AppError> {
+        // A name already used by another key is not overwritten: that would take over
+        // another browser's pairing.
+        if self.association_value(name).is_some_and(|k| k != id_key) {
+            return Err(AppError::Failed);
+        }
+        let key = association_custom_data_key(name);
+        let value = encode_association_value(&id_key);
+        let at = now();
+        let changed = self
+            .vault
+            .edit_core_lasting(|v| v.set_database_custom_data(&key, Some(&value), at))
+            .map_err(app_error)?;
+        if changed {
+            self.host.save_needed();
+        }
+        Ok(())
+    }
+
+    fn consent(&mut self, request: &ConsentRequest<'_>) -> Consent {
+        let kind = match request.kind {
+            ConsentKind::Fill => BrowserConsentKind::Fill,
+            ConsentKind::Save => BrowserConsentKind::Save,
+            ConsentKind::Totp => BrowserConsentKind::Totp,
+        };
+        match self
+            .host
+            .consent(kind, request.site.to_owned(), request.association.to_owned())
+        {
+            Ok(true) => Consent::Allow,
+            _ => Consent::Deny,
+        }
+    }
+
+    fn find_logins(&mut self, url: &str, _submit_url: Option<&str>) -> Result<Vec<Login>, AppError> {
+        // The form's submit URL is not used: a page names it, and entries of another site
+        // must not be handed over under this site's consent.
+        let at = now();
+        self.vault
+            .read_core(|v| {
+                v.match_url(url, &MatchOptions::default())
+                    .into_iter()
+                    .filter_map(|m| {
+                        let entry = v.entry(&m.entry)?;
+                        if entry.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at) {
+                            return None;
+                        }
+                        let text = |field: &str| v.resolve(&m.entry, field).map(|s| s.as_str().to_owned());
+                        Some(Login {
+                            uuid: m.entry.to_string(),
+                            name: text("Title").unwrap_or_default(),
+                            login: text("UserName").unwrap_or_default(),
+                            password: Zeroizing::new(text("Password").unwrap_or_default()),
+                            expired: false,
+                        })
+                    })
+                    .collect()
+            })
+            .map_err(app_error)
+    }
+
+    fn save_login(&mut self, login: &SaveLogin) -> Result<(), AppError> {
+        let at = now();
+        let existing = if login.uuid.is_empty() {
+            None
+        } else {
+            Some(Uuid::from_hex(&login.uuid).ok_or(AppError::NotFound)?)
+        };
+        let changed = if let Some(id) = existing {
+            // Only an entry of this site can be updated, and only when something differs.
+            let (found, same) = self
+                .vault
+                .read_core(|v| {
+                    let found = matching_entry(v, &id, &login.url);
+                    let same = |f: &str, want: &str| v.reveal(&id, f).is_some_and(|c| c.as_str() == want);
+                    (
+                        found,
+                        same("UserName", &login.login) && same("Password", &login.password),
+                    )
+                })
+                .map_err(app_error)?;
+            if !found {
+                return Err(AppError::NotFound);
+            }
+            if same {
+                return Ok(());
+            }
+            self.vault
+                .edit_core(CommandKind::EditEntry, |v| {
+                    let changes = vec![
+                        EntryChange::SetField {
+                            name: "UserName".into(),
+                            value: value_for(v, &id, "UserName", &login.login),
+                        },
+                        EntryChange::SetField {
+                            name: "Password".into(),
+                            value: value_for(v, &id, "Password", &login.password),
+                        },
+                    ];
+                    v.edit_entry(&id, changes, at)?;
+                    Ok(())
+                })
+                .map_err(app_error)?;
+            true
+        } else {
+            self.vault
+                .edit_core(CommandKind::AddEntry, |v| {
+                    let group = target_group(v, login, at)?;
+                    let id = v.add_entry(&group, at)?;
+                    let changes = vec![
+                        EntryChange::SetField {
+                            name: "Title".into(),
+                            value: value_for(v, &id, "Title", &title_of(&login.url)),
+                        },
+                        EntryChange::SetField {
+                            name: "UserName".into(),
+                            value: value_for(v, &id, "UserName", &login.login),
+                        },
+                        EntryChange::SetField {
+                            name: "Password".into(),
+                            value: value_for(v, &id, "Password", &login.password),
+                        },
+                        EntryChange::SetField {
+                            name: "URL".into(),
+                            value: value_for(v, &id, "URL", &login.url),
+                        },
+                    ];
+                    v.edit_entry(&id, changes, at)?;
+                    Ok(())
+                })
+                .map_err(app_error)?;
+            true
+        };
+        if changed {
+            self.host.save_needed();
+        }
+        Ok(())
+    }
+
+    fn generate_password(&mut self) -> Result<Zeroizing<String>, AppError> {
+        let profile = Profile::Charset(CharsetProfile {
+            length: 20,
+            lower: true,
+            upper: true,
+            digits: true,
+            symbols: true,
+            include: String::new(),
+            exclude: String::new(),
+            exclude_lookalikes: false,
+            each_class: true,
+        });
+        let secret = generator::generate(&profile).map_err(|_| AppError::Failed)?;
+        Ok(Zeroizing::new(secret.as_str().to_owned()))
+    }
+
+    fn totp(&mut self, uuid: &str) -> Result<Zeroizing<String>, AppError> {
+        let id = Uuid::from_hex(uuid).ok_or(AppError::NotFound)?;
+        let at = now();
+        self.vault
+            .read_core(|v| {
+                let live = v.entries(false).iter().any(|i| i.entry.id() == id);
+                if !live {
+                    return Err(AppError::NotFound);
+                }
+                match v.otp(&id, at) {
+                    Ok(Some(code)) => Ok(Zeroizing::new(code.code.as_str().to_owned())),
+                    _ => Err(AppError::NotFound),
+                }
+            })
+            .map_err(app_error)?
+    }
+
+    fn lock(&mut self) {
+        self.vault.lock();
+        self.host.database_locked();
+    }
+}
+
+/// The group a new login goes to: the one the extension names (by id, else by name), else
+/// [`DEFAULT_GROUP`] under the root, created when missing. Never the recycle bin.
+fn target_group(v: &mut kpz_core::Vault, login: &SaveLogin, at: Timestamp) -> Result<Uuid, VaultError> {
+    let named = Uuid::from_hex(&login.group_uuid).and_then(|id| {
+        v.groups()
+            .iter()
+            .find(|g| g.group.id() == id && !g.in_recycle_bin)
+            .map(|_| id)
+    });
+    if let Some(id) = named {
+        return Ok(id);
+    }
+    let name = if login.group.is_empty() {
+        DEFAULT_GROUP
+    } else {
+        &login.group
+    };
+    let by_name = v
+        .groups()
+        .iter()
+        .find(|g| g.depth > 0 && !g.in_recycle_bin && g.group.name() == name)
+        .map(|g| g.group.id());
+    if let Some(id) = by_name {
+        return Ok(id);
+    }
+    let root = v.root().id();
+    Ok(v.add_group(&root, name, at)?)
+}

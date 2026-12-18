@@ -13,8 +13,9 @@ binary, the Unix socket, the sandbox manifest install and the browser hand check
 - [x] `crates/browser`: framing (`framing.rs`), envelope (`crypto.rs`), session and actions (`session.rs`), app trait (`app.rs`)
 - [x] Tests: framing round trip, size limits, truncation; envelope against an independent client; replayed, reflected and wrong nonces; associate, test-associate, get-logins; consent denied; revoked pairing; unpaired session cannot save
 - [x] Dependencies and notices
-- [ ] App wiring: a `BrowserApp` over `kpz-core` (`match_url`, edit API, custom data for associations)
-- [ ] `keepasszero-proxy` stdio relay (not started; local IPC only, D1) and the socket in the app-group container
+- [x] App wiring: `BrowserApp` over the FFI vault (`crates/ffi/src/browser.rs`), `BrowserConnection` + `BrowserHost` callback interface, associations in database custom data (`kpz-core` `dbdata.rs`)
+- [x] `keepasszero-proxy` stdio relay (`crates/browser/src/relay.rs`, `src/bin/keepasszero-proxy.rs`), tests over socketpairs and the real binary
+- [ ] Mac app: listen on the Unix socket (one `BrowserConnection` per accepted connection, frames as in `framing`), implement `BrowserHost` (pairing sheet, consent prompt, save on `saveNeeded`), write `keepasszero-socket` next to the proxy, short socket path (macOS limit 104 bytes)
 - [ ] Native-messaging manifest install from the sandbox (BACKLOG spike)
 - [ ] **Browser hand check** (Chrome, Firefox; a KeePassXC-paired database)
 
@@ -55,3 +56,25 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 
 ## Findings
 - 22 tests pass (`cargo nextest run -p kpz-browser`).
+
+## Second step: decisions (app wiring, FFI, proxy)
+- **Where the `BrowserApp` impl lives:** `kpz-ffi` (`browser.rs`), not `kpz-browser`. The vault, its lock, undo history and revision counter live behind the FFI `Vault`; implementing there reuses them (an edit is one undoable step, a lock is the real lock) and keeps `kpz-browser` free of `kpz-core`.
+- **FFI (D7):** `BrowserConnection::new(vault, host)`, `handle(request: Data) -> Data`. `BrowserHost` (callback interface, may block while the user decides, so call `handle` off the main thread): `approvePairing(fingerprint) -> String?` (nil refuses), `consent(kind, site, association) -> Bool`, `saveNeeded()`, `databaseLocked()`. A host callback that throws counts as a refusal. Never auto-approve.
+- **Database identity** is the root group UUID (16 raw bytes); the protocol shows its SHA-256.
+- **Associations:** database custom data `KPXC_BROWSER_<name>` = base64 key, written through `Vault::set_database_custom_data` (other items, attributes and unknown elements untouched). Not undoable; it clears undo and redo so that undoing an older edit cannot drop a pairing. A name already used by a different key is refused (no takeover). Revoking = removing the item (no UI yet).
+- **get-logins:** `match_url` default options (recycle bin excluded), entries with an expiry at or before now excluded, references resolved. The form's `submitUrl` is ignored on purpose: a page chooses it, and another site's entries must not leave under this site's consent.
+- **set-login:** new entry goes to `groupUuid`, else a group named `group`, else a group "Browser Passwords" under the root (created); never the recycle bin. Title is the host. With `uuid` it updates only an entry that matches the request URL, only when user name or password differ (history keeps the old one). One undoable step; `saveNeeded` follows.
+- **Time** is the system clock (requests carry none); tests do not depend on it.
+- **Proxy:** `keepasszero-proxy`, in `kpz-browser` (std only). Local Unix socket only (D1). Frames are the same on the socket as on stdio (4-byte native-order length + JSON, 1 MiB cap checked before allocation, both directions). Socket path: `--socket PATH`, else `KEEPASSZERO_BROWSER_SOCKET`, else first line of `keepasszero-socket` next to the executable. The group-container name depends on the signing team (kept out of tracked files), so the app writes that file when browser support is turned on; browsers cannot pass arguments to a manifest-launched host (Chrome adds only the origin, Firefox the manifest path), hence the file. Exit codes 0/1/2 (no path)/3 (cannot connect)/4 (not Unix); fixed stderr text without paths. Non-Unix builds only print "unsupported".
+- **Not done:** the app side of the socket (listener, permissions 0600 in the group folder), the manifest install (BACKLOG spike), `database-locked` push signals, `get-database-groups`, the hand check.
+- Extra dev-dependencies of `kpz-ffi` (tests only): `crypto_box`, `serde_json`, `base64`; `sha2` and `zeroize` are now normal dependencies of `kpz-ffi` (already in the workspace).
+
+## Review note (orchestrator)
+
+- **Socket-path file next to the proxy will not work as shipped.** A signed, sandboxed
+  app cannot write into its own bundle (it would also break the signature), and
+  browsers pass no arguments to a native-messaging host. Before the Mac wiring,
+  replace option 3 with a location the proxy can compute itself: for example the
+  app-group container path derived from a group identifier baked into the proxy at
+  build time (from `Local.xcconfig`, never tracked), or read from the proxy's own
+  embedded Info.plist. Keep `--socket` and the environment variable for tests.

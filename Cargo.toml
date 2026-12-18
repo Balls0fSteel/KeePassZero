@@ -16,6 +16,7 @@ kpz-kdbx = { path = "crates/kdbx" }
 kpz-core = { path = "crates/core" }
 kpz-store = { path = "crates/store" }
 kpz-hwkey = { path = "crates/hwkey" }
+kpz-browser = { path = "crates/browser" }
 
 # Primitives (RustCrypto, D3). One `cipher` 0.5 generation across all of them.
 aes = { version = "0.9", features = ["zeroize"] }

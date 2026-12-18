@@ -1,0 +1,584 @@
+//! M8: the browser connection over a real vault, driven end to end through the FFI object
+//! with an independent protocol client (it shares no code with `kpz-browser`).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::print_stdout,
+    clippy::print_stderr
+)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use base64::{Engine, engine::general_purpose::STANDARD as B64};
+use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
+use kpz_ffi::{
+    BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Command, Credentials, EntryEdit,
+    MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
+};
+use serde_json::{Value, json};
+
+const NOW: i64 = 1_700_000_000;
+const MASTER: &str = "demopass";
+const SENTINEL_PASSWORD: &str = "SENTINEL-PW-browser-ffi";
+const UNKNOWN_KEY: &str = "SOME_OTHER_PLUGIN_SETTING";
+
+// ---------------------------------------------------------------- the host (the app's side)
+
+#[derive(Default)]
+struct HostState {
+    pairing: Option<String>,
+    allow: bool,
+    consents: Vec<(BrowserConsentKind, String, String)>,
+    pairing_asks: usize,
+    saves: usize,
+    locks: usize,
+}
+
+#[derive(Default)]
+struct Host(Mutex<HostState>);
+
+impl Host {
+    fn new(pairing: Option<&str>, allow: bool) -> Arc<Self> {
+        let h = Host::default();
+        {
+            let mut s = h.0.lock().unwrap();
+            s.pairing = pairing.map(str::to_owned);
+            s.allow = allow;
+        }
+        Arc::new(h)
+    }
+}
+
+impl BrowserHost for Host {
+    fn approve_pairing(&self, _fingerprint: String) -> Result<Option<String>, BrowserHostError> {
+        let mut s = self.0.lock().unwrap();
+        s.pairing_asks += 1;
+        Ok(s.pairing.clone())
+    }
+    fn consent(
+        &self,
+        kind: BrowserConsentKind,
+        site: String,
+        association: String,
+    ) -> Result<bool, BrowserHostError> {
+        let mut s = self.0.lock().unwrap();
+        s.consents.push((kind, site, association));
+        Ok(s.allow)
+    }
+    fn save_needed(&self) {
+        self.0.lock().unwrap().saves += 1;
+    }
+    fn database_locked(&self) {
+        self.0.lock().unwrap().locks += 1;
+    }
+}
+
+// ---------------------------------------------------------------- the independent client
+
+struct Client {
+    secret: SecretKey,
+    host_key: Option<PublicKey>,
+    id_secret: SecretKey,
+    counter: u8,
+}
+
+fn nonce(seed: u8, n: u8) -> [u8; 24] {
+    let mut a = [seed; 24];
+    a[23] = n;
+    a
+}
+
+impl Client {
+    fn new(seed: u8, id_seed: u8) -> Self {
+        Client {
+            secret: SecretKey::from([seed; 32]),
+            host_key: None,
+            id_secret: SecretKey::from([id_seed; 32]),
+            counter: 0,
+        }
+    }
+    fn id_key(&self) -> [u8; 32] {
+        *self.id_secret.public_key().as_bytes()
+    }
+    fn key_exchange(&mut self, conn: &BrowserConnection) {
+        let req = json!({
+            "action": "change-public-keys",
+            "publicKey": B64.encode(self.secret.public_key().as_bytes()),
+            "nonce": B64.encode(nonce(1, 0)),
+            "clientID": "client-id-0123456789",
+        });
+        let r: Value = serde_json::from_slice(&conn.handle(serde_json::to_vec(&req).unwrap())).unwrap();
+        assert_eq!(r["success"], "true");
+        let pk: [u8; 32] = B64
+            .decode(r["publicKey"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        self.host_key = Some(PublicKey::from(pk));
+    }
+    fn bx(&self) -> SalsaBox {
+        SalsaBox::new(self.host_key.as_ref().unwrap(), &self.secret)
+    }
+    /// Send an encrypted request; return the outer reply and the decrypted inner one.
+    fn call(&mut self, conn: &BrowserConnection, action: &str, mut inner: Value) -> (Value, Option<Value>) {
+        self.counter += 1;
+        let n = nonce(2, self.counter);
+        inner["action"] = json!(action);
+        let c = self
+            .bx()
+            .encrypt(&Nonce::from(n), serde_json::to_vec(&inner).unwrap().as_slice())
+            .unwrap();
+        let req = serde_json::to_vec(&json!({
+            "action": action, "message": B64.encode(c), "nonce": B64.encode(n),
+            "clientID": "client-id-0123456789",
+        }))
+        .unwrap();
+        let reply = conn.handle(req);
+        let outer: Value = serde_json::from_slice(&reply).unwrap();
+        let Some(msg) = outer.get("message") else {
+            return (outer, None);
+        };
+        let rn: [u8; 24] = B64
+            .decode(outer["nonce"].as_str().unwrap())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let plain = self
+            .bx()
+            .decrypt(
+                &Nonce::from(rn),
+                B64.decode(msg.as_str().unwrap()).unwrap().as_slice(),
+            )
+            .unwrap();
+        (outer, Some(serde_json::from_slice(&plain).unwrap()))
+    }
+    fn associate(&mut self, conn: &BrowserConnection) -> Value {
+        let inner = json!({
+            "key": B64.encode(self.secret.public_key().as_bytes()),
+            "idKey": B64.encode(self.id_key()),
+        });
+        self.call(conn, "associate", inner).1.unwrap()
+    }
+    fn test_associate(&mut self, conn: &BrowserConnection, name: &str) -> Value {
+        let inner = json!({"id": name, "key": B64.encode(self.id_key())});
+        self.call(conn, "test-associate", inner).1.unwrap()
+    }
+    fn keys(&self, name: &str) -> Value {
+        json!([{ "id": name, "key": B64.encode(self.id_key()) }])
+    }
+}
+
+// ---------------------------------------------------------------- the vault
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name),
+    )
+    .unwrap()
+}
+
+fn password(p: &str) -> Credentials {
+    Credentials {
+        password: Some(SecretBytes::new(p.as_bytes().to_vec())),
+        key_file: None,
+    }
+}
+
+fn set(name: &str, value: &str) -> EntryEdit {
+    EntryEdit::SetField {
+        name: name.into(),
+        value: SecretString::new(value.into()),
+        protect: None,
+    }
+}
+
+fn add_login(v: &Vault, url: &str, user: &str, pw: &str, extra: Vec<EntryEdit>) -> String {
+    let root = v.info().unwrap().root_group_id;
+    let id = v
+        .apply(Command::AddEntry { group_id: root }, NOW)
+        .unwrap()
+        .created_id
+        .unwrap();
+    let mut changes = vec![
+        set("Title", user),
+        set("URL", url),
+        set("UserName", user),
+        set("Password", pw),
+    ];
+    changes.extend(extra);
+    v.apply(
+        Command::EditEntry {
+            entry_id: id.clone(),
+            changes,
+        },
+        NOW,
+    )
+    .unwrap();
+    id
+}
+
+/// The recycle-bin fixture (a copy of it, opened from bytes) with: a live login for
+/// example.com, a deleted one (recycle bin), an expired one, one for another site, and a
+/// custom-data item of "another plugin".
+fn setup_vault() -> (Arc<Vault>, String) {
+    let v = Vault::open(
+        fixture("k40_argon2d_aes_pw_recyclebin.kdbx"),
+        password(MASTER),
+        None,
+    )
+    .unwrap();
+    assert!(
+        v.set_database_custom_data(UNKNOWN_KEY, Some("keep-me"), NOW)
+            .unwrap()
+    );
+    let live = add_login(
+        &v,
+        "https://example.com/login",
+        "alice",
+        SENTINEL_PASSWORD,
+        vec![],
+    );
+    let binned = add_login(&v, "https://example.com/", "binned-user", "binned-pw", vec![]);
+    let deleted = v.apply(Command::DeleteEntry { entry_id: binned }, NOW).unwrap();
+    assert_eq!(deleted.deletion, Some(kpz_ffi::DeletionKind::MovedToRecycleBin));
+    add_login(
+        &v,
+        "https://example.com/",
+        "expired-user",
+        "expired-pw",
+        vec![EntryEdit::SetExpiry {
+            expires_at: Some(NOW - 1000),
+        }],
+    );
+    add_login(&v, "https://other.test/", "mallory", "other-pw", vec![]);
+    (v, live)
+}
+
+fn save_and_reopen(v: &Vault) -> Arc<Vault> {
+    let bytes = v.save(SaveOptions::default(), None).unwrap();
+    v.verify_saved(bytes.clone(), None).unwrap();
+    Vault::open(bytes, password(MASTER), None).unwrap()
+}
+
+fn connect(v: &Arc<Vault>, host: &Arc<Host>) -> Arc<BrowserConnection> {
+    BrowserConnection::new(v.clone(), host.clone()).unwrap()
+}
+
+fn get_logins(c: &mut Client, conn: &BrowserConnection, url: &str) -> (Value, Option<Value>) {
+    let keys = c.keys("laptop");
+    c.call(conn, "get-logins", json!({"url": url, "keys": keys}))
+}
+
+// ---------------------------------------------------------------- tests
+
+#[test]
+fn pair_test_associate_and_get_logins_skip_recycle_bin_expired_and_other_sites() {
+    let (v, live) = setup_vault();
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+
+    let a = c.associate(&conn);
+    assert_eq!(a["success"], "true");
+    assert_eq!(a["id"], "laptop");
+    assert_eq!(host.0.lock().unwrap().pairing_asks, 1);
+    assert_eq!(host.0.lock().unwrap().saves, 1);
+
+    // A second connection (a browser restart): same identity key, test-associate.
+    let conn2 = connect(&v, &host);
+    let mut c2 = Client::new(8, 107);
+    c2.key_exchange(&conn2);
+    assert_eq!(c2.test_associate(&conn2, "laptop")["success"], "true");
+    let conn_wrong = connect(&v, &host);
+    let mut wrong = Client::new(9, 99);
+    wrong.key_exchange(&conn_wrong);
+    let (outer, inner) = wrong.call(
+        &conn_wrong,
+        "test-associate",
+        json!({"id": "laptop", "key": B64.encode(wrong.id_key())}),
+    );
+    assert!(inner.is_none_or(|i| i["success"] != "true"));
+    assert!(outer.to_string().contains("errorCode") || outer.get("message").is_some());
+
+    let (_, g) = get_logins(&mut c2, &conn2, "https://Example.com/signin");
+    let g = g.unwrap();
+    assert_eq!(g["count"], "1");
+    assert_eq!(g["entries"][0]["login"], "alice");
+    assert_eq!(g["entries"][0]["password"], SENTINEL_PASSWORD);
+    assert_eq!(g["entries"][0]["uuid"], live);
+    assert!(g["entries"][0].get("expired").is_none());
+    let consents = host.0.lock().unwrap().consents.clone();
+    assert_eq!(
+        consents,
+        vec![(
+            BrowserConsentKind::Fill,
+            "https://example.com".into(),
+            "laptop".into()
+        )]
+    );
+
+    // Another site's entry is not offered for this one, and vice versa.
+    let (_, g) = get_logins(&mut c2, &conn2, "https://other.test/");
+    assert_eq!(g.unwrap()["entries"][0]["login"], "mallory");
+    let (_, g) = get_logins(&mut c2, &conn2, "https://nothing.invalid/");
+    assert_eq!(g.unwrap()["count"], "0");
+
+    // The core matcher sees the recycle-bin entry too, so the exclusion is ours to prove.
+    let with_bin = v
+        .match_url(
+            "https://example.com/".into(),
+            MatchOptions {
+                include_recycle_bin: true,
+                min_level: None,
+            },
+        )
+        .unwrap();
+    assert!(with_bin.len() >= 3);
+}
+
+#[test]
+fn consent_denied_returns_nothing_and_changes_nothing() {
+    let (v, _) = setup_vault();
+    let host = Host::new(Some("laptop"), false);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    assert_eq!(c.associate(&conn)["success"], "true"); // pairing is its own question
+    let before = v.revision().unwrap();
+
+    let keys = c.keys("laptop");
+    let req = json!({"url": "https://example.com/", "keys": keys});
+    let (outer, inner) = c.call(&conn, "get-logins", req);
+    assert!(inner.is_none());
+    assert_eq!(outer["errorCode"], 15);
+    let text = outer.to_string();
+    assert!(!text.contains(SENTINEL_PASSWORD) && !text.contains("alice"));
+
+    let (outer, _) = c.call(
+        &conn,
+        "set-login",
+        json!({"url": "https://example.com/", "id": "laptop", "login": "bob", "password": "pw",
+               "group": "", "groupUuid": "", "uuid": ""}),
+    );
+    assert_eq!(outer["errorCode"], 15);
+    assert_eq!(v.revision().unwrap(), before);
+    assert!(
+        v.entries("bob".into(), SearchOptions::default())
+            .unwrap()
+            .is_empty(),
+        "a refused save must not create an entry"
+    );
+}
+
+#[test]
+fn pairing_denied_stores_nothing() {
+    let (v, _) = setup_vault();
+    let host = Host::new(None, true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    let before = v.revision().unwrap();
+    let (outer, inner) = c.call(
+        &conn,
+        "associate",
+        json!({"key": B64.encode(c.secret.public_key().as_bytes()), "idKey": B64.encode(c.id_key())}),
+    );
+    assert!(inner.is_none());
+    assert!(outer.get("errorCode").is_some());
+    assert_eq!(v.revision().unwrap(), before);
+    assert_eq!(host.0.lock().unwrap().saves, 0);
+    assert_eq!(v.database_custom_data("KPXC_BROWSER_laptop").unwrap(), None);
+}
+
+#[test]
+fn association_survives_save_and_reopen_and_unknown_custom_data_is_kept() {
+    let (v, _) = setup_vault();
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    c.associate(&conn);
+
+    let stored = v.database_custom_data("KPXC_BROWSER_laptop").unwrap().unwrap();
+    assert_eq!(B64.decode(stored).unwrap(), c.id_key());
+
+    let reopened = save_and_reopen(&v);
+    assert_eq!(
+        reopened.database_custom_data(UNKNOWN_KEY).unwrap().as_deref(),
+        Some("keep-me")
+    );
+    assert!(
+        reopened
+            .database_custom_data("KPXC_BROWSER_laptop")
+            .unwrap()
+            .is_some()
+    );
+
+    // The reopened database still recognises the paired browser, and answers.
+    let conn3 = connect(&reopened, &host);
+    let mut c3 = Client::new(11, 107);
+    c3.key_exchange(&conn3);
+    assert_eq!(c3.test_associate(&conn3, "laptop")["success"], "true");
+    let (_, g) = get_logins(&mut c3, &conn3, "https://example.com/");
+    assert_eq!(g.unwrap()["entries"][0]["login"], "alice");
+}
+
+#[test]
+fn pairing_ends_undo_so_it_cannot_be_undone_away_and_a_name_is_not_taken_over() {
+    let (v, _) = setup_vault();
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    c.associate(&conn);
+    assert!(!v.undo_state().unwrap().can_undo);
+
+    // A second browser asks for the same name with another key: refused, first stays.
+    let conn2 = connect(&v, &host);
+    let mut other = Client::new(8, 120);
+    other.key_exchange(&conn2);
+    let (outer, inner) = other.call(
+        &conn2,
+        "associate",
+        json!({"key": B64.encode(other.secret.public_key().as_bytes()), "idKey": B64.encode(other.id_key())}),
+    );
+    assert!(inner.is_none());
+    assert!(outer.get("errorCode").is_some());
+    let stored = v.database_custom_data("KPXC_BROWSER_laptop").unwrap().unwrap();
+    assert_eq!(B64.decode(stored).unwrap(), c.id_key());
+}
+
+#[test]
+fn set_login_creates_and_updates_entries_that_survive_save_and_reopen() {
+    let (v, live) = setup_vault();
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    c.associate(&conn);
+    let saves_before = host.0.lock().unwrap().saves;
+
+    let r = c
+        .call(
+            &conn,
+            "set-login",
+            json!({"url": "https://new.example.org/login", "submitUrl": "https://new.example.org/go",
+                   "id": "laptop", "login": "bob", "password": "bob-pw",
+                   "group": "", "groupUuid": "", "uuid": ""}),
+        )
+        .1
+        .unwrap();
+    assert_eq!(r["success"], "true");
+    assert_eq!(host.0.lock().unwrap().saves, saves_before + 1);
+    assert!(v.undo_state().unwrap().can_undo);
+
+    // Update alice's password (an entry of this site), once with the same values (no change).
+    let r = c
+        .call(
+            &conn,
+            "set-login",
+            json!({"url": "https://example.com/login", "id": "laptop", "login": "alice",
+                   "password": "alice-new", "group": "", "groupUuid": "", "uuid": live}),
+        )
+        .1
+        .unwrap();
+    assert_eq!(r["success"], "true");
+    let revision = v.revision().unwrap();
+    c.call(
+        &conn,
+        "set-login",
+        json!({"url": "https://example.com/login", "id": "laptop", "login": "alice",
+               "password": "alice-new", "group": "", "groupUuid": "", "uuid": live}),
+    );
+    assert_eq!(
+        v.revision().unwrap(),
+        revision,
+        "an identical update is not a change"
+    );
+
+    // An update naming an entry of another site is refused.
+    let (outer, _) = c.call(
+        &conn,
+        "set-login",
+        json!({"url": "https://new.example.org/", "id": "laptop", "login": "x", "password": "y",
+               "group": "", "groupUuid": "", "uuid": live}),
+    );
+    assert!(outer.get("errorCode").is_some());
+
+    let reopened = save_and_reopen(&v);
+    let found = reopened
+        .match_url("https://new.example.org/".into(), MatchOptions::default())
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    let detail = reopened.entry(found[0].entry_id.clone()).unwrap();
+    assert_eq!(detail.user_name.as_deref(), Some("bob"));
+    assert_eq!(
+        detail.group_path.last().map(String::as_str),
+        Some("Browser Passwords")
+    );
+    assert_eq!(
+        reopened.reveal(detail.id, "Password".into()).unwrap(),
+        b"bob-pw".to_vec()
+    );
+    assert_eq!(
+        reopened.reveal(live.clone(), "Password".into()).unwrap(),
+        b"alice-new".to_vec()
+    );
+    assert_eq!(reopened.entry(live).unwrap().history_count, 1);
+}
+
+#[test]
+fn generate_totp_lock_and_locked_vault() {
+    let (v, _) = setup_vault();
+    let totp_entry = add_login(
+        &v,
+        "https://example.com/",
+        "carol",
+        "carol-pw",
+        vec![set("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")],
+    );
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    c.associate(&conn);
+
+    let g = c.call(&conn, "generate-password", json!({})).1.unwrap();
+    let pw = g["password"].as_str().unwrap();
+    assert_eq!(pw.len(), 20);
+    let t = c.call(&conn, "get-totp", json!({"uuid": totp_entry})).1.unwrap();
+    let code = t["totp"].as_str().unwrap();
+    assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+    assert_eq!(
+        host.0.lock().unwrap().consents.last().unwrap().0,
+        BrowserConsentKind::Totp
+    );
+
+    let (outer, _) = c.call(&conn, "lock-database", json!({}));
+    assert_eq!(outer["errorCode"], 1);
+    assert!(v.is_locked());
+    assert_eq!(host.0.lock().unwrap().locks, 1);
+
+    // Locked: the protocol's "database not opened" answer, nothing else.
+    let (outer, inner) = c.call(&conn, "get-databasehash", json!({}));
+    assert!(inner.is_none());
+    assert_eq!(outer["errorCode"], 1);
+    let (outer, inner) = get_logins(&mut c, &conn, "https://example.com/");
+    assert!(inner.is_none());
+    assert_eq!(outer["errorCode"], 1);
+}
+
+#[test]
+fn garbage_input_is_an_error_reply() {
+    let (v, _) = setup_vault();
+    let conn = connect(&v, &Host::new(None, false));
+    let r: Value = serde_json::from_slice(&conn.handle(b"\xff\x00 not json".to_vec())).unwrap();
+    assert!(r.get("errorCode").is_some());
+}
