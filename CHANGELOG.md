@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-18_120155_1797591715: Native Windows read-only preview
+
+- Added an opt-in Win32 desktop executable to the FFI package. File selection,
+  background unlock, cancellable sessions, groups, search and copy commands
+  use the shared vault. The executable never writes database files.
+- Added timeout, session and suspend locking, clipboard expiry and an exclusion
+  marker for Windows history and sync. Live clipboard checks remain manual.
+- ARM64 and x64 Release builds compiled on Windows 11 on Arm. Three tests
+  passed on each architecture, x64 under emulation. The host workspace passed
+  491 tests with the feature enabled. Added a Windows CI job and
+  [build and manual checks](docs/WINDOWS.md).
+
 ## 2026-12-18_113823_1797590303: Mac recovery and release checks
 
 - Export separate encrypted copies from Settings even when the source file is

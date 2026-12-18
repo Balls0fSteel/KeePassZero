@@ -889,6 +889,8 @@ dependencies = [
  "p256",
  "sha2",
  "uniffi",
+ "windows-sys",
+ "zeroize",
 ]
 
 [[package]]

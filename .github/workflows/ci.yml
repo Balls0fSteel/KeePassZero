@@ -19,6 +19,22 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  windows:
+    name: Windows desktop preview
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint native client
+        run: cargo clippy --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- -D warnings
+      - name: Test sessions without an interactive desktop
+        run: cargo test --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- session::tests
+      - name: Build Windows executable
+        run: cargo build --release --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows
+
   apple:
     name: Mac app and Swift packages
     runs-on: macos-26

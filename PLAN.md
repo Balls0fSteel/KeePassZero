@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-18_113823_1797590303
+Updated: 2026-12-18_120155_1797591715
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
@@ -24,6 +24,11 @@ universal Release archive). Hosted CI awaits an authorized push.
    Complete desktop KeePassXC fixtures for KDBX 4 defaults, custom icons and passkeys.
 4. After the personal trial, tackle M7 hardware keys and M8 browser integration.
    M9 uses TestFlight and the Mac App Store only (D21).
+
+**Windows preview.** The [native reader](docs/WINDOWS.md) is a separate
+opt-in target. Check real clipboard behavior, session transitions, assistive
+technology and display scaling on Windows. Verify Windows file replacement,
+recovery and merge behavior before adding writes. Mac 1.0 remains separate.
 
 **Questions for the owner:**
 

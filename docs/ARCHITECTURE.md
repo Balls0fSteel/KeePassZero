@@ -1,7 +1,9 @@
 # Architecture
 
-Decision numbers (D1...) refer to [DECISIONS.md](DECISIONS.md). Nothing here is built yet;
-this is the shape the code grows into.
+Decision numbers (D1...) refer to [DECISIONS.md](DECISIONS.md). The optional
+[Windows preview](WINDOWS.md) is a native Win32 binary in the FFI package.
+Its session model calls the same Rust vault API as the Apple bindings. The
+Windows executable owns the UI thread, file selection and clipboard lifetime.
 
 ## Layers
 

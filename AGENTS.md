@@ -83,6 +83,9 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   `KPZUI` writes PNGs there (default: a folder in the temporary directory); see
   `Tests/KPZUITests/Support/Snapshot.swift` (`.hostingView` mode for List, Table and split
   views). An app that must show a window starts with `open -g` and is quit afterwards.
+- Windows preview: [docs/WINDOWS.md](docs/WINDOWS.md). The optional
+  `windows-ui` feature builds `keepasszero-windows` inside the FFI package.
+  Its Win32 calls stay in the binary. Native control tests need a logged-in desktop.
 - Details and the rules for fixtures: [docs/TESTING.md](docs/TESTING.md).
 
 ## Privacy before commits and pushes

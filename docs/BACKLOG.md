@@ -67,5 +67,5 @@ without one.
 - **Favicon download:** network, opt-in, decision under D1.
 - **SSH agent** integration; **Secret Service / credential-helper** style integrations.
 - **Sharing a single entry** safely.
-- **Other platforms** on the same core: Windows, Linux, Android.
+- **Other platforms** on the same core: Linux, Android. [Windows](WINDOWS.md) has a read-only preview.
 - **Apple Watch and Vision** only if there is a clear use.

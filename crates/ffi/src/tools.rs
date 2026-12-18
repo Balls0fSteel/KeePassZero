@@ -226,8 +226,13 @@ pub const UNUSUAL_ARGON2_WORK: u64 = 16 << 30;
 /// gives them for a file that is not KDBX or whose header is damaged or unsupported.
 #[uniffi::export]
 pub fn kdf_cost(bytes: Vec<u8>) -> Result<KdfCost, VaultError> {
+    kdf_cost_slice(&bytes)
+}
+
+/// Borrow the encrypted file in native Rust clients.
+pub fn kdf_cost_slice(bytes: &[u8]) -> Result<KdfCost, VaultError> {
     use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
-    let header = kpz_kdbx::read_header(&bytes)?;
+    let header = kpz_kdbx::read_header(bytes)?;
     Ok(match header.kdf {
         Kdf::Aes { rounds, .. } => KdfCost {
             family: KdfFamily::AesKdf,

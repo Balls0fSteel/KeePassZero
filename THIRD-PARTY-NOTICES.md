@@ -18,6 +18,7 @@ MPL-2.0 used unmodified (D19). Their own dependencies are listed in `Cargo.lock`
 | `quick-xml` | MIT | Reading (and in M2 writing) the XML document | Streaming, keeps full control over order and text |
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
 | `getrandom` | MIT OR Apache-2.0 | OS random generator for seeds, IVs, stream keys, salts, UUIDs (`kpz-kdbx`, `kpz-store`) | The standard thin wrapper over the OS source, already in the RustCrypto tree |
+| `windows-sys` | MIT OR Apache-2.0 | Optional Windows desktop client | Microsoft bindings to native controls, clipboard and session notifications. Already resolved in the lockfile. |
 | `rpassword` | Apache-2.0 | `kpz` password prompt without echo | Small, single purpose |
 | `sha1` | MIT OR Apache-2.0 | HMAC-SHA-1 for one-time codes (RFC 4226/6238 default) | RustCrypto |
 | `psl` | MIT OR Apache-2.0 (code); the embedded public-suffix list is MPL-2.0, unmodified (D19) | Registrable domains for URL matching | Compiles the list into code, no runtime parsing, no network |
