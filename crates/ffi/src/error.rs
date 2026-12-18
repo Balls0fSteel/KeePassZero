@@ -40,6 +40,14 @@ pub enum VaultError {
     /// A merge would skip objects, lose extensions or expose deleted entries. Nothing was
     /// merged, so nothing of the other copy can be lost by writing over it.
     MergeConflict,
+    /// A hardware key is needed and none answered (not plugged in, no permission).
+    HardwareKeyMissing,
+    /// The hardware key did not answer in time.
+    HardwareKeyTimeout,
+    /// The hardware key waited for a touch and none came.
+    HardwareKeyNotTouched,
+    /// The hardware key gave an unusable answer, or failed in another way.
+    HardwareKeyFailed,
     /// A failure of the system (random generator) or a bug.
     Internal,
 }
@@ -61,6 +69,10 @@ impl std::fmt::Display for VaultError {
             VaultError::UpgradeRequired => "saving converts this KDBX 3.1 database to KDBX 4.1",
             VaultError::SaveFailed => "the saved database did not read back the same",
             VaultError::MergeConflict => "merge conflict",
+            VaultError::HardwareKeyMissing => "no hardware key found",
+            VaultError::HardwareKeyTimeout => "the hardware key did not answer in time",
+            VaultError::HardwareKeyNotTouched => "the hardware key was not touched",
+            VaultError::HardwareKeyFailed => "the hardware key failed",
             VaultError::Internal => "internal error",
         })
     }
@@ -150,6 +162,23 @@ impl From<PasskeyError> for VaultError {
             }
             PasskeyError::Random => VaultError::Internal,
             PasskeyError::Edit(e) => e.into(),
+        }
+    }
+}
+
+impl From<kpz_hwkey::HwKeyError> for VaultError {
+    fn from(e: kpz_hwkey::HwKeyError) -> Self {
+        use kpz_hwkey::HwKeyError as H;
+        match e {
+            H::NoDevice => VaultError::HardwareKeyMissing,
+            H::Timeout => VaultError::HardwareKeyTimeout,
+            H::TouchNotGiven => VaultError::HardwareKeyNotTouched,
+            H::Cancelled => VaultError::Cancelled,
+            H::BadResponse => VaultError::HardwareKeyFailed,
+            H::UnsupportedFormat => VaultError::Unsupported,
+            H::Kdbx(k) => k.into(),
+            // Variants added later.
+            _ => VaultError::Internal,
         }
     }
 }

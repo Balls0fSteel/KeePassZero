@@ -1019,6 +1019,7 @@ version = "0.1.0"
 dependencies = [
  "getrandom",
  "kpz-core",
+ "kpz-hwkey",
  "kpz-kdbx",
  "kpz-store",
  "libc",

@@ -29,6 +29,7 @@ getrandom = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
+kpz-hwkey.workspace = true
 uniffi = { workspace = true, features = ["macro-scaffolding"] }
 
 [target.'cfg(unix)'.dependencies]

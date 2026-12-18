@@ -31,6 +31,7 @@ use kpz_kdbx::{CachedKey, CompositeKey, DerivedKey};
 use crate::cancel::CancelToken;
 use crate::command::{Command, Credentials, EntryEdit, GroupEdit, kdf, timestamp, uuid};
 use crate::error::VaultError;
+use crate::hwkey::{Device, HardwareKey};
 use crate::locked::{LockedKeys, Slot};
 use crate::quick::Material;
 use crate::records::{
@@ -41,6 +42,35 @@ use crate::records::{
 };
 use crate::records::{CipherKind, CompressionKind};
 use crate::undo::History;
+
+/// A hardware-key database's session: the device, and how many base parts (password, key
+/// file; at most 2) sit in the `BaseA` and `BaseB` slots. The base parts are the composite
+/// key WITHOUT the device's response: every save asks the device again for the renewed KDF
+/// seed (D18), so the stored `Composite` slot is only good for the KDF `composite_fp` names.
+struct HwState {
+    device: Arc<dyn HardwareKey>,
+    parts: usize,
+    /// Fingerprint of the KDF whose response is in the `Composite` slot.
+    composite_fp: Option<[u8; 32]>,
+}
+
+/// The hashed password and key-file parts of `credentials`, in composition order.
+fn base_parts(credentials: &Credentials) -> Result<Vec<Key32>, VaultError> {
+    let mut parts = Vec::with_capacity(2);
+    if let Some(p) = &credentials.password {
+        parts.push(kpz_kdbx::keys::password_part(p.as_bytes()));
+    }
+    if let Some(k) = &credentials.key_file {
+        parts.push(kpz_kdbx::keys::key_file_part(k.as_bytes())?);
+    }
+    Ok(parts)
+}
+
+fn base_key(parts: &[Key32]) -> CompositeKey {
+    parts
+        .iter()
+        .fold(CompositeKey::new(), |key, p| key.with_part(p.clone()))
+}
 
 /// How often `save` starts again when the credentials or KDF settings change while its KDF
 /// runs, before it gives up with `Internal`.
@@ -69,6 +99,8 @@ struct State {
     unlock: UnlockPath,
     /// Undo and redo snapshots (the `undo` module).
     history: History,
+    /// Set for a database protected by a hardware key.
+    hw: Option<HwState>,
 }
 
 impl State {
@@ -86,7 +118,30 @@ impl State {
             revision: 0,
             unlock,
             history: History::default(),
+            hw: None,
         }
+    }
+
+    /// Mark this session as hardware-key protected with these base parts.
+    fn set_hw(&mut self, device: Arc<dyn HardwareKey>, parts: &[Key32], composite_fp: Option<[u8; 32]>) {
+        for (slot, part) in [Slot::BaseA, Slot::BaseB].into_iter().zip(parts) {
+            self.keys.set(slot, part);
+        }
+        self.hw = Some(HwState {
+            device,
+            parts: parts.len().min(2),
+            composite_fp,
+        });
+    }
+
+    /// The composite key without the device's response.
+    fn hw_base(&self) -> CompositeKey {
+        let mut key = CompositeKey::new();
+        let n = self.hw.as_ref().map_or(0, |h| h.parts);
+        for slot in [Slot::BaseA, Slot::BaseB].into_iter().take(n) {
+            key = key.with_part(self.keys.get(slot));
+        }
+        key
     }
 
     fn opened(opened: kpz_core::OpenedVault, key: &CompositeKey, unlock: UnlockPath) -> Self {
@@ -160,12 +215,19 @@ impl Vault {
         reconcile: bool,
     ) -> Result<MergeReport, VaultError> {
         let now = timestamp(now_unix)?;
+        if other_credentials.is_some() && self.with(|s| Ok(s.hw.is_some()))? {
+            // The other copy needs the device too: it is opened with this vault's key.
+            return Err(VaultError::InvalidArgument);
+        }
         let other_key = other_credentials.map(Credentials::into_key).transpose()?;
         let token = self.token(cancel.as_deref());
         token.check().map_err(|e| self.stopped(e.into()))?;
         let (key, cached) = match other_key {
             Some(k) => (k, Vec::new()),
-            None => self.with(|s| Ok((s.composite(), s.cached())))?,
+            None => {
+                let (key, cached, _) = self.key_for(&other_bytes)?;
+                (key, cached)
+            }
         };
         let mut other =
             kpz_core::Vault::open_with_cache(&other_bytes, &key, &as_cached(&cached), Some(&token))
@@ -221,7 +283,12 @@ impl Vault {
     #[cfg(feature = "windows-ui")]
     pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<(Arc<Self>, bool), VaultError> {
         let now = timestamp(now_unix)?;
-        let key = self.with(|s| Ok(s.composite()))?;
+        let key = self.with(|s| {
+            if s.hw.is_some() {
+                return Err(VaultError::Unsupported);
+            }
+            Ok(s.composite())
+        })?;
         let mut disk = kpz_core::Vault::open_with_cache(bytes, &key, &[], None)?;
         self.with(|s| {
             let root = s.vault.root().id();
@@ -250,6 +317,9 @@ impl Vault {
     #[cfg(feature = "windows-ui")]
     pub fn edit_snapshot(&self) -> Result<Arc<Self>, VaultError> {
         self.with(|s| {
+            if s.hw.is_some() {
+                return Err(VaultError::Unsupported);
+            }
             if s.key_empty || !s.composite_checked {
                 return Err(VaultError::WrongKey);
             }
@@ -259,6 +329,78 @@ impl Vault {
                 UnlockPath::Credentials,
             )))
         })
+    }
+
+    /// The key that opens `bytes` (a copy of this database), the kept transformed keys and
+    /// the key epoch. For a hardware-key vault the composite key depends on the file's KDF
+    /// seed: the stored one is used when it belongs to that KDF, else the device is asked
+    /// (this call may block for a touch; the vault is not held meanwhile).
+    #[allow(clippy::type_complexity)]
+    fn key_for(&self, bytes: &[u8]) -> Result<(CompositeKey, Vec<([u8; 32], Key32)>, u64), VaultError> {
+        let (hw, composite, cached, epoch) = self.with(|s| {
+            let hw =
+                s.hw.as_ref()
+                    .map(|h| (h.device.clone(), s.hw_base(), h.composite_fp));
+            Ok((hw, s.composite(), s.cached(), s.key_epoch))
+        })?;
+        let key = match hw {
+            None => composite,
+            Some((device, base, fp)) => {
+                let header = kpz_kdbx::read_header(bytes)?;
+                if Some(header.kdf.fingerprint()) == fp {
+                    composite
+                } else {
+                    kpz_hwkey::unlock_key_for_header(&base, &header, &Device(device))
+                        .map_err(|e| self.stopped(e.into()))?
+                }
+            }
+        };
+        Ok((key, cached, epoch))
+    }
+
+    /// A hardware-key save: ask the device for the response to the renewed seed, derive,
+    /// serialize. Nothing changes in the session before the device has answered, so a
+    /// missing device fails the call with the edits still in memory.
+    fn save_hardware(
+        &self,
+        options: &SaveOptions,
+        token: &kpz_kdbx::CancelToken,
+    ) -> Result<Vec<u8>, VaultError> {
+        for _ in 0..SAVE_ATTEMPTS {
+            let (base, device, kdf, epoch) = self.with(|s| {
+                s.vault.check_savable(options.allow_upgrade)?;
+                let hw = s.hw.as_ref().ok_or(VaultError::Internal)?;
+                Ok((
+                    s.hw_base(),
+                    hw.device.clone(),
+                    s.vault.header().kdf.clone(),
+                    s.key_epoch,
+                ))
+            })?;
+            // Outside the lock: the device may wait for a touch, and the KDF runs.
+            let keys =
+                kpz_hwkey::prepare_save(&base, &kdf, options.renew_kdf_seed, &Device(device), Some(token))
+                    .map_err(|e| self.stopped(e.into()))?;
+            drop(base);
+            let saved = self.with_mut(|s| {
+                if s.key_epoch != epoch {
+                    return Ok(None);
+                }
+                let bytes = s.vault.save_derived(&keys.derived, options.allow_upgrade)?;
+                s.keys.set(Slot::Pending, keys.derived.transformed());
+                s.pending_kdf = Some(keys.derived.kdf().clone());
+                // The key that opens these bytes (for `verify_saved`).
+                s.keys.set(Slot::Composite, &keys.composite.compose());
+                if let Some(h) = &mut s.hw {
+                    h.composite_fp = Some(keys.derived.kdf().fingerprint());
+                }
+                Ok(Some(bytes))
+            })?;
+            if let Some(bytes) = saved {
+                return Ok(bytes);
+            }
+        }
+        Err(VaultError::Internal)
     }
 
     fn new(state: State) -> Arc<Self> {
@@ -386,6 +528,60 @@ impl Vault {
         Ok(Vault::new(State::opened(opened, &key, path)))
     }
 
+    /// Open a KDBX 4 database protected by a hardware key (D15): `credentials` (password,
+    /// key file; may be empty) plus the device's response to the file's KDF seed. The device
+    /// is asked once, then the KDF runs; call off the main thread (a touch may be awaited).
+    /// Errors: `HardwareKeyMissing`, `HardwareKeyTimeout`, `HardwareKeyNotTouched`,
+    /// `HardwareKeyFailed` (a response that is not 20 bytes, or a transport failure),
+    /// `Cancelled`, `Unsupported` (KDBX 3.1), `WrongKey` (wrong credentials or a response
+    /// of another key). Every `save` asks the device again; the session refuses quick
+    /// unlock and `ChangeCredentials`.
+    #[uniffi::constructor(default(cancel = None))]
+    pub fn open_with_hardware_key(
+        bytes: Vec<u8>,
+        credentials: Credentials,
+        device: Arc<dyn HardwareKey>,
+        cancel: Option<Arc<CancelToken>>,
+    ) -> Result<Arc<Self>, VaultError> {
+        let parts = base_parts(&credentials)?;
+        drop(credentials);
+        let base = base_key(&parts);
+        let header = kpz_kdbx::read_header(&bytes)?;
+        let key = kpz_hwkey::unlock_key_for_header(&base, &header, &Device(device.clone()))?;
+        drop(base);
+        let cancel = cancel.as_deref().map(|c| &c.0);
+        let opened = kpz_core::Vault::open_with_cache(&bytes, &key, &[], cancel)?;
+        let fp = opened.key.kdf().fingerprint();
+        let mut state = State::opened(opened, &key, UnlockPath::Credentials);
+        state.set_hw(device, &parts, Some(fp));
+        Ok(Vault::new(state))
+    }
+
+    /// A new, empty KDBX 4.1 database protected by a hardware key. The device is first
+    /// asked at the first `save` (for the seed that save writes), so a missing device shows
+    /// there. `credentials` may be empty: the key alone then protects the database.
+    #[uniffi::constructor]
+    pub fn create_with_hardware_key(
+        settings: NewVaultSettings,
+        credentials: Credentials,
+        device: Arc<dyn HardwareKey>,
+        now_unix: i64,
+    ) -> Result<Arc<Self>, VaultError> {
+        let now = timestamp(now_unix)?;
+        let parts = base_parts(&credentials)?;
+        drop(credentials);
+        let vault = new_core_vault(settings, now)?;
+        let mut state = State::new(vault, &base_key(&parts), UnlockPath::Credentials);
+        state.key_empty = false;
+        state.set_hw(device, &parts, None);
+        Ok(Vault::new(state))
+    }
+
+    /// Whether this vault is protected by a hardware key (its saves ask the device).
+    pub fn uses_hardware_key(&self) -> Result<bool, VaultError> {
+        self.with(|s| Ok(s.hw.is_some()))
+    }
+
     /// A new, empty KDBX 4.1 database. Nothing is written until `save`.
     #[uniffi::constructor]
     pub fn create(
@@ -398,13 +594,7 @@ impl Vault {
         if key.is_empty() {
             return Err(VaultError::NoCredentials);
         }
-        let db = kpz_core::NewDatabase {
-            name: settings.name,
-            cipher: settings.cipher.unwrap_or(CipherKind::ChaCha20).into(),
-            kdf: kdf(settings.kdf.unwrap_or(DEFAULT_KDF))?,
-            compression: settings.compression.unwrap_or(CompressionKind::Gzip).into(),
-        };
-        let vault = kpz_core::Vault::create(db, now)?;
+        let vault = new_core_vault(settings, now)?;
         Ok(Vault::new(State::new(vault, &key, UnlockPath::Credentials)))
     }
 
@@ -421,6 +611,12 @@ impl Vault {
     /// changed and not yet saved); `NoCredentials` for a database without credentials.
     pub fn quick_unlock_material(&self) -> Result<SecretBytes, VaultError> {
         self.with(|s| {
+            if s.hw.is_some() {
+                // The composite key holds a response good for one KDF seed, and every save
+                // renews the seed: a wrapped copy would open without the device or not at
+                // all. Hardware-key databases always unlock with credentials and device.
+                return Err(VaultError::Unsupported);
+            }
             if s.key_empty {
                 return Err(VaultError::NoCredentials);
             }
@@ -779,6 +975,9 @@ impl Vault {
     ) -> Result<Vec<u8>, VaultError> {
         let token = self.token(cancel.as_deref());
         token.check().map_err(|e| self.stopped(e.into()))?;
+        if self.with(|s| Ok(s.hw.is_some()))? {
+            return self.save_hardware(&options, &token);
+        }
         for _ in 0..SAVE_ATTEMPTS {
             let plan = self.save_plan(&options)?;
             // Outside the lock: the KDF runs here.
@@ -833,7 +1032,11 @@ impl Vault {
     pub fn verify_saved(&self, bytes: Vec<u8>, cancel: Option<Arc<CancelToken>>) -> Result<(), VaultError> {
         let token = self.token(cancel.as_deref());
         token.check().map_err(|e| self.stopped(e.into()))?;
-        let (composite, cached, epoch) = self.with(|s| Ok((s.composite(), s.cached(), s.key_epoch)))?;
+        let (composite, cached, epoch) = self.key_for(&bytes).map_err(|e| match e {
+            // Bytes that cannot even be read are a failed save.
+            VaultError::NotKdbx | VaultError::Damaged | VaultError::Unsupported => VaultError::SaveFailed,
+            other => other,
+        })?;
         let opened = kpz_core::Vault::open_with_cache(&bytes, &composite, &as_cached(&cached), Some(&token))
             .map_err(|e| match e {
                 kpz_kdbx::Error::Cancelled => self.stopped(VaultError::Cancelled),
@@ -903,6 +1106,20 @@ impl Vault {
             .unwrap_or_else(PoisonError::into_inner)
             .is_none()
     }
+}
+
+/// An empty database with `settings`.
+fn new_core_vault(
+    settings: NewVaultSettings,
+    now: kpz_core::Timestamp,
+) -> Result<kpz_core::Vault, VaultError> {
+    let db = kpz_core::NewDatabase {
+        name: settings.name,
+        cipher: settings.cipher.unwrap_or(CipherKind::ChaCha20).into(),
+        kdf: kdf(settings.kdf.unwrap_or(DEFAULT_KDF))?,
+        compression: settings.compression.unwrap_or(CompressionKind::Gzip).into(),
+    };
+    Ok(kpz_core::Vault::create(db, now)?)
 }
 
 type Applied = (Option<kpz_core::Uuid>, Option<DeletionKind>);
@@ -976,6 +1193,10 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
         Command::SetCipher { cipher } => v.set_cipher(cipher.into(), now),
         Command::SetCompression { compression } => v.set_compression(compression.into(), now),
         Command::ChangeCredentials { credentials } => {
+            if s.hw.is_some() {
+                // Changing the parts of a hardware-key database is not supported yet.
+                return Err(VaultError::Unsupported);
+            }
             let key = credentials.into_key()?;
             if key.is_empty() {
                 return Err(VaultError::NoCredentials);

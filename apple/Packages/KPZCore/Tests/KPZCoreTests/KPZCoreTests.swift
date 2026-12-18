@@ -348,3 +348,62 @@ private func referenceTotp(secretBase32: String, at time: Int64, digits: Int = 6
     let rootInfo = try #require(try vault.groups().first)
     #expect(rootInfo.totalEntryCount == 1 && rootInfo.entryCount == 0)
 }
+
+// MARK: - Hardware key (callback interface)
+
+/// A software challenge-response slot behind the `HardwareKey` callback interface.
+private final class FakeKey: HardwareKey, @unchecked Sendable {
+    private let secret: SymmetricKey
+    private let lock = NSLock()
+    private var plugged = true
+    private var challenges: [Data] = []
+
+    init(secret: String) { self.secret = SymmetricKey(data: Data(secret.utf8)) }
+
+    var asked: [Data] { lock.withLock { challenges } }
+    func setPlugged(_ value: Bool) { lock.withLock { plugged = value } }
+
+    func respond(challenge: Data) throws -> Data {
+        let present = lock.withLock { () -> Bool in
+            challenges.append(challenge)
+            return plugged
+        }
+        guard present else { throw HardwareKeyError.NoDevice }
+        return Data(HMAC<Insecure.SHA1>.authenticationCode(for: challenge, using: secret))
+    }
+}
+
+@Test func hardwareKeyDatabaseUnlocksAndSavesThroughTheBinding() throws {
+    let key = FakeKey(secret: "slot-secret")
+    let vault = try Vault.createWithHardwareKey(
+        settings: NewVaultSettings(name: "HW", kdf: .aesKdf(rounds: 10)),
+        credentials: .password("pw"), device: key, nowUnix: now.unixSeconds)
+    #expect(try vault.usesHardwareKey())
+    let bytes = try vault.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: true))
+    try vault.verifySaved(bytes: bytes)
+    #expect(key.asked.count == 1)
+
+    let reopened = try Vault.openWithHardwareKey(
+        bytes: bytes, credentials: .password("pw"), device: key)
+    #expect(try reopened.usesHardwareKey())
+    // A save asks the device again, for the renewed seed.
+    let next = try reopened.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: true))
+    try reopened.verifySaved(bytes: next)
+    #expect(key.asked.count == 3)
+    #expect(Set(key.asked).count == 2)  // the open re-asked the first seed, the save a new one
+
+    // No device: typed error, and a quick-unlock request is refused.
+    key.setPlugged(false)
+    #expect(throws: VaultError.HardwareKeyMissing) {
+        _ = try reopened.save(options: SaveOptions(allowUpgrade: false, renewKdfSeed: true))
+    }
+    #expect(throws: VaultError.HardwareKeyMissing) {
+        _ = try Vault.openWithHardwareKey(bytes: next, credentials: .password("pw"), device: key)
+    }
+    #expect(throws: VaultError.Unsupported) { _ = try reopened.quickUnlockMaterial() }
+    // Another slot's response is a wrong key.
+    #expect(throws: VaultError.WrongKey) {
+        _ = try Vault.openWithHardwareKey(
+            bytes: next, credentials: .password("pw"), device: FakeKey(secret: "other"))
+    }
+}
