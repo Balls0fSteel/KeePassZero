@@ -115,3 +115,17 @@ fn the_binary_without_a_socket_exits_with_a_fixed_code() {
     assert_eq!(out.status.code(), Some(3));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("nonexistent"));
 }
+
+#[test]
+fn the_binary_without_any_path_source_exits_with_code_two() {
+    // No argument, no environment variable, and (in tests) no build-time group.
+    if option_env!("KPZ_BROWSER_GROUP").is_some_and(|g| !g.is_empty()) {
+        return;
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
+        .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

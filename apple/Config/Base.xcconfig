@@ -30,6 +30,12 @@ KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill.entitlements
 // team prefix plus the bundle prefix, as macOS wants for groups without a profile. Used
 // only by the signed entitlements; Xcode sets TeamIdentifierPrefix from the team.
 KPZ_APP_GROUP = $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX)
+// Browser support (M8): the app group the browser proxy computes its socket path from, fixed
+// into the proxy at build time (tools/embed-proxy.sh), and the entitlements the proxy is
+// signed with. Empty in an ad-hoc build: the proxy then needs --socket or an environment
+// variable, and the app reports that browser support needs a team-signed build.
+KPZ_BROWSER_GROUP =
+KPZ_PROXY_ENTITLEMENTS =
 ENABLE_HARDENED_RUNTIME = YES
 DEAD_CODE_STRIPPING = YES
 

@@ -17,6 +17,7 @@ pub mod framing;
 #[cfg(unix)]
 pub mod relay;
 mod session;
+pub mod socket;
 
 pub use app::{
     AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin,

@@ -55,6 +55,19 @@ import SwiftUI
                         controller.show(session)
                     }
                 }
+                // Questions from a browser extension (pairing, consent per request, M8).
+                .sheet(
+                    item: Binding(
+                        get: { controller.app.browser.prompt(for: sessionID) },
+                        set: { newValue in
+                            // Dismissed without an answer (Escape): a refusal.
+                            if newValue == nil, let open = controller.app.browser.prompt(for: sessionID) {
+                                controller.app.browser.answer(open, allow: false)
+                            }
+                        })
+                ) { prompt in
+                    BrowserPromptSheet(bridge: controller.app.browser, prompt: prompt)
+                }
         }
 
         @ViewBuilder

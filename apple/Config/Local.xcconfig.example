@@ -23,3 +23,8 @@ BUNDLE_ID_PREFIX = org.example.keepasszero
 // commented out for ad-hoc builds.
 // KPZ_ENTITLEMENTS = App-macOS/KeePassZero-Signed.entitlements
 // KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill-Signed.entitlements
+
+// Browser support: the proxy inside the app finds the app's socket through the app group, and
+// is signed sandboxed with the group (both lines). Needs the signed entitlements above.
+// KPZ_BROWSER_GROUP = $(KPZ_APP_GROUP)
+// KPZ_PROXY_ENTITLEMENTS = App-macOS/KeePassZeroProxy-Signed.entitlements

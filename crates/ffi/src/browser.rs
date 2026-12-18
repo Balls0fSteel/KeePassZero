@@ -4,7 +4,7 @@
 //!
 //! - **The app decides.** [`BrowserHost`] is the callback interface the Mac app implements:
 //!   it asks the user to approve a pairing, asks for consent per request (fill, save, code)
-//!   and is told when the database changed and needs saving. Nothing is allowed by default:
+//!   and is told when the database changed and needs saving, and when the browser asks to lock it. Nothing is allowed by default:
 //!   a callback that fails or throws counts as "no".
 //! - **Bytes only.** The app reads frames from its socket (`kpz-browser`'s framing is the
 //!   same on the socket as on the browser's stdio), hands each body to
@@ -91,8 +91,10 @@ pub trait BrowserHost: Send + Sync {
     /// The database changed (a pairing or a saved login): save it.
     fn save_needed(&self);
 
-    /// The browser asked to lock the database and it is locked now.
-    fn database_locked(&self);
+    /// The browser asked to lock the database. The vault is not locked yet: the app saves
+    /// unsaved changes and then locks (a lock must never drop an edit, AGENTS.md rule 1).
+    /// The browser gets the "database not opened" answer either way.
+    fn lock_requested(&self);
 }
 
 /// One browser connection. Create one per socket connection; the protocol keys and nonce
@@ -127,6 +129,42 @@ impl BrowserConnection {
             host: &*self.host,
         };
         session.handle(&mut app, &request)
+    }
+}
+
+/// The socket path inside the app's group container folder `container` (the folder the
+/// system names for the app group). `None` when the path would be longer than macOS allows
+/// (103 bytes); the app then reports that browser support is unavailable. The proxy
+/// computes the same path itself (`kpz_browser::socket`).
+#[uniffi::export]
+pub fn browser_socket_path(container: String) -> Option<String> {
+    kpz_browser::socket::socket_path_in(std::path::Path::new(&container))
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_owned))
+}
+
+#[uniffi::export]
+impl Vault {
+    /// Names of the browsers paired with this database (the `KPXC_BROWSER_*` items of its
+    /// custom data), in document order.
+    pub fn browser_associations(&self) -> Result<Vec<String>, VaultError> {
+        self.read_core(|v| {
+            v.database_custom_keys(kpz_browser::app::ASSOCIATION_KEY_PREFIX)
+                .into_iter()
+                .filter_map(|k| {
+                    k.strip_prefix(kpz_browser::app::ASSOCIATION_KEY_PREFIX)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+    }
+
+    /// Revoke the pairing `name`: removes its item and nothing else. True when it existed
+    /// (the revision then moves on and undo and redo are cleared, as for a new pairing;
+    /// the caller saves like after an edit). The browser's next request is refused.
+    pub fn revoke_browser_association(&self, name: String, now_unix: i64) -> Result<bool, VaultError> {
+        let key = association_custom_data_key(&name);
+        self.set_database_custom_data(&key, None, now_unix)
     }
 }
 
@@ -411,8 +449,7 @@ impl BrowserApp for VaultApp<'_> {
     }
 
     fn lock(&mut self) {
-        self.vault.lock();
-        self.host.database_locked();
+        self.host.lock_requested();
     }
 }
 

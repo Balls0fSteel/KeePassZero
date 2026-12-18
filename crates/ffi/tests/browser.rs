@@ -72,7 +72,7 @@ impl BrowserHost for Host {
     fn save_needed(&self) {
         self.0.lock().unwrap().saves += 1;
     }
-    fn database_locked(&self) {
+    fn lock_requested(&self) {
         self.0.lock().unwrap().locks += 1;
     }
 }
@@ -563,8 +563,10 @@ fn generate_totp_lock_and_locked_vault() {
 
     let (outer, _) = c.call(&conn, "lock-database", json!({}));
     assert_eq!(outer["errorCode"], 1);
-    assert!(v.is_locked());
+    // The app decides when to lock (it saves first); the FFI only asks.
+    assert!(!v.is_locked());
     assert_eq!(host.0.lock().unwrap().locks, 1);
+    v.lock();
 
     // Locked: the protocol's "database not opened" answer, nothing else.
     let (outer, inner) = c.call(&conn, "get-databasehash", json!({}));
@@ -581,4 +583,51 @@ fn garbage_input_is_an_error_reply() {
     let conn = connect(&v, &Host::new(None, false));
     let r: Value = serde_json::from_slice(&conn.handle(b"\xff\x00 not json".to_vec())).unwrap();
     assert!(r.get("errorCode").is_some());
+}
+
+#[test]
+fn associations_are_listed_and_revoked_and_the_browser_is_then_refused() {
+    let (v, _) = setup_vault();
+    assert!(v.browser_associations().unwrap().is_empty());
+    let host = Host::new(Some("laptop"), true);
+    let conn = connect(&v, &host);
+    let mut c = Client::new(7, 107);
+    c.key_exchange(&conn);
+    c.associate(&conn);
+    assert_eq!(v.browser_associations().unwrap(), vec!["laptop".to_owned()]);
+
+    let before = v.revision().unwrap();
+    assert!(v.revoke_browser_association("laptop".into(), NOW).unwrap());
+    assert!(v.revision().unwrap() > before);
+    assert!(v.browser_associations().unwrap().is_empty());
+    // Other custom data is untouched; revoking again changes nothing.
+    assert_eq!(
+        v.database_custom_data(UNKNOWN_KEY).unwrap().as_deref(),
+        Some("keep-me")
+    );
+    assert!(!v.revoke_browser_association("laptop".into(), NOW).unwrap());
+
+    // The paired browser's next request no longer works.
+    let conn2 = connect(&v, &host);
+    let mut c2 = Client::new(7, 107);
+    c2.key_exchange(&conn2);
+    let (outer, inner) = c2.call(
+        &conn2,
+        "test-associate",
+        json!({"id": "laptop", "key": B64.encode(c2.id_key())}),
+    );
+    assert!(
+        inner.is_none()
+            || inner
+                .as_ref()
+                .is_some_and(|i| i.get("success").is_none_or(|s| s != "true"))
+    );
+    let _ = outer;
+}
+
+#[test]
+fn socket_path_is_in_the_container_and_refused_when_too_long() {
+    let p = kpz_ffi::browser_socket_path("/tmp/g".into()).unwrap();
+    assert_eq!(p, "/tmp/g/kpz-b.sock");
+    assert!(kpz_ffi::browser_socket_path(format!("/{}", "x".repeat(120))).is_none());
 }

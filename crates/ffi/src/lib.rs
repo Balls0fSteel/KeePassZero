@@ -73,7 +73,9 @@ mod tools;
 mod undo;
 mod vault;
 
-pub use browser::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError};
+pub use browser::{
+    BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, browser_socket_path,
+};
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;

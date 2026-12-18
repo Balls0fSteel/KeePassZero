@@ -12,7 +12,9 @@ memory, Touch ID skips the KDF; see docs/work/m6-autofill.md). On iPhone the ext
 gets about 120 MB in practice: measure on a device, pick the extension's budget and
 whether new databases made on iPhone default below 64 MiB.
 
-### Native-messaging manifest inside the sandbox (spike before M8)
+### Native-messaging manifest inside the sandbox (built in M8; hand check open)
+
+Implemented as described below (see docs/work/m8-browser.md, hand checks). Still to confirm on a team-signed build:
 
 Browsers read host manifests from per-browser folders in the user's Library. A sandboxed
 app cannot write there without the user granting the folder. Prototype: ask once through

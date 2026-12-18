@@ -31,7 +31,7 @@ struct KeePassZeroApp: App {
         .restorationBehavior(.disabled)
 
         Settings {
-            SettingsView(settings: delegate.controller.app.settings)
+            SettingsView(settings: delegate.controller.app.settings, browser: delegate.controller.app.browser)
         }
     }
 }

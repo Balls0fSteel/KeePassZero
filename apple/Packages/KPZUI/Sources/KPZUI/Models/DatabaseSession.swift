@@ -89,6 +89,9 @@ public final class DatabaseSession: Identifiable {
         prepareForm()
     }
 
+    /// The open vault while unlocked, for the browser bridge (M8); nil otherwise.
+    var browserVault: Vault? { state == .unlocked ? vault : nil }
+
     /// Quick unlock is turned on for this database (read from the one registry in
     /// `AppSettings`, so a change made there shows here).
     public var isQuickUnlockEnabled: Bool { services.quickUnlockRegistry.isEnabled(id) }
