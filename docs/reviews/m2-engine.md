@@ -95,6 +95,21 @@ Every fix has a regression test.
 | A KDBX 3.1 file without `HeaderHash` (old writers) does not authenticate its inner-stream records: altered, they turn protected values into garbage without an error, and an upgrade save would make that permanent. Warn before upgrading such a file. | M4 |
 | Hardening from the Codex review: one memory budget across decompression, XML and model; iterative traversal of trees; indexed merge for large vaults; budgets for key-file parsing. Today the XML limits bound all of these. | M9 |
 
+## Note: M9 hardening of the Codex items
+
+Three of the four items in the table row above are done; the row stays as history.
+
+- One memory budget: done. `MemoryBudget` (`crates/kdbx/src/budget.rs`), 2 GiB, charged by
+  the block stream, gunzip, the XML reader and the model build; `LimitExceeded("memory")`.
+- Iterative traversal: done where a hostile file could matter (XML reader already was;
+  `Vault::groups`, merge indexing, pool fix-up, reference resolution, element reseal and
+  visit are now explicit-stack). Group nesting past 128 is refused on open. Model
+  parse/serialize/seal and `Element`/`Group` drop still recurse, at most 128 to 256
+  levels, tested on a 512 KiB stack in release builds. A tree built by hand (not read)
+  could still overflow on drop; nothing reads one.
+- Budgets for key-file parsing: done (256 MiB cap, no XML pass over large or non-XML files).
+- Indexed merge for large vaults: not done; still open for M9.
+
 ## Done in M3
 
 - Protected values are sealed in RAM under a per-vault session key (ChaCha20, counter

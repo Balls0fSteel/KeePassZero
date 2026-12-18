@@ -173,7 +173,11 @@ struct Index {
 
 impl Index {
     fn of(v: &Vault) -> Index {
-        fn walk(g: &Group, ix: &mut Index) {
+        let mut ix = Index::default();
+        // Explicit stack: the order of insertion into sets does not matter, the counts do not
+        // depend on it, and a deep tree costs heap rather than call stack.
+        let mut todo = vec![v.root()];
+        while let Some(g) = todo.pop() {
             match g.uuid.and_then(Uuid::non_nil) {
                 Some(id) => {
                     ix.groups.insert(id);
@@ -188,12 +192,8 @@ impl Index {
                     None => ix.missing += 1,
                 }
             }
-            for c in &g.groups {
-                walk(c, ix);
-            }
+            todo.extend(g.groups.iter());
         }
-        let mut ix = Index::default();
-        walk(v.root(), &mut ix);
         ix
     }
 

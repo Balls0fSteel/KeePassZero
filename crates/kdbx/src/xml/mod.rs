@@ -30,6 +30,7 @@ mod writer;
 
 pub use writer::write;
 
+use crate::budget::MemoryBudget;
 use crate::crypto::inner_stream::InnerStream;
 use crate::error::Result;
 use crate::secret::{Sealed, SessionKey, Text};
@@ -170,7 +171,32 @@ impl std::fmt::Debug for Value {
     }
 }
 
+/// Fixed cost charged per element beyond its strings: the struct, the vectors' headers and
+/// allocator overhead.
+const ELEMENT_OVERHEAD: usize = 256;
+
+impl Document {
+    /// Estimated bytes the tree holds ([`Element::own_bytes`] summed, visited without
+    /// recursion).
+    pub fn approx_bytes(&self) -> usize {
+        let mut total = 0usize;
+        let mut todo = vec![&self.root];
+        while let Some(e) = todo.pop() {
+            total = total.saturating_add(e.own_bytes());
+            todo.extend(e.children.iter());
+        }
+        total
+    }
+}
+
 impl Element {
+    /// Estimated bytes this element holds, children not counted: a fixed overhead, the
+    /// name, the attributes and the value.
+    pub fn own_bytes(&self) -> usize {
+        let attrs: usize = self.attrs.iter().map(|(k, v)| k.len() + v.len() + 48).sum();
+        ELEMENT_OVERHEAD + self.name.len() + attrs + self.value.len()
+    }
+
     pub fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
@@ -198,17 +224,20 @@ impl Element {
 
     /// Re-seal every sealed value in this element and below under `key`.
     pub fn reseal(&mut self, key: &SessionKey) {
-        self.value.reseal(key);
-        for c in &mut self.children {
-            c.reseal(key);
+        let mut todo = vec![self];
+        while let Some(e) = todo.pop() {
+            e.value.reseal(key);
+            todo.extend(e.children.iter_mut());
         }
     }
 
     /// Call `f` for every value in this element and below, depth-first.
     pub fn for_each_value(&self, f: &mut dyn FnMut(&Value)) {
-        f(&self.value);
-        for c in &self.children {
-            c.for_each_value(f);
+        let mut todo = vec![self];
+        while let Some(e) = todo.pop() {
+            f(&e.value);
+            // Reversed, so the pops come in document order.
+            todo.extend(e.children.iter().rev());
         }
     }
 }
@@ -225,5 +254,16 @@ pub fn parse(xml: &[u8], stream: &mut InnerStream) -> Result<Document> {
 
 /// [`parse`], sealing protected values under `key`.
 pub fn parse_sealed(xml: &[u8], stream: &mut InnerStream, key: &SessionKey) -> Result<Document> {
-    reader::parse_with(xml, &mut |buf| stream.apply(buf), key)
+    parse_budgeted(xml, stream, key, &mut MemoryBudget::default())
+}
+
+/// [`parse_sealed`] charging the tree it builds (names, attributes, text and a fixed cost
+/// per element) to `budget`: `LimitExceeded("memory")` once it runs out.
+pub fn parse_budgeted(
+    xml: &[u8],
+    stream: &mut InnerStream,
+    key: &SessionKey,
+    budget: &mut MemoryBudget,
+) -> Result<Document> {
+    reader::parse_with(xml, &mut |buf| stream.apply(buf), key, budget)
 }

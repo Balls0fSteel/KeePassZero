@@ -2,6 +2,7 @@
 //! hashed together in that fixed order.
 
 use crate::error::{Error, Result};
+use crate::limits::MAX_KEY_FILE;
 use crate::secret::Key32;
 use base64::Engine as _;
 use quick_xml::events::Event;
@@ -115,12 +116,23 @@ pub fn password_part(password: &[u8]) -> Key32 {
     Zeroizing::new(Sha256::digest(password).into())
 }
 
+/// Largest key file parsed as XML (see [`key_file_part`]).
+pub const MAX_XML_KEY_FILE: usize = 16 << 20;
+
 /// Key-file forms: XML version 1.0 (base64 key), XML version 2.0 (hex key with check hash),
 /// exactly 32 raw bytes, exactly 64 hex characters, anything else hashed with SHA-256.
 /// An XML 2.0 file whose hash does not match gives `InvalidKeyFile`.
+///
+/// Budgets: a file over [`crate::limits::MAX_KEY_FILE`] is `LimitExceeded`; one over
+/// [`MAX_XML_KEY_FILE`], or one that does not start with `<` (after a byte order mark and
+/// white space), is never parsed as XML, so no buffer sized by the file is allocated for
+/// it. Real XML key files are a few hundred bytes.
 pub fn key_file_part(bytes: &[u8]) -> Result<Key32> {
     if bytes.is_empty() {
         return Err(Error::InvalidKeyFile);
+    }
+    if bytes.len() > MAX_KEY_FILE {
+        return Err(Error::LimitExceeded("key file"));
     }
     if let Some(parsed) = parse_xml_key_file(bytes)? {
         return Ok(parsed);
@@ -162,6 +174,9 @@ fn hex_decode(s: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
 /// `Err`: a recognised key file that is invalid (bad version, data or check hash).
 fn parse_xml_key_file(bytes: &[u8]) -> Result<Option<Key32>> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(bytes);
+    if bytes.len() > MAX_XML_KEY_FILE || bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'<') {
+        return Ok(None);
+    }
     let mut reader = Reader::from_reader(bytes);
     let mut path: Vec<Vec<u8>> = Vec::new();
     let mut version: Option<String> = None;
@@ -476,6 +491,27 @@ mod tests {
         assert_eq!(
             dbg,
             "CompositeKey { password: false, key_file: false, extra: 0, composed: true }"
+        );
+    }
+
+    #[test]
+    fn key_file_budgets() {
+        // Over the cap: refused. Exactly at it: hashed whole (zeroed memory, cheap to make).
+        let big = vec![0u8; MAX_KEY_FILE + 1];
+        assert_eq!(key_file_part(&big), Err(Error::LimitExceeded("key file")));
+        // Over the XML parse cap but under the file cap: never parsed as XML, hashed whole.
+        let mut f = b"<KeyFile>".to_vec();
+        f.resize(MAX_XML_KEY_FILE + 1, b' ');
+        assert_eq!(
+            key_file_part(&f).unwrap().as_slice(),
+            Sha256::digest(&f).as_slice()
+        );
+        // Does not start with `<`: no XML parse at all.
+        let mut g = b"plain".to_vec();
+        g.resize(1 << 20, b'x');
+        assert_eq!(
+            key_file_part(&g).unwrap().as_slice(),
+            Sha256::digest(&g).as_slice()
         );
     }
 

@@ -15,6 +15,7 @@
 //! - `Protected` is recognised case-insensitively (`True`, `true`, `TRUE`).
 //! - Duplicate attributes are kept as written.
 
+use crate::budget::MemoryBudget;
 use crate::error::{Error, Result};
 use crate::limits::{MAX_XML_DEPTH, MAX_XML_ELEMENTS};
 use crate::secret::{Sealed, SessionKey, Text};
@@ -100,8 +101,9 @@ pub(super) fn parse_with(
     xml: &[u8],
     decrypt: &mut dyn FnMut(&mut [u8]),
     key: &SessionKey,
+    budget: &mut MemoryBudget,
 ) -> Result<Document> {
-    parse_limited(xml, decrypt, MAX_XML_ELEMENTS, key)
+    parse_limited(xml, decrypt, MAX_XML_ELEMENTS, key, budget)
 }
 
 fn parse_limited(
@@ -109,6 +111,7 @@ fn parse_limited(
     decrypt: &mut dyn FnMut(&mut [u8]),
     max_elements: usize,
     key: &SessionKey,
+    budget: &mut MemoryBudget,
 ) -> Result<Document> {
     // A UTF-8 byte order mark before the declaration is allowed by XML.
     let xml = xml.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(xml);
@@ -128,12 +131,12 @@ fn parse_limited(
             Event::Empty(e) => {
                 elements = count_element(elements, max_elements)?;
                 let frame = open(&e, &stack, root.is_some())?;
-                close(frame, &mut stack, &mut root, decrypt, key)?;
+                close(frame, &mut stack, &mut root, decrypt, key, budget)?;
             }
             Event::End(_) => {
                 let frame = stack.pop().ok_or_else(xml_err)?;
                 // quick-xml has already checked that the name matches.
-                close(frame, &mut stack, &mut root, decrypt, key)?;
+                close(frame, &mut stack, &mut root, decrypt, key, budget)?;
             }
             Event::Text(t) => add_content(&mut stack, t.xml10_content())?,
             Event::CData(c) => add_content(&mut stack, c.xml10_content())?,
@@ -215,6 +218,7 @@ fn close(
     root: &mut Option<Element>,
     decrypt: &mut dyn FnMut(&mut [u8]),
     key: &SessionKey,
+    budget: &mut MemoryBudget,
 ) -> Result<()> {
     let text = Text::new(std::mem::take(&mut *frame.text));
     let mut el = frame.el;
@@ -231,6 +235,8 @@ fn close(
             el.value = Value::Text(Text::new(std::mem::take(&mut *mixed)));
         }
     }
+    // The element is complete: its strings and value are final, so charge them once.
+    budget.charge(el.own_bytes())?;
     match stack.last_mut() {
         Some(parent) => {
             // Text before this child: whitespace is dropped, anything else is kept.
@@ -343,6 +349,19 @@ mod tests {
                 self.0 = self.0.wrapping_add(1);
             }
         }
+    }
+
+    fn parse_with_budget(
+        xml: &[u8],
+        decrypt: &mut dyn FnMut(&mut [u8]),
+        key: &SessionKey,
+        budget: &mut MemoryBudget,
+    ) -> Result<Document> {
+        super::parse_with(xml, decrypt, key, budget)
+    }
+
+    fn parse_with(xml: &[u8], decrypt: &mut dyn FnMut(&mut [u8]), key: &SessionKey) -> Result<Document> {
+        super::parse_with(xml, decrypt, key, &mut MemoryBudget::default())
     }
 
     fn key() -> SessionKey {
@@ -532,6 +551,22 @@ mod tests {
     }
 
     #[test]
+    fn the_tree_is_charged_to_the_budget() {
+        let xml = format!("<KeePassFile>{}</KeePassFile>", "<a>text</a>".repeat(1000));
+        let run = |limit: usize| {
+            let mut b = MemoryBudget::new(limit);
+            let r = parse_with_budget(xml.as_bytes(), &mut |_| {}, &key(), &mut b);
+            (r.map(|_| ()), b.used())
+        };
+        let (ok, used) = run(usize::MAX);
+        ok.unwrap();
+        assert!(used > 1000 * 256, "{used}");
+        let (err, _) = run(used - 1);
+        assert_eq!(err.unwrap_err(), Error::LimitExceeded("memory"));
+        run(used).0.unwrap();
+    }
+
+    #[test]
     fn depth_limit() {
         let nest = |n: usize| {
             let mut s = String::from("<KeePassFile>");
@@ -608,10 +643,26 @@ mod tests {
     #[test]
     fn element_count_is_limited() {
         let xml = format!("<KeePassFile>{}</KeePassFile>", "<a/>".repeat(9));
-        assert!(parse_limited(xml.as_bytes(), &mut |_| {}, 10, &key()).is_ok());
+        assert!(
+            parse_limited(
+                xml.as_bytes(),
+                &mut |_| {},
+                10,
+                &key(),
+                &mut MemoryBudget::default()
+            )
+            .is_ok()
+        );
         let xml = format!("<KeePassFile>{}</KeePassFile>", "<a/>".repeat(10));
         assert_eq!(
-            parse_limited(xml.as_bytes(), &mut |_| {}, 10, &key()).unwrap_err(),
+            parse_limited(
+                xml.as_bytes(),
+                &mut |_| {},
+                10,
+                &key(),
+                &mut MemoryBudget::default()
+            )
+            .unwrap_err(),
             Error::LimitExceeded("xml elements")
         );
     }

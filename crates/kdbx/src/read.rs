@@ -1,6 +1,7 @@
 //! Opening a database: header, key, KDF, checks, decryption, decompression, XML.
 
 use crate::blocks::{hmac_block_key, read_hashed_blocks, read_hmac_blocks};
+use crate::budget::MemoryBudget;
 use crate::crypto::cipher::Cipher;
 use crate::crypto::inner_stream::InnerStream;
 use crate::crypto::kdf::CancelToken;
@@ -158,20 +159,35 @@ fn open4(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadO
     mac.update(header_bytes);
     mac.verify_slice(stored_hmac).map_err(|_| Error::WrongKey)?;
 
+    let mut budget = MemoryBudget::default();
     let ciphertext = read_hmac_blocks(body, &base)?;
+    budget.charge(ciphertext.len())?;
     let cipher_key = sha256(&[&header.master_seed, transformed.as_slice()]);
+    budget.charge(ciphertext.len())?;
     let plain = header.cipher.decrypt(&cipher_key, &header.iv, &ciphertext)?;
+    budget.release(ciphertext.len());
     drop(ciphertext);
     drop(cipher_key);
 
-    let payload = decompress(plain, header.compression)?;
+    let plain_len = plain.len();
+    let payload = decompress(plain, header.compression, &mut budget)?;
+    // `plain` is gone when it was compressed (the payload is a new buffer); else the same.
+    if header.compression == Compression::Gzip {
+        budget.release(plain_len);
+    }
     let (inner, used) = InnerHeader::parse(payload.as_bytes())?;
     let mut stream = InnerStream::new(inner.stream, inner.stream_key.as_bytes())?;
     let xml = payload
         .as_bytes()
         .get(used..)
         .ok_or(Error::damaged("inner header: truncated"))?;
-    let document = crate::xml::parse(xml, &mut stream)?;
+    let key = crate::secret::SessionKey::new()?;
+    let base = budget.used();
+    let document = crate::xml::parse_budgeted(xml, &mut stream, &key, &mut budget)?;
+    budget.release(base);
+    drop(payload);
+    // `budget` now holds the tree alone; `Document::approx_bytes` recomputes that figure for
+    // `kpz-core`, which charges the model built from it against the same limit.
     let kdbx = Kdbx {
         header,
         inner_header: Some(inner),
@@ -209,6 +225,8 @@ fn open3(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadO
     }
 
     let (derived, kdf_ran) = transformed_key(&header, src)?;
+    let mut budget = MemoryBudget::default();
+    budget.charge(ciphertext.len())?;
     let cipher_key = sha256(&[&header.master_seed, derived.transformed().as_slice()]);
     // Without a MAC, a bad padding is how a wrong key shows up.
     let plain = match header.cipher.decrypt(&cipher_key, &header.iv, ciphertext) {
@@ -223,11 +241,16 @@ fn open3(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadO
     if check != start_bytes {
         return Err(Error::WrongKey);
     }
+    budget.charge(blocks.len())?;
     let unhashed = read_hashed_blocks(blocks)?;
-    let payload = decompress(unhashed, header.compression)?;
+    let payload = decompress(unhashed, header.compression, &mut budget)?;
 
     let mut stream = InnerStream::new(*stream_kind, stream_key.as_bytes())?;
-    let document = crate::xml::parse(payload.as_bytes(), &mut stream)?;
+    let key = crate::secret::SessionKey::new()?;
+    // What the buffers above hold is freed when this function returns; only the tree stays.
+    let base = budget.used();
+    let document = crate::xml::parse_budgeted(payload.as_bytes(), &mut stream, &key, &mut budget)?;
+    budget.release(base);
 
     // KDBX 3.1 repeats the header hash inside the XML.
     let stored = document
@@ -254,18 +277,34 @@ fn open3(bytes: &[u8], header: OuterHeader, src: &KeySource<'_>) -> Result<ReadO
 }
 
 /// Gunzip when the header says so. Sizes stored in the stream are never trusted: output
-/// grows by doubling, never beyond [`MAX_PAYLOAD`], and every outgrown buffer is wiped
-/// before it is freed, so no copy of the plaintext is left behind.
-fn decompress(data: SecretBytes, compression: Compression) -> Result<SecretBytes> {
+/// grows by doubling, never beyond [`MAX_PAYLOAD`] or the `budget`, and every outgrown
+/// buffer is wiped before it is freed, so no copy of the plaintext is left behind. The
+/// caller releases the input's charge when it drops the input.
+fn decompress(data: SecretBytes, compression: Compression, budget: &mut MemoryBudget) -> Result<SecretBytes> {
     match compression {
         Compression::None => Ok(data),
-        Compression::Gzip => gunzip(data.as_bytes(), MAX_PAYLOAD),
+        Compression::Gzip => gunzip_budgeted(data.as_bytes(), MAX_PAYLOAD, budget),
     }
 }
 
 /// Decompress gzip into a buffer that is wiped when it grows or drops; more than `limit`
 /// bytes is [`Error::LimitExceeded`], a bad stream [`Error::Damaged`].
 pub fn gunzip(data: &[u8], limit: usize) -> Result<SecretBytes> {
+    gunzip_budgeted(data, limit, &mut MemoryBudget::new(usize::MAX))
+}
+
+/// [`gunzip`] charging every byte of output to `budget` (`LimitExceeded("memory")` when it
+/// runs out, with the output so far released again).
+pub fn gunzip_budgeted(data: &[u8], limit: usize, budget: &mut MemoryBudget) -> Result<SecretBytes> {
+    let before = budget.used();
+    let r = gunzip_inner(data, limit, budget);
+    if r.is_err() {
+        budget.release(budget.used().saturating_sub(before));
+    }
+    r
+}
+
+fn gunzip_inner(data: &[u8], limit: usize, budget: &mut MemoryBudget) -> Result<SecretBytes> {
     let mut decoder = flate2::read::GzDecoder::new(data);
     let mut out = SecretBytes::new(Vec::with_capacity(
         data.len().saturating_mul(4).max(4096).min(limit),
@@ -282,6 +321,7 @@ pub fn gunzip(data: &[u8], limit: usize) -> Result<SecretBytes> {
         if len.saturating_add(n) > limit {
             return Err(Error::LimitExceeded("payload"));
         }
+        budget.charge(n)?;
         if len + n > out.as_mut_vec().capacity() {
             // Grow by hand: copy into a larger buffer and let the old one be wiped on drop.
             let wanted = (len + n).max(len.saturating_mul(2)).min(limit);
@@ -325,6 +365,26 @@ mod tests {
             Error::LimitExceeded("payload")
         );
         assert_eq!(gunzip(&bomb, 4 << 20).unwrap().len(), 4 << 20);
+    }
+
+    #[test]
+    fn gunzip_bomb_past_the_budget_is_refused() {
+        // 32 MiB of zeros in a few KiB, against an 8 MiB budget.
+        let bomb = gzip(&vec![0u8; 32 << 20]);
+        assert!(bomb.len() < 1 << 16);
+        let mut budget = MemoryBudget::new(8 << 20);
+        assert_eq!(
+            gunzip_budgeted(&bomb, MAX_PAYLOAD, &mut budget).unwrap_err(),
+            Error::LimitExceeded("memory")
+        );
+        assert_eq!(budget.used(), 0, "a refused stream releases its charge");
+        // The same stream fits a budget that holds it, and is charged for what it made.
+        let mut roomy = MemoryBudget::new(64 << 20);
+        assert_eq!(
+            gunzip_budgeted(&bomb, MAX_PAYLOAD, &mut roomy).unwrap().len(),
+            32 << 20
+        );
+        assert_eq!(roomy.used(), 32 << 20);
     }
 
     #[test]
