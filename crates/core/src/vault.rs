@@ -178,6 +178,13 @@ impl Vault {
         inner_header: Option<InnerHeader>,
         document: Document,
     ) -> kpz_kdbx::Result<Self> {
+        // The tree and the model built from it exist together while the model is built:
+        // one budget with the open's (about two tree sizes), refused before any work.
+        let mut budget = kpz_kdbx::MemoryBudget::default();
+        let tree = document.approx_bytes();
+        budget.charge(tree)?;
+        budget.charge(tree)?;
+        check_group_depth(&document.root)?;
         let key = SessionKey::new()?;
         let mut file = KeePassFile::from_element(document.root)?;
         file.seal(&key);
@@ -206,11 +213,12 @@ impl Vault {
     }
 
     fn resolve_group(&self, g: &mut Group) {
-        for e in &mut g.entries {
-            self.resolve_entry(e);
-        }
-        for c in &mut g.groups {
-            self.resolve_group(c);
+        let mut todo = vec![g];
+        while let Some(g) = todo.pop() {
+            for e in &mut g.entries {
+                self.resolve_entry(e);
+            }
+            todo.extend(g.groups.iter_mut());
         }
     }
 
@@ -286,15 +294,7 @@ impl Vault {
     pub fn groups(&self) -> Vec<GroupItem<'_>> {
         let mut out = Vec::new();
         let bin = self.recycle_bin();
-        walk(
-            &self.file.root.group,
-            None,
-            Vec::new(),
-            0,
-            false,
-            bin,
-            &mut |item| out.push(item),
-        );
+        walk(&self.file.root.group, bin, &mut |item| out.push(item));
         out
     }
 
@@ -510,26 +510,42 @@ impl Vault {
     }
 }
 
-fn walk<'a>(
-    g: &'a Group,
-    parent: Option<&'a Group>,
-    mut path: Vec<&'a str>,
-    depth: usize,
-    in_bin: bool,
-    bin: Option<Uuid>,
-    f: &mut dyn FnMut(GroupItem<'a>),
-) {
-    path.push(g.name());
-    let in_bin = in_bin || (bin.is_some() && g.uuid == bin);
-    f(GroupItem {
-        group: g,
-        parent,
-        path: path.clone(),
-        depth,
-        in_recycle_bin: in_bin,
-    });
-    for c in &g.groups {
-        walk(c, Some(g), path.clone(), depth + 1, in_bin, bin, f);
+/// Visit `root` and everything below it, parents before children, in document order, with
+/// an explicit stack: a deep tree costs heap, not call stack.
+/// Refuse a document whose groups nest deeper than [`crate::tree::MAX_GROUP_DEPTH`], the
+/// depth edits stop at. The XML reader already stops at 256 levels; this keeps the model's
+/// own walks (which recurse) within a few hundred frames on a small thread stack.
+fn check_group_depth(root: &Element) -> kpz_kdbx::Result<()> {
+    let Some(r) = root.child("Root") else {
+        return Ok(());
+    };
+    let mut todo: Vec<(&Element, usize)> = r.children_named("Group").map(|g| (g, 0)).collect();
+    while let Some((g, depth)) = todo.pop() {
+        if depth > crate::tree::MAX_GROUP_DEPTH {
+            return Err(kpz_kdbx::Error::LimitExceeded("group depth"));
+        }
+        todo.extend(g.children_named("Group").map(|c| (c, depth + 1)));
+    }
+    Ok(())
+}
+
+fn walk<'a>(root: &'a Group, bin: Option<Uuid>, f: &mut dyn FnMut(GroupItem<'a>)) {
+    type Todo<'a> = (&'a Group, Option<&'a Group>, Vec<&'a str>, usize, bool);
+    let mut todo: Vec<Todo<'a>> = vec![(root, None, Vec::new(), 0, false)];
+    while let Some((g, parent, mut path, depth, in_bin)) = todo.pop() {
+        path.push(g.name());
+        let in_bin = in_bin || (bin.is_some() && g.uuid == bin);
+        f(GroupItem {
+            group: g,
+            parent,
+            path: path.clone(),
+            depth,
+            in_recycle_bin: in_bin,
+        });
+        // Reversed, so the first child is popped (and visited) first.
+        for c in g.groups.iter().rev() {
+            todo.push((c, Some(g), path.clone(), depth + 1, in_bin));
+        }
     }
 }
 

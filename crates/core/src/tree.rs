@@ -509,11 +509,11 @@ impl Vault {
                 h.entries.iter_mut().for_each(fix);
             }
         }
-        fn walk(g: &mut Group) {
+        let mut todo = vec![&mut self.file.root.group];
+        while let Some(g) = todo.pop() {
             g.entries.iter_mut().for_each(fix);
-            g.groups.iter_mut().for_each(walk);
+            todo.extend(g.groups.iter_mut());
         }
-        walk(&mut self.file.root.group);
     }
 
     /// Add binary data to the pool (KDBX 4 form) and return its index. Identical data

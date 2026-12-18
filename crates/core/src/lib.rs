@@ -51,7 +51,7 @@ pub use settings::{CustomIconInfo, DatabaseSettings, GroupChange, MAX_CUSTOM_ICO
 pub use snapshot::{EntrySnapshot, GroupSnapshot};
 pub use strength::Strength;
 pub use time::{Time, Timestamp};
-pub use tree::{EditError, FieldValue};
+pub use tree::{EditError, FieldValue, MAX_GROUP_DEPTH};
 pub use urlmatch::{MatchOptions, UrlMatch};
 pub use uuid::Uuid;
 pub use vault::{Counts, EntryItem, GroupItem, Info, OpenedVault, Vault};

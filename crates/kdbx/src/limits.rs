@@ -32,3 +32,11 @@ pub const MAX_XML_DEPTH: usize = 256;
 pub const MAX_XML_ELEMENTS: usize = 1 << 25;
 /// Most inner-header records (binaries included).
 pub const MAX_INNER_RECORDS: usize = 1 << 20;
+/// Most bytes an open holds at once, summed over the decrypted blocks, the decompressed
+/// payload, the element tree and the model (see [`crate::budget::MemoryBudget`]). Twice
+/// [`MAX_PAYLOAD`]: a 10 000-entry vault with attachments is a few MiB, and the largest
+/// vaults other apps handle are tens of MiB. Past this, a file is refused, not swapped.
+pub const MAX_OPEN_MEMORY: usize = 2 << 30;
+/// Largest key file read. The arbitrary-file form hashes the whole file (a photo is a
+/// legitimate key file), so the cap is generous; it only stops a pathological input.
+pub const MAX_KEY_FILE: usize = 256 << 20;

@@ -89,6 +89,24 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   (`quick-xml`) may make short-lived unwiped copies of text that contains entity
   references. Buffers UniFFI uses to pass a revealed value to Swift, and the Swift `Data`
   or `String` that receives it, are not wiped.
+- One memory budget on open (M9): `kpz_kdbx::MemoryBudget`, `limits::MAX_OPEN_MEMORY`
+  (2 GiB). Each stage charges what it is about to hold (decrypted blocks, gunzip output, the
+  element tree at a fixed cost per element plus its strings, then the model built from the
+  tree in `kpz-core`) and releases what it drops; past the limit the open fails with
+  `LimitExceeded("memory")`, a static text. The per-buffer limits (`MAX_PAYLOAD`,
+  `MAX_XML_ELEMENTS`) stay as the first, cheaper line. Figures are estimates, not
+  allocator measurements.
+- Deep trees (M9): the XML reader builds its tree with an explicit stack and refuses more
+  than `MAX_XML_DEPTH` (256) levels; opening refuses groups nested deeper than
+  `MAX_GROUP_DEPTH` (128, what edits allow) with `LimitExceeded("group depth")`. The walks
+  over groups and elements that cost a frame per level in a hostile file (`Vault::groups`,
+  merge indexing, pool fix-up, reference resolution, element reseal and visit) use explicit
+  stacks. Model parsing and serializing, sealing and drop still recurse, at most 128
+  levels deep; `crates/core/tests/hardening.rs` runs a file at that depth on a 512 KiB
+  stack in the release build.
+- Key files (M9): a key file over `limits::MAX_KEY_FILE` (256 MiB) is refused; one over
+  `keys::MAX_XML_KEY_FILE` (16 MiB) or not starting with `<` is hashed whole without an XML
+  pass, so no buffer sized by the file is allocated for it.
 - Nothing secret is logged (see the hard rules in AGENTS.md). Release builds contain no
   debug output of entry data; error types cannot carry field values.
 
