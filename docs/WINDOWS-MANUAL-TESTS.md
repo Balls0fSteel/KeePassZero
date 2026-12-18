@@ -388,3 +388,38 @@ Use two disposable synthetic databases.
   nothing is lost or locked wrongly afterwards.
 - [ ] **Screen reader and scaling.** The File menu, the recent list and the
   Settings form are announced with their labels at 150 percent scaling.
+
+## Windows Hello quick unlock (D23)
+
+Needs a Windows user with Windows Hello set up (PIN, fingerprint or face). The unit
+tests cover the file format, expiry, removal and the DPAPI part; the key creation and
+the real prompt were not exercised on a machine with Hello yet. Use a demo database.
+
+- [ ] **First unlock.** Settings shows **Unlock with Windows Hello** on. Unlock a database
+  with its password: a Hello prompt appears over the window (caption "Unlock KeePassZero")
+  and, once confirmed, the status line says Hello can unlock for 7 days. The folder
+  `%LOCALAPPDATA%\KeePassZero\quick` holds one `.bin` file with a hex name.
+- [ ] **Quick unlock.** Lock (Ctrl+L). Choose the database again: **Unlock with Windows
+  Hello** and **Forget Windows Hello** show and the first has focus. Enter, or the button,
+  prompts and opens the database without typing; with an Argon2 database it is instant.
+  Enter with the password box empty does the same.
+- [ ] **Cancel.** Cancel the prompt: the status says to enter the password, the button is
+  still there, the password unlocks normally.
+- [ ] **Save and lock.** Edit and save, lock, quick unlock again: no second prompt at the save,
+  one at the unlock, and it opens.
+- [ ] **Another app saves.** Change the file with another KeePass app (same credentials), then
+  quick unlock: it opens (the KDF may run once) and the next quick unlock works.
+- [ ] **Master key.** Change the master key, save, lock: no Hello button (the file is gone);
+  the password unlock asks for Hello again.
+- [ ] **Hello reset.** In Windows settings remove and set up Hello again (or use a
+  second Windows user): the Hello button fails once with the neutral line, then is gone.
+- [ ] **Forget and Settings.** **Forget Windows Hello** removes the button and file. Switch the
+  setting off: the folder is empty and no prompt appears after a password unlock.
+- [ ] **Expiry.** Set the clock more than 7 days ahead (or edit nothing and wait): the button
+  is not offered and the file is deleted when the database is chosen.
+- [ ] **Not for hardware keys and recovery.** A database with a hardware key and a backup
+  opened through **Recover…** get no prompt and no file.
+- [ ] **No Hello.** On a PC without Hello, nothing is asked or written; the setting does no harm.
+- [ ] **Other user and PC.** Another Windows user, or the same file copied to another PC,
+  cannot use the `.bin` file (DPAPI).
+

@@ -32,6 +32,9 @@ mod genbox;
 #[path = "windows/groups.rs"]
 mod groups;
 #[cfg(any(windows, test))]
+#[path = "windows/hello.rs"]
+mod hello;
+#[cfg(any(windows, test))]
 #[path = "windows/history.rs"]
 mod history;
 #[cfg(any(windows, test))]

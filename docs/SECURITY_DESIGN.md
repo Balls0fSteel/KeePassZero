@@ -142,6 +142,20 @@ Quick unlock (Touch ID, Face ID, Apple Watch where the system offers it):
 - If the device has no Secure Enclave or no biometrics, the feature is unavailable rather
   than weakened.
 
+### Windows Hello (D23)
+
+The Windows client keeps the same D20 material in `%LOCALAPPDATA%\KeePassZero\quick`,
+encrypted with DPAPI for the user. The DPAPI entropy is the SHA-256 of a Windows Hello
+signature (RSA PKCS#1 v1.5, so deterministic) over a random per-file challenge; the key
+lives in the Microsoft Passport key storage provider and signs only after the Hello
+gesture. DPAPI alone would let any process of the user read the material; the gesture is
+what the Secure Enclave key adds on the Mac. The header (dates, fingerprint) is repeated
+inside the encrypted part and must match. Expiry is 7 days after the last password unlock;
+files go on credential change, switching off, Hello reset and any failed open that can
+never work. Hardware-key databases are refused. File names are hashes of the canonical
+path. An attacker who is the same user and can complete the gesture, or who can sign with
+the Hello key some other way, opens the database: the same limit as on the Mac.
+
 ## Locking (D12)
 
 A database locks: on request; after an idle time; when the Mac sleeps, the screen locks,

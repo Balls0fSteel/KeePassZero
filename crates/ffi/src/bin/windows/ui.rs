@@ -4,7 +4,7 @@
 use super::{
     attachments,
     clipboard::Clipboard,
-    dbsettings, dialog, fields, genbox, groups, history, instances, newdb, passgen,
+    dbsettings, dialog, fields, genbox, groups, hello, history, instances, newdb, passgen,
     saving::{self, Change, FIELDS, Failure, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
@@ -18,7 +18,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr::null_mut,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use windows_sys::{
@@ -80,6 +80,8 @@ const RECENT_CLEAR: usize = 139;
 const NEW_WINDOW: usize = 140;
 const SETTINGS: usize = 141;
 const CLOSE_WINDOW: usize = 142;
+const HELLO: usize = 143;
+const HELLO_FORGET: usize = 144;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -271,6 +273,8 @@ struct Window {
     pass_label: Control,
     pass: Control,
     unlock: Control,
+    hello: Control,
+    hello_forget: Control,
     cancel: Control,
     lock: Control,
     find: Control,
@@ -348,6 +352,14 @@ struct Window {
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
     pending: Option<Pending>,
+    /// Windows Hello (D23): a usable file exists for the chosen database.
+    hello_offer: bool,
+    /// Set while a Hello unlock runs; its worker leaves the session secret here.
+    hello_slot: Option<Arc<Mutex<Option<hello::Armed>>>>,
+    /// The session secret, so a save can refresh the Hello file without a second gesture.
+    hello_session: Option<hello::Armed>,
+    /// A Hello file being made after a password unlock (the prompt waits on a worker).
+    hello_job: Option<mpsc::Receiver<Result<hello::Armed, hello::Fail>>>,
     vault: Option<Arc<Vault>>,
     folders: Vec<GroupInfo>,
     rows: Vec<EntrySummary>,
@@ -583,6 +595,8 @@ impl Window {
                 pass: child(w!("EDIT"), PASS, "", edit | ES_PASSWORD as u32),
                 key: button!(KEY, "Add key file…"),
                 unlock: button!(UNLOCK, "Unlock"),
+                hello: button!(HELLO, "Unlock with Windows Hello"),
+                hello_forget: button!(HELLO_FORGET, "Forget Windows Hello"),
                 cancel: button!(CANCEL, "Cancel"),
                 find_label: label!("Search"),
                 find: child(w!("EDIT"), FIND, "", edit),
@@ -671,6 +685,10 @@ impl Window {
                 path: None,
                 key_path: None,
                 pending: None,
+                hello_offer: false,
+                hello_slot: None,
+                hello_session: None,
+                hello_job: None,
                 vault: None,
                 folders: Vec::new(),
                 rows: Vec::new(),
@@ -775,6 +793,9 @@ impl Window {
         for c in [self.open, self.key, self.pass, self.unlock] {
             c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
         }
+        let hello = self.hello_offer && !unlocked && !busy && !emergency;
+        self.hello.show(hello);
+        self.hello_forget.show(hello);
         self.cancel.show(self.pending.is_some());
         for c in [self.recent_label, self.recent, self.recent_clear] {
             c.show(!unlocked && !busy && !emergency);
@@ -895,7 +916,7 @@ impl Window {
             place(self.status, 22, h - 40, w - 44, 32);
         } else {
             let x = (w - 440) / 2;
-            let y = ((h - 540) / 2).max(8);
+            let y = ((h - 584) / 2).max(8);
             place(self.title, x, y, 440, 44);
             place(self.open, x, y + 60, 162, 36);
             place(self.file, x + 178, y + 67, 262, 28);
@@ -903,16 +924,18 @@ impl Window {
             place(self.pass, x, y + 150, 440, 36);
             place(self.key, x, y + 204, 210, 38);
             place(self.unlock, x + 230, y + 204, 210, 38);
-            place(self.status, x, y + 262, 440, 52);
-            place(self.recover, x, y + 316, 210, 36);
+            place(self.hello, x, y + 256, 270, 36);
+            place(self.hello_forget, x + 280, y + 256, 160, 36);
+            place(self.status, x, y + 306, 440, 52);
+            place(self.recover, x, y + 360, 210, 36);
             if emergency {
                 place(self.export, x, y + 120, 440, 48);
             }
-            place(self.cancel, x + 230, y + 316, 210, 36);
-            place(self.new_db, x + 230, y + 316, 210, 36);
-            place(self.recent_label, x, y + 366, 440, 24);
-            place(self.recent, x, y + 392, 440, 100);
-            place(self.recent_clear, x, y + 498, 210, 32);
+            place(self.cancel, x + 230, y + 360, 210, 36);
+            place(self.new_db, x + 230, y + 360, 210, 36);
+            place(self.recent_label, x, y + 410, 440, 24);
+            place(self.recent, x, y + 436, 440, 100);
+            place(self.recent_clear, x, y + 542, 210, 32);
         }
     }
     /// Show the recent list from the shared settings.
@@ -953,7 +976,13 @@ impl Window {
         self.key.set("Add key file…");
         self.status.set("Use a password, a key file, or both.");
         self.layout();
-        self.pass.focus();
+        if self.hello_offer {
+            self.status
+                .set("Use Windows Hello, or a password, a key file, or both.");
+            self.hello.focus();
+        } else {
+            self.pass.focus();
+        }
         true
     }
 
@@ -961,6 +990,7 @@ impl Window {
     fn set_path(&mut self, path: Option<PathBuf>) {
         HELD.with_borrow_mut(|open| open.set_path(key(self.root), path.as_deref()));
         self.path = path;
+        self.refresh_hello();
     }
 
     /// Put a database in the recent list (if the setting allows it).
@@ -1004,7 +1034,12 @@ impl Window {
                 s.lock_on_minimize = next.lock_on_minimize;
                 s.browser_support = next.browser_support;
                 s.set_remember_recent(next.remember_recent);
+                s.windows_hello = next.windows_hello;
             });
+            if now.windows_hello && !next.windows_hello {
+                self.forget_hello_everywhere();
+            }
+            self.refresh_hello();
             self.last = Instant::now();
             self.fill_recent();
             self.layout();
@@ -1013,6 +1048,146 @@ impl Window {
                 Err(message) => message,
             });
         }
+    }
+
+    /// Whether a usable Windows Hello file exists for the chosen database (D23).
+    fn refresh_hello(&mut self) {
+        self.hello_offer = settings::current().windows_hello
+            && self.vault.is_none()
+            && !self.recovering
+            && self
+                .path
+                .as_deref()
+                .zip(hello::Store::standard())
+                .is_some_and(|(path, store)| store.offered(path, hello::now()));
+    }
+
+    /// Unlock with Windows Hello: the gesture, then the quick-unlock open, on a worker.
+    fn start_hello(&mut self) {
+        let (Some(path), Some(store)) = (self.path.clone(), hello::Store::standard()) else {
+            return;
+        };
+        if !self.hello_offer || self.pending.is_some() {
+            return;
+        }
+        self.wipe_pass();
+        let owner = self.root as isize;
+        let slot = Arc::new(Mutex::new(None));
+        let out = slot.clone();
+        match Pending::spawn(move |token| {
+            hello::quick_unlock(&path, owner, &store, &hello::Passport, &hello::Dpapi, token, &out)
+        }) {
+            Ok(worker) => {
+                self.hello_slot = Some(slot);
+                self.pending = Some(worker);
+                self.status.set("Unlocking with Windows Hello…");
+                self.layout();
+                self.cancel.focus();
+            }
+            Err(e) => self.status.set(e),
+        }
+    }
+
+    /// After a password unlock: make the Hello file (one gesture, on a worker).
+    fn arm_hello(&mut self, vault: &Vault) {
+        self.hello_session = None;
+        if !settings::current().windows_hello || self.recovering {
+            return;
+        }
+        let (Some(path), Some(store)) = (self.path.clone(), hello::Store::standard()) else {
+            return;
+        };
+        // None for a database with a hardware key or without credentials (D23).
+        let Some(material) = hello::material_of(vault) else {
+            store.remove(&path);
+            return;
+        };
+        let owner = self.root as isize;
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(store.arm(
+                &path,
+                material.as_bytes(),
+                owner,
+                hello::now(),
+                &hello::Passport,
+                &hello::Dpapi,
+            ));
+        });
+        if spawned.is_ok() {
+            self.hello_job = Some(rx);
+        }
+    }
+
+    fn poll_hello(&mut self) {
+        let Some(rx) = &self.hello_job else { return };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(hello::Fail::Failed),
+        };
+        self.hello_job = None;
+        match result {
+            Ok(armed) if self.vault.is_some() => {
+                self.hello_session = Some(armed);
+                self.status
+                    .set("Windows Hello can unlock this database for the next 7 days.");
+            }
+            Ok(_) => {}
+            Err(hello::Fail::Cancelled) => self
+                .status
+                .set("Windows Hello was not turned on for this database. Your password still works."),
+            // Hello is not set up, or the file could not be written: nothing to offer.
+            Err(_) => {}
+        }
+    }
+
+    /// After a save: the file's KDF seed has changed, so write the new material (no gesture).
+    /// A new master key retires the Hello file instead (D20).
+    fn hello_after_save(&mut self, rekeyed: bool) {
+        let Some(path) = self.path.clone() else { return };
+        let Some(store) = hello::Store::standard() else {
+            return;
+        };
+        if rekeyed {
+            store.remove(&path);
+            self.hello_session = None;
+            return;
+        }
+        let (Some(session), Some(vault)) = (&self.hello_session, &self.vault) else {
+            return;
+        };
+        let Some(material) = hello::material_of(vault) else {
+            return;
+        };
+        if store
+            .refresh(&path, session, material.as_bytes(), hello::now(), &hello::Dpapi)
+            .is_err_and(|fail| fail == hello::Fail::Gone)
+        {
+            self.hello_session = None;
+        }
+    }
+
+    fn forget_hello(&mut self) {
+        if let (Some(path), Some(store)) = (self.path.as_deref(), hello::Store::standard()) {
+            store.remove(path);
+        }
+        self.refresh_hello();
+        self.layout();
+        self.status
+            .set("Windows Hello was forgotten for this database. Use your password.");
+        self.pass.focus();
+    }
+
+    /// Quick unlock switched off in Settings: every file and the Hello key go.
+    fn forget_hello_everywhere(&mut self) {
+        if let Some(store) = hello::Store::standard() {
+            store.remove_all();
+        }
+        use hello::Signer;
+        hello::Passport.forget();
+        self.hello_session = None;
+        self.hello_job = None;
     }
 
     fn update_recovery_hint(&self) {
@@ -1087,6 +1262,9 @@ impl Window {
         self.identity = None;
         self.title.set("KeePassZero");
         self.pending = None;
+        self.hello_slot = None;
+        self.hello_session = None;
+        self.hello_job = None;
         if let Some(v) = self.vault.take() {
             v.lock();
         }
@@ -1103,6 +1281,7 @@ impl Window {
         self.attachments.borrow_mut().clear();
         self.update_recovery_hint();
         self.status.set("Locked. Enter your credentials to unlock.");
+        self.refresh_hello();
         self.layout();
         self.pass.focus();
         self.fill_recent();
@@ -1124,6 +1303,7 @@ impl Window {
         } else {
             Some(SecretBytes::new(std::mem::take(&mut *input).into_bytes()))
         };
+        self.hello_slot = None;
         match Pending::start(path, self.key_path.clone(), password) {
             Ok(worker) => {
                 self.pending = Some(worker);
@@ -1180,19 +1360,28 @@ impl Window {
             self.sync_change(watch.revision, None);
             return;
         }
+        self.poll_hello();
         let Some(result) = self.pending.as_ref().and_then(Pending::poll) else {
             return;
         };
         self.pending = None;
+        let quick = self.hello_slot.take();
         match result {
             Err(e) => {
                 self.status.set(e);
+                self.refresh_hello();
                 self.layout();
                 self.pass.focus();
             }
             Ok(opened) => {
                 self.identity = Some(opened.identity.clone());
                 self.vault = Some(opened.vault.clone());
+                match quick {
+                    Some(slot) => {
+                        self.hello_session = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    }
+                    None => self.arm_hello(&opened.vault),
+                }
                 if !self.recovering
                     && let (Some(path), Some(folder)) = (self.path.clone(), self.backups.clone())
                     && opened.vault.info().is_ok_and(|info| !info.needs_upgrade)
@@ -2295,6 +2484,7 @@ impl Window {
         match result {
             Ok(saved) => {
                 // The next unlock needs the new key file, even if the window locked meanwhile.
+                let rekeyed = rekey.is_some() && !saved.draft_kept;
                 if let Some(key) = rekey
                     && !saved.draft_kept
                 {
@@ -2369,6 +2559,7 @@ impl Window {
                 if let Some(old) = self.vault.replace(saved.opened.vault) {
                     old.lock();
                 }
+                self.hello_after_save(rekeyed);
                 if (saved.merged || structural.is_some()) && !self.reload_groups() {
                     return;
                 }
@@ -2618,6 +2809,8 @@ impl Window {
                     self.pass.focus();
                 }
                 UNLOCK => self.start(),
+                HELLO => self.start_hello(),
+                HELLO_FORGET => self.forget_hello(),
                 _ => {}
             }
         }
@@ -2657,7 +2850,13 @@ impl Window {
         {
             self.command(RENAME_GROUP);
         } else if key == VK_RETURN && msg.hwnd == self.pass.0 {
-            self.command(UNLOCK);
+            // Windows Hello is the default action while nothing is typed.
+            let empty = unsafe { GetWindowTextLengthW(self.pass.0) } == 0;
+            self.command(if self.hello_offer && empty && self.key_path.is_none() {
+                HELLO
+            } else {
+                UNLOCK
+            });
         } else if key == VK_RETURN && msg.hwnd == self.recent.0 && self.vault.is_none() {
             self.command(RECENT);
         } else if key == VK_ESCAPE {

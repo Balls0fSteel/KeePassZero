@@ -33,6 +33,8 @@ pub struct Settings {
     /// Stored only for now: browser support is wired in separately.
     pub browser_support: bool,
     pub remember_recent: bool,
+    /// D23: offer Windows Hello unlock after a password unlock (when Hello is set up).
+    pub windows_hello: bool,
     /// Database paths, newest first, at most `RECENT_MAX`.
     pub recent: Vec<String>,
 }
@@ -45,6 +47,7 @@ impl Default for Settings {
             lock_on_minimize: true,
             browser_support: false,
             remember_recent: true,
+            windows_hello: true,
             recent: Vec::new(),
         }
     }
@@ -160,6 +163,9 @@ impl Settings {
         if let Some(b) = map.get("remember_recent").and_then(Value::as_bool) {
             self.remember_recent = b;
         }
+        if let Some(b) = map.get("windows_hello").and_then(Value::as_bool) {
+            self.windows_hello = b;
+        }
         if let Some(Value::Array(items)) = map.get("recent_files")
             && self.remember_recent
         {
@@ -184,6 +190,7 @@ impl Settings {
         extra.insert("lock_on_minimize".into(), self.lock_on_minimize.into());
         extra.insert("browser_support".into(), self.browser_support.into());
         extra.insert("remember_recent".into(), self.remember_recent.into());
+        extra.insert("windows_hello".into(), self.windows_hello.into());
         extra.insert(
             "recent_files".into(),
             Value::Array(self.recent.iter().cloned().map(Value::from).collect()),
@@ -201,13 +208,14 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 7] = [
+const KNOWN: [&str; 8] = [
     "version",
     "idle_lock_minutes",
     "clipboard_clear_seconds",
     "lock_on_minimize",
     "browser_support",
     "remember_recent",
+    "windows_hello",
     "recent_files",
 ];
 
@@ -400,6 +408,11 @@ mod dialog {
                 label: "Browser support (saved only; not active in this version)".into(),
                 initial: now.browser_support,
             },
+            Item::Check {
+                label: "Unlock with Windows Hello after a password unlock (kept on this PC for 7 days)"
+                    .into(),
+                initial: now.windows_hello,
+            },
         ];
         let answers = form::run(owner, "Settings", items, "Save", check)?;
         let mut next = now.clone();
@@ -412,6 +425,7 @@ mod dialog {
         next.lock_on_minimize = answers.check(4);
         next.set_remember_recent(answers.check(5));
         next.browser_support = answers.check(6);
+        next.windows_hello = answers.check(7);
         Some(next)
     }
 }
@@ -447,6 +461,7 @@ mod tests {
         assert_eq!(s.idle_minutes, Some(5));
         assert_eq!(s.clipboard_seconds, 30);
         assert!(s.lock_on_minimize && s.remember_recent && !s.browser_support);
+        assert!(s.windows_hello);
         assert!(s.recent.is_empty());
     }
 
@@ -475,12 +490,14 @@ mod tests {
         store.settings.clipboard_seconds = 12;
         store.settings.lock_on_minimize = false;
         store.settings.browser_support = true;
+        store.settings.windows_hello = false;
         store.settings.record_recent(&abs("a.kdbx"));
         store.save()?;
         let back = Store::load(path);
         assert_eq!(back.origin(), Origin::Read);
         assert_eq!(back.settings, store.settings);
         assert_eq!(back.settings.idle_minutes, None);
+        assert!(!back.settings.windows_hello);
         Ok(())
     }
 
@@ -491,12 +508,12 @@ mod tests {
         fs::write(
             &path,
             br#"{"version":1,"idle_lock_minutes":99999,"clipboard_clear_seconds":1,
-               "lock_on_minimize":"yes","browser_support":3,"remember_recent":null}"#,
+               "lock_on_minimize":"yes","browser_support":3,"remember_recent":null,"windows_hello":"on"}"#,
         )?;
         let s = Store::load(path.clone()).settings;
         assert_eq!(s.idle_minutes, Some(IDLE_MAX));
         assert_eq!(s.clipboard_seconds, CLIPBOARD_MIN);
-        assert!(s.lock_on_minimize && !s.browser_support && s.remember_recent);
+        assert!(s.lock_on_minimize && !s.browser_support && s.remember_recent && s.windows_hello);
         fs::write(
             &path,
             br#"{"idle_lock_minutes":0,"clipboard_clear_seconds":4000000000000}"#,

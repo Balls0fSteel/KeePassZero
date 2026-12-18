@@ -35,6 +35,7 @@ open window and apply at once.
 | Lock when the window is minimized | on | |
 | Remember recent database files | on | |
 | Browser support | off | stored only; it does nothing yet |
+| Unlock with Windows Hello | on | needs Windows Hello set up; see below |
 
 "Never lock because of inactivity" is a separate, explicit box and is not
 recommended: the status line then says "Does not lock when idle". Locking when
@@ -416,6 +417,50 @@ Add-AppxPackage .\copy-of.msix
 
 The owner's release steps are in [work/windows-release.md](work/windows-release.md).
 
+## Windows Hello quick unlock
+
+D23. After a password unlock, and when Windows Hello is set up for the Windows user,
+the client asks for one Hello gesture and keeps the quick-unlock material of D20
+(composite key, transformed key and KDF fingerprint) on this PC. Next time the unlock
+screen offers **Unlock with Windows Hello** (Enter with an empty password box does the
+same); on success the database opens through the quick-unlock path, which skips the KDF
+while the file's KDF is unchanged. **Forget Windows Hello** on the same screen deletes the
+file of that database.
+
+- **How it is kept.** The material is encrypted with DPAPI for the current user
+  (`CryptProtectData`, no UI) with entropy equal to the SHA-256 of a Hello signature over a
+  random 32-byte challenge stored beside it. The signing key is an RSA 2048 key in the
+  Microsoft Passport key storage provider (NCrypt through `windows-sys`, no new
+  dependency); it never leaves the key store, and every signature needs the Hello gesture.
+  RSA PKCS#1 v1.5 signatures are deterministic, so the same gesture gives the same entropy
+  (ECDSA would not). No cipher, hash or KDF is written by us (D3).
+- **Where.** `%LOCALAPPDATA%\KeePassZero\quick\<32 hex>.bin`; the name is a hash of the
+  database's canonical path, so no path or title appears in the folder. Format in
+  `crates/ffi/src/bin/windows/hello.rs` (88-byte header with magic, version, challenge,
+  dates and KDF fingerprint, then the DPAPI blob that repeats the header and holds the
+  97-byte material); writes go to a temporary file that is flushed and renamed.
+- **Setting.** One switch for the app, default on, **Unlock with Windows Hello**
+  in Settings (not asked per database). Where Hello is not set up nothing is written and
+  nothing is shown. Switching it off deletes every file and the Hello key.
+- **Written.** After each password unlock (not for a database opened through
+  **Recover…**, one with a hardware key, or one without credentials): new challenge, new
+  dates, one gesture on a worker thread. Cancelling the prompt leaves the database
+  unlocked and says so on the status line.
+- **Refreshed.** After every save that was written and verified (a save draws a new KDF
+  seed, D18) and after a quick unlock that had to run the KDF because another app renewed
+  the seed. The session keeps the entropy in memory (wiped on lock) so these need no second
+  gesture; the dates stay those of the last password unlock.
+- **Expires** 7 days after the last password unlock (fixed; not a setting yet). An expired
+  file is not offered and is deleted when found.
+- **Removed.** When the master key is changed (after the save), when the setting is
+  switched off, with **Forget Windows Hello**, and whenever a file can never work again:
+  damaged or altered, Hello key gone or replaced (Hello reset), or the file rejects the
+  stored key (credentials changed by another app). A cancelled or unavailable prompt keeps
+  the file. Every failure falls back to the password with the same neutral line.
+- **Tests.** The Hello key and DPAPI sit behind two traits; unit tests use fakes for the
+  key, the real DPAPI for the encryption, and the real FFI quick-unlock path. The real
+  prompt needs a machine with Hello: see [WINDOWS-MANUAL-TESTS.md](WINDOWS-MANUAL-TESTS.md).
+
 ## Boundaries
 
 Databases are limited to 512 MiB and key files to 16 MiB. The preview refuses
@@ -423,8 +468,8 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Undo, editing one-time-code and passkey fields, in-place attachment replacement,
-Windows Hello and browser integration remain open. Distribution is decided (D22):
+Undo, editing one-time-code and passkey fields and in-place attachment replacement
+remain open. Distribution is decided (D22):
 the Microsoft Store and a portable executable on GitHub; no release has been published yet.
 
 ## Browser support
