@@ -24,23 +24,28 @@ public struct BookmarkStore: Sendable {
     public init() {}
 
     #if os(macOS)
-        private static let creationOptions: URL.BookmarkCreationOptions = [
-            .withSecurityScope, .securityScopeAllowOnlyReadAccess,
-        ]
+        private static func creationOptions(readWrite: Bool) -> URL.BookmarkCreationOptions {
+            readWrite
+                ? [.withSecurityScope] : [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
+        }
         private static let resolutionOptions: URL.BookmarkResolutionOptions = [
             .withSecurityScope, .withoutUI, .withoutMounting,
         ]
     #else
-        private static let creationOptions: URL.BookmarkCreationOptions = [.minimalBookmark]
+        private static func creationOptions(readWrite: Bool) -> URL.BookmarkCreationOptions {
+            [.minimalBookmark]
+        }
         private static let resolutionOptions: URL.BookmarkResolutionOptions = [.withoutUI]
     #endif
 
-    /// A security-scoped, read-only bookmark for a file the user picked (open panel, drop).
-    /// The caller must have access to `url` while this runs.
-    public func makeBookmark(for url: URL) throws -> Data {
+    /// A security-scoped bookmark for a file the user picked (open panel, drop), read-only
+    /// unless `readWrite` (databases that are saved need it; key files never do). The
+    /// caller must have access to `url` while this runs, with write access for `readWrite`.
+    public func makeBookmark(for url: URL, readWrite: Bool = false) throws -> Data {
         do {
             return try url.bookmarkData(
-                options: Self.creationOptions, includingResourceValuesForKeys: nil,
+                options: Self.creationOptions(readWrite: readWrite),
+                includingResourceValuesForKeys: nil,
                 relativeTo: nil)
         } catch {
             throw PlatformError.bookmarkFailed
@@ -63,10 +68,15 @@ public struct BookmarkStore: Sendable {
     /// Resolves `bookmark`; when the system marks it stale, makes a fresh one while access
     /// is open. Returns the URL and the bookmark to keep (the new one, or nil when the
     /// stored one is still good). A failed refresh keeps the old bookmark: it still resolved.
-    public func refreshIfStale(_ bookmark: Data) throws -> (url: URL, newBookmark: Data?) {
+    /// `readWrite` must match the stored bookmark's kind.
+    public func refreshIfStale(
+        _ bookmark: Data, readWrite: Bool = false
+    ) throws -> (url: URL, newBookmark: Data?) {
         let resolved = try resolve(bookmark)
         guard resolved.isStale else { return (resolved.url, nil) }
-        let fresh = try? withAccess(to: resolved.url) { try makeBookmark(for: resolved.url) }
+        let fresh = try? withAccess(to: resolved.url) {
+            try makeBookmark(for: resolved.url, readWrite: readWrite)
+        }
         return (resolved.url, fresh)
     }
 

@@ -29,8 +29,11 @@ public struct FileIdentity: Sendable, Equatable, Hashable {
     }
 }
 
-/// A file's bytes and the identity they were read at.
-public struct FileSnapshot: Sendable {
+/// A file's bytes and the identity they were read at. Prints as redacted (it travels in
+/// `PlatformError.fileChanged`, and errors must not show contents).
+public struct FileSnapshot: Sendable, Equatable, CustomStringConvertible,
+    CustomDebugStringConvertible
+{
     public var data: Data
     public var identity: FileIdentity
 
@@ -38,6 +41,9 @@ public struct FileSnapshot: Sendable {
         self.data = data
         self.identity = identity
     }
+
+    public var description: String { "FileSnapshot(redacted)" }
+    public var debugDescription: String { description }
 }
 
 /// Reads whole files with file coordination. The caller opens security-scoped access first
@@ -113,7 +119,7 @@ public struct FileReader: Sendable {
         return data
     }
 
-    private static func identity(at url: URL) throws -> FileIdentity {
+    static func identity(at url: URL) throws -> FileIdentity {
         let values: URLResourceValues
         do {
             values = try url.resourceValues(forKeys: [

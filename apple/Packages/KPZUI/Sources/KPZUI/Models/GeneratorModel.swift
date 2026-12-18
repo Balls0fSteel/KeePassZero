@@ -1,0 +1,103 @@
+// The password generator (UX.md, Generator): characters or a passphrase, a strength
+// estimate, copy, and "use" for the entry editor. Generation and the estimate run in the
+// core (OS randomness, unbiased sampling).
+
+import Foundation
+import KPZCore
+import Observation
+
+/// One generator: its settings, the current candidate and its strength.
+@MainActor
+@Observable
+public final class GeneratorModel {
+    public enum Mode: String, CaseIterable, Identifiable, Sendable {
+        case characters, passphrase
+        public var id: String { rawValue }
+    }
+
+    public var mode: Mode = .characters { didSet { regenerate() } }
+
+    // Characters
+    public var length: Int = 20 { didSet { if length != oldValue { regenerate() } } }
+    public var lower = true { didSet { regenerate() } }
+    public var upper = true { didSet { regenerate() } }
+    public var digits = true { didSet { regenerate() } }
+    public var symbols = true { didSet { regenerate() } }
+    public var excludeLookalikes = false { didSet { regenerate() } }
+    public var exclude = "" { didSet { if exclude != oldValue { regenerate() } } }
+
+    // Passphrase
+    public var words: Int = 6 { didSet { if words != oldValue { regenerate() } } }
+    public var separator = "-" { didSet { if separator != oldValue { regenerate() } } }
+    public var capitalize = false { didSet { regenerate() } }
+    public var addDigit = false { didSet { regenerate() } }
+
+    /// The candidate as the core gave it (UTF-8).
+    public private(set) var password = Data()
+    /// The strength of the candidate.
+    public private(set) var strength: StrengthEstimate?
+    /// The generator's own entropy for these settings, in bits (what an attacker who knows
+    /// the settings faces).
+    public private(set) var entropyBits: Double = 0
+    /// True when the settings allow no character at all.
+    public private(set) var settingsInvalid = false
+
+    public static let lengthRange = 4...128
+    public static let wordRange = 3...20
+
+    @ObservationIgnored private let services: SessionServices?
+
+    init(services: SessionServices?) {
+        self.services = services
+        regenerate()
+    }
+
+    /// A generator with no clipboard (previews, tests).
+    public convenience init() { self.init(services: nil) }
+
+    /// The candidate as text, for display.
+    public var passwordText: String { String(decoding: password, as: UTF8.self) }
+
+    public var profile: PasswordProfile {
+        switch mode {
+        case .characters:
+            .charset(profile: CharsetProfile(
+                length: UInt32(clamping: length.clamped(to: Self.lengthRange)),
+                lower: lower, upper: upper, digits: digits, symbols: symbols,
+                include: "", exclude: exclude, excludeLookalikes: excludeLookalikes,
+                eachClass: true))
+        case .passphrase:
+            .passphrase(profile: PassphraseProfile(
+                words: UInt32(clamping: words.clamped(to: Self.wordRange)),
+                separator: separator, capitalize: capitalize, addDigit: addDigit))
+        }
+    }
+
+    /// Draws a new candidate.
+    public func regenerate() {
+        let profile = profile
+        do {
+            password = try generatePassword(profile: profile)
+            settingsInvalid = false
+            entropyBits = profileEntropy(profile: profile)
+            strength = estimateStrength(password: password)
+        } catch {
+            password = Data()
+            strength = nil
+            entropyBits = 0
+            settingsInvalid = true
+        }
+    }
+
+    /// Copies the candidate with the clipboard rules.
+    public func copy() {
+        guard let services, !password.isEmpty else { return }
+        services.clipboard.copy(secret: password, clearAfter: services.settings.clipboardClearAfter)
+    }
+}
+
+extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
+    }
+}

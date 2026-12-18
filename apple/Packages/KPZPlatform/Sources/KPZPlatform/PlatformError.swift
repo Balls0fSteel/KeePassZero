@@ -2,8 +2,9 @@
 
 import Foundation
 
-/// A failure in an operating-system service. The cases carry no data, so an error can be
-/// logged or shown without exposing a path, a name or a secret.
+/// A failure in an operating-system service. The cases carry no paths, names or values, so
+/// an error can be logged or shown without exposing a secret. The one payload,
+/// `fileChanged`'s snapshot, holds encrypted file bytes and prints as redacted.
 public enum PlatformError: Error, Sendable, Equatable {
     /// The bookmark could not be created or resolved.
     case bookmarkFailed
@@ -24,4 +25,18 @@ public enum PlatformError: Error, Sendable, Equatable {
     case keychainFailed
     /// Not built yet (wave-0 stub).
     case notImplemented
+    /// A save found that the file changed since it was read. Nothing was written; the
+    /// snapshot holds the newer bytes and identity (read in the same coordinated write), so
+    /// the caller can merge them and save again with `snapshot.identity` as expected.
+    case fileChanged(FileSnapshot)
+    /// The file to save over is gone (deleted or moved away since it was read).
+    case fileMissing
+    /// `DatabaseFileWriter.create` found a file already at the target; nothing replaced it.
+    case fileExists
+    /// A save failed at `step`; the original file is untouched unless the step is
+    /// `.replace`, which the system performs atomically.
+    case writeFailed(SaveStep)
+    /// The bytes read back from disk did not pass the caller's verification; nothing was
+    /// replaced.
+    case verifyFailed
 }

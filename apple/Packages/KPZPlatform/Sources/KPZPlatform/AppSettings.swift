@@ -12,7 +12,11 @@ public final class AppSettings {
         case idleLockMinutes, lockOnSleep, lockOnScreenLock, lockOnUserSwitch
         case clipboardSeconds, recentListEnabled, quickUnlockDays, searchProtected
         case blockScreenCapture, quickUnlockDatabases, approvedKdfCosts
+        case autoSave, backupCount
     }
+
+    /// The range `backupCount` is clamped to.
+    public static let backupCountRange = 0...100
 
     /// Lock after this many minutes without input; 0 turns the idle lock off.
     public var idleLockMinutes: Int { didSet { save(.idleLockMinutes, idleLockMinutes) } }
@@ -33,6 +37,16 @@ public final class AppSettings {
     /// Keep windows out of screenshots and screen sharing.
     public var blockScreenCapture: Bool {
         didSet { save(.blockScreenCapture, blockScreenCapture) }
+    }
+    /// Save shortly after each edit and before lock, tab close and quit.
+    public var autoSave: Bool { didSet { save(.autoSave, autoSave) } }
+    /// Backups kept per database (0 turns backups off); clamped to `backupCountRange`.
+    public var backupCount: Int {
+        didSet {
+            let clamped = Self.clampBackupCount(backupCount)
+            if clamped != backupCount { backupCount = clamped }
+            save(.backupCount, backupCount)
+        }
     }
 
     /// The one per-database quick-unlock registry (D13, D20): which databases (recent-list
@@ -71,6 +85,8 @@ public final class AppSettings {
         quickUnlockDays = int(.quickUnlockDays, 7)
         searchProtected = bool(.searchProtected, false)
         blockScreenCapture = bool(.blockScreenCapture, false)
+        autoSave = bool(.autoSave, true)
+        backupCount = Self.clampBackupCount(int(.backupCount, 10))
         let table = defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
         var records: [UUID: TimeInterval] = [:]
         for (key, value) in table {
@@ -137,6 +153,10 @@ public final class AppSettings {
     /// The clipboard delay as a Duration, or nil when clearing is off.
     public var clipboardClearAfter: Duration? {
         clipboardSeconds > 0 ? .seconds(clipboardSeconds) : nil
+    }
+
+    private static func clampBackupCount(_ count: Int) -> Int {
+        min(max(count, backupCountRange.lowerBound), backupCountRange.upperBound)
     }
 
     private func save(_ key: Key, _ value: some Any) {

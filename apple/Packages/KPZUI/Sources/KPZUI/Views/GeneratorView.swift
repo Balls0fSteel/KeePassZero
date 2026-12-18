@@ -1,0 +1,167 @@
+// The password generator (UX.md, Generator): a popover in the entry editor and a window
+// of its own (Window > Password Generator).
+
+import KPZCore
+import SwiftUI
+
+/// The generator's controls, candidate and strength. `use` adds a "Use Password" button
+/// (entry editor); without it the view offers Copy only.
+public struct GeneratorView: View {
+    @Bindable var model: GeneratorModel
+    var use: ((Data) -> Void)?
+
+    public init(model: GeneratorModel, use: ((Data) -> Void)? = nil) {
+        self.model = model
+        self.use = use
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker(selection: $model.mode) {
+                Text(L("Characters")).tag(GeneratorModel.Mode.characters)
+                Text(L("Passphrase")).tag(GeneratorModel.Mode.passphrase)
+            } label: {
+                Text(L("Kind"))
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            candidate
+            StrengthMeter(estimate: model.strength)
+
+            Form {
+                switch model.mode {
+                case .characters: characterControls
+                case .passphrase: passphraseControls
+                }
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+
+            HStack {
+                Button(action: model.regenerate) {
+                    Label(L("Generate Again"), systemImage: "arrow.clockwise")
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                Spacer()
+                Button(action: model.copy) { Text(L("Copy")) }
+                    .disabled(model.password.isEmpty)
+                if let use {
+                    Button { use(model.password) } label: { Text(L("Use Password")) }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(model.password.isEmpty)
+                }
+            }
+        }
+        .padding()
+        .frame(minWidth: 380)
+    }
+
+    private var candidate: some View {
+        Group {
+            if model.settingsInvalid {
+                Text(L("Choose at least one kind of character."))
+                    .foregroundStyle(.secondary)
+            } else {
+                // Not selectable: copying goes through the clipboard rules (SECURITY_DESIGN.md).
+                Text(model.passwordText)
+                    .font(.system(.title3, design: .monospaced))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.6)
+                    .accessibilityLabel(Text(L("Generated password")))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+    }
+
+    @ViewBuilder private var characterControls: some View {
+        LabeledContent {
+            HStack {
+                Slider(
+                    value: Binding(
+                        get: { Double(model.length) },
+                        set: { model.length = Int($0.rounded()) }),
+                    in: Double(GeneratorModel.lengthRange.lowerBound)...Double(GeneratorModel.lengthRange.upperBound))
+                .accessibilityLabel(Text(L("Length")))
+                Stepper(value: $model.length, in: GeneratorModel.lengthRange) {
+                    Text(verbatim: "\(model.length)").monospacedDigit().frame(minWidth: 28, alignment: .trailing)
+                }
+                .accessibilityLabel(Text(L("Length")))
+            }
+        } label: {
+            Text(L("Length"))
+        }
+        Toggle(isOn: $model.upper) { Text(L("Capital letters (A–Z)")) }
+        Toggle(isOn: $model.lower) { Text(L("Small letters (a–z)")) }
+        Toggle(isOn: $model.digits) { Text(L("Digits (0–9)")) }
+        Toggle(isOn: $model.symbols) { Text(L("Symbols (!@#…)")) }
+        Toggle(isOn: $model.excludeLookalikes) { Text(L("Avoid look-alikes (l, 1, O, 0…)")) }
+        TextField(text: $model.exclude) { Text(L("Never use")) }
+    }
+
+    @ViewBuilder private var passphraseControls: some View {
+        Stepper(value: $model.words, in: GeneratorModel.wordRange) {
+            Text(L("Words: \(model.words)"))
+        }
+        TextField(text: $model.separator) { Text(L("Separator")) }
+        Toggle(isOn: $model.capitalize) { Text(L("Capitalize words")) }
+        Toggle(isOn: $model.addDigit) { Text(L("Add a digit")) }
+    }
+}
+
+/// A bar and a word for a strength estimate.
+public struct StrengthMeter: View {
+    var estimate: StrengthEstimate?
+
+    public init(estimate: StrengthEstimate?) { self.estimate = estimate }
+
+    public var body: some View {
+        let level = estimate.map { Self.level($0.rating) } ?? 0
+        HStack(spacing: 8) {
+            Gauge(value: Double(level), in: 0...5) { EmptyView() }
+                .gaugeStyle(.accessoryLinearCapacity)
+                .tint(Self.color(level))
+                .frame(maxWidth: 160)
+                .accessibilityHidden(true)
+            if let estimate {
+                Text(Self.name(estimate.rating))
+                    .font(.callout)
+                Text(L("\(Int(estimate.bits.rounded())) bits"))
+                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(L("Strength")))
+        .accessibilityValue(estimate.map { Text(Self.name($0.rating)) } ?? Text(verbatim: ""))
+    }
+
+    static func level(_ rating: StrengthRating) -> Int {
+        switch rating {
+        case .veryWeak: 1
+        case .weak: 2
+        case .fair: 3
+        case .strong: 4
+        case .veryStrong: 5
+        }
+    }
+
+    static func color(_ level: Int) -> Color {
+        switch level {
+        case ...2: .red
+        case 3: .orange
+        default: .green
+        }
+    }
+
+    static func name(_ rating: StrengthRating) -> LocalizedStringResource {
+        switch rating {
+        case .veryWeak: L("Very weak")
+        case .weak: L("Weak")
+        case .fair: L("Fair")
+        case .strong: L("Strong")
+        case .veryStrong: L("Very strong")
+        }
+    }
+}
