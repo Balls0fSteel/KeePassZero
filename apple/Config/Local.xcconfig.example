@@ -28,3 +28,8 @@ BUNDLE_ID_PREFIX = org.example.keepasszero
 // is signed sandboxed with the group (both lines). Needs the signed entitlements above.
 // KPZ_BROWSER_GROUP = $(KPZ_APP_GROUP)
 // KPZ_PROXY_ENTITLEMENTS = App-macOS/KeePassZeroProxy-Signed.entitlements
+
+// Support purchase (D26): the in-app purchase product IDs from App Store Connect, separated
+// by spaces (tips and/or a support subscription). Leave empty for a build without a Support
+// section. These are fake examples; use your own IDs.
+// KPZ_SUPPORT_PRODUCTS = org.example.keepasszero.tip.small org.example.keepasszero.tip.large org.example.keepasszero.support.monthly

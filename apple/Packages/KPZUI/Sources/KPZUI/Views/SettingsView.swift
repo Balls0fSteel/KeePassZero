@@ -9,9 +9,11 @@ public struct SettingsView: View {
     #if os(macOS)
         let browser: BrowserBridge?
     #endif
+    let support: SupportModel?
 
-    public init(settings: AppSettings) {
+    public init(settings: AppSettings, support: SupportModel? = nil) {
         self.settings = settings
+        self.support = support
         #if os(macOS)
             self.browser = nil
         #endif
@@ -19,8 +21,9 @@ public struct SettingsView: View {
 
     #if os(macOS)
         /// With the Browser tab (M8): `browser` is the app's browser support.
-        public init(settings: AppSettings, browser: BrowserBridge) {
+        public init(settings: AppSettings, browser: BrowserBridge, support: SupportModel? = nil) {
             self.settings = settings
+            self.support = support
             self.browser = browser
         }
     #endif
@@ -69,6 +72,11 @@ public struct SettingsView: View {
                     }
                 }
             #endif
+            if let support, support.isAvailable {
+                Tab(L("Support"), systemImage: "heart") {
+                    SupportSettings(model: support)
+                }
+            }
         }
         .frame(width: 480, height: 580)
     }

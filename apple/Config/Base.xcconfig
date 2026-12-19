@@ -36,6 +36,10 @@ KPZ_APP_GROUP = $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX)
 // variable, and the app reports that browser support needs a team-signed build.
 KPZ_BROWSER_GROUP =
 KPZ_PROXY_ENTITLEMENTS =
+// Support purchase (D26): space-separated in-app purchase product IDs, passed to Info.plist as
+// KPZSupportProducts. Empty: the app has no Support section. The real IDs live in
+// Local.xcconfig, not here.
+KPZ_SUPPORT_PRODUCTS =
 ENABLE_HARDENED_RUNTIME = YES
 DEAD_CODE_STRIPPING = YES
 
