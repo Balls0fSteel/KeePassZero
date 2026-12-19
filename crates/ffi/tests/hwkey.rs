@@ -354,3 +354,85 @@ fn a_device_error_makes_the_next_save_check_again() {
     dev.plug();
     save(&v).unwrap();
 }
+
+fn no_renew() -> SaveOptions {
+    SaveOptions {
+        renew_kdf_seed: false,
+        ..SaveOptions::default()
+    }
+}
+
+/// R1: the recovery copy of unsaved edits is written without the device.
+#[test]
+fn a_no_renew_save_needs_no_device_after_open() {
+    let dev = Fake::new(SECRET);
+    let first = {
+        let v = new_vault(&dev);
+        save(&v).unwrap()
+    };
+    let v = open(&first, "pw", &dev).unwrap();
+    add_titled(&v);
+    let asked = dev.asked().len();
+    dev.unplug();
+
+    // A normal save still asks the device and fails without it.
+    assert_eq!(
+        v.save(SaveOptions::default(), None).unwrap_err(),
+        VaultError::HardwareKeyMissing
+    );
+    let copy = v.save(no_renew(), None).unwrap();
+    v.verify_saved(copy.clone(), None).unwrap();
+    assert_eq!(
+        dev.asked().len(),
+        asked,
+        "the no-renew save did not ask the device"
+    );
+    assert_eq!(
+        seed_of(&copy),
+        seed_of(&first),
+        "same seed: same key as the file on disk"
+    );
+
+    dev.plug();
+    assert_eq!(titles(&open(&copy, "pw", &dev).unwrap()), 1);
+    // Another edit, again without the device, still works (the copy was verified).
+    dev.unplug();
+    let again = v.save(no_renew(), None).unwrap();
+    assert_eq!(seed_of(&again), seed_of(&first));
+    dev.plug();
+    assert_eq!(titles(&open(&again, "pw", &dev).unwrap()), 1);
+    // And the plugged-in normal save renews the seed as before.
+    let renewed = save(&v).unwrap();
+    assert_ne!(seed_of(&renewed), seed_of(&first));
+}
+
+#[test]
+fn a_no_renew_save_after_a_renewing_save_needs_no_device() {
+    let dev = Fake::new(SECRET);
+    let v = new_vault(&dev);
+    let first = save(&v).unwrap();
+    add_titled(&v);
+    dev.unplug();
+    // Saved once this session (verified): the key is cached, so no device is needed.
+    let copy = v.save(no_renew(), None).unwrap();
+    assert_eq!(seed_of(&copy), seed_of(&first));
+    dev.plug();
+    assert_eq!(titles(&open(&copy, "pw", &dev).unwrap()), 1);
+}
+
+#[test]
+fn a_no_renew_save_without_a_cached_key_still_needs_the_device() {
+    let dev = Fake::new(SECRET);
+    // Created this session and never saved: no key for any KDF yet.
+    let v = new_vault(&dev);
+    add_titled(&v);
+    dev.unplug();
+    assert_eq!(
+        v.save(no_renew(), None).unwrap_err(),
+        VaultError::HardwareKeyMissing
+    );
+    dev.plug();
+    let bytes = v.save(no_renew(), None).unwrap();
+    v.verify_saved(bytes.clone(), None).unwrap();
+    assert_eq!(titles(&open(&bytes, "pw", &dev).unwrap()), 1);
+}

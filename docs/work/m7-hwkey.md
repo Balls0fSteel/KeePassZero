@@ -64,6 +64,15 @@ a real key come later.
   UI thread. Cancellation is the transport's (`HwKeyError::Cancelled`).
 - No new dependencies (hmac, sha1, sha2, zeroize already in the workspace).
 
+## Review fixes R1-R3, R12 (Rust, built)
+
+- R1: `save(renew_kdf_seed: false)` on a hardware-key vault reuses the cached transformed key
+  and stored composite (no device) when the KDF settings are unchanged; the Mac app passes
+  `renewKdfSeed: false` in `keepUnsaved` for hardware-key vaults (Swift half, not done here).
+- R2: process-wide exchange lock in `otp_hid.rs`; waiters poll cancel.
+- R3: `YubiKeyOtp.cancel()` only acts while a `respond` is in flight or waiting.
+- R12: one 2 s budget for the 10 report writes, so an exchange is at most about 17 s.
+
 ## FFI decisions (built)
 
 - The session keeps the base parts (hashed password, hashed key file; slots `BaseA`/`BaseB`

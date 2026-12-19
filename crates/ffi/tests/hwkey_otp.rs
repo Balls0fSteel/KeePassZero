@@ -177,3 +177,81 @@ fn a_missing_device_fails_vault_open_with_the_typed_error() {
         Some(VaultError::HardwareKeyMissing)
     ));
 }
+
+/// R3: a cancel with nothing running is dropped.
+#[test]
+fn cancel_with_nothing_running_is_dropped() {
+    let key = YubiKeyOtp::new(Hid::new(Sim::raw()), 1).unwrap();
+    key.cancel();
+    key.cancel();
+    assert_eq!(key.respond(vec![1; 32]).unwrap().len(), 20);
+    // Also right after an answer (the Cancel button clicked just late).
+    key.cancel();
+    assert_eq!(key.respond(vec![2; 32]).unwrap().len(), 20);
+}
+
+/// R3: a cancel during a touch wait still ends it.
+#[test]
+fn cancel_during_a_touch_wait_is_cancelled() {
+    let mut sim = Sim::raw();
+    sim.touch = Touch::Forever;
+    let key = YubiKeyOtp::new(Hid::new(sim), 1).unwrap();
+    let k2 = key.clone();
+    let h = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        k2.cancel();
+    });
+    assert_eq!(key.respond(vec![1; 32]).unwrap_err(), HardwareKeyError::Cancelled);
+    h.join().unwrap();
+}
+
+/// R2: two key objects on one physical key (one simulator) never interleave reports.
+#[test]
+fn two_objects_on_one_key_do_not_interleave() {
+    let hid = Hid::new(Sim::raw());
+    let a = YubiKeyOtp::new(hid.clone(), 1).unwrap();
+    let b = YubiKeyOtp::new(hid.clone(), 1).unwrap();
+    let want = SoftwareKey::new(b"slot-one-secret-0123");
+    let mut handles = Vec::new();
+    for (n, key) in [(1u8, a), (2u8, b)] {
+        let want = want.respond(&[n; 32]).unwrap();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..15 {
+                assert_eq!(key.respond(vec![n; 32]).unwrap(), want.as_bytes().to_vec());
+            }
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(hid.sim.violations(), 0);
+    assert_eq!(hid.sim.frames_ok(), 30);
+}
+
+/// R2: a caller waiting for another exchange can be cancelled, and sends nothing.
+#[test]
+fn a_waiter_for_the_exchange_lock_can_be_cancelled() {
+    let mut busy = Sim::raw();
+    busy.touch = Touch::Forever;
+    let holder = YubiKeyOtp::new(Hid::new(busy), 1).unwrap();
+    let hid = Hid::new(Sim::raw());
+    let waiter = YubiKeyOtp::new(hid.clone(), 1).unwrap();
+
+    let h2 = holder.clone();
+    let holding = std::thread::spawn(move || h2.respond(vec![1; 32]));
+    std::thread::sleep(Duration::from_millis(150)); // the holder has the lock, waits for a touch
+    let w2 = waiter.clone();
+    let waiting = std::thread::spawn(move || w2.respond(vec![2; 32]));
+    std::thread::sleep(Duration::from_millis(150));
+    let t = Instant::now();
+    waiter.cancel();
+    assert_eq!(waiting.join().unwrap().unwrap_err(), HardwareKeyError::Cancelled);
+    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(
+        hid.sim.written().is_empty(),
+        "the cancelled waiter never touched the key"
+    );
+
+    holder.cancel();
+    assert_eq!(holding.join().unwrap().unwrap_err(), HardwareKeyError::Cancelled);
+}

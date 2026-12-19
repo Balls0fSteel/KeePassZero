@@ -197,6 +197,15 @@ impl State {
     }
 }
 
+/// Give `to` the seed (AES-KDF) or salt (Argon2) of `from`, when both are the same family.
+fn copy_seed(to: &mut Kdf, from: &Kdf) {
+    match (to, from) {
+        (Kdf::Aes { seed: a, .. }, Kdf::Aes { seed: b, .. }) => *a = *b,
+        (Kdf::Argon2 { salt: a, .. }, Kdf::Argon2 { salt: b, .. }) => a.clone_from(b),
+        _ => {}
+    }
+}
+
 fn as_cached(keys: &[([u8; 32], Key32)]) -> Vec<CachedKey<'_>> {
     keys.iter()
         .map(|(fingerprint, transformed)| CachedKey {
@@ -389,24 +398,78 @@ impl Vault {
     /// A hardware-key save: ask the device for the response to the renewed seed, derive,
     /// serialize. Nothing changes in the session before the device has answered, so a
     /// missing device fails the call with the edits still in memory.
+    ///
+    /// **Without the device** (R1): with `renew_kdf_seed: false`, when the session still
+    /// holds the transformed key of the vault's current KDF whose response is in the
+    /// stored composite (`composite_fp`, and the key kept from the last read or save), the
+    /// save reuses both and never asks the device. This is what writes the encrypted
+    /// recovery copy of unsaved edits at lock time when the key is unplugged or nobody can
+    /// touch it. Why it cannot write a wrong key: the stored composite and the transformed
+    /// key are the ones that opened the file on disk (or, after a save of this session, the
+    /// ones that save wrote, verified with `verify_saved`), the seed does not change, so the
+    /// copy opens with exactly the credentials and key that open the main file. The open
+    /// proof is not consulted because no response is produced, so nothing can differ from
+    /// the open-time answer; a no-renew save that finds no such cached key (a database made
+    /// this session and never saved, credentials just changed, another KDF) asks the device
+    /// as before and fails with its error when it is missing.
     fn save_hardware(
         &self,
         options: &SaveOptions,
         token: &kpz_kdbx::CancelToken,
     ) -> Result<Vec<u8>, VaultError> {
         for _ in 0..SAVE_ATTEMPTS {
-            let (base, device, kdf, epoch, to_check) = self.with(|s| {
+            let (base, device, kdf, epoch, to_check, reuse) = self.with(|s| {
                 s.vault.check_savable(options.allow_upgrade)?;
                 let hw = s.hw.as_ref().ok_or(VaultError::Internal)?;
                 let to_check = if hw.proof_checked { None } else { hw.proof.clone() };
-                Ok((
-                    s.hw_base(),
-                    hw.device.clone(),
-                    s.vault.header().kdf.clone(),
-                    s.key_epoch,
-                    to_check,
-                ))
+                let mut kdf = s.vault.header().kdf.clone();
+                // The header holds the base settings; the seed that is current is the one
+                // of the last save or read (`composite_fp`). Settings edited since (another
+                // KDF fingerprint with that seed) need a new response.
+                let reuse = match (options.renew_kdf_seed, hw.composite_fp) {
+                    (false, Some(fp)) => [&s.pending_kdf, &s.file_kdf]
+                        .into_iter()
+                        .flatten()
+                        .find(|k| k.fingerprint() == fp)
+                        .and_then(|current| {
+                            let mut same = kdf.clone();
+                            copy_seed(&mut same, current);
+                            (same.fingerprint() == fp).then_some((same, fp))
+                        })
+                        .and_then(|(same, fp)| {
+                            s.cached()
+                                .into_iter()
+                                .find(|(f, _)| *f == fp)
+                                .map(|(_, key)| (same, key))
+                        }),
+                    _ => None,
+                };
+                let reuse = reuse.map(|(same, key)| {
+                    kdf = same;
+                    key
+                });
+                Ok((s.hw_base(), hw.device.clone(), kdf, s.key_epoch, to_check, reuse))
             })?;
+            if let Some(key) = reuse {
+                kdf.check()?;
+                let derived = DerivedKey::from_parts(kdf, key);
+                drop(base);
+                let saved = self.with_mut(|s| {
+                    if s.key_epoch != epoch {
+                        return Ok(None);
+                    }
+                    let bytes = s.vault.save_derived(&derived, options.allow_upgrade)?;
+                    // Same KDF and key as before: Composite, composite_fp and the proof
+                    // state are unchanged.
+                    s.keys.set(Slot::Pending, derived.transformed());
+                    s.pending_kdf = Some(derived.kdf().clone());
+                    Ok(Some(bytes))
+                })?;
+                if let Some(bytes) = saved {
+                    return Ok(bytes);
+                }
+                continue;
+            }
             // Before the first save of the session, and after any device error: the device
             // must repeat its open-time answer, else a save would re-key the file (outside
             // the lock: a touch may be awaited).

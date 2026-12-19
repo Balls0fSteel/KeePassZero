@@ -104,9 +104,14 @@ pub struct OtpHidKey<R: FeatureReports> {
     cancel: Arc<AtomicBool>,
     timeout: Duration,
     poll: Duration,
-    /// One exchange at a time: two would interleave their reports.
-    busy: Mutex<()>,
 }
+
+/// One exchange at a time in the whole process (R2): every `OtpHidKey`, whatever its
+/// transport object, may talk to the same physical key (one per unlock attempt, one per
+/// open database, and the OS shares the HID handle), and two exchanges would interleave
+/// their reports. A person has one touch at a time anyway. Waiting for it polls the
+/// instance's cancel flag, so a cancelled waiter returns `Cancelled` and never starts.
+static EXCHANGE: Mutex<()> = Mutex::new(());
 
 impl<R: FeatureReports> std::fmt::Debug for OtpHidKey<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -126,7 +131,6 @@ impl<R: FeatureReports> OtpHidKey<R> {
             cancel,
             timeout: Duration::from_secs(15),
             poll: Duration::from_millis(20),
-            busy: Mutex::new(()),
         }
     }
 
@@ -167,9 +171,8 @@ impl<R: FeatureReports> OtpHidKey<R> {
         let _ = self.reports.set_feature(&r);
     }
 
-    /// Wait until the device takes the next report (write flag clear).
-    fn wait_write_ready(&self) -> Result<(), HwKeyError> {
-        let deadline = Instant::now() + self.timeout.min(Duration::from_secs(2));
+    /// Wait until the device takes the next report (write flag clear), or `deadline`.
+    fn wait_write_ready(&self, deadline: Instant) -> Result<(), HwKeyError> {
         loop {
             self.check_cancel()?;
             let r = self.get()?;
@@ -184,6 +187,8 @@ impl<R: FeatureReports> OtpHidKey<R> {
     }
 
     fn write_frame(&self, frame: &[u8; FRAME_LEN]) -> Result<(), HwKeyError> {
+        // One budget for all 10 reports (R12), not one per report.
+        let deadline = Instant::now() + self.timeout.min(Duration::from_secs(2));
         for seq in 0..REPORTS_PER_FRAME {
             let mut report = Zeroizing::new([0u8; REPORT_LEN]);
             let chunk = frame
@@ -196,7 +201,7 @@ impl<R: FeatureReports> OtpHidKey<R> {
                 continue;
             }
             report[FLAGS] = SLOT_WRITE_FLAG | (seq as u8 & SEQUENCE_MASK);
-            self.wait_write_ready()?;
+            self.wait_write_ready(deadline)?;
             self.reports.set_feature(&report)?;
         }
         Ok(())
@@ -246,6 +251,23 @@ impl<R: FeatureReports> OtpHidKey<R> {
         }
     }
 
+    /// Take the process-wide exchange lock, polling the cancel flag while another exchange
+    /// runs. The wait is not part of this exchange's own time budget; it is at most the
+    /// others' (each is bounded, see [`ChallengeResponse::respond`] below) and cancel ends
+    /// it within one poll.
+    fn lock_exchange(&self) -> Result<std::sync::MutexGuard<'static, ()>, HwKeyError> {
+        loop {
+            self.check_cancel()?;
+            match EXCHANGE.try_lock() {
+                Ok(g) => return Ok(g),
+                // A panic in another exchange cannot have left the device in a state this
+                // exchange depends on: it resets first.
+                Err(std::sync::TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => self.pause(),
+            }
+        }
+    }
+
     fn exchange(&self, challenge: &[u8]) -> Result<Response, HwKeyError> {
         if challenge.is_empty() || challenge.len() > PAYLOAD_LEN {
             return Err(HwKeyError::UnsupportedChallenge);
@@ -271,8 +293,12 @@ impl<R: FeatureReports> OtpHidKey<R> {
 }
 
 impl<R: FeatureReports> ChallengeResponse for OtpHidKey<R> {
+    /// One whole exchange under the process-wide lock. Time once the lock is held: at most
+    /// 2 s for writing the 10 reports (one budget) plus `timeout` (15 s by default) for the
+    /// response including the touch, so about 17 s; cancel is checked every poll (20 ms).
+    /// A waiter for the lock adds the others' time, but a cancel ends the wait.
     fn respond(&self, challenge: &[u8]) -> Result<Response, HwKeyError> {
-        let _guard = self.busy.lock().map_err(|_| HwKeyError::BadResponse)?;
+        let _guard = self.lock_exchange()?;
         let result = self.exchange(challenge);
         // Done or failed: the device must not keep a half-read response or half a frame.
         self.reset();

@@ -368,6 +368,29 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   nothing is written. A database created in the session takes its proof from its first save.
   Limit: a device swapped between two saves with no error in between is not noticed until the
   next session or error; a touch-required key asks one extra touch before the first save.
+- **Locking with unsaved edits (R1).** The encrypted recovery copy of unsaved edits must not
+  need the key: `save` with `renew_kdf_seed: false` on a hardware-key session reuses the
+  transformed key and stored composite of the current KDF (the seed of the file as read or of
+  the last save, if the KDF settings are unchanged) and never asks the device. That copy opens
+  with the same credentials and key as the file on disk (same seed: D18's renewal is skipped
+  on purpose, as for Touch ID). A session with no such key (database created this session and
+  not yet saved, credentials just changed, KDF settings edited and not saved) still asks the
+  device and fails with its error; the app then refuses the lock and says why. Ordinary
+  saves still renew the seed and ask.
+- **One exchange at a time (R2).** A process-wide lock covers a whole challenge-response over
+  the OTP interface, for every `OtpHidKey` object (one per unlock attempt and per open
+  database share one physical key and one OS handle). A waiting call polls its cancel flag and
+  returns `Cancelled` without sending anything. Two exchanges therefore cannot interleave
+  reports in this process. Not covered: another program using the same key. The save-time
+  response is not re-asked after the save (that would be one more touch per save): the lock
+  removes the only known way to get a wrong but well-formed response, and `OpenProof` guards
+  the first save against another device; a flaky key's wrong answer with a valid CRC would
+  still be written. Hand check: two tabs on one key, many saves, reopen each file.
+- **Cancel (R3).** `YubiKeyOtp.cancel()` ends an exchange that runs or waits for the lock; with
+  nothing running it is dropped and does not cancel the next one.
+- **Time (R12).** One exchange takes at most about 17 s once it has the lock: 2 s for writing
+  the 10 reports together and 15 s for the response including the touch. Cancel is checked
+  every 20 ms. A call waiting for the lock adds the other exchange's time.
 - The challenge is the 32-byte KDF seed or salt. An Argon2 salt of another length is refused
   (`Unsupported`): the convention is unverified there (M7 hand check).
 - The YubiKey transport is shared (`kpz_hwkey::OtpHidKey`): the platforms only send and
