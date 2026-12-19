@@ -591,6 +591,27 @@ private func openPlain(_ k: KeyApp) async throws -> (DatabaseSession, URL) {
     session.lock()
 }
 
+@MainActor
+@Test func lockingWithUnsavedEditsWorksWithTheKeyUnplugged() async throws {
+    let key = FakeKey(secret: "demo-secret")
+    let url = try keyDatabase(key: key, password: "demo-pass")
+    let k = KeyApp(key: key)
+    k.t.app.services.backupStore = { BackupStore(root: url.deletingLastPathComponent().appending(path: "B")) }
+    k.t.app.settings.autoSave = false
+    let session = k.t.app.open(url: url)
+    session.unlockForm.hardwareKey.isOn = true
+    session.unlockForm.password = "demo-pass"
+    await session.unlock()
+    let editor = try #require(session.editor)
+    let root = try #require(try editor.vault.groups().first).id
+    _ = try editor.apply(.addEntry(groupId: root))
+    key.setPlugged(false)
+    // The save fails without the key; the recovery copy does not need it, so the lock
+    // completes and the edit is kept.
+    #expect(await session.lockSavingFirst())
+    #expect(session.editor == nil)
+}
+
 // MARK: - Weak key derivation (D27)
 
 @MainActor

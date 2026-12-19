@@ -552,9 +552,15 @@ public final class DatabaseEditor {
     }
 
     /// Keeps the current state as an encrypted copy beside the backups, verified.
+    ///
+    /// A hardware-key database keeps the file's seed here, so the copy is written with the
+    /// key that opened the file and the device is not asked: a lock must work with the key
+    /// unplugged or untouched (review R1). Only a database never saved, or one whose key
+    /// or KDF changed since its last save, still needs the device, and then the lock is
+    /// refused with the reason, as before.
     private func keepUnsaved() async -> Bool {
         let vault = vault
-        let options = SaveOptions(allowUpgrade: true, renewKdfSeed: true)
+        let options = SaveOptions(allowUpgrade: true, renewKdfSeed: !usesHardwareKey)
         guard let store = services.backupStore(),
             let bytes = try? await offMain({ try vault.save(options: options, cancel: nil) })
         else { return false }
