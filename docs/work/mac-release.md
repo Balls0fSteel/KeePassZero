@@ -56,7 +56,7 @@ signing metadata, account details and test logs outside Git.
 - [x] Export compliance answered for build 2 with no distribution in France.
   Apple reports Ready for Beta Testing. Verified the internal group includes
   build 2 and no other builds.
-- [ ] Confirm intended internal testers and invite them. No invitations sent.
+- [x] Both approved testers invited. App Store Connect confirmed both invitations.
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
   with disposable databases. Test upgrade with the next build.

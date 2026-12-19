@@ -58,10 +58,14 @@ class Tests(unittest.TestCase):
 
     def test_all_pages_no_placeholders_and_nav(self):
         d, out = built([])
-        for name in ("index.html", "download.html", "privacy.html", "404.html"):
+        for name in ("index.html", "download.html", "privacy.html", "support.html", "donate.html", "404.html"):
             text = (out / name).read_text()
             self.assertNotIn("{{", text)
             self.assertNotIn("<script", text)
+        support = (out / "support.html").read_text()
+        self.assertIn('href="support.html" aria-current="page">Support</a>', support)
+        self.assertIn('href="donate.html">Donate</a>', support)
+        self.assertIn('href="https://github.com/example/KeePassZero/issues"', support)
         self.assertIn('href="download.html" aria-current="page"', (out / "download.html").read_text())
         self.assertIn('href="/KeePassZero/css/style.css"', (out / "404.html").read_text())
         self.assertTrue((out / ".nojekyll").exists())

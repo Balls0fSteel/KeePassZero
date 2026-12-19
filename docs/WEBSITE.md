@@ -10,6 +10,8 @@ repository by `.github/workflows/pages.yml`. English only for now.
 | `site/index.html` | What KeePassZero is; status "before 1.0", no dates |
 | `site/download.html` | Mac (Mac App Store, not released yet, D21); Windows edition table (D25), the newest release's files, `Get-FileHash` check, SmartScreen note |
 | `site/privacy.html` | The app collects and sends nothing (D1); the site sets no cookies; GitHub hosts it. This is the Store listings' privacy policy URL |
+| `site/support.html` | Mac beta installation, safe troubleshooting, TestFlight feedback and GitHub Issues |
+| `site/donate.html` | Optional donations, separate from product support |
 | `site/404.html` | Not-found page (links are made root-relative at build time) |
 | `site/css/style.css`, `site/img/` | One stylesheet (light and dark); the Mac app icon's PNGs (no metadata) |
 | `site/partials/` | Header and footer, inserted into every page |
@@ -53,8 +55,11 @@ Nothing deploys until the owner pushes to a public repository.
    and add the tag rule `v*` (release events run on the release's tag).
 4. Run the `Pages` workflow once (Actions > Pages > Run workflow). The site address is
    shown in the deploy job and in Settings > Pages.
-5. Use `<site address>privacy.html` as the privacy policy URL in Partner Center and App
-   Store Connect.
+5. Check the deployed pages before setting listing links. Use the GitHub Pages root for
+   marketing, `privacy.html` for the privacy policy and `support.html` for user help.
+   Before public submission, add approved public contact details to the support page
+   per [Apple’s support URL requirements](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/).
+   Review purchase disclosures again if the app enables purchases.
 
 The site then rebuilds on pushes to `main` that touch `site/`, and when a release is
 published, edited or deleted.

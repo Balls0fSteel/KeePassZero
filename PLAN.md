@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_224308_1797716588
+Updated: 2026-12-19_224611_1797716771
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -26,7 +26,7 @@ and [release checklist](docs/work/mac-release.md). Local checks pass
 universal Release archive). Hosted CI awaits an authorized push.
 
 1. Mac TestFlight 0.1 (2) is ready for beta testing in the private internal
-   group. Confirm tester accounts before inviting them. Keep France out of
+   group. Both testers invited. Install from TestFlight. Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill and open each synthetic copy once.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
@@ -50,7 +50,8 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
-0b. **Before going public:** enable GitHub Pages (`docs/WEBSITE.md`); check that the PayPal
+0b. **Before going public:** enable [GitHub Pages](docs/WEBSITE.md), confirm public support
+   contact details and set the listing URLs. Check that the PayPal
    link is the one wanted for KeePassZero; App Store Connect products
    for the Mac Support pane (`docs/work/support-purchase.md`).
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?

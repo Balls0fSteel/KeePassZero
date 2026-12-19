@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_224611_1797716771: Internal testers and project website
+
+- Verified both requested TestFlight invitations for Mac 0.1 (2).
+- Selected the project’s GitHub Pages site for listing links. Added a support
+  page with beta instructions and safe reporting guidance, separated donations
+  from help and clarified the current beta has no purchases.
+
 ## 2026-12-19_224308_1797716588: Mac beta ready for internal testing
 
 - After the owner answered export compliance, Apple marked 0.1 (2) ready
