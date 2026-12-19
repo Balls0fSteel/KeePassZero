@@ -2,14 +2,36 @@
 # Offline checks for a universal Mac Release build. Never print signing identifiers.
 set -euo pipefail
 fail() { echo "Bundle check failed: $1" >&2; exit 1; }
-[[ $# == 2 ]] || fail "expected --local or --team and a path to the app"
-case "$1" in --local|--team) ;; *) fail "invalid mode" ;; esac
+[[ $# == 2 ]] || fail "expected --local, --team or --internal and a path to the app"
+case "$1" in --local|--team|--internal) ;; *) fail "invalid mode" ;; esac
 app="$2"
 extension="$app/Contents/PlugIns/KeePassZeroAutoFill.appex"
 scratch=$(mktemp -d)
-trap 'rm -f "$scratch/app" "$scratch/extension"; rmdir "$scratch"' EXIT
+trap 'rm -f "$scratch/app" "$scratch/extension" "$scratch/profile"; rmdir "$scratch"' EXIT
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
 info() { plist "$1/Contents/Info.plist" "$2"; }
+# Xcode export can leave a valid development signature on a resource
+# bundle. Verify the actual signing leaf against the enclosing profile.
+check_internal_signing() {
+    local bundle=$1 kind=$2 leaf requirement
+    security cms -D -i "$bundle/Contents/embedded.provisionprofile" >"$scratch/profile" 2>/dev/null ||
+        fail "$kind profile decode"
+    [[ $(plist "$scratch/$kind" com.apple.security.get-task-allow) != true ]] || fail "$kind debug permission"
+    leaf=$(plutil -extract DeveloperCertificates.0 raw "$scratch/profile" |
+        base64 -D | shasum | awk '{print $1}') || fail "$kind distribution certificate"
+    # codesign certificate requirements identify a certificate by its SHA-1 fingerprint.
+    requirement="certificate leaf = H\"$leaf\""
+    codesign -dvv "$bundle" 2>&1 | grep '^Authority=Apple Distribution:' >/dev/null ||
+        fail "$kind distribution identity"
+    codesign --verify --strict -R="$requirement" "$bundle" 2>/dev/null || fail "$kind profile signer"
+    codesign --verify --strict -R="$requirement" "$bundle/Contents/Resources/KPZUI_KPZUI.bundle" 2>/dev/null ||
+        fail "$kind UI resource signer"
+    if [[ $kind == app ]]; then
+        [[ $(info "$bundle" TFInternalTestingOnly) == true ]] || fail "internal testing flag"
+        codesign --verify --strict -R="$requirement" "$bundle/Contents/Helpers/keepasszero-proxy" 2>/dev/null ||
+            fail "browser helper signer"
+    fi
+}
 for kind in app extension; do
     bundle="${!kind}"
     [[ -d "$bundle" ]] || fail "missing $kind"
@@ -23,8 +45,9 @@ for kind in app extension; do
     for capability in network.client network.server; do
         [[ $(plist "$scratch/$kind" "com.apple.security.$capability") != true ]] || fail "$kind network"
     done
-    if [[ $1 == --team ]]; then
+    if [[ $1 != --local ]]; then
         [[ -s "$bundle/Contents/embedded.provisionprofile" ]] || fail "$kind profile"
+        if [[ $1 == --internal ]]; then check_internal_signing "$bundle" "$kind"; fi
     fi
 done
 id=$(info "$app" CFBundleIdentifier)
@@ -44,7 +67,7 @@ for item in Passwords Passkeys OneTimeCodes; do
     key="NSExtension:NSExtensionAttributes:ASCredentialProviderExtensionCapabilities:Provides$item"
     [[ $(info "$extension" "$key") == true ]] || fail "$item capability"
 done
-if [[ $1 == --team ]]; then
+if [[ $1 != --local ]]; then
     [[ "$id" != org.example.* ]] || fail "placeholder identifier"
     for key in com.apple.security.application-groups keychain-access-groups; do
         group=$(plist "$scratch/app" "$key:0")

@@ -19,9 +19,9 @@ signing metadata, account details and test logs outside Git.
 - [x] Icon assets and ad-hoc Release archive. Verify with
   `tools/check-mac-bundle.sh --local <app>`. Use `--team` on a universal
   development build to additionally check profiles and shared groups.
-- [ ] Resolve the current signing failure. Both Debug and Release reported
-  `errSecInternalComponent` signing the UI resource bundle. Confirm access
-  to the development key locally, then repeat signed build and live AutoFill.
+- [x] Development signing restored for the universal Release archive. The
+  Mac app, AutoFill extension and browser helper passed signature checks.
+  Live AutoFill still needs a tester.
 - [ ] Run hosted CI after an authorized push and review every job.
 - [ ] Review memory limits, deep nesting, stale copies of sensitive data, backup
   failure behavior, simultaneous edits and merge refusals. Repeat whole-app
@@ -32,6 +32,37 @@ signing metadata, account details and test logs outside Git.
   host installation, pairing, revocation, per-site consent and login saving.
 - [ ] Reconcile notices and licence texts with the shipping dependency graph.
   Validate the [Mac guide](../MAC-GUIDE.md) against the shipping UI.
+
+## First Mac internal beta
+
+- [x] Create the macOS record and a private internal group with manual build
+  selection. Use the existing distribution and installer identities and a
+  separate Mac App Store profile for the app and AutoFill.
+- [x] Archive 0.1 (2) from the source corresponding to `9f2033c` with Apple Distribution signing from
+  the start. Use separate profile specifiers per target in a private
+  configuration. Set `CURRENT_PROJECT_VERSION` for both targets. Export with
+  `testFlightInternalTestingOnly` enabled and automatic version management
+  off. Check `TFInternalTestingOnly` in the packaged app, both version
+  numbers, nested signatures, sandbox and absence of debug permissions.
+- [x] Validate the signed package with Apple. Keep the staging directory
+  private but use `umask 022` when archiving and exporting. Owner-only
+  profiles or signature resources in the payload cause validation error 90255.
+- [x] Expand the exported installer with `pkgutil --expand-full` into
+  a fresh private directory and run `tools/check-mac-bundle.sh --internal`
+  on the extracted app. Build 1 passed initial validation but failed Apple
+  processing with ITMS-90284. Both UI resource bundles had retained their
+  development signatures. Check the signers against each embedded profile.
+- [x] Apple processed build 2 as valid and internal only. Testing notes added.
+- [ ] Account holder to complete export compliance. The app includes
+  encryption outside Apple's operating system for KeePass file storage.
+  Do not assume an exemption based on offline use.
+- [ ] Once eligible, assign build 2 to the internal group and invite only
+  approved testers. Apple refused assignment while compliance was pending.
+- [ ] Install from TestFlight on macOS 26 or later. Run the
+  [first session](../MANUAL-TESTS.md)
+  with disposable databases. Test upgrade with the next build.
+- [ ] Use a new build number and a separate distribution export for any
+  external testing or App Store submission. Obtain approval first.
 
 ## Mac App Store only
 

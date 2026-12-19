@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_130034_1797681634
+Updated: 2026-12-19_222743_1797715663
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -25,10 +25,10 @@ and [release checklist](docs/work/mac-release.md). Local checks pass
 (489 Rust plus 8 release, 14 + 61 + 166 Swift, eight fuzz targets, ad-hoc
 universal Release archive). Hosted CI awaits an authorized push.
 
-1. Restore development signing access. The earlier signed build registered
-   AutoFill, but current Debug and Release attempts stop with
-   `errSecInternalComponent` signing the UI resource bundle. Rebuild and check
-   the team-signed app, enable AutoFill and open each synthetic copy once.
+1. Mac TestFlight 0.1 (2) is valid and internal only. Complete export compliance
+   before assigning the build to the private group and inviting approved testers.
+   See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
+   Enable AutoFill and open each synthetic copy once.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.

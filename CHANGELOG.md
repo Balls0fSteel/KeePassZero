@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_222743_1797715663: First processed Mac TestFlight build
+
+- Created the macOS record and a private internal group. Apple processed
+  0.1 (2) as valid for internal testing only. Added synthetic-data test
+  notes. Export compliance blocks group assignment. No invitations sent.
+- Fixed package permissions and archived with distribution signing from
+  the start. Re-signing at export had left both UI bundles development
+  signed in build 1, which passed validation but failed processing.
+- Added an offline `--internal` check for the packaged app, extension,
+  resource bundles and browser helper against the embedded profiles.
+  It rejected build 1 and passed build 2. Existing local and team checks
+  also passed on the development archive.
+
 ## 2026-12-19_130034_1797681634: Keyed snapshots; second review pass on Windows hardware keys (R13-R21)
 
 - **FFI.** `edit_snapshot` and `merged_for_save` now work for hardware-key vaults. The

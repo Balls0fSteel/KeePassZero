@@ -30,8 +30,8 @@ by the owner.
 
 ## Mac
 
-- [ ] Fix signing (`errSecInternalComponent` on the UI resource bundle). Only the
-  owner's keychain can do this.
+- [x] Verify Release signing and validate the first internal Mac package
+  with Apple. See the [TestFlight checklist](mac-release.md#first-mac-internal-beta).
 - [ ] Owner hand checks M4, M5, M6; provider trials (OneDrive first, then Google Drive,
   Dropbox, two-device iCloud, Nextcloud); desktop KeePassXC fixtures.
 - [x] M7 transport: USB HID over the OTP interface (D27), `com.apple.security.device.usb`, spike
