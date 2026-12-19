@@ -2,6 +2,34 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_102434_1797672274: Store-version guide, project website, funding by donations (D26), Mac Support pane
+
+- **Windows Store-version guide.** "About the Microsoft Store version" shows once at the
+  first start and again from File > About the Store version, never in the portable
+  edition. It explains the missing browser extension and that app data lives inside the
+  app (removed on uninstall, databases untouched), advises backups and checking Recover
+  before uninstall, and says both editions can be installed. Setting
+  `store_guide_shown`. VM (worker): 193 client tests 4 of 4, clippy, release build. Mac:
+  572 tests, 129 client tests, fmt, Clippy. The modal itself has not been seen on screen.
+- **Website** (`site/`, GitHub Pages): Home, Download, Privacy,
+  Support and 404, with no scripts, cookies or outside requests. `site/build.py`
+  (standard library) fills the repository, site address and the newest release's Windows
+  links at build time, and says "No release yet" until then. Its tests pass, and the link
+  test now also refuses any outside `src`. `docs/WEBSITE.md` has the owner's one-time
+  GitHub setup. It is not live until the owner pushes and enables Pages.
+- **D26:** KeePassZero is free, with nothing locked, and funded by donations through
+  GitHub Sponsors and PayPal: `.github/FUNDING.yml`, the README and the Support page.
+  These links are an owner-approved exception to the no-account-names rule (`AGENTS.md`).
+  The Apple apps offer optional App Store support purchases instead of donation links.
+  The Windows apps carry no donation link.
+- **Mac Support pane** (`SupportStore`, `SupportModel`, `SupportView`): StoreKit 2 tips or
+  a support subscription that unlock nothing, one tab in Settings, hidden while
+  `KPZ_SUPPORT_PRODUCTS` (in `Local.xcconfig`) is empty. StoreKit is untouched until the
+  user first opens the pane. A local `Support.storekit` file uses fake IDs. Swift
+  15/77/193 tests pass; unsigned `xcodebuild` succeeds. Sandbox and the owner's App Store
+  Connect steps remain (`docs/work/support-purchase.md`).
+- The Windows VM remained in use by another test.
+
 ## 2026-12-19_091950_1797668390: Store edition of the Windows client (D25)
 
 The owner chose separate storage for the Microsoft Store edition.

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_091950_1797668390
+Updated: 2026-12-19_102434_1797672274
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -49,6 +49,9 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
+0b. **Before going public:** enable GitHub Pages (`docs/WEBSITE.md`); check that the PayPal
+   link is the one wanted for KeePassZero; App Store Connect products
+   for the Mac Support pane (`docs/work/support-purchase.md`).
 0a. **Windows, from the wave 7 review:** settings and recent files sit in roaming
    `%APPDATA%`, so database paths can roam to a domain server; move them to
    `%LOCALAPPDATA%`? Should the database settings form warn below a KDF floor (it allows

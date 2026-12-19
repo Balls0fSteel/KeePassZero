@@ -293,7 +293,8 @@ other KeePass app: the file must still be the one that was read before it is rep
 and otherwise the change is merged (D11).
 
 The difference is stated plainly in the Store listing, on the download page and in the
-app: in Settings, under File > Browser integration, and in the Recover status line.
+app: a guide at the first start (again under File > About the Store version), in Settings,
+under File > Browser integration, and in the Recover status line.
 
 **Why:** the owner chose separate storage (2026-12-19). Asking for a restricted capability
 only to share AppData with the portable edition is not worth a certification risk, and a
