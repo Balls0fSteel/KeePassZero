@@ -324,3 +324,33 @@ App Store activity at all. The Windows apps carry no donation link (the website 
 **Why:** the owner offers the app for free and asks for voluntary support, as agreed
 on 2026-12-19. **Turned down:** a paid app or paid
 features; donation links inside the Apple apps.
+
+## D27: Hardware keys over the YubiKey OTP HID interface; Windows settings stay local; a weak-KDF warning
+
+Refines D15 (not superseded) and settles question 0a of the wave 7 review.
+
+**Hardware-key transport.** Both apps talk to the key's OTP interface (the keyboard-class
+HID interface of a Yubico device, vendor 0x1050) with 8-byte HID feature reports. The whole
+HMAC-SHA1 challenge-response exchange is in Rust (`kpz_hwkey::otp_hid`, FFI `YubiKeyOtp`
+over a foreign `HidReports`), checked against Yubico's BSD-licensed `yubikey-personalization`
+code. The platforms only move raw reports: IOKit (`YubiKeyHID` in KPZPlatform) on the Mac,
+`HidD_SetFeature` and `HidD_GetFeature` on Windows. The Mac app gains the sandbox
+entitlement `com.apple.security.device.usb`, and macOS will probably ask for Input
+Monitoring at the first open of the key. Nothing touches the HID system until the user
+chooses a hardware key. The smart-card (CCID) path is left for later: it avoids that prompt
+but needs a second protocol framing and depends on the key's firmware.
+
+**Windows settings.** Settings and recent files move from roaming `%APPDATA%` to
+`%LOCALAPPDATA%\KeePassZero`, where Windows Hello and the browser manifests already are,
+so database paths do not roam to a domain server. An existing roaming file is moved once
+and removed only after the copy reads back.
+
+**Weak KDF.** `kpz_core::kdf_floor` names settings below a floor: Argon2 below 32 MiB or
+below 2 passes, AES-KDF below 100,000 rounds. The defaults are above it. The apps warn and
+ask for confirmation; they never refuse, because opening and keeping another app's
+database must keep working.
+
+**Why:** one tested protocol for every platform, and the platform layer stays thin (D15).
+Local settings keep file paths on the machine (owner, 2026-12-19). A warning, not a
+refusal, follows D4: we do not stand between the user and their own file (owner,
+2026-12-19). **Turned down:** CCID first; a refusal below the floor; roaming settings.
