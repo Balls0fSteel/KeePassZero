@@ -289,7 +289,8 @@ the result. Leave real databases out of the test folder.
   Check long names and that warnings and action buttons remain visible.
 - [ ] Copy synthetic values. Check the clipboard expiry (30 seconds by default), lock and exit. Replace
   the clipboard text before expiry and confirm the replacement survives.
-  Check Win+V and clipboard sync on a test account.
+  Check Win+V and clipboard sync on a test account: a copied password must not appear in Win+V
+  history (turn history on first) and must not sync to a second device.
 - [ ] Try sleep, Windows lock, switching accounts and idle time-out
   during browsing, unlock and editing. Expect a fresh unlock, cleared
   fields and a pending copy for changed edits. If **Draft may be lost**
@@ -464,7 +465,9 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
   defaults to No; Yes replaces it; Remove afterwards removes ours and leaves KeePassXC's key alone if
   it is registered again.
 - [ ] **Pair.** Unlock a database, click the extension's Connect: a question appears over that
-  window: "Asked by: chrome" (the browser), a fingerprint, a name box and Deny focused. Enter denies;
+  window: "Asked by: Unverified program" plus the file name on a second line (a browser from
+  a signed installer shows its product name, for example "Google Chrome"; a catalog-signed or unsigned
+  one is unverified), a fingerprint, a name box and Deny focused. Enter denies;
   Pair connects. Deny gives an error in the extension and stores nothing.
 - [ ] **Fill.** On a site with a saved login: consent shows the site; Allow fills; Deny does not.
 - [ ] **Save a login.** Submit a new login in the browser: consent (save), then the status says

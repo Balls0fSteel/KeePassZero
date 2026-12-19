@@ -580,9 +580,14 @@ pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Nex
 
 /// A default name for a new pairing: the browser that asked, if it is a plain name.
 pub fn default_pairing_name(asked_by: &str) -> String {
-    let name: String = asked_by.chars().filter(|c| !c.is_control()).take(40).collect();
+    // An unverified program's file name is its own claim: never a default name (R5).
+    let first_line = asked_by.lines().next().unwrap_or_default();
+    let name: String = first_line.chars().filter(|c| !c.is_control()).take(40).collect();
     let name = name.trim();
-    if name.is_empty() || name == super::browser::UNKNOWN_PROCESS {
+    if name.is_empty()
+        || name == super::browser::UNKNOWN_PROCESS
+        || name == super::browser::UNVERIFIED_PROGRAM
+    {
         "Browser".to_owned()
     } else {
         name.to_owned()
@@ -1518,6 +1523,7 @@ mod tests {
             "Browser"
         );
         assert_eq!(default_pairing_name("  \u{7}"), "Browser");
+        assert_eq!(default_pairing_name("Unverified program\nchrome.exe"), "Browser");
     }
 
     fn ask() -> Ask {

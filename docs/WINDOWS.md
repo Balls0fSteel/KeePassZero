@@ -18,7 +18,9 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
 4. Use the copy buttons for a username, password or time-based code. A password
    is fetched on demand. Copied text expires after 30 seconds if still owned by
    this window (the time is a [setting](#settings-recent-files-and-windows)).
-   Windows history and sync exclusion is requested before copying.
+   Win+V history and cloud clipboard sync are opted out of in the same step as the copy
+   (`CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard` set to 0, besides
+   `ExcludeClipboardContentFromMonitorProcessing`).
    Other clipboard utilities may still capture text.
 5. Press Ctrl+L or Escape to lock. Minimizing, session lock or disconnect,
    suspend and five minutes without input (a setting) also trigger locking. Lock before
@@ -587,6 +589,18 @@ on Allow or Pair says yes; Enter, Escape, the close box, two minutes without an 
 window locking, closing or running out of idle time, or the browser leaving all refuse. A
 window never locks silently under a question: the question is refused first. Limits as on the
 Mac: 8 clients, one open question per connection, 4 open questions overall.
+
+**Who is asking.** "Asked by" shows the parent program's product name only when its
+executable has a valid embedded Authenticode signature (`WinVerifyTrust`, no revocation or
+network lookup) and the parent started before the proxy; the name comes from the signed
+file's version resource, never from a command line. Otherwise it reads "Unverified program"
+with the file name on a second line (and the default pairing name is "Browser"). Programs
+signed only by catalog count as unverified.
+
+**Idle connections.** A client that sends no complete frame for 60 s before its first
+completed request, or 10 min after one, is disconnected (a watchdog looks every 0.5 s). When
+all 8 slots are taken, a new client replaces the one that has waited longest for its next
+frame; clients busy with a question are not replaced.
 
 **Edits from the browser** (a new login, a pairing) change the open vault outside the edit form.
 They are saved through the normal verified path (`saving::Flush`: encrypt, recovery copy, replace
