@@ -6,8 +6,8 @@
 //! again (`session::check_cost`), so the form refuses them first.
 use super::saving::SettingsChange;
 use kpz_ffi::{
-    CipherKind, DatabaseSettings, GroupInfo, KdfSettings, UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY,
-    UNUSUAL_ARGON2_WORK, VaultInfo,
+    CipherKind, DatabaseSettings, GroupInfo, KdfSettings, KdfWeakness, UNUSUAL_AES_ROUNDS,
+    UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, VaultInfo, kdf_settings_weakness,
 };
 
 #[cfg(windows)]
@@ -283,6 +283,60 @@ pub fn build(current: &Current, f: &Fields) -> Result<SettingsChange, String> {
     })
 }
 
+/// The inline warning for key derivation below the floor (D27), the same words as the Mac.
+pub fn weakness_text(weakness: KdfWeakness) -> &'static str {
+    match weakness {
+        KdfWeakness::LowMemory => {
+            "Less than 32 MiB of memory makes guessing the password much cheaper for an attacker. Use 64 MiB or more."
+        }
+        KdfWeakness::FewIterations => {
+            "Fewer than 2 iterations makes guessing the password cheaper for an attacker. Use 2 or more."
+        }
+        KdfWeakness::FewRounds => {
+            "Fewer than 100,000 rounds makes guessing the password much cheaper for an attacker. Use millions."
+        }
+    }
+}
+
+/// The settings form's weak-key-derivation rule (D27): a **new** weak setting is shown as a
+/// warning and needs the same Save pressed a second time (`warned` remembers what was warned
+/// about); it is never refused. Settings that are unchanged (an already-weak file that keeps
+/// them) pass at once: the note on the form already says so.
+pub fn weak_gate(
+    warned: &mut Option<KdfSettings>,
+    current: &KdfSettings,
+    requested: Option<&KdfSettings>,
+) -> Result<(), String> {
+    let Some(requested) = requested.filter(|r| *r != current) else {
+        return Ok(());
+    };
+    let Some(weakness) = kdf_settings_weakness(*requested) else {
+        *warned = None;
+        return Ok(());
+    };
+    if warned.as_ref() == Some(requested) {
+        return Ok(());
+    }
+    *warned = Some(*requested);
+    Err(format!(
+        "{} Press Save again to keep these numbers anyway.",
+        weakness_text(weakness)
+    ))
+}
+
+/// The line about the key derivation settings the database has now: what the form says
+/// about the floor, and a warning when the file is already below it (never a question).
+pub fn kdf_note(current: &KdfSettings) -> String {
+    let base = "Key derivation: higher numbers slow every unlock, for you and for an attacker. Change the numbers when you change the algorithm. Limits: Argon2 8 to 512 MiB, AES-KDF at least 10000 rounds. Below 32 MiB, 2 iterations (Argon2) or 100,000 rounds (AES-KDF) you are warned.";
+    match kdf_settings_weakness(*current) {
+        Some(weakness) => format!(
+            "{base} This database is already below that: {} It stays as it is unless you change it.",
+            weakness_text(weakness)
+        ),
+        None => base.to_owned(),
+    }
+}
+
 /// Everything below the root that a group can move into: not itself, nothing under
 /// it, not its parent (no change), and nothing in or under the recycle bin. The id and an
 /// indented label of each, in tree order.
@@ -357,7 +411,11 @@ pub fn empty_bin_text(items: u64) -> String {
 // ---------------------------------------------------------------- form
 
 #[cfg(windows)]
-thread_local! { static CURRENT: std::cell::RefCell<Option<Current>> = const { std::cell::RefCell::new(None) }; }
+thread_local! {
+    static CURRENT: std::cell::RefCell<Option<Current>> = const { std::cell::RefCell::new(None) };
+    /// The weak key derivation the form has already warned about.
+    static WARNED: std::cell::RefCell<Option<KdfSettings>> = const { std::cell::RefCell::new(None) };
+}
 
 #[cfg(windows)]
 fn fields_of(a: &Answers) -> Fields<'_> {
@@ -401,13 +459,17 @@ pub fn ask_settings(owner: windows_sys::Win32::Foundation::HWND, current: Curren
             initial: s.recycle_bin_enabled,
         },
         edit("Versions kept per entry", {
-            if s.history_max_items < 0 { String::new() } else { s.history_max_items.to_string() }
+            if s.history_max_items < 0 {
+                String::new()
+            } else {
+                s.history_max_items.to_string()
+            }
         }),
-        edit("History size per entry (MiB)", history_size_text(s.history_max_size)),
-        Item::Note(
-            "Key derivation: higher numbers slow every unlock, for you and for an attacker. Change the numbers when you change the algorithm. Limits: Argon2 8 to 512 MiB, AES-KDF at least 10000 rounds."
-                .into(),
+        edit(
+            "History size per entry (MiB)",
+            history_size_text(s.history_max_size),
         ),
+        Item::Note(kdf_note(&current.kdf)),
         Item::Combo {
             label: "Key derivation function".into(),
             items: KDF_NAMES.map(String::from).to_vec(),
@@ -423,9 +485,15 @@ pub fn ask_settings(owner: windows_sys::Win32::Foundation::HWND, current: Curren
         },
     ];
     CURRENT.with_borrow_mut(|c| *c = Some(current));
+    WARNED.with_borrow_mut(|w| *w = None);
     let answers = form::run(owner, "Database settings", items, "Save", |a| {
         CURRENT
-            .with_borrow(|c| c.as_ref().map(|c| build(c, &fields_of(a)).map(|_| ())))
+            .with_borrow(|c| {
+                c.as_ref().map(|c| {
+                    let change = build(c, &fields_of(a))?;
+                    WARNED.with_borrow_mut(|w| weak_gate(w, &c.kdf, change.kdf.as_ref()))
+                })
+            })
             .unwrap_or(Err("Cannot read the settings.".into()))
     });
     let current = CURRENT.with_borrow_mut(Option::take);
@@ -717,5 +785,60 @@ mod tests {
             custom_icon_count: 0,
             duplicate_uuid_count: 0,
         }
+    }
+
+    fn argon(memory_mib: u64, iterations: u64) -> KdfSettings {
+        KdfSettings::Argon2id {
+            memory: memory_mib << 20,
+            iterations,
+            parallelism: 2,
+        }
+    }
+
+    #[test]
+    fn a_new_weak_setting_is_warned_about_once_and_then_allowed_never_refused() {
+        let current = argon(64, 3);
+        let mut warned = None;
+        // A strong change and an unchanged form pass at once.
+        assert!(weak_gate(&mut warned, &current, None).is_ok());
+        assert!(weak_gate(&mut warned, &current, Some(&argon(128, 3))).is_ok());
+        assert!(weak_gate(&mut warned, &current, Some(&current)).is_ok());
+        // 8 MiB: warned (with the words of the Mac), then the same numbers pass.
+        let weak = argon(8, 3);
+        let text = weak_gate(&mut warned, &current, Some(&weak))
+            .err()
+            .unwrap_or_default();
+        assert!(text.contains("Less than 32 MiB") && text.contains("Save again"));
+        assert!(weak_gate(&mut warned, &current, Some(&weak)).is_ok());
+        // Different weak numbers are warned about again; so is 1 iteration.
+        let one = argon(64, 1);
+        assert!(weak_gate(&mut warned, &current, Some(&one)).is_err());
+        assert!(weak_gate(&mut warned, &current, Some(&one)).is_ok());
+        // AES-KDF below 100,000 rounds.
+        let aes = KdfSettings::AesKdf { rounds: 20_000 };
+        let text = weak_gate(&mut warned, &current, Some(&aes))
+            .err()
+            .unwrap_or_default();
+        assert!(text.contains("100,000 rounds"));
+        assert!(weak_gate(&mut warned, &current, Some(&aes)).is_ok());
+        // Going strong again clears the memory: weak numbers are asked about again after that.
+        assert!(weak_gate(&mut warned, &current, Some(&argon(128, 3))).is_ok());
+        assert!(weak_gate(&mut warned, &current, Some(&weak)).is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_already_weak_keeps_its_settings_without_a_question_but_with_a_note() {
+        let current = argon(8, 1);
+        let mut warned = None;
+        assert!(weak_gate(&mut warned, &current, Some(&current)).is_ok());
+        assert!(weak_gate(&mut warned, &current, None).is_ok());
+        let note = kdf_note(&current);
+        assert!(note.contains("already below") && note.contains("stays as it is"));
+        // A healthy file gets the floor stated and no accusation.
+        let good = kdf_note(&argon(64, 3));
+        assert!(good.contains("you are warned") && !good.contains("already below"));
+        // The preview's own limits still stand: they refuse numbers it cannot open.
+        assert!(parse_kdf(0, "4", "3", "2").is_err());
+        assert!(parse_kdf(0, "8", "1", "2").is_ok());
     }
 }

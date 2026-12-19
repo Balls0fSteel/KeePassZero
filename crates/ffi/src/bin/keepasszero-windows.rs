@@ -47,6 +47,9 @@ mod hello;
 #[path = "windows/history.rs"]
 mod history;
 #[cfg(any(windows, test))]
+#[path = "windows/hwkey.rs"]
+mod hwkey;
+#[cfg(any(windows, test))]
 #[path = "windows/instances.rs"]
 mod instances;
 #[cfg(windows)]

@@ -176,9 +176,26 @@ Browsers talk to the unlocked window you used last; a locked window never answer
 
 ## Hardware keys
 
-*This section is being added. YubiKey challenge-response support is being built; the steps
-for unlocking, creating and changing the master key with a hardware key will appear here
-when it ships.*
+KeePassZero supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the
+same setup KeePassXC uses. The key is a second part of the master key: with it the database
+cannot be opened without the key plugged in, and nobody, including KeePassZero, can open a
+database whose key and other secrets are lost.
+
+- **Unlock.** Tick **Use a hardware key** on the unlock screen (it is off by default and the
+  app does not look at USB devices until you tick it). Pick the key and the slot (slot 2 is
+  the usual one) and use **Refresh** after plugging in. Type the password if the database has
+  one, press Unlock and touch the key if it blinks. **Cancel key wait** ends the wait. The
+  slot is remembered for that database (a path and a slot number only, and only while
+  **Remember recent database files** is on). Windows Hello is not used with a hardware key.
+- **New database.** Tick **Also protect it with a hardware key**. The password and key file are
+  then optional, and you confirm that losing the key loses the database.
+- **Change master key.** Add a key, keep it, replace it or remove it. Removing it needs a
+  password or key file to remain.
+- **Saving** asks for a touch each time (the status line says so) and does not freeze the
+  window. If the key is unplugged the save fails, says why and keeps your edits; plug it in and
+  save again. **Locking never waits for a touch:** unsaved edits are kept in an encrypted
+  recovery copy that needs the same password and key.
+- Exactly one YubiKey should be attached for new databases and key changes.
 
 ## Settings
 
@@ -191,6 +208,8 @@ File > **Settings…** (Ctrl+,) applies to every open window at once:
 - **Remember recent database files**. Turning it off clears the list.
 - **Browser support** (portable edition).
 - **Unlock with Windows Hello after a password unlock**.
+- **At start**: show the recent files, or reopen the databases that were open (each one locked).
+  It needs **Remember recent database files**.
 
 Settings hold numbers, switches and database locations only: never a password, key file
 name or entry. Locking when the Windows session locks, disconnects or suspends is always on.

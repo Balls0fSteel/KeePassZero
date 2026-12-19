@@ -197,8 +197,8 @@ upgrading a 3.1 file.
 - **Change master key…** takes a new password twice and a key file choice, as
   above. Blank password with no key file is refused. The previous version stays
   in Backups and still opens with the old key. The window goes on with the new
-  key and offers the new key file at the next unlock. Hardware-key databases
-  are refused. Quick unlock does not exist on Windows yet; when it does, it must
+  key and offers the new key file at the next unlock. For a hardware-key
+  database the form can keep, replace or remove the key (see Hardware keys). Quick unlock does not exist on Windows yet; when it does, it must
   forget the stored material after a key change.
 - **Database settings…** edits the name, description, default user name,
   recycle bin on or off and the history limits (versions per entry, size per
@@ -388,6 +388,33 @@ our dialogs take their Cancel path, which empties masked boxes and their undo bu
 and message boxes are closed by a timer on their owner (a message box closes as No, the safe
 answer). The queued lock then runs. Anything typed into the form is not kept (it never reached
 the vault); a save that is already running continues as it did.
+
+## Hardware keys
+
+`hwkey.rs` talks to a YubiKey in challenge-response mode through the HID feature reports of
+its keyboard interface, using the shared `kpz-hwkey` protocol through the FFI `HidReports` trait.
+
+- **Enumeration** (`SetupDiGetClassDevsW`, HID class): every interface is probed with access 0
+  (no read or write rights, so Windows' exclusive keyboard interfaces do not matter). Kept:
+  vendor 0x1050, usage page 1, usage 6. Several interfaces of one device are listed once; two
+  keys with the same name get "(2)". Nothing is enumerated until the user ticks the box or opens
+  a database remembered as using a key.
+- **Open:** read and write first, access 0 as fallback (feature reports go through anyway).
+- **Framing:** `HidD_SetFeature` / `HidD_GetFeature` with a 9-byte buffer: report ID 0 and the
+  8-byte report. Buffers are wiped after use; a wrong length is an error. A Win32 error of
+  2, 6, 31, 55 or 1167 (gone, bad handle, not working, unavailable, not connected) means "no
+  key"; anything else is a failed exchange.
+- **Remembered:** `settings.json` `hardware_keys`: path and slot only (at most 50, newest
+  first, cleared with the recent list).
+- **Live vault design.** The FFI refuses `edit_snapshot` and `merged_for_save` for hardware-key
+  vaults, so the client edits the open vault itself: `write_copy` returns the same `Arc<Vault>`
+  after the browser link is quiet, a failed write rolls back with `undo()`, and an outside change
+  is merged with `reconcile_file`. A failed key-credentials change on such a vault cannot be
+  rolled back. If the key is missing when the file changes outside, the update reports the key
+  and the watch is not restarted until the next unlock. A browser-originated save of a keyed
+  vault asks for a touch. The cleaner fix is an FFI change so snapshots work with a key.
+- **Weak key derivation (D27).** The Database settings form warns once on Save (same words as
+  the Mac) and passes the second time; it never refuses.
 
 ## Short file errors
 
