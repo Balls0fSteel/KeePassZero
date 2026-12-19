@@ -502,6 +502,11 @@ the portable exe.
   Browser integration shows the same explanation in a message box instead of the dialog. No named
   pipe exists (`Get-ChildItem \\.\pipe\ | Where Name -like '*keepasszero*'` is empty). A
   `"browser_support": true` copied into the package's settings.json is switched back off at the next launch.
+- [ ] **Store guide.** At the first start of a fresh Store install, "About the Microsoft Store
+  version" appears once, over the visible main window (OK closes it). Restart: it does not appear
+  again (`store_guide_shown` is `true` in settings.json). File > "About the Store version..." opens
+  it again. Locking the session (Win+L) while it is open closes it. In the portable exe there is no
+  such menu item and no guide at any start.
 - [ ] **Recover note.** After Recover... the status line ends with "Backups and drafts are kept inside
   the app and are removed if you uninstall it." The portable exe does not show that line.
 - [ ] **Hello in both editions.** Turn Hello on in the Store edition and in the portable exe (each

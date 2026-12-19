@@ -37,6 +37,8 @@ pub struct Settings {
     pub windows_hello: bool,
     /// Database paths, newest first, at most `RECENT_MAX`.
     pub recent: Vec<String>,
+    /// D25: the Store edition's guide was shown once (never set by the portable edition).
+    pub store_guide_shown: bool,
 }
 
 impl Default for Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             remember_recent: true,
             windows_hello: true,
             recent: Vec::new(),
+            store_guide_shown: false,
         }
     }
 }
@@ -170,6 +173,9 @@ impl Settings {
         if let Some(b) = map.get("windows_hello").and_then(Value::as_bool) {
             self.windows_hello = b;
         }
+        if let Some(b) = map.get("store_guide_shown").and_then(Value::as_bool) {
+            self.store_guide_shown = b;
+        }
         if let Some(Value::Array(items)) = map.get("recent_files")
             && self.remember_recent
         {
@@ -195,6 +201,7 @@ impl Settings {
         extra.insert("browser_support".into(), self.browser_support.into());
         extra.insert("remember_recent".into(), self.remember_recent.into());
         extra.insert("windows_hello".into(), self.windows_hello.into());
+        extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
         extra.insert(
             "recent_files".into(),
             Value::Array(self.recent.iter().cloned().map(Value::from).collect()),
@@ -615,6 +622,22 @@ mod tests {
         assert_eq!(value["zzz"], "keep");
         assert_eq!(value["clipboard_clear_seconds"], 45);
         assert_eq!(value["version"], 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_store_guide_flag_round_trips_and_keeps_other_keys() -> Test {
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        fs::write(&path, br#"{"version":1,"zzz":"keep"}"#)?;
+        let mut store = Store::load(path.clone());
+        assert!(!store.settings.store_guide_shown);
+        store.settings.store_guide_shown = true;
+        store.save()?;
+        let value: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(value["store_guide_shown"], true);
+        assert_eq!(value["zzz"], "keep");
+        assert!(Store::load(path).settings.store_guide_shown);
         Ok(())
     }
 
