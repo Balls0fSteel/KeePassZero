@@ -299,3 +299,27 @@ app: in Settings, under File > Browser integration, and in the Recover status li
 only to share AppData with the portable edition is not worth a certification risk, and a
 private store is what a Store user expects. **Turned down:** `unvirtualizedResources` for
 the app folder and registry; a separate build for the Store.
+
+## D26: Free, funded by donations; support purchases on Apple platforms unlock nothing
+
+KeePassZero is free on every platform and stays free: no paid version, no paid tier,
+nothing locked. Development is funded by voluntary donations through GitHub Sponsors and
+PayPal, linked from `.github/FUNDING.yml`, the README and the website's Support page. These
+two links name the owner's accounts in tracked files, an owner-approved exception to the
+privacy rule in `AGENTS.md`.
+
+Apple's App Store rules restrict links from an app to outside payments, so the Mac and
+iPhone/iPad apps offer optional support purchases through Apple's in-app purchase instead,
+in their own pane in Settings. They unlock nothing. One-time tips and a support
+subscription are both supported; the owner picks the products in App Store Connect (a
+subscription that adds nothing may draw questions at review, so it ships with a review note
+or not at all). The product IDs live in `Local.xcconfig`, and with none set the pane is
+hidden. There is no nag, badge or prompt anywhere else.
+
+D1 still holds for the app itself. StoreKit speaks to Apple through the system, and the
+app touches it only after the user first opens the Support pane; until then there is no
+App Store activity at all. The Windows apps carry no donation link (the website has them).
+
+**Why:** the owner offers the app for free and asks for voluntary support, as agreed
+on 2026-12-19. **Turned down:** a paid app or paid
+features; donation links inside the Apple apps.

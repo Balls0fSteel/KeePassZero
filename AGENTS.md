@@ -94,6 +94,8 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 - Never commit or push secrets or personal details. Keep account names, real names, e-mail
   addresses, locations, machine names and addresses, private paths, signing identifiers and
   unrelated projects out of tracked files and Git metadata.
+  Exception (owner, D26): the GitHub Sponsors and PayPal donation links, in
+  `.github/FUNDING.yml`, `README.md` and `site/donate.html` only.
 - **Real databases never enter the repo.** `.gitignore` blocks `*.kdbx`, `*.kdb`, `*.key`
   and `*.keyx` everywhere except `tests/fixtures/`. Do not force-add one.
 - **Fixtures are synthetic.** Before committing a database made in another app, decrypt it

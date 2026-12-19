@@ -82,8 +82,13 @@ class Tests(unittest.TestCase):
         d, out = built(REL)
         import re
         for p in out.glob("*.html"):
-            for url in re.findall(r'(?:src|href)="(https?://[^"]+)"', p.read_text()):
+            text = p.read_text()
+            # nothing is loaded from another site
+            self.assertEqual(re.findall(r'src="(https?://[^"]+)"', text), [], p.name)
+            # links go only to these places (the PayPal link is the Support page's donation link)
+            for url in re.findall(r'href="(https?://[^"]+)"', text):
                 self.assertTrue(url.startswith(("https://github.com/", "https://docs.github.com/",
+                                                  "https://www.paypal.com/ncp/payment/",
                                                   "https://example.github.io/KeePassZero/")), url)
         d.cleanup()
 

@@ -33,6 +33,12 @@ Mac app first, then iPhone and iPad, then other platforms on the same core. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the milestones and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
 
+## Support
+
+KeePassZero is free, and nothing in it is locked. Its development is paid for by donations:
+[GitHub Sponsors](https://github.com/sponsors/Balls0fSteel) or [PayPal](https://www.paypal.com/ncp/payment/2UDQNM8TGRUA4). On the Mac and
+iPhone, optional support purchases through the App Store do the same; they unlock nothing.
+
 ## Licence
 
 [PolyForm Noncommercial 1.0.0](LICENSE.md). The source is available and free to use, change
