@@ -14,6 +14,7 @@ public struct QuickUnlockToggle: View {
 
     public var body: some View {
         let possible = session.quickUnlockPossible
+        let unavailable = session.usesHardwareKey ? Self.hardwareKey : Self.unavailable
         Toggle(
             L("Use Touch ID for This Database"),
             isOn: Binding(
@@ -21,16 +22,18 @@ public struct QuickUnlockToggle: View {
                 set: { session.setQuickUnlockEnabled($0) })
         )
         .disabled(!possible)
-        .help(Text(possible ? Self.hint : Self.unavailable))
-        .accessibilityHint(Text(possible ? Self.hint : Self.unavailable))
+        .help(Text(possible ? Self.hint : unavailable))
+        .accessibilityHint(Text(possible ? Self.hint : unavailable))
         if !possible {
-            Text(Self.unavailable)
+            Text(unavailable)
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
     }
 
     static let hint = L("Lets Touch ID unlock this database; it starts after an unlock with the password.")
+    static let hardwareKey = L(
+        "Touch ID is not used with a hardware key: the key is asked at every unlock.")
     static let unavailable = L(
         "Touch ID is not available: this Mac has none, or this build is not signed with a team.")
 }

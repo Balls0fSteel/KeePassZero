@@ -87,8 +87,33 @@ The early read-only and build instructions in M4 describe an older build.
 
 ## Later • only when the corresponding build is available
 
-- [ ] **M7.** With a real YubiKey, open a KeePassXC-protected test file, edit,
-  save and reopen there. Check unplug, touch cancellation and wrong key.
+- [ ] **M7, hardware key (Mac, signed build with the USB entitlement, real YubiKey
+  with an HMAC-SHA1 secret in slot 2, test files only).**
+  - First use: turn on "Use a hardware key" in an unlock form. Note whether macOS shows
+    the Input Monitoring prompt (at the first unlock, not at launch or when the toggle is
+    turned on), allow it, and check the unlock then works. Quit and relaunch: no prompt
+    until the toggle is used again.
+  - Deny path: remove KeePassZero from Input Monitoring (or choose Don't Allow). The unlock
+    must say "macOS did not allow KeePassZero to use the hardware key..." with the System
+    Settings path, and succeed after allowing it.
+  - Unplug mid-wait: start an unlock, unplug the key while "Touch your key if it blinks"
+    shows; expect "No hardware key was found" or "did not work", no hang, and a later
+    unlock works after plugging it in. Repeat during a save (edit, Command-S).
+  - Cancel: Cancel during the touch wait, in the unlock form, the save banner, New
+    Database and Change Master Key. Nothing changes; an edit stays unsaved and a later
+    save works.
+  - Open a KeePassXC database protected by a YubiKey (slot 2, "Require touch" on and off):
+    it unlocks with the right password and key, refuses a wrong password, and reopens as
+    pre-set (slot remembered) after a lock. Edit and save, then open the saved file in
+    KeePassXC with the same key and check nothing was lost.
+  - Make a new database here with a key (key alone, then with a password) and open it in
+    KeePassXC. Change Master Key: add, keep, replace (other slot) and remove a key, opening
+    the file in KeePassXC after each.
+  - Touch ID: for a key database the Touch ID toggle is disabled with the reason; the
+    unlock form shows no Touch ID button.
+  - Several keys plugged in: the picker lists them and the chosen one is used.
+  - Record if the first unlock takes one touch and each save one more, and whether the
+    CRC, padding and hash conventions in `docs/work/m7-hwkey.md` held against the real key.
 - [ ] **M8.** In Chrome and Firefox use the unmodified KeePassXC-Browser extension.
   Pair, deny and allow a site, fill, save, revoke, restart and check that existing
   KeePassXC pairing still works. Refusing folder access must be recoverable.

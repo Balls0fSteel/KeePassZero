@@ -57,6 +57,12 @@ public final class DatabaseSession: Identifiable {
     /// by a full unlock, taken from the stored envelope by a quick unlock. Quick-unlock
     /// material is always stored with this date, so its expiry is never renewed (D20).
     @ObservationIgnored private var fullUnlockAt: Date?
+    /// The hardware key of the running unlock attempt (M7); cancelled with it.
+    @ObservationIgnored private var attemptDevice: HardwareKeyDevice?
+    /// The hardware key of the open vault: every save asks it again.
+    @ObservationIgnored private var activeDevice: HardwareKeyDevice?
+    /// Keeps the key service running while the vault holds a key.
+    @ObservationIgnored private var keyHold: HardwareKeyHold?
     /// The tab was closed: the session never unlocks again.
     @ObservationIgnored private(set) var isClosed = false
     /// Told when the remembered key file or the database's bookmark changes (the app
@@ -84,7 +90,7 @@ public final class DatabaseSession: Identifiable {
         self.bookmark = bookmark
         self.keyFileBookmark = keyFileBookmark
         self.services = services
-        self.unlockForm = UnlockModel()
+        self.unlockForm = UnlockModel(hardwareKeys: services.hardwareKeys)
         unlockForm.cancelHandler = { [weak self] in self?.cancelUnlock() }
         prepareForm()
     }
@@ -124,8 +130,10 @@ public final class DatabaseSession: Identifiable {
         unlockForm.password = ""
         guard state == .locked, !isClosed, !Task.isCancelled else { return }
         let rememberKeyFile = unlockForm.rememberKeyFile
+        let device = unlockForm.hardwareKey.makeDevice()
         let token = begin(.password)
         let generation = attempt
+        useForAttempt(device)
         let files = services.files
         await withTaskCancellationHandler {
             do {
@@ -141,10 +149,17 @@ public final class DatabaseSession: Identifiable {
                 let keyData: Data? = if let keyFile { try await files.read(keyFile) } else { nil }
                 try checkCurrent(generation)
                 let credentials = Credentials(
-                    password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
+                    password: password.isEmpty && (keyData != nil || device != nil)
+                        ? nil : Data(password.utf8),
                     keyFile: keyData)
                 let vault = try await offMain {
-                    try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
+                    if let device {
+                        // The key may be asked for a touch: off the main thread.
+                        try Vault.openWithHardwareKey(
+                            bytes: bytes, credentials: credentials, device: device, cancel: token)
+                    } else {
+                        try Vault.open(bytes: bytes, credentials: credentials, cancel: token)
+                    }
                 }
                 try adopt(vault, identity: snapshot.identity, generation: generation)
                 try await finish(generation: generation, token: token, quick: false)
@@ -179,6 +194,7 @@ public final class DatabaseSession: Identifiable {
         library = nil
         vault?.lock()
         vault = nil
+        releaseHardwareKey()
         fullUnlockAt = nil
         if state == .unlocked { services.clipboard.clearIfOurs() }
         state = .locked
@@ -254,6 +270,7 @@ public final class DatabaseSession: Identifiable {
         lock()
         isClosed = true
         unlockForm.canQuickUnlock = false
+        unlockForm.hardwareKey.reset()
     }
 
     // MARK: Quick unlock
@@ -351,6 +368,70 @@ public final class DatabaseSession: Identifiable {
     /// The device, the build and the core can do quick unlock.
     public var quickUnlockPossible: Bool {
         services.quickUnlockStore.isAvailable && services.quickUnlockClient.isSupported
+            && !usesHardwareKey
+    }
+
+    /// This database is opened with a hardware key (remembered, or open now). Touch ID
+    /// quick unlock stays off for it: its saves renew the KDF seed and the key's response
+    /// belongs to one seed (D20, `docs/work/m7-hwkey.md`).
+    public var usesHardwareKey: Bool {
+        activeDevice != nil || services.settings.hardwareKeySlot(for: id) != nil
+    }
+
+    // MARK: Hardware key
+
+    /// Makes `device` (nil: none) the key of the running attempt; the form shows the touch
+    /// prompt while the key is asked.
+    private func useForAttempt(_ device: HardwareKeyDevice?) {
+        attemptDevice = device
+        device?.onAsking { [weak self] asking in
+            guard let self, self.state == .unlocking else { return }
+            self.unlockForm.isWaitingForKey = asking
+        }
+    }
+
+    /// The attempt succeeded: the vault keeps its device (every save asks it), the key
+    /// service stays running for it, and the database is remembered as using a key and
+    /// which slot (never a response).
+    private func adoptAttemptDevice(for vault: Vault) {
+        let uses = (try? vault.usesHardwareKey()) ?? false
+        if uses, let device = attemptDevice {
+            device.onAsking(nil)
+            activeDevice = device
+            attemptDevice = nil
+            if keyHold == nil { keyHold = services.hardwareKeys.hold() }
+            services.settings.setHardwareKeySlot(device.slot, for: id)
+        } else {
+            services.settings.setHardwareKeySlot(nil, for: id)
+            attemptDevice?.onAsking(nil)
+            attemptDevice = nil
+        }
+        unlockForm.isWaitingForKey = false
+    }
+
+    /// The editor changed the database's hardware key (added, replaced or removed it).
+    private func adoptKeyChange(_ device: HardwareKeyDevice?) {
+        let old = activeDevice
+        activeDevice = device
+        if device != nil {
+            if keyHold == nil { keyHold = services.hardwareKeys.hold() }
+            // Touch ID material cannot be made for a hardware-key database.
+            setQuickUnlockEnabled(false)
+        } else {
+            keyHold?.release()
+            keyHold = nil
+        }
+        editor?.setKeyDevice(device)
+        if old !== device { old?.close() }
+    }
+
+    private func releaseHardwareKey() {
+        editor?.setKeyDevice(nil)
+        activeDevice?.onAsking(nil)
+        activeDevice?.close()
+        activeDevice = nil
+        keyHold?.release()
+        keyHold = nil
     }
 
     // MARK: Internals
@@ -407,6 +488,12 @@ public final class DatabaseSession: Identifiable {
 
     private func endAttempt() {
         attempt += 1
+        if let device = attemptDevice {
+            device.cancel()
+            device.onAsking(nil)
+        }
+        attemptDevice = nil
+        unlockForm.isWaitingForKey = false
         cancelToken?.cancel()
         cancelToken = nil
         attemptKind = nil
@@ -481,6 +568,7 @@ public final class DatabaseSession: Identifiable {
         self.vault = vault
         cancelToken = nil
         attemptKind = nil
+        adoptAttemptDevice(for: vault)
         let library = LibraryModel(vault: vault, snapshot: snapshot, services: services)
         self.library = library
         let editor = DatabaseEditor(
@@ -496,7 +584,11 @@ public final class DatabaseSession: Identifiable {
         editor.onSaved = { [weak self, weak vault] credentialsChanged in
             guard let self, let vault, self.vault === vault else { return }
             // Typing the new credentials is a full unlock for the material's expiry (D20).
-            if credentialsChanged { self.fullUnlockAt = self.services.now() }
+            if credentialsChanged {
+                self.fullUnlockAt = self.services.now()
+                // A changed key (added, replaced, removed) is what the next unlock needs.
+                self.services.settings.setHardwareKeySlot(self.activeDevice?.slot, for: self.id)
+            }
             self.storeQuickUnlockMaterial(vault)
             Task { await self.refreshIdentities() }
         }
@@ -505,6 +597,8 @@ public final class DatabaseSession: Identifiable {
             Task { await self.refreshIdentities() }
         }
         editor.grantWriteAccess = { [weak self] url in self?.grantWriteAccess(to: url) ?? false }
+        editor.setKeyDevice(activeDevice)
+        editor.onKeyChanged = { [weak self] device in self?.adoptKeyChange(device) }
         self.editor = editor
         editor.startWatching()
         editor.findKeptChanges()
@@ -529,6 +623,7 @@ public final class DatabaseSession: Identifiable {
     /// dropped silently.
     private func fail(_ error: any Error, generation: Int) {
         guard generation == attempt, state == .unlocking else { return }
+        let denied = attemptDevice?.accessDenied ?? false
         endAttempt()
         state = .locked
         unlockForm.isBusy = false
@@ -536,7 +631,12 @@ public final class DatabaseSession: Identifiable {
             switch error {
             case QuickUnlockError.expired: .quickUnlockExpired
             case QuickUnlockError.refused: .quickUnlockFailed
-            default: UnlockFailure.from(error)
+            default:
+                if let problem = HardwareKeyProblem.from(error, accessDenied: denied) {
+                    .hardwareKey(problem)
+                } else {
+                    UnlockFailure.from(error)
+                }
             }
         unlockForm.show(failure)
         refreshQuickUnlockButton()
@@ -549,6 +649,13 @@ public final class DatabaseSession: Identifiable {
         {
             unlockForm.keyFileURL = resolved.url
             unlockForm.rememberKeyFile = true
+        }
+        // A database remembered as using a hardware key asks for it again (never a response).
+        if !isClosed, let slot = services.settings.hardwareKeySlot(for: id),
+            !unlockForm.hardwareKey.isOn
+        {
+            unlockForm.hardwareKey.slot = slot
+            unlockForm.hardwareKey.isOn = true
         }
         refreshQuickUnlockButton()
     }

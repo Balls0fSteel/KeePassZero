@@ -132,7 +132,7 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cannotMerge):
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
-        case .saveFailed(.writeFailed):
+        case .saveFailed(.writeFailed), .saveFailed(.hardwareKey):
             String(localized: "The passkey could not be saved. The database file is unchanged.", bundle: .module)
         }
     }

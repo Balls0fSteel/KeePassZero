@@ -21,6 +21,8 @@ public final class AppSettings {
         /// M8: let browser extensions (KeePassXC-Browser) use the open database through
         /// the local socket. Off by default (D1, D16).
         case browserSupportEnabled
+        /// M7: which databases are opened with a hardware key, and in which slot (1 or 2).
+        case hardwareKeyDatabases
     }
 
     /// The range `backupCount` is clamped to.
@@ -171,6 +173,21 @@ public final class AppSettings {
         var approved = defaults.dictionary(forKey: Key.approvedKdfCosts.rawValue) ?? [:]
         approved[id.uuidString] = cost
         defaults.set(approved, forKey: Key.approvedKdfCosts.rawValue)
+    }
+
+    /// The YubiKey slot (1 or 2) database `id` was last opened with, or nil when it does not
+    /// use a hardware key. Not secret: an id and a slot number, never a response (M7).
+    public func hardwareKeySlot(for id: UUID) -> Int? {
+        let slot = (defaults.dictionary(forKey: Key.hardwareKeyDatabases.rawValue)?[id.uuidString]
+            as? Int)
+        return slot.flatMap { (1...2).contains($0) ? $0 : nil }
+    }
+
+    /// Remembers that database `id` uses a hardware key in `slot`, or forgets it (nil).
+    public func setHardwareKeySlot(_ slot: Int?, for id: UUID) {
+        var table = defaults.dictionary(forKey: Key.hardwareKeyDatabases.rawValue) ?? [:]
+        if let slot, (1...2).contains(slot) { table[id.uuidString] = slot } else { table[id.uuidString] = nil }
+        defaults.set(table, forKey: Key.hardwareKeyDatabases.rawValue)
     }
 
     /// The quick-unlock lifetime as a time interval (`quickUnlockDays` days).

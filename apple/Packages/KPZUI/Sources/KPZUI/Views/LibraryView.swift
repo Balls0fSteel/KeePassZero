@@ -73,7 +73,7 @@ public struct LibraryView: View {
             if let editor {
                 switch sheet {
                 case .databaseSettings: DatabaseSettingsSheet(editor: editor)
-                case .changeMasterKey: ChangeMasterKeyView(model: ChangeMasterKeyModel(editor: editor))
+                case .changeMasterKey: ChangeMasterKeySheet(editor: editor)
                 }
             }
         }
@@ -158,6 +158,17 @@ struct DatabaseSettingsSheet: View {
             do { model = try DatabaseSettingsModel(editor: editor) } catch { failed = true }
         }
     }
+}
+
+/// The Change Master Key sheet with one model for as long as it is shown.
+private struct ChangeMasterKeySheet: View {
+    @State private var model: ChangeMasterKeyModel
+
+    init(editor: DatabaseEditor) {
+        _model = State(initialValue: ChangeMasterKeyModel(editor: editor))
+    }
+
+    var body: some View { ChangeMasterKeyView(model: model) }
 }
 
 extension SmartList {

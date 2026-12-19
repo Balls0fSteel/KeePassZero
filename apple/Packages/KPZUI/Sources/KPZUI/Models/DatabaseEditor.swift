@@ -9,7 +9,7 @@ import KPZPlatform
 import Observation
 
 /// Why the last save did not happen. No paths or values (AGENTS.md rule 4).
-public enum SaveFailure: Sendable, Equatable {
+public enum SaveFailure: Sendable, Hashable {
     /// The file refuses writing: locked in Finder, or no write permission.
     case readOnly
     /// The file accepts writes but this app was given read access only (a bookmark from
@@ -25,6 +25,8 @@ public enum SaveFailure: Sendable, Equatable {
     case writeFailed
     /// A KDBX 3.1 file needs permission to be written as 4.1.
     case needsUpgrade
+    /// The hardware key could not answer the save (M7): see `HardwareKeyProblem`.
+    case hardwareKey(HardwareKeyProblem)
 }
 
 /// Edits refused while the database is being saved for a lock, tab close or quit.
@@ -101,6 +103,13 @@ public final class DatabaseEditor {
     public var allowUpgrade = false
     /// A lock, tab close or quit is saving: edits are refused until it ends.
     public private(set) var isClosing = false
+    /// True while the hardware key is being asked (a save or a key change): the window shows
+    /// "Touch your key" with a Cancel.
+    public private(set) var isAskingKey = false
+    /// The hardware key this database was opened with (M7); every save asks it again.
+    @ObservationIgnored private(set) var hardwareKeyDevice: HardwareKeyDevice?
+    /// Told when a key change (`changeKey`) put another device in charge (or none).
+    @ObservationIgnored var onKeyChanged: (@MainActor (HardwareKeyDevice?) -> Void)?
 
     @ObservationIgnored let vault: Vault
     /// Browser requests pass this before they reach the vault.
@@ -164,6 +173,41 @@ public final class DatabaseEditor {
         localEdits += 1
         changed()
         return result
+    }
+
+    // MARK: Hardware key
+
+    /// The vault is protected by a hardware key.
+    public var usesHardwareKey: Bool { (try? vault.usesHardwareKey()) ?? false }
+
+    /// Makes `device` the key saves ask (and the one `isAskingKey` follows).
+    func setKeyDevice(_ device: HardwareKeyDevice?) {
+        if hardwareKeyDevice !== device { hardwareKeyDevice?.onAsking(nil) }
+        hardwareKeyDevice = device
+        isAskingKey = false
+        device?.onAsking { [weak self] asking in self?.isAskingKey = asking }
+    }
+
+    /// Ends the wait for a touch (a save asking the key fails with "cancelled"; nothing
+    /// is lost).
+    public func cancelKeyWait() { hardwareKeyDevice?.cancel() }
+
+    /// Sets the new master key including its hardware key as one edit (D15): `device` is
+    /// the key from now on (pass the current `hardwareKeyDevice` to keep it), nil means
+    /// none. The device is asked once, here, off the main thread. Throws the core's error;
+    /// nothing changes then.
+    public func changeKey(credentials: Credentials, device: HardwareKeyDevice?) async throws {
+        guard !isClosing, !discarded else { throw EditorError.closing }
+        let vault = vault
+        let now = services.now()
+        try await offMain {
+            try vault.changeCredentialsWithHardwareKey(
+                credentials: credentials, device: device, nowUnix: now.unixSeconds)
+        }
+        credentialsChanged = true
+        localEdits += 1
+        changed()
+        if device !== hardwareKeyDevice { onKeyChanged?(device) }
     }
 
     // MARK: Undo
@@ -295,6 +339,13 @@ public final class DatabaseEditor {
             } catch VaultError.UpgradeRequired {
                 return fail(.needsUpgrade)
             } catch {
+                if let problem = HardwareKeyProblem.from(
+                    error, accessDenied: hardwareKeyDevice?.accessDenied ?? false)
+                {
+                    return fail(.hardwareKey(problem))
+                }
+                // Only the hardware key can cancel a save (it passes no cancel token).
+                if case VaultError.Cancelled = error { return fail(.hardwareKey(.cancelled)) }
                 return fail(.writeFailed)
             }
             let policy: BackupPolicy?

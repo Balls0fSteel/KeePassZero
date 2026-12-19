@@ -11,6 +11,7 @@ import SwiftUI
 public struct DatabaseSettingsView: View {
     @Bindable var model: DatabaseSettingsModel
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmWeakKdf = false
 
     public init(model: DatabaseSettingsModel) {
         self.model = model
@@ -72,6 +73,17 @@ public struct DatabaseSettingsView: View {
                             Text(L("Rounds: \(model.aesRounds)"))
                         }
                     }
+                    if let weakness = model.kdfWeakness {
+                        Label {
+                            Text(verbatim: weakness.warning)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .accessibilityLabel(Text(L("Warning")))
+                        }
+                        .font(.callout)
+                        .accessibilityElement(children: .combine)
+                    }
                 } header: {
                     Text(L("Encryption"))
                 } footer: {
@@ -91,13 +103,29 @@ public struct DatabaseSettingsView: View {
                 confirmTitle: L("Save"), canConfirm: model.hasChanges && !model.isApplying,
                 isBusy: model.isApplying, cancel: { dismiss() },
                 confirm: {
-                    Task {
-                        if await model.apply() { dismiss() }
+                    if model.needsWeakKdfConfirmation {
+                        confirmWeakKdf = true
+                    } else {
+                        save()
                     }
                 })
         }
+        .confirmationDialog(
+            Text(L("Save with weak key derivation?")), isPresented: $confirmWeakKdf
+        ) {
+            Button(L("Save Anyway"), role: .destructive, action: save)
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(verbatim: model.kdfWeakness?.warning ?? "")
+        }
         .frame(minWidth: 460, idealWidth: 500, minHeight: 560)
         .accessibilityLabel(Text(L("Database Settings")))
+    }
+
+    private func save() {
+        Task {
+            if await model.apply() { dismiss() }
+        }
     }
 }
 
@@ -153,6 +181,7 @@ struct CredentialsFields: View {
 public struct ChangeMasterKeyView: View {
     @Bindable var model: ChangeMasterKeyModel
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmKeyOnly = false
 
     public init(model: ChangeMasterKeyModel) {
         self.model = model
@@ -170,28 +199,76 @@ public struct ChangeMasterKeyView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                Section {
+                    Toggle(L("Protect with a hardware key"), isOn: Binding(get: { model.hardwareKey.isOn }, set: { model.hardwareKey.isOn = $0 }))
+                        .disabled(model.isApplying)
+                        .accessibilityLabel(Text(L("Protect with a hardware key")))
+                    if model.hardwareKey.isOn {
+                        if model.hadHardwareKey {
+                            Toggle(L("Use another key or slot"), isOn: $model.replaceKey)
+                                .disabled(model.isApplying)
+                        }
+                        if !model.hadHardwareKey || model.replaceKey {
+                            HardwareKeyPicker(choice: model.hardwareKey, isLocked: model.isApplying)
+                        }
+                    }
+                } header: {
+                    Text(L("Hardware Key"))
+                } footer: {
+                    Text(hardwareKeyFooter)
+                        .font(.callout)
+                        .foregroundStyle(model.removalLeavesNothing ? Color.red : Color.secondary)
+                }
             }
             .formStyle(.grouped)
-            if model.failed {
+            if model.showsTouchPrompt {
+                TouchPrompt(cancel: model.cancelKeyWait)
+            }
+            if let problem = model.keyProblem {
+                Text(verbatim: problem.message)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal)
+            } else if model.failed {
                 Text(L("The master key could not be changed."))
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             }
             SheetButtons(
                 confirmTitle: L("Change Master Key"),
-                canConfirm: model.form.isComplete && !model.isApplying, isBusy: model.isApplying,
+                canConfirm: model.isComplete && !model.isApplying, isBusy: model.isApplying,
                 cancel: {
-                    model.form.clear()
+                    model.close()
                     dismiss()
                 },
                 confirm: {
-                    Task {
-                        if await model.apply() { dismiss() }
-                    }
+                    if model.isKeyOnly { confirmKeyOnly = true } else { apply() }
                 })
         }
-        .frame(minWidth: 440, minHeight: 340)
+        .confirmationDialog(
+            Text(L("Protect the database with the hardware key alone?")),
+            isPresented: $confirmKeyOnly
+        ) {
+            Button(L("Use the Key Alone"), role: .destructive, action: apply)
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you."))
+        }
+        .onDisappear { model.close() }
+        .frame(minWidth: 440, minHeight: 440)
         .accessibilityLabel(Text(L("Change Master Key")))
+    }
+
+    private var hardwareKeyFooter: LocalizedStringResource {
+        if model.removalLeavesNothing {
+            return L("Removing the hardware key needs a password or a key file, or the database would have no key at all.")
+        }
+        return L("A YubiKey slot set up for challenge-response (HMAC-SHA1). It is asked when you unlock and at every save; touch it when it blinks. Keep a backup key: without it the database cannot be opened.")
+    }
+
+    private func apply() {
+        Task {
+            if await model.apply() { dismiss() }
+        }
     }
 }
 
@@ -203,6 +280,7 @@ public struct NewDatabaseView: View {
     /// Creates the database at the URL; the sheet closes when it returns true.
     let create: @MainActor (URL) async -> Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var confirmKeyOnly = false
 
     public init(
         model: NewDatabaseModel, chooseLocation: @escaping @MainActor (String) async -> URL?,
@@ -230,10 +308,22 @@ public struct NewDatabaseView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                Section {
+                    HardwareKeyControl(choice: model.hardwareKey, isLocked: model.isCreating)
+                } header: {
+                    Text(L("Hardware Key"))
+                } footer: {
+                    Text(L("A YubiKey slot set up for challenge-response (HMAC-SHA1). With it on, a password is optional. Keep a backup key: if you lose the key, the database cannot be opened by anyone, including you."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             .formStyle(.grouped)
+            if model.showsTouchPrompt {
+                TouchPrompt(cancel: model.cancelKeyWait)
+            }
             if let failure = model.failure {
-                Text(Self.message(failure))
+                Self.message(failure)
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             }
@@ -241,27 +331,42 @@ public struct NewDatabaseView: View {
                 confirmTitle: L("Create…"), canConfirm: model.isComplete && !model.isCreating,
                 isBusy: model.isCreating,
                 cancel: {
-                    model.form.clear()
+                    model.close()
                     dismiss()
                 },
                 confirm: {
-                    Task {
-                        let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let url = await chooseLocation(name) else { return }
-                        if await create(url) { dismiss() }
-                    }
+                    if model.needsKeyOnlyConfirmation { confirmKeyOnly = true } else { choose() }
                 })
         }
-        .frame(minWidth: 440, minHeight: 400)
+        .confirmationDialog(
+            Text(L("Protect the database with the hardware key alone?")),
+            isPresented: $confirmKeyOnly
+        ) {
+            Button(L("Use the Key Alone"), role: .destructive, action: choose)
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you."))
+        }
+        .onDisappear { model.close() }
+        .frame(minWidth: 440, minHeight: 520)
         .accessibilityLabel(Text(L("New Database")))
     }
 
-    static func message(_ failure: NewDatabaseModel.CreateFailure) -> LocalizedStringResource {
+    private func choose() {
+        Task {
+            let name = model.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = await chooseLocation(name) else { return }
+            if await create(url) { dismiss() }
+        }
+    }
+
+    static func message(_ failure: NewDatabaseModel.CreateFailure) -> Text {
         switch failure {
         case .fileExists:
-            L("A file with this name already exists there. Choose another name; existing files are never replaced.")
-        case .keyFileUnreadable: L("The key file could not be read.")
-        case .writeFailed: L("The database could not be created.")
+            Text(L("A file with this name already exists there. Choose another name; existing files are never replaced."))
+        case .keyFileUnreadable: Text(L("The key file could not be read."))
+        case .writeFailed: Text(L("The database could not be created."))
+        case .hardwareKey(let problem): Text(verbatim: problem.message)
         }
     }
 }
@@ -299,7 +404,13 @@ struct SheetButtons: View {
     struct NewDatabaseSheet: View {
         let app: AppModel
         let onCreated: @MainActor (DatabaseSession) -> Void
-        @State private var model = NewDatabaseModel()
+        @State private var model: NewDatabaseModel
+
+        init(app: AppModel, onCreated: @escaping @MainActor (DatabaseSession) -> Void) {
+            self.app = app
+            self.onCreated = onCreated
+            _model = State(initialValue: NewDatabaseModel(hardwareKeys: app.hardwareKeys))
+        }
 
         var body: some View {
             NewDatabaseView(

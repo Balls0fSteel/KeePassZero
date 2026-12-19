@@ -16,6 +16,9 @@ final class SessionServices {
     let files: any DatabaseFileAccess
     /// Hands identities to the system's AutoFill store while the setting is on (M6).
     let identitySync: IdentityStoreSync
+    /// The attached hardware keys and their transport (M7); nothing is created until a form
+    /// asks for a key.
+    var hardwareKeys = HardwareKeyService()
     /// The current time (tests fix it).
     let now: @Sendable () -> Date
     /// Reads the library of a freshly opened vault off the main actor (tests slow it down

@@ -53,6 +53,36 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
   versus "this format is not supported".
 - A slow KDF shows progress and stays cancellable where possible.
 
+### Hardware key (M7, D27)
+
+- A "Use a hardware key" toggle under the key file row: off by default, pre-set for a
+  database remembered as using one (the slot only, never a response). On, it lists the
+  attached YubiKeys (a picker when there are several, "No YubiKey found. Plug it in." when
+  none; it follows plug and unplug) and a Slot 1 / Slot 2 choice (default 2, what KeePassXC
+  setups use). Nothing touches the HID system until the toggle is turned on.
+- While the key is asked the busy row says "Touch your key if it blinks." with Cancel. The
+  same prompt with Cancel appears as a banner above the entries when a save asks the key,
+  and in the New Database and Change Master Key sheets.
+- Errors in words: no key found, not touched in time, no answer, not the right key (save
+  after another key was plugged in), and access denied, which points at System Settings >
+  Privacy & Security > Input Monitoring. A wrong password or key keeps the usual wrong-key
+  message.
+- Touch ID is not offered for these databases; the form and the menu say why (each save
+  renews the KDF seed and the key's answer belongs to one seed).
+- New Database: the same toggle; with it on, password and key file are optional, and
+  creating with nothing typed asks "Protect the database with the hardware key alone?"
+  (losing the key loses the database). Creating asks the key at the first save and the new
+  tab asks it again to unlock.
+- Change Master Key: a Hardware Key section. Without a key: turn it on to add one. With
+  one: it is kept by default ("Use another key or slot" replaces it); turning the toggle
+  off removes it, which needs a password or key file (the form says so and stays disabled).
+  The key is asked during the change; the save then asks again.
+- Database Settings and the weak-KDF warning (D27): Argon2 under 32 MiB or 2 passes, or
+  AES-KDF under 100,000 rounds, shows an inline warning under the settings. Saving settings
+  the user just made weak asks "Save with weak key derivation?" (Save Anyway); a database
+  that already had weak settings and keeps them gets the warning but no question. Never
+  refused. The New Database sheet has no KDF controls and uses the defaults, above the floor.
+
 ## Editing
 
 - Edit in place in the detail column (Command-E or double-click), with Save and Cancel.
