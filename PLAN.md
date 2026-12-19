@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_120620_1797678380
+Updated: 2026-12-19_122916_1797679756
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -14,8 +14,7 @@ with its fixes, and on Windows groups, generator, attachments, tags, custom fiel
 history. Wave 7 (D22-D24) added on Windows: new database, master key and database
 settings, app settings and recent files, separate windows, Windows Hello quick unlock,
 browser support in the UI, and packaging (portable exe and proxy with `SHA256SUMS`, Store
-MSIX); a security review and its fixes followed. Wave 8 (D27) added hardware keys (YubiKey over USB HID) on the Mac and, in
-progress, on Windows, the whole-app security review with its fixes, Windows settings in
+MSIX); a security review and its fixes followed. Wave 8 (D27) added hardware keys (YubiKey over USB HID) on the Mac and Windows, the whole-app security review with its fixes, Windows settings in
 `%LOCALAPPDATA%`, release notices and user guides. Windows now needs the owner's hand checks
 (`docs/WINDOWS-MANUAL-TESTS.md`), answers to question 0a, the Store account, and a look at
 what [road-to-1.0](docs/work/road-to-1.0.md) still lists.
@@ -85,6 +84,12 @@ M5; the provider tests in the backlog item are the hand checks), installing the 
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
+
+- Hardware keys on Windows: the FFI refuses `edit_snapshot` and `merged_for_save` for keyed
+  vaults, so the Windows client edits keyed vaults in place. A failed credential change on a
+  keyed vault cannot be rolled back, a missed outside change waits for the next unlock, and
+  browser saves and the conflict-copy scan may ask for touches. Next: snapshots with a key in
+  the FFI, then a review pass on the Windows hardware-key code (wave 8 left it unreviewed).
 
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still

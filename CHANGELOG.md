@@ -2,6 +2,27 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_122916_1797679756: Wave 8: Windows hardware keys
+
+- **Windows** (`hwkey.rs`, new):
+  - The client lists Yubico OTP interfaces through SetupDi and exchanges 9-byte feature
+    reports (report ID 0 first).
+  - A "Use a hardware key" choice appears in Unlock, New database and Change master key,
+    with a slot choice, a touch prompt and Cancel.
+  - The slot is remembered per database path, only while recent files are kept.
+  - Windows Hello is hidden for these databases, with the reason.
+  - Keyed saves run off the UI thread. Locks and drafts write without asking the key (R1),
+    and lock or close cancels a key wait (R9).
+  - Database settings warn below the D27 floor, and the same numbers save on a second Save
+    (R6).
+- **Limit:** the FFI refuses edit snapshots for keyed vaults, so the client edits them in
+  place, with the consequences listed in PLAN. Next: snapshots with a key in the FFI, and a
+  review pass on this code.
+- **Checks.**
+  - Mac: 612 workspace tests, 167 client tests, Clippy, fmt.
+  - VM: Clippy, the release build, and 243 client tests in 4 of 4 runs.
+  - Not run: a real key.
+
 ## 2026-12-19_120620_1797678380: Wave 8: hardware keys (M7), whole-app security review, Windows settings, release notices
 
 - **D27.** Hardware keys use the YubiKey OTP HID interface (8-byte feature reports). The

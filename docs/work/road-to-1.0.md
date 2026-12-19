@@ -58,7 +58,8 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
   settings moved to `%LOCALAPPDATA%` (D27).
 - [x] Several databases open at once, as separate windows (wave 7).
 - [x] Windows Hello quick unlock (D23, wave 7); real prompt is an owner hand check.
-- [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
+- [x] Hardware-key transport on Windows: HID feature reports, unlock, new database, change
+  master key, keyed saves (wave 8). Keyed vaults cannot use edit snapshots yet (see PLAN).
 - [ ] Browser support on Windows: native-messaging host registration (after M8 core).
 - [x] Packaging: Store MSIX and portable exe with `SHA256SUMS` (D22, wave 7). Store
   account, identity values and submission: owner ([checklist](windows-release.md)).
@@ -110,4 +111,4 @@ the CHANGELOG. Windows items, fixed in wave 6:
 | 8 | Sonnet | Mac IOKit transport and spike; Mac hardware-key screens | merged; Swift 15/92/220 |
 | 8 | Sonnet | Windows settings to LOCALAPPDATA, "At start"; notices and guides | merged |
 | 8 | Sonnet | Whole-app security review, then Rust, Swift and Windows fixes | merged; 612 workspace, 210 client tests 4 of 4 runs |
-| 8 | Sonnet | Windows hardware-key screens | running |
+| 8 | Sonnet | Windows hardware-key screens | merged; 243 client tests 4 of 4 runs |
