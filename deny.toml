@@ -8,7 +8,13 @@ all-features = true
 version = 2
 yanked = "deny"
 # Add an advisory ID here only with a reason and a date, and remove it when fixed:
-ignore = []
+ignore = [
+    # 2026-12-19: curve25519-dalek 4.1.3 (through crypto_box 0.9, which requires ^4) has a
+    # wrong-result bug in its nightly-only AVX-512 backend. Our toolchain is pinned to stable
+    # (rust-toolchain.toml) and nothing sets the backend cfg, so the backend is never built.
+    # Remove when crypto_box moves to curve25519-dalek 5.1 or later.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend needs nightly; stable build never compiles it" },
+]
 
 [licenses]
 version = 2

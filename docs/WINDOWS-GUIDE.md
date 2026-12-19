@@ -1,0 +1,203 @@
+# KeePassZero for Windows • user guide
+
+KeePassZero opens, edits and saves KeePass databases (KDBX). It never connects to the
+internet and has no account. Until you have checked your own routine, practise on a copy
+of a database and keep an independent backup of the real one. Developers: see
+[WINDOWS.md](WINDOWS.md).
+
+## Two editions
+
+| | Portable (GitHub) | Microsoft Store |
+|---|---|---|
+| Get it | One `.exe` per kind of PC (x64, or ARM64 on Snapdragon-type PCs), from the GitHub releases page | The Store app |
+| Browser support | Yes (needs `keepasszero-proxy-<version>-<arch>.exe` in the same folder) | No: the setting is greyed out and says so |
+| Updates | You download a new file; the app never checks | Through the Store |
+| First start | Windows SmartScreen warns, because the file is not code-signed | No warning |
+| Settings, backups, Windows Hello | Kept for your Windows user | Kept inside the app's package and **removed if you uninstall it** |
+| Your databases | Anywhere you put them | Anywhere you put them; never inside the package and untouched by uninstalling |
+
+You can install both. Each keeps its own settings and its own Windows Hello setup, and both
+can open and save the same database safely. The Store version shows a short guide the first
+time it starts; File > **About the Store version…** shows it again.
+
+**Check a portable download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
+download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
+and compare the long number with the line for that file. If it differs, delete the file and
+download it again. Only then, at the SmartScreen warning ("Windows protected your PC"),
+choose **More info**, then **Run anyway**. The release also has `LICENSE.md` and
+`THIRD-PARTY-NOTICES.md`.
+
+## Open and unlock
+
+1. Choose **Open database…** (Ctrl+O) and select a KDBX file, or pick one from **Recent
+   databases** (double-click, or Enter).
+2. Type the master password under **Master password**. If the database needs a key file,
+   choose **Add key file…**. A blank password with a key file means key-file-only access.
+3. Choose **Unlock**, or press Enter in the password box. **Cancel** stops waiting.
+
+Keep a safe copy of any key file somewhere else: without it the database cannot be opened.
+**Clear recent list** (also in the File menu) empties the recent list. The list shows where
+your databases are stored, so you can switch it off in Settings.
+
+**Several windows.** File > **New window** (Ctrl+Shift+N) opens another window. Each window
+holds one database and has its own lock, edits and idle timer. Opening a database that
+another window already has brings that window forward. Closing the last window ends the
+program. Locking the Windows session, disconnecting or suspending locks every window.
+
+## Browse, search and copy
+
+Choose a group under **Groups** (**All entries** shows everything); the **Entries** list
+includes subgroups. Type under **Search** (Ctrl+F) to find entries by title, user name,
+website, tags, custom field names and the values of unprotected fields. **Details** shows the
+selected entry's user name, website, tags and attachments. Passwords are never
+displayed in the window.
+
+- **Copy username**, **Copy password** and **Copy one-time code** put the value on the
+  clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
+  KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
+  history and cloud sync, but other clipboard tools may still capture it.
+- **Lock** (Ctrl+L, or Escape) locks the window. It also locks when it is minimized (a
+  setting), when the Windows session locks, disconnects or suspends, and after minutes
+  without input (a setting).
+
+Unlock again to see changes made elsewhere.
+
+## Entries, groups and more
+
+**New entry** (Ctrl+N) and **Edit entry** (Ctrl+E) open the editor: **Title**, **Username**,
+**Website**, **New password**, **Notes**, **Tags**, **Custom fields**. Leave the password
+box blank to keep the current password. A line under it rates what you type. **Save**
+(Ctrl+S) saves; **Cancel edit** drops the changes.
+
+- **Generate…** (Ctrl+G) opens **Generate password**. **Characters** has a length (1 to
+  1024), Lowercase a-z, Uppercase A-Z, Digits 0-9, Symbols and Leave out look-alike
+  characters. **Passphrase** has a word count (1 to 64), a separator, Capitalize words and
+  Add a digit. A fresh candidate and its strength show at once; **Generate again** makes
+  another and **Use** puts it in the password box (save the entry to keep it).
+- **Tags** are separated by commas or semicolons. **Custom fields** have **Add…**,
+  **Edit…**, **Remove** and **Protect on/off**. A protected value shows as "protected" and
+  can only be replaced: leave a replacement blank to keep it. One-time-code and passkey
+  fields are not listed, so an edit cannot break them.
+- **Attachments**: **Add…** (files up to 16 MiB), **Save as…** (a copy written to a folder
+  of your choice; the app warns first that the copy is not encrypted) and **Remove** (asks
+  first). They save at once.
+- **History…** lists an entry's earlier versions, newest first. **Compare with the current
+  entry** lists which fields changed without showing values. **Restore this version** and
+  **Delete this version** ask first and save at once.
+- **New group**, **Rename group** (F2) and **Delete group** are under the group list;
+  **Move entry to…** and **Delete entry** are beside the entry buttons. Deleting sends items
+  to the recycle bin, where they stay recoverable. Deleting something already in the
+  recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
+  the default answer is Cancel.
+- **Database…** (top right) has **Change master key…**, **Database settings…**, **Empty the
+  recycle bin…** and **Move the selected group…**.
+
+**New database…** (Ctrl+Shift+D, also on the unlock screen) asks for a new `.kdbx` file
+name, a database name, the master password twice, and a key file: **None**, **Use an
+existing key file** or **Create a new key file**. The file must not exist; nothing is ever
+overwritten. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
+including KeePassZero, can open the database without the master key.
+
+**Database settings…** edits the name, description, default user name, whether deleted
+entries go to the recycle bin, the history limits, the key derivation function (Argon2id,
+Argon2d or AES-KDF and its numbers) and the cipher (AES-256, ChaCha20 or Twofish). Higher
+key-derivation numbers slow every unlock, for you and for an attacker. Change the numbers
+when you change the function. **Change master key…** saves at once; the previous version
+stays in the backups and still opens with the old key.
+
+Opening a KDBX 3.1 file works. The first change asks before upgrading it to 4.1, and
+declining leaves the file untouched. Keep a copy in the old format if another app needs it.
+
+## Saving, merging and Recover
+
+Every save is checked before it replaces your file. KeePassZero encrypts the database,
+checks the result, keeps the previous version as a backup (ten per database), replaces the
+file and reads it back. "Saved" means the local write succeeded; wait for your sync provider
+(for example OneDrive) to finish before switching devices.
+
+**If the file changed meanwhile.** After unlocking, KeePassZero watches the open file and
+the sync copies beside it. If another device or program changed it, KeePassZero merges: the
+newest version of each entry wins, independent changes combine, and nothing is thrown away
+silently. The status line says what happened:
+
+- **Updated from disk**: the incoming file already held your changes; nothing was written.
+- **Merged changes from disk**: the incoming file lacked some of your data; the incoming
+  version was backed up and the combined database saved and verified.
+- **Merged. Another version won. Your edit is in Recover → pending.**: your latest edit
+  lost to a newer one. It is kept as an encrypted draft.
+
+Files your sync provider names as conflicts (for example `Vault (conflicted copy 2026).kdbx`
+or `Vault-LAPTOP.kdbx` next to `Vault.kdbx`) are merged in too. For any other copy, use
+**Merge copy…** and pick the other file. Copies are never moved or deleted; keep them until
+you have checked the result.
+
+**Recover…** (when locked) opens the backup folder. It shows three kinds of encrypted
+`.bak` files: **checkpoints** (the last version seen of each database), previous versions
+(`kpz-backup`, ten per database) and **pending** edits (kept from a conflict, a failed
+save, or an unfinished edit when you locked or closed). The button shows how many pending
+files there are. Choose one and unlock it with the password and key file it had at the
+time. You can browse it, read-only, and choose **Save recovered copy…** to write a new
+`.kdbx` under a new name in a local folder. Then open that copy and compare it with your
+current database before you merge anything by hand. Exporting leaves the backup in place.
+Locking or closing keeps an unfinished edit as a pending draft, but a crash before that
+can lose it. If the status says **Draft may be lost**, check the last saved file and
+**Recover…**.
+
+## Windows Hello
+
+If Windows Hello is set up for your Windows user, the first password unlock of a database
+asks for one Hello gesture. After that the unlock screen offers **Unlock with Windows
+Hello** (Enter with an empty password box does the same). The stored unlock material is
+encrypted for your Windows user and your Hello key, stays on this PC and expires after 7
+days. If Hello is cancelled or fails, you are asked for the password. **Forget Windows
+Hello** deletes it for that database. It is also deleted when you change the master key or
+switch Hello off in Settings. It is not used for databases opened from Recover. Each
+edition (portable or Store) has its own Hello setup.
+
+## Browser support (portable edition only)
+
+Browser support lets the KeePassXC-Browser extension fill and save logins from the
+unlocked database. It is off until you turn on **Browser support** in Settings, and the
+Store edition does not have it.
+
+1. Keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder as the client.
+2. Turn on Browser support in File > **Settings…**.
+3. Choose File > **Browser integration…**, pick your **Browser** (Google Chrome, Chromium,
+   Microsoft Edge, Brave, Vivaldi or Firefox), set **Action** to **Install** and choose
+   **Apply**. It replaces KeePassXC's registration for that browser, and asks first if
+   KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
+4. In the extension press Connect. KeePassZero asks to pair: check the key fingerprint and
+   choose **Pair**. The default button is **Deny**.
+5. Every fill, save and one-time code asks again; choose **Allow** or **Deny**. Nothing is
+   allowed by default, and the question is refused if you do nothing for two minutes or the
+   window locks.
+
+Browsers talk to the unlocked window you used last; a locked window never answers.
+
+## Hardware keys
+
+*This section is being added. YubiKey challenge-response support is being built; the steps
+for unlocking, creating and changing the master key with a hardware key will appear here
+when it ships.*
+
+## Settings
+
+File > **Settings…** (Ctrl+,) applies to every open window at once:
+
+- **Lock after this many minutes without input (1 to 720)**, and **Never lock because of
+  inactivity (not recommended)**.
+- **Clear a copied value after this many seconds (5 to 600)**.
+- **Lock when the window is minimized**.
+- **Remember recent database files**. Turning it off clears the list.
+- **Browser support** (portable edition).
+- **Unlock with Windows Hello after a password unlock**.
+
+Settings hold numbers, switches and database locations only: never a password, key file
+name or entry. Locking when the Windows session locks, disconnects or suspends is always on.
+
+## Backups
+
+Backups are encrypted copies, made by the app, and use the master key that was current when
+they were made. Set up your own independent backup of the database as well. The Store
+edition keeps backups and drafts inside the app, so use **Recover…** to export what you
+need **before** you uninstall it.

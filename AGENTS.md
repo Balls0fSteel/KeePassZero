@@ -31,6 +31,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0-M9 with "done" criteria |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Open design items and post-1.0 ideas |
 | [docs/WEBSITE.md](docs/WEBSITE.md) | The GitHub Pages website in `site/`: build, preview, owner setup |
+| [docs/WINDOWS-GUIDE.md](docs/WINDOWS-GUIDE.md) | User guide to the Windows app (and [docs/MAC-GUIDE.md](docs/MAC-GUIDE.md) for the Mac) |
 
 ## Hard rules
 

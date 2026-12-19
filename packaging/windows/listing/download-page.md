@@ -30,7 +30,9 @@ For each release there are two files per kind of PC. Both go in the same folder:
   PCs.
 - `keepasszero-windows-<version>-arm64.exe` and `keepasszero-proxy-<version>-arm64.exe`:
   PCs with an ARM processor, such as Snapdragon.
-- `SHA256SUMS`: the fingerprints of all four files.
+- `LICENSE.md` and `THIRD-PARTY-NOTICES.md`: the licence and the notices for the software
+  KeePassZero includes.
+- `SHA256SUMS`: the fingerprints of all the files above.
 
 The proxy is only needed for the browser extension. KeePassZero runs without it.
 

@@ -9,8 +9,9 @@ accounts, submits, tags or publishes.
 
 How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
 `tools/windows/package.ps1` makes `dist/` (portable exe and the `keepasszero-proxy-<version>-<arch>.exe`
-beside it, `SHA256SUMS` listing both) and `dist/store/`
-(MSIX per architecture, optional bundle). The `windows-package.yml` workflow does the same
+beside it, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
+all of them) and `dist/store/` (MSIX per architecture, optional bundle; each MSIX also carries
+`LICENSE.md` and `THIRD-PARTY-NOTICES.md` beside `KeePassZero.exe`). The `windows-package.yml` workflow does the same
 on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 
 ## Before either release
@@ -18,6 +19,9 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 - [ ] Windows hand checks from [WINDOWS-MANUAL-TESTS.md](../WINDOWS-MANUAL-TESTS.md) pass
       on x64 and on ARM64 (the Store package is the one people will run).
 - [ ] Version in the workspace `Cargo.toml` is the release version; CHANGELOG entry written.
+- [ ] `THIRD-PARTY-NOTICES.md` matches the dependency graph again if `Cargo.lock` changed
+      since its "Reconciled on" date (`cargo tree -e normal` per artifact and target), and
+      `cargo deny check` and `cargo audit` are clean or each finding is recorded in `deny.toml`.
 - [ ] A packaged build from a clean checkout started and unlocked the demo database.
 
 - [ ] Edition checks (D25), on a test machine with synthetic data
@@ -60,8 +64,9 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 - [ ] Wait for the `Windows package` workflow; download `keepasszero-windows-dist`.
 - [ ] Check the hashes with `Get-FileHash` against `SHA256SUMS`.
 - [ ] Create the release; attach only `keepasszero-windows-<version>-{x64,arm64}.exe`,
-      `keepasszero-proxy-<version>-{x64,arm64}.exe` and `SHA256SUMS`. Do not attach the
-      MSIX files (Store only).
+      `keepasszero-proxy-<version>-{x64,arm64}.exe`, `LICENSE.md`, `THIRD-PARTY-NOTICES.md` and
+      `SHA256SUMS` (the plain exe stays a single-file download; the two notice files are
+      separate assets, listed in `SHA256SUMS`). Do not attach the MSIX files (Store only).
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
       Store link, that the app never checks for updates (D1), and which edition to choose.
 - [ ] Download page: `site/download.html` fills in the version and links from the
