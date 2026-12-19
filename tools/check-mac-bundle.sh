@@ -35,6 +35,9 @@ for key in CFBundleVersion CFBundleShortVersionString; do
 done
 resources="$app/Contents/Resources"
 [[ -s "$resources/AppIcon.icns" ]] || fail "icon"
+for notice in LICENSE.md THIRD-PARTY-NOTICES.md; do
+    [[ -s "$resources/$notice" ]] || fail "missing $notice"
+done
 [[ -s "$resources/KPZUI_KPZUI.bundle/Contents/Resources/en.lproj/Localizable.strings" ]] || fail "strings"
 [[ $(info "$extension" NSExtension:NSExtensionPointIdentifier) == com.apple.authentication-services-credential-provider-ui ]] || fail "extension point"
 for item in Passwords Passkeys OneTimeCodes; do

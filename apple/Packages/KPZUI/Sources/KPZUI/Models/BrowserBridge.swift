@@ -33,14 +33,21 @@
         /// Who is asking: the application that started the browser helper (the browser),
         /// found from the verified peer process; "Unknown process" when it cannot be told.
         public let process: String
+        /// A second line under `process`: the signing team of a verified program, the file
+        /// name of an unverified one.
+        public let processDetail: String?
         /// The connection the question came from (one open question per connection).
         let clientID: UUID?
 
-        init(sessionID: UUID, kind: Kind, process: String = BrowserPeer.unknownName, clientID: UUID? = nil) {
+        init(
+            sessionID: UUID, kind: Kind, process: String = BrowserPeer.unknownName,
+            processDetail: String? = nil, clientID: UUID? = nil
+        ) {
             self.id = UUID()
             self.sessionID = sessionID
             self.kind = kind
             self.process = process
+            self.processDetail = processDetail
             self.clientID = clientID
         }
     }
@@ -50,12 +57,14 @@
     final class BrowserClient: @unchecked Sendable {
         let id = UUID()
         let process: String
+        let processDetail: String?
         let gate: BrowserGate
         private let lock = NSLock()
         private var droppedFlag = false
 
-        init(process: String, gate: BrowserGate) {
+        init(process: String, processDetail: String? = nil, gate: BrowserGate) {
             self.process = process
+            self.processDetail = processDetail
             self.gate = gate
         }
 
@@ -205,7 +214,7 @@
             let verifier = peerVerifierOverride ?? BrowserPeer.proxyOfThisApp()
             let server = BrowserSocketServer(path: path, peerVerifier: verifier) { [weak self] peer in
                 guard let self else { return nil }
-                let process = BrowserPeer.askingProcessName(proxyPID: peer)
+                let process = BrowserPeer.askingProcess(proxyPID: peer)
                 return onMainThread { self.makeHandler(process: process) }
             }
             do {
@@ -235,11 +244,11 @@
         /// Runs on the accepting thread for each client: the vault of the target database
         /// is bound to a new `BrowserConnection`. Nil (connection closed) when no database
         /// is unlocked.
-        private func makeHandler(process: String) -> BrowserFrameHandler? {
+        private func makeHandler(process: BrowserPeer.AskingProcess) -> BrowserFrameHandler? {
             guard let session = targetSession(), let vault = session.browserVault,
                 let gate = session.editor?.browserGate
             else { return nil }
-            let client = BrowserClient(process: process, gate: gate)
+            let client = BrowserClient(process: process.name, processDetail: process.detail, gate: gate)
             let host = BridgeHost(bridge: self, sessionID: session.id, client: client)
             guard let connection = try? BrowserConnection(vault: vault, host: host) else { return nil }
             return { request in
@@ -354,7 +363,8 @@
             let ticket = PromptTicket()
             let prompt = BrowserPrompt(
                 sessionID: sessionID, kind: kind,
-                process: client?.process ?? BrowserPeer.unknownName, clientID: client?.id)
+                process: client?.process ?? BrowserPeer.unknownName,
+                processDetail: client?.processDetail, clientID: client?.id)
             Task { @MainActor [weak self] in
                 guard let self else { return ticket.resolve(.denied) }
                 self.enqueue(prompt, ticket, client: client)

@@ -627,3 +627,68 @@ private func openPlain(_ k: KeyApp) async throws -> (DatabaseSession, URL) {
     vault.lock()
     session.lock()
 }
+
+// MARK: - Lock cancels a wait, one exchange at a time (review R9)
+
+@MainActor
+@Test func lockingCancelsAKeyWaitInProgress() async throws {
+    let key = FakeKey(secret: "demo-secret")
+    let url = try keyDatabase(key: FakeKey(secret: "demo-secret"), password: "demo-pass")
+    let k = KeyApp(key: key)
+    let session = k.t.app.open(url: url)
+    session.unlockForm.hardwareKey.isOn = true
+    session.unlockForm.password = "demo-pass"
+    await session.unlock()
+    #expect(session.state == .unlocked)
+    let editor = try #require(session.editor)
+    // A key change asks the key; it waits for a touch that never comes.
+    key.requireTouch()
+    let change = ChangeMasterKeyModel(editor: editor)
+    change.form.password = "demo-other"
+    change.form.confirmation = "demo-other"
+    let applying = Task { await change.apply() }
+    let waiting = await waitFor { key.isWaiting ? true : nil }
+    #expect(waiting == true)
+    session.lock()
+    // The wait ended by cancel, not by its own 10 s limit.
+    let ended = await waitFor { key.isWaiting ? nil : true }
+    #expect(ended == true)
+    #expect(await applying.value == false)
+    #expect(session.state == .locked)
+}
+
+@Test func aCancelBetweenExchangesIsNotKept() throws {
+    let key = FakeKey(secret: "demo-secret")
+    let cancels = Mutex(0)
+    let device = HardwareKeyDevice(key: key, slot: 2, cancel: { cancels.withLock { $0 += 1 } })
+    device.cancel()
+    #expect(cancels.withLock { $0 } == 0)
+    #expect((try device.respond(challenge: Data(repeating: 1, count: 32))).count == 20)
+}
+
+@Test func aNewExchangeWaitsForTheRunningOneAndACancelEndsTheWait() async throws {
+    let key = FakeKey(secret: "demo-secret")
+    key.requireTouch()
+    let gate = ExchangeGate()
+    let first = HardwareKeyDevice(key: key, slot: 2, gate: gate, cancel: { key.cancel() })
+    let second = HardwareKeyDevice(key: key, slot: 2, gate: gate, cancel: { key.cancel() })
+    let challenge = Data(repeating: 2, count: 32)
+    let running = Task.detached { try? first.respond(challenge: challenge) }
+    let started = await waitFor { @MainActor in key.isWaiting ? true : nil }
+    #expect(started == true)
+    let queued = Task.detached { () -> Bool in
+        do { _ = try second.respond(challenge: challenge) } catch HardwareKeyError.Cancelled { return true } catch {}
+        return false
+    }
+    try await Task.sleep(for: .milliseconds(100))
+    // The second one has not reached the key: only one exchange was started.
+    #expect(key.asked == 1)
+    #expect(gate.isBusy)
+    second.cancel()
+    #expect(await queued.value)
+    #expect(key.asked == 1)
+    first.cancel()
+    _ = await running.value
+    let freed = await waitFor { @MainActor in gate.isBusy ? nil : true }
+    #expect(freed == true)
+}

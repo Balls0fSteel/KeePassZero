@@ -3,6 +3,9 @@
   "version": "1.0",
   "strings": {
     "Support": {},
+    "Licence and Third-Party Notices": {},
+    "This file is not part of this build.": {},
+    "This database needs its hardware key. Open it in KeePassZero.": {},
     "Buy": {},
     "Restore": {},
     "Manage subscription": {},

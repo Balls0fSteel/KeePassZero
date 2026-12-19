@@ -15,10 +15,15 @@
 
         var body: some View {
             VStack(alignment: .leading, spacing: 14) {
-                Label(
-                    LocalizedStringResource("Asked by \(prompt.process)", bundle: packageBundle),
-                    systemImage: "app.dashed"
-                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(
+                        LocalizedStringResource("Asked by \(prompt.process)", bundle: packageBundle),
+                        systemImage: "app.dashed"
+                    )
+                    if let detail = prompt.processDetail {
+                        Text(detail).font(.caption)
+                    }
+                }
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 switch prompt.kind {

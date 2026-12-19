@@ -75,6 +75,15 @@ from the app's local save. Follow the [full trial](work/mac-daily-use.md#provide
 - [ ] **Touch ID tester.** Enable in the signed app. Test cancellation, fallback,
   expiry, unlock in both processes, a passkey save and a master-key change.
   Confirm the old quick-unlock state cannot unlock changed credentials.
+- [ ] **Licence and notices.** In a built app, choose Help > Licence and Third-Party
+  Notices: both texts show and scroll. Run `tools/check-mac-bundle.sh` on the release build.
+- [ ] **Browser prompts.** With the browser extension paired, the prompt's "Asked by" line
+  names the browser from its signature and a team line. Start the bundled proxy from a
+  shell: the prompt says "Unverified program" with the shell's file name. Leave a proxy
+  connection idle for over a minute without a request: it is closed.
+- [ ] **AutoFill and a hardware-key database.** Pick it in the AutoFill sheet: it says it
+  needs its hardware key and asks for no password. Lock a hardware-key database while the
+  key waits for a touch: the wait ends at once.
 - [ ] **Personal trial.** Only after local recovery, locking, OneDrive and daily
   sign-in pass, use a separate private copy with an independent backup. Edit,
   lock, reopen and inspect history. Stop on any loss, recovery failure or

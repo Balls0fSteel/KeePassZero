@@ -167,7 +167,11 @@
         #expect(seen.get() == me)
     }
 
-    @Test func clientsAboveTheLimitAreClosedAndASlotFreesWhenOneLeaves() throws {
+    private func roundTrip(_ fd: Int32) -> Bool {
+        BrowserSocketServer.writeFrame(fd, Data("x".utf8)) && BrowserSocketServer.readFrame(fd) != nil
+    }
+
+    @Test func aNewClientAtTheLimitEvictsTheIdleOneThatAskedLongestAgo() throws {
         let dir = try shortDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let server = BrowserSocketServer(
@@ -175,27 +179,103 @@
         ) { _ in { $0 } }
         try server.start()
         defer { server.stop() }
-        func roundTrip(_ fd: Int32) -> Bool {
-            BrowserSocketServer.writeFrame(fd, Data("x".utf8)) && BrowserSocketServer.readFrame(fd) != nil
-        }
         let a = try #require(connectClient(server.path))
         let b = try #require(connectClient(server.path))
-        #expect(roundTrip(a) && roundTrip(b))
+        #expect(roundTrip(a))
+        usleep(20_000)
+        #expect(roundTrip(b))
+        // c arrives with both slots taken: a (idle longest) is closed, c is served.
         let c = try #require(connectClient(server.path))
-        defer { close(c) }
-        #expect(!roundTrip(c))
+        defer { close(b); close(c) }
+        #expect(roundTrip(c))
+        #expect(!roundTrip(a))
         close(a)
-        defer { close(b) }
-        // The freed slot is usable again (the server notices the close within a moment).
-        var admitted = false
-        for _ in 0..<100 where !admitted {
-            if let d = connectClient(server.path) {
-                admitted = roundTrip(d)
-                close(d)
+        #expect(roundTrip(b))
+    }
+
+    @Test func aClientThatNeverAskedIsEvictedBeforeOneThatDid() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = BrowserSocketServer(
+            path: dir.appending(path: "s.sock").path, maxClients: 2
+        ) { _ in { $0 } }
+        try server.start()
+        defer { server.stop() }
+        let real = try #require(connectClient(server.path))
+        #expect(roundTrip(real))
+        let silent = try #require(connectClient(server.path))
+        usleep(50_000)
+        let next = try #require(connectClient(server.path))
+        defer { close(real); close(silent); close(next) }
+        #expect(roundTrip(next))
+        #expect(roundTrip(real))
+        #expect(!roundTrip(silent))
+    }
+
+    @Test func aClientInsideItsHandlerIsNeverEvicted() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let release = DispatchSemaphore(value: 0)
+        let server = BrowserSocketServer(
+            path: dir.appending(path: "s.sock").path, maxClients: 1
+        ) { _ in
+            { request in
+                release.wait()
+                return request
             }
-            if !admitted { usleep(20_000) }
         }
-        #expect(admitted)
+        try server.start()
+        defer { server.stop() }
+        let a = try #require(connectClient(server.path))
+        defer { close(a) }
+        #expect(BrowserSocketServer.writeFrame(a, Data("x".utf8)))
+        usleep(100_000)
+        // a waits in its handler (a consent prompt): the newcomer is refused instead.
+        let b = try #require(connectClient(server.path))
+        defer { close(b) }
+        #expect(!roundTrip(b))
+        release.signal()
+        #expect(BrowserSocketServer.readFrame(a) == Data("x".utf8))
+    }
+
+    @Test func aClientThatSendsNothingIsDroppedAfterTheFirstFrameTimeout() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = BrowserSocketServer(
+            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 0.2, idleTimeout: 0.2
+        ) { _ in { $0 } }
+        try server.start()
+        defer { server.stop() }
+        let silent = try #require(connectClient(server.path))
+        defer { close(silent) }
+        // The server closes it: reading ends (end of input), not the test's 5 s receive timeout.
+        let started = Date()
+        #expect(BrowserSocketServer.readFrame(silent) == nil)
+        #expect(Date().timeIntervalSince(started) < 3)
+    }
+
+    @Test func anIdleClientIsDroppedAfterTheIdleTimeoutButNotWhileAHandlerWaits() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = BrowserSocketServer(
+            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 5, idleTimeout: 0.3
+        ) { _ in
+            { request in
+                // A slow answer (a prompt) is longer than the idle timeout and must not count.
+                if request == Data("slow".utf8) { usleep(600_000) }
+                return request
+            }
+        }
+        try server.start()
+        defer { server.stop() }
+        let client = try #require(connectClient(server.path))
+        defer { close(client) }
+        #expect(BrowserSocketServer.writeFrame(client, Data("slow".utf8)))
+        #expect(BrowserSocketServer.readFrame(client) == Data("slow".utf8))
+        // Now idle: after the idle timeout the server closes the connection.
+        let started = Date()
+        #expect(BrowserSocketServer.readFrame(client) == nil)
+        #expect(Date().timeIntervalSince(started) < 3)
     }
 
     @Test func aSecondServerOnALivePathIsRefusedAndTheFirstKeepsWorking() throws {
@@ -216,17 +296,65 @@
         let me = getpid()
         #expect(BrowserPeer.executablePath(of: me) != nil)
         #expect(BrowserPeer.parent(of: me) != nil)
-        #expect(!BrowserPeer.askingProcessName(proxyPID: me).isEmpty)
-        #expect(BrowserPeer.askingProcessName(proxyPID: 0) == BrowserPeer.unknownName)
-        #expect(
-            BrowserPeer.displayName(
-                forExecutable: "/Applications/Some Browser.app/Contents/MacOS/Some Browser")
-                == "Some Browser")
-        #expect(BrowserPeer.displayName(forExecutable: "/usr/bin/tool") == "tool")
+        #expect(!BrowserPeer.askingProcess(proxyPID: me).name.isEmpty)
+        #expect(BrowserPeer.askingProcess(proxyPID: 0).name == BrowserPeer.unknownName)
         // This test process is not the bundled proxy of any app: the check refuses it.
         let verify = BrowserPeer.proxyOfThisApp(bundle: Bundle.main)
         #expect(!verify(me))
         #expect(!BrowserPeer.pathMatches(nil, expected: "/x"))
+    }
+
+    // MARK: Who is asking (R5)
+
+    @Test func aVerifiedParentShowsItsSignedNameNotItsPath() {
+        let shown = BrowserPeer.describe(
+            path: "/Applications/Google Chrome.app/Contents/MacOS/x",
+            identity: .init(name: "Real Name", team: "ABCDE12345"))
+        #expect(shown.verified)
+        #expect(shown.name == "Real Name")
+        #expect(shown.detail == "Team ABCDE12345")
+    }
+
+    @Test func anUnverifiedParentNeverShowsABrowserNameFromItsPath() {
+        let shown = BrowserPeer.describe(
+            path: "/tmp/Google Chrome.app/Contents/MacOS/spoof", identity: nil)
+        #expect(!shown.verified)
+        #expect(shown.name == BrowserPeer.unverifiedName)
+        #expect(shown.detail == "spoof")
+        #expect(BrowserPeer.describe(path: nil, identity: nil).detail == nil)
+        // Control characters are dropped and the length is capped.
+        let odd = BrowserPeer.describe(path: "/t/a\u{7}b" + String(repeating: "z", count: 200), identity: nil)
+        #expect((odd.detail?.count ?? 0) <= 60)
+        #expect(odd.detail?.contains("\u{7}") == false)
+    }
+
+    @Test func theParentIsJudgedByTheInjectedVerifier() {
+        let me = getpid()
+        let verified = BrowserPeer.askingProcess(
+            proxyPID: me, verifier: { _ in .init(name: "Signed Browser", team: nil) })
+        #expect(verified.verified && verified.name == "Signed Browser")
+        let unverified = BrowserPeer.askingProcess(proxyPID: me, verifier: { _ in nil })
+        #expect(!unverified.verified && unverified.name == BrowserPeer.unverifiedName)
+    }
+
+    @Test func anAdHocOrUnsignedProcessDoesNotVerify() {
+        // The test runner and this process are not Apple-anchored with a verifiable
+        // identity of a third party; at minimum the check must not crash on a bad id.
+        #expect(BrowserPeer.verifiedIdentity(of: 0) == nil)
+        #expect(BrowserPeer.verifiedIdentity(of: 99_999_999) == nil)
+    }
+
+    // MARK: Fail closed (R10)
+
+    @Test func anUnreadableOwnSignatureRefusesEveryPeer() {
+        #expect(BrowserPeer.policy(for: .unreadable) == .refuseAll)
+        #expect(BrowserPeer.policy(for: .team("not a team")) == .refuseAll)
+        #expect(BrowserPeer.policy(for: .noTeam) == .pathOnly)
+        if case .requirement = BrowserPeer.policy(for: .team("ABCDE12345")) {} else {
+            Issue.record("a team gives a requirement")
+        }
+        let verify = BrowserPeer.verifier(bundle: Bundle.main, policy: .refuseAll)
+        #expect(!verify(getpid()))
     }
 
     private final class PidBox: @unchecked Sendable {

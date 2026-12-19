@@ -205,6 +205,9 @@ public enum UnlockFailure: Sendable, Equatable {
     case unlockInApp
     /// AutoFill: the extension cannot reach the file (the app has not shared it yet).
     case openInAppFirst
+    /// AutoFill: the database is opened with a hardware key; the extension has no access
+    /// to keys (D27), so it neither asks for a password nor reports a wrong one.
+    case needsHardwareKey
     /// The hardware key (M7): see `HardwareKeyProblem`.
     case hardwareKey(HardwareKeyProblem)
     case other
@@ -230,6 +233,8 @@ public enum UnlockFailure: Sendable, Equatable {
             String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or turn on Touch ID for it there.", bundle: .module)
         case .openInAppFirst:
             String(localized: "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.", bundle: .module)
+        case .needsHardwareKey:
+            String(localized: "This database needs its hardware key. Open it in KeePassZero.", bundle: .module)
         case .hardwareKey(let problem): problem.message
         case .other: String(localized: "The database could not be opened.", bundle: .module)
         }

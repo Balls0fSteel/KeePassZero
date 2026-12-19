@@ -30,6 +30,12 @@ struct KeePassZeroApp: App {
         .windowResizability(.contentSize)
         .restorationBehavior(.disabled)
 
+        // Help > Licence and Third-Party Notices.
+        Window(LicenceWindow.title, id: LicenceWindow.windowID) {
+            LicenceWindow()
+        }
+        .restorationBehavior(.disabled)
+
         Settings {
             SettingsView(
                 settings: delegate.controller.app.settings, browser: delegate.controller.app.browser,

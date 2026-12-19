@@ -135,6 +135,9 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 | Password generator | Option-Command-G |
 | Quick Look an attachment | Space |
 
+Help > Licence and Third-Party Notices opens a window with the licence and the notices of
+the dependencies, read from the two files the app bundle carries.
+
 Command-C copies the password only when no text is selected; otherwise it copies the text. Revealed
 passwords and other protected values cannot be selected as text, so they only reach the
 clipboard through the copy commands and their clipboard rules.

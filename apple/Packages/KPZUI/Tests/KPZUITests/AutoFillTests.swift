@@ -417,3 +417,39 @@ struct AutoFillHarness {
     #expect(model.recentListOff)
     #expect(!AutoFillHarness().model.recentListOff)
 }
+
+// MARK: - Hardware-key databases (review R7)
+
+@MainActor
+@Test func aHardwareKeyDatabaseSaysItNeedsItsKeyInsteadOfAWrongPassword() async {
+    let harness = AutoFillHarness()
+    harness.settings.setHardwareKeySlot(2, for: harness.database.id)
+    harness.model.begin(mode: .password, services: [])
+    harness.model.select(harness.database)
+    #expect(harness.model.selectedNeedsHardwareKey)
+    #expect(
+        harness.model.unlockForm.errorMessage
+            == "This database needs its hardware key. Open it in KeePassZero.")
+    #expect(!harness.model.unlockForm.canQuickUnlock)
+    // A typed password is not tried: no wrong-password message, nothing unlocked.
+    await harness.unlock(password: "anything")
+    #expect(harness.model.phase == .locked)
+    #expect(harness.model.unlockForm.failure == .needsHardwareKey)
+    #expect(harness.model.unlockForm.password.isEmpty)
+}
+
+@MainActor
+@Test func aDatabaseWithoutAKeyStillUnlocksAndRegistrationSkipsKeyDatabases() async {
+    let harness = AutoFillHarness()
+    harness.model.begin(mode: .password, services: [])
+    harness.model.select(harness.database)
+    #expect(!harness.model.selectedNeedsHardwareKey)
+    #expect(harness.model.choosableDatabases.count == 1)
+    harness.settings.setHardwareKeySlot(1, for: harness.database.id)
+    // Only a passkey registration (which must save) leaves such a database out.
+    #expect(harness.model.choosableDatabases.count == 1)
+    harness.model.begin(
+        mode: .passkeyRegistration, services: [AutoFillService(identifier: "example.com", isURL: false)])
+    #expect(harness.model.choosableDatabases.isEmpty)
+    #expect(!harness.model.databases.isEmpty)
+}

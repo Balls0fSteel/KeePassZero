@@ -25,6 +25,12 @@
             // File. Replacing `.newItem` also removes "New Window" (Command-N is New Entry
             // from M5). The system's Close (Command-W) closes the tab, which closes and
             // locks its database.
+            // Help: the licence and the notices of what the app is built from.
+            CommandGroup(after: .help) {
+                Button(L("Licence and Third-Party Notices")) {
+                    openWindow(id: LicenceWindow.windowID)
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button(L("New Entry")) { actions?.newEntry() }
                     .keyboardShortcut("n")

@@ -427,6 +427,8 @@ public final class DatabaseSession: Identifiable {
 
     private func releaseHardwareKey() {
         editor?.setKeyDevice(nil)
+        // A wait for a touch ends now (R9); a new unlock queues behind it at the device gate.
+        activeDevice?.cancel()
         activeDevice?.onAsking(nil)
         activeDevice?.close()
         activeDevice = nil

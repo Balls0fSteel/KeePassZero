@@ -94,7 +94,7 @@ struct AutoFillDatabaseList: View {
     @FocusState private var listFocused: Bool
 
     var body: some View {
-        if model.databases.isEmpty {
+        if model.choosableDatabases.isEmpty {
             ContentUnavailableView {
                 Label(L("No Databases"), systemImage: "lock.rectangle.stack")
             } description: {
@@ -115,7 +115,7 @@ struct AutoFillDatabaseList: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 List(selection: $selection) {
-                    ForEach(model.databases) { database in
+                    ForEach(model.choosableDatabases) { database in
                         Button {
                             model.select(database)
                         } label: {
@@ -135,7 +135,7 @@ struct AutoFillDatabaseList: View {
                 }
             }
             .onAppear {
-                if selection == nil { selection = model.databases.first?.id }
+                if selection == nil { selection = model.choosableDatabases.first?.id }
                 listFocused = true
             }
         }
@@ -143,7 +143,7 @@ struct AutoFillDatabaseList: View {
 
     /// Opens `id`'s database, or the first one when none is selected.
     private func open(_ id: UUID?) {
-        guard let database = model.databases.first(where: { $0.id == id }) ?? model.databases.first
+        guard let database = model.choosableDatabases.first(where: { $0.id == id }) ?? model.choosableDatabases.first
         else { return }
         model.select(database)
     }
@@ -168,11 +168,13 @@ struct AutoFillUnlockForm: View {
                     .accessibilityAddTraits(.isHeader)
                 AutoFillRequestLine(model: model)
             }
-            SecureField(L("Password"), text: $form.password)
-                .textFieldStyle(.roundedBorder)
-                .focused($passwordFocused)
-                .disabled(form.isBusy)
-                .onSubmit { Task { await model.unlock() } }
+            if !model.selectedNeedsHardwareKey {
+                SecureField(L("Password"), text: $form.password)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($passwordFocused)
+                    .disabled(form.isBusy)
+                    .onSubmit { Task { await model.unlock() } }
+            }
             if form.canQuickUnlock {
                 Button {
                     Task { await model.quickUnlock() }
@@ -195,6 +197,7 @@ struct AutoFillUnlockForm: View {
                     Button(L("Unlock")) { Task { await model.unlock() } }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
+                        .disabled(model.selectedNeedsHardwareKey)
                 }
             }
         }

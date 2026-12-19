@@ -85,16 +85,21 @@ public final class HardwareKeyDevice: HardwareKey, Sendable {
     private let closeAction: @Sendable () -> Void
     private let denied: DeniedFlag
     private let hook = Mutex<(@MainActor @Sendable (Bool) -> Void)?>(nil)
+    private let gate: ExchangeGate
+    /// Whether `respond` is waiting for the gate, and whether a cancel came meanwhile.
+    private let queue = Mutex((queued: false, running: false, cancelled: false))
     /// The slot this device was made for (1 or 2).
     public let slot: Int
 
     init(
         key: any HardwareKey, slot: Int, denied: DeniedFlag = DeniedFlag(),
+        gate: ExchangeGate = ExchangeGate(),
         cancel: @escaping @Sendable () -> Void = {}, close: @escaping @Sendable () -> Void = {}
     ) {
         inner = key
         self.slot = slot
         self.denied = denied
+        self.gate = gate
         cancelAction = cancel
         closeAction = close
     }
@@ -102,8 +107,17 @@ public final class HardwareKeyDevice: HardwareKey, Sendable {
     /// The system refused the transport at some point (Input Monitoring, sandbox).
     public var accessDenied: Bool { denied.value }
 
-    /// Ends a wait for the key with `Cancelled` (any thread).
-    public func cancel() { cancelAction() }
+    /// Ends a wait for the key with `Cancelled` (any thread), also a wait for an earlier
+    /// exchange on the same key to end. Does nothing when no exchange is pending.
+    public func cancel() {
+        let pending = queue.withLock { s -> Bool in
+            if s.queued { s.cancelled = true }
+            return s.queued || s.running
+        }
+        // Nothing to cancel between exchanges: the transport would keep the request and
+        // cancel the next one.
+        if pending { cancelAction() }
+    }
 
     /// Releases the HID session. The device is not used after this.
     public func close() { closeAction() }
@@ -115,6 +129,21 @@ public final class HardwareKeyDevice: HardwareKey, Sendable {
     }
 
     public func respond(challenge: Data) throws -> Data {
+        // One exchange at a time on the physical key (R9): a new one starts only after the
+        // one before it, cancelled or not, has ended.
+        queue.withLock { $0 = (queued: true, running: false, cancelled: false) }
+        let entered: Bool
+        do {
+            entered = try gate.enter(cancelled: { self.queue.withLock { $0.cancelled } })
+        } catch {
+            queue.withLock { $0.queued = false }
+            throw error
+        }
+        queue.withLock { $0.queued = false; $0.running = true }
+        defer {
+            queue.withLock { $0.running = false }
+            if entered { gate.leave() }
+        }
         notify(true)
         defer { notify(false) }
         return try inner.respond(challenge: challenge)
@@ -125,6 +154,35 @@ public final class HardwareKeyDevice: HardwareKey, Sendable {
         guard let handler = hook.withLock({ $0 }) else { return }
         DispatchQueue.main.async { MainActor.assumeIsolated { handler(asking) } }
     }
+}
+
+/// Lets one exchange with the hardware key run at a time. A device that asks while another
+/// exchange is running waits (polling every 10 ms, at most `timeout`) and can be cancelled
+/// while it waits.
+final class ExchangeGate: Sendable {
+    private let busy = Mutex(false)
+    let timeout: TimeInterval
+
+    init(timeout: TimeInterval = 30) { self.timeout = timeout }
+
+    /// True while an exchange holds the gate.
+    var isBusy: Bool { busy.withLock { $0 } }
+
+    /// Takes the gate; throws `Cancelled` when `cancelled` turns true first and `Failed`
+    /// at the timeout.
+    func enter(cancelled: () -> Bool) throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if cancelled() { throw HardwareKeyError.Cancelled }
+            if busy.withLock({ b in if b { return false } else { b = true; return true } }) {
+                return true
+            }
+            if Date() > deadline { throw HardwareKeyError.Failed }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
+    func leave() { busy.withLock { $0 = false } }
 }
 
 /// Set once when the system refuses the transport.
@@ -233,6 +291,8 @@ public final class HardwareKeyService {
     public private(set) var keys: [HardwareKeyInfo] = []
 
     @ObservationIgnored let hid: YubiKeyHID
+    /// Serializes exchanges for every device this service makes.
+    @ObservationIgnored let gate = ExchangeGate()
     @ObservationIgnored private var holders = 0
     /// Tests replace the device (a fake `HardwareKey`) instead of the HID transport.
     @ObservationIgnored var deviceFactory: (@MainActor (UInt64?, Int) -> HardwareKeyDevice)?
@@ -287,10 +347,10 @@ public final class HardwareKeyService {
         let otp: YubiKeyOtp
         do { otp = try YubiKeyOtp(reports: adapter, slot: UInt8(clamping: slot)) } catch {
             // Only a slot other than 1 or 2 fails; the choice never offers one.
-            return HardwareKeyDevice(key: FailingKey(), slot: slot, denied: denied)
+            return HardwareKeyDevice(key: FailingKey(), slot: slot, denied: denied, gate: gate)
         }
         return HardwareKeyDevice(
-            key: otp, slot: slot, denied: denied, cancel: { otp.cancel() },
+            key: otp, slot: slot, denied: denied, gate: gate, cancel: { otp.cancel() },
             close: { adapter.close() })
     }
 }

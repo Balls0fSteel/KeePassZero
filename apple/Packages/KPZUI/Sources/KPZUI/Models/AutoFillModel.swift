@@ -526,12 +526,34 @@ public final class AutoFillModel {
             services: [AutoFillService(identifier: request.relyingParty, isURL: false)])
     }
 
+    /// The app remembers that `database` is opened with a hardware key (the flag lives in
+    /// the shared settings; the extension never touches the key itself).
+    public func needsHardwareKey(_ database: RecentDatabase) -> Bool {
+        settings.hardwareKeySlot(for: database.id) != nil
+    }
+
+    /// The selected database needs its hardware key: the form says so instead of asking
+    /// for a password.
+    public var selectedNeedsHardwareKey: Bool {
+        selected.map(needsHardwareKey) ?? false
+    }
+
+    /// The databases the list offers: a new passkey cannot be saved into one that needs a
+    /// hardware key, so those are left out of a registration.
+    public var choosableDatabases: [RecentDatabase] {
+        mode == .passkeyRegistration ? databases.filter { !needsHardwareKey($0) } : databases
+    }
+
     /// Shows the unlock form of `database`.
     public func select(_ database: RecentDatabase) {
         lock()
         selected = database
         phase = .locked
         refreshQuickUnlockButton()
+        if needsHardwareKey(database) {
+            unlockForm.canQuickUnlock = false
+            unlockForm.show(.needsHardwareKey)
+        }
     }
 
     /// Back to the database list (locks what is open).
@@ -571,6 +593,10 @@ public final class AutoFillModel {
         let password = unlockForm.password
         unlockForm.password = ""
         guard phase == .locked, let database = selected, let shared = database.shared else {
+            return
+        }
+        guard !needsHardwareKey(database) else {
+            unlockForm.show(.needsHardwareKey)
             return
         }
         let (token, generation) = begin()

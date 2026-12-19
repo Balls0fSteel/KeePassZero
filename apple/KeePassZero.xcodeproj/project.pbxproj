@@ -133,6 +133,7 @@
 				AA0000000000000000000403 /* Resources */,
 				AA0000000000000000000404 /* Embed Foundation Extensions */,
 				AA0000000000000000000405 /* Embed browser proxy */,
+				AA0000000000000000000406 /* Copy licence files */,
 			);
 			buildRules = (
 			);
@@ -245,6 +246,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
 			shellScript = "exec \"${SRCROOT}/../tools/embed-proxy.sh\"\n";
+		};
+		AA0000000000000000000406 /* Copy licence files */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/../LICENSE.md",
+				"$(SRCROOT)/../THIRD-PARTY-NOTICES.md",
+			);
+			name = "Copy licence files";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LICENSE.md",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/THIRD-PARTY-NOTICES.md",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "set -e\ncp \"${SRCROOT}/../LICENSE.md\" \"${SRCROOT}/../THIRD-PARTY-NOTICES.md\" \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

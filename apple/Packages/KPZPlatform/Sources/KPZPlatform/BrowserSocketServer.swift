@@ -34,16 +34,34 @@
         public static let maxPathBytes = 103
 
         public let path: String
-        /// Most clients served at once; more are closed at once.
+        /// Most clients served at once. When all slots are taken, the connection that has
+        /// been idle longest (one that never sent a request first) is closed to make room
+        /// for the new one, so idle connections cannot lock the real extension out (R11).
         public static let maxClients = 8
+        /// A client that has not completed a frame this long after connecting is dropped.
+        public static let firstFrameTimeout: TimeInterval = 60
+        /// A client that sent requests before is dropped after this long without the next
+        /// one. The timeout runs only while the app waits for the client's message: a
+        /// consent prompt is answered on the app side, inside the handler, and is not
+        /// counted (the prompt has its own 2-minute limit). The extension simply reconnects.
+        public static let idleTimeout: TimeInterval = 600
+        /// Once a frame has begun, a pause between its pieces may last this long.
+        public static let stallTimeout: TimeInterval = 30
         private let makeHandler: @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
         private let verifier: BrowserPeerVerifier?
         private let clientLimit: Int
+        private let firstTimeout: TimeInterval
+        private let idleLimit: TimeInterval
         private let lock = NSLock()
         private var listenFD: Int32 = -1
         private var running = false
         private var generation = 0
-        private var clients: Set<Int32> = []
+        private struct ClientState {
+            var requested = false
+            var busy = false
+            var lastActivity = Date()
+        }
+        private var clients: [Int32: ClientState] = [:]
         private var acceptThread: Thread?
 
         /// - Parameters:
@@ -57,11 +75,15 @@
         public init(
             path: String, peerVerifier: BrowserPeerVerifier? = nil,
             maxClients: Int = BrowserSocketServer.maxClients,
+            firstFrameTimeout: TimeInterval = BrowserSocketServer.firstFrameTimeout,
+            idleTimeout: TimeInterval = BrowserSocketServer.idleTimeout,
             makeHandler: @escaping @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
         ) {
             self.path = path
             self.verifier = peerVerifier
             self.clientLimit = maxClients
+            self.firstTimeout = firstFrameTimeout
+            self.idleLimit = idleTimeout
             self.makeHandler = makeHandler
         }
 
@@ -163,7 +185,7 @@
             // Under the lock: a client thread removes its descriptor from the set under the
             // same lock before closing it, so none of these can have been reused.
             // Wakes the client threads blocked in read; each closes its own descriptor.
-            for client in clients { shutdown(client, SHUT_RDWR) }
+            for client in clients.keys { shutdown(client, SHUT_RDWR) }
             lock.unlock()
             // The accept loop notices within 200 ms and closes the listener itself.
             unlink(path)
@@ -231,43 +253,75 @@
             }
         }
 
-        /// Adds `fd` to the open clients unless the limit is reached.
+        /// Adds `fd` to the open clients. At the limit, the idle client that never asked
+        /// anything (else the one idle longest) is shut down to make room; its own thread
+        /// closes it. A client inside its handler (a prompt is open) is never evicted.
         private func reserve(_ fd: Int32) -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            guard running, clients.count < clientLimit else { return false }
-            clients.insert(fd)
+            guard running else { return false }
+            if clients.count >= clientLimit {
+                let victim = clients.filter { !$0.value.busy }
+                    .min { ($0.value.requested ? 1 : 0, $0.value.lastActivity) < ($1.value.requested ? 1 : 0, $1.value.lastActivity) }
+                guard let victim else { return false }
+                // Wakes its thread (read returns at once); the slot frees when that thread
+                // has released it, so this connection takes the freed place only now.
+                shutdown(victim.key, SHUT_RDWR)
+                clients[victim.key] = nil
+                // The descriptor stays open (so its number cannot be reused) until its
+                // own thread closes it in `release`.
+            }
+            clients[fd] = ClientState()
             return true
+        }
+
+        private func update(_ fd: Int32, _ change: (inout ClientState) -> Void) {
+            lock.lock()
+            if clients[fd] != nil { change(&clients[fd]!) }
+            lock.unlock()
         }
 
         /// Forgets and closes `fd` in one step under the lock (so `stop` never sees a
         /// descriptor that is closed or reused).
         private func release(_ fd: Int32) {
             lock.lock()
-            clients.remove(fd)
+            clients[fd] = nil
             close(fd)
             lock.unlock()
         }
 
         private func serve(_ fd: Int32, _ handler: BrowserFrameHandler) {
             defer { release(fd) }
-            while let request = Self.readFrame(fd) {
-                guard let reply = handler(request), reply.count <= Self.maxFrame,
-                    Self.writeFrame(fd, reply)
+            while true {
+                let wait = (clientRequested(fd) ? idleLimit : firstTimeout)
+                guard let request = Self.readFrame(fd, timeout: wait) else { return }
+                update(fd) { $0.requested = true; $0.busy = true }
+                let reply = handler(request)
+                update(fd) { $0.busy = false; $0.lastActivity = Date() }
+                guard let reply, reply.count <= Self.maxFrame, Self.writeFrame(fd, reply)
                 else { return }
             }
+        }
+
+        private func clientRequested(_ fd: Int32) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return clients[fd]?.requested ?? false
         }
 
         // MARK: Frames
 
         /// One frame body, or nil at end of input, a cut-short frame or an announced length
         /// above the limit (checked before allocating).
-        public static func readFrame(_ fd: Int32) -> Data? {
-            guard let header = readExactly(fd, 4) else { return nil }
+        ///
+        /// With `timeout`, waiting for the frame to begin ends after that many seconds (nil
+        /// result), and a pause inside a frame ends after `stallTimeout`.
+        public static func readFrame(_ fd: Int32, timeout: TimeInterval? = nil) -> Data? {
+            guard let header = readExactly(fd, 4, firstWait: timeout) else { return nil }
             let length = header.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self)) }
             guard length <= maxFrame else { return nil }
             if length == 0 { return Data() }
-            return readExactly(fd, length)
+            return readExactly(fd, length, firstWait: timeout == nil ? nil : stallTimeout)
         }
 
         public static func writeFrame(_ fd: Int32, _ body: Data) -> Bool {
@@ -286,10 +340,29 @@
             }
         }
 
-        private static func readExactly(_ fd: Int32, _ count: Int) -> Data? {
+        /// True when `fd` has data (or end of input) within `seconds`.
+        private static func waitReadable(_ fd: Int32, seconds: TimeInterval) -> Bool {
+            var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ms = Int32(min(max(seconds, 0) * 1000, 1_000_000_000))
+            while true {
+                let r = poll(&poller, 1, ms)
+                if r < 0, errno == EINTR { continue }
+                return r > 0
+            }
+        }
+
+        private static func readExactly(_ fd: Int32, _ count: Int, firstWait: TimeInterval? = nil)
+            -> Data?
+        {
             var buffer = [UInt8](repeating: 0, count: count)
             var offset = 0
             while offset < count {
+                if let firstWait {
+                    // The first piece may take `firstWait`; later pieces the stall limit.
+                    guard waitReadable(fd, seconds: offset == 0 ? firstWait : stallTimeout) else {
+                        return nil
+                    }
+                }
                 let n = buffer.withUnsafeMutableBytes {
                     read(fd, $0.baseAddress! + offset, count - offset)
                 }

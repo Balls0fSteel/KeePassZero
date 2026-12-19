@@ -89,6 +89,11 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   (`quick-xml`) may make short-lived unwiped copies of text that contains entity
   references. Buffers UniFFI uses to pass a revealed value to Swift, and the Swift `Data`
   or `String` that receives it, are not wiped.
+  Hardware-key reports and responses (M7) are in the same class: each 8-byte feature report
+  and the 20-byte response cross Swift as `Data` / `[UInt8]` copies
+  (`HIDReportsAdapter.getFeature`, `HardwareKeyDevice.respond`) that are not wiped. A
+  response is useful only for one KDF seed and without the other credential parts; the Rust
+  side wipes its own copies. A later hardening can keep the exchange inside Rust.
 - One memory budget on open (M9): `kpz_kdbx::MemoryBudget`, `limits::MAX_OPEN_MEMORY`
   (2 GiB). Each stage charges what it is about to hold (decrypted blocks, gunzip output, the
   element tree at a fixed cost per element plus its strings, then the model built from the
@@ -331,6 +336,27 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   memory survives `change-public-keys`, so a captured request cannot be replayed after a new
   key exchange. Request and reply JSON trees are wiped after use; copies inside serde_json's
   parser and the OS socket buffers are outside our control.
+- **The program name in a prompt is shown only when it is verified (Mac, R5).** Any process
+  of the same user can start the bundled proxy and choose its own path and name, so the
+  "Asked by ..." line is not taken from the parent's path or arguments. The app checks the
+  parent's code signature (Security framework, strict validation, requirement `anchor apple
+  generic`, so unsigned, ad-hoc and self-signed code fails) and, when it verifies, shows the
+  name from the signed bundle (display name, bundle name, else the signing identifier) with
+  the signing team underneath. Otherwise the prompt says "Unverified program" and shows only
+  the last component of the parent's path as a smaller line. A signed program can still be
+  anyone's: the team line is there so the person can tell. The proxy-path and team checks
+  of the peer stay what they were: a speed bump; the prompt is the control.
+- **The Mac peer check fails closed (R10).** When this app's own signature cannot be read, no
+  peer is accepted. Only a plainly unsigned or ad-hoc app (a development build, no team)
+  falls back to the path check.
+- **Idle connections (Mac, R11).** A connection that has not completed a frame 60 seconds
+  after it was accepted is closed; one that has asked before is closed after 10 minutes
+  without its next message (a browser extension reconnects by itself). The time a request
+  waits for the person to answer a prompt is not counted: the timeout applies only while
+  the app waits for the client. A pause inside one frame may last 30 seconds. At the client
+  limit (8), a new connection evicts the idle one that never sent a request, else the one
+  idle longest; a connection inside a request is never evicted. So idle connections cannot
+  keep the real extension out.
 
 ## Hardware keys (D15)
 
@@ -348,6 +374,14 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   read raw 8-byte HID feature reports (`HidReports`); frame, CRC, sequence, touch wait,
   timeout, cancel and the response CRC check are in Rust. Frames and response buffers are
   wiped; challenge and response never appear in `Debug`, errors or logs.
+- **One exchange at a time, and locking ends a wait (Mac, R9).** All devices the app makes
+  share one gate: a new exchange starts only after the one before it has ended, and a
+  device waiting for the gate can be cancelled. Locking a session cancels a running wait
+  for a touch. A cancel while nothing runs is dropped, not kept for the next exchange.
+- **AutoFill does not use the key (R7).** The extension has no HID access. It reads the
+  per-database "uses a hardware key" flag from the shared settings and, for such a
+  database, says "This database needs its hardware key. Open it in KeePassZero." instead of
+  asking for a password; passkey registration leaves those databases out of its list.
 
 ## Supply chain (D17)
 
