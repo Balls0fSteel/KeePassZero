@@ -2,6 +2,33 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_130034_1797681634: Keyed snapshots; second review pass on Windows hardware keys (R13-R21)
+
+- **FFI.** `edit_snapshot` and `merged_for_save` now work for hardware-key vaults. The
+  snapshot carries the device, base parts, cached keys and the open proof. A merge asks the
+  device only when the disk copy's KDF differs. The Windows client dropped its keyed
+  in-place path, so a failed key change rolls back.
+- **Second review** (`docs/reviews/2026-12-19-whole-app.md`, R13 to R21): every finding
+  fails closed, and all are now fixed.
+  - R13: a key change rebases on a changed disk copy.
+  - R14: a replugged key reopens on the same port.
+  - R15: a lock hides the window at once and never blocks on a keyed save.
+  - R16: "At start" never probes UNC or WebDAV paths (D1), and local checks are bounded.
+  - R17: recovery copies are not reopened.
+  - R18: HID listing runs off the UI thread; vendor and usage are rechecked on open; short
+    reads are refused; `GEN_FAILURE` is a failure; product names are cleaned.
+  - R19: the slot memory follows the recent list.
+  - R20: the settings move retries the old-file delete, says once when it could not move,
+    and is safe for two starts.
+  - R21: a non-modal note at unlock for a database below the KDF floor.
+- **Recovery.** A failed privacy check (a synthetic `C:\Users` path in a test, changed to
+  `C:\data`) stopped the commit, and the chained cleanup then removed the worker's
+  worktree. Nothing was lost: the staged tree was recovered from the object store.
+- **Checks** (Mac only; the VM is being given more RAM):
+  - 612 workspace tests, 293 FFI tests with `windows-ui`, 182 client tests.
+  - Clippy, including `--target x86_64-pc-windows-msvc --tests`, and fmt.
+  - Not run: the Windows native tests and a real key.
+
 ## 2026-12-19_122916_1797679756: Wave 8: Windows hardware keys
 
 - **Windows** (`hwkey.rs`, new):

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_122916_1797679756
+Updated: 2026-12-19_130034_1797681634
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -84,6 +84,11 @@ M5; the provider tests in the backlog item are the hand checks), installing the 
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
+
+- Windows native tests have not run since `92bc928`: keyed snapshots and the second-pass
+  review fixes (R13 to R21) were checked on the Mac only (unit tests, and Clippy for the
+  Windows target). Run the client suite on the VM 4 times once its RAM is raised, then the
+  new hand checks in `docs/WINDOWS-MANUAL-TESTS.md`.
 
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
