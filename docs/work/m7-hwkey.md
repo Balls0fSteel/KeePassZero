@@ -93,3 +93,45 @@ was not done in this pass.
 ## Security review fixes (F)
 - `kpz_hwkey::OpenProof`: keyed hash (random per-session salt, SHA-256) of the open-time challenge and response. `unlock_key_with_proof` returns it; `HwState.proof` keeps it; `save_hardware` calls `proof.check(device)` before the first save of the session and after any device error (`proof_checked` reset), so another device or a non-deterministic one gives `VaultError::HardwareKeyMismatch` (new variant; Swift bindings must be regenerated and any exhaustive `switch` on `VaultError` gets a case) and nothing is written. A created database takes its proof from the first save. Cost: one extra touch before the first save of an opened database. Limit: a swap with no device error in between is not noticed within the session.
 - An Argon2 salt (or any challenge) that is not 32 bytes: `HwKeyError::UnsupportedChallenge` -> `VaultError::Unsupported`, before the device is asked (unverified convention, see the hand check).
+
+## Mac transport spike
+
+Wave 8, W3. Desk research from Apple's and Yubico's public pages plus Apple developer forum
+threads (Apple engineers' answers); no KeePass-family source was opened (D5). Nothing here
+has been tried with a real key on a signed build: that is the owner's hand check.
+
+### Answers
+
+| Question | Answer | How sure |
+|---|---|---|
+| Entitlement for a sandboxed Mac App Store app to open a USB HID device | `com.apple.security.device.usb` (App Sandbox, Hardware > USB). Added to both app entitlement files (not the proxy's). No other sandbox entitlement is known to be needed for IOHIDManager on a non-keyboard-class device. | Medium: Apple's reference page for the key gave only its title to our fetch, so the scope is from the sandbox capability list and forum use. |
+| Does opening the keyboard-class OTP interface trigger Input Monitoring? | Probably yes at `IOHIDDeviceOpen`: Apple engineers say keyboards and mice fall under Input Monitoring (TCC, `kTCCServiceListenEvent`), and a sandboxed app that opens one without the grant gets "TCC deny IOHIDDeviceOpen" and `kIOReturnNotPermitted`. Input Monitoring is a user grant, not an entitlement, and sandboxed apps can hold it. | Medium-low. |
+| Feature reports only, or input reports too? | Not settled by any page found. The check is at open, not per report type, as far as the reports say; so we expect the prompt once, at the first open of the device, even though we never read input reports. We avoid `IOHIDManagerOpen` on the whole manager (opening is per device) so that listing keys alone asks for nothing. | Low: only a real key settles it. |
+| Does the App Store accept this? | Input Monitoring in sandboxed App Store apps is permitted by the system (user consent); we found no guideline that forbids talking to a USB security key. Review risk: a reviewer sees an app asking to "monitor input" with no obvious reason; mitigate with a short purpose string in the app's review notes and an explanation shown before the first open. | Medium-low. |
+| Smart card (CCID) alternative | YubiKey's CCID interface (CryptoTokenKit / `com.apple.security.smartcard`) exposes PIV, OpenPGP and OATH apps, but HMAC-SHA1 challenge-response lives in the OTP application, which the key serves over the keyboard (OTP) HID interface and, on newer firmware, also over CCID through a Yubico-specific applet. CCID would avoid the Input Monitoring prompt but the sandbox smart-card entitlement, a second protocol framing (APDUs) and key firmware variance make it a later option, not 1.0. | Medium. |
+
+### Decisions taken in the code
+
+- Entitlement `com.apple.security.device.usb` added; no Info.plist key (no usage-description key
+  exists for Input Monitoring; the system prompt is its own text).
+- Nothing touches IOKit until a hardware key is chosen: `YubiKeyHID` creates its
+  `IOHIDManager` lazily, never at launch.
+- Per-device `IOHIDDeviceOpen`, feature report ID 0, 8 bytes each way.
+- If the hand check shows the prompt is unacceptable or fails in the sandbox, fall back to the
+  CCID path above; the Rust protocol and `HIDFeatureReports` seam stay.
+
+### Hand check (owner, signed build, real key)
+
+1. First open: does the Input Monitoring prompt appear, and does the open then succeed?
+2. Denied: error is `HIDKeyError.accessDenied`; message should point at System Settings.
+3. Slot 2 challenge-response round trip through the sandboxed app; unplug mid-use gives `noDevice`.
+4. Whether the App Store build passes review with the USB entitlement.
+
+### Sources
+
+- Apple, "com.apple.security.device.usb" entitlement: https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.device.usb
+- Apple Developer Forums, "App with sandbox TCC deny IOHIDDeviceOpen": https://developer.apple.com/forums/thread/724608
+- Apple Developer Forums, "Question about IOHIDRequestAccess": https://developer.apple.com/forums/thread/696673
+- Apple Developer Forums, "Clarification on Accessibility and Input Monitoring APIs for App Store Apps": https://developer.apple.com/forums/thread/780626
+- Apple, IOKit `IOHIDManager` and `IOHIDDevice` reference (IOHIDRequestAccess, IOHIDCheckAccess); App Review Guidelines: https://developer.apple.com/app-store/review/guidelines/
+- Yubico developer documentation, OTP interface and challenge-response: https://developers.yubico.com/

@@ -12,7 +12,10 @@ let package = Package(
         .library(name: "KPZPlatform", targets: ["KPZPlatform"])
     ],
     targets: [
-        .target(name: "KPZPlatform"),
+        .target(
+            name: "KPZPlatform",
+            linkerSettings: [.linkedFramework("IOKit", .when(platforms: [.macOS]))]
+        ),
         .testTarget(
             name: "KPZPlatformTests",
             dependencies: ["KPZPlatform"]
