@@ -49,13 +49,16 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
-0a. **Windows Store package storage (wave 7 review):** inside an MSIX, writes to HKCU and
-   `%LOCALAPPDATA%` are probably virtualised. Browsers would then not see the
-   registration, and backups and Recover drafts would be deleted on uninstall (D4).
-   Options: declare `unvirtualizedResources` (a restricted capability the Store must
-   approve), keep recovery data elsewhere, or ship the Store build without browser
-   support. Also: settings and recent files sit in roaming `%APPDATA%`, so database paths
-   can roam to a domain server; move them to `%LOCALAPPDATA%`? And should the database
+0a. **Windows Store package storage (wave 7 review):** a comparison app
+   keeps its regular `%APPDATA%` folder with only `runFullTrust`, and its
+   Windows 11 install, upgrade and uninstall tests found the files visible outside the
+   package and kept after removal. Plan: do the same, and copy its release check (both
+   install orders, then uninstall). Still open: HKCU registry writes, which the browser
+   registration needs and the comparison app never makes, are probably virtualised; test this at
+   the first MSIX install. If they are, ship the Store build without browser support or ask
+   for `unvirtualizedResources`. Also: settings and recent files sit in roaming `%APPDATA%`,
+   so database paths can roam to a domain server; move them to `%LOCALAPPDATA%`? And should
+   the database
    settings form warn below a KDF floor (it allows 8 MiB, 1 pass)?
 
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
