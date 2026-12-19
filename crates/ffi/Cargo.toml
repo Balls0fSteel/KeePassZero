@@ -55,6 +55,8 @@ panic = "warn"
 indexing_slicing = "warn"
 
 [dev-dependencies]
+# Tests only: the simulated YubiKey behind the HID reports.
+kpz-hwkey = { workspace = true, features = ["simulator"] }
 # Tests only: verify passkey signatures and hashes independently of the code under test.
 p256.workspace = true
 # Tests only: an independent browser-protocol client (NaCl box, JSON, base64)

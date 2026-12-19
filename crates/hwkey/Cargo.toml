@@ -15,6 +15,10 @@ sha1.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
 
+[features]
+# A simulated YubiKey for tests of other crates (never part of a release build).
+simulator = []
+
 [dev-dependencies]
 kpz-core.workspace = true
 

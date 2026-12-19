@@ -16,6 +16,9 @@
 
 mod device;
 mod flow;
+mod otp_hid;
+#[cfg(any(test, feature = "simulator"))]
+pub mod simulator;
 mod software;
 
 pub use device::{ChallengeResponse, HwKeyError, RESPONSE_LEN, Response};
@@ -23,6 +26,7 @@ pub use flow::{
     OpenProof, SaveKeys, challenge_for_kdf, key_part, prepare_save, unlock_key, unlock_key_for_header,
     unlock_key_with_proof,
 };
+pub use otp_hid::{FeatureReports, OTP_USAGE, OTP_USAGE_PAGE, OtpHidKey, REPORT_LEN, Slot, YUBICO_VENDOR_ID};
 pub use software::SoftwareKey;
 
 pub type Result<T> = std::result::Result<T, HwKeyError>;

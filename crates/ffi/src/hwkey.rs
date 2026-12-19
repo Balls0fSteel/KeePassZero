@@ -3,8 +3,9 @@
 //! plugs it into `kpz_hwkey`. Errors hold no content.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use kpz_hwkey::{ChallengeResponse, HwKeyError, Response};
+use kpz_hwkey::{ChallengeResponse, FeatureReports, HwKeyError, OtpHidKey, REPORT_LEN, Response, Slot};
 use kpz_kdbx::secret::wipe;
 
 /// Why the device could not answer. No data: nothing here can hold a secret.
@@ -77,5 +78,98 @@ impl ChallengeResponse for Device {
         let response = Response::from_bytes(&bytes);
         wipe(&mut bytes);
         response
+    }
+}
+
+// ---- YubiKey over HID feature reports (D15, M7) ----------------------------------------
+
+/// Raw access to a YubiKey's OTP HID interface (the keyboard-class interface of vendor
+/// `0x1050`; see `kpz_hwkey::YUBICO_VENDOR_ID`): the platform (IOKit on the Mac,
+/// `HidD_SetFeature` and `HidD_GetFeature` on Windows) sends and reads 8-byte feature
+/// reports; the whole challenge-response protocol is in Rust ([`YubiKeyOtp`]).
+///
+/// Reports are exactly 8 bytes (7 data bytes and a flag byte) without any report ID: if
+/// the platform's API needs a leading ID byte (Windows: a 0 byte), adding and removing it
+/// is the platform's job. Calls may block briefly. A vanished device is `NoDevice`.
+/// Implementations must not keep or log reports (they carry challenge and response).
+#[uniffi::export(with_foreign)]
+pub trait HidReports: Send + Sync {
+    /// Send one 8-byte feature report to the device.
+    fn set_feature(&self, report: Vec<u8>) -> Result<(), HardwareKeyError>;
+    /// Read the device's current 8-byte feature report; any other length is a failure.
+    fn get_feature(&self) -> Result<Vec<u8>, HardwareKeyError>;
+}
+
+/// The foreign reports as the protocol sees them.
+struct Reports(Arc<dyn HidReports>);
+
+impl FeatureReports for Reports {
+    fn set_feature(&self, report: &[u8; REPORT_LEN]) -> Result<(), HwKeyError> {
+        self.0.set_feature(report.to_vec()).map_err(HwKeyError::from)
+    }
+
+    fn get_feature(&self) -> Result<[u8; REPORT_LEN], HwKeyError> {
+        let mut bytes = self.0.get_feature()?;
+        let report = <[u8; REPORT_LEN]>::try_from(bytes.as_slice()).map_err(|_| HwKeyError::BadResponse);
+        wipe(&mut bytes);
+        report
+    }
+}
+
+fn to_ffi(e: HwKeyError) -> HardwareKeyError {
+    match e {
+        HwKeyError::NoDevice => HardwareKeyError::NoDevice,
+        HwKeyError::Timeout => HardwareKeyError::Timeout,
+        HwKeyError::TouchNotGiven => HardwareKeyError::TouchNotGiven,
+        HwKeyError::Cancelled => HardwareKeyError::Cancelled,
+        _ => HardwareKeyError::Failed,
+    }
+}
+
+/// A YubiKey slot (HMAC-SHA1 challenge-response) over a platform's [`HidReports`].
+///
+/// Is itself a [`HardwareKey`]: pass it wherever the vault takes one
+/// (`Vault.openWithHardwareKey`, `createWithHardwareKey`, ...). `respond` blocks until the
+/// key answers (touch), so call the vault off the main thread; [`YubiKeyOtp::cancel`] may
+/// be called from any thread to end a wait with `Cancelled`.
+#[derive(uniffi::Object)]
+pub struct YubiKeyOtp {
+    key: OtpHidKey<Reports>,
+    cancel: Arc<AtomicBool>,
+}
+
+#[uniffi::export]
+impl YubiKeyOtp {
+    /// `slot` is 1 or 2 (the slot that holds the HMAC-SHA1 secret); anything else is
+    /// `Failed`.
+    #[uniffi::constructor]
+    pub fn new(reports: Arc<dyn HidReports>, slot: u8) -> Result<Arc<Self>, HardwareKeyError> {
+        let slot = match slot {
+            1 => Slot::One,
+            2 => Slot::Two,
+            _ => return Err(HardwareKeyError::Failed),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        Ok(Arc::new(YubiKeyOtp {
+            key: OtpHidKey::new(Reports(reports), slot, cancel.clone()),
+            cancel,
+        }))
+    }
+
+    /// Ends a running (or the next) wait for the key with `Cancelled`. The request is
+    /// used up by the `respond` it ends, so later calls work again.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+}
+
+#[uniffi::export]
+impl HardwareKey for YubiKeyOtp {
+    fn respond(&self, challenge: Vec<u8>) -> Result<Vec<u8>, HardwareKeyError> {
+        let mut challenge = challenge;
+        let result = self.key.respond(&challenge);
+        wipe(&mut challenge);
+        self.cancel.store(false, Ordering::SeqCst);
+        result.map(|r| r.as_bytes().to_vec()).map_err(to_ffi)
     }
 }

@@ -33,6 +33,14 @@ never linked into the library): UniFFI's `cli` and `cargo-metadata` features wit
 and its parts, `anstyle`, `strsim`, `cargo_metadata`, `serde_json` and their own
 dependencies, all MIT or Apache-2.0.
 
+Protocol reference, no code copied (`kpz-hwkey`, `otp_hid.rs`): the YubiKey OTP-interface
+challenge-response frame layout, report flags and command bytes follow Yubico's
+`yubikey-personalization` headers (`ykdef.h`) and `ykcore`, BSD-2-Clause, Copyright (c)
+Yubico AB. Redistribution notice: "Redistributions of source code must retain the above
+copyright notice, this list of conditions and the following disclaimer"; the structure,
+names and constants are re-expressed in Rust here and checked against `ykcore/ykdef.h` and
+`ykcore/ykcore.c`.
+
 Development only (never linked into a release build):
 
 | Crate | Licence | Used for |

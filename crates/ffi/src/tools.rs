@@ -298,3 +298,109 @@ pub fn quick_unlock_skips_kdf(bytes: Vec<u8>, material: SecretBytes) -> bool {
     drop(material);
     kpz_kdbx::read_header(&bytes).is_ok_and(|h| h.kdf.fingerprint() == m.fingerprint)
 }
+
+/// Why key-derivation settings are below the floor (`kpz_core::kdf_floor`). The apps warn
+/// and let the user go on (owner decision 2026-12-19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum KdfWeakness {
+    /// Argon2 memory below 32 MiB.
+    LowMemory,
+    /// Argon2 iterations below 2.
+    FewIterations,
+    /// AES-KDF rounds below 100,000.
+    FewRounds,
+}
+
+impl From<kpz_core::kdf_floor::KdfWeakness> for KdfWeakness {
+    fn from(w: kpz_core::kdf_floor::KdfWeakness) -> Self {
+        use kpz_core::kdf_floor::KdfWeakness as W;
+        match w {
+            W::LowMemory => KdfWeakness::LowMemory,
+            W::FewIterations => KdfWeakness::FewIterations,
+            W::FewRounds => KdfWeakness::FewRounds,
+        }
+    }
+}
+
+/// `nil` when the settings reach the floor; what is too low otherwise. For the settings
+/// forms (new database, database settings, change key).
+#[uniffi::export]
+pub fn kdf_settings_weakness(settings: crate::KdfSettings) -> Option<KdfWeakness> {
+    use crate::KdfSettings as S;
+    match settings {
+        S::Argon2id {
+            memory, iterations, ..
+        }
+        | S::Argon2d {
+            memory, iterations, ..
+        } => kpz_core::kdf_floor::argon2_weakness(memory, iterations),
+        S::AesKdf { rounds } => kpz_core::kdf_floor::aes_weakness(rounds),
+    }
+    .map(Into::into)
+}
+
+/// The same check on a [`KdfCost`] read from a file's header.
+#[uniffi::export]
+pub fn kdf_cost_weakness(cost: KdfCost) -> Option<KdfWeakness> {
+    match cost.family {
+        KdfFamily::AesKdf => kpz_core::kdf_floor::aes_weakness(cost.rounds),
+        KdfFamily::Argon2d | KdfFamily::Argon2id => {
+            kpz_core::kdf_floor::argon2_weakness(cost.memory_bytes, cost.rounds)
+        }
+    }
+    .map(Into::into)
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::*;
+    use crate::KdfSettings as S;
+
+    #[test]
+    fn settings_and_costs_agree_with_the_floor() {
+        let id = |memory, iterations| S::Argon2id {
+            memory,
+            iterations,
+            parallelism: 2,
+        };
+        assert_eq!(kdf_settings_weakness(id(64 << 20, 2)), None);
+        assert_eq!(kdf_settings_weakness(id(32 << 20, 2)), None);
+        assert_eq!(
+            kdf_settings_weakness(id((32 << 20) - 1, 2)),
+            Some(KdfWeakness::LowMemory)
+        );
+        assert_eq!(
+            kdf_settings_weakness(id(64 << 20, 1)),
+            Some(KdfWeakness::FewIterations)
+        );
+        assert_eq!(
+            kdf_settings_weakness(S::Argon2d {
+                memory: 8 << 20,
+                iterations: 1,
+                parallelism: 1
+            }),
+            Some(KdfWeakness::LowMemory)
+        );
+        assert_eq!(kdf_settings_weakness(S::AesKdf { rounds: 100_000 }), None);
+        assert_eq!(
+            kdf_settings_weakness(S::AesKdf { rounds: 99_999 }),
+            Some(KdfWeakness::FewRounds)
+        );
+        let cost = |family, rounds, memory_bytes| KdfCost {
+            family,
+            rounds,
+            memory_bytes,
+            lanes: 1,
+            unusual: false,
+        };
+        assert_eq!(kdf_cost_weakness(cost(KdfFamily::Argon2id, 2, 64 << 20)), None);
+        assert_eq!(
+            kdf_cost_weakness(cost(KdfFamily::Argon2d, 1, 64 << 20)),
+            Some(KdfWeakness::FewIterations)
+        );
+        assert_eq!(
+            kdf_cost_weakness(cost(KdfFamily::AesKdf, 10, 0)),
+            Some(KdfWeakness::FewRounds)
+        );
+    }
+}
