@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_014159_1797640919
+Updated: 2026-12-19_091950_1797668390
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this

@@ -2,6 +2,48 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_091950_1797668390: Store edition of the Windows client (D25)
+
+The owner chose separate storage for the Microsoft Store edition.
+- **D25:** the Store edition keeps its app data in the package's private store (no
+  `unvirtualizedResources`), and an uninstall removes it. It has no browser support.
+  Both editions are the same binary, and the edition is detected at run time.
+- **Code** (`edition.rs`):
+  - `GetCurrentPackageFullName`, cached; any error counts as portable.
+  - In the Store edition the browser server refuses to start, so no pipe is ever
+    created, and a stored `browser_support = true` is reset. Settings shows the option
+    disabled, with "Browser support: not available in the Microsoft Store version; the
+    portable download from GitHub has it." File > Browser integration gives the same
+    explanation.
+  - The Hello key and probe names are `KeePassZeroStore//...` in the Store edition. The
+    portable names are unchanged; a test pins them.
+  - The Recover status line adds "Backups and drafts are kept inside the app and are
+    removed if you uninstall it."
+- **Real MSIX install in the VM** (owner's permission; throwaway self-signed
+  certificate, removed afterwards with the package):
+  - the packaged app reset a seeded `browser_support: true` and made no pipe;
+  - its `settings.json` landed in `Packages\<package>\LocalCache\Roaming\KeePassZero`
+    and the real `%APPDATA%` folder was never created;
+  - an in-process HKCU write was invisible outside the package, which confirms the
+    reason for D25. A child process breaks away by default: its writes were visible;
+  - a replace done the app's way (temp file, then rename) on a file outside the package
+    worked normally (by a stand-in exe, because the UI can't be driven without clicks);
+  - uninstall removed the package folder and left the outside file's SHA-256 unchanged.
+- **User-facing words** (drafts, nothing published):
+  - `packaging/windows/listing/description.md`: the Store listing, with a plain "Store
+    version" paragraph;
+  - `packaging/windows/listing/download-page.md`: a "Which Windows download?" table, the
+    hash check and the SmartScreen note;
+  - the release checklist gained edition checks and the download-page step. It now also
+    lists the proxy exes for the GitHub release (they were missing).
+- **Checks:**
+  - Mac: 572 tests, fmt, Clippy.
+  - Windows VM: 571 workspace tests (worker), client tests 190 in 5 of 5 worker runs and
+    2 of 2 runs on merged main, Clippy for the workspace and the client, release build,
+    `package.ps1` with matching hashes.
+- **Hand checks left:** the Store-edition UI texts on screen, a real save from the
+  packaged app, Hello in both editions, and both editions editing one database.
+
 ## 2026-12-19_014159_1797640919: Wave 7 phase 4: security review of the new Windows code, and fixes
 
 A read-only review found 8 real issues; the orchestrator confirmed the top four in the
