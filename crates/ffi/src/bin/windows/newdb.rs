@@ -383,7 +383,7 @@ impl Wish {
 #[cfg(windows)]
 fn open_only(slot: u8) -> Result<hwkey::Key, &'static str> {
     let bus = hwkey::bus();
-    let info = hwkey::only_key(bus.as_ref())?;
+    let info = hwkey::only_attached_key()?;
     hwkey::Key::open(bus.as_ref(), &info.id, slot)
 }
 
@@ -485,7 +485,7 @@ pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
     let answers = form::run(owner, "New database", items, "Create", |a| {
         check_new(&new_fields(a))?;
         if a.check(NEW_HW_CHECK) {
-            hwkey::only_key(hwkey::bus().as_ref())?;
+            hwkey::only_attached_key()?;
         }
         Ok(())
     })?;
@@ -536,7 +536,7 @@ pub fn ask_key(owner: windows_sys::Win32::Foundation::HWND, has_key: bool) -> Op
         let wish = wish_of(HAS_KEY.get(), a.choice(KEY_HW_CHOICE));
         check_key(&keys_of(a, 1), None, wish.keyed_after())?;
         if wish.needs_new_key() {
-            hwkey::only_key(hwkey::bus().as_ref())?;
+            hwkey::only_attached_key()?;
         }
         Ok(())
     })?;

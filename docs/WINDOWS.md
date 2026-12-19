@@ -60,8 +60,12 @@ which is flushed and renamed over the old file.
 valid settings file, it is copied the way a save writes, read back and compared,
 and only then is the old file deleted. If anything fails, the old file stays in use
 and no half-written new file is left. If both files exist, the new one wins and the
-old one is left alone (not deleted, in case you want it; delete it by hand). An old
-file that does not parse is never copied or deleted. The Store edition runs the same
+old one is left alone, unless it holds exactly the same settings (an earlier delete
+failed, for example while a scanner held the file): then it is deleted at a later start,
+so database paths do not stay in the roaming profile. The new file is created without
+replacing: if two copies of the app start together and both move, the second finds the
+first one's file and leaves it alone. An old file that does not parse is never copied or
+deleted; the first window says once that the recent list could not be carried over. The Store edition runs the same
 code: Windows redirects both folders into the package.
 
 **At start.** The default shows the recent files list in one window. **Reopen the
@@ -69,10 +73,13 @@ databases that were open** opens one window per database that was open when the 
 last closed, each locked with its unlock prompt; nothing is unlocked by itself.
 Only database paths are kept for it (`open_databases` in `settings.json`, never key
 files or secrets), and only while the choice is on and **Remember recent database
-files** is on; with recent files off the choice is greyed out with the reason and
+files** is on; a recovery copy opened from **Recover…** is never put on the list; with recent files off the choice is greyed out with the reason and
 nothing is stored. A window you close yourself leaves the list, except the last one,
 because closing it is the app closing. Files that are gone are skipped quietly and
-dropped from the list.
+dropped from the list. Nothing at start connects to a network: a path on a network
+location (`\\server\share`, `\\?\UNC\`, WebDAV) is not reopened and not even looked at
+(the first window says so); local paths are checked on a worker for at most two seconds,
+and a drive that does not answer in time counts as missing.
 
 **Recent files.** The unlock screen lists the last ten databases opened or
 created (file name and folder). Double-click one, or press Enter on it, to choose
@@ -415,11 +422,37 @@ its keyboard interface, using the shared `kpz-hwkey` protocol through the FFI `H
   key change, is dropped with the copy: the visible vault never sees it. An outside change
   is rebased with `merged_for_save`, which asks the key only if the incoming file's KDF seed
   differs from the stored one (a touch, ended by Cancel, a lock or a close); if the key is
-  missing then, the update reports it and stays open. Limit: a master-key change that was
-  applied but meets a changed file on disk cannot rebase (the disk copy opens only with the
-  old key), so it is kept in Recover and the user repeats the change after the merge.
+  missing then, the update reports it and stays open. Key changes (a new password,
+  key file, or a key added, replaced or removed) rebase on a changed disk copy (R13): the
+  disk copy still has the old protection, so it is merged from a snapshot taken before the
+  change, and the change is applied again to the merged copy. Applying it again may ask the
+  new key for one more touch; if that fails the encrypted version stays in Recover and the
+  message says the file changed.
+- **Unplug and replug (R14).** The report channel keeps the device path (not secret). A call
+  that finds the handle dead opens the path again once, checks that it still is a YubiKey
+  OTP interface (vendor 0x1050, usage page 1, usage 6) and repeats the call; a different
+  device there is "no key", and the open proof still stops a different key writing. The key
+  must come back on the same USB port (the path changes with the port).
+- **Listing is bounded (R18).** The HID listing runs on a worker the window waits for at most
+  two seconds (one at a time; a stuck driver cannot pile up threads). Other vendors' devices
+  cost one `HidD_GetAttributes`; at most 2048 interfaces are looked at. A short feature read
+  (fewer than 8 bytes, by `IOCTL_HID_GET_FEATURE`'s byte count) is an error, `ERROR_GEN_FAILURE`
+  is "the key failed" (not "plug it in"), and product names lose control and format
+  characters (bidi, zero-width) and are cut at 64 characters.
+- **Lock during a save (R15).** Lock waits at most two seconds for a running hardware-key save.
+  If the save is still running (it may be deriving the key), the window shows the unlock
+  screen at once, the clipboard is cleared, and the vault and an open form stay in memory,
+  hidden, until the save reports; then the lock finishes, staging a draft first if the save
+  failed. Nothing is lost and the message loop is never blocked for longer than that.
+- **Lock during a key change (R19b).** If the window locks while a key change is saving, the
+  remembered slot is updated and the Windows Hello file of the old credentials is removed
+  when the save lands.
 - **Weak key derivation (D27).** The Database settings form warns once on Save (same words as
-  the Mac) and passes the second time; it never refuses.
+  the Mac) and passes the second time; it never refuses. A database that is already below
+  the floor says so once in the status line after unlock, pointing to Database settings
+  (R21).
+- **Remembered slot (R19a).** The path-to-slot memory is kept only for paths in the recent
+  list and is pruned with it (a path that falls off, Clear, forget, recent files off).
 
 ## Short file errors
 

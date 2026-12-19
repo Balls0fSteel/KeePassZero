@@ -298,6 +298,17 @@ pub fn weakness_text(weakness: KdfWeakness) -> &'static str {
     }
 }
 
+/// The line said once after unlock when the database's key derivation is already below the
+/// floor (D27, R21): never a question, never a refusal. `None` when it reaches the floor.
+pub fn unlock_warning(info: &VaultInfo) -> Option<String> {
+    kdf_settings_weakness(info.kdf).map(|weakness| {
+        format!(
+            "Weak key derivation: {} Open Database settings to change it.",
+            weakness_text(weakness)
+        )
+    })
+}
+
 /// The settings form's weak-key-derivation rule (D27): a **new** weak setting is shown as a
 /// warning and needs the same Save pressed a second time (`warned` remembers what was warned
 /// about); it is never refused. Settings that are unchanged (an already-weak file that keeps
@@ -840,5 +851,18 @@ mod tests {
         // The preview's own limits still stand: they refuse numbers it cannot open.
         assert!(parse_kdf(0, "4", "3", "2").is_err());
         assert!(parse_kdf(0, "8", "1", "2").is_ok());
+    }
+
+    #[test]
+    fn a_weak_database_is_told_about_once_at_unlock_and_a_healthy_one_is_not() {
+        let mut info = info_stub();
+        info.kdf = argon(8, 1);
+        let text = unlock_warning(&info).unwrap_or_default();
+        assert!(text.contains("Weak key derivation") && text.contains("Database settings"));
+        assert!(text.contains("32 MiB"));
+        info.kdf = argon(64, 3);
+        assert_eq!(unlock_warning(&info), None);
+        info.kdf = KdfSettings::AesKdf { rounds: 99_999 };
+        assert!(unlock_warning(&info).is_some_and(|t| t.contains("100,000")));
     }
 }

@@ -39,6 +39,9 @@ use windows_sys::{
 };
 use zeroize::Zeroizing;
 
+/// The longest a lock waits for a running hardware-key save before it hides the window and goes on
+/// when the save reports (R15).
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const OPEN: usize = 101;
 const KEY: usize = 102;
 const UNLOCK: usize = 103;
@@ -415,6 +418,13 @@ struct Window {
     watch: Option<Watch>,
     emergency: Option<Vec<u8>>,
     closing: bool,
+    /// The window was locked while a hardware-key save was still running (R15): nothing is
+    /// shown, the vault and the form stay in memory only until that save reports, then the
+    /// lock goes on (an edit whose save failed becomes a draft first).
+    locking: bool,
+    /// A warning that the unlocked database is below the key-derivation floor (D27, R21),
+    /// said once in the status line.
+    weak_kdf: Option<String>,
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
     pending: Option<Pending>,
@@ -807,6 +817,8 @@ impl Window {
                 hello_slot: None,
                 hello_session: None,
                 hw_found: Vec::new(),
+                locking: false,
+                weak_kdf: None,
                 key_device: None,
                 pending_key: None,
                 hw_after: None,
@@ -855,9 +867,9 @@ impl Window {
         let place = |c: Control, x, y, width, height| unsafe {
             MoveWindow(c.0, s(x), s(y), s(width), s(height), 1);
         };
-        let unlocked = self.vault.is_some();
+        let unlocked = self.vault.is_some() && !self.locking;
         let busy = self.pending.is_some() || self.writing.is_some();
-        let editing = self.editing.is_some();
+        let editing = self.editing.is_some() && !self.locking;
         let writing = self.writing.is_some();
         let browsing = unlocked && !editing;
         let emergency = self.emergency.is_some();
@@ -1247,7 +1259,7 @@ impl Window {
             .choice()
             .and_then(|i| self.hw_found.get(i))
             .map(|k| k.id.clone());
-        self.hw_found = hwkey::bus().list();
+        self.hw_found = hwkey::list_now();
         self.hw_keys.drop_reset();
         for key in &self.hw_found {
             self.hw_keys.drop_add(&key.name);
@@ -1344,11 +1356,12 @@ impl Window {
         }
     }
 
-    /// A save is running on a hardware-key vault: wait for it to report before the window
-    /// locks, so an edit whose save fails (the key wait was cancelled, the key is gone) is
-    /// still in the form and gets staged as a draft instead of being lost. `cancel_wait`
-    /// first ends a wait for a touch, so a lock never waits for the key. Returns whether
-    /// the worker ended in time.
+    /// A save is running on a hardware-key vault: wait a moment for it to report before the
+    /// window locks, so an edit whose save fails (the key wait was cancelled, the key is
+    /// gone) is still in the form and gets staged as a draft instead of being lost.
+    /// `cancel_wait` first ends a wait for a touch, so a lock never waits for the key.
+    /// Returns whether the worker ended within `LOCK_WAIT`; if not, the caller hides the
+    /// window and goes on when the save reports (`begin_locking`, R15).
     fn settle_write(&mut self, cancel_wait: bool) -> bool {
         if self.key_device.is_none() || self.writing.is_none() {
             return true;
@@ -1356,10 +1369,7 @@ impl Window {
         if cancel_wait {
             self.cancel_key_wait();
         }
-        let result = self
-            .writing
-            .as_ref()
-            .map(|rx| rx.recv_timeout(std::time::Duration::from_secs(30)));
+        let result = self.writing.as_ref().map(|rx| rx.recv_timeout(LOCK_WAIT));
         match result {
             Some(Ok(result)) => {
                 self.complete(result);
@@ -1371,6 +1381,18 @@ impl Window {
             }
             _ => false,
         }
+    }
+
+    /// The save of a hardware-key vault is still running (it may be in the key derivation,
+    /// which nothing ends early): lock the screen now without waiting. Nothing is shown and
+    /// the clipboard is cleared; the vault and an open form stay in memory until the save
+    /// reports, and `complete` then locks for real, staging a draft if the save failed.
+    fn begin_locking(&mut self) {
+        self.locking = true;
+        self.clipboard.clear(self.root, true);
+        self.wipe_pass();
+        self.status.set("Locking… finishing the save that is running.");
+        self.layout();
     }
 
     /// Unlock with Windows Hello: the gesture, then the quick-unlock open, on a worker.
@@ -1528,6 +1550,10 @@ impl Window {
     }
 
     fn lock(&mut self) {
+        if self.locking && self.writing.is_some() {
+            // Already locked on screen; the save that runs will finish the lock.
+            return;
+        }
         // Browser requests stop first, so no browser edit can land after the final save; then
         // the ones already inside are waited for (a question aborts within ~200 ms), so the
         // dirty check below sees every edit a browser was told succeeded.
@@ -1538,7 +1564,10 @@ impl Window {
         // key database's worker reports before anything is wiped, so its edit becomes a draft.
         self.cancel_key_wait();
         let was_writing = self.writing.is_some();
-        self.settle_write(true);
+        if !self.settle_write(true) {
+            self.begin_locking();
+            return;
+        }
         if was_writing && self.vault.is_none() {
             // The save that ended locked the window itself (and said why).
             return;
@@ -1588,7 +1617,7 @@ impl Window {
         // The draft of an open form (no key needed) is written before the vault is wiped.
         let had_vault = self.vault.is_some();
         if self.writing.is_some() && !self.settle_write(false) {
-            self.unstaged("The save did not end in time.");
+            self.begin_locking();
             return;
         }
         if had_vault && self.vault.is_none() {
@@ -1610,6 +1639,8 @@ impl Window {
     }
 
     fn finish_lock(&mut self) {
+        self.locking = false;
+        self.weak_kdf = None;
         self.clear_editor();
         self.watch = None;
         self.identity = None;
@@ -1721,7 +1752,7 @@ impl Window {
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
-            if self.writing.is_none() || self.vault.is_none() {
+            if self.writing.is_none() || self.vault.is_none() || self.locking {
                 return;
             }
         }
@@ -1769,6 +1800,11 @@ impl Window {
                 self.pass.focus();
             }
             Ok(opened) => {
+                self.weak_kdf = opened
+                    .vault
+                    .info()
+                    .ok()
+                    .and_then(|info| dbsettings::unlock_warning(&info));
                 self.identity = Some(opened.identity.clone());
                 self.link.attach(&opened.vault);
                 self.vault = Some(opened.vault.clone());
@@ -1816,6 +1852,9 @@ impl Window {
                 self.layout();
                 self.refresh();
                 self.find.focus();
+                if let Some(text) = self.weak_kdf.take() {
+                    self.status.set(&text);
+                }
             }
         }
     }
@@ -3109,6 +3148,15 @@ impl Window {
     }
 
     fn complete(&mut self, result: saving::Outcome) {
+        let relock = std::mem::take(&mut self.locking);
+        self.complete_result(result);
+        if relock && self.vault.is_some() {
+            // The window was locked on screen while this save ran (R15): lock for real now.
+            self.lock();
+        }
+    }
+
+    fn complete_result(&mut self, result: saving::Outcome) {
         self.writing = None;
         // The write is over. When the visible vault stays, browser requests are admitted
         // again. When it is replaced below, the old gate stays shut until `attach` retires
@@ -3134,7 +3182,7 @@ impl Window {
                 // The next unlock needs the new key file, even if the window locked meanwhile.
                 let rekeyed = rekey.is_some() && !saved.draft_kept;
                 // A key added, replaced or removed with the master key stays as it was set.
-                if let Some(after) = hw_after
+                if let Some(after) = hw_after.clone()
                     && !saved.draft_kept
                     && self.vault.is_some()
                 {
@@ -3181,6 +3229,15 @@ impl Window {
                     "Saved and verified locally. The previous version is in Recover."
                 };
                 if self.vault.is_none() {
+                    // The window locked while this save ran. The file on disk is changed all
+                    // the same, so what follows from it still happens (R19b): the remembered
+                    // key slot, and the Windows Hello file of the old credentials goes.
+                    if !saved.draft_kept {
+                        if let Some(after) = &hw_after {
+                            self.remember_key(after.as_ref());
+                        }
+                        self.hello_after_save(rekeyed || hw_after.is_some());
+                    }
                     saved.opened.vault.lock();
                     self.finish_lock();
                     self.status.set(&format!("Locked. {message}"));
@@ -3256,11 +3313,15 @@ impl Window {
                 } else if !background {
                     self.entries.focus();
                 }
-                self.status.set(if self.watch.is_some() {
+                let text = if self.watch.is_some() {
                     message
                 } else {
                     "Saved. Cannot monitor changes. Reopen before editing again."
-                });
+                };
+                match self.weak_kdf.take() {
+                    Some(warning) => self.status.set(&format!("{text} {warning}")),
+                    None => self.status.set(text),
+                }
             }
             Err(Failure::Resume) => {
                 if self.vault.is_none() {
@@ -3386,6 +3447,9 @@ impl Window {
     fn command(&mut self, id: usize) {
         if id == LOCK || id == CANCEL {
             self.lock();
+            return;
+        }
+        if self.locking {
             return;
         }
         if id == HW_CANCEL {
@@ -3648,18 +3712,30 @@ impl Drop for Window {
 /// Nothing is stored unless the setting asks for it.
 fn record_open_databases() {
     let paths = HELD.with_borrow(|open| open.paths());
+    // A recovery copy (under the backups folder) is never put on the reopen list (R17).
+    let recovery = saving::folder();
     let mut probe = settings::current();
-    if probe.record_open(&paths) {
+    if probe.record_open_except(&paths, recovery.as_deref()) {
         let _ = settings::update(|s| {
-            s.record_open(&paths);
+            s.record_open_except(&paths, recovery.as_deref());
         });
     }
 }
 
 /// At start with "reopen": one locked window per database that was open, the first in `first`.
 fn reopen_databases(first: &mut Window, windows: &mut Vec<Window>) {
+    // Nothing is probed on this thread, and a network path is never contacted (D1, R16): the
+    // local files are looked at on a worker for at most two seconds; what is not confirmed
+    // then, and every network location, is treated as missing.
+    let now = settings::current();
+    let remote = now.remote_reopen_count();
+    let found = settings::files_within(now.reopen_candidates(), std::time::Duration::from_secs(2));
+    let recovery = saving::folder();
     let mut paths = Vec::new();
-    let _ = settings::update(|s| paths = s.take_reopen(|p| p.is_file()));
+    let _ = settings::update(|s| {
+        paths = s.take_reopen(|p| found.iter().any(|f| f == p));
+        paths.retain(|p| !recovery.as_deref().is_some_and(|r| p.starts_with(r)));
+    });
     let mut paths = paths.into_iter();
     if let Some(path) = paths.next() {
         first.choose_path(path, false);
@@ -3673,6 +3749,11 @@ fn reopen_databases(first: &mut Window, windows: &mut Vec<Window>) {
             w.choose_path(path, false);
             windows.push(w);
         }
+    }
+    if remote > 0 {
+        first.status.set(
+            "Some databases on network locations were not reopened at start. Choose them from Recent or Open.",
+        );
     }
 }
 
@@ -3778,6 +3859,11 @@ pub fn run() {
         window.open.focus();
         window.show_store_guide_if_due();
         let mut windows = vec![window];
+        if let Some(note) = settings::take_startup_note()
+            && let Some(first) = windows.first_mut()
+        {
+            first.status.set(note);
+        }
         if settings::current().at_start == settings::AtStart::Reopen {
             let mut more = Vec::new();
             if let Some(first) = windows.first_mut() {

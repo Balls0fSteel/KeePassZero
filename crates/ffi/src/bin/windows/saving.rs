@@ -90,6 +90,9 @@ pub struct Rebase {
     /// the old credentials, which only the snapshot from before the change holds.
     merge_from: Option<Arc<Vault>>,
     reapply: Vec<Command>,
+    /// A key change to apply again to the merged copy (R13). It may ask the key once more
+    /// (a touch); a refusal then is a conflict: the encrypted version stays in Recover.
+    reapply_key: Option<HwKeyChange>,
 }
 
 /// One group or placement command. Deletion follows the core's recycle bin rule.
@@ -161,6 +164,7 @@ impl Change {
                 reapply: vec![Command::ChangeCredentials {
                     credentials: credentials.clone(),
                 }],
+                reapply_key: None,
             }),
             Change::Settings(SettingsChange { kdf, cipher, .. }) if kdf.is_some() || cipher.is_some() => {
                 let mut reapply: Vec<Command> = kdf.iter().map(|kdf| Command::SetKdf { kdf: *kdf }).collect();
@@ -168,6 +172,7 @@ impl Change {
                 Some(Rebase {
                     merge_from: None,
                     reapply,
+                    reapply_key: None,
                 })
             }
             _ => None,
@@ -433,7 +438,17 @@ impl Write {
                 // The key is asked here, before anything changes. A refusal leaves the
                 // snapshot as it was, and a failed save drops the snapshot with the change
                 // in it: the visible vault never sees a change that was not saved.
+                //
+                // The disk copy may change before the write (R13). It then still has the
+                // old protection, which only a snapshot from before the change holds, so
+                // keep one for the merge.
+                let before = vault.edit_snapshot().map_err(|_| FAILED)?;
                 change.apply(&vault, now)?;
+                rebase = Some(Rebase {
+                    merge_from: Some(before),
+                    reapply: Vec::new(),
+                    reapply_key: Some(change),
+                });
                 String::new()
             }
             Target::Structure(change) => {
@@ -698,6 +713,22 @@ impl Revision {
                         }
                     })?;
                     // The disk copy keeps its own header and key: redo the change of key, KDF or cipher.
+                    if let Mode::Save(
+                        _,
+                        _,
+                        Some(Rebase {
+                            reapply_key: Some(change),
+                            ..
+                        }),
+                    ) = mode
+                    {
+                        // The new key may be asked once more here (a touch). Whatever goes
+                        // wrong, the encrypted local version is already in Recover.
+                        change
+                            .apply(&combined, now)
+                            .map_err(|_| Failure::Stored(CONFLICT))?;
+                        changed = true;
+                    }
                     for command in reapply {
                         combined
                             .apply(command.clone(), now)
@@ -2783,6 +2814,113 @@ mod tests {
             )
             .is_ok()
         );
+        Ok(())
+    }
+
+    /// A key change made while the file changed on disk (R13): the disk copy still has the
+    /// old protection, so it is merged from the snapshot of before the change and the
+    /// change is applied again.
+    fn change_after_outside_save(
+        d: &Scratch,
+        opened: &Opened,
+        remote: &Vault,
+        change_to: HwKeyChange,
+    ) -> std::result::Result<Saved, Failure> {
+        let path = d.0.join("test.kdbx");
+        let mut write = d.write(opened).map_err(Failure::from)?;
+        write.target = Target::Structure(Change::HwKey(change_to));
+        write.changes = Vec::new();
+        write.expected = kpz_store::identity(&path).map_err(|_| Failure::Unstaged(FAILED))?;
+        // Another program saves first, with the old protection.
+        let bytes = remote
+            .save(SaveOptions::default(), None)
+            .map_err(|_| Failure::Unstaged(FAILED))?;
+        fs::write(&path, bytes).map_err(|_| Failure::Unstaged(FAILED))?;
+        write.commit_at(opened.vault.edit_snapshot().map_err(|_| FAILED)?, 1_800_000_100)
+    }
+
+    #[test]
+    fn adding_a_key_survives_a_changed_disk_copy() -> Test {
+        let d = Scratch::new()?;
+        fs::copy(fixture(FAST), d.0.join("test.kdbx"))?;
+        let plain = open(&d.0.join("test.kdbx"), false)?;
+        let remote = plain.vault.edit_snapshot()?;
+        let other = remote.apply(
+            Command::AddEntry {
+                group_id: plain.vault.info()?.root_group_id,
+            },
+            1_800_000_001,
+        )?;
+        let bus = Fake::one();
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        let creds = || Credentials {
+            password: secret("demopass"),
+            key_file: None,
+        };
+        let saved = change_after_outside_save(
+            &d,
+            &plain,
+            &remote,
+            HwKeyChange {
+                credentials: creds(),
+                device: Some(key.device.clone()),
+            },
+        )?;
+        assert!(saved.merged && is_keyed(&saved.opened.vault));
+        d.none("pending-");
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        assert!(Vault::open(bytes.clone(), creds(), None).is_err());
+        let disk = Vault::open_with_hardware_key(bytes, creds(), key.device.clone(), None)?;
+        disk.entry(other.created_id.ok_or(FAILED)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn changing_a_keyed_databases_password_survives_a_changed_disk_copy() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        // The file on disk, then a copy another program saves with its own KDF seed.
+        let first = d
+            .write(&created)?
+            .commit_at(created.vault.edit_snapshot()?, 1_800_000_000)?;
+        let remote = reopen_keyed(&d, &Fake::one())?;
+        remote.apply(
+            Command::AddGroup {
+                parent_id: remote.info()?.root_group_id,
+                name: "Elsewhere".into(),
+            },
+            1_800_000_001,
+        )?;
+        let saved = change_after_outside_save(
+            &d,
+            &first.opened,
+            &remote,
+            HwKeyChange {
+                credentials: Credentials {
+                    password: secret("newpass"),
+                    key_file: None,
+                },
+                device: Some(key.device.clone()),
+            },
+        )?;
+        assert!(saved.merged && is_keyed(&saved.opened.vault));
+        d.none("pending-");
+        let open_with = |password: &str| {
+            Vault::open_with_hardware_key(
+                fs::read(d.0.join("test.kdbx")).unwrap_or_default(),
+                Credentials {
+                    password: secret(password),
+                    key_file: None,
+                },
+                key.device.clone(),
+                None,
+            )
+        };
+        assert!(open_with("pw").is_err());
+        let disk = open_with("newpass")?;
+        assert!(disk.groups()?.iter().any(|g| g.name == "Elsewhere"));
         Ok(())
     }
 

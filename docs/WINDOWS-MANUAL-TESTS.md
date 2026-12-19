@@ -28,7 +28,25 @@ Run on x64 and on ARM64.
   once, edits stay.
 - [ ] **Lock with the key unplugged.** Unplug, make an edit, press Lock: it locks at once, and
   after unlocking again the edit is offered from the recovery copy.
+- [ ] **Unplug and replug (R14).** Unlock with the key, unplug it, plug it into the same port,
+  edit and Save: it saves with a touch, no lock and unlock needed. Replug into another port:
+  the message asks for the key and a second try after Refresh and a new unlock works.
+- [ ] **Lock during a keyed save (R15).** A keyed database with a large KDF (512 MiB): press Lock
+  (and the idle timer) while Save runs: the unlock screen appears within about two seconds, the
+  window stays responsive, and when the save ends the database is locked with the edit saved
+  or in Recover.
+- [ ] **Key change on a busy file (R13).** Add a key (and replace it) while a second instance or a
+  sync client saves the file in between: the change lands merged, no "File changed" conflict.
+- [ ] **Lock during a key change (R19b).** Change the master key, press Lock at once: unlock with
+  the new credentials works, the box is ticked for the key next time, and Windows Hello for the
+  old credentials is gone.
+- [ ] **Listing (R18).** With a Bluetooth keyboard asleep or a USB hub full of devices, Refresh
+  answers within about two seconds; a YubiKey with a Unicode/bidi product name shows plain.
+- [ ] **Short read and busy key (R18).** A key that is busy answers "The hardware key failed",
+  not "Plug your YubiKey in".
 - [ ] **Hello.** Windows Hello is not offered for a hardware-key database.
+- [ ] **Weak KDF at unlock (R21).** Open a database below the floor (8 MiB, 1 pass): the status
+  line says so once and points to Database settings; nothing is refused.
 - [ ] **Weak KDF.** Database settings: 8 MiB, 1 pass: first Save warns, second saves. A file that
   is already weak shows the note and saves other changes without a question.
 
@@ -395,6 +413,15 @@ Use two disposable synthetic databases.
   start: only the one left open reopens. Switch **Remember recent database files**
   off: the choice greyed out with a reason, `open_databases` gone from the file.
   Choose **Show recent files**: the next start shows the recent list in one window.
+  Put a path to a closed share (`\\\\192.0.2.1\\share\\a.kdbx`) in `open_databases` and start: the
+  window appears at once (no network wait), the share is not reopened and the status line says
+  network locations were skipped. Open a pending copy from **Recover…**, quit and start: it
+  is not reopened.
+- [ ] **Settings file edge cases (R20).** Put a damaged `%APPDATA%\KeePassZero\settings.json` next
+  to no new file: the first window says the recent list was not carried over. Make a move whose
+  delete fails (hold the old file open in another program), then close that program and
+  start again: the old file is gone. Start two copies at the same moment with an old file:
+  the settings are intact afterwards.
 - [ ] **Recent files.** Open three databases: the unlock screen lists them
   newest first with name and folder. Choose one by double-click and by Enter.
   Move a listed file away and choose it: it is removed with a message. Open more

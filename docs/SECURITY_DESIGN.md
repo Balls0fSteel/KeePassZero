@@ -412,6 +412,17 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
 - **Time (R12).** One exchange takes at most about 17 s once it has the lock: 2 s for writing
   the 10 reports together and 15 s for the response including the touch. Cancel is checked
   every 20 ms. A call waiting for the lock adds the other exchange's time.
+- **Windows transport hygiene (R14, R18).** The handle is reopened once after an unplug and
+  replug, always re-checking that the path still is a YubiKey OTP interface (vendor 0x1050,
+  usage page 1, usage 6): a challenge (not secret) is never sent to another kind of device.
+  The listing is bounded in time (two seconds) and in count, and short or malformed reads are
+  errors, never zero-filled. Product names shown to the user have control and format
+  characters removed. Whatever device answers, only the open proof and the file's HMAC decide
+  whether a response is accepted.
+- **Lock never waits on a key (R15).** A lock during a hardware-key save hides the window and
+  clears the clipboard at once; the visible vault stays only in memory until the save ends
+  (touch waits are cancelled), then the lock finishes, with a draft staged when the save
+  failed (D4: no edit lost).
 - The challenge is the 32-byte KDF seed or salt. An Argon2 salt of another length is refused
   (`Unsupported`): the convention is unverified there (M7 hand check).
 - The YubiKey transport is shared (`kpz_hwkey::OtpHidKey`): the platforms only send and

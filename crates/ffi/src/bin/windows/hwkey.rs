@@ -67,6 +67,27 @@ pub struct KeyInfo {
     pub name: String,
 }
 
+/// Whether `c` is a Unicode format character (category Cf): bidirectional controls, zero-width
+/// and joiner characters, the byte order mark, tag characters. They can reorder or hide text.
+fn is_format(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}' | '\u{0890}'..='\u{0891}'
+        | '\u{08E2}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}'
+        | '\u{110BD}' | '\u{110CD}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0001}' | '\u{E0020}'..='\u{E007F}')
+}
+
+/// A product name safe to show: no control or format characters, at most 64 characters.
+fn clean_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control() && !is_format(*c))
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
 /// The keys among `found`: only OTP interfaces of Yubico devices, named for the list.
 pub fn keys_from(found: Vec<Interface>) -> Vec<KeyInfo> {
     let mut keys: Vec<KeyInfo> = Vec::new();
@@ -76,7 +97,7 @@ pub fn keys_from(found: Vec<Interface>) -> Vec<KeyInfo> {
         }
         let base = interface
             .product
-            .map(|p| p.trim().chars().filter(|c| !c.is_control()).collect::<String>())
+            .map(|p| clean_name(&p))
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| "YubiKey".to_owned());
         let same = keys
@@ -118,21 +139,29 @@ pub fn unframe(buffer: &[u8]) -> Result<Vec<u8>, HardwareKeyError> {
     }
 }
 
+/// The buffer of a `HID get feature` call that returned `bytes` bytes. Windows may or may not
+/// count the report ID, so 8 or 9 bytes are a whole report; fewer is a short read, an error,
+/// never zero-filled data (R18c).
+pub fn checked_read(buffer: &[u8], bytes: u32) -> Result<Vec<u8>, HardwareKeyError> {
+    if (bytes as usize) < REPORT_LEN || bytes as usize > BUFFER_LEN {
+        return Err(HardwareKeyError::Failed);
+    }
+    unframe(buffer)
+}
+
 /// A Windows error code from a HID call as the protocol wants it: a device that is gone
-/// (unplugged, reset) is `NoDevice`, anything else is a failure. Never carries a byte of
+/// (unplugged, reset) is `NoDevice`, anything else is a failure. `ERROR_GEN_FAILURE` (31) is
+/// what a busy or confused key also returns, so it is a failure, not "plug it in" (R18d). Never carries a byte of
 /// the report.
 pub fn map_error(code: u32) -> HardwareKeyError {
     const ERROR_FILE_NOT_FOUND: u32 = 2;
     const ERROR_INVALID_HANDLE: u32 = 6;
-    const ERROR_GEN_FAILURE: u32 = 31;
     const ERROR_DEV_NOT_EXIST: u32 = 55;
     const ERROR_DEVICE_NOT_CONNECTED: u32 = 1167;
     match code {
-        ERROR_FILE_NOT_FOUND
-        | ERROR_INVALID_HANDLE
-        | ERROR_GEN_FAILURE
-        | ERROR_DEV_NOT_EXIST
-        | ERROR_DEVICE_NOT_CONNECTED => HardwareKeyError::NoDevice,
+        ERROR_FILE_NOT_FOUND | ERROR_INVALID_HANDLE | ERROR_DEV_NOT_EXIST | ERROR_DEVICE_NOT_CONNECTED => {
+            HardwareKeyError::NoDevice
+        }
         _ => HardwareKeyError::Failed,
     }
 }
@@ -154,11 +183,66 @@ pub fn describe(error: &VaultError) -> Option<&'static str> {
 }
 
 /// How the bus finds and opens keys. The Windows one is `win::Hid`; tests supply a fake.
-pub trait Bus {
+pub trait Bus: Send + Sync {
     /// The YubiKeys attached now.
     fn list(&self) -> Vec<KeyInfo>;
     /// Raw report access to the key `id`.
     fn open(&self, id: &str) -> Result<Arc<dyn HidReports>, HardwareKeyError>;
+}
+
+/// Reports over a handle that is opened again once when the device has gone and come back
+/// (unplug, replug: R14). `reopen` makes a fresh handle for the same device path and must
+/// check again that it is still a YubiKey OTP interface (R18b).
+pub struct Reopening {
+    current: std::sync::Mutex<Arc<dyn HidReports>>,
+    reopen: Box<dyn Fn() -> Result<Arc<dyn HidReports>, HardwareKeyError> + Send + Sync>,
+}
+
+impl Reopening {
+    pub fn new(
+        first: Arc<dyn HidReports>,
+        reopen: impl Fn() -> Result<Arc<dyn HidReports>, HardwareKeyError> + Send + Sync + 'static,
+    ) -> Self {
+        Reopening {
+            current: std::sync::Mutex::new(first),
+            reopen: Box::new(reopen),
+        }
+    }
+
+    fn handle(&self) -> Arc<dyn HidReports> {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// A handle after `stale` failed with `NoDevice`: the one another caller already made,
+    /// else a new one.
+    fn fresh(&self, stale: &Arc<dyn HidReports>) -> Result<Arc<dyn HidReports>, HardwareKeyError> {
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+        if !Arc::ptr_eq(&current, stale) {
+            return Ok(current.clone());
+        }
+        let fresh = (self.reopen)()?;
+        *current = fresh.clone();
+        Ok(fresh)
+    }
+}
+
+impl HidReports for Reopening {
+    fn set_feature(&self, report: Vec<u8>) -> Result<(), HardwareKeyError> {
+        let report = zeroize::Zeroizing::new(report);
+        let handle = self.handle();
+        match handle.set_feature(report.to_vec()) {
+            Err(HardwareKeyError::NoDevice) => self.fresh(&handle)?.set_feature(report.to_vec()),
+            other => other,
+        }
+    }
+
+    fn get_feature(&self) -> Result<Vec<u8>, HardwareKeyError> {
+        let handle = self.handle();
+        match handle.get_feature() {
+            Err(HardwareKeyError::NoDevice) => self.fresh(&handle)?.get_feature(),
+            other => other,
+        }
+    }
 }
 
 /// A chosen key: the device the vault asks, and its slot (1 or 2).
@@ -191,9 +275,56 @@ pub fn pick(keys: &[KeyInfo], chosen: Option<usize>) -> Result<&KeyInfo, &'stati
     }
 }
 
+/// The longest the window waits for the bus to list keys (R18a).
+pub const LIST_CAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Whether a listing worker that gave up is still running (one at a time, so a stuck driver
+/// cannot pile up threads).
+static LISTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The keys `bus` lists, found on a worker the caller waits for at most `cap`: a device whose
+/// driver stalls cannot freeze the window for longer. A late or refused listing is "no keys".
+pub fn list_within(
+    bus: Arc<dyn Bus>,
+    cap: std::time::Duration,
+    busy: &'static std::sync::atomic::AtomicBool,
+) -> Vec<KeyInfo> {
+    use std::sync::atomic::Ordering;
+    if busy.swap(true, Ordering::SeqCst) {
+        return Vec::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("hid-list".into())
+        .spawn(move || {
+            let keys = bus.list();
+            busy.store(false, Ordering::SeqCst);
+            let _ = tx.send(keys);
+        });
+    if spawned.is_err() {
+        busy.store(false, Ordering::SeqCst);
+        return Vec::new();
+    }
+    rx.recv_timeout(cap).unwrap_or_default()
+}
+
+/// The keys attached now (at most [`LIST_CAP`] of waiting).
+pub fn list_now() -> Vec<KeyInfo> {
+    list_within(bus(), LIST_CAP, &LISTING)
+}
+
+/// The one attached key now, for forms that have no list.
+pub fn only_attached_key() -> Result<KeyInfo, &'static str> {
+    only_of(list_now())
+}
+
 /// The one attached key, for forms that have no list: none, or more than one, is a message.
+#[cfg(test)]
 pub fn only_key(bus: &dyn Bus) -> Result<KeyInfo, &'static str> {
-    let mut keys = bus.list();
+    only_of(bus.list())
+}
+
+fn only_of(mut keys: Vec<KeyInfo>) -> Result<KeyInfo, &'static str> {
     match keys.len() {
         0 => Err(NONE_FOUND),
         1 => keys.pop().ok_or(NONE_FOUND),
@@ -249,8 +380,8 @@ fn wipe(buffer: &mut [u8]) {
 #[cfg(windows)]
 mod win {
     use super::{
-        Attrs, BUFFER_LEN, Bus, HardwareKeyError, HidReports, Interface, KeyInfo, frame, map_error, unframe,
-        wipe,
+        Attrs, BUFFER_LEN, Bus, HardwareKeyError, HidReports, Interface, KeyInfo, Reopening, checked_read,
+        frame, is_otp_interface, map_error, wipe,
     };
     use std::{
         ffi::OsString, os::windows::ffi::OsStrExt, os::windows::ffi::OsStringExt, ptr::null_mut, sync::Arc,
@@ -264,13 +395,21 @@ mod win {
                 SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
             },
             HumanInterfaceDevice::{
-                HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetFeature,
-                HidD_GetHidGuid, HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature, HidP_GetCaps,
+                HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetHidGuid,
+                HidD_GetPreparsedData, HidD_GetProductString, HidD_SetFeature, HidP_GetCaps,
             },
         },
         Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE},
         Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+        System::IO::DeviceIoControl,
     };
+
+    /// `IOCTL_HID_GET_FEATURE` (`CTL_CODE(FILE_DEVICE_KEYBOARD, 100, METHOD_OUT_DIRECT,
+    /// FILE_ANY_ACCESS)`): what `HidD_GetFeature` sends, but with the byte count back.
+    const IOCTL_HID_GET_FEATURE: u32 = (0x0b << 16) | (100 << 2) | 2;
+
+    /// The most HID interfaces one listing looks at.
+    const MAX_INTERFACES: u32 = 2048;
 
     /// `HIDP_STATUS_SUCCESS`.
     const HIDP_SUCCESS: i32 = 0x0011_0000;
@@ -320,6 +459,17 @@ mod win {
         // SAFETY: `attributes` is a writable HIDD_ATTRIBUTES with its size set.
         if !unsafe { HidD_GetAttributes(handle.0, &mut attributes) } {
             return None;
+        }
+        if attributes.VendorID != kpz_hwkey::YUBICO_VENDOR_ID {
+            // Other people's devices are not looked at any further (R18a).
+            return Some((
+                Attrs {
+                    vendor: attributes.VendorID,
+                    usage_page: 0,
+                    usage: 0,
+                },
+                None,
+            ));
         }
         let mut preparsed = 0isize;
         // SAFETY: `preparsed` is a writable out slot; the data it returns is freed below.
@@ -377,7 +527,7 @@ mod win {
         if set == INVALID_HANDLE_VALUE as isize || set == 0 {
             return found;
         }
-        for index in 0..512u32 {
+        for index in 0..MAX_INTERFACES {
             let mut data = SP_DEVICE_INTERFACE_DATA {
                 cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                 InterfaceClassGuid: windows_sys::core::GUID::from_u128(0),
@@ -445,6 +595,9 @@ mod win {
             let Some((attrs, product)) = describe(&handle) else {
                 continue;
             };
+            if attrs.vendor != kpz_hwkey::YUBICO_VENDOR_ID {
+                continue;
+            }
             let id = OsString::from_wide(path.get(..path.len().saturating_sub(1)).unwrap_or(&[]))
                 .to_string_lossy()
                 .into_owned();
@@ -465,15 +618,29 @@ mod win {
 
         fn open(&self, id: &str) -> Result<Arc<dyn HidReports>, HardwareKeyError> {
             let path = wide(id);
-            // Read and write first; a keyboard-class interface refuses that, and feature
-            // reports need no access of their own, so fall back to a bare handle.
-            let handle = open_path(&path, GENERIC_READ | GENERIC_WRITE)
-                .or_else(|| open_path(&path, 0))
-                .ok_or(HardwareKeyError::NoDevice)?;
-            Ok(Arc::new(Reports {
+            let first: Arc<dyn HidReports> = Arc::new(open_checked(&path)?);
+            // After an unplug and a replug the old handle stays dead: open the path again,
+            // checked again, instead of asking the user to lock and unlock (R14).
+            Ok(Arc::new(Reopening::new(first, move || {
+                open_checked(&path).map(|r| Arc::new(r) as Arc<dyn HidReports>)
+            })))
+        }
+    }
+
+    /// Open `path` for feature reports and check that it is still a YubiKey OTP interface:
+    /// a path can belong to another device after a replug (R18b).
+    fn open_checked(path: &[u16]) -> Result<Reports, HardwareKeyError> {
+        // Read and write first; a keyboard-class interface refuses that, and feature
+        // reports need no access of their own, so fall back to a bare handle.
+        let handle = open_path(path, GENERIC_READ | GENERIC_WRITE)
+            .or_else(|| open_path(path, 0))
+            .ok_or(HardwareKeyError::NoDevice)?;
+        match describe(&handle) {
+            Some((attrs, _)) if is_otp_interface(&attrs) => Ok(Reports {
                 handle,
                 one_at_a_time: Mutex::new(()),
-            }))
+            }),
+            _ => Err(HardwareKeyError::NoDevice),
         }
     }
 
@@ -507,12 +674,26 @@ mod win {
         fn get_feature(&self) -> Result<Vec<u8>, HardwareKeyError> {
             let mut buffer = [0u8; BUFFER_LEN];
             let _turn = self.one_at_a_time.lock().unwrap_or_else(|e| e.into_inner());
-            // SAFETY: `buffer` is BUFFER_LEN writable bytes; byte 0 is the report ID (0).
-            let ok = unsafe { HidD_GetFeature(self.handle.0, buffer.as_mut_ptr().cast(), BUFFER_LEN as u32) };
+            let mut returned = 0u32;
+            // SAFETY: `buffer` is BUFFER_LEN writable bytes (byte 0 is the report ID, 0) and
+            // its length is passed; there is no input buffer; `returned` is a writable
+            // u32; the call is synchronous (no OVERLAPPED), so nothing outlives it.
+            let ok = unsafe {
+                DeviceIoControl(
+                    self.handle.0,
+                    IOCTL_HID_GET_FEATURE,
+                    std::ptr::null(),
+                    0,
+                    buffer.as_mut_ptr().cast(),
+                    BUFFER_LEN as u32,
+                    &mut returned,
+                    null_mut(),
+                )
+            } != 0;
             // SAFETY: a plain read of the thread's last error, right after the call.
             let code = if ok { 0 } else { unsafe { GetLastError() } };
             let result = if ok {
-                unframe(&buffer)
+                checked_read(&buffer, returned)
             } else {
                 Err(map_error(code))
             };
@@ -727,10 +908,11 @@ mod tests {
 
     #[test]
     fn a_vanished_device_is_no_device_and_the_rest_are_failures() {
-        for code in [2, 6, 31, 55, 1167] {
+        for code in [2, 6, 55, 1167] {
             assert_eq!(map_error(code), HardwareKeyError::NoDevice, "{code}");
         }
-        for code in [0, 5, 87, 995, 1117] {
+        // 31 is what a busy or confused key returns: a failure, not "plug it in" (R18d).
+        for code in [0, 5, 31, 87, 995, 1117] {
             assert_eq!(map_error(code), HardwareKeyError::Failed, "{code}");
         }
     }
@@ -780,6 +962,130 @@ mod tests {
             assert!(describe(&e).is_some());
         }
         assert!(describe(&VaultError::WrongKey).is_none());
+    }
+
+    #[test]
+    fn a_short_read_is_an_error_and_a_whole_one_is_taken_with_or_without_the_report_id()
+    -> Result<(), HardwareKeyError> {
+        let mut buffer = [0u8; BUFFER_LEN];
+        buffer[1..].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(checked_read(&buffer, 9)?, [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(checked_read(&buffer, 8)?, [1, 2, 3, 4, 5, 6, 7, 8]);
+        for short in [0, 1, 4, 7] {
+            assert_eq!(checked_read(&buffer, short).err(), Some(HardwareKeyError::Failed));
+        }
+        assert_eq!(checked_read(&buffer, 10).err(), Some(HardwareKeyError::Failed));
+        Ok(())
+    }
+
+    #[test]
+    fn product_names_lose_control_and_bidi_characters_and_are_bounded() {
+        let found = vec![
+            iface(
+                "a",
+                0x1050,
+                1,
+                6,
+                Some("Yubi\u{202E}Key\u{200B} 5\u{FEFF}\u{2066}"),
+            ),
+            iface("b", 0x1050, 1, 6, Some(&"x".repeat(500))),
+            iface("c", 0x1050, 1, 6, Some("\u{202E}\u{200F}")),
+        ];
+        let names: Vec<String> = keys_from(found).into_iter().map(|k| k.name).collect();
+        assert_eq!(names, ["YubiKey 5", &"x".repeat(64), "YubiKey"]);
+    }
+
+    /// A report channel that answers `NoDevice` until it is replaced, like a dead handle.
+    struct Stale(std::sync::atomic::AtomicUsize);
+    impl HidReports for Stale {
+        fn set_feature(&self, _: Vec<u8>) -> Result<(), HardwareKeyError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(HardwareKeyError::NoDevice)
+        }
+        fn get_feature(&self) -> Result<Vec<u8>, HardwareKeyError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(HardwareKeyError::NoDevice)
+        }
+    }
+
+    #[test]
+    fn a_key_that_was_unplugged_and_plugged_in_again_works_after_one_reopen() {
+        let bus = fake::Fake::one();
+        let stale = Arc::new(Stale(std::sync::atomic::AtomicUsize::new(0)));
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let fresh: Arc<dyn HidReports> = bus.open("fake-0").unwrap();
+        let reopening = {
+            let (fresh, opens) = (fresh.clone(), opens.clone());
+            Arc::new(Reopening::new(stale.clone(), move || {
+                opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fresh.clone())
+            }))
+        };
+        let key = Key::open(&OneBus(reopening.clone()), "any", 2)
+            .map_err(|e| e.to_owned())
+            .unwrap();
+        // The first exchange goes through the dead handle, reopens once and answers.
+        let response = kpz_ffi::HardwareKey::respond(key.device.as_ref(), vec![7u8; 32]);
+        assert_eq!(response.map(|r| r.len()), Ok(20));
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The dead handle was tried once; later exchanges do not reopen again.
+        assert_eq!(stale.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let again = kpz_ffi::HardwareKey::respond(key.device.as_ref(), vec![8u8; 32]);
+        assert_eq!(again.map(|r| r.len()), Ok(20));
+        assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_reopen_that_finds_no_device_fails_as_no_device() {
+        let stale = Arc::new(Stale(std::sync::atomic::AtomicUsize::new(0)));
+        let reopening = Reopening::new(stale.clone(), || Err(HardwareKeyError::NoDevice));
+        assert_eq!(reopening.set_feature(vec![0; 8]), Err(HardwareKeyError::NoDevice));
+        assert_eq!(reopening.get_feature(), Err(HardwareKeyError::NoDevice));
+    }
+
+    struct OneBus(Arc<Reopening>);
+    impl Bus for OneBus {
+        fn list(&self) -> Vec<KeyInfo> {
+            Vec::new()
+        }
+        fn open(&self, _: &str) -> Result<Arc<dyn HidReports>, HardwareKeyError> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_listing_that_stalls_is_given_up_after_the_cap_and_one_runs_at_a_time() {
+        struct Hung(std::sync::mpsc::Receiver<()>);
+        // The receiver is only used from the one worker thread that calls `list`.
+        struct Slow(std::sync::Mutex<Hung>);
+        impl Bus for Slow {
+            fn list(&self) -> Vec<KeyInfo> {
+                let _ = self.0.lock().unwrap().0.recv();
+                Vec::new()
+            }
+            fn open(&self, _: &str) -> Result<Arc<dyn HidReports>, HardwareKeyError> {
+                Err(HardwareKeyError::NoDevice)
+            }
+        }
+        static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let (release, wait) = std::sync::mpsc::channel();
+        let started = std::time::Instant::now();
+        let keys = list_within(
+            Arc::new(Slow(std::sync::Mutex::new(Hung(wait)))),
+            std::time::Duration::from_millis(100),
+            &BUSY,
+        );
+        assert!(keys.is_empty() && started.elapsed() < std::time::Duration::from_secs(2));
+        // The stuck listing is still running: a second one is refused at once.
+        let again = list_within(fake::Fake::one(), std::time::Duration::from_secs(5), &BUSY);
+        assert!(again.is_empty());
+        drop(release);
+        // Once it ends, listing works again.
+        let ok = (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            list_within(fake::Fake::one(), std::time::Duration::from_secs(5), &BUSY).len() == 1
+        });
+        assert!(ok);
     }
 
     #[test]

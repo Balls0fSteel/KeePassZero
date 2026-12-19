@@ -144,6 +144,53 @@ fn recordable(path: &Path) -> Option<String> {
     (path.is_absolute() && !text.contains('\0') && text.len() < 32768).then(|| text.to_owned())
 }
 
+/// Whether `path` names a network location (UNC, `\\?\UNC\`, `\\.\` devices, WebDAV). The app
+/// never probes such a path on its own at start: even a "does it exist" test connects to the
+/// host (D1) and can wait for a network time-out (R16). Local drive paths, `\\?\C:\...`
+/// included, are not remote.
+pub fn is_remote(path: &Path) -> bool {
+    let Some(text) = path.to_str() else {
+        return true;
+    };
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("@ssl") || lower.contains("davwwwroot") {
+        return true;
+    }
+    let slashes = |t: &str| t.starts_with("\\\\") || t.starts_with("//");
+    if let Some(rest) = lower.strip_prefix("\\\\?\\") {
+        let mut chars = rest.chars();
+        let drive = chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':');
+        return !drive;
+    }
+    slashes(&lower)
+}
+
+/// Which of `paths` exist as files, found on a worker the caller waits for at most `cap`.
+/// A drive that does not answer cannot freeze the window: what was not confirmed in time is
+/// not in the answer (R16). No path is probed on the calling thread.
+pub fn files_within(paths: Vec<PathBuf>, cap: std::time::Duration) -> Vec<PathBuf> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new().name("exists".into()).spawn(move || {
+        for path in paths {
+            if path.is_file() && tx.send(path).is_err() {
+                return;
+            }
+        }
+    });
+    let mut found = Vec::new();
+    if started.is_err() {
+        return found;
+    }
+    let end = std::time::Instant::now() + cap;
+    while let Some(left) = end.checked_duration_since(std::time::Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok(path) => found.push(path),
+            Err(_) => break,
+        }
+    }
+    found
+}
+
 impl Settings {
     /// Put `path` first. Does nothing when recent files are switched off.
     /// The same path in another spelling of case is moved, not repeated.
@@ -156,6 +203,15 @@ impl Settings {
         self.recent.retain(|p| !same_text(p, &text));
         self.recent.insert(0, text);
         self.recent.truncate(RECENT_MAX);
+        self.prune_hardware_keys();
+    }
+
+    /// The hardware-key memory lives and dies with the recent list: a path that is not in it
+    /// is forgotten (R19).
+    fn prune_hardware_keys(&mut self) {
+        let recent = &self.recent;
+        self.hardware_keys
+            .retain(|(p, _)| recent.iter().any(|r| same_text(r, p)));
     }
 
     pub fn forget_recent(&mut self, path: &str) {
@@ -176,6 +232,10 @@ impl Settings {
         }
         let Some(text) = recordable(path) else { return };
         self.hardware_keys.retain(|(p, _)| !same_text(p, &text));
+        // Only a database that is in the recent list (a recovery copy never is).
+        if !self.recent.iter().any(|r| same_text(r, &text)) {
+            return;
+        }
         if let Some(slot) = slot.filter(|s| matches!(s, 1 | 2)) {
             self.hardware_keys.insert(0, (text, slot));
             self.hardware_keys.truncate(KEYED_MAX);
@@ -221,10 +281,21 @@ impl Settings {
 
     /// Record the database paths of the windows now open, in window order. Does nothing
     /// (and keeps nothing) unless the choice is `Reopen`. Returns whether the list changed.
+    #[cfg(test)]
     pub fn record_open(&mut self, paths: &[PathBuf]) -> bool {
+        self.record_open_except(paths, None)
+    }
+
+    /// As [`Self::record_open`], without the recovery copies under `recovery` (the backups
+    /// folder): a pending copy is not a database to reopen as if it were one (R17).
+    pub fn record_open_except(&mut self, paths: &[PathBuf], recovery: Option<&Path>) -> bool {
         let mut list: Vec<String> = Vec::new();
         if self.at_start == AtStart::Reopen && self.remember_recent {
-            for text in paths.iter().filter_map(|p| recordable(p)) {
+            for text in paths
+                .iter()
+                .filter(|p| !recovery.is_some_and(|r| p.starts_with(r)))
+                .filter_map(|p| recordable(p))
+            {
                 if list.len() < OPEN_MAX && !list.iter().any(|p| same_text(p, &text)) {
                     list.push(text);
                 }
@@ -235,14 +306,37 @@ impl Settings {
         changed
     }
 
-    /// The databases to reopen at start: the saved list without the files `exists` denies.
-    /// Missing ones are dropped from the list quietly. Empty unless the choice is `Reopen`.
+    /// The saved reopen paths that are local (the only ones `exists` should be asked about,
+    /// and at start only off the UI thread: see [`files_within`]).
+    pub fn reopen_candidates(&self) -> Vec<PathBuf> {
+        if self.at_start != AtStart::Reopen || !self.remember_recent {
+            return Vec::new();
+        }
+        self.reopen
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| !is_remote(p))
+            .collect()
+    }
+
+    /// How many saved reopen paths are network locations, which start-up never connects to.
+    pub fn remote_reopen_count(&self) -> usize {
+        if self.at_start != AtStart::Reopen || !self.remember_recent {
+            return 0;
+        }
+        self.reopen.iter().filter(|p| is_remote(Path::new(p))).count()
+    }
+
+    /// The databases to reopen at start: the saved list without the files `exists` denies and
+    /// without network locations (shown as missing, never contacted: D1). Missing ones are
+    /// dropped from the list quietly. Empty unless the choice is `Reopen`.
     pub fn take_reopen(&mut self, exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
         if self.at_start != AtStart::Reopen || !self.remember_recent {
             self.reopen.clear();
             return Vec::new();
         }
-        self.reopen.retain(|p| exists(Path::new(p)));
+        self.reopen
+            .retain(|p| !is_remote(Path::new(p)) && exists(Path::new(p)));
         self.reopen.iter().map(PathBuf::from).collect()
     }
 
@@ -316,6 +410,7 @@ impl Settings {
                 }
             }
         }
+        self.prune_hardware_keys();
     }
 
     fn to_map(&self, mut extra: Map<String, Value>) -> Map<String, Value> {
@@ -477,6 +572,41 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Create `path` with `bytes` only if it does not exist: a temporary file, flushed, then a hard
+/// link to the final name (which fails if the name is taken, unlike a rename), so two processes
+/// starting together cannot overwrite each other (R20c). Where hard links are not available the
+/// file is created exclusively instead. `AlreadyExists` means someone else's file is there.
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut nonce = [0u8; 4];
+    let _ = getrandom::fill(&mut nonce);
+    let temp = dir.join(format!(
+        ".settings-{}-{:08x}.tmp",
+        std::process::id(),
+        u32::from_be_bytes(nonce)
+    ));
+    let mut file = fs::File::create_new(&temp)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| match fs::hard_link(&temp, path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => {
+            // No hard links here: create the final name exclusively and write into it.
+            let mut file = fs::File::create_new(path)?;
+            let result = file.write_all(bytes).and_then(|()| file.sync_all());
+            if result.is_err() {
+                drop(file);
+                let _ = fs::remove_file(path);
+            }
+            result
+        }
+        Ok(()) => Ok(()),
+    });
+    let _ = fs::remove_file(&temp);
+    result
+}
+
 fn file_in(base: &Path) -> PathBuf {
     base.join("KeePassZero").join("settings.json")
 }
@@ -500,8 +630,9 @@ pub fn legacy_path() -> Option<PathBuf> {
 pub enum Migration {
     /// No old file (or no old place): nothing to do.
     Nothing,
-    /// The new file already exists. It wins; the old file is left alone, not deleted, in case
-    /// the user wants it.
+    /// The new file already exists. It wins; an old file that differs is left alone, not
+    /// deleted, in case the user wants it. One that holds exactly the same settings is a
+    /// leftover of a move whose delete failed: it is deleted now (R20a).
     NewWins,
     /// Copied, read back and found equal; the old file is deleted.
     Moved,
@@ -515,6 +646,7 @@ pub enum Migration {
 /// holds the same settings and unknown keys, and only then delete `old`.
 pub fn migrate(old: &Path, new: &Path) -> Migration {
     if fs::symlink_metadata(new).is_ok() {
+        retire_copy(old, new);
         return Migration::NewWins;
     }
     if fs::symlink_metadata(old).is_err() {
@@ -531,17 +663,38 @@ pub fn migrate(old: &Path, new: &Path) -> Migration {
     let Ok(bytes) = fs::read(old) else {
         return Migration::Failed;
     };
-    if write_atomic(new, &bytes).is_err() {
-        let _ = fs::remove_file(new);
-        return Migration::Failed;
+    match write_new(new, &bytes) {
+        Ok(()) => {}
+        // Another process started at the same time and made the new file first: it wins, and
+        // nothing of it is touched.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Migration::NewWins,
+        Err(_) => return Migration::Failed,
     }
     let copy = Store::load(new.to_path_buf());
     if copy.origin() != Origin::Read || copy.settings != source.settings || copy.extra != source.extra {
         let _ = fs::remove_file(new);
         return Migration::Failed;
     }
+    // A delete that fails (an antivirus scanner or a sync client holds the file) is tried
+    // again at a later start, see `retire_copy`.
     let _ = fs::remove_file(old);
     Migration::Moved
+}
+
+/// Delete the roaming file when it only repeats the new file (an earlier delete failed), so
+/// database paths do not stay in the roaming profile for good. Silent: nothing is logged.
+fn retire_copy(old: &Path, new: &Path) {
+    if fs::symlink_metadata(old).is_err() {
+        return;
+    }
+    let (a, b) = (Store::load(old.to_path_buf()), Store::load(new.to_path_buf()));
+    if a.origin() == Origin::Read
+        && b.origin() == Origin::Read
+        && a.settings == b.settings
+        && a.extra == b.extra
+    {
+        let _ = fs::remove_file(old);
+    }
 }
 
 /// The settings file to use at start, after the one-time move. `local` and `roaming` are the
@@ -550,11 +703,25 @@ pub fn startup_path(local: Option<PathBuf>, roaming: Option<PathBuf>) -> Option<
     match (local, roaming) {
         (Some(new), Some(old)) if new != old => match migrate(&old, &new) {
             Migration::Failed => Some(old),
+            Migration::OldUnusable => {
+                // The user is told once that the recent list could not be carried over.
+                *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some(OLD_UNUSABLE);
+                Some(new)
+            }
             _ => Some(new),
         },
         (Some(new), _) => Some(new),
         (None, old) => old,
     }
+}
+
+/// Said once at start when an old settings file exists but could not be used (R20b).
+pub const OLD_UNUSABLE: &str = "The old settings file could not be read, so the recent list was not carried over. Open your databases again.";
+static NOTE: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// What start-up wants said once in the first window (taken: it is returned only once).
+pub fn take_startup_note() -> Option<&'static str> {
+    NOTE.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 // The process-wide settings. Every window reads the same values.
@@ -1228,6 +1395,9 @@ mod tests {
     #[test]
     fn a_hardware_key_is_remembered_per_database_as_a_slot_only() {
         let mut s = Settings::default();
+        for name in ["a.kdbx", "b.kdbx", "d.kdbx"] {
+            s.record_recent(&abs(name));
+        }
         s.record_hardware_key(&abs("a.kdbx"), Some(2));
         s.record_hardware_key(&abs("b.kdbx"), Some(1));
         assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), Some(2));
@@ -1248,6 +1418,7 @@ mod tests {
     #[test]
     fn the_remembered_keys_follow_the_recent_files_switch_and_list() {
         let mut s = Settings::default();
+        s.record_recent(&abs("b.kdbx"));
         s.record_recent(&abs("a.kdbx"));
         s.record_hardware_key(&abs("a.kdbx"), Some(2));
         s.record_hardware_key(&abs("b.kdbx"), Some(2));
@@ -1257,6 +1428,7 @@ mod tests {
         assert_eq!(s.hardware_key_slot(&abs("b.kdbx")), Some(2));
         s.clear_recent();
         assert!(s.hardware_keys.is_empty());
+        s.record_recent(&abs("a.kdbx"));
         s.record_hardware_key(&abs("a.kdbx"), Some(2));
         s.set_remember_recent(false);
         assert!(s.hardware_keys.is_empty());
@@ -1270,6 +1442,8 @@ mod tests {
         let d = dir()?;
         let path = d.0.join("settings.json");
         let mut store = Store::load(path.clone());
+        store.settings.record_recent(&abs("a.kdbx"));
+        store.settings.record_recent(&abs("b.kdbx"));
         store.settings.record_hardware_key(&abs("a.kdbx"), Some(1));
         store.settings.record_hardware_key(&abs("b.kdbx"), Some(2));
         store.save()?;
@@ -1291,7 +1465,9 @@ mod tests {
         fs::write(
             &path,
             format!(
-                r#"{{"version":1,"hardware_keys":[{{"path":{:?},"slot":9}},{{"path":"rel.kdbx","slot":1}},{{"path":5,"slot":1}},{{"path":{:?},"slot":2}}]}}"#,
+                r#"{{"version":1,"recent_files":[{:?},{:?}],"hardware_keys":[{{"path":{:?},"slot":9}},{{"path":"rel.kdbx","slot":1}},{{"path":5,"slot":1}},{{"path":{:?},"slot":2}}]}}"#,
+                abs("x.kdbx").to_string_lossy(),
+                abs("y.kdbx").to_string_lossy(),
                 abs("x.kdbx").to_string_lossy(),
                 abs("y.kdbx").to_string_lossy()
             ),
@@ -1299,6 +1475,138 @@ mod tests {
         let loaded = Store::load(path);
         assert_eq!(loaded.settings.hardware_keys.len(), 1);
         assert_eq!(loaded.settings.hardware_key_slot(&abs("y.kdbx")), Some(2));
+        Ok(())
+    }
+
+    #[test]
+    fn the_key_memory_is_pruned_with_the_recent_list() -> Test {
+        let mut s = Settings::default();
+        for i in 0..=RECENT_MAX {
+            let p = abs(&format!("db{i}.kdbx"));
+            s.record_recent(&p);
+            s.record_hardware_key(&p, Some(2));
+        }
+        // The oldest path fell off the recent list; its slot went with it (R19a).
+        assert_eq!(s.recent.len(), RECENT_MAX);
+        assert_eq!(s.hardware_keys.len(), RECENT_MAX);
+        assert_eq!(s.hardware_key_slot(&abs("db0.kdbx")), None);
+        // A path that was never recent (a recovery copy) is not remembered at all.
+        s.record_hardware_key(&abs("pending.bak"), Some(1));
+        assert_eq!(s.hardware_key_slot(&abs("pending.bak")), None);
+        // An old file that lists keys for paths not in its recent list loses them on load.
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        fs::write(
+            &path,
+            format!(
+                r#"{{"version":1,"recent_files":[],"hardware_keys":[{{"path":{:?},"slot":2}}]}}"#,
+                abs("x.kdbx").to_string_lossy()
+            ),
+        )?;
+        assert!(Store::load(path).settings.hardware_keys.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn network_paths_are_never_probed_or_reopened() {
+        for remote in [
+            r"\\server\share\a.kdbx",
+            r"\\?\UNC\server\share\a.kdbx",
+            r"\\.\pipe\x",
+            r"\\host@SSL\share\a.kdbx",
+            r"\\host\DavWWWRoot\a.kdbx",
+            "//server/share/a.kdbx",
+        ] {
+            assert!(is_remote(Path::new(remote)), "{remote}");
+        }
+        for local in [r"C:\data\a.kdbx", r"\\?\C:\data\a.kdbx", "/tmp/a.kdbx"] {
+            assert!(!is_remote(Path::new(local)), "{local}");
+        }
+        let mut s = reopen_on();
+        s.reopen = vec![
+            r"\\server\share\a.kdbx".into(),
+            abs("b.kdbx").to_string_lossy().into_owned(),
+        ];
+        assert_eq!(s.remote_reopen_count(), 1);
+        assert_eq!(s.reopen_candidates(), [abs("b.kdbx")]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = s.take_reopen(|p| {
+            asked.borrow_mut().push(p.to_path_buf());
+            true
+        });
+        assert_eq!(found, [abs("b.kdbx")]);
+        assert_eq!(
+            *asked.borrow(),
+            [abs("b.kdbx")],
+            "the network path was not asked about"
+        );
+    }
+
+    #[test]
+    fn existence_is_checked_off_the_calling_thread_and_bounded() -> Test {
+        let d = dir()?;
+        let here = d.0.join("a.kdbx");
+        fs::write(&here, b"x")?;
+        let found = files_within(
+            vec![here.clone(), d.0.join("missing.kdbx")],
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(found, [here]);
+        assert!(files_within(Vec::new(), std::time::Duration::from_millis(50)).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_copies_are_not_reopened() {
+        let mut s = reopen_on();
+        let backups = abs("Backups");
+        let copy = backups.join("pending-1.bak");
+        assert!(s.record_open_except(&[abs("a.kdbx"), copy], Some(&backups)));
+        assert_eq!(s.reopen.len(), 1);
+        assert!(
+            !s.record_open_except(&[abs("a.kdbx")], Some(&backups)),
+            "unchanged"
+        );
+    }
+
+    #[test]
+    fn a_leftover_roaming_file_that_repeats_the_new_one_is_deleted_at_a_later_start() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        put(&old, SAMPLE)?;
+        put(&new, SAMPLE)?;
+        assert_eq!(migrate(&old, &new), Migration::NewWins);
+        assert!(!old.exists(), "same settings: the roaming copy goes (R20a)");
+        // One that differs stays.
+        put(&old, r#"{"version":1,"clipboard_clear_seconds":11}"#)?;
+        assert_eq!(migrate(&old, &new), Migration::NewWins);
+        assert!(old.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unusable_old_file_is_reported_once_and_two_starts_cannot_overwrite() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        put(&old, "not json")?;
+        assert_eq!(take_startup_note(), None);
+        assert_eq!(startup_path(Some(new.clone()), Some(old)), Some(new.clone()));
+        assert_eq!(take_startup_note(), Some(OLD_UNUSABLE));
+        assert_eq!(take_startup_note(), None, "once");
+        // The new file made by another process in between is never replaced.
+        let (old2, new2) = (
+            d.0.join("r2").join("settings.json"),
+            d.0.join("l2").join("settings.json"),
+        );
+        put(&old2, SAMPLE)?;
+        put(&new2, r#"{"version":1,"clipboard_clear_seconds":99}"#)?;
+        assert!(matches!(write_new(&new2, b"{}"), Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists));
+        assert_eq!(Store::load(new2.clone()).settings.clipboard_seconds, 99);
+        // And a fresh name is created whole, leaving no temporary file.
+        let fresh = d.0.join("l3").join("settings.json");
+        write_new(&fresh, SAMPLE.as_bytes())?;
+        assert_eq!(fs::read_to_string(&fresh)?, SAMPLE);
+        assert_eq!(fs::read_dir(fresh.parent().ok_or("parent")?)?.count(), 1);
         Ok(())
     }
 }
