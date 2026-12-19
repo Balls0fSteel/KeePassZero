@@ -53,11 +53,10 @@ signing metadata, account details and test logs outside Git.
   processing with ITMS-90284. Both UI resource bundles had retained their
   development signatures. Check the signers against each embedded profile.
 - [x] Apple processed build 2 as valid and internal only. Testing notes added.
-- [ ] Account holder to complete export compliance. The app includes
-  encryption outside Apple's operating system for KeePass file storage.
-  Do not assume an exemption based on offline use.
-- [ ] Once eligible, assign build 2 to the internal group and invite only
-  approved testers. Apple refused assignment while compliance was pending.
+- [x] Export compliance answered for build 2 with no distribution in France.
+  Apple reports Ready for Beta Testing. Verified the internal group includes
+  build 2 and no other builds.
+- [ ] Confirm intended internal testers and invite them. No invitations sent.
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
   with disposable databases. Test upgrade with the next build.
@@ -65,6 +64,9 @@ signing metadata, account details and test logs outside Git.
   external testing or App Store submission. Obtain approval first.
 
 ## Mac App Store only
+
+- [ ] Exclude France when configuring initial storefront availability.
+  Revisit the encryption declaration before adding France.
 
 - [ ] Freeze version and build number across both targets. Archive with production
   signing and validate in Xcode. Check identifiers, profiles, entitlements,

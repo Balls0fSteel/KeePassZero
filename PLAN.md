@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_222743_1797715663
+Updated: 2026-12-19_224308_1797716588
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -25,9 +25,9 @@ and [release checklist](docs/work/mac-release.md). Local checks pass
 (489 Rust plus 8 release, 14 + 61 + 166 Swift, eight fuzz targets, ad-hoc
 universal Release archive). Hosted CI awaits an authorized push.
 
-1. Mac TestFlight 0.1 (2) is valid and internal only. Complete export compliance
-   before assigning the build to the private group and inviting approved testers.
-   See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
+1. Mac TestFlight 0.1 (2) is ready for beta testing in the private internal
+   group. Confirm tester accounts before inviting them. Keep France out of
+   initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill and open each synthetic copy once.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and

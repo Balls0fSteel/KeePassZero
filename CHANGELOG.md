@@ -2,6 +2,12 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_224308_1797716588: Mac beta ready for internal testing
+
+- After the owner answered export compliance, Apple marked 0.1 (2) ready
+  for beta testing. Assigned it to the private group and verified membership.
+  No testers invited. The initial release plan excludes France.
+
 ## 2026-12-19_222743_1797715663: First processed Mac TestFlight build
 
 - Created the macOS record and a private internal group. Apple processed
