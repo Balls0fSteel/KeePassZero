@@ -26,6 +26,15 @@ public struct EditorStatusBanners: View {
                     merge: { Task { await editor.mergeKeptChanges() } },
                     discard: editor.discardKeptChanges)
             }
+            if editor.isAskingKey {
+                StatusBanner(
+                    symbol: "key.radiowaves.forward", tint: .blue,
+                    message: Text(L("Touch your key if it blinks."))
+                ) {
+                    Button(L("Cancel")) { editor.cancelKeyWait() }
+                        .accessibilityLabel(Text(L("Cancel waiting for the hardware key")))
+                }
+            }
             if let failure = editor.lastFailure {
                 SaveFailureBanner(
                     failure: failure, missingHeaderHash: failure == .needsUpgrade && missingHeaderHash,
@@ -106,7 +115,7 @@ struct SaveFailureBanner: View {
         } else {
             StatusBanner(
                 symbol: "exclamationmark.triangle.fill", tint: .red,
-                message: Text(Self.message(failure))
+                message: Self.text(failure)
             ) {
                 if failure == .noWriteAccess {
                     Button(L("Allow Saving…"), action: chooseFile)
@@ -123,6 +132,15 @@ struct SaveFailureBanner: View {
         missingHeaderHash
             ? L("This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. The file also lacks the check that would have shown tampering with its header, so saving it in the newer format is recommended.")
             : L("This database uses an older format (KDBX 3.1). Saving writes the newer KDBX 4.1, which other KeePass apps from recent years open. Your changes are not saved until you allow it.")
+    }
+
+    /// The words for a failure; a hardware-key failure carries its own.
+    static func text(_ failure: SaveFailure) -> Text {
+        if case .hardwareKey(let problem) = failure {
+            return Text(
+                verbatim: String(localized: "Changes are not saved.", bundle: .module) + " " + problem.message)
+        }
+        return Text(message(failure))
     }
 
     /// The words for each failure.
@@ -142,6 +160,8 @@ struct SaveFailureBanner: View {
             L("Changes could not be saved. The file on disk is unchanged.")
         case .needsUpgrade:
             L("This database must be saved in the newer format first.")
+        case .hardwareKey:
+            L("Changes are not saved: the hardware key did not answer.")
         }
     }
 }

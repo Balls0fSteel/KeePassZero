@@ -101,6 +101,10 @@ public final class AppModel {
         #endif
     }
 
+    /// The hardware keys attached to this Mac (M7). Starts only when a form turns the
+    /// control on; shut down when none needs it.
+    public var hardwareKeys: HardwareKeyService { services.hardwareKeys }
+
     /// The identity store follows the setting and the recent list (M6).
     var identitySync: IdentityStoreSync { services.identitySync }
 
@@ -207,9 +211,14 @@ public final class AppModel {
             at: url, name: name, password: password, keyFile: keyFile, kdf: nil)
     }
 
-    /// `kdf` nil takes the core's default (tests pass a cheap one).
+    /// `kdf` nil takes the core's default (tests pass a cheap one). With `hardwareKey` the
+    /// database is made with that key (the first save asks it), and the new tab then
+    /// unlocks with the same choice, asking the key again; `willUnlock` gets the session
+    /// before that, so the sheet can show the touch prompt.
     func createDatabase(
-        at url: URL, name: String, password: String, keyFile: URL?, kdf: KdfSettings?
+        at url: URL, name: String, password: String, keyFile: URL?, kdf: KdfSettings?,
+        hardwareKey: NewDatabaseKey? = nil,
+        willUnlock: (@MainActor (DatabaseSession) -> Void)? = nil
     ) async throws -> DatabaseSession {
         if FileManager.default.fileExists(atPath: url.path) { throw CreateError.fileExists }
         let keyData: Data?
@@ -218,21 +227,38 @@ public final class AppModel {
         } else {
             keyData = nil
         }
+        let device = hardwareKey?.device
         let credentials = Credentials(
-            password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
+            password: password.isEmpty && (keyData != nil || device != nil)
+                ? nil : Data(password.utf8),
             keyFile: keyData)
         let settings = NewVaultSettings(name: name, kdf: kdf)
         let now = services.now()
         let vault = try await offMain {
-            try Vault.create(settings: settings, credentials: credentials, now: now)
+            if let device {
+                try Vault.createWithHardwareKey(
+                    settings: settings, credentials: credentials, device: device,
+                    nowUnix: now.unixSeconds)
+            } else {
+                try Vault.create(settings: settings, credentials: credentials, now: now)
+            }
         }
         defer { vault.lock() }
+        // For a hardware-key database the save asks the key (a touch may be awaited).
         let bytes = try await offMain { try vault.save(options: SaveOptions(), cancel: nil) }
+        device?.close()  // the new tab opens its own session on the key
         _ = try await services.files.create(
             bytes, at: url,
             verify: { read in try await offMain { try vault.verifySaved(bytes: read, cancel: nil) } })
         let session = open(url: url)
         session.unlockForm.rememberKeyFile = keyFile != nil
+        if let hardwareKey {
+            let choice = session.unlockForm.hardwareKey
+            choice.slot = hardwareKey.slot
+            choice.selectedKeyID = hardwareKey.keyID
+            choice.isOn = true
+        }
+        willUnlock?(session)
         await session.unlock(password: password, keyFile: keyFile)
         return session
     }

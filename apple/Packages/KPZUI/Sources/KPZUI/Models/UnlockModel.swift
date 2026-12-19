@@ -32,7 +32,15 @@ public final class UnlockModel {
     /// Set by the session: what `cancel()` does.
     @ObservationIgnored var cancelHandler: (@MainActor () -> Void)?
 
-    public init() {}
+    /// "Use a hardware key" (M7): off by default, pre-set for a database remembered as
+    /// using one.
+    public let hardwareKey: HardwareKeyChoice
+    /// True while the hardware key is being asked (the user may need to touch it).
+    public internal(set) var isWaitingForKey = false
+
+    public init(hardwareKeys: HardwareKeyService? = nil) {
+        hardwareKey = HardwareKeyChoice(service: hardwareKeys)
+    }
 
     /// Clears the password, the key file choice and the error (after an unlock, and on
     /// lock). The session fills a remembered key file in again; one the user chose not to
@@ -45,6 +53,8 @@ public final class UnlockModel {
         failure = nil
         unusualCost = nil
         isBusy = false
+        isWaitingForKey = false
+        hardwareKey.reset()
     }
 
     /// Shows `failure` (nil clears the message).

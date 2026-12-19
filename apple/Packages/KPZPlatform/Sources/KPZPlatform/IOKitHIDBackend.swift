@@ -19,6 +19,9 @@ public final class IOKitHIDBackend: HIDBackend, @unchecked Sendable {
     private let manager: IOHIDManager
     private let handler = Mutex<(@Sendable () -> Void)?>(nil)
     private let live = Mutex<Bool>(true)
+    /// How many sessions hold each device open. IOKit's open is not counted, so a second
+    /// session (a new attempt, a new database) shares the open and the last one closes it.
+    private let openCounts = Mutex<[UInt64: Int]>([:])
 
     public init() {
         manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
@@ -87,9 +90,20 @@ public final class IOKitHIDBackend: HIDBackend, @unchecked Sendable {
         guard let (_, d) = rawDevices().first(where: { $0.0 == deviceID }) else {
             throw HIDKeyError.noDevice
         }
-        let r = IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone))
-        if let e = YubiKeyMatcher.mapIOReturn(r) { throw e }
-        return IOKitHIDHandle(DeviceBox(d))
+        let alreadyOpen = openCounts.withLock { $0[deviceID, default: 0] > 0 }
+        if !alreadyOpen {
+            let r = IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone))
+            if let e = YubiKeyMatcher.mapIOReturn(r) { throw e }
+        }
+        openCounts.withLock { $0[deviceID, default: 0] += 1 }
+        return IOKitHIDHandle(DeviceBox(d)) { [weak self] in
+            let last = self?.openCounts.withLock { counts -> Bool in
+                let n = (counts[deviceID] ?? 1) - 1
+                counts[deviceID] = n > 0 ? n : nil
+                return n <= 0
+            } ?? true
+            return last
+        }
     }
 
     public func invalidate() {
@@ -105,7 +119,12 @@ public final class IOKitHIDBackend: HIDBackend, @unchecked Sendable {
 
 private final class IOKitHIDHandle: HIDDeviceHandle {
     private let box: DeviceBox
-    init(_ b: DeviceBox) { box = b }
+    /// Called at close; true when this was the last session on the device.
+    private let release: @Sendable () -> Bool
+    init(_ b: DeviceBox, release: @escaping @Sendable () -> Bool) {
+        box = b
+        self.release = release
+    }
 
     // Feature report ID 0: the report is sent and received without an ID prefix.
     func setFeatureReport(_ report: [UInt8]) -> Int32 {
@@ -121,6 +140,8 @@ private final class IOKitHIDHandle: HIDDeviceHandle {
         return (r, Array(buf.prefix(n)))
     }
 
-    func close() { _ = IOHIDDeviceClose(box.device, IOOptionBits(kIOHIDOptionsTypeNone)) }
+    func close() {
+        if release() { _ = IOHIDDeviceClose(box.device, IOOptionBits(kIOHIDOptionsTypeNone)) }
+    }
 }
 #endif

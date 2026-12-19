@@ -42,7 +42,15 @@ public struct UnlockView: View {
 
                 keyFileRow(form: form)
 
-                if form.canQuickUnlock {
+                HardwareKeyControl(choice: form.hardwareKey, isLocked: form.isBusy)
+                if form.hardwareKey.isOn {
+                    Text(L("Touch ID is not used with a hardware key: the key is asked at every unlock."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if form.canQuickUnlock, !form.hardwareKey.isOn {
                     Button {
                         if let onQuickUnlock {
                             onQuickUnlock()
@@ -72,11 +80,20 @@ public struct UnlockView: View {
             HStack(spacing: 12) {
                 if form.isBusy {
                     // One element for VoiceOver: the text says what the spinner shows.
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
-                    Text(L("Unlocking…"))
-                        .foregroundStyle(.secondary)
+                    if form.isWaitingForKey {
+                        Image(systemName: "key.radiowaves.forward")
+                            .foregroundStyle(.blue)
+                            .accessibilityHidden(true)
+                        Text(L("Touch your key if it blinks."))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.updatesFrequently)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                        Text(L("Unlocking…"))
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
                     Button(L("Cancel")) {
                         session.cancelUnlock()

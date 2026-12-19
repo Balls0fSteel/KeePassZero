@@ -147,6 +147,16 @@ public final class DatabaseSettingsModel {
         }
     }
 
+    /// What is below the floor in the key derivation as the form stands (D27); nil when it
+    /// reaches it. A warning only: the settings are never refused.
+    public var kdfWeakness: KdfWeakness? { kdfSettingsWeakness(settings: kdfSettings) }
+
+    /// Saving asks first: the user just chose weak key derivation settings. A database that
+    /// already had weak settings and keeps them is not asked again (the warning still shows).
+    public var needsWeakKdfConfirmation: Bool {
+        kdfWeakness != nil && kdfSettings != initialKdf
+    }
+
     /// Something differs from the database.
     public var hasChanges: Bool {
         databaseSettings != initialSettings || kdfSettings != initialKdf || cipher != originalCipher
@@ -191,20 +201,28 @@ public final class CredentialsForm {
     public var passwordsMatch: Bool { password == confirmation }
 
     /// A password, a key file or both, and the two fields agree.
-    public var isComplete: Bool {
-        passwordsMatch && (!password.isEmpty || keyFileURL != nil)
+    public var isComplete: Bool { isComplete(allowingEmpty: false) }
+
+    /// With `allowingEmpty` (a hardware key is chosen) nothing typed is fine too: the key
+    /// alone protects the database.
+    public func isComplete(allowingEmpty: Bool) -> Bool {
+        passwordsMatch && (allowingEmpty || !password.isEmpty || keyFileURL != nil)
     }
+
+    /// No password and no key file chosen.
+    public var isEmpty: Bool { password.isEmpty && keyFileURL == nil }
 
     /// Shown under the fields when they disagree (only once something is in the second).
     public var showsMismatch: Bool { !confirmation.isEmpty && !passwordsMatch }
 
     /// Reads the key file (security-scoped when picked in a panel) and builds the
     /// credentials. An empty password with a key file means key file only.
-    func credentials() async throws -> Credentials {
+    func credentials(forHardwareKey: Bool = false) async throws -> Credentials {
         let keyData: Data? =
             if let keyFileURL { try await readKeyFile(keyFileURL) } else { nil }
         return Credentials(
-            password: password.isEmpty && keyData != nil ? nil : Data(password.utf8),
+            password: password.isEmpty && (keyData != nil || forHardwareKey)
+                ? nil : Data(password.utf8),
             keyFile: keyData)
     }
 
@@ -227,58 +245,174 @@ func readKeyFile(_ url: URL) async throws -> Data {
     return try await FileReader().read(url).data
 }
 
-/// The Change Master Key sheet: new credentials, applied and saved.
+/// The Change Master Key sheet: new credentials and hardware key, applied and saved.
+///
+/// The hardware key choice: a database without one can add one (the control is off by
+/// default); one with a key keeps it (the control starts on, "use another key" off), may
+/// replace it, or remove it by turning the control off. The key is asked once while the
+/// change is made (a touch may be needed), and again by the save that follows.
 @MainActor
 @Observable
 public final class ChangeMasterKeyModel {
     public let form = CredentialsForm()
+    /// "Protect with a hardware key": the new key, if any.
+    public let hardwareKey: HardwareKeyChoice
+    /// The database is protected by a hardware key now.
+    public let hadHardwareKey: Bool
+    /// With a key now and the control on: choose another key or slot instead of keeping it.
+    public var replaceKey = false {
+        didSet { if replaceKey { hardwareKey.resume() } else { hardwareKey.release() } }
+    }
     public private(set) var isApplying = false
     public private(set) var failed = false
+    /// Why the hardware key did not work, when that was the reason.
+    public private(set) var keyProblem: HardwareKeyProblem?
+    /// The new key is being asked (touch it).
+    public private(set) var isWaitingForKey = false
     @ObservationIgnored private weak var editor: DatabaseEditor?
+    @ObservationIgnored private var pendingDevice: HardwareKeyDevice?
 
     public init(editor: DatabaseEditor?) {
         self.editor = editor
+        hadHardwareKey = editor?.usesHardwareKey ?? false
+        hardwareKey = HardwareKeyChoice(service: editor?.sessionServices.hardwareKeys)
+        if hadHardwareKey {
+            hardwareKey.slot = editor?.hardwareKeyDevice?.slot ?? 2
+            hardwareKey.isOn = true
+            hardwareKey.release()  // listing starts only when "use another key" is chosen
+        }
+    }
+
+    /// The control is on, nothing is typed: the key alone protects the database.
+    public var isKeyOnly: Bool { hardwareKey.isOn && form.isEmpty }
+
+    /// The user turned the key off but typed nothing: the database would have no key at all.
+    public var removalLeavesNothing: Bool { hadHardwareKey && !hardwareKey.isOn && form.isEmpty }
+
+    /// Enough is entered to apply.
+    public var isComplete: Bool {
+        form.isComplete(allowingEmpty: hardwareKey.isOn) && !removalLeavesNothing
+    }
+
+    /// The touch prompt shows: the new key, or the current one kept.
+    public var showsTouchPrompt: Bool { isWaitingForKey || (editor?.isAskingKey ?? false) }
+
+    /// Ends the wait for a touch.
+    public func cancelKeyWait() {
+        (pendingDevice ?? editor?.hardwareKeyDevice)?.cancel()
+    }
+
+    /// The sheet closed: stop listing keys and forget the form.
+    public func close() {
+        form.clear()
+        hardwareKey.release()
     }
 
     /// Sets the new credentials and saves. True when the file holds them. The form is
     /// cleared either way once the credentials were read.
     @discardableResult
     public func apply() async -> Bool {
-        guard let editor, form.isComplete, !isApplying else { return false }
+        guard let editor, isComplete, !isApplying else { return false }
         isApplying = true
         failed = false
-        defer { isApplying = false }
+        keyProblem = nil
+        defer {
+            isApplying = false
+            isWaitingForKey = false
+        }
+        let device: HardwareKeyDevice? =
+            if !hardwareKey.isOn {
+                nil
+            } else if hadHardwareKey, !replaceKey {
+                editor.hardwareKeyDevice
+            } else {
+                hardwareKey.makeDevice()
+            }
+        let isNewDevice = device != nil && device !== editor.hardwareKeyDevice
+        pendingDevice = isNewDevice ? device : nil
+        if isNewDevice { device?.onAsking { [weak self] asking in self?.isWaitingForKey = asking } }
+        defer {
+            if isNewDevice, pendingDevice != nil { device?.onAsking(nil) }
+            pendingDevice = nil
+        }
         do {
-            let credentials = try await form.credentials()
+            let credentials = try await form.credentials(forHardwareKey: device != nil)
             form.clear()
-            try editor.apply(.changeCredentials(credentials: credentials))
+            if hadHardwareKey || device != nil {
+                try await editor.changeKey(credentials: credentials, device: device)
+            } else {
+                try editor.apply(.changeCredentials(credentials: credentials))
+            }
         } catch {
             form.clear()
             failed = true
+            if let problem = HardwareKeyProblem.from(
+                error, accessDenied: device?.accessDenied ?? false)
+            {
+                keyProblem = problem
+            } else if case VaultError.Cancelled = error {
+                keyProblem = .cancelled
+            }
             return false
         }
         return await editor.save()
     }
 }
 
-/// The New Database sheet: a name and credentials.
+/// The New Database sheet: a name, credentials and, optionally, a hardware key.
 @MainActor
 @Observable
 public final class NewDatabaseModel {
     public var name = ""
     public let form = CredentialsForm()
+    /// "Use a hardware key": off by default. With it on, nothing typed is fine: the key
+    /// alone then protects the database (and losing it loses the database).
+    public let hardwareKey: HardwareKeyChoice
     public private(set) var isCreating = false
     public private(set) var failure: CreateFailure?
+    /// The new key is being asked (touch it).
+    public private(set) var isWaitingForKey = false
+    /// The session being unlocked after the file was written (it asks the key again).
+    public private(set) var unlocking: DatabaseSession?
+    @ObservationIgnored private var pendingDevice: HardwareKeyDevice?
+    /// Key derivation for the new file; nil takes the core's default (tests pass a cheap one).
+    @ObservationIgnored var kdf: KdfSettings?
 
     /// Why a database could not be created. No paths (rule 4).
     public enum CreateFailure: Sendable, Equatable {
         case fileExists, keyFileUnreadable, writeFailed
+        case hardwareKey(HardwareKeyProblem)
     }
 
-    public init() {}
+    public init(hardwareKeys: HardwareKeyService? = nil) {
+        hardwareKey = HardwareKeyChoice(service: hardwareKeys)
+    }
 
     public var isComplete: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && form.isComplete
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && form.isComplete(allowingEmpty: hardwareKey.isOn)
+    }
+
+    /// The control is on and nothing is typed: ask before creating (losing the key loses
+    /// the database).
+    public var needsKeyOnlyConfirmation: Bool { hardwareKey.isOn && form.isEmpty }
+
+    /// The touch prompt shows: while the file is written, or while the new tab unlocks.
+    public var showsTouchPrompt: Bool { isWaitingForKey || (unlocking?.unlockForm.isWaitingForKey ?? false) }
+
+    /// Ends the wait for a touch.
+    public func cancelKeyWait() {
+        if let unlocking, unlocking.unlockForm.isWaitingForKey {
+            unlocking.cancelUnlock()
+        } else {
+            pendingDevice?.cancel()
+        }
+    }
+
+    /// The sheet closed: stop listing keys and forget the form.
+    public func close() {
+        form.clear()
+        hardwareKey.release()
     }
 
     /// Creates the file at `url` and opens it unlocked in `app`. Nil on failure
@@ -287,11 +421,25 @@ public final class NewDatabaseModel {
         guard isComplete, !isCreating else { return nil }
         isCreating = true
         failure = nil
-        defer { isCreating = false }
+        unlocking = nil
+        defer {
+            isCreating = false
+            isWaitingForKey = false
+            unlocking = nil
+            pendingDevice = nil
+        }
+        let device = hardwareKey.makeDevice()
+        pendingDevice = device
+        device?.onAsking { [weak self] asking in self?.isWaitingForKey = asking }
+        defer { device?.onAsking(nil) }
         do {
             let session = try await app.createDatabase(
                 at: url, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                password: form.password, keyFile: form.keyFileURL)
+                password: form.password, keyFile: form.keyFileURL, kdf: kdf,
+                hardwareKey: device.map {
+                    NewDatabaseKey(device: $0, slot: hardwareKey.slot, keyID: hardwareKey.selectedKeyID)
+                },
+                willUnlock: { [weak self] in self?.unlocking = $0 })
             form.clear()
             return session
         } catch AppModel.CreateError.fileExists {
@@ -299,8 +447,35 @@ public final class NewDatabaseModel {
         } catch AppModel.CreateError.keyFile {
             failure = .keyFileUnreadable
         } catch {
-            failure = .writeFailed
+            if let problem = HardwareKeyProblem.from(error, accessDenied: device?.accessDenied ?? false) {
+                failure = .hardwareKey(problem)
+            } else if device != nil, case VaultError.Cancelled = error {
+                failure = .hardwareKey(.cancelled)
+            } else {
+                failure = .writeFailed
+            }
         }
         return nil
+    }
+}
+
+/// The hardware key a new database is made with (M7).
+struct NewDatabaseKey {
+    let device: HardwareKeyDevice
+    let slot: Int
+    let keyID: UInt64?
+}
+
+extension KdfWeakness {
+    /// The inline warning under the key derivation settings (D27).
+    public var warning: String {
+        switch self {
+        case .lowMemory:
+            String(localized: "Less than 32 MiB of memory makes guessing the password much cheaper for an attacker. Use 64 MiB or more.", bundle: .module)
+        case .fewIterations:
+            String(localized: "Fewer than 2 iterations makes guessing the password cheaper for an attacker. Use 2 or more.", bundle: .module)
+        case .fewRounds:
+            String(localized: "Fewer than 100,000 rounds makes guessing the password much cheaper for an attacker. Use millions.", bundle: .module)
+        }
     }
 }
