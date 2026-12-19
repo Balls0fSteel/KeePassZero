@@ -173,14 +173,32 @@ pub fn new_key_file() -> Result<Zeroizing<Vec<u8>>, &'static str> {
     let mut key = Zeroizing::new([0u8; 32]);
     getrandom::fill(key.as_mut_slice()).map_err(|_| WRITE_FAILED)?;
     let check = Sha256::digest(key.as_slice());
-    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02X}")).collect::<String>();
-    let words: Vec<String> = key.chunks(4).map(hex).collect();
+    // Every string that holds key material is wiped when it goes: no plain `String` here.
+    let hex = |bytes: &[u8]| -> Zeroizing<String> {
+        let mut out = Zeroizing::new(String::with_capacity(bytes.len() * 2));
+        for b in bytes {
+            out.push_str(&format!("{b:02X}"));
+        }
+        out
+    };
+    let words: Vec<Zeroizing<String>> = key.chunks(4).map(hex).collect();
     let (first, second) = words.split_at(words.len() / 2);
+    let join = |part: &[Zeroizing<String>]| -> Zeroizing<String> {
+        let mut out = Zeroizing::new(String::new());
+        for (i, word) in part.iter().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+        out
+    };
+    let (first, second) = (join(first), join(second));
     let text = Zeroizing::new(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile>\n\t<Meta>\n\t\t<Version>2.0</Version>\n\t</Meta>\n\t<Key>\n\t\t<Data Hash=\"{}\">\n\t\t\t{}\n\t\t\t{}\n\t\t</Data>\n\t</Key>\n</KeyFile>\n",
-        hex(check.get(..4).unwrap_or(&[])),
-        first.join(" "),
-        second.join(" "),
+        hex(check.get(..4).unwrap_or(&[])).as_str(),
+        first.as_str(),
+        second.as_str(),
     ));
     Ok(Zeroizing::new(text.as_bytes().to_vec()))
 }

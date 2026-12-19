@@ -46,12 +46,18 @@ mod history;
 #[cfg(any(windows, test))]
 #[path = "windows/instances.rs"]
 mod instances;
+#[cfg(windows)]
+#[path = "windows/modal.rs"]
+mod modal;
 #[cfg(any(windows, test))]
 #[path = "windows/newdb.rs"]
 mod newdb;
 #[cfg(any(windows, test))]
 #[path = "windows/passgen.rs"]
 mod passgen;
+#[cfg(any(windows, test))]
+#[path = "windows/retry.rs"]
+mod retry;
 #[cfg(any(windows, test))]
 #[path = "windows/saving.rs"]
 mod saving;

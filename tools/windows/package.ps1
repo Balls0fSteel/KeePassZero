@@ -10,6 +10,8 @@
 
   Output (untracked):
     dist\keepasszero-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
+    dist\keepasszero-proxy-<version>-x64.exe, ...-arm64.exe (the browser relay; keep it in
+      the same folder as the client: the client finds it by name)
     dist\store\KeePassZero-<version>-<arch>.msix (and .msixbundle with -Bundle)
 
   The Store identity (Partner Center "Product identity") is never tracked. Pass it as
@@ -74,6 +76,9 @@ try {
             Write-Host "== cargo build ($a, $t)"
             & cargo build --locked --release --target $t -p kpz-ffi --features windows-ui --bin keepasszero-windows
             if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $t" }
+            # The relay the browser starts (D24): Browser support needs it beside the client.
+            & cargo build --locked --release --target $t -p kpz-browser --bin keepasszero-proxy
+            if ($LASTEXITCODE -ne 0) { throw "cargo build (keepasszero-proxy) failed for $t" }
         }
     }
 } finally { Pop-Location }
@@ -81,17 +86,22 @@ try {
 # --- dist --------------------------------------------------------------------------------
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Get-ChildItem $OutDir -Filter 'keepasszero-windows-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter 'keepasszero-proxy-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 $sums = @()
 $exes = @{}
+$proxies = @{}
 foreach ($a in $Arch) {
-    $built = Join-Path $targetDir "$($targets[$a])\release\keepasszero-windows.exe"
-    if (-not (Test-Path $built)) { throw "Missing build output: $built" }
-    $name = "keepasszero-windows-$fullVersion-$a.exe"
-    $dest = Join-Path $OutDir $name
-    Copy-Item $built $dest -Force
-    $exes[$a] = $dest
-    $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
-    $sums += "$hash  $name"
+    $builtDir = Join-Path $targetDir "$($targets[$a])\release"
+    foreach ($item in @(
+        @{ Built = (Join-Path $builtDir 'keepasszero-windows.exe'); Name = "keepasszero-windows-$fullVersion-$a.exe"; Kind = 'exe' },
+        @{ Built = (Join-Path $builtDir 'keepasszero-proxy.exe'); Name = "keepasszero-proxy-$fullVersion-$a.exe"; Kind = 'proxy' })) {
+        if (-not (Test-Path $item.Built)) { throw "Missing build output: $($item.Built)" }
+        $dest = Join-Path $OutDir $item.Name
+        Copy-Item $item.Built $dest -Force
+        if ($item.Kind -eq 'exe') { $exes[$a] = $dest } else { $proxies[$a] = $dest }
+        $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+        $sums += "$hash  $($item.Name)"
+    }
 }
 # sha256sum format, LF endings, no byte order mark.
 $sumsPath = Join-Path $OutDir 'SHA256SUMS'
@@ -122,7 +132,9 @@ function Test-Private([string]$Path) {
         throw "Privacy scan failed: $Path contains $($hits.Count) builder-specific string(s)"
     }
 }
-foreach ($a in $Arch) { Test-Private $exes[$a]; Write-Host "privacy scan ok: $(Split-Path -Leaf $exes[$a])" }
+foreach ($a in $Arch) {
+    foreach ($f in @($exes[$a], $proxies[$a])) { Test-Private $f; Write-Host "privacy scan ok: $(Split-Path -Leaf $f)" }
+}
 
 if ($SkipMsix) { Write-Host "dist: $OutDir"; return }
 
@@ -171,6 +183,8 @@ foreach ($a in $Arch) {
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force (Join-Path $stage 'Assets') | Out-Null
     Copy-Item $exes[$a] (Join-Path $stage 'KeePassZero.exe')
+    # The client looks for keepasszero-proxy.exe in its own folder.
+    Copy-Item $proxies[$a] (Join-Path $stage 'keepasszero-proxy.exe')
     Copy-Item (Join-Path $root 'packaging\windows\Assets\*.png') (Join-Path $stage 'Assets')
     $manifest = $template.Replace('@IDENTITY_NAME@', $idName).Replace('@PUBLISHER@', $idPublisher).
         Replace('@PUBLISHER_DISPLAY_NAME@', $idDisplay).Replace('@VERSION@', $msixVersion).Replace('@ARCH@', $a)

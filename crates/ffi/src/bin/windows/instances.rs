@@ -4,8 +4,9 @@
 //! Two paths name the same database when the file system says they are one
 //! file (volume and file index), so links, case and spellings do not matter.
 //! Files are compared when asked, never cached: a save can replace the file
-//! and give it a new index. When either side cannot be opened, the paths are
-//! compared as text without regard to case.
+//! and give it a new index. When either side cannot be opened (or the file system gives no
+//! id), the paths are made canonical where they can be and compared as text without regard
+//! to case.
 use super::attachments::file_id;
 use std::path::{Path, PathBuf};
 
@@ -22,8 +23,15 @@ impl<Id: Copy + PartialEq> Default for Registry<Id> {
 fn same_file(a: &Path, b: &Path) -> bool {
     match (file_id(a), file_id(b)) {
         (Some(x), Some(y)) => x == y,
-        _ => a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase(),
+        _ => text_key(a) == text_key(b),
     }
+}
+
+/// The path as text for the fallback: canonical when the file system can say (so `..`, links
+/// and short names are resolved), else as given; without regard to case.
+fn text_key(path: &Path) -> String {
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    canonical.to_string_lossy().to_lowercase()
 }
 
 impl<Id: Copy + PartialEq> Registry<Id> {
@@ -124,6 +132,23 @@ mod tests {
         reg.set_path(1, Some(&a));
         reg.remove(1);
         assert_eq!(reg.holder(&a, 2), None);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_id_is_never_the_same_and_spellings_of_one_file_agree() -> Test {
+        let d = dir()?;
+        let a = d.0.join("a.kdbx");
+        fs::write(&a, b"x")?;
+        let sub = d.0.join("sub");
+        fs::create_dir(&sub)?;
+        let dotted = sub.join("..").join("a.kdbx");
+        assert_eq!(file_id(&a), file_id(&dotted));
+        assert!(file_id(&a).is_some_and(|(_, id)| id != 0));
+        assert!(file_id(&d.0.join("missing.kdbx")).is_none());
+        assert!(same_file(&a, &dotted));
+        // The text fallback resolves what it can: a spelling with `..` of a file that exists.
+        assert_eq!(text_key(&a), text_key(&dotted));
         Ok(())
     }
 

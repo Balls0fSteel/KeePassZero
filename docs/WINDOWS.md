@@ -354,6 +354,27 @@ hidden window without sending input to another app or changing the clipboard.
 CI runs noninteractive session, store, crash policy and save tests and builds
 the executable. Run the full client tests on a logged-in desktop as above.
 
+## Locking while a dialog is open
+
+A form, prompt, generator, browser question, file dialog or message box runs its own message loop,
+so the main loop does not run behind it. The window procedure therefore also raises a "lock now"
+flag (`modal.rs`) for a locked session, a disconnect, a suspend, a log-off and minimise-locks, and
+every dialog checks it (and the idle time, judged by the last input in the program) twice a second:
+our dialogs take their Cancel path, which empties masked boxes and their undo buffers; file dialogs
+and message boxes are closed by a timer on their owner (a message box closes as No, the safe
+answer). The queued lock then runs. Anything typed into the form is not kept (it never reached
+the vault); a save that is already running continues as it did.
+
+## Short file errors
+
+Antivirus and indexers sometimes hold a file for a moment right after it was written. Removing a
+recovery copy, writing the checkpoint, replacing the database (`ReplaceFileW`) and reading the settings
+file are therefore tried up to eight times, 20 ms to 1 s apart (about 2.3 s), for "access denied",
+"sharing violation" and "lock violation" (measured in the VM: the first five tries within 300 ms
+were not always enough). A recovery copy that still cannot be removed is kept (an extra copy is
+harmless). A settings file that cannot be read for another reason than "not there" is not treated
+as missing: the defaults are used for the session and the file is never overwritten.
+
 ## Packaging
 
 Two artifacts per architecture (D22). Both come from one script, run from the
@@ -366,10 +387,12 @@ repository root in PowerShell 7 or Windows PowerShell 5.1:
 ```
 
 It builds with `--locked` and the path-remapping flags above (plus `/PDBALTPATH`, so the
-debug directory holds only a file name), copies the executables to
-`dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe`, writes
-`dist\SHA256SUMS` (`sha256sum` format) and scans every shipped file for the builder's user
-name and home path. A match fails the run. The MSIX packages land in
+debug directory holds only a file name), builds the client and the browser relay
+(`keepasszero-proxy`, `-p kpz-browser`), copies the executables to
+`dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe` and, beside each,
+`dist\keepasszero-proxy-<version>-x64.exe` and `...-arm64.exe`, writes
+`dist\SHA256SUMS` (`sha256sum` format, both files per architecture) and scans every shipped
+file for the builder's user name and home path. A match fails the run. The MSIX packages land in
 `dist\store\` and need `makeappx.exe` from the Windows SDK. `dist\` and
 `packaging\windows\build\` are untracked. The GitHub workflow `windows-package.yml` runs
 the same script on manual dispatch and `v*` tags and uploads `dist\` as an artifact. It
@@ -382,7 +405,12 @@ Get-Content SHA256SUMS
 (Get-FileHash -Algorithm SHA256 .\keepasszero-windows-<version>-x64.exe).Hash
 ```
 
-The hash must equal the one in `SHA256SUMS`, compared case-insensitively. The portable
+The hash must equal the one in `SHA256SUMS`, compared case-insensitively. **Portable layout:**
+download the client and the proxy of the same version and architecture into the same folder and
+keep their names; Browser support looks for `keepasszero-proxy.exe` next to the client and, for
+`keepasszero-windows-<version>-<arch>.exe`, for `keepasszero-proxy-<version>-<arch>.exe`
+(no rename needed). Verify both hashes. Without the proxy the program works, and switching
+Browser support on says the proxy is missing. The portable
 executable is unsigned, so Windows SmartScreen warns on first start ("Windows protected
 your PC"). Choose **More info**, then **Run anyway**, only after the hash matches. The
 Microsoft Store package is signed by the Store and does not show this warning.
@@ -515,14 +543,18 @@ the last save covered, never from a flag, so a missed event cannot lose an edit.
 while an edit form is open (the form's own save includes the browser's changes). A **gate** per open
 database keeps edits from landing behind a save: before any save snapshot the window refuses new
 browser requests ("Database not opened"), refuses waiting questions and waits (up to 1.5 s) for
-requests already inside; when the save ends the vault is replaced and a fresh gate opens. Locking or
-closing refuses requests first, then saves what the browser changed (a lock request from the
-browser does the same), then locks. A file that still needs the upgrade to KDBX 4 is not saved
+requests already inside. A request that does not leave in time makes the snapshot **busy**, not
+failed: the gate stays shut, the window asks again on the next tick (for up to 20 s) and never locks
+or drops an edit because of it. When the save ends the vault is replaced; the old gate stays shut
+until the new one attaches, so no request can enter the vault that is about to be discarded.
+Locking or closing refuses requests first, waits (up to 5 s) for the ones already inside, then
+saves what the browser changed (a lock request from the browser does the same), checks the revision
+once more, then locks; if a request still has not left, what the vault holds is staged in Recover as
+a draft instead of being discarded. A file that still needs the upgrade to KDBX 4 is not saved
 silently: the status says so, and a lock stages the encrypted copy in Recover.
 
-**MSIX.** Neither the portable zip nor the MSIX package contains `keepasszero-proxy.exe` yet
-(`tools/windows/package.ps1` copies only `KeePassZero.exe`), so browser support cannot start there
-until the packaging adds it. Inside an MSIX the image path itself is not the risk:
+**Packaging.** The portable download and each MSIX hold the proxy (`package.ps1` builds it for both
+architectures; the MSIX carries it as `keepasszero-proxy.exe` beside `KeePassZero.exe`). Inside an MSIX the image path itself is not the risk:
 `QueryFullProcessImageNameW` returns the real install path under `C:\Program Files\WindowsApps\<package>`,
 the same path `current_exe` gives, so the peer comparison holds if the proxy sits next to the
 exe. The risk is **virtualisation**: a full-trust MSIX app's writes to HKCU\Software and to
@@ -531,6 +563,11 @@ would silently register nothing. The manifest needs registry and file-system wri
 turned off (the `unvirtualizedResources` restricted capability) before Install is useful there.
 None of this could be checked here (no MSIX is installed); it is an owner hand check in
 [WINDOWS-MANUAL-TESTS.md](WINDOWS-MANUAL-TESTS.md).
+
+**The proxy checks the pipe's owner.** After connecting, `keepasszero-proxy` asks Windows which
+process owns the server end of the pipe and relays only when that process runs as the same user;
+otherwise it exits as "not listening" (code 3). The accept loop of the app survives clients that
+connect and drop at once, and only the stop event ends it.
 
 Details and the transport: [work/m8-browser.md](work/m8-browser.md). Code: `browser.rs` (pipe
 server), `browser_ui.rs` (hub, prompts, integration dialog), `browser_gate.rs` (gate, which window

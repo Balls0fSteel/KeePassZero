@@ -3,9 +3,9 @@
 //! nested message pump never borrows a session or aliases a Rust reference.
 use super::{
     attachments,
-    browser_ui::{self, Next},
+    browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
-    dbsettings, dialog, fields, genbox, groups, hello, history, instances, newdb, passgen,
+    dbsettings, dialog, fields, genbox, groups, hello, history, instances, modal, newdb, passgen,
     saving::{self, Change, FIELDS, Failure, Flush, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
@@ -171,6 +171,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_SIZE if wp == SIZE_MINIMIZED as usize => {
             if settings::current().lock_on_minimize {
+                modal::request_lock();
                 send(hwnd, Action::Command(LOCK))
             }
         }
@@ -181,11 +182,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT
             ) =>
         {
+            // Also tells any open dialog to close: the queue is only drained after it.
+            modal::request_lock();
             send(hwnd, Action::Command(LOCK))
         }
         WM_POWERBROADCAST if wp == PBT_APMSUSPEND as usize => {
+            modal::request_lock();
             send(hwnd, Action::Command(LOCK));
             return 1;
+        }
+        // Logging off or shutting down: lock now, whatever dialog is open.
+        WM_QUERYENDSESSION => {
+            modal::request_lock();
+            send(hwnd, Action::Command(LOCK));
+            return 1;
+        }
+        WM_ENDSESSION => {
+            modal::request_lock();
+            send(hwnd, Action::Command(LOCK));
         }
         WM_TIMER => send(hwnd, Action::Tick),
         WM_CLOSE => send(hwnd, Action::Close),
@@ -369,11 +383,23 @@ struct Window {
     link: browser_ui::Link,
     /// The write in flight saves changes that came from the browser.
     browser_flush: bool,
+    /// A check of the disk copy that found a browser request still inside the vault: tried
+    /// again on the next tick (the gate stays paused so nothing new enters).
+    retry_sync: Option<RetrySync>,
     folders: Vec<GroupInfo>,
     rows: Vec<EntrySummary>,
     clipboard: Clipboard,
     last: Instant,
 }
+
+/// What `sync_change` keeps while it waits for the gate.
+struct RetrySync {
+    revision: saving::Revision,
+    manual: Option<PathBuf>,
+}
+
+/// A browser request is still inside the vault: not a failure, try again.
+const BROWSER_BUSY: &str = "A browser request is still running. Trying again.";
 
 fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
@@ -407,6 +433,7 @@ fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool)
             | OFN_NOCHANGEDIR,
         ..Default::default()
     };
+    let _guard = modal::Guard::file_dialog(owner);
     // SAFETY: the dialog is modal and all buffers outlive it.
     if unsafe {
         if export {
@@ -452,6 +479,7 @@ fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
             },
         ..Default::default()
     };
+    let _guard = modal::Guard::file_dialog(owner);
     // SAFETY: the dialog is modal and all buffers outlive it.
     if unsafe {
         if save_as.is_some() {
@@ -701,6 +729,7 @@ impl Window {
                 vault: None,
                 link: browser_ui::Link::new(browser_ui::global()),
                 browser_flush: false,
+                retry_sync: None,
                 folders: Vec::new(),
                 rows: Vec::new(),
                 clipboard: Clipboard::default(),
@@ -1238,19 +1267,22 @@ impl Window {
     }
 
     fn lock(&mut self) {
-        // Browser requests stop first, so no browser edit can land after the final save.
+        // Browser requests stop first, so no browser edit can land after the final save; then
+        // the ones already inside are waited for (a question aborts within ~200 ms), so the
+        // dirty check below sees every edit a browser was told succeeded.
         self.link.stop_requests();
+        self.link.quiesce(browser_ui::LOCK_QUIET);
+        self.retry_sync = None;
         if self.emergency.is_some() {
             if self.closing {
                 self.closing = false;
-                if unsafe {
-                    MessageBoxW(
-                        self.root,
-                        w!("Your encrypted draft has not been saved to disk. Discard it and quit?"),
-                        w!("Unsaved draft"),
-                        MB_YESNO | MB_DEFBUTTON2,
-                    )
-                } == IDYES
+                if modal::message_box(
+                    self.root,
+                    w!("Your encrypted draft has not been saved to disk. Discard it and quit?"),
+                    w!("Unsaved draft"),
+                    MB_YESNO | MB_DEFBUTTON2,
+                    IDNO,
+                ) == IDYES
                 {
                     self.done = true;
                 }
@@ -1267,6 +1299,15 @@ impl Window {
         }
         // Changes that came from the browser and are not saved yet go through the normal
         // verified save (or, when the file needs an upgrade nobody agreed to, into Recover).
+        if self.writing.is_none()
+            && self.vault.as_ref().is_some_and(|v| self.link.is_dirty(Some(v)))
+            && let Err(message) = self.flush_browser(true)
+        {
+            self.unstaged(message);
+            return;
+        }
+        // A request that was still inside when the wait ran out may have changed the vault
+        // since: check once more, and stage a draft rather than discard.
         if self.writing.is_none()
             && self.vault.as_ref().is_some_and(|v| self.link.is_dirty(Some(v)))
             && let Err(message) = self.flush_browser(true)
@@ -1294,6 +1335,7 @@ impl Window {
         self.identity = None;
         self.title.set("KeePassZero");
         self.pending = None;
+        self.retry_sync = None;
         self.hello_slot = None;
         self.hello_session = None;
         self.hello_job = None;
@@ -1393,6 +1435,17 @@ impl Window {
             self.sync_change(watch.revision, None);
             return;
         }
+        if self.writing.is_none()
+            && let Some(retry) = self.retry_sync.take()
+        {
+            if self.editing.is_none() {
+                self.sync_change(retry.revision, retry.manual);
+                return;
+            }
+            // An edit form is open: do not keep the browser out meanwhile. Check later.
+            self.link.resume();
+            self.rewatch(retry.revision);
+        }
         self.poll_browser();
         self.poll_hello();
         let Some(result) = self.pending.as_ref().and_then(Pending::poll) else {
@@ -1420,7 +1473,7 @@ impl Window {
                 if !self.recovering
                     && let (Some(path), Some(folder)) = (self.path.clone(), self.backups.clone())
                     && opened.vault.info().is_ok_and(|info| !info.needs_upgrade)
-                    && let Some(snapshot) = self.link.snapshot(&opened.vault)
+                    && let Ok(snapshot) = self.link.snapshot(&opened.vault)
                 {
                     let (tx, rx) = mpsc::channel();
                     if std::thread::Builder::new()
@@ -1438,6 +1491,8 @@ impl Window {
                     }
                     return;
                 }
+                // No snapshot was made (or none was wanted): the gate must not stay paused.
+                self.link.resume();
                 if !self.reload_groups() {
                     return;
                 }
@@ -1450,10 +1505,28 @@ impl Window {
 
     fn sync_change(&mut self, revision: saving::Revision, manual: Option<PathBuf>) {
         let vault = self.vault.clone();
-        let Some(snapshot) = vault.and_then(|v| self.link.snapshot(&v)) else {
-            self.complete(Err(Failure::InMemory(revision.bytes)));
-            return;
+        let snapshot = match vault.map(|v| self.link.snapshot(&v)) {
+            Some(Ok(snapshot)) => snapshot,
+            // A browser request is still inside: never lock for that. The gate stays paused,
+            // so nothing new enters; ask again on the next tick, for a while.
+            Some(Err(Snap::Busy)) if self.link.patient() => {
+                self.retry_sync = Some(RetrySync { revision, manual });
+                return;
+            }
+            Some(Err(Snap::Busy)) => {
+                // Patience used up (the gate is open again): keep the session as it is and
+                // watch the file again; the next change of the file tries again.
+                self.rewatch(revision);
+                self.status
+                    .set("A browser request kept this database busy. Checking the disk copy later.");
+                return;
+            }
+            _ => {
+                self.complete(Err(Failure::InMemory(revision.bytes)));
+                return;
+            }
         };
+        self.retry_sync = None;
         let (tx, rx) = mpsc::channel();
         // Keep ownership of the verified ciphertext until the worker starts.
         let (send, receive) = mpsc::channel::<saving::Revision>();
@@ -1475,6 +1548,14 @@ impl Window {
         self.status.set("Checking changes from disk…");
     }
 
+    /// Watch the file again from a revision that was not applied (the check is tried later).
+    fn rewatch(&mut self, revision: saving::Revision) {
+        self.watch = self
+            .identity
+            .clone()
+            .and_then(|id| Watch::start(revision, id, Default::default()).ok());
+    }
+
     /// Save what the browser changed, through the normal verified save path (`saving::Flush`:
     /// encrypt, stage a recovery copy, replace only the file this session read, verify the
     /// readback, merge with a changed disk copy). `locking`: the window is about to lock,
@@ -1489,14 +1570,25 @@ impl Window {
             .backups
             .clone()
             .ok_or("Backup storage is unavailable. Cannot save the browser's changes.")?;
-        let request = Flush {
+        let mut request = Flush {
             path: self.path.clone().ok_or(saving::FAILED)?,
             expected: self.identity.clone().ok_or(saving::FAILED)?,
             folder,
             upgrade: false,
             draft_only: upgrade_needed,
         };
-        let snapshot = self.link.snapshot(&vault).ok_or(saving::FAILED)?;
+        let snapshot = match self.link.snapshot(&vault) {
+            Ok(snapshot) => snapshot,
+            // Never drop an edit for a busy gate: when locking, stage what the vault holds
+            // now in Recover (the gate is shut and the vault is about to be wiped); when
+            // not, the live check asks again on the next tick.
+            Err(Snap::Busy) if locking => {
+                request.draft_only = true;
+                self.link.snapshot_forced(&vault).map_err(|_| saving::FAILED)?
+            }
+            Err(Snap::Busy) => return Err(BROWSER_BUSY),
+            Err(Snap::Failed) => return Err(saving::FAILED),
+        };
         let (tx, rx) = mpsc::channel();
         if std::thread::Builder::new()
             .spawn(move || {
@@ -1537,10 +1629,16 @@ impl Window {
         } else {
             self.flush_browser(false)
         };
-        if let Err(message) = result {
-            // Do not retry this revision every tick; the next change or a lock tries again.
-            self.link.flush_refused(&vault);
-            self.status.set(message);
+        match result {
+            // A request is still inside: the gate stays paused, ask again next tick (for a
+            // while; then the gate opens again and this revision is left to the next try).
+            Err(BROWSER_BUSY) if self.link.patient() => {}
+            Err(message) => {
+                // Do not retry this revision every tick; the next change or a lock tries again.
+                self.link.flush_refused(&vault);
+                self.status.set(message);
+            }
+            Ok(()) => {}
         }
     }
 
@@ -1727,7 +1825,13 @@ impl Window {
                 "Saving upgrades this database to KDBX 4.1. The previous version will remain in Backups. Continue?"
             )
         };
-        if unsafe { MessageBoxW(self.root, prompt, w!("Upgrade on save"), MB_YESNO | MB_DEFBUTTON2) } != IDYES
+        if modal::message_box(
+            self.root,
+            prompt,
+            w!("Upgrade on save"),
+            MB_YESNO | MB_DEFBUTTON2,
+            IDNO,
+        ) != IDYES
         {
             return Err("Upgrade cancelled.");
         }
@@ -1736,15 +1840,13 @@ impl Window {
 
     fn confirm(&self, text: &str, title: windows_sys::core::PCWSTR) -> bool {
         let text = wide(text);
-        // SAFETY: both strings are terminated and outlive the modal call.
-        let answer = unsafe {
-            MessageBoxW(
-                self.root,
-                text.as_ptr(),
-                title,
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-            )
-        };
+        let answer = modal::message_box(
+            self.root,
+            text.as_ptr(),
+            title,
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+            IDNO,
+        );
         answer == IDYES
     }
 
@@ -2391,15 +2493,13 @@ impl Window {
                     .compare_history(row.id.clone(), index)
                     .map_err(|_| "Cannot compare this version.")?;
                 let text = wide(&history::compare_text(&comparison));
-                // SAFETY: both strings are terminated and outlive the modal call.
-                unsafe {
-                    MessageBoxW(
-                        self.root,
-                        text.as_ptr(),
-                        w!("Compare version"),
-                        MB_OK | MB_ICONINFORMATION,
-                    );
-                }
+                modal::message_box(
+                    self.root,
+                    text.as_ptr(),
+                    w!("Compare version"),
+                    MB_OK | MB_ICONINFORMATION,
+                    IDOK,
+                );
                 continue;
             }
             if !writable {
@@ -2595,7 +2695,21 @@ impl Window {
     /// Hand a request and a private snapshot to the save worker.
     fn spawn_write(&mut self, request: Write) -> saving::Result<()> {
         let vault = self.vault.clone().ok_or(saving::FAILED)?;
-        let snapshot = self.link.snapshot(&vault).ok_or(saving::FAILED)?;
+        let snapshot = match self.link.snapshot(&vault) {
+            Ok(snapshot) => snapshot,
+            // A lock is staging the open form as a draft and a request still has not left:
+            // stage what the vault holds now rather than lose the form (the gate is shut and
+            // the vault is about to be wiped).
+            Err(Snap::Busy) if request.draft_only => {
+                self.link.snapshot_forced(&vault).map_err(|_| saving::FAILED)?
+            }
+            Err(Snap::Busy) => {
+                // The edit stays in the form; the gate is open again for the next try.
+                self.link.resume();
+                return Err("A browser request is still running. Try saving again.");
+            }
+            Err(Snap::Failed) => return Err(saving::FAILED),
+        };
         let (tx, rx) = mpsc::channel();
         if std::thread::Builder::new()
             .spawn(move || {
@@ -2616,8 +2730,15 @@ impl Window {
     fn complete(&mut self, result: saving::Outcome) {
         self.writing = None;
         // The write is over. When the visible vault stays, browser requests are admitted
-        // again; a vault replaced below gets a fresh open gate.
-        self.link.resume();
+        // again. When it is replaced below, the old gate stays shut until `attach` retires
+        // it: a request that entered the old vault now would be told "done" and be lost.
+        // The gate also stays shut where the window locks below (`finish_lock` retires it).
+        let keeps_vault = match &result {
+            Err(Failure::Resume) => self.vault.is_some(),
+            Err(Failure::Unstaged(_)) => self.structural.is_some() && self.vault.is_some(),
+            _ => false,
+        };
+        self.link.write_ended(!keeps_vault);
         let browser = std::mem::take(&mut self.browser_flush);
         let structural = self.structural.take();
         let rekey = self.rekey.take();
@@ -3076,6 +3197,8 @@ fn step(windows: &mut Vec<Window>) -> bool {
                 }
             }
         }
+        // Every lock that was queued has run: open dialogs need not close for it any more.
+        modal::clear();
         let mut more = false;
         while let Some(Request::NewWindow) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
             more = true;
@@ -3123,6 +3246,9 @@ pub fn run() {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     }
     settings::init(settings::default_path());
+    if let Some(store) = hello::Store::standard() {
+        store.sweep(hello::now());
+    }
     browser_ui::start_at_launch();
     let Some(window) = Window::create() else {
         unsafe {
@@ -3163,6 +3289,7 @@ pub fn run() {
                 WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL
             ) {
                 window.last = Instant::now();
+                modal::touch();
                 window.link.touch();
             }
             if window.keyboard(&msg) || IsDialogMessageW(window.root, &msg) != 0 {
@@ -3530,7 +3657,12 @@ mod tests {
                 assert!(window.pending.is_none());
             }
             wait(&mut window)?;
-            assert!(window.status.input().is_some_and(|s| s.contains("Merged")));
+            assert!(
+                window.status.input().is_some_and(|s| s.contains("Merged")),
+                "status {:?}; retries seen: {}",
+                window.status.input().map(|s| s.to_string()),
+                crate::retry::log()
+            );
             if lock {
                 assert_locked(&window);
                 window.pass.set("demopass");
@@ -3609,7 +3741,18 @@ mod tests {
         window.command(EDIT);
         assert!(window.editing.is_none());
         window.lock();
-        assert!(window.recover.input().is_some_and(|s| s.contains("1 pending")));
+        assert!(
+            window.recover.input().is_some_and(|s| s.contains("1 pending")),
+            "recover hint {:?}; backup folder {:?}; retries seen: {}",
+            window.recover.input().map(|s| s.to_string()),
+            std::fs::read_dir(window.backups.as_deref().unwrap_or(std::path::Path::new(".")))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .collect::<Vec<_>>(),
+            crate::retry::log()
+        );
         window.recovering = false;
         window.backups = Some(path.clone()); // a file cannot serve as a directory
         window.path = Some(path.clone());
@@ -3751,7 +3894,10 @@ mod tests {
             window
                 .status
                 .input()
-                .is_some_and(|s| s.starts_with("Master key changed."))
+                .is_some_and(|s| s.starts_with("Master key changed.")),
+            "status {:?}; retries seen: {}",
+            window.status.input().map(|s| s.to_string()),
+            crate::retry::log()
         );
         window.lock();
         // The old credentials no longer open it; the new ones do.
@@ -4509,6 +4655,125 @@ mod tests {
         let mut c = fake::Client::connect(&name)?;
         assert!(c.raw(b"{}").is_none(), "the connection is closed at once");
         TEST_ANSWER.with_borrow_mut(|hook| *hook = None);
+        hub.stop();
+        Ok(())
+    }
+
+    // ---- review fixes: the lock never waits for a dialog, never drops a browser edit
+
+    /// Send a session-lock message to `root` once a window titled `title` exists.
+    fn lock_session_when_open(title: &'static str, root: isize) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(10) {
+                // SAFETY: a lookup and a sent message to windows of this process.
+                unsafe {
+                    if !FindWindowW(null_mut(), wide(title).as_ptr()).is_null() {
+                        std::thread::sleep(Duration::from_millis(200));
+                        SendMessageW(root as HWND, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0);
+                        return true;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        })
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn native_a_session_lock_closes_an_open_form_and_the_window_locks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::form;
+        let dir = scratch()?;
+        let (window, hub, _name, _path) = browser_window(&dir, "lockform")?;
+        assert!(window.vault.is_some());
+        let driver = lock_session_when_open("Lock test form", window.root as isize);
+        let started = Instant::now();
+        let answers = form::run(
+            window.root,
+            "Lock test form",
+            vec![form::Item::Edit {
+                label: "Secret".into(),
+                initial: "typed".into(),
+                masked: true,
+                browse: None,
+            }],
+            "OK",
+            |_| Ok(()),
+        );
+        assert!(answers.is_none(), "the form closed as a cancel");
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "within the poll time, not at a click"
+        );
+        assert!(driver.join().unwrap_or(false));
+        // Now the main loop's pass runs the queued lock.
+        let mut windows = vec![window];
+        assert!(step(&mut windows));
+        assert_locked(&windows[0]);
+        assert!(
+            !modal::lock_requested(),
+            "the request is cleared once the queue ran"
+        );
+        hub.stop();
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_session_lock_closes_message_boxes() {
+        let Some(window) = Window::create() else { return };
+        let driver = lock_session_when_open("Lock test box", window.root as isize);
+        let answer = modal::message_box(
+            window.root,
+            w!("Discard?"),
+            w!("Lock test box"),
+            MB_YESNO | MB_DEFBUTTON2,
+            IDNO,
+        );
+        assert_eq!(answer, IDNO, "closed as No, the safe answer");
+        assert!(driver.join().unwrap_or(false));
+        modal::clear();
+        QUEUE.with_borrow_mut(VecDeque::clear);
+    }
+
+    #[test]
+    fn native_a_browser_request_still_inside_when_the_window_locks_is_saved_not_dropped()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let (mut window, hub, _name, path) = browser_window(&dir, "lockrace")?;
+        let vault = window.vault.clone().ok_or("session")?;
+        let gate = window.link.gate().ok_or("gate")?;
+        assert!(!window.link.is_dirty(Some(&vault)));
+        // A request is inside the vault and changes it only after the lock has started.
+        let (entered, inside_now) = mpsc::channel();
+        let editor = {
+            let vault = vault.clone();
+            std::thread::spawn(move || {
+                let Some(inside) = gate.enter() else { return false };
+                let _ = entered.send(());
+                std::thread::sleep(Duration::from_millis(300));
+                let done = vault
+                    .set_database_custom_data("KPXC_BROWSER_race", Some("late"), 1_700_000_300)
+                    .is_ok();
+                drop(inside);
+                done
+            })
+        };
+        inside_now.recv_timeout(Duration::from_secs(5))?;
+        window.lock();
+        assert!(
+            editor.join().unwrap_or(false),
+            "the edit landed while the lock waited"
+        );
+        wait(&mut window)?;
+        assert_locked(&window);
+        let saved = reopen(&path)?;
+        assert_eq!(
+            saved.database_custom_data("KPXC_BROWSER_race")?.as_deref(),
+            Some("late"),
+            "the edit the browser was told succeeded is on disk"
+        );
         hub.stop();
         Ok(())
     }

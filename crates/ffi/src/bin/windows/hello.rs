@@ -166,6 +166,9 @@ pub fn material_of(vault: &kpz_ffi::Vault) -> Option<kpz_ffi::SecretBytes> {
     vault.quick_unlock_material().ok()
 }
 
+/// A `.tmp-*` file older than this is the leftover of a write that never finished.
+const STALE_TMP_SECS: u64 = 600;
+
 pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -242,6 +245,39 @@ impl Store {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.ends_with(".bin") || name.starts_with(".tmp-") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// At start: remove files whose time is up (or that cannot be read as ours) and stale
+    /// half-written `.tmp-*` files, so an abandoned database leaves nothing behind. A file in
+    /// use is never older than its expiry, so nothing live is touched.
+    pub fn sweep(&self, now: u64) {
+        let Ok(entries) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let remove = if name.ends_with(".bin") {
+                use std::io::Read;
+                let mut head = [0u8; HEADER];
+                let readable = fs::File::open(entry.path())
+                    .and_then(|mut f| f.read_exact(&mut head))
+                    .is_ok();
+                !(readable && Header::parse(&head).is_some_and(|h| h.usable(now)))
+            } else if name.starts_with(".tmp-") {
+                entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_none_or(|age| age.as_secs() > STALE_TMP_SECS)
+            } else {
+                false
+            };
+            if remove {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -475,7 +511,7 @@ mod real {
     use sha2::{Digest, Sha256};
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, LocalFree, NTE_BAD_KEYSET, NTE_NO_KEY, NTE_NOT_FOUND, NTE_USER_CANCELLED,
+        CloseHandle, LocalFree, NTE_BAD_KEYSET, NTE_EXISTS, NTE_NO_KEY, NTE_NOT_FOUND, NTE_USER_CANCELLED,
     };
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::Cryptography::*;
@@ -489,6 +525,9 @@ mod real {
     /// (checked on Windows 11: a bare name is an invalid parameter, a name with a wrong SID
     /// an invalid-SID error). One key per Windows user.
     const KEY_TAIL: &str = "//KeePassZero//Hello1";
+    /// A different name, only ever used to ask "can this user make a Hello key?" without
+    /// touching the real key (which every database's quick unlock shares).
+    const PROBE_TAIL: &str = "//KeePassZero//HelloProbe";
 
     /// The current user's SID as text.
     fn user_sid() -> Option<String> {
@@ -529,8 +568,18 @@ mod real {
     }
 
     fn key_name() -> Result<Vec<u16>, Fail> {
+        named(KEY_TAIL)
+    }
+
+    fn named(tail: &str) -> Result<Vec<u16>, Fail> {
         let sid = user_sid().ok_or(Fail::Unavailable)?;
-        Ok(format!("{sid}{KEY_TAIL}").encode_utf16().chain([0]).collect())
+        Ok(format!("{sid}{tail}").encode_utf16().chain([0]).collect())
+    }
+
+    /// Whether a key-creation result says "Hello can make keys for this user": success, or
+    /// the name already exists (someone made it first).
+    fn can_make(hr: i32) -> bool {
+        hr >= 0 || hr == NTE_EXISTS
     }
     const KEY_BITS: u32 = 2048;
 
@@ -573,34 +622,34 @@ mod real {
             if hr < 0 { Err(hr) } else { Ok(handle) }
         }
 
-        /// A new, not yet finalized key. Making one asks for no gesture; it fails when Hello is
-        /// not set up for this user (`NTE_BAD_KEYSET` on the test machine without Hello).
-        fn begin(prov: &Handle) -> Result<Handle, Fail> {
-            let name = key_name()?;
+        /// A new, not yet finalized key under `name`. Making one asks for no gesture; it fails
+        /// when Hello is not set up for this user (`NTE_BAD_KEYSET` on the test machine without
+        /// Hello). Never with the overwrite flag: whether a provider applies the overwrite
+        /// before the key is finalized is not something to bet every database's key on.
+        /// `Err` is the raw result (`NTE_EXISTS`: the name is taken).
+        fn begin(prov: &Handle, name: &[u16]) -> Result<Handle, i32> {
             let mut key = 0usize;
             // SAFETY: valid provider, out pointer, static algorithm and a NUL-terminated name.
             let hr = unsafe {
-                NCryptCreatePersistedKey(
-                    prov.0,
-                    &mut key,
-                    NCRYPT_RSA_ALGORITHM,
-                    name.as_ptr(),
-                    0,
-                    NCRYPT_OVERWRITE_KEY_FLAG,
-                )
+                NCryptCreatePersistedKey(prov.0, &mut key, NCRYPT_RSA_ALGORITHM, name.as_ptr(), 0, 0)
             };
             let handle = Handle(key);
-            if hr < 0 {
-                return Err(match classify(hr) {
-                    Fail::Cancelled => Fail::Cancelled,
-                    _ => Fail::Unavailable,
-                });
-            }
-            Ok(handle)
+            if hr < 0 { Err(hr) } else { Ok(handle) }
         }
 
         fn create(prov: &Handle, owner: isize) -> Result<Handle, Fail> {
-            let handle = Self::begin(prov)?;
+            let name = key_name()?;
+            let handle = match Self::begin(prov, &name) {
+                Ok(handle) => handle,
+                // Another copy (or an earlier call) made the key first: use that one.
+                Err(NTE_EXISTS) => return Self::open(prov).map_err(classify),
+                Err(hr) => {
+                    return Err(match classify(hr) {
+                        Fail::Cancelled => Fail::Cancelled,
+                        _ => Fail::Unavailable,
+                    });
+                }
+            };
             let bits = KEY_BITS.to_le_bytes();
             // SAFETY: the buffers are valid for the sizes passed.
             let hr = unsafe { NCryptSetProperty(handle.0, NCRYPT_LENGTH_PROPERTY, bits.as_ptr(), 4, 0) };
@@ -644,8 +693,17 @@ mod real {
 
     impl Signer for Passport {
         fn available(&self) -> bool {
-            // An unfinalized key is dropped (discarded) when its handle is freed.
-            provider().is_ok_and(|prov| Self::begin(&prov).is_ok())
+            // Called on every password unlock, so it must never touch the real key: look for
+            // it, and if there is none ask whether a key could be made, under a separate
+            // probe name. An unfinalized key is dropped (discarded) when its handle is freed.
+            let Ok(prov) = provider() else { return false };
+            if Self::open(&prov).is_ok() {
+                return true;
+            }
+            named(PROBE_TAIL).is_ok_and(|name| match Self::begin(&prov, &name) {
+                Ok(_) => true,
+                Err(hr) => can_make(hr),
+            })
         }
 
         fn sign(&self, owner: isize, challenge: &[u8; 32], create: bool) -> Result<Zeroizing<Vec<u8>>, Fail> {
@@ -763,6 +821,23 @@ mod real {
                 return Err(Fail::Gone);
             }
             Ok(take(out))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_probe_and_the_real_key_never_share_a_name() -> Result<(), Fail> {
+            assert_ne!(named(KEY_TAIL)?, named(PROBE_TAIL)?);
+            assert!(
+                can_make(0) && can_make(NTE_EXISTS),
+                "an existing name is no failure"
+            );
+            assert!(!can_make(NTE_BAD_KEYSET), "no Hello set up for this user");
+            assert!(!can_make(NTE_USER_CANCELLED));
+            Ok(())
         }
     }
 }
@@ -957,6 +1032,30 @@ mod tests {
             ..later
         };
         assert!(!stretched.usable(5 + 2 * SKEW_SECS));
+    }
+
+    #[test]
+    fn the_start_up_sweep_removes_expired_and_broken_files_and_stale_temporaries_only() -> Test {
+        let s = setup()?;
+        s.arm(&material(1, 2))?;
+        let dir = s.file().parent().map(Path::to_path_buf).ok_or("no folder")?;
+        let junk = dir.join("0000.bin");
+        fs::write(&junk, b"not ours")?;
+        let fresh = dir.join(".tmp-00000001");
+        fs::write(&fresh, b"x")?;
+        let stale = dir.join(".tmp-00000002");
+        fs::write(&stale, b"x")?;
+        fs::File::options().write(true).open(&stale)?.set_modified(
+            std::time::SystemTime::now() - std::time::Duration::from_secs(STALE_TMP_SECS + 60),
+        )?;
+        s.store.sweep(NOW);
+        assert!(s.file().exists(), "a live file stays");
+        assert!(!junk.exists(), "a file that is not ours goes");
+        assert!(fresh.exists(), "a temporary that may be in use stays");
+        assert!(!stale.exists(), "an old temporary goes");
+        s.store.sweep(NOW + EXPIRY_SECS);
+        assert!(!s.file().exists(), "an expired file goes");
+        Ok(())
     }
 
     #[test]

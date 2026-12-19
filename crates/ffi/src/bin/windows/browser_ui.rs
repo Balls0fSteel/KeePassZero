@@ -28,6 +28,7 @@ use super::browser_gate::{self as rules, Candidate, Gate};
 use super::browser_manifest::{self as manifest, Browser, Registration};
 use super::dialog::{Template, wide};
 use super::form;
+use super::modal;
 use kpz_ffi::{BrowserConsentKind, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -52,6 +53,10 @@ pub const MSG_START_FAILED: &str = "Browser support could not start.";
 
 /// How long a save waits for browser requests that are already inside the vault.
 const QUIET: Duration = Duration::from_millis(1500);
+/// How long a lock waits for them (questions abort within ~200 ms once the gate is paused).
+pub const LOCK_QUIET: Duration = Duration::from_secs(5);
+/// How many times in a row a save may find the gate busy before it stops waiting for it.
+pub const BUSY_PATIENCE: Duration = Duration::from_secs(20);
 /// A little shorter than the server's two minutes, so the window answers first.
 const PROMPT_LIMIT: Duration = Duration::from_secs(115);
 
@@ -231,9 +236,17 @@ impl Hub {
     /// questions whose gate is not open.
     pub fn next_event(&self, owner: u64) -> Option<BrowserEvent> {
         let mut state = lock(&self.state);
+        Self::sweep(&mut state);
+        let at = state.backlog.iter().position(|e| gate_of(e).owner() == owner)?;
+        state.backlog.remove(at)
+    }
+
+    /// Drop what nobody can answer any more (see [`next_event`](Hub::next_event)). Dropping a
+    /// question refuses it, which lets its browser connection leave the gate.
+    fn sweep(state: &mut State) {
         let State {
             slots, rx, backlog, ..
-        } = &mut *state;
+        } = state;
         if let Some(rx) = rx {
             while let Ok(event) = rx.try_recv() {
                 backlog.push_back(event);
@@ -247,8 +260,10 @@ impl Hub {
             let question = matches!(event, BrowserEvent::Pairing { .. } | BrowserEvent::Consent { .. });
             current && !gate.is_retired() && (!question || gate.is_open())
         });
-        let at = backlog.iter().position(|e| gate_of(e).owner() == owner)?;
-        backlog.remove(at)
+    }
+
+    fn sweep_now(&self) {
+        Self::sweep(&mut lock(&self.state));
     }
 }
 
@@ -276,6 +291,18 @@ pub struct Link {
     snapped: Option<u64>,
     /// A flush of this revision was refused before it started; do not retry it every tick.
     refused: Option<u64>,
+    /// Since when snapshots keep finding the gate busy (the gate stays paused meanwhile).
+    busy_since: Option<Instant>,
+}
+
+/// Why no snapshot was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Snap {
+    /// A browser request is still inside. The gate **stays paused**; try again on the next
+    /// tick. Never a reason to lock or to drop an edit.
+    Busy,
+    /// The snapshot itself failed; the gate is open again.
+    Failed,
 }
 
 impl Link {
@@ -288,6 +315,7 @@ impl Link {
             clean: None,
             snapped: None,
             refused: None,
+            busy_since: None,
         }
     }
 
@@ -299,6 +327,7 @@ impl Link {
         self.clean = vault.revision().ok();
         self.snapped = None;
         self.refused = None;
+        self.busy_since = None;
         self.gate = Some(gate.clone());
         self.hub.publish(self.owner, Some((vault.clone(), gate)));
     }
@@ -309,6 +338,7 @@ impl Link {
         self.clean = None;
         self.snapped = None;
         self.refused = None;
+        self.busy_since = None;
         self.hub.publish(self.owner, None);
     }
 
@@ -326,33 +356,91 @@ impl Link {
         }
     }
 
-    /// Pause the gate, wait for requests already inside, then snapshot `vault` for a write.
-    /// `None` when a request did not leave in time or the snapshot failed (the gate is
-    /// open again). While the snapshot is being written no browser edit can land.
-    pub fn snapshot(&mut self, vault: &Arc<Vault>) -> Option<Arc<Vault>> {
-        let gate = self.gate.clone()?;
+    /// Pause the gate and wait until the requests already inside have left (at most
+    /// `limit`), sweeping questions nobody can answer meanwhile so their connections leave.
+    /// `true` when quiet. The gate stays paused either way.
+    pub fn quiesce(&self, limit: Duration) -> bool {
+        let Some(gate) = &self.gate else { return true };
         gate.pause();
-        if !gate.wait_quiet(QUIET) {
-            gate.resume();
-            return None;
+        let start = Instant::now();
+        loop {
+            self.hub.sweep_now();
+            if gate.inside() == 0 {
+                return true;
+            }
+            if start.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Pause the gate, wait for requests already inside, then snapshot `vault` for a write.
+    /// While the snapshot is being written no browser edit can land. A request that does not
+    /// leave in time is [`Snap::Busy`]: the gate stays paused so nothing new enters, and the
+    /// caller tries again (see [`patient`](Link::patient)).
+    pub fn snapshot(&mut self, vault: &Arc<Vault>) -> Result<Arc<Vault>, Snap> {
+        let gate = self.gate.clone().ok_or(Snap::Failed)?;
+        gate.pause();
+        self.hub.sweep_now();
+        if !gate.wait_quiet(QUIET) {
+            self.busy_since.get_or_insert_with(Instant::now);
+            return Err(Snap::Busy);
+        }
+        self.busy_since = None;
+        self.take(vault, &gate)
+    }
+
+    /// A snapshot made now, without waiting for requests inside: for staging a draft of what
+    /// the window holds when it must lock and a request still has not left. The gate is
+    /// paused (and the vault is about to be locked), so nothing new enters.
+    pub fn snapshot_forced(&mut self, vault: &Arc<Vault>) -> Result<Arc<Vault>, Snap> {
+        let gate = self.gate.clone().ok_or(Snap::Failed)?;
+        gate.pause();
+        self.take(vault, &gate)
+    }
+
+    fn take(&mut self, vault: &Arc<Vault>, gate: &Arc<Gate>) -> Result<Arc<Vault>, Snap> {
         let revision = vault.revision().ok();
         match vault.edit_snapshot() {
             Ok(snapshot) if revision.is_some() => {
                 self.snapped = revision;
-                Some(snapshot)
+                Ok(snapshot)
             }
             _ => {
                 gate.resume();
-                None
+                Err(Snap::Failed)
             }
         }
     }
 
-    /// A write ended and the visible vault stays: admit browser requests again. (When the
-    /// vault was replaced, [`attach`](Link::attach) already made a fresh open gate.)
+    /// Whether a caller that found the gate busy may keep waiting for it. When the patience
+    /// is used up the gate opens again (the caller then reports the failure).
+    pub fn patient(&mut self) -> bool {
+        if self.busy_since.is_some_and(|t| t.elapsed() < BUSY_PATIENCE) {
+            return true;
+        }
+        self.busy_since = None;
+        self.resume();
+        false
+    }
+
+    /// A write ended. When the visible vault stays, browser requests are admitted again.
+    /// When it is replaced by the saved one (`replaced`), the old gate stays **paused** until
+    /// [`attach`](Link::attach) retires it: a request that entered the old vault in between
+    /// would be told "done" and then be discarded with it.
+    pub fn write_ended(&mut self, replaced: bool) {
+        if replaced {
+            self.snapped = None;
+        } else {
+            self.resume();
+        }
+    }
+
+    /// A write ended and the visible vault stays: admit browser requests again.
     pub fn resume(&mut self) {
         self.snapped = None;
+        self.busy_since = None;
         if let Some(gate) = &self.gate {
             gate.resume();
         }
@@ -651,6 +739,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
                 SetTimer(hwnd, TIMER, 200, None);
+                modal::touch();
                 SetForegroundWindow(hwnd);
                 let deny = GetDlgItem(hwnd, IDCANCEL);
                 if !deny.is_null() {
@@ -661,7 +750,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER => {
             if let Some(c) = ctx(hwnd)
-                && (Instant::now() >= c.deadline || (c.abort)())
+                && (Instant::now() >= c.deadline || (c.abort)() || modal::must_close())
             {
                 // SAFETY: closes this dialog.
                 unsafe {
@@ -834,41 +923,35 @@ pub fn integrate(owner: HWND) {
 }
 
 fn message(owner: HWND, text: &str) {
-    // SAFETY: a modal message box owned by one of our windows.
-    unsafe {
-        MessageBoxW(
-            owner,
-            wide(text).as_ptr(),
-            wide("Browser integration").as_ptr(),
-            MB_OK | MB_ICONINFORMATION,
-        );
-    }
+    modal::message_box(
+        owner,
+        wide(text).as_ptr(),
+        wide("Browser integration").as_ptr(),
+        MB_OK | MB_ICONINFORMATION,
+        IDOK,
+    );
 }
 
 /// A Yes/No question where No is the default.
 fn ask_yes_no(owner: HWND, text: &str) -> bool {
-    // SAFETY: a modal message box owned by one of our windows.
-    unsafe {
-        MessageBoxW(
-            owner,
-            wide(text).as_ptr(),
-            wide("Browser integration").as_ptr(),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-        ) == IDYES
-    }
+    modal::message_box(
+        owner,
+        wide(text).as_ptr(),
+        wide("Browser integration").as_ptr(),
+        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        IDNO,
+    ) == IDYES
 }
 
 /// A message about Browser support that could not start, owned by `owner` (may be null).
 pub fn warn_not_started(owner: HWND, text: &str) {
-    // SAFETY: a modal message box.
-    unsafe {
-        MessageBoxW(
-            owner,
-            wide(text).as_ptr(),
-            wide("Browser support").as_ptr(),
-            MB_OK | MB_ICONWARNING,
-        );
-    }
+    modal::message_box(
+        owner,
+        wide(text).as_ptr(),
+        wide("Browser support").as_ptr(),
+        MB_OK | MB_ICONWARNING,
+        IDOK,
+    );
 }
 
 /// Start the server at launch when the setting is on. On failure the setting goes back off
@@ -1123,19 +1206,71 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(100));
                 drop(inside);
             });
-            assert!(link.snapshot(&v).is_some(), "it waited for the request to leave");
+            assert!(link.snapshot(&v).is_ok(), "it waited for the request to leave");
         });
         link.resume();
-        let _stuck = gate.enter().unwrap();
+        let stuck = gate.enter().unwrap();
         let start = Instant::now();
         assert!(
-            link.snapshot(&v).is_none(),
-            "a request that stays refuses the snapshot"
+            matches!(link.snapshot(&v), Err(Snap::Busy)),
+            "a request that stays makes the snapshot busy"
         );
         assert!(
-            start.elapsed() >= QUIET && gate.is_open(),
-            "and the gate is open again"
+            start.elapsed() >= QUIET && !gate.is_open() && gate.enter().is_none(),
+            "and the gate stays paused: nothing new enters while the caller retries"
         );
+        assert!(link.patient(), "patience is not used up yet");
+        drop(stuck);
+        assert!(link.snapshot(&v).is_ok(), "the retry finds it quiet");
+        assert!(!gate.is_open(), "paused for the write");
+        link.resume();
+        assert!(gate.is_open());
+    }
+
+    #[test]
+    fn a_replaced_vault_keeps_the_old_gate_shut_until_the_new_one_attaches() {
+        let hub = Hub::new();
+        let mut link = Link::new(hub.clone());
+        let v = vault();
+        link.attach(&v);
+        let old = link.gate().unwrap();
+        v.set_database_custom_data("KPXC_BROWSER_x", Some("k"), NOW)
+            .unwrap();
+        let _snapshot = link.snapshot(&v).unwrap();
+        // The write ended and the saved vault will replace the visible one: a browser request
+        // arriving now must not enter the old vault, whose edits would be discarded.
+        link.write_ended(true);
+        assert!(old.enter().is_none(), "the old gate is still shut");
+        assert!(answers(&hub).is_none(), "and no new connection is bound to it");
+        let saved = vault();
+        link.attach(&saved);
+        assert!(old.is_retired());
+        assert!(link.gate().unwrap().enter().is_some(), "the new gate is open");
+        // A write that ended with the vault kept admits requests again.
+        let _snapshot = link.snapshot(&saved).unwrap();
+        link.write_ended(false);
+        assert!(link.gate().unwrap().is_open());
+    }
+
+    #[test]
+    fn a_lock_waits_for_requests_inside_and_gives_up_without_opening_the_gate() {
+        let hub = Hub::new();
+        let link = {
+            let mut l = Link::new(hub);
+            l.attach(&vault());
+            l
+        };
+        let gate = link.gate().unwrap();
+        let inside = gate.enter().unwrap();
+        assert!(!link.quiesce(Duration::from_millis(40)));
+        assert!(!gate.is_open(), "the gate stays paused");
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(60));
+                drop(inside);
+            });
+            assert!(link.quiesce(Duration::from_secs(5)));
+        });
     }
 
     #[test]

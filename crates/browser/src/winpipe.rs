@@ -27,9 +27,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     SECURITY_SQOS_PRESENT, WriteFile,
 };
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
+use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe, GetNamedPipeServerProcessId};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, INFINITE, OpenProcessToken, SetEvent, WaitForMultipleObjects,
+    CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
 
 /// Prefix of every pipe name.
@@ -82,25 +83,54 @@ pub fn current_user_sid() -> io::Result<String> {
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
         return Err(last_error());
     }
-    let result = (|| {
-        let mut len = 0u32;
-        // SAFETY: a size query; failure with a length is expected.
-        unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len) };
-        if len == 0 {
-            return Err(last_error());
-        }
-        // u64 elements: TOKEN_USER holds pointers and needs 8-byte alignment.
-        let mut buf = vec![0u64; (len as usize).div_ceil(8)];
-        // SAFETY: `buf` has at least `len` bytes.
-        if unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) } == 0 {
-            return Err(last_error());
-        }
-        // SAFETY: the buffer holds a TOKEN_USER whose SID points inside the buffer.
-        unsafe { sid_to_string((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
-    })();
+    let result = user_sid_of(token);
     // SAFETY: opened above.
     unsafe { CloseHandle(token) };
     result
+}
+
+/// The text form of the user SID of an open process token (`TOKEN_QUERY`).
+fn user_sid_of(token: HANDLE) -> io::Result<String> {
+    let mut len = 0u32;
+    // SAFETY: a size query; failure with a length is expected.
+    unsafe { GetTokenInformation(token, TokenUser, null_mut(), 0, &mut len) };
+    if len == 0 {
+        return Err(last_error());
+    }
+    // u64 elements: TOKEN_USER holds pointers and needs 8-byte alignment.
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: `buf` has at least `len` bytes.
+    if unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), len, &mut len) } == 0 {
+        return Err(last_error());
+    }
+    // SAFETY: the buffer holds a TOKEN_USER whose SID points inside the buffer.
+    unsafe { sid_to_string((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid) }
+}
+
+/// Two SIDs are the same user; a SID that could not be read matches nothing.
+fn same_user(me: io::Result<String>, server: io::Result<String>) -> bool {
+    matches!((me, server), (Ok(me), Ok(server)) if me == server)
+}
+
+/// The user SID (text) of the process with this id, when it can be read.
+fn user_sid_of_process(pid: u32) -> io::Result<String> {
+    // SAFETY: plain calls; both handles are closed below.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(last_error());
+        }
+        let mut token: HANDLE = null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        let error = last_error();
+        CloseHandle(process);
+        if opened == 0 {
+            return Err(error);
+        }
+        let result = user_sid_of(token);
+        CloseHandle(token);
+        result
+    }
 }
 
 /// The pipe name for a SID text: a short hash, never the SID itself.
@@ -139,6 +169,13 @@ impl Event {
     pub fn set(&self) {
         // SAFETY: valid handle.
         unsafe { SetEvent(self.0) };
+    }
+
+    /// Wait up to `limit` for the event: `true` when it was set.
+    pub fn wait(&self, limit: Duration) -> bool {
+        let ms = u32::try_from(limit.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: valid handle.
+        unsafe { WaitForSingleObject(self.0, ms) == WAIT_OBJECT_0 }
     }
 }
 
@@ -210,6 +247,19 @@ impl Pipe {
         Err(io::Error::from(io::ErrorKind::TimedOut))
     }
 
+    /// Client side: whether the process that owns the server end of this pipe runs as the
+    /// current user. The pipe name is public, so another user (or a program that took the name
+    /// first) could stand in for KeePassZero; the proxy must not hand it the browser's
+    /// messages. Anything that cannot be checked is "no".
+    pub fn server_is_current_user(&self) -> bool {
+        let mut pid = 0u32;
+        // SAFETY: valid pipe handle and out pointer.
+        if unsafe { GetNamedPipeServerProcessId(self.0.handle, &mut pid) } == 0 || pid == 0 {
+            return false;
+        }
+        same_user(current_user_sid(), user_sid_of_process(pid))
+    }
+
     /// Take ownership of an overlapped pipe handle.
     ///
     /// # Safety
@@ -255,7 +305,9 @@ impl Pipe {
         Ok(n as usize)
     }
 
-    /// Wait for a client on a server instance. `Ok(false)`: `stop` was set first.
+    /// Wait for a client on a server instance. `Ok(false)`: `stop` was set first. A client
+    /// that connected and left at once, or a failed wait, is an `Err`: the instance can be
+    /// [`disconnect`](Pipe::disconnect)ed and listened on again.
     pub fn wait_connect(&self, stop: &Event) -> io::Result<bool> {
         let event = Event::new()?;
         // SAFETY: as above.
@@ -275,6 +327,9 @@ impl Pipe {
         // SAFETY: two valid handles.
         let r = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
         let connected = r == WAIT_OBJECT_0;
+        let stopped = r == WAIT_OBJECT_0 + 1;
+        // A failed wait is an error, never a stop: the caller must not mistake it for one.
+        let wait_error = (!connected && !stopped).then(last_error);
         if !connected {
             // SAFETY: valid handle and overlapped structure.
             unsafe { CancelIoEx(self.0.handle, &ov) };
@@ -291,6 +346,8 @@ impl Pipe {
                 };
             }
             Ok(true)
+        } else if let Some(error) = wait_error {
+            Err(error)
         } else {
             Ok(false)
         }
@@ -370,6 +427,29 @@ mod tests {
         assert!(!name.contains(&sid));
         assert_eq!(name, pipe_name().unwrap());
         assert_ne!(name, pipe_name_for_sid("S-1-5-21-1-2-3-1001"));
+    }
+
+    #[test]
+    fn only_equal_readable_sids_are_the_same_user() {
+        let ok = |s: &str| Ok(s.to_owned());
+        assert!(same_user(ok("S-1-5-21-1"), ok("S-1-5-21-1")));
+        assert!(!same_user(ok("S-1-5-21-1"), ok("S-1-5-21-2")));
+        assert!(!same_user(
+            ok("S-1-5-21-1"),
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        ));
+        assert!(!same_user(
+            Err(io::Error::from(io::ErrorKind::NotFound)),
+            ok("S-1-5-21-1")
+        ));
+    }
+
+    #[test]
+    fn this_process_is_its_own_user() {
+        assert!(same_user(
+            current_user_sid(),
+            user_sid_of_process(std::process::id())
+        ));
     }
 
     #[test]

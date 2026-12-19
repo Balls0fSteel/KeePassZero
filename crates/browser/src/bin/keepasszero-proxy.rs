@@ -127,6 +127,11 @@ fn run() -> i32 {
         eprintln!("keepasszero-proxy: KeePassZero is not listening");
         return 3;
     };
+    // The pipe name is public: only a server that runs as this user is KeePassZero.
+    if !pipe.server_is_current_user() {
+        eprintln!("keepasszero-proxy: KeePassZero is not listening");
+        return 3;
+    }
     match relay(std::io::stdin(), std::io::stdout(), pipe) {
         RelayEnd::BrowserClosed | RelayEnd::AppClosed => 0,
         RelayEnd::Failed(_) => 1,
