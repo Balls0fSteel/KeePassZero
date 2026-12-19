@@ -445,6 +445,27 @@ Add-AppxPackage .\copy-of.msix
 
 The owner's release steps are in [work/windows-release.md](work/windows-release.md).
 
+## Editions
+
+D25. One binary, two ways to get it. At run time the program asks Windows whether it has a package
+identity (`GetCurrentPackageFullName`); nothing a user can set changes the answer, and any error
+counts as the portable edition.
+
+| | Portable exe (GitHub) | Microsoft Store (MSIX) |
+|---|---|---|
+| Browser support | Yes | No: the setting is greyed out with the reason, File > Browser integration explains it, no pipe is ever opened |
+| App data (settings, backups, Hello files) | The real `%APPDATA%\KeePassZero` (settings) and `%LOCALAPPDATA%\KeePassZero` (backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
+| Windows Hello | Key `<SID>//KeePassZero//Hello1` | Key `<SID>//KeePassZeroStore//Hello1`; the key store is not redirected, so each edition has its own key and turning Hello off in one never breaks the other |
+| Settings | Its own | Its own; changing one edition does not change the other |
+| Updates | Manual download | Through the Store |
+| SmartScreen | Warns on first start (unsigned) | No warning |
+| Databases | Anywhere | Anywhere; written normally, never inside the package, and untouched by uninstalling |
+
+Both editions can edit the same database. Each has its own save lock, so the safety is the one every
+KeePass app has: the file identity check before replacing it and the merge on save (see "Automatic
+merging on save"). In the Store edition the Recover hint adds: "Backups and drafts are kept inside the
+app and are removed if you uninstall it." Export or recover what you need before uninstalling.
+
 ## Windows Hello quick unlock
 
 D23. After a password unlock, and when Windows Hello is set up for the Windows user,

@@ -361,6 +361,8 @@ pub fn update(change: impl FnOnce(&mut Settings)) -> Result<(), &'static str> {
     })
 }
 
+#[cfg(all(windows, test))]
+pub(crate) use dialog::browser_item;
 #[cfg(windows)]
 pub use dialog::edit;
 
@@ -369,6 +371,19 @@ mod dialog {
     use super::{Settings, parse_clipboard, parse_idle};
     use crate::form::{self, Answers, Item};
     use windows_sys::Win32::Foundation::HWND;
+
+    /// The Browser support switch; in the Store edition a greyed-out line that says why.
+    pub(crate) fn browser_item(packaged: bool, initial: bool) -> Item {
+        if packaged {
+            Item::Unavailable(crate::edition::BROWSER_UNAVAILABLE.into())
+        } else {
+            Item::Check {
+                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see File > Browser integration)"
+                    .into(),
+                initial,
+            }
+        }
+    }
 
     fn check(a: &Answers) -> Result<(), String> {
         if !a.check(2) {
@@ -416,11 +431,7 @@ mod dialog {
                 label: "Remember recent database files (their locations are kept in settings.json)".into(),
                 initial: now.remember_recent,
             },
-            Item::Check {
-                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see File > Browser integration)"
-                    .into(),
-                initial: now.browser_support,
-            },
+            browser_item(crate::edition::packaged(), now.browser_support),
             Item::Check {
                 label: "Unlock with Windows Hello after a password unlock (kept on this PC for 7 days)"
                     .into(),
@@ -437,7 +448,7 @@ mod dialog {
         next.clipboard_seconds = parse_clipboard(answers.text(3)).ok()?;
         next.lock_on_minimize = answers.check(4);
         next.set_remember_recent(answers.check(5));
-        next.browser_support = answers.check(6);
+        next.browser_support = !crate::edition::packaged() && answers.check(6);
         next.windows_hello = answers.check(7);
         Some(next)
     }

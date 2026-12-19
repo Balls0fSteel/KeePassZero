@@ -202,6 +202,10 @@ impl Hub {
         self: &Arc<Self>,
         make: impl FnOnce(VaultProvider, Sender<BrowserEvent>) -> io::Result<ServerConfig>,
     ) -> Result<(), &'static str> {
+        if super::edition::packaged() {
+            // The Store edition never opens a pipe (D25).
+            return Err(super::edition::BROWSER_UNAVAILABLE);
+        }
         if self.running() {
             return Ok(());
         }
@@ -865,6 +869,10 @@ const OTHER_WARNING: &str = "Another program is registered for this browser, mos
 /// The Browser integration dialog: install or remove the registration per browser, and say
 /// what is registered now. Repeats until Cancel.
 pub fn integrate(owner: HWND) {
+    if super::edition::packaged() {
+        message(owner, super::edition::BROWSER_UNAVAILABLE);
+        return;
+    }
     let Some(dir) = manifest::default_manifest_dir() else {
         message(owner, "Cannot find the folder for the browser files.");
         return;
@@ -957,6 +965,13 @@ pub fn warn_not_started(owner: HWND, text: &str) {
 /// Start the server at launch when the setting is on. On failure the setting goes back off
 /// and the message is shown.
 pub fn start_at_launch() {
+    if super::edition::packaged() {
+        // A setting carried over from a portable copy must not stay on in the Store edition.
+        if super::settings::current().browser_support {
+            let _ = super::settings::update(|s| s.browser_support = false);
+        }
+        return;
+    }
     if super::settings::current().browser_support
         && let Err(text) = global().start()
     {
@@ -1336,6 +1351,44 @@ mod tests {
                 prompt_timeout: Duration::from_secs(10),
             })
         }
+    }
+
+    #[test]
+    fn the_store_edition_never_starts_a_pipe_and_resets_the_setting() {
+        use crate::edition::{BROWSER_UNAVAILABLE, with_edition};
+        with_edition(true, || {
+            let hub = Hub::new();
+            let me = std::env::current_exe().unwrap();
+            assert_eq!(follow_setting(&hub, true), Err(BROWSER_UNAVAILABLE));
+            let name = test_pipe("store");
+            assert_eq!(
+                hub.start_with(test_config(name.clone(), me)),
+                Err(BROWSER_UNAVAILABLE)
+            );
+            assert!(!hub.running());
+            assert!(fake::Client::connect(&name).is_err(), "no pipe exists");
+            assert!(follow_setting(&hub, false).is_ok(), "turning it off is fine");
+            // A stored `true` is reset at launch, without a message.
+            let before = crate::settings::current();
+            crate::settings::update(|s| s.browser_support = true).unwrap();
+            start_at_launch();
+            assert!(!crate::settings::current().browser_support);
+            crate::settings::update(|s| *s = before).unwrap();
+        });
+    }
+
+    #[test]
+    fn the_settings_switch_is_greyed_out_with_the_reason_in_the_store_edition() {
+        use crate::settings::browser_item;
+        assert!(matches!(
+            browser_item(true, true),
+            form::Item::Unavailable(t) if t == "Browser support: not available in the Microsoft Store \
+                version; the portable download from GitHub has it."
+        ));
+        assert!(matches!(
+            browser_item(false, true),
+            form::Item::Check { initial: true, .. }
+        ));
     }
 
     #[test]
