@@ -269,3 +269,33 @@ in `kpz-ffi` as before. No new dependency: `windows-sys` was already in the lock
 **Why:** a pipe needs overlapped I/O to be read and written at once, and the proxy lives in
 `kpz-browser`. **Turned down:** moving the proxy into `kpz-ffi` (a second binary of the same
 name) and a synchronous pipe (deadlocks the two-way relay).
+
+## D25: The Microsoft Store edition keeps its own app data and has no browser support
+
+Amends D22 and D24. Inside the Store package (MSIX), Windows redirects the app's writes to
+AppData and HKCU into a private store that belongs to the package. The Store edition keeps
+it that way: the package declares only `runFullTrust`, not `unvirtualizedResources`. Its
+settings, recent files, Windows Hello files, backups and Recover drafts are therefore
+separate from the portable edition's, and an uninstall removes them. Databases are not
+affected: they are files the user picks, saved in place as always (the temporary file is
+written next to the database).
+
+Browser support needs HKCU registration that browsers can read, so the Store edition
+offers none. It says so in Settings and under File > Browser integration, and points to
+the portable download. Both editions are the same binary; the edition is detected at run
+time (`GetCurrentPackageFullName`), so the hashes in `SHA256SUMS` describe what both
+ship. The Windows Hello key has a separate name per edition, because the system key store
+is not redirected and one edition must not delete the other's key.
+
+Both editions may edit the same database. Each has its own save lock, so they do not
+wait for each other. They are safe for the same reason KeePassZero is safe beside any
+other KeePass app: the file must still be the one that was read before it is replaced,
+and otherwise the change is merged (D11).
+
+The difference is stated plainly in the Store listing, on the download page and in the
+app's Recover screen.
+
+**Why:** the owner chose separate storage (2026-12-19). Asking for a restricted capability
+only to share AppData with the portable edition is not worth a certification risk, and a
+private store is what a Store user expects. **Turned down:** `unvirtualizedResources` for
+the app folder and registry; a separate build for the Store.
