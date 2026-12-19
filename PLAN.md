@@ -45,6 +45,14 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
+0a. **Windows Store package storage (wave 7 review):** inside an MSIX, writes to HKCU and
+   `%LOCALAPPDATA%` are probably virtualised. Browsers would then not see the
+   registration, and backups and Recover drafts would be deleted on uninstall (D4).
+   Options: declare `unvirtualizedResources` (a restricted capability the Store must
+   approve), keep recovery data elsewhere, or ship the Store build without browser
+   support. Also: settings and recent files sit in roaming `%APPDATA%`, so database paths
+   can roam to a domain server; move them to `%LOCALAPPDATA%`? And should the database
+   settings form warn below a KDF floor (it allows 8 MiB, 1 pass)?
 
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
 2. **Common-password list:** the strength estimate uses a hand-written list of about 700.
