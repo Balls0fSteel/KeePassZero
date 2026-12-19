@@ -111,6 +111,11 @@ thread_local! {
     /// Which window holds which database file.
     static HELD: RefCell<instances::Registry<isize>> = RefCell::new(instances::Registry::default());
 }
+thread_local! {
+    /// Set when the message loop ends: windows dropped after that are the app closing,
+    /// not the user closing them, so the reopen list is left as it was.
+    static SHUTTING_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 // Test hook: the Store guide is counted instead of shown as a real modal.
 #[cfg(test)]
 thread_local! {
@@ -1043,6 +1048,7 @@ impl Window {
     fn set_path(&mut self, path: Option<PathBuf>) {
         HELD.with_borrow_mut(|open| open.set_path(key(self.root), path.as_deref()));
         self.path = path;
+        record_open_databases();
         self.refresh_hello();
     }
 
@@ -1087,8 +1093,10 @@ impl Window {
                 s.lock_on_minimize = next.lock_on_minimize;
                 s.browser_support = next.browser_support;
                 s.set_remember_recent(next.remember_recent);
+                s.set_at_start(next.at_start);
                 s.windows_hello = next.windows_hello;
             });
+            record_open_databases();
             if now.windows_hello && !next.windows_hello {
                 self.forget_hello_everywhere();
             }
@@ -3201,6 +3209,10 @@ impl Drop for Window {
         self.wipe_pass();
         self.clipboard.clear(self.root, true);
         HELD.with_borrow_mut(|open| open.remove(key(self.root)));
+        // The last window going away is the app closing: its database stays in the reopen list.
+        if HELD.with_borrow(|open| open.count()) > 0 && !SHUTTING_DOWN.get() {
+            record_open_databases();
+        }
         // SAFETY: controls belong to root. Destroy before releasing their fonts.
         unsafe {
             KillTimer(self.root, 1);
@@ -3214,6 +3226,38 @@ impl Drop for Window {
         }
         // Events still queued for this window must not reach a later one that reuses the handle.
         QUEUE.with_borrow_mut(|q| q.retain(|e| e.window != self.root));
+    }
+}
+
+/// Keep the "reopen at start" list in step with the windows now holding a database.
+/// Nothing is stored unless the setting asks for it.
+fn record_open_databases() {
+    let paths = HELD.with_borrow(|open| open.paths());
+    let mut probe = settings::current();
+    if probe.record_open(&paths) {
+        let _ = settings::update(|s| {
+            s.record_open(&paths);
+        });
+    }
+}
+
+/// At start with "reopen": one locked window per database that was open, the first in `first`.
+fn reopen_databases(first: &mut Window, windows: &mut Vec<Window>) {
+    let mut paths = Vec::new();
+    let _ = settings::update(|s| paths = s.take_reopen(|p| p.is_file()));
+    let mut paths = paths.into_iter();
+    if let Some(path) = paths.next() {
+        first.choose_path(path, false);
+    }
+    for path in paths {
+        if let Some(mut w) = Window::create() {
+            // SAFETY: the window was created on this thread.
+            unsafe {
+                ShowWindow(w.root, SW_SHOW);
+            }
+            w.choose_path(path, false);
+            windows.push(w);
+        }
     }
 }
 
@@ -3294,7 +3338,10 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     }
-    settings::init(settings::default_path());
+    settings::init(settings::startup_path(
+        settings::default_path(),
+        settings::legacy_path(),
+    ));
     if let Some(store) = hello::Store::standard() {
         store.sweep(hello::now());
     }
@@ -3316,6 +3363,13 @@ pub fn run() {
         window.open.focus();
         window.show_store_guide_if_due();
         let mut windows = vec![window];
+        if settings::current().at_start == settings::AtStart::Reopen {
+            let mut more = Vec::new();
+            if let Some(first) = windows.first_mut() {
+                reopen_databases(first, &mut more);
+            }
+            windows.append(&mut more);
+        }
         let mut msg = MSG::default();
         loop {
             if !step(&mut windows) {
@@ -3323,6 +3377,7 @@ pub fn run() {
                 return;
             }
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
+                SHUTTING_DOWN.set(true);
                 browser_ui::shutdown();
                 return;
             }
@@ -3362,6 +3417,39 @@ mod tests {
             let file = GetSubMenu(GetMenu(window.root), 0);
             GetMenuState(file, STORE_GUIDE as u32, MF_BYCOMMAND) != u32::MAX
         }
+    }
+
+    #[test]
+    fn native_open_databases_are_recorded_only_for_reopen_and_the_last_window_stays()
+    -> Result<(), &'static str> {
+        let path = std::env::temp_dir().join("kpz-w2-reopen-probe.kdbx");
+        let recorded = || {
+            settings::current()
+                .reopen
+                .iter()
+                .any(|p| std::path::Path::new(p) == path)
+        };
+        let _ = settings::update(|s| s.set_at_start(settings::AtStart::Recent));
+        let mut first = Window::create().ok_or("no Windows desktop")?;
+        first.set_path(Some(path.clone()));
+        assert!(!recorded(), "nothing is kept with the default choice");
+        let _ = settings::update(|s| s.set_at_start(settings::AtStart::Reopen));
+        record_open_databases();
+        assert!(recorded(), "turning the choice on records the open windows");
+        let second = Window::create().ok_or("no Windows desktop")?;
+        drop(first);
+        assert!(
+            !recorded(),
+            "a window closed while another remains leaves the list"
+        );
+        let mut second = second;
+        second.set_path(Some(path.clone()));
+        assert!(recorded());
+        drop(second);
+        assert!(recorded(), "the last window closing is the app closing");
+        let _ = settings::update(|s| s.set_at_start(settings::AtStart::Recent));
+        assert!(!recorded(), "leaving the choice forgets the list");
+        Ok(())
     }
 
     #[test]

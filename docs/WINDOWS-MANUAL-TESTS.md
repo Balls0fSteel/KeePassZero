@@ -352,12 +352,24 @@ Use two disposable synthetic databases.
   (and the status line says so). Quit and restart: the choices remain.
 - [ ] **Lock on minimize** off: minimizing no longer locks and the window
   restores correctly. On again: minimizing locks.
-- [ ] **Settings file.** Look at `%APPDATA%\KeePassZero\settings.json`: no
+- [ ] **Settings file.** Look at `%LOCALAPPDATA%\KeePassZero\settings.json`: no
   password or key file name. Damage it (write garbage): the app starts with the
   defaults and the file becomes `settings.json.damaged` on the next change.
   Set `"version": 2` by hand: the app starts with defaults, says the file is
   from a newer version in Settings and leaves it unchanged. Add an unknown key
   to a valid file, change a setting, and confirm the key is still there.
+- [ ] **Settings move.** With an old build's `%APPDATA%\KeePassZero\settings.json`
+  (change a number in it first) and no `%LOCALAPPDATA%\KeePassZero\settings.json`,
+  start the app: the number is kept, the new file exists and the old one is gone.
+  Put a different old file back next to the new one and start again: the new file
+  is used and the old one is untouched.
+- [ ] **At start.** In Settings choose **Reopen the databases that were open**,
+  save, open two synthetic databases (two windows) and quit with both open. Start:
+  two windows, each locked and asking for credentials. Move one file away, quit
+  and start: only the other reopens, no message. Close one window by hand, quit,
+  start: only the one left open reopens. Switch **Remember recent database files**
+  off: the choice greyed out with a reason, `open_databases` gone from the file.
+  Choose **Show recent files**: the next start shows the recent list in one window.
 - [ ] **Recent files.** Open three databases: the unlock screen lists them
   newest first with name and folder. Choose one by double-click and by Enter.
   Move a listed file away and choose it: it is removed with a message. Open more

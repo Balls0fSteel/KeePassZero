@@ -35,6 +35,7 @@ open window and apply at once.
 | Clear a copied value after seconds | 30 | 5 to 600 |
 | Lock when the window is minimized | on | |
 | Remember recent database files | on | |
+| At start | Show recent files | or **Reopen the databases that were open**; needs the line above |
 | Browser support | off | starts the browser connection; see Browser support below |
 | Unlock with Windows Hello | on | needs Windows Hello set up; see below |
 
@@ -43,13 +44,33 @@ recommended: the status line then says "Does not lock when idle". Locking when
 the Windows session locks, disconnects or suspends is always on, in every window,
 and is not a setting.
 
-The settings live in `%APPDATA%\KeePassZero\settings.json` (version 1): numbers,
+The settings live in `%LOCALAPPDATA%\KeePassZero\settings.json` (version 1; local
+on purpose, so database paths never roam to a domain server): numbers,
 switches and database paths, never a password, key file name or entry. A missing
 or damaged file gives the defaults and never stops the app; a damaged file is
 kept as `settings.json.damaged` before the first write. A file written by a newer
 version is not overwritten (the dialog says so), and keys this version does not
 know are kept when it saves. Writes go to a temporary file in the same folder,
 which is flushed and renamed over the old file.
+
+**Move from the roaming folder.** Earlier builds kept the file in
+`%APPDATA%\KeePassZero`. At start, if the new file is missing and the old one is a
+valid settings file, it is copied the way a save writes, read back and compared,
+and only then is the old file deleted. If anything fails, the old file stays in use
+and no half-written new file is left. If both files exist, the new one wins and the
+old one is left alone (not deleted, in case you want it; delete it by hand). An old
+file that does not parse is never copied or deleted. The Store edition runs the same
+code: Windows redirects both folders into the package.
+
+**At start.** The default shows the recent files list in one window. **Reopen the
+databases that were open** opens one window per database that was open when the app
+last closed, each locked with its unlock prompt; nothing is unlocked by itself.
+Only database paths are kept for it (`open_databases` in `settings.json`, never key
+files or secrets), and only while the choice is on and **Remember recent database
+files** is on; with recent files off the choice is greyed out with the reason and
+nothing is stored. A window you close yourself leaves the list, except the last one,
+because closing it is the app closing. Files that are gone are skipped quietly and
+dropped from the list.
 
 **Recent files.** The unlock screen lists the last ten databases opened or
 created (file name and folder). Double-click one, or press Enter on it, to choose
@@ -456,7 +477,7 @@ counts as the portable edition.
 | | Portable exe (GitHub) | Microsoft Store (MSIX) |
 |---|---|---|
 | Browser support | Yes | No: the setting is greyed out with the reason, File > Browser integration explains it, no pipe is ever opened |
-| App data (settings, backups, Hello files) | The real `%APPDATA%\KeePassZero` (settings) and `%LOCALAPPDATA%\KeePassZero` (backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
+| App data (settings, backups, Hello files) | The real `%LOCALAPPDATA%\KeePassZero` (settings, backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
 | Windows Hello | Key `<SID>//KeePassZero//Hello1` | Key `<SID>//KeePassZeroStore//Hello1`; the key store is not redirected, so each edition has its own key and turning Hello off in one never breaks the other |
 | Settings | Its own | Its own; changing one edition does not change the other |
 | Updates | Manual download | Through the Store |
