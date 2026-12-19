@@ -101,4 +101,4 @@ the CHANGELOG. Windows items, fixed in wave 6:
 | 7 | Sonnet | Phase 2: app settings, recent files, separate windows | merged; 130 client tests, one intermittent native-test failure (1 of 6 runs) open |
 | 7 | Sonnet | Phase 3: Windows Hello (D23) | merged; 150 client tests; Hello unavailable in the VM |
 | 7 | Sonnet | Phase 3: browser support in the Windows UI | merged; 171 client tests |
-| 7 | Sonnet | Phase 4: security review of the new Windows code, then fixes | next |
+| 7 | Sonnet | Phase 4: security review of the new Windows code, then fixes | merged; 185 client tests 14 of 14 runs; wave 7 done |

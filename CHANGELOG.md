@@ -2,6 +2,47 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_014159_1797640919: Wave 7 phase 4: security review of the new Windows code, and fixes
+
+A read-only review found 8 real issues; the orchestrator confirmed the top four in the
+code before the fix worker started.
+- **Browser edits could be lost (high).** Three paths:
+  - after a save, the old gate reopened before the vault was replaced;
+  - a lock checked dirty without waiting for requests still inside;
+  - a 1.5 s timeout locked the window, or dropped the edit.
+  Now the old gate stays shut until the new vault attaches, and a lock waits up to 5 s
+  and then checks again just before locking. A busy snapshot retries on later ticks
+  (20 s patience) and never locks; at lock time it stages a draft in Recover. Native
+  tests cover each path.
+- Session lock, suspend, logoff and idle now close open dialogs: forms, the
+  generator, message boxes and file dialogs (by owner timer). Typed form content is not
+  kept.
+- The pipe accept loop survives clients that connect and drop at once; `WAIT_FAILED` is
+  an error, not a stop.
+- Hello: no more `NCRYPT_OVERWRITE_KEY_FLAG`. Availability is probed by opening the key
+  or with a separate never-finalized probe name. Expired and stale files are swept at
+  start.
+- Packaging ships `keepasszero-proxy` (portable exe and MSIX; listed in `SHA256SUMS`
+  and the privacy scan). The proxy refuses a pipe server owned by another user.
+- Same-file detection uses 128-bit file ids (`FileIdInfo`), and the text fallback is
+  canonical. Masked boxes clear their undo buffer, the generated key-file hex is
+  zeroized, and an unreadable settings file is never overwritten.
+- **Intermittent test failures, cause found.** On the VM, transient sharing violations
+  (80 times) and access-denied errors (27) hit `ReplaceFileW` and the checkpoint rename
+  on files just written. That is probably a scanner, but nobody identified it. Each
+  failure marked the checkpoint failed and kept a pending copy, and real users would
+  have seen "Local checkpoint unavailable" too. `retry.rs` now retries those operations
+  8 times with 20 ms to 1 s backoff. Main before the fix failed 5 of 8 client runs; after
+  it, 14 of 14 passed (10 by the worker, 4 on merged main).
+- Mac: 572 + 9 slow tests, fmt, Clippy (all the changes are Windows-only, so the
+  XCFramework and Swift were not rebuilt). Windows VM: 571 workspace tests, 185 client
+  tests 4 of 4, clippy for the workspace and the client, release build; `package.ps1`
+  ran end to end with all 4 hashes matching (worker).
+- Left for the owner (PLAN question 0a): MSIX virtualisation, settings in roaming
+  `%APPDATA%`, a KDF-floor warning. Hand checks: the real Hello prompt and two databases
+  with one key, Chrome, Edge and Firefox pairing, a file dialog closing on lock, pipe
+  squatting by a second user, and MSIX install.
+
 ## 2026-12-19_005310_1797637990: Wave 7 phase 3b: browser support in the Windows UI
 
 - One pipe server per process, started and stopped by the Browser support setting (off by
