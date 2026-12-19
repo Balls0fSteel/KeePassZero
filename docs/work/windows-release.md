@@ -20,6 +20,16 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 - [ ] Version in the workspace `Cargo.toml` is the release version; CHANGELOG entry written.
 - [ ] A packaged build from a clean checkout started and unlocked the demo database.
 
+- [ ] Edition checks (D25), on a test machine with synthetic data
+  - install the portable edition first, then the Store edition, and on a clean machine
+    the other way round; each opens and saves the same database, and each change is
+    visible to the other;
+  - the Store edition shows browser support as unavailable, and the portable edition's
+    browser support still works with the Store edition installed;
+  - Windows Hello set up in both editions; turning it off in one leaves the other working;
+  - uninstall the Store edition: the database is unchanged (compare its SHA-256), and the
+    portable edition's settings and backups are still there.
+
 ## Microsoft Store checklist (owner)
 
 - [ ] Partner Center developer account (individual or company; the owner's registration
@@ -34,7 +44,9 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 - [ ] Age rating questionnaire (no user-generated content, no network, no purchases).
 - [ ] Privacy policy URL: the app collects, stores and sends nothing (D1). The policy text
       says exactly that; the owner hosts it at a URL of their choosing.
-- [ ] Store listing: description, category (Utilities & tools or Productivity), screenshots
+- [ ] Store listing: text from [listing/description.md](../../packaging/windows/listing/description.md),
+      keeping its "Store version" paragraph (D25: no browser support, app data inside the
+      package and removed on uninstall); category (Utilities & tools or Productivity), screenshots
       from the demo database only (metadata stripped; check window titles, taskbar and file
       dialogs for paths and names), the license (PolyForm Noncommercial 1.0.0).
 - [ ] Declare the `runFullTrust` restricted capability with its justification (a classic
@@ -46,7 +58,11 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 - [ ] Tag `v<version>` on the release commit (the owner pushes the tag).
 - [ ] Wait for the `Windows package` workflow; download `keepasszero-windows-dist`.
 - [ ] Check the hashes with `Get-FileHash` against `SHA256SUMS`.
-- [ ] Create the release; attach only `keepasszero-windows-<version>-x64.exe`,
-      `-arm64.exe` and `SHA256SUMS`. Do not attach the MSIX files (Store only).
+- [ ] Create the release; attach only `keepasszero-windows-<version>-{x64,arm64}.exe`,
+      `keepasszero-proxy-<version>-{x64,arm64}.exe` and `SHA256SUMS`. Do not attach the
+      MSIX files (Store only).
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
-      Store link, that the app never checks for updates (D1).
+      Store link, that the app never checks for updates (D1), and which edition to choose.
+- [ ] Download page: post the Windows section from
+      [listing/download-page.md](../../packaging/windows/listing/download-page.md) (the
+      edition table, hash check, SmartScreen note), with the version and links filled in.
