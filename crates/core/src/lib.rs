@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 pub mod generator;
+pub mod kdf_floor;
 pub mod model;
 pub mod otp;
 pub mod passkey;

@@ -26,7 +26,23 @@ a real key come later.
       device call? Use `keepassxc-cli` black-box only (D5). If the response turns out to
       enter the final hash as raw 20 bytes rather than as a hashed 32-byte part,
       `CompositeKey` needs a raw-part variant; only `key_part` and `with_response` change.
-- [ ] Mac transport (USB HID vs smart card; entitlements; BACKLOG spike).
+- [x] Shared YubiKey OTP HID protocol (wave 8, W1): `kpz_hwkey::OtpHidKey` over `FeatureReports`,
+      FFI `HidReports` (foreign trait) and `YubiKeyOtp` (object that is a `HardwareKey`;
+      `new(reports, slot 1|2)`, `cancel()`), simulated key `kpz_hwkey::simulator` (feature
+      `simulator`). The Mac (IOKit) and Windows (`HidD_*`) apps supply only raw reports.
+- [ ] Mac and Windows HID report glue (app side); entitlements/permissions on the Mac.
+- [ ] Hand check of the OTP HID protocol with a real YubiKey. Written first from memory, then
+      checked against Yubico's BSD-2-Clause `yubikey-personalization` (`ykcore/ykdef.h`,
+      `ykcore/ykcore.c`): command bytes 0x30 / 0x38, flags 0x80 / 0x40 / 0x20, sequence in the
+      low 5 bits, reset report 0x8f, the 70-byte frame (64 payload, command, CRC, 3 filler) with
+      the payload CRC written **as computed** (the first draft inverted it, which a real key
+      would reject), all-zero chunks skipped except the first and last, the response CRC checked
+      over 22 bytes against the residual, report ID 0. Not in those files, so still UNVERIFIED:
+      the CRC function and residual value (libyubikey `yubikey_crc16`: reflected 0x8408, init
+      0xffff, residual 0xf0b8), the pad byte for challenges under 64 bytes (any byte unlike the
+      challenge's last; ykpers itself zero-fills), and HID usage page 1 usage 6 for the OTP
+      interface. The simulator was written from the same understanding, so passing tests do not
+      confirm the device: compare against a real key before relying on it.
 - [x] FFI callback interface (`HardwareKey`, `HardwareKeyError`), `Vault.openWithHardwareKey`,
       `createWithHardwareKey`, `usesHardwareKey`, typed `VaultError.HardwareKey*`; tests in
       `crates/ffi/tests/hwkey.rs` and KPZCore Swift tests. DONE (Rust side and bindings).

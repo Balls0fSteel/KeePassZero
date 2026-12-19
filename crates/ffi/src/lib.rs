@@ -79,7 +79,7 @@ pub use browser::{
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;
-pub use hwkey::{HardwareKey, HardwareKeyError};
+pub use hwkey::{HardwareKey, HardwareKeyError, HidReports, YubiKeyOtp};
 /// The wiping containers secrets cross the FFI in (see the `secret` module).
 pub use kpz_kdbx::secret::{SecretBytes, SecretString};
 pub use records::{
@@ -90,9 +90,10 @@ pub use records::{
     UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
-    CharsetProfile, KdfCost, KdfFamily, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,
-    UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness, estimate_strength,
-    generate_password, harden_process, kdf_cost, kdf_cost_slice, profile_entropy, quick_unlock_skips_kdf,
+    CharsetProfile, KdfCost, KdfFamily, KdfWeakness, PassphraseProfile, PasswordProfile, StrengthEstimate,
+    StrengthRating, UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness,
+    estimate_strength, generate_password, harden_process, kdf_cost, kdf_cost_slice, kdf_cost_weakness,
+    kdf_settings_weakness, profile_entropy, quick_unlock_skips_kdf,
 };
 pub use vault::Vault;
 

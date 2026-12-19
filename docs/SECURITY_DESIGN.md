@@ -185,6 +185,13 @@ unusual (more than 200 million AES rounds, more than 1 GiB of Argon2 memory, or 
 16 GiB of memory times passes), says what it costs and asks. The answer is kept per
 database for exactly that cost. Any running KDF can be cancelled.
 
+The other end is a floor (owner decision 2026-12-19): settings below 32 MiB of Argon2
+memory (d or id), below 2 Argon2 iterations, or below 100,000 AES-KDF rounds count as
+weak (`kpz_core::kdf_floor`; `kdfSettingsWeakness` and `kdfCostWeakness` for the apps).
+The forms for a new database, the database settings and the change of key show a warning
+and still accept the values; it never refuses. New databases use Argon2id with 64 MiB,
+2 iterations and 2 lanes, above the floor.
+
 ## Screen (D12)
 
 - Optional setting: exclude the app's windows from screen capture and sharing.
@@ -337,6 +344,10 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   next session or error; a touch-required key asks one extra touch before the first save.
 - The challenge is the 32-byte KDF seed or salt. An Argon2 salt of another length is refused
   (`Unsupported`): the convention is unverified there (M7 hand check).
+- The YubiKey transport is shared (`kpz_hwkey::OtpHidKey`): the platforms only send and
+  read raw 8-byte HID feature reports (`HidReports`); frame, CRC, sequence, touch wait,
+  timeout, cancel and the response CRC check are in Rust. Frames and response buffers are
+  wiped; challenge and response never appear in `Debug`, errors or logs.
 
 ## Supply chain (D17)
 
