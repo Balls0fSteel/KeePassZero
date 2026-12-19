@@ -60,6 +60,16 @@ impl<Id: Copy + PartialEq> Registry<Id> {
             .map(|(i, _)| *i)
     }
 
+    /// The databases the windows hold, in the order the windows were added.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.entries.iter().filter_map(|(_, p)| p.clone()).collect()
+    }
+
+    /// How many windows are registered.
+    pub fn count(&self) -> usize {
+        self.entries.len()
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -150,6 +160,23 @@ mod tests {
         // The text fallback resolves what it can: a spelling with `..` of a file that exists.
         assert_eq!(text_key(&a), text_key(&dotted));
         Ok(())
+    }
+
+    #[test]
+    fn paths_follow_windows_in_order_and_skip_empty_ones() {
+        let mut reg = Registry::<u32>::default();
+        reg.add(1);
+        reg.add(2);
+        reg.add(3);
+        reg.set_path(1, Some(Path::new("/x/a.kdbx")));
+        reg.set_path(3, Some(Path::new("/x/c.kdbx")));
+        assert_eq!(reg.count(), 3);
+        assert_eq!(
+            reg.paths(),
+            [PathBuf::from("/x/a.kdbx"), PathBuf::from("/x/c.kdbx")]
+        );
+        reg.remove(1);
+        assert_eq!(reg.paths(), [PathBuf::from("/x/c.kdbx")]);
     }
 
     #[test]

@@ -23,6 +23,18 @@ pub const CLIPBOARD_DEFAULT: u32 = 30;
 pub const CLIPBOARD_MIN: u32 = 5;
 pub const CLIPBOARD_MAX: u32 = 600;
 pub const RECENT_MAX: usize = 10;
+/// Most databases the "reopen" list keeps.
+pub const OPEN_MAX: usize = 10;
+
+/// What the app does at start (the "At start" setting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AtStart {
+    /// One window with the recent files list (today's behaviour).
+    #[default]
+    Recent,
+    /// One locked window per database that was open when the app last closed.
+    Reopen,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -39,6 +51,11 @@ pub struct Settings {
     pub recent: Vec<String>,
     /// D25: the Store edition's guide was shown once (never set by the portable edition).
     pub store_guide_shown: bool,
+    /// What happens at start. `Reopen` needs `remember_recent`.
+    pub at_start: AtStart,
+    /// Database paths (never key files) of the windows open at the last close,
+    /// kept only while `at_start` is `Reopen`.
+    pub reopen: Vec<String>,
 }
 
 impl Default for Settings {
@@ -52,6 +69,8 @@ impl Default for Settings {
             windows_hello: true,
             recent: Vec::new(),
             store_guide_shown: false,
+            at_start: AtStart::Recent,
+            reopen: Vec::new(),
         }
     }
 }
@@ -140,12 +159,58 @@ impl Settings {
         self.recent.clear();
     }
 
-    /// Switch the list on or off. Off clears it.
+    /// Switch the list on or off. Off clears it, and with it the reopen choice and list.
     pub fn set_remember_recent(&mut self, on: bool) {
         self.remember_recent = on;
         if !on {
             self.recent.clear();
+            self.set_at_start(AtStart::Recent);
         }
+    }
+
+    /// Choose the start-up behaviour. `Reopen` is refused while recent files are off.
+    /// Leaving `Reopen` forgets the list.
+    pub fn set_at_start(&mut self, choice: AtStart) {
+        self.at_start = if self.remember_recent {
+            choice
+        } else {
+            AtStart::Recent
+        };
+        if self.at_start != AtStart::Reopen {
+            self.reopen.clear();
+        }
+    }
+
+    /// Whether the reopen choice can be used at all.
+    pub fn can_reopen(&self) -> bool {
+        self.remember_recent
+    }
+
+    /// Record the database paths of the windows now open, in window order. Does nothing
+    /// (and keeps nothing) unless the choice is `Reopen`. Returns whether the list changed.
+    pub fn record_open(&mut self, paths: &[PathBuf]) -> bool {
+        let mut list: Vec<String> = Vec::new();
+        if self.at_start == AtStart::Reopen && self.remember_recent {
+            for text in paths.iter().filter_map(|p| recordable(p)) {
+                if list.len() < OPEN_MAX && !list.iter().any(|p| same_text(p, &text)) {
+                    list.push(text);
+                }
+            }
+        }
+        let changed = list != self.reopen;
+        self.reopen = list;
+        changed
+    }
+
+    /// The databases to reopen at start: the saved list without the files `exists` denies.
+    /// Missing ones are dropped from the list quietly. Empty unless the choice is `Reopen`.
+    pub fn take_reopen(&mut self, exists: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        if self.at_start != AtStart::Reopen || !self.remember_recent {
+            self.reopen.clear();
+            return Vec::new();
+        }
+        self.reopen.retain(|p| exists(Path::new(p)));
+        self.reopen.iter().map(PathBuf::from).collect()
     }
 
     fn apply(&mut self, map: &Map<String, Value>) {
@@ -176,6 +241,19 @@ impl Settings {
         if let Some(b) = map.get("store_guide_shown").and_then(Value::as_bool) {
             self.store_guide_shown = b;
         }
+        if self.remember_recent && map.get("at_start").and_then(Value::as_str) == Some("reopen") {
+            self.at_start = AtStart::Reopen;
+            if let Some(Value::Array(items)) = map.get("open_databases") {
+                for text in items.iter().filter_map(Value::as_str) {
+                    if let Some(text) = recordable(Path::new(text))
+                        && self.reopen.len() < OPEN_MAX
+                        && !self.reopen.iter().any(|p| same_text(p, &text))
+                    {
+                        self.reopen.push(text);
+                    }
+                }
+            }
+        }
         if let Some(Value::Array(items)) = map.get("recent_files")
             && self.remember_recent
         {
@@ -203,6 +281,18 @@ impl Settings {
         extra.insert("windows_hello".into(), self.windows_hello.into());
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
         extra.insert(
+            "at_start".into(),
+            match self.at_start {
+                AtStart::Recent => "recent",
+                AtStart::Reopen => "reopen",
+            }
+            .into(),
+        );
+        extra.insert(
+            "open_databases".into(),
+            Value::Array(self.reopen.iter().cloned().map(Value::from).collect()),
+        );
+        extra.insert(
             "recent_files".into(),
             Value::Array(self.recent.iter().cloned().map(Value::from).collect()),
         );
@@ -219,7 +309,9 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 10] = [
+    "at_start",
+    "open_databases",
     "version",
     "idle_lock_minutes",
     "clipboard_clear_seconds",
@@ -326,10 +418,84 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-/// `%APPDATA%\KeePassZero\settings.json`.
+fn file_in(base: &Path) -> PathBuf {
+    base.join("KeePassZero").join("settings.json")
+}
+
+/// `%LOCALAPPDATA%\KeePassZero\settings.json`: the settings hold database paths, which must
+/// not roam to a domain server (owner decision, 2026-12-19). The Store edition (D25) runs the
+/// same code: Windows redirects both folders into the package, so nothing differs here.
 pub fn default_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty())?;
+    Some(file_in(Path::new(&base)))
+}
+
+/// The roaming location older versions used: `%APPDATA%\KeePassZero\settings.json`.
+pub fn legacy_path() -> Option<PathBuf> {
     let base = std::env::var_os("APPDATA").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(base).join("KeePassZero").join("settings.json"))
+    Some(file_in(Path::new(&base)))
+}
+
+/// What the one-time move from the roaming file found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Migration {
+    /// No old file (or no old place): nothing to do.
+    Nothing,
+    /// The new file already exists. It wins; the old file is left alone, not deleted, in case
+    /// the user wants it.
+    NewWins,
+    /// Copied, read back and found equal; the old file is deleted.
+    Moved,
+    /// The old file is not a readable settings file. It is left alone and not copied.
+    OldUnusable,
+    /// The copy failed or did not read back equal. No new file is left; keep using the old.
+    Failed,
+}
+
+/// Move `old` to `new` once: copy (written like `save` writes), read the copy back, check it
+/// holds the same settings and unknown keys, and only then delete `old`.
+pub fn migrate(old: &Path, new: &Path) -> Migration {
+    if fs::symlink_metadata(new).is_ok() {
+        return Migration::NewWins;
+    }
+    if fs::symlink_metadata(old).is_err() {
+        return Migration::Nothing;
+    }
+    let source = Store::load(old.to_path_buf());
+    if source.origin() != Origin::Read {
+        return if source.origin() == Origin::Missing {
+            Migration::Nothing
+        } else {
+            Migration::OldUnusable
+        };
+    }
+    let Ok(bytes) = fs::read(old) else {
+        return Migration::Failed;
+    };
+    if write_atomic(new, &bytes).is_err() {
+        let _ = fs::remove_file(new);
+        return Migration::Failed;
+    }
+    let copy = Store::load(new.to_path_buf());
+    if copy.origin() != Origin::Read || copy.settings != source.settings || copy.extra != source.extra {
+        let _ = fs::remove_file(new);
+        return Migration::Failed;
+    }
+    let _ = fs::remove_file(old);
+    Migration::Moved
+}
+
+/// The settings file to use at start, after the one-time move. `local` and `roaming` are the
+/// two `settings.json` locations. A failed move keeps the old file in use.
+pub fn startup_path(local: Option<PathBuf>, roaming: Option<PathBuf>) -> Option<PathBuf> {
+    match (local, roaming) {
+        (Some(new), Some(old)) if new != old => match migrate(&old, &new) {
+            Migration::Failed => Some(old),
+            _ => Some(new),
+        },
+        (Some(new), _) => Some(new),
+        (None, old) => old,
+    }
 }
 
 // The process-wide settings. Every window reads the same values.
@@ -375,7 +541,7 @@ pub use dialog::edit;
 
 #[cfg(windows)]
 mod dialog {
-    use super::{Settings, parse_clipboard, parse_idle};
+    use super::{AtStart, Settings, parse_clipboard, parse_idle};
     use crate::form::{self, Answers, Item};
     use windows_sys::Win32::Foundation::HWND;
 
@@ -389,6 +555,26 @@ mod dialog {
                     .into(),
                 initial,
             }
+        }
+    }
+
+    /// "At start": two choices, or a greyed-out line that says why one is missing.
+    fn at_start_item(now: &Settings) -> Item {
+        if now.can_reopen() {
+            Item::Combo {
+                label: "At start".into(),
+                items: vec![
+                    "Show recent files".into(),
+                    "Reopen the databases that were open (each locked)".into(),
+                ],
+                selected: usize::from(now.at_start == AtStart::Reopen),
+            }
+        } else {
+            Item::Unavailable(
+                "Reopening the databases at start needs \"Remember recent database files\" \
+                 (switch it on and save first)."
+                    .into(),
+            )
         }
     }
 
@@ -444,6 +630,7 @@ mod dialog {
                     .into(),
                 initial: now.windows_hello,
             },
+            at_start_item(now),
         ];
         let answers = form::run(owner, "Settings", items, "Save", check)?;
         let mut next = now.clone();
@@ -457,6 +644,11 @@ mod dialog {
         next.set_remember_recent(answers.check(5));
         next.browser_support = !crate::edition::packaged() && answers.check(6);
         next.windows_hello = answers.check(7);
+        next.set_at_start(if now.can_reopen() && answers.choice(8) == 1 {
+            AtStart::Reopen
+        } else {
+            AtStart::Recent
+        });
         Some(next)
     }
 }
@@ -752,5 +944,225 @@ mod tests {
         assert!(parse_idle("99999999999999").is_err());
         assert_eq!(parse_clipboard("5"), Ok(5));
         assert!(parse_clipboard("4").is_err() && parse_clipboard("601").is_err());
+    }
+
+    // ---- start-up behaviour ----
+
+    fn reopen_on() -> Settings {
+        let mut s = Settings::default();
+        s.set_at_start(AtStart::Reopen);
+        s
+    }
+
+    #[test]
+    fn at_start_defaults_to_recent_and_old_files_load_with_defaults() -> Test {
+        assert_eq!(Settings::default().at_start, AtStart::Recent);
+        assert!(Settings::default().reopen.is_empty());
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"clipboard_clear_seconds":40,"recent_files":[]}"#,
+        )?;
+        let store = Store::load(path);
+        assert_eq!(store.origin(), Origin::Read);
+        assert_eq!(store.settings.at_start, AtStart::Recent);
+        assert!(store.settings.reopen.is_empty());
+        assert_eq!(store.settings.clipboard_seconds, 40);
+        Ok(())
+    }
+
+    #[test]
+    fn the_open_list_is_recorded_cleared_and_round_trips() -> Test {
+        let mut s = reopen_on();
+        let (a, b) = (abs("a.kdbx"), abs("b.kdbx"));
+        assert!(s.record_open(&[a.clone(), b.clone(), a.clone()]));
+        assert_eq!(s.reopen.len(), 2, "no repeats");
+        assert!(!s.record_open(&[a.clone(), b.clone()]), "unchanged");
+        assert!(s.record_open(std::slice::from_ref(&b)));
+        assert_eq!(s.reopen.len(), 1);
+        assert!(s.record_open(&[]));
+        assert!(s.reopen.is_empty());
+        // Relative paths and key-file-like junk are not kept.
+        assert!(!s.record_open(&[PathBuf::from("rel.kdbx")]));
+        // Round trip through the file.
+        let d = dir()?;
+        let mut store = Store::memory();
+        store.path = Some(d.0.join("settings.json"));
+        store.settings = reopen_on();
+        store.settings.record_open(&[a.clone(), b.clone()]);
+        store.save()?;
+        let back = Store::load(d.0.join("settings.json"));
+        assert_eq!(back.settings.at_start, AtStart::Reopen);
+        assert_eq!(back.settings.reopen.len(), 2);
+        // Leaving the choice forgets the list, in memory and on disk.
+        store.settings.set_at_start(AtStart::Recent);
+        assert!(store.settings.reopen.is_empty());
+        store.save()?;
+        assert!(Store::load(d.0.join("settings.json")).settings.reopen.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_is_recorded_unless_the_choice_is_reopen() {
+        let mut s = Settings::default();
+        assert!(!s.record_open(&[abs("a.kdbx")]));
+        assert!(s.reopen.is_empty());
+    }
+
+    #[test]
+    fn reopen_is_off_when_recent_files_are_off() -> Test {
+        let mut s = reopen_on();
+        s.record_open(&[abs("a.kdbx")]);
+        s.set_remember_recent(false);
+        assert_eq!(s.at_start, AtStart::Recent);
+        assert!(s.reopen.is_empty() && !s.can_reopen());
+        s.set_at_start(AtStart::Reopen);
+        assert_eq!(s.at_start, AtStart::Recent, "refused");
+        assert!(!s.record_open(&[abs("a.kdbx")]));
+        // A hand-edited file cannot turn it on against the rule.
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        fs::write(
+            &path,
+            format!(
+                r#"{{"version":1,"remember_recent":false,"at_start":"reopen","open_databases":[{:?}]}}"#,
+                abs("a.kdbx").to_string_lossy()
+            ),
+        )?;
+        let s = Store::load(path).settings;
+        assert_eq!(s.at_start, AtStart::Recent);
+        assert!(s.reopen.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn missing_files_are_skipped_and_dropped_from_the_list() {
+        let mut s = reopen_on();
+        let (a, b, c) = (abs("a.kdbx"), abs("b.kdbx"), abs("c.kdbx"));
+        s.record_open(&[a.clone(), b.clone(), c.clone()]);
+        let found = s.take_reopen(|p| p != b);
+        assert_eq!(found, [a, c]);
+        assert_eq!(s.reopen.len(), 2);
+        // With the default choice nothing is returned and nothing is kept.
+        let mut plain = Settings::default();
+        plain.reopen.push("x".into());
+        assert!(plain.take_reopen(|_| true).is_empty());
+        assert!(plain.reopen.is_empty());
+    }
+
+    // ---- move from roaming to local ----
+
+    const SAMPLE: &str =
+        r#"{"version":1,"clipboard_clear_seconds":45,"lock_on_minimize":false,"future_key":[1,2]}"#;
+
+    fn pair(d: &Dir) -> (PathBuf, PathBuf) {
+        (
+            d.0.join("roaming").join("settings.json"),
+            d.0.join("local").join("settings.json"),
+        )
+    }
+
+    fn put(path: &Path, text: &str) -> Test {
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(path, text)?;
+        Ok(())
+    }
+
+    #[test]
+    fn migration_copies_then_removes_the_old_file() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        put(&old, SAMPLE)?;
+        assert_eq!(migrate(&old, &new), Migration::Moved);
+        assert!(!old.exists());
+        let moved = Store::load(new.clone());
+        assert_eq!(moved.settings.clipboard_seconds, 45);
+        assert!(!moved.settings.lock_on_minimize);
+        assert!(
+            moved.extra.contains_key("future_key"),
+            "unknown keys travel along"
+        );
+        // Nothing is left behind next to either file, and nothing was written to the old folder.
+        let leftovers = |p: &Path| fs::read_dir(p.parent().unwrap_or(p)).map(Iterator::count);
+        assert_eq!(leftovers(&new)?, 1);
+        assert_eq!(leftovers(&old)?, 0, "nothing roams any more");
+        // Later saves go to the new place only.
+        let mut store = Store::load(new);
+        store.settings.clipboard_seconds = 50;
+        store.save()?;
+        assert_eq!(leftovers(&old)?, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_file_wins_and_the_old_one_is_left_alone() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        put(&old, SAMPLE)?;
+        put(&new, r#"{"version":1,"clipboard_clear_seconds":99}"#)?;
+        assert_eq!(migrate(&old, &new), Migration::NewWins);
+        assert_eq!(fs::read_to_string(&old)?, SAMPLE, "not deleted, not changed");
+        assert_eq!(Store::load(new).settings.clipboard_seconds, 99);
+        Ok(())
+    }
+
+    #[test]
+    fn an_unusable_old_file_is_left_alone_and_never_copied() -> Test {
+        let d = dir()?;
+        for text in ["not json", r#"{"version":2}"#] {
+            let (old, new) = pair(&d);
+            put(&old, text)?;
+            assert_eq!(migrate(&old, &new), Migration::OldUnusable);
+            assert_eq!(fs::read_to_string(&old)?, text);
+            assert!(!new.exists());
+        }
+        // A good new file is never replaced by a bad old one.
+        let (old, new) = pair(&d);
+        put(&new, r#"{"version":1,"clipboard_clear_seconds":77}"#)?;
+        assert_eq!(migrate(&old, &new), Migration::NewWins);
+        assert_eq!(Store::load(new).settings.clipboard_seconds, 77);
+        Ok(())
+    }
+
+    #[test]
+    fn nothing_to_move_is_not_an_error() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        assert_eq!(migrate(&old, &new), Migration::Nothing);
+        assert!(!new.exists() && !new.parent().is_some_and(Path::exists));
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_copy_keeps_the_old_file_in_use() -> Test {
+        let d = dir()?;
+        let (old, _) = pair(&d);
+        put(&old, SAMPLE)?;
+        // The new folder cannot be made: a file stands where its parent folder should be.
+        let blocker = d.0.join("blocker");
+        fs::write(&blocker, b"x")?;
+        let new = blocker.join("KeePassZero").join("settings.json");
+        assert_eq!(migrate(&old, &new), Migration::Failed);
+        assert_eq!(fs::read_to_string(&old)?, SAMPLE, "old intact");
+        assert!(!new.exists());
+        assert_eq!(startup_path(Some(new), Some(old.clone())), Some(old));
+        Ok(())
+    }
+
+    #[test]
+    fn the_start_path_is_local_and_only_falls_back_without_it() -> Test {
+        let d = dir()?;
+        let (old, new) = pair(&d);
+        put(&old, SAMPLE)?;
+        assert_eq!(
+            startup_path(Some(new.clone()), Some(old.clone())),
+            Some(new.clone())
+        );
+        assert!(!old.exists() && new.exists());
+        assert_eq!(startup_path(Some(new.clone()), None), Some(new.clone()));
+        assert_eq!(startup_path(None, Some(old.clone())), Some(old));
+        assert_eq!(startup_path(None, None), None);
+        Ok(())
     }
 }
