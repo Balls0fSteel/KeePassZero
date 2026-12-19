@@ -46,6 +46,7 @@ a real key come later.
 - [x] FFI callback interface (`HardwareKey`, `HardwareKeyError`), `Vault.openWithHardwareKey`,
       `createWithHardwareKey`, `usesHardwareKey`, typed `VaultError.HardwareKey*`; tests in
       `crates/ffi/tests/hwkey.rs` and KPZCore Swift tests. DONE (Rust side and bindings).
+- [x] FFI `Vault.changeCredentialsWithHardwareKey(credentials, device?, nowUnix)`: add, keep, replace or remove a key (wave 8, W1b); the device is asked once, at the change, for the current seed; tests in `crates/ffi/tests/hwkey_change.rs`.
 - [ ] Swift/app wiring: the Mac transport implementing `HardwareKey`, UI for "use hardware key".
 
 ## Decisions

@@ -148,6 +148,20 @@ impl State {
         });
     }
 
+    /// Adopt `key` as the composite key after a credential change: no file opens with it
+    /// until a save is verified. The caller has checked everything that can fail.
+    fn adopt_key(&mut self, key: &CompositeKey, now: kpz_core::Timestamp) {
+        self.vault.credentials_changed(now);
+        self.keys.set(Slot::Composite, &key.compose());
+        self.key_empty = false;
+        self.file_kdf = None;
+        self.pending_kdf = None;
+        self.keys.clear(Slot::File);
+        self.keys.clear(Slot::Pending);
+        self.composite_checked = true;
+        self.key_epoch = self.key_epoch.wrapping_add(1);
+    }
+
     /// The composite key without the device's response.
     fn hw_base(&self) -> CompositeKey {
         let mut key = CompositeKey::new();
@@ -690,6 +704,86 @@ impl Vault {
     /// Whether this vault is protected by a hardware key (its saves ask the device).
     pub fn uses_hardware_key(&self) -> Result<bool, VaultError> {
         self.with(|s| Ok(s.hw.is_some()))
+    }
+
+    /// Change what protects the database, including its hardware key (D15), as one edit.
+    ///
+    /// - `device = Some(d)`: from now on `credentials` (may be empty: the key alone) plus
+    ///   `d` protect the database. On a plain session this adds a key; on a hardware-key
+    ///   session it replaces the credentials and/or the device (pass the current device to
+    ///   keep it). Refused with `Unsupported` for a KDBX 3.1 session (no known convention).
+    /// - `device = None`: the database is protected by `credentials` alone (they must not
+    ///   be empty: `NoCredentials`). On a hardware-key session this removes the key; on a
+    ///   plain session it is `ChangeCredentials`.
+    ///
+    /// When the device is asked: once, here, before anything changes, for the challenge of
+    /// the session's current KDF seed (a touch may be awaited: call off the main thread).
+    /// The next `save` renews the seed (D18) and so cannot be asked beforehand; this answer
+    /// proves that the new device is present and answers, and is kept as the proof the
+    /// first save checks, so the save does not ask for it again and the replaced device's
+    /// proof is gone. On any error (`HardwareKeyMissing`, `HardwareKeyTimeout`,
+    /// `HardwareKeyNotTouched`, `HardwareKeyFailed`, `Cancelled`, `Unsupported`,
+    /// `NoCredentials`, a bad key file) the session is exactly as it was and the next save
+    /// still uses the old protection.
+    ///
+    /// Like `ChangeCredentials`: counts as a change (`revision` moves), clears undo and
+    /// redo, and no file opens with the new key until a save is verified. The session then
+    /// refuses quick unlock while it has a hardware key. `ChangeCredentials` itself still
+    /// refuses hardware-key sessions with `Unsupported`.
+    pub fn change_credentials_with_hardware_key(
+        &self,
+        credentials: Credentials,
+        device: Option<Arc<dyn HardwareKey>>,
+        now_unix: i64,
+    ) -> Result<(), VaultError> {
+        let now = timestamp(now_unix)?;
+        let parts = base_parts(&credentials)?;
+        drop(credentials);
+        let Some(device) = device else {
+            if parts.is_empty() {
+                return Err(VaultError::NoCredentials);
+            }
+            let key = base_key(&parts);
+            return self.with_mut(|s| {
+                s.adopt_key(&key, now);
+                if s.hw.take().is_some() {
+                    s.keys.clear(Slot::BaseA);
+                    s.keys.clear(Slot::BaseB);
+                }
+                s.history.clear();
+                s.revision = s.revision.saturating_add(1);
+                Ok(())
+            });
+        };
+        let base = base_key(&parts);
+        for _ in 0..SAVE_ATTEMPTS {
+            let (header, epoch) = self.with(|s| Ok((s.vault.header().clone(), s.key_epoch)))?;
+            // Outside the lock: the device may wait for a touch.
+            let (_, proof) = kpz_hwkey::unlock_key_with_proof(&base, &header, &Device(device.clone()))
+                .map_err(|e| self.stopped(e.into()))?;
+            let proof = Arc::new(proof);
+            let done = self.with_mut(|s| {
+                if s.key_epoch != epoch {
+                    // The KDF settings or credentials changed while the device was asked.
+                    return Ok(false);
+                }
+                s.adopt_key(&base, now);
+                s.keys.clear(Slot::BaseA);
+                s.keys.clear(Slot::BaseB);
+                s.set_hw(device.clone(), &parts, None, Some(proof.clone()));
+                if let Some(h) = &mut s.hw {
+                    // Just answered: the first save need not repeat the open-time check.
+                    h.proof_checked = true;
+                }
+                s.history.clear();
+                s.revision = s.revision.saturating_add(1);
+                Ok(true)
+            })?;
+            if done {
+                return Ok(());
+            }
+        }
+        Err(VaultError::Internal)
     }
 
     /// A new, empty KDBX 4.1 database. Nothing is written until `save`.
@@ -1311,16 +1405,7 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
             if key.is_empty() {
                 return Err(VaultError::NoCredentials);
             }
-            v.credentials_changed(now);
-            s.keys.set(Slot::Composite, &key.compose());
-            s.key_empty = false;
-            // No file opens with the new key until a save is verified.
-            s.file_kdf = None;
-            s.pending_kdf = None;
-            s.keys.clear(Slot::File);
-            s.keys.clear(Slot::Pending);
-            s.composite_checked = true;
-            s.key_epoch = s.key_epoch.wrapping_add(1);
+            s.adopt_key(&key, now);
         }
         Command::CreatePasskey {
             group_id,

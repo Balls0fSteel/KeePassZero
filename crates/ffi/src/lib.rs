@@ -50,7 +50,8 @@
 //!   waits for a touch, and `save` asks it again for every new KDF seed (D18): call every API
 //!   of such a vault off the main thread, as for the KDF. `lock` cannot interrupt a wait
 //!   inside the device. Such a vault refuses quick unlock (`Unsupported`) and
-//!   `ChangeCredentials`.
+//!   `ChangeCredentials`; [`Vault::change_credentials_with_hardware_key`] adds, keeps,
+//!   replaces or removes the key (and changes the credentials) instead.
 //!
 //! - **Browser support (D16, M8).** [`BrowserConnection`] answers the raw messages of one
 //!   browser connection from the open [`Vault`]; the app implements [`BrowserHost`] to ask the
