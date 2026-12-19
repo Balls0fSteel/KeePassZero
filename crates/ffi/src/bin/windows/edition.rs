@@ -13,6 +13,21 @@ pub const BROWSER_UNAVAILABLE: &str = "Browser support: not available in the Mic
 pub const RECOVERY_NOTE: &str =
     "Backups and drafts are kept inside the app and are removed if you uninstall it.";
 
+/// Title of the Store-edition guide (first start and File > About the Store version).
+pub const GUIDE_TITLE: &str = "About the Microsoft Store version";
+
+/// The Store-edition guide text, shown at the first start and from the File menu.
+pub const GUIDE_TEXT: &str = "This version works like the portable version, with two differences:\n\n\
+\u{2022} Browser: it cannot connect to the KeePassXC-Browser extension. If you want your browser to fill in passwords, use the portable version from the KeePassZero releases page on GitHub instead.\n\n\
+\u{2022} Your data inside the app: settings, recent files, Windows Hello, backups and drafts of unsaved changes are kept inside the app. Uninstalling it removes them. Your databases are not affected; they stay wherever you keep them.\n\n\
+Keep your database in a folder you back up. Before you uninstall, open Recover\u{2026} to check for drafts.\n\n\
+You can install both versions. They keep their settings separately and can open the same database.";
+
+/// Whether the guide is due at start: only the Store edition, and only until it was shown once.
+pub fn guide_due(packaged: bool, shown: bool) -> bool {
+    packaged && !shown
+}
+
 /// Whether this process runs as an installed MSIX package.
 pub fn packaged() -> bool {
     #[cfg(test)]
@@ -82,6 +97,17 @@ mod tests {
         assert!(with_edition(true, packaged));
         assert!(!with_edition(false, packaged));
         assert!(!packaged());
+    }
+
+    #[test]
+    fn the_guide_is_due_only_in_the_store_edition_until_shown() {
+        assert!(guide_due(true, false));
+        assert!(!guide_due(true, true));
+        assert!(!guide_due(false, false));
+        assert!(!guide_due(false, true));
+        assert!(GUIDE_TEXT.starts_with("This version works like the portable version"));
+        assert!(GUIDE_TEXT.contains("Recover\u{2026}"));
+        assert!(GUIDE_TEXT.ends_with("open the same database."));
     }
 
     #[test]

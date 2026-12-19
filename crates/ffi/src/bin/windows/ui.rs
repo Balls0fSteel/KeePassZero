@@ -84,6 +84,7 @@ const CLOSE_WINDOW: usize = 142;
 const HELLO: usize = 143;
 const HELLO_FORGET: usize = 144;
 const BROWSER: usize = 145;
+const STORE_GUIDE: usize = 146;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -109,6 +110,12 @@ thread_local! {
     static REQUESTS: RefCell<VecDeque<Request>> = const { RefCell::new(VecDeque::new()) };
     /// Which window holds which database file.
     static HELD: RefCell<instances::Registry<isize>> = RefCell::new(instances::Registry::default());
+}
+// Test hook: the Store guide is counted instead of shown as a real modal.
+#[cfg(test)]
+thread_local! {
+    static GUIDE_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GUIDE_SHOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 fn send(window: HWND, action: Action) {
     QUEUE.with_borrow_mut(|q| q.push_back(Event { window, action }));
@@ -541,6 +548,9 @@ impl Window {
                     (CLOSE_WINDOW, w!("Close w&indow")),
                 ] {
                     AppendMenuW(file, MF_STRING, id, text);
+                }
+                if edition::packaged() {
+                    AppendMenuW(file, MF_STRING, STORE_GUIDE, w!("&About the Store version…"));
                 }
                 AppendMenuW(menu, MF_POPUP, file as usize, w!("&File"));
                 SetMenu(root, menu);
@@ -2931,6 +2941,35 @@ impl Window {
         }
     }
 
+    /// The Store-edition guide (D25), a plain modal that closes on session lock. Showing it
+    /// records that it was shown, so the first-start offer is not repeated.
+    fn show_store_guide(&self) {
+        #[cfg(test)]
+        if GUIDE_HOOK.with(std::cell::Cell::get) {
+            GUIDE_SHOWN.with(|n| n.set(n.get() + 1));
+            let _ = settings::update(|s| s.store_guide_shown = true);
+            return;
+        }
+        let text = wide(edition::GUIDE_TEXT);
+        let title = wide(edition::GUIDE_TITLE);
+        modal::message_box(
+            self.root,
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+            IDOK,
+        );
+        // A file that cannot be written shows the guide again next start; acceptable.
+        let _ = settings::update(|s| s.store_guide_shown = true);
+    }
+
+    /// At the first start of the Store edition, after the first window is visible.
+    fn show_store_guide_if_due(&self) {
+        if edition::guide_due(edition::packaged(), settings::current().store_guide_shown) {
+            self.show_store_guide();
+        }
+    }
+
     fn command(&mut self, id: usize) {
         if id == LOCK || id == CANCEL {
             self.lock();
@@ -2948,6 +2987,10 @@ impl Window {
             }
             BROWSER => {
                 browser_ui::integrate(self.root);
+                return;
+            }
+            STORE_GUIDE if edition::packaged() => {
+                self.show_store_guide();
                 return;
             }
             _ => {}
@@ -3271,6 +3314,7 @@ pub fn run() {
     unsafe {
         ShowWindow(window.root, SW_SHOW);
         window.open.focus();
+        window.show_store_guide_if_due();
         let mut windows = vec![window];
         let mut msg = MSG::default();
         loop {
@@ -3311,6 +3355,47 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn has_store_item(window: &Window) -> bool {
+        // SAFETY: the window and its menu belong to this thread.
+        unsafe {
+            let file = GetSubMenu(GetMenu(window.root), 0);
+            GetMenuState(file, STORE_GUIDE as u32, MF_BYCOMMAND) != u32::MAX
+        }
+    }
+
+    #[test]
+    fn native_the_store_guide_is_offered_once_and_only_in_the_store_edition() -> Result<(), &'static str> {
+        GUIDE_HOOK.set(true);
+        GUIDE_SHOWN.set(0);
+        let _ = settings::update(|s| s.store_guide_shown = false);
+        // Portable: no menu item, never due, the command does nothing.
+        let portable = edition::with_edition(false, || -> Result<(), &'static str> {
+            let mut w = Window::create().ok_or("no Windows desktop")?;
+            assert!(!has_store_item(&w));
+            w.show_store_guide_if_due();
+            w.command(STORE_GUIDE);
+            assert_eq!(GUIDE_SHOWN.get(), 0);
+            assert!(!settings::current().store_guide_shown);
+            Ok(())
+        });
+        portable?;
+        edition::with_edition(true, || -> Result<(), &'static str> {
+            let mut w = Window::create().ok_or("no Windows desktop")?;
+            assert!(has_store_item(&w));
+            w.show_store_guide_if_due();
+            assert_eq!(GUIDE_SHOWN.get(), 1, "shown at the first start");
+            assert!(settings::current().store_guide_shown, "and remembered");
+            w.show_store_guide_if_due();
+            assert_eq!(GUIDE_SHOWN.get(), 1, "not again at the next start");
+            w.command(STORE_GUIDE);
+            assert_eq!(GUIDE_SHOWN.get(), 2, "the menu item always opens it");
+            Ok(())
+        })?;
+        GUIDE_HOOK.set(false);
+        let _ = settings::update(|s| s.store_guide_shown = false);
+        Ok(())
+    }
 
     #[test]
     fn native_controls_filter_cancel_and_lock() -> Result<(), &'static str> {

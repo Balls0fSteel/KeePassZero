@@ -466,6 +466,15 @@ KeePass app has: the file identity check before replacing it and the merge on sa
 merging on save"). In the Store edition the Recover hint adds: "Backups and drafts are kept inside the
 app and are removed if you uninstall it." Export or recover what you need before uninstalling.
 
+For people who install from the Store without reading the download page, the Store edition shows a
+short guide, "About the Microsoft Store version", once at its first start (after the first window is
+visible) and keeps it under File > "About the Store version…". It names the two differences: no
+browser support, and settings, recent files, Hello, backups and drafts living inside the app and
+going away on uninstall (databases are untouched). The `store_guide_shown` key in `settings.json`
+records that it was shown; if the file cannot be written, the guide simply shows again next start.
+The portable edition never shows it and has no menu item. The text is one constant
+(`edition::GUIDE_TEXT`).
+
 ## Windows Hello quick unlock
 
 D23. After a password unlock, and when Windows Hello is set up for the Windows user,
