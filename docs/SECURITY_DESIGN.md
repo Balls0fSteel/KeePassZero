@@ -170,6 +170,11 @@ discards silently.
 - The pasteboard item is marked concealed so well-behaved clipboard managers skip it, and
   restricted to this device so it does not travel through Universal Clipboard.
 - On iOS the same with the pasteboard's local-only and expiration options.
+- On Windows each copy publishes `ExcludeClipboardContentFromMonitorProcessing` and
+  `CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard` (both DWORD 0) in the same
+  open-empty-set sequence as the text, so Win+V history and cloud clipboard sync skip it. If
+  one format cannot be published, the clipboard is emptied and the copy fails. Other
+  clipboard utilities may still capture text.
 - The clipboard is also cleared on lock and on quit if it still holds our item.
 - "Still ours" is the pasteboard's change count plus a private marker type with a random
   value written with each copy, both checked before clearing.
@@ -331,6 +336,22 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   memory survives `change-public-keys`, so a captured request cannot be replayed after a new
   key exchange. Request and reply JSON trees are wiped after use; copies inside serde_json's
   parser and the OS socket buffers are outside our control.
+
+**Windows (browser support).**
+
+- **Who is asking.** The question "Asked by ..." names the program that started the bundled
+  proxy. Any program of the same user can start the proxy, so the name is shown only when the
+  parent's executable has an embedded Authenticode signature that `WinVerifyTrust` accepts
+  (no revocation lookup and no URL retrieval, D1), the parent was started before the proxy
+  (a recycled process id is not trusted), and the name is the product name from that signed
+  file's version resource. Otherwise the prompt says "Unverified program" and, on a second
+  line, the file name, and the default pairing name is "Browser". Programs signed only
+  through a catalog (some Windows components) count as unverified. The prompt stays the real
+  control; the name is a label, not authorization.
+- **Idle connections.** A client that sends no complete frame for 60 seconds before its first
+  completed request, or 10 minutes after one, is disconnected; a ninth client drops the
+  connection that has waited longest for its next frame (connections busy with a question are
+  never evicted). Eight silent proxies therefore cannot lock the real extension out.
 
 ## Hardware keys (D15)
 

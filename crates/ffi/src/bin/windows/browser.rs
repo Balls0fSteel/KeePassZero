@@ -36,13 +36,20 @@ use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
 use kpz_ffi::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+    CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+use windows_sys::Win32::Security::WinTrust::{
+    WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_DATA_0, WINTRUST_FILE_INFO,
+    WTD_CACHE_ONLY_URL_RETRIEVAL, WTD_CHOICE_FILE, WTD_REVOCATION_CHECK_NONE, WTD_REVOKE_NONE,
+    WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE, WinVerifyTrust,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
 };
+use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -51,7 +58,7 @@ use windows_sys::Win32::System::Pipes::{
     PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
 pub const MAX_CLIENTS: usize = 8;
@@ -59,10 +66,20 @@ pub const MAX_OPEN_PROMPTS: usize = 4;
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The name shown when the browser that started the proxy cannot be found.
 pub const UNKNOWN_PROCESS: &str = "Unknown process";
+/// The first line shown when the program that started the proxy is not verified (R5); its file
+/// name follows on a second line.
+pub const UNVERIFIED_PROGRAM: &str = "Unverified program";
+/// A client that has not completed one request is dropped after this long without a complete
+/// frame (R11).
+pub const IDLE_BEFORE_FIRST: Duration = Duration::from_secs(60);
+/// A client that did complete a request is dropped after this long without a complete frame.
+pub const IDLE_AFTER_FIRST: Duration = Duration::from_secs(600);
 /// Instances that may exist at once: the clients, the one waiting, and some slack.
 const MAX_INSTANCES: u32 = 16;
 const PIPE_BUFFER: u32 = 64 * 1024;
 const TICK: Duration = Duration::from_millis(200);
+/// How often the idle watchdog looks at the clients.
+const IDLE_CHECK: Duration = Duration::from_millis(500);
 
 // ------------------------------------------------------------------ the UI-facing interface
 
@@ -168,7 +185,9 @@ struct Shared {
     stopped: AtomicBool,
     next_id: AtomicU64,
     open_prompts: AtomicUsize,
-    clients: Mutex<Vec<(u64, Pipe)>>,
+    clients: Mutex<Vec<(u64, Pipe, Arc<Activity>)>>,
+    /// (before the first request, after it): how long a client may send nothing.
+    idle_limits: Mutex<(Duration, Duration)>,
     /// The gate each served client is bound to.
     bound: Mutex<Vec<(u64, Arc<Gate>)>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
@@ -181,9 +200,31 @@ impl Shared {
             next_id: AtomicU64::new(1),
             open_prompts: AtomicUsize::new(0),
             clients: Mutex::new(Vec::new()),
+            idle_limits: Mutex::new((IDLE_BEFORE_FIRST, IDLE_AFTER_FIRST)),
             bound: Mutex::new(Vec::new()),
             threads: Mutex::new(Vec::new()),
         })
+    }
+}
+
+/// Whether a client waits for its next frame, and since when (R11).
+struct Activity {
+    idle_since: Mutex<Option<Instant>>,
+    served: AtomicBool,
+}
+
+impl Activity {
+    fn new() -> Arc<Self> {
+        Arc::new(Activity {
+            idle_since: Mutex::new(Some(Instant::now())),
+            served: AtomicBool::new(false),
+        })
+    }
+    fn set_idle(&self, idle: bool) {
+        *lock(&self.idle_since) = idle.then(Instant::now);
+    }
+    fn idle_since(&self) -> Option<Instant> {
+        *lock(&self.idle_since)
     }
 }
 
@@ -215,11 +256,28 @@ impl PipeServer {
                 .name("kpz-browser-accept".into())
                 .spawn(move || accept_loop(&config, &expected, &wname, &sd, first, &shared, &stop))?
         };
+        let watchdog = {
+            let shared = shared.clone();
+            let stop = stop.clone();
+            thread::Builder::new()
+                .name("kpz-browser-idle".into())
+                .spawn(move || {
+                    while !stop.wait(IDLE_CHECK) && !shared.stopped.load(Ordering::SeqCst) {
+                        drop_idle_clients(&shared);
+                    }
+                })?
+        };
+        lock(&shared.threads).push(watchdog);
         Ok(PipeServer {
             shared,
             stop,
             accept: Some(accept),
         })
+    }
+
+    /// Replace the idle limits (tests).
+    pub fn set_idle_limits(&self, before_first: Duration, after_first: Duration) {
+        *lock(&self.shared.idle_limits) = (before_first, after_first);
     }
 
     /// Stop listening, disconnect every client and wait for the threads. Open questions are
@@ -230,7 +288,7 @@ impl PipeServer {
         if let Some(h) = self.accept.take() {
             let _ = h.join();
         }
-        for (_, pipe) in lock(&self.shared.clients).iter() {
+        for (_, pipe, _) in lock(&self.shared.clients).iter() {
             pipe.shutdown();
             pipe.disconnect();
         }
@@ -248,7 +306,7 @@ impl PipeServer {
             .filter(|(_, g)| Arc::ptr_eq(g, gate))
             .map(|(id, _)| *id)
             .collect();
-        for (id, pipe) in lock(&self.shared.clients).iter() {
+        for (id, pipe, _) in lock(&self.shared.clients).iter() {
             if ids.contains(id) {
                 pipe.shutdown();
                 pipe.disconnect();
@@ -337,14 +395,28 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
         return;
     };
     let id = shared.next_id.fetch_add(1, Ordering::SeqCst);
+    let activity = Activity::new();
     {
         let mut clients = lock(&shared.clients);
         if clients.len() >= MAX_CLIENTS {
-            drop(clients);
-            client.disconnect();
-            return;
+            // Full: make room by dropping the client that has waited longest for its next
+            // frame. When every client is busy with a question, the newcomer is refused.
+            let oldest = clients
+                .iter()
+                .enumerate()
+                .filter_map(|(i, (_, _, a))| a.idle_since().map(|t| (i, t)))
+                .min_by_key(|(_, t)| *t)
+                .map(|(i, _)| i);
+            let Some(index) = oldest else {
+                drop(clients);
+                client.disconnect();
+                return;
+            };
+            let (_, evicted, _) = clients.remove(index);
+            evicted.shutdown();
+            evicted.disconnect();
         }
-        clients.push((id, client.clone()));
+        clients.push((id, client.clone(), activity.clone()));
     }
     let events = config.events.clone();
     let vault = config.vault.clone();
@@ -353,24 +425,35 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
     let handle = thread::Builder::new()
         .name("kpz-browser-client".into())
         .spawn(move || {
-            serve(&shared2, id, &client, &peer.asked_by, &vault, events, timeout);
+            serve(
+                &shared2,
+                id,
+                &client,
+                &activity,
+                &peer.asked_by,
+                &vault,
+                events,
+                timeout,
+            );
             client.shutdown();
             client.disconnect();
             lock(&shared2.bound).retain(|(i, _)| *i != id);
-            lock(&shared2.clients).retain(|(i, _)| *i != id);
+            lock(&shared2.clients).retain(|(i, _, _)| *i != id);
         });
     let mut threads = lock(&shared.threads);
     threads.retain(|h| !h.is_finished());
     match handle {
         Ok(h) => threads.push(h),
-        Err(_) => lock(&shared.clients).retain(|(i, _)| *i != id),
+        Err(_) => lock(&shared.clients).retain(|(i, _, _)| *i != id),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve(
     shared: &Arc<Shared>,
     id: u64,
     pipe: &Pipe,
+    activity: &Activity,
     asked_by: &str,
     vault: &VaultProvider,
     events: Sender<BrowserEvent>,
@@ -395,7 +478,11 @@ fn serve(
     };
     let mut reader = pipe.clone();
     let mut writer = pipe.clone();
-    while let Ok(Some(request)) = framing::read_message(&mut reader) {
+    loop {
+        activity.set_idle(true);
+        let read = framing::read_message(&mut reader);
+        activity.set_idle(false);
+        let Ok(Some(request)) = read else { break };
         // A closed gate (the window is saving, locking or closing, or its database was
         // replaced) answers "Database not opened" and the request never reaches the vault.
         let reply = match gate.enter() {
@@ -407,6 +494,27 @@ fn serve(
         }
         if framing::write_message(&mut writer, &reply).is_err() {
             return;
+        }
+        activity.served.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Disconnect every client that sent no complete frame for longer than its limit (R11).
+fn drop_idle_clients(shared: &Shared) {
+    let (before, after) = *lock(&shared.idle_limits);
+    let now = Instant::now();
+    for (_, pipe, activity) in lock(&shared.clients).iter() {
+        let limit = if activity.served.load(Ordering::SeqCst) {
+            after
+        } else {
+            before
+        };
+        if activity
+            .idle_since()
+            .is_some_and(|t| now.duration_since(t) > limit)
+        {
+            pipe.shutdown();
+            pipe.disconnect();
         }
     }
 }
@@ -654,9 +762,40 @@ fn process_image(pid: u32) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf)))
 }
 
-/// The name of the process that started `pid` (the browser): its executable's file name
-/// without `.exe`, printable characters only, at most 60.
+/// What the prompts say about the program that started the proxy (R5). The proxy's own
+/// command line and the parent's file name are chosen by whoever launched it, so a name is
+/// shown only when the parent's executable carries a valid Authenticode signature (checked
+/// with `WinVerifyTrust`, without any network access); the name then comes from the version
+/// resource of that signed file. Otherwise: [`UNVERIFIED_PROGRAM`] and the file name on a
+/// second line, or [`UNKNOWN_PROCESS`] when there is no parent at all.
 fn parent_name(pid: u32) -> Option<String> {
+    let (parent, file_name) = parent_of(pid)?;
+    let Some(image) = process_image(parent).filter(|_| started_before(parent, pid)) else {
+        return Some(unverified(&file_name));
+    };
+    if authenticode_valid(&image)
+        && let Some(name) = version_name(&image)
+    {
+        return Some(name);
+    }
+    let name = image
+        .file_name()
+        .map_or(file_name, |n| n.to_string_lossy().into_owned());
+    Some(unverified(&name))
+}
+
+/// The unverified form: a marker line and the claimed file name.
+pub fn unverified(file_name: &str) -> String {
+    let name = display_name(file_name);
+    if name.is_empty() {
+        UNVERIFIED_PROGRAM.to_owned()
+    } else {
+        format!("{UNVERIFIED_PROGRAM}\n{name}")
+    }
+}
+
+/// The parent's process id and its executable's file name (from a process snapshot).
+fn parent_of(pid: u32) -> Option<(u32, String)> {
     // SAFETY: plain call; the snapshot is closed below.
     let snap: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snap == INVALID_HANDLE_VALUE {
@@ -683,7 +822,117 @@ fn parent_name(pid: u32) -> Option<String> {
     unsafe { CloseHandle(snap) };
     let parent = entries.iter().find(|e| e.0 == pid)?.1;
     let name = entries.iter().find(|e| e.0 == parent)?.2.clone();
-    Some(display_name(&name)).filter(|n| !n.is_empty())
+    Some((parent, name))
+}
+
+/// The creation time of a process, in FILETIME ticks.
+fn creation_time(pid: u32) -> Option<u64> {
+    // SAFETY: plain calls; the handle is closed below.
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if h.is_null() {
+        return None;
+    }
+    // SAFETY: zeroed plain data.
+    let mut created: FILETIME = unsafe { std::mem::zeroed() };
+    let (mut a, mut b, mut c) = (created, created, created);
+    // SAFETY: valid handle and four valid out pointers.
+    let ok = unsafe { GetProcessTimes(h, &mut created, &mut a, &mut b, &mut c) };
+    // SAFETY: opened above.
+    unsafe { CloseHandle(h) };
+    (ok != 0).then(|| (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+/// A parent process id that now names a younger process than the child was recycled.
+fn started_before(parent: u32, child: u32) -> bool {
+    matches!((creation_time(parent), creation_time(child)), (Some(p), Some(c)) if p <= c)
+}
+
+/// Whether `image` has an embedded Authenticode signature that chains to a trusted root.
+/// No revocation lookup and no URL retrieval (D1: nothing opens a connection). Programs
+/// signed only through a catalog are reported as not valid.
+fn authenticode_valid(image: &Path) -> bool {
+    let wide = winpipe::wide(&image.to_string_lossy());
+    let mut file = WINTRUST_FILE_INFO {
+        cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+        pcwszFilePath: wide.as_ptr(),
+        hFile: null_mut(),
+        pgKnownSubject: null_mut(),
+    };
+    let mut data = WINTRUST_DATA {
+        cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+        dwUIChoice: WTD_UI_NONE,
+        fdwRevocationChecks: WTD_REVOKE_NONE,
+        dwUnionChoice: WTD_CHOICE_FILE,
+        Anonymous: WINTRUST_DATA_0 { pFile: &mut file },
+        dwStateAction: WTD_STATEACTION_VERIFY,
+        dwProvFlags: WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE,
+        ..Default::default()
+    };
+    let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    // SAFETY: `data` points at `file`, which points at `wide`; all three outlive both
+    // calls. The second call (CLOSE) releases the state the first one allocated.
+    let status = unsafe { WinVerifyTrust(null_mut(), &mut action, std::ptr::from_mut(&mut data).cast()) };
+    data.dwStateAction = WTD_STATEACTION_CLOSE;
+    // SAFETY: as above.
+    unsafe { WinVerifyTrust(null_mut(), &mut action, std::ptr::from_mut(&mut data).cast()) };
+    status == 0
+}
+
+/// The product name (else the description) in the version resource of `image`, printable
+/// characters only.
+fn version_name(image: &Path) -> Option<String> {
+    let wide = winpipe::wide(&image.to_string_lossy());
+    let mut ignored = 0u32;
+    // SAFETY: valid NUL-terminated path and out pointer.
+    let size = unsafe { GetFileVersionInfoSizeW(wide.as_ptr(), &mut ignored) };
+    if size == 0 || size > 4 * 1024 * 1024 {
+        return None;
+    }
+    // u32 elements keep the block 4-byte aligned, as the version functions expect.
+    let mut block = vec![0u32; (size as usize).div_ceil(4)];
+    // SAFETY: `block` holds `size` bytes.
+    if unsafe { GetFileVersionInfoW(wide.as_ptr(), 0, size, block.as_mut_ptr().cast()) } == 0 {
+        return None;
+    }
+    let query = |sub: &str| -> Option<String> {
+        let sub = winpipe::wide(sub);
+        let mut ptr: *mut core::ffi::c_void = null_mut();
+        let mut len = 0u32;
+        // SAFETY: `block` is a version block; for a string value the result points into it
+        // and `len` counts characters; it is copied before `block` is dropped.
+        let ok = unsafe { VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut ptr, &mut len) };
+        if ok == 0 || ptr.is_null() || len == 0 || len as usize > size as usize / 2 {
+            return None;
+        }
+        // SAFETY: the pointer and length come from VerQueryValueW inside `block`; version
+        // strings are 2-byte aligned.
+        let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), len as usize) };
+        let end = slice.iter().position(|c| *c == 0).unwrap_or(slice.len());
+        Some(String::from_utf16_lossy(slice.get(..end)?))
+    };
+    // `\VarFileInfo\Translation` holds (language, code page) pairs of 16 bits.
+    let translation = {
+        let sub = winpipe::wide("\\VarFileInfo\\Translation");
+        let mut ptr: *mut core::ffi::c_void = null_mut();
+        let mut len = 0u32;
+        // SAFETY: as above.
+        let ok = unsafe { VerQueryValueW(block.as_ptr().cast(), sub.as_ptr(), &mut ptr, &mut len) };
+        if ok == 0 || ptr.is_null() || len < 4 {
+            return None;
+        }
+        // SAFETY: at least four bytes inside `block`.
+        let pair = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), 2) };
+        format!("{:04x}{:04x}", pair.first()?, pair.get(1)?)
+    };
+    for key in ["ProductName", "FileDescription"] {
+        if let Some(name) = query(&format!("\\StringFileInfo\\{translation}\\{key}")) {
+            let name = display_name(&name);
+            if !name.trim().is_empty() {
+                return Some(name.trim().to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// `chrome.exe` -> `chrome`: printable characters only, at most 60.
@@ -827,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn a_ninth_client_is_disconnected() {
+    fn a_ninth_client_evicts_the_oldest_idle_one() {
         let (mut server, name, _calls, _rx) = start("limit", me());
         let mut clients = Vec::new();
         for _ in 0..MAX_CLIENTS {
@@ -835,17 +1084,67 @@ mod tests {
             framing::write_message(&mut c, b"x").unwrap();
             assert!(framing::read_message(&mut c).unwrap().is_some());
             clients.push(c);
+            std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(server.client_count(), MAX_CLIENTS);
         let mut ninth = Pipe::connect(&name).unwrap();
-        let _ = framing::write_message(&mut ninth, b"x");
-        assert!(framing::read_message(&mut ninth).map_or(true, |m| m.is_none()));
-        // The others still work.
-        framing::write_message(&mut clients[0], b"x").unwrap();
-        assert!(framing::read_message(&mut clients[0]).unwrap().is_some());
+        framing::write_message(&mut ninth, b"x").unwrap();
+        assert!(framing::read_message(&mut ninth).unwrap().is_some());
+        assert_eq!(server.client_count(), MAX_CLIENTS);
+        // The one that waited longest is gone; the others still work.
+        assert!(framing::read_message(&mut clients[0]).map_or(true, |m| m.is_none()));
+        framing::write_message(&mut clients[1], b"x").unwrap();
+        assert!(framing::read_message(&mut clients[1]).unwrap().is_some());
         server.stop();
         assert_eq!(server.client_count(), 0);
-        assert!(framing::read_message(&mut clients[1]).map_or(true, |m| m.is_none()));
+        assert!(framing::read_message(&mut clients[2]).map_or(true, |m| m.is_none()));
+    }
+
+    #[test]
+    fn a_client_that_sends_nothing_is_dropped_and_a_served_one_lasts_longer() {
+        let (mut server, name, _calls, _rx) = start("idle", me());
+        server.set_idle_limits(Duration::from_millis(600), Duration::from_secs(30));
+        let mut silent = Pipe::connect(&name).unwrap();
+        let mut served = Pipe::connect(&name).unwrap();
+        framing::write_message(&mut served, b"x").unwrap();
+        assert!(framing::read_message(&mut served).unwrap().is_some());
+        let start = Instant::now();
+        // The silent client is cut off (end of file or an error), well before the long limit.
+        assert!(framing::read_message(&mut silent).map_or(true, |m| m.is_none()));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // The one that completed a request is still connected.
+        framing::write_message(&mut served, b"x").unwrap();
+        assert!(framing::read_message(&mut served).unwrap().is_some());
+        server.stop();
+    }
+
+    #[test]
+    fn eight_silent_clients_cannot_lock_out_a_ninth() {
+        let (mut server, name, _calls, _rx) = start("silent", me());
+        let silent: Vec<_> = (0..MAX_CLIENTS).map(|_| Pipe::connect(&name).unwrap()).collect();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while server.client_count() < MAX_CLIENTS && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut real = Pipe::connect(&name).unwrap();
+        framing::write_message(&mut real, b"x").unwrap();
+        assert!(framing::read_message(&mut real).unwrap().is_some());
+        drop(silent);
+        server.stop();
+    }
+
+    #[test]
+    fn the_parent_is_named_only_when_its_signature_verifies() {
+        // This test program is unsigned, and so is whatever started it.
+        assert!(!authenticode_valid(&me()));
+        let name = parent_name(std::process::id()).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned());
+        assert!(
+            name == UNKNOWN_PROCESS || name.starts_with(UNVERIFIED_PROGRAM),
+            "{name}"
+        );
+        assert_eq!(unverified("chrome.exe"), "Unverified program\nchrome");
+        assert_eq!(unverified("a\nb\u{7}.exe"), "Unverified program\nab");
+        assert_eq!(unverified(""), UNVERIFIED_PROGRAM);
     }
 
     #[test]

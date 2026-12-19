@@ -1,5 +1,5 @@
-//! Scope every write to an open clipboard. Publish the exclusion format
-//! before the text, and never clear a subsequent copy from another program.
+//! Scope every write to an open clipboard. Publish the exclusion, history and
+//! cloud formats before the text, and never clear a subsequent copy from another program.
 use super::session::{self, expired};
 use std::time::Instant;
 use windows_sys::Win32::{
@@ -20,6 +20,7 @@ impl Open {
 }
 impl Drop for Open {
     fn drop(&mut self) {
+        // SAFETY: an `Open` exists only after OpenClipboard succeeded on this thread.
         unsafe {
             CloseClipboard();
         }
@@ -67,13 +68,22 @@ impl Clipboard {
         words.extend(value.encode_utf16());
         words.push(0);
         let _guard = Open::acquire(owner)?;
+        // SAFETY: the clipboard is open (`_guard`) for this whole block; the format names are
+        // NUL-terminated wide literals; `publish` owns each memory block it hands over.
         unsafe {
             let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
-            if exclude == 0 || EmptyClipboard() == 0 {
+            // Win+V history and cloud sync honour these two (DWORD 0 = not allowed).
+            let history = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+            let cloud = RegisterClipboardFormatW(w!("CanUploadToCloudClipboard"));
+            if exclude == 0 || history == 0 || cloud == 0 || EmptyClipboard() == 0 {
                 return None;
             }
             self.0 = None;
-            if !publish(exclude, &[1, 0]) || !publish(UNICODE, &words) {
+            if !publish(exclude, &[1, 0])
+                || !publish(history, &[0, 0])
+                || !publish(cloud, &[0, 0])
+                || !publish(UNICODE, &words)
+            {
                 EmptyClipboard();
                 return None;
             }
@@ -90,11 +100,80 @@ impl Clipboard {
         let Some(_guard) = Open::acquire(owner) else {
             return;
         };
+        // SAFETY: the clipboard is open (`_guard`); these calls only read state or empty it.
         unsafe {
             if GetClipboardOwner() != owner || GetClipboardSequenceNumber() != number || EmptyClipboard() != 0
             {
                 self.0 = None;
             }
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    /// A message-only window that owns the clipboard in the test (never shown).
+    fn owner() -> HWND {
+        // SAFETY: the predefined STATIC class, no parent but HWND_MESSAGE (-3), no user data.
+        let h = unsafe {
+            CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!(""),
+                0,
+                0,
+                0,
+                0,
+                0,
+                -3isize as HWND,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!h.is_null());
+        h
+    }
+
+    fn dword_of(name: windows_sys::core::PCWSTR) -> Option<u32> {
+        // SAFETY: the clipboard is open in the caller; the locked block is at least 4 bytes
+        // for a DWORD format and is only read.
+        unsafe {
+            let format = RegisterClipboardFormatW(name);
+            if IsClipboardFormatAvailable(format) == 0 {
+                return None;
+            }
+            let h = GetClipboardData(format);
+            if h.is_null() || GlobalSize(h) < 4 {
+                return None;
+            }
+            let p = GlobalLock(h).cast::<u32>();
+            let v = p.read_unaligned();
+            GlobalUnlock(h);
+            Some(v)
+        }
+    }
+
+    #[test]
+    fn a_secret_copy_opts_out_of_history_and_cloud_sync() {
+        let window = owner();
+        let mut clipboard = Clipboard::default();
+        assert!(clipboard.copy(window, "test-secret").is_some());
+        let guard = Open::acquire(window).expect("open clipboard");
+        assert_eq!(
+            dword_of(w!("ExcludeClipboardContentFromMonitorProcessing")),
+            Some(1)
+        );
+        assert_eq!(dword_of(w!("CanIncludeInClipboardHistory")), Some(0));
+        assert_eq!(dword_of(w!("CanUploadToCloudClipboard")), Some(0));
+        drop(guard);
+        clipboard.clear(window, true);
+        // SAFETY: the window was created above and is destroyed once.
+        unsafe { DestroyWindow(window) };
     }
 }
