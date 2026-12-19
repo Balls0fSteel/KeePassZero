@@ -2,8 +2,8 @@
 //! (USB or smart card on the Mac, NFC on iOS); the adapter here checks its answer and
 //! plugs it into `kpz_hwkey`. Errors hold no content.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kpz_hwkey::{ChallengeResponse, FeatureReports, HwKeyError, OtpHidKey, REPORT_LEN, Response, Slot};
 use kpz_kdbx::secret::wipe;
@@ -136,6 +136,10 @@ fn to_ffi(e: HwKeyError) -> HardwareKeyError {
 pub struct YubiKeyOtp {
     key: OtpHidKey<Reports>,
     cancel: Arc<AtomicBool>,
+    /// How many `respond` calls are running or waiting for the process-wide exchange lock. Guards
+    /// `cancel`, so a cancel that arrives with nothing running is dropped (R3) and one that
+    /// arrives during a call cannot leak into the next.
+    in_flight: Mutex<u32>,
 }
 
 #[uniffi::export]
@@ -153,13 +157,35 @@ impl YubiKeyOtp {
         Ok(Arc::new(YubiKeyOtp {
             key: OtpHidKey::new(Reports(reports), slot, cancel.clone()),
             cancel,
+            in_flight: Mutex::new(0),
         }))
     }
 
-    /// Ends a running (or the next) wait for the key with `Cancelled`. The request is
-    /// used up by the `respond` it ends, so later calls work again.
+    /// Ends a `respond` that is running, or waiting for its turn on the key (one exchange
+    /// at a time in the whole process), with `Cancelled`. With nothing running the call
+    /// is dropped: it does not cancel the next `respond`, so a Cancel that arrives just
+    /// after the key answered is harmless. Safe from any thread.
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::SeqCst);
+        if let Ok(running) = self.in_flight.lock()
+            && *running > 0
+        {
+            self.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn set_in_flight(&self, running: bool) {
+        if let Ok(mut g) = self.in_flight.lock() {
+            *g = if running {
+                g.saturating_add(1)
+            } else {
+                g.saturating_sub(1)
+            };
+            // No request is left over: the first call starts clean, the last to finish
+            // leaves nothing for the next.
+            if (running && *g <= 1) || *g == 0 {
+                self.cancel.store(false, Ordering::SeqCst);
+            }
+        }
     }
 }
 
@@ -167,9 +193,10 @@ impl YubiKeyOtp {
 impl HardwareKey for YubiKeyOtp {
     fn respond(&self, challenge: Vec<u8>) -> Result<Vec<u8>, HardwareKeyError> {
         let mut challenge = challenge;
+        self.set_in_flight(true);
         let result = self.key.respond(&challenge);
+        self.set_in_flight(false);
         wipe(&mut challenge);
-        self.cancel.store(false, Ordering::SeqCst);
         result.map(|r| r.as_bytes().to_vec()).map_err(to_ffi)
     }
 }
