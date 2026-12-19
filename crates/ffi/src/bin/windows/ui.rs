@@ -5,8 +5,9 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
-    dbsettings, dialog, edition, fields, genbox, groups, hello, history, instances, modal, newdb, passgen,
-    saving::{self, Change, FIELDS, Failure, Flush, KeyChange, Target, Write},
+    dbsettings, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances, modal, newdb,
+    passgen,
+    saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
     watch::Watch,
@@ -85,6 +86,13 @@ const HELLO: usize = 143;
 const HELLO_FORGET: usize = 144;
 const BROWSER: usize = 145;
 const STORE_GUIDE: usize = 146;
+/// The "Use a hardware key" box on the unlock screen, its key and slot lists, Refresh, and the
+/// Cancel that ends a wait for the key during a save.
+const HW_CHECK: usize = 147;
+const HW_KEYS: usize = 148;
+const HW_SLOT: usize = 149;
+const HW_REFRESH: usize = 150;
+const HW_CANCEL: usize = 151;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -176,6 +184,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | NEW_WINDOW
                         | SETTINGS
                         | BROWSER
+                        | HW_CHECK
+                        | HW_REFRESH
+                        | HW_CANCEL
                 ))
             {
                 send(hwnd, Action::Command(id));
@@ -275,6 +286,26 @@ impl Control {
     fn reset(self) {
         self.message(LB_RESETCONTENT, 0, 0);
     }
+    /// A check box is ticked.
+    fn checked(self) -> bool {
+        self.message(BM_GETCHECK, 0, 0) == 1
+    }
+    fn set_checked(self, on: bool) {
+        self.message(BM_SETCHECK, usize::from(on), 0);
+    }
+    /// The chosen line of a drop-down list.
+    fn choice(self) -> Option<usize> {
+        usize::try_from(self.message(CB_GETCURSEL, 0, 0)).ok()
+    }
+    fn pick(self, index: usize) {
+        self.message(CB_SETCURSEL, index, 0);
+    }
+    fn drop_reset(self) {
+        self.message(CB_RESETCONTENT, 0, 0);
+    }
+    fn drop_add(self, text: &str) {
+        self.message(CB_ADDSTRING, 0, wide(text).as_ptr() as isize);
+    }
     fn add(self, s: &str) -> bool {
         self.message(LB_ADDSTRING, 0, wide(s).as_ptr() as isize) >= 0
     }
@@ -304,6 +335,12 @@ struct Window {
     unlock: Control,
     hello: Control,
     hello_forget: Control,
+    hw_check: Control,
+    hw_keys: Control,
+    hw_slot: Control,
+    hw_refresh: Control,
+    hw_note: Control,
+    hw_cancel: Control,
     cancel: Control,
     lock: Control,
     find: Control,
@@ -387,6 +424,14 @@ struct Window {
     hello_slot: Option<Arc<Mutex<Option<hello::Armed>>>>,
     /// The session secret, so a save can refresh the Hello file without a second gesture.
     hello_session: Option<hello::Armed>,
+    /// The YubiKeys found when the list was last refreshed, in list order.
+    hw_found: Vec<hwkey::KeyInfo>,
+    /// The key this window's open database is protected by (device and slot), if any.
+    key_device: Option<hwkey::Key>,
+    /// The key an unlock, create or key change in flight is using; adopted when it succeeds.
+    pending_key: Option<hwkey::Key>,
+    /// What a master key change in flight leaves of the hardware key (`None`: unchanged).
+    hw_after: Option<Option<hwkey::Key>>,
     /// A Hello file being made after a password unlock (the prompt waits on a worker).
     hello_job: Option<mpsc::Receiver<Result<hello::Armed, hello::Fail>>>,
     vault: Option<Arc<Vault>>,
@@ -649,6 +694,27 @@ impl Window {
                 unlock: button!(UNLOCK, "Unlock"),
                 hello: button!(HELLO, "Unlock with Windows Hello"),
                 hello_forget: button!(HELLO_FORGET, "Forget Windows Hello"),
+                hw_check: child(
+                    w!("BUTTON"),
+                    HW_CHECK,
+                    "Use a hardware key (YubiKey)",
+                    WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+                ),
+                hw_keys: child(
+                    w!("COMBOBOX"),
+                    HW_KEYS,
+                    "",
+                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+                ),
+                hw_slot: child(
+                    w!("COMBOBOX"),
+                    HW_SLOT,
+                    "",
+                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+                ),
+                hw_refresh: button!(HW_REFRESH, "Refresh"),
+                hw_note: label!(""),
+                hw_cancel: button!(HW_CANCEL, "Cancel key wait"),
                 cancel: button!(CANCEL, "Cancel"),
                 find_label: label!("Search"),
                 find: child(w!("EDIT"), FIND, "", edit),
@@ -740,6 +806,10 @@ impl Window {
                 hello_offer: false,
                 hello_slot: None,
                 hello_session: None,
+                hw_found: Vec::new(),
+                key_device: None,
+                pending_key: None,
+                hw_after: None,
                 hello_job: None,
                 vault: None,
                 link: browser_ui::Link::new(browser_ui::global()),
@@ -757,6 +827,10 @@ impl Window {
                 return None;
             }
             window.title.message(WM_SETFONT, heading as usize, 0);
+            for name in hwkey::SLOT_NAMES {
+                window.hw_slot.drop_add(name);
+            }
+            window.hw_slot.pick(0);
             window.pass.message(EM_SETLIMITTEXT, 65535, 0);
             window.find.message(EM_SETLIMITTEXT, 1024, 0);
             window.tags.message(EM_SETLIMITTEXT, 4096, 0);
@@ -848,9 +922,20 @@ impl Window {
         for c in [self.open, self.key, self.pass, self.unlock] {
             c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
         }
-        let hello = self.hello_offer && !unlocked && !busy && !emergency;
+        let hw_on = self.hw_check.checked();
+        let hello = self.hello_offer && !unlocked && !busy && !emergency && !hw_on;
         self.hello.show(hello);
         self.hello_forget.show(hello);
+        // The hardware key choice: the box always, its lists once it is ticked.
+        let hw_screen = !unlocked && !emergency;
+        self.hw_check.show(hw_screen);
+        self.hw_check.enable(!busy && self.path.is_some());
+        for c in [self.hw_keys, self.hw_slot, self.hw_refresh, self.hw_note] {
+            c.show(hw_screen && hw_on);
+            c.enable(!busy);
+        }
+        // Cancel for a wait on the key during a save (Cancel on the unlock screen locks).
+        self.hw_cancel.show(unlocked && writing && self.key_in_use());
         self.cancel.show(self.pending.is_some());
         for c in [self.recent_label, self.recent, self.recent_clear] {
             c.show(!unlocked && !busy && !emergency);
@@ -927,6 +1012,7 @@ impl Window {
             place(self.generate, x + 530, 72 + 46 * 3, 110, 33);
             place(self.strength, x + 170, 72 + 46 * 3 + 36, 470, 26);
             place(self.discard, x + 308, h - 103, 150, 38);
+            place(self.hw_cancel, x + 308, h - 103, 150, 38);
             place(self.save, x + 470, h - 103, 170, 38);
             place(self.status, x, h - 56, 640, 52);
         } else if unlocked {
@@ -968,10 +1054,14 @@ impl Window {
             for (i, c) in [self.user, self.password, self.code].into_iter().enumerate() {
                 place(c, b, h - 188 + i as i32 * 44, w - b - 22, 36);
             }
-            place(self.status, 22, h - 40, w - 44, 32);
+            let cancel_room = if writing && self.key_in_use() { 200 } else { 0 };
+            place(self.hw_cancel, w - 222, h - 42, 200, 34);
+            place(self.status, 22, h - 40, w - 44 - cancel_room, 32);
         } else {
             let x = (w - 440) / 2;
-            let y = ((h - 584) / 2).max(8);
+            // The hardware key row (and its lists, once ticked) push the rest down.
+            let off = 36 + if hw_on { 66 } else { 0 };
+            let y = ((h - 584 - off) / 2).max(8);
             place(self.title, x, y, 440, 44);
             place(self.open, x, y + 60, 162, 36);
             place(self.file, x + 178, y + 67, 262, 28);
@@ -979,18 +1069,29 @@ impl Window {
             place(self.pass, x, y + 150, 440, 36);
             place(self.key, x, y + 204, 210, 38);
             place(self.unlock, x + 230, y + 204, 210, 38);
-            place(self.hello, x, y + 256, 270, 36);
-            place(self.hello_forget, x + 280, y + 256, 160, 36);
-            place(self.status, x, y + 306, 440, 52);
-            place(self.recover, x, y + 360, 210, 36);
+            place(self.hw_check, x, y + 250, 440, 28);
+            place(self.hw_keys, x, y + 284, 230, 200);
+            place(self.hw_slot, x + 240, y + 284, 130, 200);
+            place(self.hw_refresh, x + 380, y + 283, 60, 30);
+            place(self.hw_note, x, y + 318, 440, 26);
+            place(self.hello, x, y + 256 + off, 270, 36);
+            place(self.hello_forget, x + 280, y + 256 + off, 160, 36);
+            place(self.status, x, y + 306 + off, 440, 52);
+            place(self.recover, x, y + 360 + off, 210, 36);
             if emergency {
                 place(self.export, x, y + 120, 440, 48);
             }
-            place(self.cancel, x + 230, y + 360, 210, 36);
-            place(self.new_db, x + 230, y + 360, 210, 36);
-            place(self.recent_label, x, y + 410, 440, 24);
-            place(self.recent, x, y + 436, 440, 100);
-            place(self.recent_clear, x, y + 542, 210, 32);
+            place(self.cancel, x + 230, y + 360 + off, 210, 36);
+            place(self.new_db, x + 230, y + 360 + off, 210, 36);
+            place(self.recent_label, x, y + 410 + off, 440, 24);
+            place(self.recent, x, y + 436 + off, 440, if hw_on { 70 } else { 100 });
+            place(
+                self.recent_clear,
+                x,
+                y + 542 + off - if hw_on { 30 } else { 0 },
+                210,
+                32,
+            );
         }
     }
     /// Show the recent list from the shared settings.
@@ -1026,15 +1127,20 @@ impl Window {
         if !recovering {
             self.remember(&path);
         }
-        self.set_path(Some(path));
+        self.set_path(Some(path.clone()));
         self.key_path = None;
         self.key.set("Add key file…");
+        self.apply_hardware_memory(&path);
         self.status.set(&edition::with_recovery_note(
             "Use a password, a key file, or both.",
             recovering && edition::packaged(),
         ));
         self.layout();
-        if self.hello_offer {
+        if self.hw_check.checked() {
+            self.status
+                .set("Plug in your YubiKey, then enter the password, key file, or both. Touch the key if it blinks.");
+            self.pass.focus();
+        } else if self.hello_offer {
             self.status
                 .set("Use Windows Hello, or a password, a key file, or both.");
             self.hello.focus();
@@ -1131,6 +1237,147 @@ impl Window {
                 .as_deref()
                 .zip(hello::Store::standard())
                 .is_some_and(|(path, store)| store.offered(path, hello::now()));
+    }
+
+    /// Look for YubiKeys and show them. Called when the box is ticked, on Refresh, and before
+    /// an unlock: the HID system is never touched while the box is off.
+    fn refresh_keys(&mut self) {
+        let before = self
+            .hw_keys
+            .choice()
+            .and_then(|i| self.hw_found.get(i))
+            .map(|k| k.id.clone());
+        self.hw_found = hwkey::bus().list();
+        self.hw_keys.drop_reset();
+        for key in &self.hw_found {
+            self.hw_keys.drop_add(&key.name);
+        }
+        let at = before
+            .and_then(|id| self.hw_found.iter().position(|k| k.id == id))
+            .unwrap_or(0);
+        if !self.hw_found.is_empty() {
+            self.hw_keys.pick(at);
+        }
+        self.hw_note.set(if self.hw_found.is_empty() {
+            hwkey::NONE_FOUND
+        } else if self.hello_offer {
+            hwkey::NO_HELLO
+        } else {
+            ""
+        });
+    }
+
+    /// The box was ticked or cleared.
+    fn toggle_hardware_key(&mut self) {
+        if self.hw_check.checked() {
+            self.refresh_keys();
+            self.status.set(if self.hello_offer {
+                hwkey::NO_HELLO
+            } else {
+                "Plug in your YubiKey. It is asked once when you unlock."
+            });
+        } else {
+            self.hw_note.set("");
+        }
+        self.layout();
+    }
+
+    /// The key and slot chosen on the unlock screen, opened for use.
+    fn open_chosen_key(&mut self) -> Result<hwkey::Key, &'static str> {
+        self.refresh_keys();
+        let slot = hwkey::slot_of(self.hw_slot.choice().unwrap_or(0));
+        let info = hwkey::pick(&self.hw_found, self.hw_keys.choice())?.clone();
+        hwkey::Key::open(hwkey::bus().as_ref(), &info.id, slot)
+    }
+
+    /// Set the box and slot from what is remembered for `path` (the HID system is touched
+    /// only for a database that was unlocked with a key).
+    fn apply_hardware_memory(&mut self, path: &std::path::Path) {
+        match settings::current().hardware_key_slot(path) {
+            Some(slot) => {
+                self.hw_check.set_checked(true);
+                self.hw_slot.pick(hwkey::index_of(slot));
+                self.refresh_keys();
+            }
+            None => {
+                self.hw_check.set_checked(false);
+                self.hw_slot.pick(0);
+                self.hw_note.set("");
+            }
+        }
+    }
+
+    /// Remember (or forget) that the open database uses `key`, per database, only while
+    /// recent files are remembered. Only a path and a slot number are kept.
+    fn remember_key(&mut self, key: Option<&hwkey::Key>) {
+        let Some(path) = self.path.clone() else { return };
+        let had = settings::current().hardware_key_slot(&path);
+        let now = key.map(|k| k.slot);
+        if had != now {
+            let _ = settings::update(|s| s.record_hardware_key(&path, now));
+        }
+    }
+
+    /// A hardware key is part of what this window is saving or has open.
+    fn key_in_use(&self) -> bool {
+        self.key_device.is_some() || self.pending_key.is_some()
+    }
+
+    /// End a wait for the hardware key (the Cancel button, a lock or a close). The save that
+    /// waits fails with "Cancelled" and keeps the edits. Safe when nothing waits.
+    fn cancel_key_wait(&self) {
+        if let Some(key) = &self.key_device {
+            key.device.cancel();
+        }
+        if let Some(key) = &self.pending_key {
+            key.device.cancel();
+        }
+    }
+
+    /// The vault a worker saves from: a snapshot, or for a hardware-key vault (which cannot
+    /// be copied) the vault itself, once browser requests are held back.
+    fn write_copy(&mut self, vault: &Arc<Vault>, forced: bool) -> Result<Arc<Vault>, Snap> {
+        if !saving::is_keyed(vault) {
+            return if forced {
+                self.link.snapshot_forced(vault)
+            } else {
+                self.link.snapshot(vault)
+            };
+        }
+        let quiet = if forced {
+            self.link.stop_requests();
+            true
+        } else {
+            self.link.quiesce(std::time::Duration::from_millis(1500))
+        };
+        if quiet { Ok(vault.clone()) } else { Err(Snap::Busy) }
+    }
+
+    /// A save is running on a hardware-key vault (edited in place): wait for it to end before
+    /// the session is wiped under it. `cancel_wait` first ends a wait for a touch, so a lock
+    /// never waits for the key. Returns whether the worker ended in time.
+    fn settle_write(&mut self, cancel_wait: bool) -> bool {
+        if self.key_device.is_none() || self.writing.is_none() {
+            return true;
+        }
+        if cancel_wait {
+            self.cancel_key_wait();
+        }
+        let result = self
+            .writing
+            .as_ref()
+            .map(|rx| rx.recv_timeout(std::time::Duration::from_secs(30)));
+        match result {
+            Some(Ok(result)) => {
+                self.complete(result);
+                true
+            }
+            Some(Err(mpsc::RecvTimeoutError::Disconnected)) => {
+                self.complete(Err(Failure::Unstaged("Save interrupted. Check recovery copies.")));
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Unlock with Windows Hello: the gesture, then the quick-unlock open, on a worker.
@@ -1294,6 +1541,15 @@ impl Window {
         self.link.stop_requests();
         self.link.quiesce(browser_ui::LOCK_QUIET);
         self.retry_sync = None;
+        // A save that waits for a touch ends now (the key is never waited for), and a hardware
+        // key database, which is saved in place, finishes its worker before anything is wiped.
+        self.cancel_key_wait();
+        let was_writing = self.writing.is_some();
+        self.settle_write(true);
+        if was_writing && self.vault.is_none() {
+            // The save that ended locked the window itself (and said why).
+            return;
+        }
         if self.emergency.is_some() {
             if self.closing {
                 self.closing = false;
@@ -1336,6 +1592,16 @@ impl Window {
             self.unstaged(message);
             return;
         }
+        // The draft of an open form (no key needed) is written before the vault is wiped.
+        let had_vault = self.vault.is_some();
+        if self.writing.is_some() && !self.settle_write(false) {
+            self.unstaged("The save did not end in time.");
+            return;
+        }
+        if had_vault && self.vault.is_none() {
+            // The draft's own result locked the window.
+            return;
+        }
         // The worker owns an independent snapshot. Wipe the interactive
         // session now, including while encryption or a merge is running.
         self.finish_lock();
@@ -1361,6 +1627,10 @@ impl Window {
         self.hello_session = None;
         self.hello_job = None;
         self.link.detach();
+        self.cancel_key_wait();
+        self.key_device = None;
+        self.pending_key = None;
+        self.hw_after = None;
         if let Some(v) = self.vault.take() {
             v.lock();
         }
@@ -1388,22 +1658,45 @@ impl Window {
 
     fn start(&mut self) {
         let Some(path) = self.path.clone() else { return };
+        // The key first: a missing key leaves what was typed in place.
+        let hardware = if self.hw_check.checked() {
+            match self.open_chosen_key() {
+                Ok(key) => Some(key),
+                Err(text) => {
+                    self.status.set(text);
+                    self.layout();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let input = self.pass.input();
         self.wipe_pass();
         let Some(mut input) = input else {
             self.status.set("Cannot read password.");
             return;
         };
-        let password = if input.is_empty() && self.key_path.is_some() {
+        // With a hardware key the key can be the whole protection: a blank password is fine.
+        let password = if input.is_empty() && (self.key_path.is_some() || hardware.is_some()) {
             None
         } else {
             Some(SecretBytes::new(std::mem::take(&mut *input).into_bytes()))
         };
         self.hello_slot = None;
-        match Pending::start(path, self.key_path.clone(), password) {
+        let started = match &hardware {
+            Some(key) => Pending::start_with_key(path, self.key_path.clone(), password, key.device.clone()),
+            None => Pending::start(path, self.key_path.clone(), password),
+        };
+        match started {
             Ok(worker) => {
                 self.pending = Some(worker);
-                self.status.set("Unlocking…");
+                self.pending_key = hardware;
+                self.status.set(if self.pending_key.is_some() {
+                    "Unlocking… Touch your key if it blinks."
+                } else {
+                    "Unlocking…"
+                });
                 self.layout();
                 self.cancel.focus();
             }
@@ -1474,6 +1767,7 @@ impl Window {
         };
         self.pending = None;
         let quick = self.hello_slot.take();
+        let used_key = self.pending_key.take();
         match result {
             Err(e) => {
                 self.status.set(e);
@@ -1485,6 +1779,12 @@ impl Window {
                 self.identity = Some(opened.identity.clone());
                 self.link.attach(&opened.vault);
                 self.vault = Some(opened.vault.clone());
+                // A database made or opened with a hardware key is remembered as one (its
+                // path and slot only), so the box is ticked for it next time.
+                if !self.recovering {
+                    self.remember_key(used_key.as_ref());
+                }
+                self.key_device = used_key;
                 match quick {
                     Some(slot) => {
                         self.hello_session = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -1494,7 +1794,7 @@ impl Window {
                 if !self.recovering
                     && let (Some(path), Some(folder)) = (self.path.clone(), self.backups.clone())
                     && opened.vault.info().is_ok_and(|info| !info.needs_upgrade)
-                    && let Ok(snapshot) = self.link.snapshot(&opened.vault)
+                    && let Ok(snapshot) = self.write_copy(&opened.vault, false)
                 {
                     let (tx, rx) = mpsc::channel();
                     if std::thread::Builder::new()
@@ -1505,8 +1805,11 @@ impl Window {
                     {
                         self.writing = Some(rx);
                         self.layout();
-                        self.status
-                            .set("Checking the previous session and conflict copies…");
+                        self.status.set(if self.key_device.is_some() {
+                            "Checking the previous session and conflict copies… Touch your key if it blinks."
+                        } else {
+                            "Checking the previous session and conflict copies…"
+                        });
                     } else {
                         self.complete(Err(Failure::Resume));
                     }
@@ -1526,7 +1829,7 @@ impl Window {
 
     fn sync_change(&mut self, revision: saving::Revision, manual: Option<PathBuf>) {
         let vault = self.vault.clone();
-        let snapshot = match vault.map(|v| self.link.snapshot(&v)) {
+        let snapshot = match vault.map(|v| self.write_copy(&v, false)) {
             Some(Ok(snapshot)) => snapshot,
             // A browser request is still inside: never lock for that. The gate stays paused,
             // so nothing new enters; ask again on the next tick, for a while.
@@ -1566,7 +1869,11 @@ impl Window {
         }
         self.writing = Some(rx);
         self.layout();
-        self.status.set("Checking changes from disk…");
+        self.status.set(if self.key_device.is_some() {
+            "Checking changes from disk… Touch your key if it blinks."
+        } else {
+            "Checking changes from disk…"
+        });
     }
 
     /// Watch the file again from a revision that was not applied (the check is tried later).
@@ -1598,14 +1905,14 @@ impl Window {
             upgrade: false,
             draft_only: upgrade_needed,
         };
-        let snapshot = match self.link.snapshot(&vault) {
+        let snapshot = match self.write_copy(&vault, false) {
             Ok(snapshot) => snapshot,
             // Never drop an edit for a busy gate: when locking, stage what the vault holds
             // now in Recover (the gate is shut and the vault is about to be wiped); when
             // not, the live check asks again on the next tick.
             Err(Snap::Busy) if locking => {
                 request.draft_only = true;
-                self.link.snapshot_forced(&vault).map_err(|_| saving::FAILED)?
+                self.write_copy(&vault, true).map_err(|_| saving::FAILED)?
             }
             Err(Snap::Busy) => return Err(BROWSER_BUSY),
             Err(Snap::Failed) => return Err(saving::FAILED),
@@ -1624,7 +1931,11 @@ impl Window {
         self.writing = Some(rx);
         self.browser_flush = true;
         self.layout();
-        self.status.set("Saving changes made from the browser…");
+        self.status.set(if self.key_device.is_some() {
+            "Saving changes made from the browser… Touch your key if it blinks."
+        } else {
+            "Saving changes made from the browser…"
+        });
         Ok(())
     }
 
@@ -1997,9 +2308,17 @@ impl Window {
             return;
         }
         let (path, key) = (request.path.clone(), request.key.key.path());
-        match Pending::spawn(move |token| newdb::create(request, token)) {
+        let hardware = request.hardware.clone();
+        match Pending::spawn_keyed(hardware.as_ref().map(|k| k.device.clone()), move |token| {
+            newdb::create(request, token)
+        }) {
             Ok(worker) => {
                 self.pending = Some(worker);
+                self.hw_check.set_checked(hardware.is_some());
+                if let Some(k) = &hardware {
+                    self.hw_slot.pick(hwkey::index_of(k.slot));
+                }
+                self.pending_key = hardware;
                 self.recovering = false;
                 self.wipe_pass();
                 self.file
@@ -2012,7 +2331,11 @@ impl Window {
                     "Add key file…"
                 });
                 self.key_path = key;
-                self.status.set("Creating the database…");
+                self.status.set(if self.pending_key.is_some() {
+                    "Creating the database… Touch your key if it blinks."
+                } else {
+                    "Creating the database…"
+                });
                 self.layout();
                 self.cancel.focus();
             }
@@ -2035,20 +2358,16 @@ impl Window {
         }
         let (change, done, rekey) = match choice {
             0 => {
-                if vault.uses_hardware_key().unwrap_or(true) {
-                    return Err(
-                        "This database uses a hardware key. Changing its master key is not supported yet.",
-                    );
-                }
-                let Some(request) = newdb::ask_key(self.root) else {
+                let keyed = vault.uses_hardware_key().map_err(|_| saving::FAILED)?;
+                let Some(answer) = newdb::ask_key(self.root, keyed) else {
                     return Ok(());
                 };
-                let (credentials, key_path) = newdb::credentials(request)?;
-                (
-                    Change::Key(KeyChange(credentials)),
-                    "Master key changed.",
-                    Some(key_path),
-                )
+                // The form ran a nested message loop: re-check before going on.
+                if self.vault.is_none() || self.writing.is_some() || self.editing.is_some() {
+                    return Ok(());
+                }
+                self.upgrade_consent(&info)?;
+                return self.change_key(answer.request, answer.hardware, info.needs_upgrade);
             }
             1 => {
                 let current = dbsettings::Current {
@@ -2087,6 +2406,49 @@ impl Window {
         };
         self.upgrade_consent(&info)?;
         self.save_database_change(change, done, rekey, info.needs_upgrade)
+    }
+
+    /// Save a new master key, with what the Change master key form chose about the hardware
+    /// key. A key that stays or goes is applied to the open vault itself (it cannot be
+    /// copied); the key is asked at the change and again when the database is written.
+    fn change_key(
+        &mut self,
+        request: newdb::KeyRequest,
+        plan: newdb::HwPlan,
+        upgrade: bool,
+    ) -> saving::Result<()> {
+        let (credentials, key_path) = newdb::credentials(request)?;
+        let mut hw_after = None;
+        let change = match plan {
+            newdb::HwPlan::Nothing => Change::Key(KeyChange(credentials)),
+            newdb::HwPlan::Add(key) | newdb::HwPlan::Replace(key) => {
+                let device = Some(key.device.clone());
+                self.pending_key = Some(key.clone());
+                hw_after = Some(Some(key));
+                Change::HwKey(HwKeyChange { credentials, device })
+            }
+            newdb::HwPlan::Keep => {
+                let key = self.key_device.clone().ok_or(saving::FAILED)?;
+                Change::HwKey(HwKeyChange {
+                    credentials,
+                    device: Some(key.device),
+                })
+            }
+            newdb::HwPlan::Remove => {
+                hw_after = Some(None);
+                Change::HwKey(HwKeyChange {
+                    credentials,
+                    device: None,
+                })
+            }
+        };
+        let started = self.save_database_change(change, "Master key changed.", Some(key_path), upgrade);
+        if self.writing.is_some() {
+            self.hw_after = hw_after;
+        } else {
+            self.pending_key = None;
+        }
+        started
     }
 
     /// Start the save of a database-level change. `rekey` is the key file the
@@ -2715,14 +3077,15 @@ impl Window {
 
     /// Hand a request and a private snapshot to the save worker.
     fn spawn_write(&mut self, request: Write) -> saving::Result<()> {
+        let draft_only = request.draft_only;
         let vault = self.vault.clone().ok_or(saving::FAILED)?;
-        let snapshot = match self.link.snapshot(&vault) {
+        let snapshot = match self.write_copy(&vault, false) {
             Ok(snapshot) => snapshot,
             // A lock is staging the open form as a draft and a request still has not left:
             // stage what the vault holds now rather than lose the form (the gate is shut and
             // the vault is about to be wiped).
             Err(Snap::Busy) if request.draft_only => {
-                self.link.snapshot_forced(&vault).map_err(|_| saving::FAILED)?
+                self.write_copy(&vault, true).map_err(|_| saving::FAILED)?
             }
             Err(Snap::Busy) => {
                 // The edit stays in the form; the gate is open again for the next try.
@@ -2744,7 +3107,11 @@ impl Window {
         self.watch = None;
         self.writing = Some(rx);
         self.layout();
-        self.status.set("Encrypting and verifying…");
+        self.status.set(if self.key_device.is_some() && !draft_only {
+            "Encrypting and verifying… Touch your key if it blinks."
+        } else {
+            "Encrypting and verifying…"
+        });
         Ok(())
     }
 
@@ -2755,7 +3122,7 @@ impl Window {
         // it: a request that entered the old vault now would be told "done" and be lost.
         // The gate also stays shut where the window locks below (`finish_lock` retires it).
         let keeps_vault = match &result {
-            Err(Failure::Resume) => self.vault.is_some(),
+            Err(Failure::Resume | Failure::Device(_)) => self.vault.is_some(),
             Err(Failure::Unstaged(_)) => self.structural.is_some() && self.vault.is_some(),
             _ => false,
         };
@@ -2763,6 +3130,8 @@ impl Window {
         let browser = std::mem::take(&mut self.browser_flush);
         let structural = self.structural.take();
         let rekey = self.rekey.take();
+        let hw_after = self.hw_after.take();
+        self.pending_key = None;
         let background = self.editing.is_none();
         if !background {
             self.last = Instant::now();
@@ -2771,6 +3140,14 @@ impl Window {
             Ok(saved) => {
                 // The next unlock needs the new key file, even if the window locked meanwhile.
                 let rekeyed = rekey.is_some() && !saved.draft_kept;
+                // A key added, replaced or removed with the master key stays as it was set.
+                if let Some(after) = hw_after
+                    && !saved.draft_kept
+                    && self.vault.is_some()
+                {
+                    self.remember_key(after.as_ref());
+                    self.key_device = after;
+                }
                 if let Some(key) = rekey
                     && !saved.draft_kept
                 {
@@ -2848,7 +3225,14 @@ impl Window {
                 self.identity = Some(saved.opened.identity);
                 // The browser's connections follow the new vault, not the old one.
                 self.link.attach(&saved.opened.vault);
-                if let Some(old) = self.vault.replace(saved.opened.vault) {
+                // A hardware-key vault is saved in place: the old and the new are one vault.
+                let same = self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|v| Arc::ptr_eq(v, &saved.opened.vault));
+                if let Some(old) = self.vault.replace(saved.opened.vault)
+                    && !same
+                {
                     old.lock();
                 }
                 self.hello_after_save(rekeyed);
@@ -2905,6 +3289,33 @@ impl Window {
             Err(Failure::Stored(message)) => {
                 self.finish_lock();
                 self.status.set(message);
+            }
+            // The hardware key could not be used. Nothing was written and nothing is lost:
+            // the edit stays in the form (or the vault keeps the change), and the user can
+            // plug the key in and try again.
+            Err(Failure::Device(message)) => {
+                if self.vault.is_none() {
+                    self.finish_lock();
+                    self.status.set(message);
+                    return;
+                }
+                if let Some(vault) = self.vault.clone()
+                    && browser
+                {
+                    // Do not ask for the key again every tick: the next change or a lock tries.
+                    self.link.flush_refused(&vault);
+                }
+                self.layout();
+                self.status
+                    .set(&if background && structural.is_none() && !browser {
+                        format!("{message} Lock and unlock to check the file for changes again.")
+                    } else if structural.is_some() {
+                        format!("{message} The change was not saved.")
+                    } else if browser {
+                        format!("{message} The browser's changes are not saved yet.")
+                    } else {
+                        format!("{message} Your edit is still open: plug in the key and choose Save again.")
+                    });
             }
             // A refused group or placement change holds no draft: the session
             // is unchanged, so say why and stay unlocked.
@@ -2981,6 +3392,10 @@ impl Window {
     fn command(&mut self, id: usize) {
         if id == LOCK || id == CANCEL {
             self.lock();
+            return;
+        }
+        if id == HW_CANCEL {
+            self.cancel_key_wait();
             return;
         }
         match id {
@@ -3141,6 +3556,11 @@ impl Window {
                     self.pass.focus();
                 }
                 UNLOCK => self.start(),
+                HW_CHECK => self.toggle_hardware_key(),
+                HW_REFRESH => {
+                    self.refresh_keys();
+                    self.layout();
+                }
                 HELLO => self.start_hello(),
                 HELLO_FORGET => self.forget_hello(),
                 _ => {}
@@ -3202,6 +3622,7 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
+        self.cancel_key_wait();
         if let Some(v) = self.vault.take() {
             v.lock();
         }
@@ -4048,6 +4469,7 @@ mod tests {
                 password: password("first pass"),
                 key: newdb::KeyChoice::None,
             },
+            hardware: None,
         });
         wait(&mut window)?;
         let vault = window.vault.clone().ok_or("created database did not open")?;
@@ -4954,6 +5376,379 @@ mod tests {
             "the edit the browser was told succeeded is on disk"
         );
         hub.stop();
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ hardware keys
+
+    use crate::hwkey::fake::Fake;
+    use std::sync::atomic::Ordering as AtomicOrdering;
+
+    type Failed = Box<dyn std::error::Error>;
+
+    /// A window on a new keyed database (password `pw`, key in slot 2 of the fake bus).
+    fn keyed_window(dir: &Scratch, bus: &Arc<Fake>) -> Result<(Window, PathBuf), Failed> {
+        hwkey::set_test_bus(Some(bus.clone()));
+        let path = dir.0.join("keyed.kdbx");
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        newdb::create(
+            newdb::Request {
+                path: path.clone(),
+                name: "Keyed".into(),
+                key: newdb::KeyRequest {
+                    password: Some(SecretBytes::new(b"pw".to_vec())),
+                    key: newdb::KeyChoice::None,
+                },
+                hardware: Some(key),
+            },
+            Arc::new(kpz_ffi::CancelToken::new()),
+        )?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.backups = Some(dir.0.join("backups"));
+        window.choose_path(path.clone(), false);
+        Ok((window, path))
+    }
+
+    fn unlock_keyed(window: &mut Window, password: &str) -> Result<(), Failed> {
+        window.hw_check.set_checked(true);
+        window.command(HW_CHECK);
+        window.pass.set(password);
+        window.command(UNLOCK);
+        wait(window)?;
+        if window.vault.is_none() {
+            return Err(format!("not unlocked: {:?}", window.status.input().map(|s| s.to_string())).into());
+        }
+        Ok(())
+    }
+
+    /// A control that the layout shows (the test windows themselves stay hidden).
+    fn shown(control: Control) -> bool {
+        // SAFETY: a plain read of a child window's style on the UI thread.
+        unsafe { GetWindowLongW(control.0, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+    }
+
+    fn status_has(window: &Window, text: &str) -> bool {
+        window.status.input().is_some_and(|s| s.contains(text))
+    }
+
+    fn entry_titles(window: &Window) -> Result<Vec<String>, Failed> {
+        let vault = window.vault.as_ref().ok_or("no vault")?;
+        Ok(vault
+            .entries(String::new(), kpz_ffi::SearchOptions::default())?
+            .into_iter()
+            .filter_map(|e| e.title)
+            .collect())
+    }
+
+    /// Tick until `done`, or fail after `secs`.
+    fn tick_for(window: &mut Window, secs: u64, done: impl Fn(&Window) -> bool) -> Result<(), Failed> {
+        let start = Instant::now();
+        while !done(window) {
+            if start.elapsed() > Duration::from_secs(secs) {
+                return Err("timeout".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            window.tick();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_hardware_key_unlocks_is_remembered_and_the_bus_is_touched_only_on_request()
+    -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, path) = keyed_window(&dir, &bus)?;
+        // Nothing is remembered yet: the box is off and the HID bus has not been looked at.
+        assert!(!window.hw_check.checked());
+        assert_eq!(bus.listed.load(AtomicOrdering::SeqCst), 0);
+        window.hw_check.set_checked(true);
+        window.command(HW_CHECK);
+        assert_eq!(window.hw_found.len(), 1);
+        assert!(bus.listed.load(AtomicOrdering::SeqCst) > 0);
+        // A wrong password with the key present is the plain wrong-key message.
+        window.pass.set("wrong");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.vault.is_none() && status_has(&window, "Cannot unlock"));
+        window.pass.set("pw");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("the key did not unlock it")?;
+        assert!(vault.uses_hardware_key()? && window.key_device.as_ref().is_some_and(|k| k.slot == 2));
+        assert_eq!(settings::current().hardware_key_slot(&path), Some(2));
+        // Windows Hello is not offered for it (D23, D15): no material, so no Hello file.
+        assert!(hello::material_of(&vault).is_none());
+        window.lock();
+        assert!(window.key_device.is_none() && window.vault.is_none());
+        // Choosing the file again sets the box and the slot from the remembered choice.
+        window.hw_check.set_checked(false);
+        window.hw_slot.pick(1);
+        window.choose_path(path.clone(), false);
+        assert!(window.hw_check.checked() && window.hw_slot.choice() == Some(0));
+        let _ = settings::update(|s| s.record_hardware_key(&path, None));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_no_key_is_said_plainly_and_a_wait_for_a_touch_can_be_cancelled() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, _) = keyed_window(&dir, &bus)?;
+        window.hw_check.set_checked(true);
+        window.command(HW_CHECK);
+        bus.unplug_all();
+        window.command(HW_REFRESH);
+        assert!(window.hw_found.is_empty());
+        assert_eq!(
+            window.hw_note.input().map(|s| s.to_string()).as_deref(),
+            Some(hwkey::NONE_FOUND)
+        );
+        // Unlock says so, starts nothing and keeps what was typed.
+        window.pass.set("pw");
+        window.command(UNLOCK);
+        assert!(window.pending.is_none() && status_has(&window, hwkey::NONE_FOUND));
+        assert!(window.pass.input().is_some_and(|p| p.as_str() == "pw"));
+        // A key that waits for a touch: Cancel ends it at once and the window is clean.
+        bus.plug_in_all();
+        bus.plug().wait_for_touch();
+        window.command(UNLOCK);
+        assert!(window.pending.is_some() && status_has(&window, "Touch your key"));
+        tick_for(&mut window, 10, |_| bus.calls() > 0)?;
+        let started = Instant::now();
+        window.command(CANCEL);
+        assert!(window.pending.is_none() && window.vault.is_none() && window.pending_key.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_save_asks_the_key_and_a_missing_key_keeps_the_edit_open() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, path) = keyed_window(&dir, &bus)?;
+        unlock_keyed(&mut window, "pw")?;
+        window.command(NEW);
+        type_field(&window, 0, "First")?;
+        let before = bus.calls();
+        window.command(SAVE);
+        assert!(status_has(&window, "Touch your key"));
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.editing.is_none());
+        assert!(bus.calls() > before, "a normal save asks the key");
+        assert_eq!(entry_titles(&window)?, ["First"]);
+        // The key is unplugged: the save fails, says why, and nothing is lost or written.
+        let on_disk = std::fs::read(&path)?;
+        window.command(NEW);
+        type_field(&window, 0, "Second")?;
+        bus.unplug_all();
+        window.command(SAVE);
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.editing.is_some());
+        assert!(status_has(&window, "hardware key") && status_has(&window, "still open"));
+        assert_eq!(std::fs::read(&path)?, on_disk);
+        assert_eq!(entry_titles(&window)?, ["First"]);
+        // Plugged in again, the same Save goes through.
+        bus.plug_in_all();
+        window.command(SAVE);
+        wait(&mut window)?;
+        assert!(window.editing.is_none() && status_has(&window, "Saved and verified"));
+        let mut titles = entry_titles(&window)?;
+        titles.sort();
+        assert_eq!(titles, ["First", "Second"]);
+        window.lock();
+        // The file opens with the key and holds both.
+        let vault = kpz_ffi::Vault::open_with_hardware_key(
+            std::fs::read(&path)?,
+            kpz_ffi::Credentials {
+                password: Some(SecretBytes::new(b"pw".to_vec())),
+                key_file: None,
+            },
+            hwkey::Key::open(Fake::one().as_ref(), "fake-0", 2)?.device,
+            None,
+        )?;
+        assert_eq!(
+            vault
+                .entries(String::new(), kpz_ffi::SearchOptions::default())?
+                .len(),
+            2
+        );
+        let _ = settings::update(|s| s.record_hardware_key(&path, None));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    /// The copies a lock stages, newest first.
+    fn pending_copies(dir: &Scratch) -> Vec<PathBuf> {
+        std::fs::read_dir(dir.0.join("backups"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+            .map(|f| f.path())
+            .collect()
+    }
+
+    fn draft_titles(copy: &std::path::Path) -> Result<Vec<String>, Failed> {
+        let vault = kpz_ffi::Vault::open_with_hardware_key(
+            std::fs::read(copy)?,
+            kpz_ffi::Credentials {
+                password: Some(SecretBytes::new(b"pw".to_vec())),
+                key_file: None,
+            },
+            hwkey::Key::open(Fake::one().as_ref(), "fake-0", 2)?.device,
+            None,
+        )?;
+        Ok(vault
+            .entries(String::new(), kpz_ffi::SearchOptions::default())?
+            .into_iter()
+            .filter_map(|e| e.title)
+            .collect())
+    }
+
+    #[test]
+    fn native_locking_with_unsaved_edits_and_the_key_gone_completes_and_keeps_the_edit() -> Result<(), Failed>
+    {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, path) = keyed_window(&dir, &bus)?;
+        unlock_keyed(&mut window, "pw")?;
+        window.command(NEW);
+        type_field(&window, 0, "Draft")?;
+        bus.unplug_all();
+        let calls = bus.calls();
+        let started = Instant::now();
+        window.lock();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_locked(&window);
+        assert!(window.key_device.is_none());
+        assert_eq!(bus.calls(), calls, "locking must not ask the key");
+        // The edit is in an encrypted copy that opens with the same password and key.
+        let copies = pending_copies(&dir);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(draft_titles(copies.first().ok_or("copy")?)?, ["Draft"]);
+        let _ = settings::update(|s| s.record_hardware_key(&path, None));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_locking_during_a_wait_for_a_touch_ends_the_wait_and_keeps_the_edit() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, path) = keyed_window(&dir, &bus)?;
+        unlock_keyed(&mut window, "pw")?;
+        window.command(NEW);
+        type_field(&window, 0, "Waiting")?;
+        bus.plug().wait_for_touch();
+        let before = bus.calls();
+        window.command(SAVE);
+        assert!(window.writing.is_some() && shown(window.hw_cancel));
+        tick_for(&mut window, 10, |_| bus.calls() > before)?;
+        let started = Instant::now();
+        window.lock();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "a lock never waits for a touch"
+        );
+        assert_locked(&window);
+        let copies = pending_copies(&dir);
+        assert_eq!(copies.len(), 1);
+        assert_eq!(draft_titles(copies.first().ok_or("copy")?)?, ["Waiting"]);
+        let _ = settings::update(|s| s.record_hardware_key(&path, None));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_cancel_ends_a_wait_for_a_touch_during_a_save_and_the_edit_stays() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        let (mut window, path) = keyed_window(&dir, &bus)?;
+        unlock_keyed(&mut window, "pw")?;
+        window.command(NEW);
+        type_field(&window, 0, "Patient")?;
+        bus.plug().wait_for_touch();
+        let before = bus.calls();
+        window.command(SAVE);
+        tick_for(&mut window, 10, |_| bus.calls() > before)?;
+        window.command(HW_CANCEL);
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.editing.is_some());
+        assert!(status_has(&window, "Cancelled") && status_has(&window, "still open"));
+        assert!(entry_titles(&window)?.is_empty());
+        window.command(LOCK);
+        let _ = settings::update(|s| s.record_hardware_key(&path, None));
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_key_is_added_kept_refused_for_nothing_and_removed_with_the_master_key() -> Result<(), Failed>
+    {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        hwkey::set_test_bus(Some(bus.clone()));
+        let path = dir.0.join("plain.kdbx");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        let mut window = Window::create().ok_or("no Windows desktop")?;
+        window.backups = Some(dir.0.join("backups"));
+        window.choose_path(path.clone(), false);
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.key_device.is_none());
+        let request = |password: Option<&str>| newdb::KeyRequest {
+            password: password.map(|p| SecretBytes::new(p.as_bytes().to_vec())),
+            key: newdb::KeyChoice::None,
+        };
+        // Add the key with a new password.
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        window.change_key(request(Some("second")), newdb::HwPlan::Add(key), false)?;
+        wait(&mut window)?;
+        assert!(
+            status_has(&window, "Master key changed."),
+            "{:?}",
+            window.status.input().map(|s| s.to_string())
+        );
+        assert!(window.vault.as_ref().ok_or("vault")?.uses_hardware_key()? && window.key_device.is_some());
+        assert_eq!(settings::current().hardware_key_slot(&path), Some(2));
+        window.lock();
+        // Now it needs the key and the new password.
+        window.pass.set("second");
+        window.hw_check.set_checked(false);
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.vault.is_none());
+        unlock_keyed(&mut window, "second")?;
+        // Keep the key, change the password.
+        window.change_key(request(Some("third")), newdb::HwPlan::Keep, false)?;
+        wait(&mut window)?;
+        assert!(window.key_device.is_some() && status_has(&window, "Master key changed."));
+        // Removing the key with nothing else to protect the database is refused; nothing changes.
+        window.change_key(request(None), newdb::HwPlan::Remove, false)?;
+        wait(&mut window)?;
+        assert!(status_has(&window, "Nothing was changed"));
+        assert!(window.vault.is_some() && window.key_device.is_some());
+        assert!(window.vault.as_ref().ok_or("vault")?.uses_hardware_key()?);
+        // With a password it goes, and the database opens without the key again.
+        window.change_key(request(Some("plain")), newdb::HwPlan::Remove, false)?;
+        wait(&mut window)?;
+        assert!(window.vault.is_some() && window.key_device.is_none());
+        assert!(!window.vault.as_ref().ok_or("vault")?.uses_hardware_key()?);
+        assert_eq!(settings::current().hardware_key_slot(&path), None);
+        window.lock();
+        window.hw_check.set_checked(false);
+        window.pass.set("plain");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        assert!(window.vault.is_some());
+        hwkey::set_test_bus(None);
         Ok(())
     }
 }

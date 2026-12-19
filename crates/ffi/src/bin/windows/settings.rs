@@ -25,6 +25,8 @@ pub const CLIPBOARD_MAX: u32 = 600;
 pub const RECENT_MAX: usize = 10;
 /// Most databases the "reopen" list keeps.
 pub const OPEN_MAX: usize = 10;
+/// Most databases whose hardware-key choice is remembered.
+pub const KEYED_MAX: usize = 50;
 
 /// What the app does at start (the "At start" setting).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -56,6 +58,10 @@ pub struct Settings {
     /// Database paths (never key files) of the windows open at the last close,
     /// kept only while `at_start` is `Reopen`.
     pub reopen: Vec<String>,
+    /// Databases the user unlocked with a hardware key, newest first, with the slot (1 or 2)
+    /// that held the secret. Only a path and a number: never a response, a challenge or a
+    /// device name. Kept only while `remember_recent` is on.
+    pub hardware_keys: Vec<(String, u8)>,
 }
 
 impl Default for Settings {
@@ -71,6 +77,7 @@ impl Default for Settings {
             store_guide_shown: false,
             at_start: AtStart::Recent,
             reopen: Vec::new(),
+            hardware_keys: Vec::new(),
         }
     }
 }
@@ -153,10 +160,35 @@ impl Settings {
 
     pub fn forget_recent(&mut self, path: &str) {
         self.recent.retain(|p| !same_text(p, path));
+        self.hardware_keys.retain(|(p, _)| !same_text(p, path));
     }
 
     pub fn clear_recent(&mut self) {
         self.recent.clear();
+        self.hardware_keys.clear();
+    }
+
+    /// Remember that `path` is unlocked with the key in `slot` (1 or 2), or, with `None`,
+    /// that it no longer is. Does nothing when recent files are switched off.
+    pub fn record_hardware_key(&mut self, path: &Path, slot: Option<u8>) {
+        if !self.remember_recent {
+            return;
+        }
+        let Some(text) = recordable(path) else { return };
+        self.hardware_keys.retain(|(p, _)| !same_text(p, &text));
+        if let Some(slot) = slot.filter(|s| matches!(s, 1 | 2)) {
+            self.hardware_keys.insert(0, (text, slot));
+            self.hardware_keys.truncate(KEYED_MAX);
+        }
+    }
+
+    /// The slot remembered for `path`, when it was last unlocked with a hardware key.
+    pub fn hardware_key_slot(&self, path: &Path) -> Option<u8> {
+        let text = path.to_str()?;
+        self.hardware_keys
+            .iter()
+            .find(|(p, _)| same_text(p, text))
+            .map(|(_, slot)| *slot)
     }
 
     /// Switch the list on or off. Off clears it, and with it the reopen choice and list.
@@ -164,6 +196,7 @@ impl Settings {
         self.remember_recent = on;
         if !on {
             self.recent.clear();
+            self.hardware_keys.clear();
             self.set_at_start(AtStart::Recent);
         }
     }
@@ -254,6 +287,23 @@ impl Settings {
                 }
             }
         }
+        if let Some(Value::Array(items)) = map.get("hardware_keys")
+            && self.remember_recent
+        {
+            for item in items {
+                let slot = item
+                    .get("slot")
+                    .and_then(Value::as_u64)
+                    .filter(|s| matches!(s, 1 | 2));
+                if let (Some(text), Some(slot)) = (item.get("path").and_then(Value::as_str), slot)
+                    && let Some(text) = recordable(Path::new(text))
+                    && self.hardware_keys.len() < KEYED_MAX
+                    && !self.hardware_keys.iter().any(|(p, _)| same_text(p, &text))
+                {
+                    self.hardware_keys.push((text, slot as u8));
+                }
+            }
+        }
         if let Some(Value::Array(items)) = map.get("recent_files")
             && self.remember_recent
         {
@@ -291,6 +341,15 @@ impl Settings {
         extra.insert(
             "open_databases".into(),
             Value::Array(self.reopen.iter().cloned().map(Value::from).collect()),
+        );
+        extra.insert(
+            "hardware_keys".into(),
+            Value::Array(
+                self.hardware_keys
+                    .iter()
+                    .map(|(path, slot)| serde_json::json!({ "path": path, "slot": slot }))
+                    .collect(),
+            ),
         );
         extra.insert(
             "recent_files".into(),
@@ -1163,6 +1222,83 @@ mod tests {
         assert_eq!(startup_path(Some(new.clone()), None), Some(new.clone()));
         assert_eq!(startup_path(None, Some(old.clone())), Some(old));
         assert_eq!(startup_path(None, None), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_hardware_key_is_remembered_per_database_as_a_slot_only() {
+        let mut s = Settings::default();
+        s.record_hardware_key(&abs("a.kdbx"), Some(2));
+        s.record_hardware_key(&abs("b.kdbx"), Some(1));
+        assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), Some(2));
+        assert_eq!(s.hardware_key_slot(&abs("b.kdbx")), Some(1));
+        assert_eq!(s.hardware_key_slot(&abs("c.kdbx")), None);
+        // Newest first, a changed slot replaces the old line, and a spelling of case counts.
+        s.record_hardware_key(&abs("A.KDBX"), Some(1));
+        assert_eq!(s.hardware_keys.len(), 2);
+        assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), Some(1));
+        // A slot that is not 1 or 2 is not kept; None forgets.
+        s.record_hardware_key(&abs("d.kdbx"), Some(3));
+        assert_eq!(s.hardware_key_slot(&abs("d.kdbx")), None);
+        s.record_hardware_key(&abs("a.kdbx"), None);
+        assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), None);
+        assert_eq!(s.hardware_keys.len(), 1);
+    }
+
+    #[test]
+    fn the_remembered_keys_follow_the_recent_files_switch_and_list() {
+        let mut s = Settings::default();
+        s.record_recent(&abs("a.kdbx"));
+        s.record_hardware_key(&abs("a.kdbx"), Some(2));
+        s.record_hardware_key(&abs("b.kdbx"), Some(2));
+        let a = s.recent.first().cloned().unwrap_or_default();
+        s.forget_recent(&a);
+        assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), None);
+        assert_eq!(s.hardware_key_slot(&abs("b.kdbx")), Some(2));
+        s.clear_recent();
+        assert!(s.hardware_keys.is_empty());
+        s.record_hardware_key(&abs("a.kdbx"), Some(2));
+        s.set_remember_recent(false);
+        assert!(s.hardware_keys.is_empty());
+        // Off: nothing is recorded.
+        s.record_hardware_key(&abs("a.kdbx"), Some(2));
+        assert!(s.hardware_keys.is_empty());
+    }
+
+    #[test]
+    fn remembered_keys_round_trip_hold_nothing_else_and_bad_lines_are_dropped() -> Test {
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        let mut store = Store::load(path.clone());
+        store.settings.record_hardware_key(&abs("a.kdbx"), Some(1));
+        store.settings.record_hardware_key(&abs("b.kdbx"), Some(2));
+        store.save()?;
+        let text = fs::read_to_string(&path)?;
+        // Only a path and a number per database.
+        let value: Value = serde_json::from_str(&text)?;
+        let list = value
+            .get("hardware_keys")
+            .and_then(Value::as_array)
+            .ok_or("list")?;
+        assert_eq!(list.len(), 2);
+        for item in list {
+            let keys: Vec<&String> = item.as_object().ok_or("object")?.keys().collect();
+            assert_eq!(keys, ["path", "slot"]);
+        }
+        let back = Store::load(path.clone());
+        assert_eq!(back.settings.hardware_keys, store.settings.hardware_keys);
+        // Wrong slots, wrong types and relative paths are dropped when reading.
+        fs::write(
+            &path,
+            format!(
+                r#"{{"version":1,"hardware_keys":[{{"path":{:?},"slot":9}},{{"path":"rel.kdbx","slot":1}},{{"path":5,"slot":1}},{{"path":{:?},"slot":2}}]}}"#,
+                abs("x.kdbx").to_string_lossy(),
+                abs("y.kdbx").to_string_lossy()
+            ),
+        )?;
+        let loaded = Store::load(path);
+        assert_eq!(loaded.settings.hardware_keys.len(), 1);
+        assert_eq!(loaded.settings.hardware_key_slot(&abs("y.kdbx")), Some(2));
         Ok(())
     }
 }

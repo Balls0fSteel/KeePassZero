@@ -83,4 +83,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Cryptography", "Win32_Security_WinTrust",
     # Store (MSIX) edition detection (D25).
     "Win32_Storage_Packaging_Appx",
+    # Hardware keys: the HID interfaces of a YubiKey (D27).
+    "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation",
 ] }

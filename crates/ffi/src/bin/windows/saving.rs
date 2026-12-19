@@ -5,7 +5,8 @@ use super::{
     sync,
 };
 use kpz_ffi::{
-    CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, KdfSettings, SaveOptions, Vault,
+    CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, HardwareKey, KdfSettings, SaveOptions,
+    Vault, VaultError, YubiKeyOtp,
 };
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, OpenOptions};
@@ -35,6 +36,40 @@ pub struct KeyChange(pub Credentials);
 impl std::fmt::Debug for KeyChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("KeyChange")
+    }
+}
+
+/// A change of what protects the database that involves a hardware key (D15): the new
+/// password and key file (either may be empty when a key stays) and the key to use from
+/// now on, or none. It cannot be applied as a command: the vault asks the key, once, at the
+/// change (a touch), and a hardware-key vault is saved in place rather than from a snapshot.
+#[derive(Clone)]
+pub struct HwKeyChange {
+    pub credentials: Credentials,
+    pub device: Option<Arc<YubiKeyOtp>>,
+}
+impl std::fmt::Debug for HwKeyChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HwKeyChange")
+    }
+}
+
+impl HwKeyChange {
+    /// Apply the change to `vault` (may wait for a touch: a worker calls this).
+    fn apply(&self, vault: &Vault, now: i64) -> std::result::Result<(), Failure> {
+        let device = self.device.clone().map(|d| d as Arc<dyn HardwareKey>);
+        vault
+            .change_credentials_with_hardware_key(self.credentials.clone(), device, now)
+            .map_err(|e| match (&e, super::hwkey::describe(&e)) {
+                (_, Some(text)) => Failure::Device(text),
+                (VaultError::NoCredentials, _) => Failure::Device(
+                    "A database needs a password, a key file or a hardware key. Nothing was changed.",
+                ),
+                (VaultError::Unsupported, _) => {
+                    Failure::Device("A KDBX 3.1 database cannot use a hardware key. Nothing was changed.")
+                }
+                _ => Failure::Device("Cannot change the master key. Nothing was changed."),
+            })
     }
 }
 
@@ -95,6 +130,8 @@ pub enum Change {
     Settings(SettingsChange),
     /// New credentials for the next save (not for a hardware-key vault).
     Key(KeyChange),
+    /// New credentials and a hardware key added, kept, replaced or removed.
+    HwKey(HwKeyChange),
 }
 
 impl Change {
@@ -111,7 +148,7 @@ impl Change {
                 list.extend(cipher.map(|cipher| Command::SetCipher { cipher }));
                 list
             }
-            other => vec![other.command()],
+            other => other.command().into_iter().collect(),
         }
     }
 
@@ -136,14 +173,16 @@ impl Change {
         })
     }
 
-    fn command(self) -> Command {
-        match self {
+    fn command(self) -> Option<Command> {
+        Some(match self {
             Change::EmptyRecycleBin => Command::EmptyRecycleBin,
             Change::MoveGroup { id, to } => Command::MoveGroup {
                 group_id: id,
                 to_parent_id: to,
             },
             Change::Key(KeyChange(credentials)) => Command::ChangeCredentials { credentials },
+            // A vault call of its own, made by `Write::commit_at`.
+            Change::HwKey(_) => return None,
             // `commands` splits this one up before it gets here.
             Change::Settings(SettingsChange { settings, .. }) => Command::SetDatabaseSettings { settings },
             Change::AddGroup { parent, name } => Command::AddGroup {
@@ -159,7 +198,7 @@ impl Change {
             },
             Change::RestoreHistory { id, index } => Command::RestoreHistory { entry_id: id, index },
             Change::DeleteHistory { id, index } => Command::DeleteHistory { entry_id: id, index },
-        }
+        })
     }
 }
 
@@ -245,6 +284,10 @@ pub enum Failure {
     Stored(&'static str),
     // Storage failed, but the verified KDBX can still be exported after locking.
     InMemory(Vec<u8>),
+    /// The hardware key could not be used (unplugged, not touched, cancelled, wrong key).
+    /// Nothing was written and nothing was lost: the edits stay where they were and the
+    /// session stays open, so the user can plug the key in and save again.
+    Device(&'static str),
 }
 
 impl From<&'static str> for Failure {
@@ -256,7 +299,7 @@ impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Resume => "Cannot reconcile the previous session.",
-            Self::Unstaged(message) | Self::Stored(message) => message,
+            Self::Unstaged(message) | Self::Stored(message) | Self::Device(message) => message,
             Self::InMemory(_) => "Encrypted draft awaits export.",
         })
     }
@@ -278,20 +321,34 @@ fn stage(folder: &Path, bytes: &[u8], vault: &Vault) -> Result<PathBuf> {
     Ok(pending)
 }
 
-fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
+/// Encrypt the vault. A hardware-key vault asks its key here (a touch), so this may wait.
+/// `keep_seed`: for the copy a lock keeps (a draft in Recover): a hardware-key vault is
+/// saved with the KDF seed it has, which needs no key at all while its key is cached, so a
+/// lock never waits for a touch (review R1). The copy opens with the same credentials and
+/// key as the file on disk.
+fn encrypt(vault: &Vault, upgrade: bool, keep_seed: bool) -> std::result::Result<Vec<u8>, Failure> {
+    let hardware = vault.uses_hardware_key().unwrap_or(false);
     let bytes = vault
         .save(
             SaveOptions {
                 allow_upgrade: upgrade,
-                ..Default::default()
+                renew_kdf_seed: !(hardware && keep_seed),
             },
             None,
         )
-        .map_err(|_| "Cannot encrypt these changes. Check the file format.")?;
+        .map_err(|e| match super::hwkey::describe(&e) {
+            Some(text) if hardware => Failure::Device(text),
+            _ => Failure::Unstaged("Cannot encrypt these changes. Check the file format."),
+        })?;
     if bytes.len() as u64 > DB_LIMIT {
-        return Err("The edited database exceeds 512 MiB.");
+        return Err("The edited database exceeds 512 MiB.".into());
     }
     Ok(bytes)
+}
+
+/// Whether `vault` has a hardware key (its saves ask the key; it is edited in place).
+pub fn is_keyed(vault: &Vault) -> bool {
+    vault.uses_hardware_key().unwrap_or(false)
 }
 
 // History can be disabled or pruned, and a deletion can win. Retain the
@@ -370,6 +427,12 @@ impl Write {
         };
         let mut rebase = None;
         let selected = match self.target {
+            Target::Structure(Change::HwKey(change)) => {
+                // The key is asked here, before anything changes. A refusal leaves the
+                // vault as it was. The change itself cannot be undone once applied.
+                change.apply(&vault, now)?;
+                String::new()
+            }
             Target::Structure(change) => {
                 // No entry values are submitted, so a merge has no local
                 // edit to keep apart. The core's merge rules decide.
@@ -412,11 +475,11 @@ impl Write {
             }
             applied += 1;
         }
-        let bytes = match encrypt(&vault, self.upgrade) {
+        let bytes = match encrypt(&vault, self.upgrade, self.draft_only) {
             Ok(bytes) => bytes,
-            Err(message) => {
+            Err(failure) => {
                 rollback(&vault, applied);
-                return Err(message.into());
+                return Err(failure);
             }
         };
         let pending = match stage(&self.folder, &bytes, &vault) {
@@ -467,7 +530,7 @@ impl Flush {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| FAILED)?
             .as_secs() as i64;
-        let bytes = encrypt(&vault, self.upgrade)?;
+        let bytes = encrypt(&vault, self.upgrade, self.draft_only)?;
         let pending = match stage(&self.folder, &bytes, &vault) {
             Ok(path) => path,
             Err(_) => {
@@ -620,9 +683,24 @@ impl Revision {
                         }
                         _ => (&vault, [].as_slice()),
                     };
-                    let (combined, mut changed) = source
-                        .merged_for_save(&disk.bytes, now)
-                        .map_err(|_| Failure::Stored(CONFLICT))?;
+                    let (combined, mut changed) = if is_keyed(&vault) {
+                        // A hardware-key vault is edited in place, so the disk copy is merged
+                        // into it (the key is asked again only if the file's KDF seed differs
+                        // from the one the stored key answers). It keeps its own header.
+                        let report = vault.reconcile_file(disk.bytes.clone(), now).map_err(|e| {
+                            match super::hwkey::describe(&e) {
+                                // Checking the disk copy changed nothing here: stay open.
+                                Some(text) if matches!(mode, Mode::Update(_)) => Failure::Device(text),
+                                // An edit is staged in Recover; the vault already holds it.
+                                _ => Failure::Stored(CONFLICT),
+                            }
+                        })?;
+                        (vault.clone(), report.changed || report.needs_write_back)
+                    } else {
+                        source
+                            .merged_for_save(&disk.bytes, now)
+                            .map_err(|_| Failure::Stored(CONFLICT))?
+                    };
                     // The disk copy keeps its own header and key: redo the change of key, KDF or cipher.
                     for command in reapply {
                         combined
@@ -657,7 +735,7 @@ impl Revision {
                     refreshed = true;
                     disk.identity
                 } else {
-                    let merged_bytes = encrypt(&vault, matches!(mode, Mode::Save(_, true, _)))
+                    let merged_bytes = encrypt(&vault, matches!(mode, Mode::Save(_, true, _)), false)
                         .map_err(|_| Failure::Stored(KEPT))?;
                     write(&vault, &merged_bytes, &disk.identity).map_err(|e| match e {
                         StoreError::Changed => Failure::Stored(CONFLICT),
@@ -902,7 +980,7 @@ mod tests {
                 )?
                 .created_id
                 .ok_or(FAILED)?;
-            let bytes = encrypt(&other, false)?;
+            let bytes = encrypt(&other, false, false)?;
             let file = d.0.join(name);
             fs::write(&file, &bytes)?;
             sources.push((id, file, bytes));
@@ -944,7 +1022,7 @@ mod tests {
             },
             1_800_000_000,
         )?;
-        fs::write(d.0.join("test-PC-X.kdbx"), encrypt(&unrelated, false)?)?;
+        fs::write(d.0.join("test-PC-X.kdbx"), encrypt(&unrelated, false, false)?)?;
         let next = reopen(&d)?;
         assert!(next.report.skipped && next.report.checkpoint_failed && next.refreshed);
         assert!(first.opened.identity == next.opened.identity);
@@ -968,7 +1046,7 @@ mod tests {
             )?
             .created_id
             .ok_or(FAILED)?;
-        let bytes = encrypt(&sibling, false)?;
+        let bytes = encrypt(&sibling, false, false)?;
         let file = d.0.join("test-Archive.kdbx");
         fs::write(&file, &bytes)?;
         let untouched = reopen(&d)?;
@@ -1015,7 +1093,7 @@ mod tests {
             },
             1_800_000_000,
         )?;
-        let incoming = encrypt(&sibling, false)?;
+        let incoming = encrypt(&sibling, false, false)?;
         let download = d.0.join("download");
         fs::write(&download, &incoming)?;
         replace(&download, &path)?;
@@ -1073,7 +1151,7 @@ mod tests {
             },
             1_800_000_010,
         )?;
-        let incoming = encrypt(&other, false)?;
+        let incoming = encrypt(&other, false, false)?;
         fs::write(&path, &incoming)?;
         let result = revision(&d, &local).reconcile(local.opened.vault.edit_snapshot()?)?;
         assert!(result.refreshed && result.draft_kept);
@@ -1401,7 +1479,7 @@ mod tests {
         }
         let kdf = kpz_ffi::KdfSettings::AesKdf { rounds: 1000 };
         remote.apply(Command::SetKdf { kdf }, start + 7)?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let mut job = d.write(&base.opened)?;
         job.target = Target::Existing(base.selected.clone());
         job.changes = vec![EntryEdit::SetField {
@@ -1498,7 +1576,7 @@ mod tests {
             1_800_000_001,
         )?;
         for disk in [other, rekeyed] {
-            let bytes = encrypt(&disk, false)?;
+            let bytes = encrypt(&disk, false, false)?;
             fs::write(&path, &bytes)?;
             assert!(matches!(
                 d.write(&base)?.commit(base.vault.edit_snapshot()?),
@@ -1643,7 +1721,7 @@ mod tests {
             },
             start + 2,
         )?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let result = structural(
             &d,
             &base.opened,
@@ -1766,7 +1844,7 @@ mod tests {
             .apply(Command::AddEntry { group_id: root }, start + 1)?
             .created_id
             .ok_or(FAILED)?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let result = attach(&d, &base.opened, &id, add("keep.txt", b"kept bytes"))?
             .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
         assert!(result.merged && !result.draft_kept);
@@ -1802,7 +1880,7 @@ mod tests {
             },
             start + 5,
         )?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let result = attach(&d, &base.opened, &id, add("lost.txt", b"x"))?
             .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
         assert!(result.merged && result.draft_kept);
@@ -1915,7 +1993,7 @@ mod tests {
         let root = initial.vault.info()?.root_group_id;
         let remote = base.opened.vault.edit_snapshot()?;
         remote.apply(Command::AddEntry { group_id: root }, start + 1)?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let mut job = attach(&d, &base.opened, &id, set("Token", "kept", Some(true)))?;
         job.changes.push(EntryEdit::SetTags {
             tags: Some("merged".into()),
@@ -1955,7 +2033,7 @@ mod tests {
                 },
                 start + 5,
             )?;
-            fs::write(&path, encrypt(&remote, false)?)?;
+            fs::write(&path, encrypt(&remote, false, false)?)?;
             let mut job = attach(&d, &base.opened, &id, set("Pin", "1", Some(false)))?;
             job.changes = edit;
             let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
@@ -2060,6 +2138,7 @@ mod tests {
                     password: Some(SecretBytes::new(b"demopass".to_vec())),
                     key: newdb::KeyChoice::None,
                 },
+                hardware: None,
             },
             Arc::new(kpz_ffi::CancelToken::new()),
         )?;
@@ -2129,7 +2208,7 @@ mod tests {
             },
             start + 1,
         )?;
-        let remote_bytes = encrypt(&remote, false)?;
+        let remote_bytes = encrypt(&remote, false, false)?;
         fs::write(&path, &remote_bytes)?;
         let changed = commit(&d, &base.opened, rekey("rotated"), start + 2)?;
         assert!(changed.merged && !changed.draft_kept);
@@ -2169,7 +2248,7 @@ mod tests {
             },
             1_800_000_001,
         )?;
-        let remote_bytes = encrypt(&remote, false)?;
+        let remote_bytes = encrypt(&remote, false, false)?;
         fs::write(&path, &remote_bytes)?;
         let result = commit(&d, &base, rekey("mine"), 1_800_000_002);
         assert!(matches!(result, Err(Failure::Stored(CONFLICT))));
@@ -2273,7 +2352,7 @@ mod tests {
             },
             start + 1,
         )?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let kdf = KdfSettings::AesKdf { rounds: 20_000 };
         let settings = base.opened.vault.database_settings()?;
         let saved = commit(
@@ -2335,7 +2414,7 @@ mod tests {
             },
             at + 1,
         )?;
-        fs::write(&path, encrypt(&remote, false)?)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
         let emptied = commit(&d, &next.opened, Change::EmptyRecycleBin, at + 2)?;
         assert!(emptied.merged);
         let disk = open(&path, false)?;
@@ -2413,6 +2492,296 @@ mod tests {
         // The root cannot move either.
         assert!(commit(&d, &state, Change::MoveGroup { id: root, to: beta }, at + 2,).is_err());
         assert!(fs::read(&path)? == bytes);
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ hardware keys
+
+    use super::super::hwkey::{self, fake::Fake};
+
+    fn secret(text: &str) -> Option<SecretBytes> {
+        Some(SecretBytes::new(text.as_bytes().to_vec()))
+    }
+
+    /// A new keyed database (password `pw`) in `d`, made through the same code as the form.
+    fn make_keyed(d: &Scratch, bus: &Fake) -> std::result::Result<Opened, Box<dyn std::error::Error>> {
+        let key = hwkey::Key::open(bus, "fake-0", 2)?;
+        Ok(super::super::newdb::create(
+            super::super::newdb::Request {
+                path: d.0.join("test.kdbx"),
+                name: "Keyed".into(),
+                key: super::super::newdb::KeyRequest {
+                    password: secret("pw"),
+                    key: super::super::newdb::KeyChoice::None,
+                },
+                hardware: Some(key),
+            },
+            Arc::new(kpz_ffi::CancelToken::new()),
+        )?)
+    }
+
+    fn reopen_keyed(d: &Scratch, bus: &Fake) -> std::result::Result<Arc<Vault>, Box<dyn std::error::Error>> {
+        let key = hwkey::Key::open(bus, "fake-0", 2)?;
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        Ok(Vault::open_with_hardware_key(
+            bytes,
+            Credentials {
+                password: secret("pw"),
+                key_file: None,
+            },
+            key.device,
+            None,
+        )?)
+    }
+
+    fn titles(vault: &Vault) -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let mut all: Vec<String> = vault
+            .entries(String::new(), kpz_ffi::SearchOptions::default())?
+            .into_iter()
+            .filter_map(|e| e.title)
+            .collect();
+        all.sort();
+        Ok(all)
+    }
+
+    fn titles_on_disk(
+        d: &Scratch,
+        bus: &Fake,
+    ) -> std::result::Result<Vec<String>, Box<dyn std::error::Error>> {
+        let vault = reopen_keyed(d, bus)?;
+        titles(&vault)
+    }
+
+    #[test]
+    fn a_keyed_database_is_saved_in_place_with_a_touch_and_reopens_with_the_key() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        assert!(is_keyed(&created.vault));
+        let saved = d
+            .write(&created)?
+            .commit_at(created.vault.clone(), 1_800_000_000)?;
+        // Saved in place: the very same vault comes back, now holding the new entry.
+        assert!(Arc::ptr_eq(&saved.opened.vault, &created.vault));
+        assert_eq!(titles(&saved.opened.vault)?, ["Unicode 測試"]);
+        // The file opens with the password and the key, not without the key.
+        assert_eq!(titles_on_disk(&d, &bus)?, ["Unicode 測試"]);
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        assert!(
+            Vault::open(
+                bytes,
+                Credentials {
+                    password: secret("pw"),
+                    key_file: None
+                },
+                None
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_missing_key_fails_the_save_without_losing_anything_and_a_lock_copy_needs_no_key() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        let on_disk = fs::read(d.0.join("test.kdbx"))?;
+        bus.unplug_all();
+        let calls = bus.calls();
+        // A normal save asks the key, fails with a message, rolls the edit back, writes nothing.
+        let Err(Failure::Device(text)) = d.write(&created)?.commit_at(created.vault.clone(), 1_800_000_000)
+        else {
+            return Err("expected a device failure".into());
+        };
+        assert!(text.contains("hardware key"));
+        assert!(bus.calls() > calls);
+        assert!(titles(&created.vault)?.is_empty());
+        assert_eq!(fs::read(d.0.join("test.kdbx"))?, on_disk);
+        // The copy a lock keeps never touches the device (review R1): it is staged in Recover and
+        // opens with the same credentials and key as the file on disk.
+        let calls = bus.calls();
+        let mut draft = d.write(&created)?;
+        draft.draft_only = true;
+        let Err(Failure::Stored(_)) = draft.commit_at(created.vault.clone(), 1_800_000_001) else {
+            return Err("expected the draft to be stored".into());
+        };
+        assert_eq!(bus.calls(), calls, "the lock copy must not ask the key");
+        assert_eq!(d.copies("pending-").len(), 1);
+        let staged = fs::read(d.copies("pending-").first().ok_or("copy")?)?;
+        let other = Fake::one();
+        let key = hwkey::Key::open(other.as_ref(), "fake-0", 2)?;
+        let reopened = Vault::open_with_hardware_key(
+            staged,
+            Credentials {
+                password: secret("pw"),
+                key_file: None,
+            },
+            key.device,
+            None,
+        )?;
+        assert_eq!(titles(&reopened)?, ["Unicode 測試"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_outside_change_is_merged_into_a_keyed_vault_and_the_result_still_opens() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        // Another program saves the file first (a new entry, its own KDF seed).
+        let other_bus = Fake::one();
+        let remote = reopen_keyed(&d, &other_bus)?;
+        let root = remote.info()?.root_group_id;
+        let added = remote.apply(Command::AddEntry { group_id: root }, 1_800_000_000)?;
+        remote.apply(
+            Command::EditEntry {
+                entry_id: added.created_id.ok_or(FAILED)?,
+                changes: vec![EntryEdit::SetField {
+                    name: "Title".into(),
+                    value: SecretString::new("From elsewhere".into()),
+                    protect: None,
+                }],
+            },
+            1_800_000_001,
+        )?;
+        fs::write(d.0.join("test.kdbx"), remote.save(SaveOptions::default(), None)?)?;
+        // This session saves its own edit from the identity it read: merged, not overwritten.
+        let saved = d
+            .write(&created)?
+            .commit_at(created.vault.clone(), 1_800_000_010)?;
+        assert!(saved.merged);
+        assert!(Arc::ptr_eq(&saved.opened.vault, &created.vault));
+        let want = ["From elsewhere", "Unicode 測試"];
+        assert_eq!(titles(&saved.opened.vault)?, want);
+        assert_eq!(titles_on_disk(&d, &bus)?, want);
+        Ok(())
+    }
+
+    #[test]
+    fn the_checking_of_a_changed_file_without_the_key_changes_nothing_and_stays_open() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        let remote = reopen_keyed(&d, &Fake::one())?;
+        let root = remote.info()?.root_group_id;
+        remote.apply(
+            Command::AddGroup {
+                parent_id: root,
+                name: "Elsewhere".into(),
+            },
+            1_800_000_000,
+        )?;
+        fs::write(d.0.join("test.kdbx"), remote.save(SaveOptions::default(), None)?)?;
+        bus.unplug_all();
+        let revision = Revision {
+            path: d.0.join("test.kdbx"),
+            folder: d.0.join("Backups"),
+            selected: String::new(),
+            bytes: fs::read(d.0.join("test.kdbx"))?,
+        };
+        let before = created.vault.revision()?;
+        let Err(Failure::Device(_)) = revision.update(created.vault.clone(), None) else {
+            return Err("a missing key must not lock or lose anything".into());
+        };
+        assert_eq!(created.vault.revision()?, before);
+        Ok(())
+    }
+
+    fn change(
+        d: &Scratch,
+        opened: &Opened,
+        change: HwKeyChange,
+        copy: Arc<Vault>,
+    ) -> std::result::Result<Saved, Failure> {
+        let mut write = d.write(opened).map_err(Failure::from)?;
+        write.target = Target::Structure(Change::HwKey(change));
+        write.changes = Vec::new();
+        write.expected =
+            kpz_store::identity(&d.0.join("test.kdbx")).map_err(|_| Failure::Unstaged(FAILED))?;
+        write.commit_at(copy, 1_800_000_100)
+    }
+
+    #[test]
+    fn a_key_is_added_replaced_and_removed_with_the_master_key() -> Test {
+        let d = Scratch::new()?;
+        fs::copy(fixture(FAST), d.0.join("test.kdbx"))?;
+        let plain = open(&d.0.join("test.kdbx"), false)?;
+        let bus = Fake::one();
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        // Add: a plain database gets a key (from a snapshot, as every plain save does).
+        let creds = || Credentials {
+            password: secret("demopass"),
+            key_file: None,
+        };
+        let added = change(
+            &d,
+            &plain,
+            HwKeyChange {
+                credentials: creds(),
+                device: Some(key.device.clone()),
+            },
+            plain.vault.edit_snapshot()?,
+        )?;
+        assert!(is_keyed(&added.opened.vault));
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        assert!(Vault::open(bytes.clone(), creds(), None).is_err());
+        assert!(Vault::open_with_hardware_key(bytes, creds(), key.device.clone(), None).is_ok());
+        // Keeping the key while the password changes works on the vault itself.
+        let again = change(
+            &d,
+            &added.opened,
+            HwKeyChange {
+                credentials: Credentials {
+                    password: secret("newpass"),
+                    key_file: None,
+                },
+                device: Some(key.device.clone()),
+            },
+            added.opened.vault.clone(),
+        )?;
+        assert!(is_keyed(&again.opened.vault));
+        // Removing the key needs something else to protect the database: refused, nothing changed.
+        let none = change(
+            &d,
+            &again.opened,
+            HwKeyChange {
+                credentials: Credentials::default(),
+                device: None,
+            },
+            again.opened.vault.clone(),
+        );
+        let Err(Failure::Device(text)) = none else {
+            return Err("removing the last protection must be refused".into());
+        };
+        assert!(text.contains("Nothing was changed"));
+        assert!(is_keyed(&again.opened.vault));
+        // With a password it goes: the database opens without the device, and not with the old password.
+        let removed = change(
+            &d,
+            &again.opened,
+            HwKeyChange {
+                credentials: Credentials {
+                    password: secret("plainpass"),
+                    key_file: None,
+                },
+                device: None,
+            },
+            again.opened.vault.clone(),
+        )?;
+        assert!(!is_keyed(&removed.opened.vault));
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        assert!(
+            Vault::open(
+                bytes,
+                Credentials {
+                    password: secret("plainpass"),
+                    key_file: None
+                },
+                None
+            )
+            .is_ok()
+        );
         Ok(())
     }
 }

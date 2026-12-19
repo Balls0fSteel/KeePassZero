@@ -8,6 +8,30 @@ Record build, architecture, Windows and provider versions, pass/fail and the
 step where behavior differed. Omit personal details, paths and field values.
 Stop on any unexpected overwrite or missing recovery copy.
 
+## Hardware keys (needs a real YubiKey; the VM has none)
+
+Run on x64 and on ARM64.
+
+- [ ] **Not touched until asked.** Start the app with no key plugged in and the box off: nothing
+  USB-related happens. Tick **Use a hardware key**: the list shows the key, or "No YubiKey found.".
+- [ ] **KeePassXC database.** A database made in KeePassXC with a YubiKey (slot 2) opens with
+  the password and a touch. Edit, save (touch), close; it opens in KeePassXC again with the key.
+- [ ] **New database with a key.** Create one with a key only, answer the loss question, reopen
+  it with the key. Repeat with a password too.
+- [ ] **Change master key.** Add, keep (new password), replace (second key) and remove the key;
+  removing with nothing else left is refused; each result opens as expected in KeePassXC.
+- [ ] **Slot.** Slot 1 against a slot-2 database gives the wrong-key message, not a crash. Close
+  and reopen: the slot is remembered; turn **Remember recent database files** off: it is gone.
+- [ ] **Unplug mid-wait.** Start unlock or save, pull the key while it blinks: the app says the key
+  is gone within a few seconds, keeps the edits and works again after replugging.
+- [ ] **Cancel.** Press **Cancel key wait** during an unlock and during a save: the wait ends at
+  once, edits stay.
+- [ ] **Lock with the key unplugged.** Unplug, make an edit, press Lock: it locks at once, and
+  after unlocking again the edit is offered from the recovery copy.
+- [ ] **Hello.** Windows Hello is not offered for a hardware-key database.
+- [ ] **Weak KDF.** Database settings: 8 MiB, 1 pass: first Save warns, second saves. A file that
+  is already weak shows the note and saves other changes without a question.
+
 ## Local round trip
 
 - [ ] Run the [matching build](WINDOWS.md) on a physical PC if available.
