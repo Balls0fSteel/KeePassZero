@@ -7,7 +7,7 @@ use windows_sys::Win32::{
     Foundation::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::{EM_SETLIMITTEXT, EM_SETSEL},
+        Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT, EM_SETSEL},
         Input::KeyboardAndMouse::SetFocus,
         WindowsAndMessaging::*,
     },
@@ -107,9 +107,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     }
                 }
             });
+            super::modal::arm(hwnd);
             0 // focus was set above
         }
+        WM_TIMER => {
+            // A lock, suspend or the idle time is waiting behind this prompt: take the Cancel path.
+            if super::modal::on_timer(hwnd, wp) {
+                // SAFETY: the same window procedure, on the same thread, for the Cancel path.
+                return unsafe { procedure(hwnd, WM_COMMAND, IDCANCEL as usize, 0) };
+            }
+            0
+        }
         WM_COMMAND => {
+            super::modal::touch();
             let id = (wp & 0xffff) as i32;
             let notice = (wp >> 16) as u32;
             let list_double = id == LIST_ID as i32 && notice == LBN_DBLCLK;
@@ -133,18 +143,36 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                             s.choice = usize::try_from(i).ok().filter(|i| *i < s.items.len());
                         }
                     });
+                    wipe_edit(edit);
                     EndDialog(hwnd, 1);
                 }
                 1
             } else if id == IDCANCEL {
-                // SAFETY: closes this dialog.
-                unsafe { EndDialog(hwnd, 0) };
+                // SAFETY: closes this dialog; the box (masked or not) is emptied first.
+                unsafe {
+                    wipe_edit(GetDlgItem(hwnd, EDIT_ID as i32));
+                    EndDialog(hwnd, 0);
+                }
                 1
             } else {
                 0
             }
         }
         _ => 0,
+    }
+}
+
+/// Empty a text box and its undo buffer, so a typed secret does not outlive the dialog.
+///
+/// # Safety
+/// `edit` is null or an edit control of this thread.
+unsafe fn wipe_edit(edit: HWND) {
+    if !edit.is_null() {
+        // SAFETY: per the contract above.
+        unsafe {
+            SetWindowTextW(edit, wide("").as_ptr());
+            SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+        }
     }
 }
 

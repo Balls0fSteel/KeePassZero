@@ -160,20 +160,50 @@ pub struct Protected {
 
 pub const PROTECTED: &str = "Choose another file. That one is the open database, its key file or a backup.";
 
-/// Volume serial and file index: the same file under any name or link.
-pub(super) fn file_id(path: &Path) -> Option<(u64, u64)> {
+/// Volume serial and 128-bit file id: the same file under any name or link. An id that is all
+/// zero means the file system does not say, which is "unknown", never "the same".
+pub(super) type FileId = (u64, u128);
+
+pub(super) fn file_id(path: &Path) -> Option<FileId> {
+    let id = raw_file_id(path)?;
+    (id.1 != 0).then_some(id)
+}
+
+fn raw_file_id(path: &Path) -> Option<FileId> {
     #[cfg(windows)]
     {
         use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
         use windows_sys::Win32::Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+            BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, FileIdInfo, GetFileInformationByHandle,
+            GetFileInformationByHandleEx,
         };
         // No access rights: only the identity is asked for. Share everything
         // so an open database or a running sync client cannot block this.
         let file = OpenOptions::new().access_mode(0).share_mode(7).open(path).ok()?;
+        let handle = file.as_raw_handle() as _;
+        // The 128-bit id (ReFS and network shares may not fit the 64-bit index).
+        let mut wide = std::mem::MaybeUninit::<FILE_ID_INFO>::zeroed();
+        // SAFETY: the handle is valid for the call and the buffer has the size passed.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileIdInfo,
+                wide.as_mut_ptr().cast(),
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+        if ok != 0 {
+            // SAFETY: the call succeeded and filled the structure.
+            let wide = unsafe { wide.assume_init() };
+            return Some((
+                wide.VolumeSerialNumber,
+                u128::from_le_bytes(wide.FileId.Identifier),
+            ));
+        }
+        // A file system without 128-bit ids: the classic 64-bit index.
         let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
         // SAFETY: the handle is valid for the call and the buffer is large enough.
-        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, info.as_mut_ptr()) };
+        let ok = unsafe { GetFileInformationByHandle(handle, info.as_mut_ptr()) };
         if ok == 0 {
             return None;
         }
@@ -181,14 +211,14 @@ pub(super) fn file_id(path: &Path) -> Option<(u64, u64)> {
         let info = unsafe { info.assume_init() };
         Some((
             u64::from(info.dwVolumeSerialNumber),
-            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+            u128::from((u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)),
         ))
     }
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::MetadataExt;
         let meta = fs::metadata(path).ok()?;
-        Some((meta.dev(), meta.ino()))
+        Some((meta.dev(), u128::from(meta.ino())))
     }
 }
 

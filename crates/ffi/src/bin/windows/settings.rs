@@ -65,6 +65,10 @@ pub enum Origin {
     /// Written by a newer version. The defaults are in use and the file is
     /// never overwritten.
     Newer,
+    /// The file exists but could not be read (another program held it open, a share went
+    /// away). The defaults are in use for now and the file is **never overwritten** in this
+    /// session: a good file must not be replaced by defaults because of a hiccup.
+    Unreadable,
 }
 
 pub fn clamp_idle(minutes: u32) -> u32 {
@@ -232,8 +236,10 @@ impl Store {
     /// Read `path`. Never fails: problems give the defaults.
     pub fn load(path: PathBuf) -> Self {
         let mut store = Self::memory();
-        store.origin = match fs::read(&path) {
-            Err(_) => Origin::Missing,
+        // A scanner or sync client can hold the file for a moment: try a few times.
+        store.origin = match super::retry::with("settings", || fs::read(&path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Origin::Missing,
+            Err(_) => Origin::Unreadable,
             Ok(bytes) if bytes.len() > 1 << 20 => Origin::Damaged,
             Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
                 Ok(Value::Object(map)) => match map.get("version") {
@@ -269,6 +275,9 @@ impl Store {
         };
         if self.origin == Origin::Newer {
             return Err("Settings were saved by a newer version and are left unchanged.");
+        }
+        if self.origin == Origin::Unreadable {
+            return Err("The settings file could not be read and is left unchanged.");
         }
         let text = serde_json::to_vec_pretty(&Value::Object(self.settings.to_map(self.extra.clone())))
             .map_err(|_| SAVE_FAILED)?;
@@ -374,6 +383,9 @@ mod dialog {
         let note = if super::origin() == super::Origin::Newer {
             "The settings file was written by a newer version. Changes apply to the open windows only \
              and are not saved."
+        } else if super::origin() == super::Origin::Unreadable {
+            "The settings file could not be read. Changes apply to the open windows only and are not \
+             saved. Restart to try again."
         } else {
             "Changes apply to every open window. Locking when the Windows session locks, \
              disconnects or suspends is always on."
@@ -464,6 +476,30 @@ mod tests {
         assert!(s.lock_on_minimize && s.remember_recent && !s.browser_support);
         assert!(s.windows_hello);
         assert!(s.recent.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_file_is_never_replaced_by_defaults() -> Test {
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        let mut good = Store::memory();
+        good.settings.clipboard_seconds = 45;
+        good.path = Some(path.clone());
+        good.save()?;
+        // A file that exists but cannot be read as a file: a folder stands in for a share
+        // that fails (a reading error that is not "not found" and lasts).
+        let blocked = d.0.join("blocked.json");
+        fs::create_dir(&blocked)?;
+        let mut store = Store::load(blocked.clone());
+        assert_eq!(store.origin(), Origin::Unreadable);
+        assert_eq!(store.settings, Settings::default());
+        store.settings.lock_on_minimize = false;
+        assert!(store.save().is_err(), "the first save must not overwrite it");
+        assert!(blocked.is_dir(), "left untouched");
+        // The good file still loads, and a missing one is still just missing.
+        assert_eq!(Store::load(path).settings.clipboard_seconds, 45);
+        assert_eq!(Store::load(d.0.join("none.json")).origin(), Origin::Missing);
+        Ok(())
     }
 
     #[test]

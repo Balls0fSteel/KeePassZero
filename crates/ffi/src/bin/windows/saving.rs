@@ -208,28 +208,33 @@ fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
     let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
     let from = wide(temp);
     let to = wide(destination);
-    // SAFETY: both UTF-16 paths are terminated and live through this synchronous
-    // call. Keep the existing file's ACL. Never ignore a metadata merge failure.
-    let ok = unsafe {
-        ReplaceFileW(
-            to.as_ptr(),
-            from.as_ptr(),
-            std::ptr::null(),
-            0,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if ok == 0 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        Ok(())
-    }
+    // A scanner or indexer that just looked at the temporary file or the database can make
+    // the first try fail; ReplaceFileW either replaces or changes nothing, so trying again is
+    // safe.
+    super::retry::with("replace", || {
+        // SAFETY: both UTF-16 paths are terminated and live through this synchronous
+        // call. Keep the existing file's ACL. Never ignore a metadata merge failure.
+        let ok = unsafe {
+            ReplaceFileW(
+                to.as_ptr(),
+                from.as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        };
+        if ok == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        }
+    })
 }
 
 #[cfg(not(windows))]
 fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
-    fs::rename(temp, destination)
+    super::retry::with("replace", || fs::rename(temp, destination))
 }
 
 pub type Outcome = std::result::Result<Saved, Failure>;
@@ -682,7 +687,9 @@ impl Revision {
             && !report.checkpoint_failed
             && let Some(file) = pending
         {
-            let _ = fs::remove_file(file);
+            // A scanner or indexer can hold the file for a moment; if it still fails the copy
+            // is kept (an extra recovery file is harmless, a lost one is not).
+            let _ = super::retry::remove_file("pending", &file);
         }
         Ok(Saved {
             opened: Opened {
@@ -732,6 +739,27 @@ mod tests {
             let path = pending_path(&std::env::temp_dir())?.with_extension("tests");
             fs::create_dir(&path).map_err(|_| FAILED)?;
             Ok(Self(path))
+        }
+        /// No copy with this prefix is left; on failure say which are, and what the retries saw.
+        #[track_caller]
+        fn none(&self, prefix: &str) {
+            self.count(prefix, 0);
+        }
+        #[track_caller]
+        fn count(&self, prefix: &str, want: usize) {
+            let found = self.copies(prefix);
+            assert!(
+                found.len() == want,
+                "wanted {want} `{prefix}` copies, found {:?}; folder: {:?}; retries: {}",
+                found.iter().filter_map(|p| p.file_name()).collect::<Vec<_>>(),
+                fs::read_dir(self.0.join("Backups"))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.file_name())
+                    .collect::<Vec<_>>(),
+                super::super::retry::log()
+            );
         }
         fn copies(&self, prefix: &str) -> Vec<PathBuf> {
             fs::read_dir(self.0.join("Backups"))
@@ -1020,7 +1048,7 @@ mod tests {
         assert!(refreshed.refreshed && refreshed.opened.identity == remote.opened.identity);
         refreshed.opened.vault.entry(remote.selected)?;
         assert_eq!(d.copies("kpz-backup-").len(), count);
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 
@@ -1143,7 +1171,7 @@ mod tests {
         let current = open(&path, false)?;
         assert!(current.vault.reveal(saved.selected.clone(), "Password".into())? == b"demo-10");
         assert!(!current.vault.entry_history(saved.selected)?.is_empty());
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         // Optional synthetic-only output for cross-OS black-box interoperability.
         if let Some(out) = std::env::var_os("KPZ_INTEROP_OUTPUT") {
             recover(&path, &current.identity, Path::new(&out))?;
@@ -1211,7 +1239,7 @@ mod tests {
             Err(Failure::Stored(KEPT))
         ));
         assert!(open(&path, false)?.identity.sha256 == source.identity.sha256);
-        assert_eq!(d.copies("pending-").len(), 1);
+        d.count("pending-", 1);
         Ok(())
     }
     #[test]
@@ -1283,7 +1311,7 @@ mod tests {
         drop(handle);
         assert!(matches!(blocked, Err(Failure::Stored(KEPT))));
         assert!(open(&path, false)?.identity.sha256 == source.identity.sha256);
-        assert_eq!(d.copies("pending-").len(), 2);
+        d.count("pending-", 2);
         for pending in d.copies("pending-") {
             open(&pending, false)?;
         }
@@ -1349,7 +1377,7 @@ mod tests {
         let disk = open(&path, false)?;
         disk.vault.entry(first.selected)?;
         disk.vault.entry(second.selected)?;
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 
@@ -1478,7 +1506,7 @@ mod tests {
             ));
             assert!(fs::read(&path)? == bytes);
         }
-        assert_eq!(d.copies("pending-").len(), 2);
+        d.count("pending-", 2);
         assert!(d.copies("kpz-backup-").is_empty());
         Ok(())
     }
@@ -1584,7 +1612,7 @@ mod tests {
         } else {
             assert!(disk.vault.entry(entry.selected).is_err());
         }
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         assert!(!d.copies("kpz-backup-").is_empty());
         Ok(())
     }
@@ -1631,7 +1659,7 @@ mod tests {
         group_id(&disk.vault, "Local group")?;
         disk.vault.entry(other.created_id.ok_or(FAILED)?)?;
         disk.vault.entry(base.selected)?;
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 
@@ -1696,7 +1724,7 @@ mod tests {
         let added = attach(&d, &base.opened, &id, add("Café 測試.bin", &payload))?
             .commit(base.opened.vault.edit_snapshot()?)?;
         assert!(!added.merged && !added.draft_kept);
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         let disk = open(&path, false)?;
         assert_eq!(
             names(&disk.vault, &id)?,
@@ -1746,7 +1774,7 @@ mod tests {
         disk.vault.entry(other)?;
         assert_eq!(names(&disk.vault, &id)?, [("keep.txt".to_string(), Some(10))]);
         assert_eq!(disk.vault.attachment(id, "keep.txt".into())?, b"kept bytes");
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 
@@ -1898,7 +1926,7 @@ mod tests {
         assert_eq!(custom(&disk.vault, &id)?, [("Token".to_string(), true)]);
         assert!(disk.vault.reveal(id.clone(), "Token".into())? == b"kept");
         assert_eq!(disk.vault.entry(id)?.tags, ["merged"]);
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 
@@ -2072,7 +2100,7 @@ mod tests {
         assert_eq!(backups.len(), 1);
         assert!(fs::read(backups.first().ok_or(FAILED)?)? == before);
         assert!(open_with(backups.first().ok_or(FAILED)?, "demopass").is_ok());
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         // The session goes on with the new credentials and saves again with them.
         let second = d
             .write(&changed.opened)?
@@ -2117,7 +2145,7 @@ mod tests {
             .find(|p| fs::read(p).is_ok_and(|b| b == remote_bytes))
             .ok_or(FAILED)?;
         assert!(open_with(&backup, "demopass").is_ok());
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         // And the session carries on with the new credentials.
         assert!(changed.opened.vault.edit_snapshot().is_ok());
         let more = d
@@ -2147,7 +2175,7 @@ mod tests {
         assert!(matches!(result, Err(Failure::Stored(CONFLICT))));
         assert!(fs::read(&path)? == remote_bytes);
         // The encrypted local version stays in Recover as a pending file.
-        assert_eq!(d.copies("pending-").len(), 1);
+        d.count("pending-", 1);
         assert!(open_with(&path, "someone else").is_ok());
         Ok(())
     }
@@ -2264,7 +2292,7 @@ mod tests {
         disk.vault.entry(base.selected)?;
         let info = disk.vault.info()?;
         assert!(info.kdf == kdf && info.cipher == CipherKind::ChaCha20);
-        assert!(d.copies("pending-").is_empty());
+        d.none("pending-");
         Ok(())
     }
 

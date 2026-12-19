@@ -38,6 +38,15 @@ says Hello is not provisioned for the user. So `available()` is "the provider op
 unfinalized key can be started" (no gesture, the handle is dropped); that is inferred from the
 error shapes, not seen succeeding.
 
+**Review fix (wave 7, after the security review).** `available()` runs on every password unlock and
+used to create its probe under the one real key name with `NCRYPT_OVERWRITE_KEY_FLAG`. If a provider applies
+the overwrite before finalising, every unlock would destroy the key all databases' quick unlock
+shares. Now: the flag is gone; `available()` opens the real key (true when it exists) and otherwise
+starts an unfinalised key under a separate probe name (`<SID>//KeePassZero//HelloProbe`), where
+`NTE_EXISTS` also counts as "can make keys"; creating the real key treats `NTE_EXISTS` as "use the
+existing one". Hand check: "Two databases, one key" in WINDOWS-MANUAL-TESTS.md. At start the program
+also removes expired or unreadable `.bin` files and `.tmp-*` files older than ten minutes.
+
 **Determinism.** Signing uses PKCS#1 v1.5 padding (`BCRYPT_PKCS1_PADDING_INFO`, SHA-256) over
 SHA-256(challenge). PKCS#1 v1.5 signing has no random input, so a given key and challenge give
 the same signature, and the DPAPI entropy (SHA-256 of the signature) is reproducible. ECDSA

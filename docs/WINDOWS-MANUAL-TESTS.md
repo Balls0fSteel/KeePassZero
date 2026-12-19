@@ -419,6 +419,15 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
   is not offered and the file is deleted when the database is chosen.
 - [ ] **Not for hardware keys and recovery.** A database with a hardware key and a backup
   opened through **Recover…** get no prompt and no file.
+- [ ] **Two databases, one key.** Quick unlock needs one Windows key shared by every database. Arm
+  Hello for database A (password unlock, confirm the prompt) and for database B. Lock both. Quick
+  unlock A: it opens. Now unlock B **with its password** (the password unlock checks that Hello is
+  available; it must not touch the key), lock, and quick unlock A again: it still opens without
+  re-arming. The key is never recreated while it exists (the code no longer overwrites it); a second
+  copy of the program doing the same must not break A either.
+- [ ] **Old files.** Leave a `.bin` file in `%LOCALAPPDATA%\KeePassZero\quick` of a database nobody
+  opens and edit its time to the past, or leave a `.tmp-*` file older than ten minutes there: after the
+  next program start both are gone (live files stay).
 - [ ] **No Hello.** On a PC without Hello, nothing is asked or written; the setting does no harm.
 - [ ] **Other user and PC.** Another Windows user, or the same file copied to another PC,
   cannot use the `.bin` file (DPAPI).
@@ -466,3 +475,21 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
   write a registration the browser can see (registry and file virtualisation), does the proxy start from
   `WindowsApps`, and does the peer check accept it? Expect to need `unvirtualizedResources` in the manifest.
 
+## Locking behind dialogs, the proxy and the portable layout (review fixes)
+
+- [ ] **Lock behind a form.** Open **Edit** on an entry (or Generate password, New database, a
+  question from the browser, a file dialog, a Yes/No box) and press Win+L: after unlocking Windows
+  the window is locked and the dialog is gone. Same with suspend (close the lid or Sleep) and with
+  the idle time (set it to 1 minute; do not touch anything).
+- [ ] **Proxy owner.** With Browser support on, start `keepasszero-proxy.exe` by hand from a command
+  prompt of the same user: it waits for the browser (relays). Run KeePassZero as a different user
+  with Browser support on and start the proxy as the first user: it must exit at once with
+  "KeePassZero is not listening" (the pipe name is derived from each user's SID, so this needs the
+  name forced with `--pipe` for the check).
+- [ ] **Portable layout.** Download `keepasszero-windows-<version>-<arch>.exe` and
+  `keepasszero-proxy-<version>-<arch>.exe` into one folder, verify both hashes against `SHA256SUMS`,
+  and switch Browser support on: it starts without renaming anything. Remove the proxy file: the
+  message says it is missing.
+- [ ] **Quick back-and-forth saves.** Save the same database twice within a second a few times and
+  open Recover: no `pending-*` copy is left behind and the status never says "Local checkpoint
+  unavailable".

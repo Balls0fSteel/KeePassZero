@@ -128,13 +128,38 @@ impl ServerConfig {
     }
 }
 
-/// `keepasszero-proxy.exe` in the folder of the running executable.
+/// The proxy in the folder of the running executable: `keepasszero-proxy.exe` (the installed and
+/// MSIX layout), or, for the portable download `keepasszero-windows-<version>-<arch>.exe`, the
+/// file `keepasszero-proxy-<version>-<arch>.exe` released beside it. The first that exists;
+/// when none does, the first name (so messages and tests have a path to name).
 pub fn default_proxy_path() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
-    let dir = exe
-        .parent()
-        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    Ok(dir.join("keepasszero-proxy.exe"))
+    Ok(proxy_beside(&exe, &|p| p.is_file()))
+}
+
+/// The candidates for the proxy beside `exe`, best first.
+fn proxy_candidates(exe: &Path) -> Vec<PathBuf> {
+    let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut names = vec!["keepasszero-proxy.exe".to_owned()];
+    if let Some(rest) = exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.strip_prefix("keepasszero-windows-"))
+        .filter(|rest| !rest.is_empty())
+    {
+        names.push(format!("keepasszero-proxy-{rest}.exe"));
+    }
+    names.into_iter().map(|n| dir.join(n)).collect()
+}
+
+fn proxy_beside(exe: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let candidates = proxy_candidates(exe);
+    candidates
+        .iter()
+        .find(|p| exists(p))
+        .or(candidates.first())
+        .cloned()
+        .unwrap_or_default()
 }
 
 // ------------------------------------------------------------------ the server
@@ -231,6 +256,12 @@ impl PipeServer {
         }
     }
 
+    /// Whether the accept thread still listens.
+    #[cfg(test)]
+    pub fn accepting(&self) -> bool {
+        self.accept.as_ref().is_some_and(|h| !h.is_finished())
+    }
+
     /// How many clients are connected.
     pub fn client_count(&self) -> usize {
         lock(&self.shared.clients).len()
@@ -253,10 +284,31 @@ fn accept_loop(
     stop: &Event,
 ) {
     let mut waiting = first;
+    let mut failures = 0u32;
     while !shared.stopped.load(Ordering::SeqCst) {
         match waiting.wait_connect(stop) {
-            Ok(true) => {}
-            Ok(false) | Err(_) => break,
+            Ok(true) => failures = 0,
+            // Only the stop event ends the loop.
+            Ok(false) => break,
+            Err(_) => {
+                // A client that connected and left at once (broken pipe, no data), or a failed
+                // wait: not the end of browser support. Reset the instance and listen again;
+                // after repeated failures make a fresh instance and back off.
+                if shared.stopped.load(Ordering::SeqCst) {
+                    break;
+                }
+                waiting.disconnect();
+                failures = failures.saturating_add(1);
+                if failures >= 3 {
+                    if let Ok(fresh) = create_instance(wname, sd, false) {
+                        waiting = fresh;
+                    }
+                    if stop.wait(TICK) {
+                        break;
+                    }
+                }
+                continue;
+            }
         }
         let client = waiting;
         // The next instance first, so a second browser never finds the pipe busy.
@@ -741,6 +793,29 @@ mod tests {
     }
 
     #[test]
+    fn clients_that_connect_and_drop_at_once_do_not_end_browser_support() {
+        let (mut server, name, _calls, _rx) = start("drops", me());
+        for _ in 0..40 {
+            drop(Pipe::connect(&name).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(server.accepting(), "the accept loop is still listening");
+        // A real client still gets served, and again after more quick leavers.
+        for _ in 0..3 {
+            let mut client = Pipe::connect(&name).unwrap();
+            framing::write_message(&mut client, b"not json").unwrap();
+            let reply = framing::read_message(&mut client).unwrap().unwrap();
+            assert!(String::from_utf8(reply).unwrap().contains("error"));
+            drop(client);
+            for _ in 0..10 {
+                drop(Pipe::connect(&name).unwrap());
+            }
+        }
+        assert!(server.accepting());
+        server.stop();
+    }
+
+    #[test]
     fn a_peer_that_is_not_the_proxy_is_refused_before_any_handler() {
         let (mut server, name, calls, _rx) = start("peer", other_program());
         let mut client = Pipe::connect(&name).unwrap();
@@ -1024,6 +1099,26 @@ mod tests {
         h.lock_requested();
         assert!(matches!(rx.recv().unwrap(), BrowserEvent::SaveNeeded { .. }));
         assert!(matches!(rx.recv().unwrap(), BrowserEvent::LockRequested { .. }));
+    }
+
+    #[test]
+    fn the_proxy_is_found_beside_the_client_by_either_name() {
+        let installed = Path::new(r"C:\Apps\KeePassZero\KeePassZero.exe");
+        assert_eq!(
+            proxy_beside(installed, &|_| false),
+            Path::new(r"C:\Apps\KeePassZero\keepasszero-proxy.exe")
+        );
+        let portable = Path::new(r"C:\Downloads\keepasszero-windows-0.1.0-x64.exe");
+        assert_eq!(proxy_candidates(portable).len(), 2);
+        let derived = Path::new(r"C:\Downloads\keepasszero-proxy-0.1.0-x64.exe");
+        assert_eq!(proxy_beside(portable, &|p| p == derived), derived);
+        assert_eq!(
+            proxy_beside(portable, &|_| false),
+            Path::new(r"C:\Downloads\keepasszero-proxy.exe"),
+            "none there: the plain name is the one to report"
+        );
+        // A client with some other name has only the plain name to look for.
+        assert_eq!(proxy_candidates(Path::new(r"C:\x\other.exe")).len(), 1);
     }
 
     #[test]

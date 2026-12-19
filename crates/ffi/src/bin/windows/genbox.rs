@@ -204,9 +204,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 s.ready = true;
                 generate(hwnd, s, true);
             });
+            super::modal::arm(hwnd);
             0 // focus was set above
         }
+        WM_TIMER => {
+            // A lock, suspend or the idle time is waiting behind this dialog: cancel, which
+            // empties the candidate.
+            if super::modal::on_timer(hwnd, wp) {
+                // SAFETY: the same window procedure, on the same thread, for the Cancel path.
+                return unsafe { procedure(hwnd, WM_COMMAND, IDCANCEL as usize, 0) };
+            }
+            0
+        }
         WM_COMMAND => {
+            super::modal::touch();
             let id = (wp & 0xffff) as u16;
             let notice = (wp >> 16) as u32;
             let changes = match id {

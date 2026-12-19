@@ -195,11 +195,22 @@ integration dialog), `browser_gate.rs` (portable: `Gate`, `pick`, `dirty`), smal
 - **Not built:** revoke pairings from the UI (the FFI has `revoke_browser_association`), per-request
   database choice, `get-database-groups`.
 - **Known limits:** requests during a save (about the KDF time) are refused; a save from the UI drops
-  the browser connection; a request stuck inside the vault for over 1.5 s could in theory land after a
-  lock's snapshot (never seen: the only blocking call is a question, which the gate cancels).
+  the browser connection.
+- **Review fixes (wave 7):** (1) `complete()` no longer opens the old gate before the saved vault replaces
+  the visible one (`Link::write_ended(replaced)`); (2) a snapshot that finds a request inside is
+  `Snap::Busy` (gate stays paused, retried on the next tick for up to 20 s, never a lock or an
+  `InMemory` failure); (3) `lock()` pauses, waits up to 5 s for requests inside (sweeping stale questions
+  so their connections leave), checks the revision, flushes (a busy gate then stages a draft in
+  Recover instead of dropping the edit) and checks once more before `finish_lock`; (4) the accept loop
+  survives clients that connect and drop (`Err` resets the instance; only the stop event ends it;
+  `WAIT_FAILED` is an error, not a stop); (5) the proxy checks that the pipe's server process runs as
+  the current user; (6) the proxy ships in the portable download (`keepasszero-proxy-<version>-<arch>.exe`,
+  found by name) and in each MSIX (`keepasszero-proxy.exe`). Still unverified: that a browser can start
+  an executable inside `WindowsApps` (an app execution alias may be needed).
 - **MSIX (not verifiable here):** the image path reported for a process started from an MSIX is the real
   path under `C:\Program Files\WindowsApps\...`, so the peer check should hold. Real risks: the package
-  holds no `keepasszero-proxy.exe` (`package.ps1` copies only `KeePassZero.exe`), and HKCU and
+  now holds `keepasszero-proxy.exe` (package.ps1 stages it), but whether a browser may start an
+  executable under `WindowsApps` is unchecked, and HKCU and
   `%LOCALAPPDATA%` writes of a packaged app are virtualised, so Install would register nothing the
   browser can see unless `unvirtualizedResources` and write virtualisation off are set in the manifest.
   Hand check in `docs/WINDOWS-MANUAL-TESTS.md`.

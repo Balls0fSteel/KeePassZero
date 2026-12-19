@@ -8,7 +8,8 @@ executables and `SHA256SUMS`. Every step below needs the owner's word; no agent 
 accounts, submits, tags or publishes.
 
 How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
-`tools/windows/package.ps1` makes `dist/` (portable exe, `SHA256SUMS`) and `dist/store/`
+`tools/windows/package.ps1` makes `dist/` (portable exe and the `keepasszero-proxy-<version>-<arch>.exe`
+beside it, `SHA256SUMS` listing both) and `dist/store/`
 (MSIX per architecture, optional bundle). The `windows-package.yml` workflow does the same
 on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
 

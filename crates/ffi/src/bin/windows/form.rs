@@ -16,7 +16,7 @@ use windows_sys::Win32::{
                 GetOpenFileNameW, GetSaveFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
                 OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
-            EM_SETLIMITTEXT,
+            EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT,
         },
         Input::KeyboardAndMouse::SetFocus,
         WindowsAndMessaging::*,
@@ -147,8 +147,12 @@ fn collect(dialog: HWND, items: &[Item]) -> Answers {
 fn wipe(dialog: HWND, items: &[Item]) {
     for (i, item) in items.iter().enumerate() {
         if matches!(item, Item::Edit { masked: true, .. }) {
-            // SAFETY: the control belongs to this dialog.
-            unsafe { SetWindowTextW(control(dialog, EDIT_BASE + i as u16), wide("").as_ptr()) };
+            // SAFETY: the control belongs to this dialog; its undo buffer would keep the text.
+            unsafe {
+                let edit = control(dialog, EDIT_BASE + i as u16);
+                SetWindowTextW(edit, wide("").as_ptr());
+                SendMessageW(edit, EM_EMPTYUNDOBUFFER, 0, 0);
+            }
         }
     }
 }
@@ -195,9 +199,20 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 // SAFETY: focus moves to a control of this dialog.
                 unsafe { SetFocus(c) };
             }
+            super::modal::arm(hwnd);
             0 // focus was set above
         }
+        WM_TIMER => {
+            // A lock, suspend or the idle time is waiting behind this form: take the Cancel
+            // path, which wipes the masked boxes.
+            if super::modal::on_timer(hwnd, wp) {
+                // SAFETY: the same window procedure, on the same thread, for the Cancel path.
+                return unsafe { procedure(hwnd, WM_COMMAND, IDCANCEL as usize, 0) };
+            }
+            0
+        }
         WM_COMMAND => {
+            super::modal::touch();
             let id = (wp & 0xffff) as u16;
             if i32::from(id) == IDOK {
                 // Read first and check outside the borrow: the checking function is
@@ -318,6 +333,7 @@ fn pick(owner: HWND, kind: File) -> Option<PathBuf> {
             | if save { 0 } else { OFN_FILEMUSTEXIST },
         ..Default::default()
     };
+    let _guard = super::modal::Guard::file_dialog(owner);
     // SAFETY: the file dialog is modal and all buffers outlive it.
     let ok = unsafe {
         if save {

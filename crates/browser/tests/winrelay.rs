@@ -95,6 +95,23 @@ fn the_binary_relays_over_a_pipe_given_by_argument() {
 }
 
 #[test]
+fn the_server_of_a_pipe_is_checked_to_be_the_current_user() {
+    let n = name("owner");
+    let app = server(&n);
+    let stop = Event::new().unwrap();
+    let accept = {
+        let app = app.clone();
+        std::thread::spawn(move || app.wait_connect(&stop).unwrap())
+    };
+    let client = Pipe::connect(&n).unwrap();
+    assert!(accept.join().unwrap());
+    assert!(
+        client.server_is_current_user(),
+        "this test process runs the server end"
+    );
+}
+
+#[test]
 fn an_oversized_frame_from_the_browser_ends_the_proxy_with_code_one() {
     let n = name("big");
     let app = server(&n);
