@@ -5,6 +5,7 @@ This is an unsigned development executable. Use ARM64 on Windows on Arm and x64
 on Intel or AMD machines. Each window edits one database; open more windows
 for more databases ([Settings and windows](#settings-recent-files-and-windows)).
 Start with the [Windows manual checklist](WINDOWS-MANUAL-TESTS.md). The Mac release process is unchanged.
+For users: the [Windows guide](WINDOWS-GUIDE.md).
 
 ## Try it
 
@@ -391,7 +392,8 @@ debug directory holds only a file name), builds the client and the browser relay
 (`keepasszero-proxy`, `-p kpz-browser`), copies the executables to
 `dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe` and, beside each,
 `dist\keepasszero-proxy-<version>-x64.exe` and `...-arm64.exe`, writes
-`dist\SHA256SUMS` (`sha256sum` format, both files per architecture) and scans every shipped
+`dist\LICENSE.md` and `dist\THIRD-PARTY-NOTICES.md`, writes `dist\SHA256SUMS` (`sha256sum`
+format: both files per architecture and the two text files) and scans every shipped
 file for the builder's user name and home path. A match fails the run. The MSIX packages land in
 `dist\store\` and need `makeappx.exe` from the Windows SDK. `dist\` and
 `packaging\windows\build\` are untracked. The GitHub workflow `windows-package.yml` runs

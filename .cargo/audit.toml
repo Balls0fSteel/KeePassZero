@@ -1,0 +1,4 @@
+# cargo-audit settings. Keep in step with the advisories ignore list in deny.toml (reason
+# and date are recorded there).
+[advisories]
+ignore = ["RUSTSEC-2026-0620"]

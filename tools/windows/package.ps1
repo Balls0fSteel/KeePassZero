@@ -12,6 +12,8 @@
     dist\keepasszero-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
     dist\keepasszero-proxy-<version>-x64.exe, ...-arm64.exe (the browser relay; keep it in
       the same folder as the client: the client finds it by name)
+    dist\LICENSE.md, dist\THIRD-PARTY-NOTICES.md (separate release files, also in SHA256SUMS;
+      the same two files are inside every MSIX)
     dist\store\KeePassZero-<version>-<arch>.msix (and .msixbundle with -Bundle)
 
   The Store identity (Partner Center "Product identity") is never tracked. Pass it as
@@ -103,6 +105,17 @@ foreach ($a in $Arch) {
         $sums += "$hash  $($item.Name)"
     }
 }
+# The licence and the third-party notices travel with every release: separate files beside
+# the executables (the plain exe download stays a single file), listed in SHA256SUMS.
+$noticeFiles = @('LICENSE.md', 'THIRD-PARTY-NOTICES.md')
+foreach ($n in $noticeFiles) {
+    $src = Join-Path $root $n
+    if (-not (Test-Path $src)) { throw "Missing release file: $n" }
+    $dest = Join-Path $OutDir $n
+    Copy-Item $src $dest -Force
+    $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+    $sums += "$hash  $n"
+}
 # sha256sum format, LF endings, no byte order mark.
 $sumsPath = Join-Path $OutDir 'SHA256SUMS'
 [IO.File]::WriteAllText($sumsPath, (($sums -join "`n") + "`n"), (New-Object Text.UTF8Encoding($false)))
@@ -186,6 +199,7 @@ foreach ($a in $Arch) {
     # The client looks for keepasszero-proxy.exe in its own folder.
     Copy-Item $proxies[$a] (Join-Path $stage 'keepasszero-proxy.exe')
     Copy-Item (Join-Path $root 'packaging\windows\Assets\*.png') (Join-Path $stage 'Assets')
+    foreach ($n in $noticeFiles) { Copy-Item (Join-Path $root $n) (Join-Path $stage $n) }
     $manifest = $template.Replace('@IDENTITY_NAME@', $idName).Replace('@PUBLISHER@', $idPublisher).
         Replace('@PUBLISHER_DISPLAY_NAME@', $idDisplay).Replace('@VERSION@', $msixVersion).Replace('@ARCH@', $a)
     [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
