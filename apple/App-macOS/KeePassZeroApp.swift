@@ -31,7 +31,9 @@ struct KeePassZeroApp: App {
         .restorationBehavior(.disabled)
 
         Settings {
-            SettingsView(settings: delegate.controller.app.settings, browser: delegate.controller.app.browser)
+            SettingsView(
+                settings: delegate.controller.app.settings, browser: delegate.controller.app.browser,
+                support: delegate.support)
         }
     }
 }
@@ -41,6 +43,8 @@ struct KeePassZeroApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller: AppController
+    /// The optional support purchase (D26); empty product list in a build without one.
+    let support: SupportModel
 
     override init() {
         // Settings and the recent list live in the app group the AutoFill extension shares
@@ -55,11 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 clipboard: SystemClipboard(),
                 quickUnlock: SecureEnclaveQuickUnlockStore(),
                 sharedContainer: container))
+        support = SupportModel(
+            store: StoreKitSupportStore(), productIDs: SupportConfiguration.productIDs(),
+            defaults: container.defaults)
         super.init()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller.start()
+        // Only a user who opened the Support pane before gets StoreKit's listener.
+        Task { await support.resume() }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
