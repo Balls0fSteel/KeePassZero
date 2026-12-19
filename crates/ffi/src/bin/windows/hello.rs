@@ -502,6 +502,29 @@ fn write_atomic(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// The tail of the Passport key name for this edition (D25). The key store is not
+/// virtualised for packaged apps, so each edition has its own key: with one shared name,
+/// turning Hello off in one edition would delete the other's key. The portable names are
+/// the ones existing users' keys already have and must never change.
+#[cfg(any(windows, test))]
+fn key_tail(packaged: bool) -> &'static str {
+    if packaged {
+        "//KeePassZeroStore//Hello1"
+    } else {
+        "//KeePassZero//Hello1"
+    }
+}
+
+/// The probe name that goes with [`key_tail`].
+#[cfg(any(windows, test))]
+fn probe_tail(packaged: bool) -> &'static str {
+    if packaged {
+        "//KeePassZeroStore//HelloProbe"
+    } else {
+        "//KeePassZero//HelloProbe"
+    }
+}
+
 #[cfg(windows)]
 pub use real::{Dpapi, Passport};
 
@@ -521,13 +544,11 @@ mod real {
 
     /// `HRESULT_FROM_WIN32(ERROR_CANCELLED)`.
     const CANCELLED: i32 = 0x800704C7_u32 as i32;
-    /// The Passport provider names keys `<user SID>//<app>//<key>` and refuses other shapes
-    /// (checked on Windows 11: a bare name is an invalid parameter, a name with a wrong SID
-    /// an invalid-SID error). One key per Windows user.
-    const KEY_TAIL: &str = "//KeePassZero//Hello1";
-    /// A different name, only ever used to ask "can this user make a Hello key?" without
-    /// touching the real key (which every database's quick unlock shares).
-    const PROBE_TAIL: &str = "//KeePassZero//HelloProbe";
+    // The Passport provider names keys `<user SID>//<app>//<key>` and refuses other shapes
+    // (checked on Windows 11: a bare name is an invalid parameter, a name with a wrong SID
+    // an invalid-SID error). One key per Windows user and edition (`key_tail`). The probe name
+    // is only ever used to ask "can this user make a Hello key?" without touching the real
+    // key (which every database's quick unlock shares).
 
     /// The current user's SID as text.
     fn user_sid() -> Option<String> {
@@ -568,7 +589,7 @@ mod real {
     }
 
     fn key_name() -> Result<Vec<u16>, Fail> {
-        named(KEY_TAIL)
+        named(super::key_tail(crate::edition::packaged()))
     }
 
     fn named(tail: &str) -> Result<Vec<u16>, Fail> {
@@ -700,9 +721,11 @@ mod real {
             if Self::open(&prov).is_ok() {
                 return true;
             }
-            named(PROBE_TAIL).is_ok_and(|name| match Self::begin(&prov, &name) {
-                Ok(_) => true,
-                Err(hr) => can_make(hr),
+            named(super::probe_tail(crate::edition::packaged())).is_ok_and(|name| {
+                match Self::begin(&prov, &name) {
+                    Ok(_) => true,
+                    Err(hr) => can_make(hr),
+                }
             })
         }
 
@@ -830,7 +853,17 @@ mod real {
 
         #[test]
         fn the_probe_and_the_real_key_never_share_a_name() -> Result<(), Fail> {
-            assert_ne!(named(KEY_TAIL)?, named(PROBE_TAIL)?);
+            for packaged in [false, true] {
+                assert_ne!(
+                    named(super::super::key_tail(packaged))?,
+                    named(super::super::probe_tail(packaged))?
+                );
+            }
+            assert_ne!(
+                named(super::super::key_tail(false))?,
+                named(super::super::key_tail(true))?,
+                "the editions never share a key"
+            );
             assert!(
                 can_make(0) && can_make(NTE_EXISTS),
                 "an existing name is no failure"
@@ -852,6 +885,17 @@ mod tests {
 
     type Test = Result<(), Box<dyn std::error::Error>>;
     const NOW: u64 = 1_700_000_000;
+
+    #[test]
+    fn key_names_per_edition_and_the_portable_ones_never_change() {
+        // Existing users' keys carry these exact names.
+        assert_eq!(key_tail(false), "//KeePassZero//Hello1");
+        assert_eq!(probe_tail(false), "//KeePassZero//HelloProbe");
+        assert_eq!(key_tail(true), "//KeePassZeroStore//Hello1");
+        assert_eq!(probe_tail(true), "//KeePassZeroStore//HelloProbe");
+        assert_ne!(key_tail(true), key_tail(false));
+        assert_ne!(probe_tail(true), probe_tail(false));
+    }
 
     struct Dir(PathBuf);
     impl Drop for Dir {

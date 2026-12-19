@@ -53,6 +53,9 @@ pub enum Item {
         label: String,
         initial: bool,
     },
+    /// A switch that is not available here: shown unchecked and greyed out, with the reason as
+    /// its text. Its answer is always `false`.
+    Unavailable(String),
     Combo {
         label: String,
         items: Vec<String>,
@@ -136,7 +139,7 @@ fn collect(dialog: HWND, items: &[Item]) -> Answers {
                         *slot = usize::try_from(chosen).unwrap_or(0);
                     }
                 }
-                Item::Note(_) => {}
+                Item::Note(_) | Item::Unavailable(_) => {}
             }
         }
     }
@@ -190,7 +193,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                                 SendMessageW(c, CB_SETCURSEL, *selected, 0);
                                 first.get_or_insert(c);
                             }
-                            Item::Note(_) => {}
+                            Item::Note(_) | Item::Unavailable(_) => {}
                         }
                     }
                 }
@@ -374,6 +377,7 @@ fn build(title: &str, items: &[Item], ok: &str) -> Template {
             Item::Note(text) => lines(text, 58) * 9 + 5,
             Item::Edit { .. } | Item::Combo { .. } => 29,
             Item::Check { .. } => 16,
+            Item::Unavailable(text) => lines(text, 58) * 9 + 7,
         };
     }
     let error_y = rows;
@@ -430,6 +434,17 @@ fn build(title: &str, items: &[Item], ok: &str) -> Template {
                         label,
                     );
                     y += 16;
+                    count += 1;
+                }
+                Item::Unavailable(label) => {
+                    t.item(
+                        0x0080,
+                        BS_AUTOCHECKBOX as u32 | WS_DISABLED,
+                        id,
+                        [7, y, WIDTH - 14, lines(label, 58) * 9 + 3],
+                        label,
+                    );
+                    y += lines(label, 58) * 9 + 7;
                     count += 1;
                 }
                 Item::Combo { label, .. } => {

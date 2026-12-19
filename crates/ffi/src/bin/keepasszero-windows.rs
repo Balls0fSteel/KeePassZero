@@ -26,6 +26,9 @@ mod dbsettings;
 #[path = "windows/dialog.rs"]
 mod dialog;
 #[cfg(any(windows, test))]
+#[path = "windows/edition.rs"]
+mod edition;
+#[cfg(any(windows, test))]
 #[path = "windows/fields.rs"]
 mod fields;
 #[cfg(windows)]

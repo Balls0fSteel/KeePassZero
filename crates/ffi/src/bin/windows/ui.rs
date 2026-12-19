@@ -5,7 +5,7 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
-    dbsettings, dialog, fields, genbox, groups, hello, history, instances, modal, newdb, passgen,
+    dbsettings, dialog, edition, fields, genbox, groups, hello, history, instances, modal, newdb, passgen,
     saving::{self, Change, FIELDS, Failure, Flush, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
@@ -1014,7 +1014,10 @@ impl Window {
         self.set_path(Some(path));
         self.key_path = None;
         self.key.set("Add key file…");
-        self.status.set("Use a password, a key file, or both.");
+        self.status.set(&edition::with_recovery_note(
+            "Use a password, a key file, or both.",
+            recovering && edition::packaged(),
+        ));
         self.layout();
         if self.hello_offer {
             self.status
@@ -3054,7 +3057,10 @@ impl Window {
                             return;
                         };
                         if !p.is_dir() {
-                            self.status.set("No local backups yet.");
+                            self.status.set(&edition::with_recovery_note(
+                                "No local backups yet.",
+                                edition::packaged(),
+                            ));
                             return;
                         }
                         Some(p)

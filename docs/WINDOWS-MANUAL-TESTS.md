@@ -471,9 +471,7 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
   just replaced the file: the status says merged and both changes are there.
 - [ ] **Chrome with spaces in the path.** Run the program from a folder with spaces: Chrome starts the proxy.
 - [ ] **Brave, Vivaldi, Chromium.** Install and connect (the Vivaldi and Chromium keys are guesses).
-- [ ] **MSIX.** In the Store package (once the proxy is in it): does Browser integration > Install
-  write a registration the browser can see (registry and file virtualisation), does the proxy start from
-  `WindowsApps`, and does the peer check accept it? Expect to need `unvirtualizedResources` in the manifest.
+- [ ] **MSIX.** The Store edition has no browser support (D25); see "Store edition" below.
 
 ## Locking behind dialogs, the proxy and the portable layout (review fixes)
 
@@ -493,3 +491,29 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
 - [ ] **Quick back-and-forth saves.** Save the same database twice within a second a few times and
   open Recover: no `pending-*` copy is left behind and the status never says "Local checkpoint
   unavailable".
+
+## Store edition (MSIX, D25)
+
+Run these in an installed Store (or sideloaded MSIX) package and, for the cross-edition items, next to
+the portable exe.
+
+- [ ] **Browser support is unavailable.** Settings shows the Browser support line greyed out with
+  "not available in the Microsoft Store version; the portable download from GitHub has it." File >
+  Browser integration shows the same explanation in a message box instead of the dialog. No named
+  pipe exists (`Get-ChildItem \\.\pipe\ | Where Name -like '*keepasszero*'` is empty). A
+  `"browser_support": true` copied into the package's settings.json is switched back off at the next launch.
+- [ ] **Recover note.** After Recover... the status line ends with "Backups and drafts are kept inside
+  the app and are removed if you uninstall it." The portable exe does not show that line.
+- [ ] **Hello in both editions.** Turn Hello on in the Store edition and in the portable exe (each
+  needs one password unlock). Quick unlock works in both. Turn Hello off in one: the other still
+  quick-unlocks (the editions use different key names).
+- [ ] **Both editions, one database.** Open the same database (outside both app folders) in both,
+  edit different entries in each and save: the second save merges, neither edit is lost, and the
+  file still opens in both.
+- [ ] **Package data location.** Settings and Backups live under
+  `%LOCALAPPDATA%\Packages\<package family>\LocalCache\Local\KeePassZero` (settings.json under
+  `LocalCache\Roaming\KeePassZero`), not in the real `%LOCALAPPDATA%\KeePassZero` and
+  `%APPDATA%\KeePassZero` of the portable edition.
+- [ ] **Uninstall.** Remove the app (Settings > Apps) with a database kept elsewhere: the database
+  file is byte-identical afterwards (compare hashes); only the package data is gone, which is why
+  unsaved drafts must be recovered or exported first.
