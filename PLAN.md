@@ -85,12 +85,6 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
 
-- Hardware keys on Windows: the FFI refuses `edit_snapshot` and `merged_for_save` for keyed
-  vaults, so the Windows client edits keyed vaults in place. A failed credential change on a
-  keyed vault cannot be rolled back, a missed outside change waits for the next unlock, and
-  browser saves and the conflict-copy scan may ask for touches. Next: snapshots with a key in
-  the FFI, then a review pass on the Windows hardware-key code (wave 8 left it unreviewed).
-
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
   recurse, bounded by the 128-level group limit; a tree built by hand can still overflow

@@ -42,7 +42,8 @@ impl std::fmt::Debug for KeyChange {
 /// A change of what protects the database that involves a hardware key (D15): the new
 /// password and key file (either may be empty when a key stays) and the key to use from
 /// now on, or none. It cannot be applied as a command: the vault asks the key, once, at the
-/// change (a touch), and a hardware-key vault is saved in place rather than from a snapshot.
+/// change (a touch). It is applied to the private snapshot like any change, so a refusal or a
+/// failed save leaves the visible vault as it was.
 #[derive(Clone)]
 pub struct HwKeyChange {
     pub credentials: Credentials,
@@ -346,7 +347,8 @@ fn encrypt(vault: &Vault, upgrade: bool, keep_seed: bool) -> std::result::Result
     Ok(bytes)
 }
 
-/// Whether `vault` has a hardware key (its saves ask the key; it is edited in place).
+/// Whether `vault` has a hardware key (its saves ask the key).
+#[cfg(test)]
 pub fn is_keyed(vault: &Vault) -> bool {
     vault.uses_hardware_key().unwrap_or(false)
 }
@@ -429,7 +431,8 @@ impl Write {
         let selected = match self.target {
             Target::Structure(Change::HwKey(change)) => {
                 // The key is asked here, before anything changes. A refusal leaves the
-                // vault as it was. The change itself cannot be undone once applied.
+                // snapshot as it was, and a failed save drops the snapshot with the change
+                // in it: the visible vault never sees a change that was not saved.
                 change.apply(&vault, now)?;
                 String::new()
             }
@@ -683,24 +686,17 @@ impl Revision {
                         }
                         _ => (&vault, [].as_slice()),
                     };
-                    let (combined, mut changed) = if is_keyed(&vault) {
-                        // A hardware-key vault is edited in place, so the disk copy is merged
-                        // into it (the key is asked again only if the file's KDF seed differs
-                        // from the one the stored key answers). It keeps its own header.
-                        let report = vault.reconcile_file(disk.bytes.clone(), now).map_err(|e| {
-                            match super::hwkey::describe(&e) {
-                                // Checking the disk copy changed nothing here: stay open.
-                                Some(text) if matches!(mode, Mode::Update(_)) => Failure::Device(text),
-                                // An edit is staged in Recover; the vault already holds it.
-                                _ => Failure::Stored(CONFLICT),
-                            }
-                        })?;
-                        (vault.clone(), report.changed || report.needs_write_back)
-                    } else {
-                        source
-                            .merged_for_save(&disk.bytes, now)
-                            .map_err(|_| Failure::Stored(CONFLICT))?
-                    };
+                    // The disk copy is merged into the private snapshot. A hardware-key
+                    // vault asks its key here only if the file's KDF seed differs from the
+                    // one the stored key answers (a touch, ended by Cancel, a lock or close).
+                    let (combined, mut changed) = source.merged_for_save(&disk.bytes, now).map_err(|e| {
+                        match super::hwkey::describe(&e) {
+                            // The key could not be used: nothing was changed, stay open.
+                            Some(text) if matches!(mode, Mode::Update(_)) => Failure::Device(text),
+                            // An edit is staged in Recover; the visible vault is untouched.
+                            _ => Failure::Stored(CONFLICT),
+                        }
+                    })?;
                     // The disk copy keeps its own header and key: redo the change of key, KDF or cipher.
                     for command in reapply {
                         combined
@@ -2553,17 +2549,19 @@ mod tests {
     }
 
     #[test]
-    fn a_keyed_database_is_saved_in_place_with_a_touch_and_reopens_with_the_key() -> Test {
+    fn a_keyed_database_is_saved_from_a_snapshot_with_a_touch_and_reopens_with_the_key() -> Test {
         let d = Scratch::new()?;
         let bus = Fake::one();
         let created = make_keyed(&d, &bus)?;
         assert!(is_keyed(&created.vault));
         let saved = d
             .write(&created)?
-            .commit_at(created.vault.clone(), 1_800_000_000)?;
-        // Saved in place: the very same vault comes back, now holding the new entry.
-        assert!(Arc::ptr_eq(&saved.opened.vault, &created.vault));
+            .commit_at(created.vault.edit_snapshot()?, 1_800_000_000)?;
+        // Saved from a private snapshot: the new vault holds the entry, the source does not.
+        assert!(!Arc::ptr_eq(&saved.opened.vault, &created.vault));
         assert_eq!(titles(&saved.opened.vault)?, ["Unicode 測試"]);
+        assert!(titles(&created.vault)?.is_empty());
+        assert!(is_keyed(&saved.opened.vault));
         // The file opens with the password and the key, not without the key.
         assert_eq!(titles_on_disk(&d, &bus)?, ["Unicode 測試"]);
         let bytes = fs::read(d.0.join("test.kdbx"))?;
@@ -2589,8 +2587,11 @@ mod tests {
         let on_disk = fs::read(d.0.join("test.kdbx"))?;
         bus.unplug_all();
         let calls = bus.calls();
-        // A normal save asks the key, fails with a message, rolls the edit back, writes nothing.
-        let Err(Failure::Device(text)) = d.write(&created)?.commit_at(created.vault.clone(), 1_800_000_000)
+        // A normal save asks the key, fails with a message and writes nothing; the visible
+        // vault never saw the edit.
+        let Err(Failure::Device(text)) = d
+            .write(&created)?
+            .commit_at(created.vault.edit_snapshot()?, 1_800_000_000)
         else {
             return Err("expected a device failure".into());
         };
@@ -2603,7 +2604,7 @@ mod tests {
         let calls = bus.calls();
         let mut draft = d.write(&created)?;
         draft.draft_only = true;
-        let Err(Failure::Stored(_)) = draft.commit_at(created.vault.clone(), 1_800_000_001) else {
+        let Err(Failure::Stored(_)) = draft.commit_at(created.vault.edit_snapshot()?, 1_800_000_001) else {
             return Err("expected the draft to be stored".into());
         };
         assert_eq!(bus.calls(), calls, "the lock copy must not ask the key");
@@ -2649,9 +2650,9 @@ mod tests {
         // This session saves its own edit from the identity it read: merged, not overwritten.
         let saved = d
             .write(&created)?
-            .commit_at(created.vault.clone(), 1_800_000_010)?;
+            .commit_at(created.vault.edit_snapshot()?, 1_800_000_010)?;
         assert!(saved.merged);
-        assert!(Arc::ptr_eq(&saved.opened.vault, &created.vault));
+        assert!(is_keyed(&saved.opened.vault));
         let want = ["From elsewhere", "Unicode 測試"];
         assert_eq!(titles(&saved.opened.vault)?, want);
         assert_eq!(titles_on_disk(&d, &bus)?, want);
@@ -2681,7 +2682,7 @@ mod tests {
             bytes: fs::read(d.0.join("test.kdbx"))?,
         };
         let before = created.vault.revision()?;
-        let Err(Failure::Device(_)) = revision.update(created.vault.clone(), None) else {
+        let Err(Failure::Device(_)) = revision.update(created.vault.edit_snapshot()?, None) else {
             return Err("a missing key must not lock or lose anything".into());
         };
         assert_eq!(created.vault.revision()?, before);
@@ -2727,7 +2728,7 @@ mod tests {
         let bytes = fs::read(d.0.join("test.kdbx"))?;
         assert!(Vault::open(bytes.clone(), creds(), None).is_err());
         assert!(Vault::open_with_hardware_key(bytes, creds(), key.device.clone(), None).is_ok());
-        // Keeping the key while the password changes works on the vault itself.
+        // Keeping the key while the password changes works on a snapshot of the keyed vault.
         let again = change(
             &d,
             &added.opened,
@@ -2738,7 +2739,7 @@ mod tests {
                 },
                 device: Some(key.device.clone()),
             },
-            added.opened.vault.clone(),
+            added.opened.vault.edit_snapshot()?,
         )?;
         assert!(is_keyed(&again.opened.vault));
         // Removing the key needs something else to protect the database: refused, nothing changed.
@@ -2749,7 +2750,7 @@ mod tests {
                 credentials: Credentials::default(),
                 device: None,
             },
-            again.opened.vault.clone(),
+            again.opened.vault.edit_snapshot()?,
         );
         let Err(Failure::Device(text)) = none else {
             return Err("removing the last protection must be refused".into());
@@ -2767,7 +2768,7 @@ mod tests {
                 },
                 device: None,
             },
-            again.opened.vault.clone(),
+            again.opened.vault.edit_snapshot()?,
         )?;
         assert!(!is_keyed(&removed.opened.vault));
         let bytes = fs::read(d.0.join("test.kdbx"))?;
@@ -2782,6 +2783,62 @@ mod tests {
             )
             .is_ok()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_credential_change_on_a_keyed_vault_rolls_back() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let created = make_keyed(&d, &bus)?;
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 2)?;
+        let revision = created.vault.revision()?;
+        let new_password = || HwKeyChange {
+            credentials: Credentials {
+                password: secret("newpass"),
+                key_file: None,
+            },
+            device: Some(key.device.clone()),
+        };
+        // 1. The key is gone at the change: refused, the visible vault is untouched.
+        let on_disk = fs::read(d.0.join("test.kdbx"))?;
+        bus.unplug_all();
+        let Err(Failure::Device(_)) = change(&d, &created, new_password(), created.vault.edit_snapshot()?)
+        else {
+            return Err("expected a device failure".into());
+        };
+        bus.plug().plug_in();
+        // 2. The change is applied to the snapshot but the file cannot be written: the new
+        // password lives only in the dropped snapshot.
+        let path = d.0.join("test.kdbx");
+        let mut permissions = fs::metadata(&path)?.permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions.clone())?;
+        let failed = change(&d, &created, new_password(), created.vault.edit_snapshot()?);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions)?;
+        assert!(failed.is_err());
+        assert_eq!(fs::read(&path)?, on_disk);
+        // The visible vault is as it was: same revision, still keyed, and a later save
+        // writes a file that opens with the old password and not the new one.
+        assert_eq!(created.vault.revision()?, revision);
+        assert!(is_keyed(&created.vault));
+        d.write(&created)?
+            .commit_at(created.vault.edit_snapshot()?, 1_800_000_200)?;
+        let open_with = |password: &str| {
+            Vault::open_with_hardware_key(
+                fs::read(&path).unwrap_or_default(),
+                Credentials {
+                    password: secret(password),
+                    key_file: None,
+                },
+                key.device.clone(),
+                None,
+            )
+        };
+        assert!(open_with("pw").is_ok());
+        assert!(open_with("newpass").is_err());
         Ok(())
     }
 }

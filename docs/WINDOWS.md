@@ -406,13 +406,18 @@ its keyboard interface, using the shared `kpz-hwkey` protocol through the FFI `H
   key"; anything else is a failed exchange.
 - **Remembered:** `settings.json` `hardware_keys`: path and slot only (at most 50, newest
   first, cleared with the recent list).
-- **Live vault design.** The FFI refuses `edit_snapshot` and `merged_for_save` for hardware-key
-  vaults, so the client edits the open vault itself: `write_copy` returns the same `Arc<Vault>`
-  after the browser link is quiet, a failed write rolls back with `undo()`, and an outside change
-  is merged with `reconcile_file`. A failed key-credentials change on such a vault cannot be
-  rolled back. If the key is missing when the file changes outside, the update reports the key
-  and the watch is not restarted until the next unlock. A browser-originated save of a keyed
-  vault asks for a touch. The cleaner fix is an FFI change so snapshots work with a key.
+- **Snapshots with a key.** A keyed vault is edited and saved like a plain one: through a
+  private copy (`edit_snapshot`) that is written, verified and swapped in. The copy carries
+  the device (shared, so Cancel reaches it), the base parts, the stored composite key and the
+  kept transformed keys, and the open proof with its checked flag, so a different key still
+  cannot write the file and a no-renew save (locks, drafts: R1) needs no key while its key
+  is cached. A renewing save asks the key (a touch). A failed save, or a refused or failed
+  key change, is dropped with the copy: the visible vault never sees it. An outside change
+  is rebased with `merged_for_save`, which asks the key only if the incoming file's KDF seed
+  differs from the stored one (a touch, ended by Cancel, a lock or a close); if the key is
+  missing then, the update reports it and stays open. Limit: a master-key change that was
+  applied but meets a changed file on disk cannot rebase (the disk copy opens only with the
+  old key), so it is kept in Recover and the user repeats the change after the merge.
 - **Weak key derivation (D27).** The Database settings form warns once on Save (same words as
   the Mac) and passes the second time; it never refuses.
 

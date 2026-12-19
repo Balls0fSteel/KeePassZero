@@ -91,7 +91,8 @@ a real key come later.
   quick unlock would save nothing worth the added surface. Revisit with the Mac transport.
 - `ChangeCredentials` on such a vault is `Unsupported` for now (parts and response would
   need re-composition with a device ask); `edit_snapshot` and `merged_for_save` (Windows
-  preview) refuse them too.
+  preview) work with them since the keyed-snapshot change (state and proof travel with the copy;
+  tests in `crates/ffi/tests/hwkey_snapshot.rs`, run with `--features windows-ui`).
 - Errors: `HardwareKeyMissing`, `HardwareKeyTimeout`, `HardwareKeyNotTouched`,
   `HardwareKeyFailed` (bad length, transport failure, unexpected foreign error), `Cancelled`.
 - The device callback blocks (touch): frontends call open/save/verify/merge off the main

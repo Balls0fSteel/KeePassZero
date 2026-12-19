@@ -1334,28 +1334,21 @@ impl Window {
         }
     }
 
-    /// The vault a worker saves from: a snapshot, or for a hardware-key vault (which cannot
-    /// be copied) the vault itself, once browser requests are held back.
+    /// The private snapshot a worker saves from (a hardware-key vault too: its snapshot
+    /// carries the key, so a failed save or credential change never touches the visible vault).
     fn write_copy(&mut self, vault: &Arc<Vault>, forced: bool) -> Result<Arc<Vault>, Snap> {
-        if !saving::is_keyed(vault) {
-            return if forced {
-                self.link.snapshot_forced(vault)
-            } else {
-                self.link.snapshot(vault)
-            };
-        }
-        let quiet = if forced {
-            self.link.stop_requests();
-            true
+        if forced {
+            self.link.snapshot_forced(vault)
         } else {
-            self.link.quiesce(std::time::Duration::from_millis(1500))
-        };
-        if quiet { Ok(vault.clone()) } else { Err(Snap::Busy) }
+            self.link.snapshot(vault)
+        }
     }
 
-    /// A save is running on a hardware-key vault (edited in place): wait for it to end before
-    /// the session is wiped under it. `cancel_wait` first ends a wait for a touch, so a lock
-    /// never waits for the key. Returns whether the worker ended in time.
+    /// A save is running on a hardware-key vault: wait for it to report before the window
+    /// locks, so an edit whose save fails (the key wait was cancelled, the key is gone) is
+    /// still in the form and gets staged as a draft instead of being lost. `cancel_wait`
+    /// first ends a wait for a touch, so a lock never waits for the key. Returns whether
+    /// the worker ended in time.
     fn settle_write(&mut self, cancel_wait: bool) -> bool {
         if self.key_device.is_none() || self.writing.is_none() {
             return true;
@@ -1542,7 +1535,7 @@ impl Window {
         self.link.quiesce(browser_ui::LOCK_QUIET);
         self.retry_sync = None;
         // A save that waits for a touch ends now (the key is never waited for), and a hardware
-        // key database, which is saved in place, finishes its worker before anything is wiped.
+        // key database's worker reports before anything is wiped, so its edit becomes a draft.
         self.cancel_key_wait();
         let was_writing = self.writing.is_some();
         self.settle_write(true);
@@ -3225,7 +3218,7 @@ impl Window {
                 self.identity = Some(saved.opened.identity);
                 // The browser's connections follow the new vault, not the old one.
                 self.link.attach(&saved.opened.vault);
-                // A hardware-key vault is saved in place: the old and the new are one vault.
+                // A save that hands back the vault it was given (the old and the new are one).
                 let same = self
                     .vault
                     .as_ref()
@@ -3291,8 +3284,9 @@ impl Window {
                 self.status.set(message);
             }
             // The hardware key could not be used. Nothing was written and nothing is lost:
-            // the edit stays in the form (or the vault keeps the change), and the user can
-            // plug the key in and try again.
+            // the edit stays in the form (a change of key or settings was made on a snapshot
+            // that is dropped, so the vault is as it was), and the user can plug the key in
+            // and try again.
             Err(Failure::Device(message)) => {
                 if self.vault.is_none() {
                     self.finish_lock();

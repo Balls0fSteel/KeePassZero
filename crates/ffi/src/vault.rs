@@ -162,6 +162,24 @@ impl State {
         self.key_epoch = self.key_epoch.wrapping_add(1);
     }
 
+    /// Copy `from`'s hardware-key state (device, base parts, composite fingerprint, open
+    /// proof and whether it was checked) into this state. Not the composite key (the caller
+    /// sets the one that fits) and not the transformed keys.
+    #[cfg(feature = "windows-ui")]
+    fn carry_hw(&mut self, from: &State) {
+        let Some(h) = &from.hw else { return };
+        for (slot, _) in [Slot::BaseA, Slot::BaseB].into_iter().zip(0..h.parts) {
+            self.keys.set(slot, &from.keys.get(slot));
+        }
+        self.hw = Some(HwState {
+            device: h.device.clone(),
+            parts: h.parts,
+            composite_fp: h.composite_fp,
+            proof: h.proof.clone(),
+            proof_checked: h.proof_checked,
+        });
+    }
+
     /// The composite key without the device's response.
     fn hw_base(&self) -> CompositeKey {
         let mut key = CompositeKey::new();
@@ -317,16 +335,26 @@ impl Vault {
     /// two-direction compatibility checks as reconcile_file. Neither input is
     /// mutated. The flag says whether the incoming disk copy lacks local
     /// data. Callers must bound the incoming KDF before calling this.
+    ///
+    /// **Hardware-key vaults:** the key that opens `bytes` is found the way `key_for`
+    /// finds it: the stored composite key when its KDF fingerprint is the incoming
+    /// file's, else the device is asked for the response to the file's own seed (a touch
+    /// may be awaited, so call this off the UI thread; the vault is not held meanwhile,
+    /// and a device error such as `HardwareKeyMissing` or `Cancelled` is returned as it
+    /// is). A merge with a file of the same KDF never asks the device. The result carries
+    /// the hardware-key state of this vault (device, base parts, open proof and whether
+    /// it was checked) and the fingerprint of the incoming file's KDF, so saving it is
+    /// exactly like saving this vault: only the same device can write the file (D18).
     #[cfg(feature = "windows-ui")]
     pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<(Arc<Self>, bool), VaultError> {
         let now = timestamp(now_unix)?;
-        let key = self.with(|s| {
-            if s.hw.is_some() {
-                return Err(VaultError::Unsupported);
-            }
-            Ok(s.composite())
-        })?;
-        let mut disk = kpz_core::Vault::open_with_cache(bytes, &key, &[], None)?;
+        let (key, cached, _) = self.key_for(bytes)?;
+        let keyed = self.with(|s| Ok(s.hw.is_some()))?;
+        // The kept transformed keys only belong to the stored composite key of a keyed
+        // vault; a plain vault has always read the file afresh here.
+        let cached = if keyed { cached } else { Vec::new() };
+        let mut disk = kpz_core::Vault::open_with_cache(bytes, &key, &as_cached(&cached), None)?;
+        drop(cached);
         self.with(|s| {
             let root = s.vault.root().id();
             if root.is_nil()
@@ -342,29 +370,53 @@ impl Vault {
             {
                 return Err(VaultError::MergeConflict);
             }
-            Ok((
-                Self::new(State::opened(disk, &key, UnlockPath::Credentials)),
-                report.changed(),
-            ))
+            let fp = disk.key.kdf().fingerprint();
+            let mut state = State::opened(disk, &key, UnlockPath::Credentials);
+            if s.hw.is_some() {
+                // `key` opens the incoming file, so it is the composite key of that KDF.
+                state.carry_hw(s);
+                if let Some(h) = &mut state.hw {
+                    h.composite_fp = Some(fp);
+                }
+            }
+            Ok((Self::new(state), report.changed()))
         })
     }
 
     /// Isolate a Windows save from the visible vault. Only credential-based
     /// sessions with a checked composite can start an independent write.
+    ///
+    /// **Hardware-key vaults** get a snapshot that saves exactly like this vault: the
+    /// same device (shared, so a cancel reaches both), base parts, stored composite key
+    /// and its KDF fingerprint, the kept transformed keys, and the open proof with its
+    /// checked flag. A renewing save asks the device (D18); a save with
+    /// `renew_kdf_seed: false` needs no device while the transformed key of the current
+    /// seed is kept (R1). The proof travels with the snapshot, so a different device
+    /// cannot write a file this one opened: the first save of a snapshot whose proof is
+    /// unchecked makes the device repeat its open-time answer, as for this vault. A
+    /// snapshot of a vault made in this session and never saved has no proof yet; its
+    /// first save defines it, in the snapshot only. This vault is never touched by what
+    /// the snapshot does, so a failed save or credential change is undone by dropping it.
     #[cfg(feature = "windows-ui")]
     pub fn edit_snapshot(&self) -> Result<Arc<Self>, VaultError> {
         self.with(|s| {
-            if s.hw.is_some() {
-                return Err(VaultError::Unsupported);
-            }
             if s.key_empty || !s.composite_checked {
                 return Err(VaultError::WrongKey);
             }
-            Ok(Self::new(State::new(
-                s.vault.clone(),
-                &s.composite(),
-                UnlockPath::Credentials,
-            )))
+            let mut state = State::new(s.vault.clone(), &s.composite(), UnlockPath::Credentials);
+            if s.hw.is_some() {
+                state.carry_hw(s);
+                // What the key-less no-renew save reuses: the kept transformed keys.
+                if let Some(k) = &s.file_kdf {
+                    state.keys.set(Slot::File, &s.keys.get(Slot::File));
+                    state.file_kdf = Some(k.clone());
+                }
+                if let Some(k) = &s.pending_kdf {
+                    state.keys.set(Slot::Pending, &s.keys.get(Slot::Pending));
+                    state.pending_kdf = Some(k.clone());
+                }
+            }
+            Ok(Self::new(state))
         })
     }
 
