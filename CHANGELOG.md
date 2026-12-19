@@ -2,6 +2,54 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-19_120620_1797678380: Wave 8: hardware keys (M7), whole-app security review, Windows settings, release notices
+
+- **D27.** Hardware keys use the YubiKey OTP HID interface (8-byte feature reports). The
+  exchange is in Rust (`kpz_hwkey::otp_hid`, FFI `YubiKeyOtp` over a foreign `HidReports`),
+  and the platforms only move raw reports. Windows settings now live in `%LOCALAPPDATA%`. A
+  weak-KDF floor warns: Argon2 below 32 MiB or below 2 passes, AES-KDF below 100,000 rounds.
+- **Protocol.** It was first written from memory. A review against Yubico's BSD-licensed
+  `ykcore/ykdef.h` and `ykcore.c` confirmed the constants and the frame, and found that the
+  payload CRC must go out as computed, not inverted. The simulator had shared that mistake,
+  and a real key would have rejected every challenge. Still unverified: the CRC residual
+  value, the pad byte, and the OTP interface's HID usage. All of it needs the owner's
+  real-key check.
+- **Vault.** `changeCredentialsWithHardwareKey` adds, keeps, replaces or removes a key in one
+  edit. The new device is asked before anything changes. A no-renew save (recovery copy) of
+  a key vault needs no device (review R1).
+- **Mac.**
+  - Transport: `YubiKeyHID` over IOKit, created only when a key is chosen. Callbacks are
+    retained until the cancel handler runs, and IOReturn codes are taken from the SDK. The
+    app gains the `com.apple.security.device.usb` entitlement. The spike expects an Input
+    Monitoring prompt at the first open.
+  - Screens: unlock, New Database and Change Master Key work with a key. Touch prompts have
+    Cancel. The slot is remembered per database. Database Settings warn on a weak KDF.
+  - Locking: a lock works with the key unplugged, because the recovery copy keeps the seed.
+  - The licence and notices are in the bundle, with a Help window. The check is in
+    `check-mac-bundle.sh`.
+- **Windows.**
+  - Settings move to `%LOCALAPPDATA%` once, copied and read back before the old file is
+    removed. An "At start" choice reopens the databases that were open, each locked.
+  - Copied secrets skip Win+V history and cloud sync.
+  - Browser prompts name a parent only when its Authenticode signature verifies.
+  - Idle pipe clients time out, and the oldest idle one is evicted when all slots are full.
+- **Review** (`docs/reviews/2026-12-19-whole-app.md`): R1 to R12 are fixed, documented, or
+  left with a status line (R2's save-time re-ask: documented why not).
+- **Release paperwork.**
+  - `THIRD-PARTY-NOTICES.md` is reconciled with every shipped artifact and now carries the
+    full licence texts.
+  - The Windows release and MSIX carry `LICENSE.md` and the notices.
+  - New `docs/WINDOWS-GUIDE.md`, and the Mac guide matches the UI.
+  - RUSTSEC-2026-0620 (`curve25519-dalek` nightly-only AVX-512 backend) is ignored with its
+    reason in `deny.toml` and `.cargo/audit.toml`.
+- **Checks.**
+  - Mac: 612 workspace tests, 141 client tests, Clippy, fmt; Swift 15/92/220; the app builds
+    with the notices.
+  - VM: workspace Clippy, and client tests 210 passed in 4 of 4 runs.
+  - Not run: a real YubiKey, or a signed build.
+- **VM.** Another session's desktop wrapper hung waiting for its done-file. Our runs used a
+  runner with its own task and file names, and left that wrapper alone.
+
 ## 2026-12-19_102434_1797672274: Store-version guide, project website, funding by donations (D26), Mac Support pane
 
 - **Windows Store-version guide.** "About the Microsoft Store version" shows once at the

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_102434_1797672274
+Updated: 2026-12-19_120620_1797678380
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -14,7 +14,9 @@ with its fixes, and on Windows groups, generator, attachments, tags, custom fiel
 history. Wave 7 (D22-D24) added on Windows: new database, master key and database
 settings, app settings and recent files, separate windows, Windows Hello quick unlock,
 browser support in the UI, and packaging (portable exe and proxy with `SHA256SUMS`, Store
-MSIX); a security review and its fixes followed. Windows now needs the owner's hand checks
+MSIX); a security review and its fixes followed. Wave 8 (D27) added hardware keys (YubiKey over USB HID) on the Mac and, in
+progress, on Windows, the whole-app security review with its fixes, Windows settings in
+`%LOCALAPPDATA%`, release notices and user guides. Windows now needs the owner's hand checks
 (`docs/WINDOWS-MANUAL-TESTS.md`), answers to question 0a, the Store account, and a look at
 what [road-to-1.0](docs/work/road-to-1.0.md) still lists.
 
@@ -52,11 +54,6 @@ Mac 1.0 remains separate.
 0b. **Before going public:** enable GitHub Pages (`docs/WEBSITE.md`); check that the PayPal
    link is the one wanted for KeePassZero; App Store Connect products
    for the Mac Support pane (`docs/work/support-purchase.md`).
-0a. **Windows, from the wave 7 review:** settings and recent files sit in roaming
-   `%APPDATA%`, so database paths can roam to a domain server; move them to
-   `%LOCALAPPDATA%`? Should the database settings form warn below a KDF floor (it allows
-   8 MiB, 1 pass)? (The Store storage question is answered by D25.)
-
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
 2. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would

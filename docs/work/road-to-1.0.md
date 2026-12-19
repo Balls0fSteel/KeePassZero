@@ -24,8 +24,9 @@ by the owner.
   vault with consent callbacks, `keepasszero-proxy` relay (waves 2 and 3).
 - [ ] M8: check the 12 protocol guesses black-box against the real extension
   ([list](m8-browser.md)), `get-database-groups`, locked/unlocked signals.
-- [ ] Whole-app security review after M7 and M8. Recheck unmaintained
-  development dependencies and reconcile `THIRD-PARTY-NOTICES.md`.
+- [x] Whole-app security review after M7 and M8 (wave 8, `docs/reviews/2026-12-19-whole-app.md`,
+  R1-R12 fixed or documented); dependencies rechecked and `THIRD-PARTY-NOTICES.md` reconciled
+  with each shipped artifact. The Windows hardware-key UI gets its own pass.
 
 ## Mac
 
@@ -33,7 +34,9 @@ by the owner.
   owner's keychain can do this.
 - [ ] Owner hand checks M4, M5, M6; provider trials (OneDrive first, then Google Drive,
   Dropbox, two-device iCloud, Nextcloud); desktop KeePassXC fixtures.
-- [ ] M7 transport: USB HID versus CCID spike, entitlements, App Store acceptability.
+- [x] M7 transport: USB HID over the OTP interface (D27), `com.apple.security.device.usb`, spike
+  in [m7-hwkey](m7-hwkey.md); unlock, new database and change key with a key (wave 8). Real
+  key, Input Monitoring prompt and App Store review: owner hand checks.
 - [x] M8 on the Mac: manifest install through an open panel, proxy in the bundle,
   owner-only app-group socket, pairing, consent and revoke (wave 4). Browser hand
   checks open ([list](m8-browser.md)).
@@ -51,7 +54,8 @@ The preview opens, edits entries, saves safely and merges. It still lacks:
 - [x] Entry history (list, compare without values, restore, delete), custom fields
   and tags (wave 5).
 - [x] Create a new database; change master key; database settings (wave 7).
-- [ ] Settings: lock timeout, clipboard time, start-up behaviour.
+- [x] Settings: lock timeout, clipboard time, start-up behaviour ("At start", wave 8);
+  settings moved to `%LOCALAPPDATA%` (D27).
 - [x] Several databases open at once, as separate windows (wave 7).
 - [x] Windows Hello quick unlock (D23, wave 7); real prompt is an owner hand check.
 - [ ] Hardware-key transport on Windows (after `kpz-hwkey`).
@@ -102,3 +106,8 @@ the CHANGELOG. Windows items, fixed in wave 6:
 | 7 | Sonnet | Phase 3: Windows Hello (D23) | merged; 150 client tests; Hello unavailable in the VM |
 | 7 | Sonnet | Phase 3: browser support in the Windows UI | merged; 171 client tests |
 | 7 | Sonnet | Phase 4: security review of the new Windows code, then fixes | merged; 185 client tests 14 of 14 runs; wave 7 done |
+| 8 | Sonnet | YubiKey OTP-HID protocol in Rust, KDF floor, vault key change | merged; constants checked against Yubico's ykcore (frame-CRC bug fixed in review) |
+| 8 | Sonnet | Mac IOKit transport and spike; Mac hardware-key screens | merged; Swift 15/92/220 |
+| 8 | Sonnet | Windows settings to LOCALAPPDATA, "At start"; notices and guides | merged |
+| 8 | Sonnet | Whole-app security review, then Rust, Swift and Windows fixes | merged; 612 workspace, 210 client tests 4 of 4 runs |
+| 8 | Sonnet | Windows hardware-key screens | running |
