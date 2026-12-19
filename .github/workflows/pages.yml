@@ -1,0 +1,53 @@
+name: Pages
+
+# The project website (docs/WEBSITE.md): the pages in site/ and the newest release's Windows
+# download links. One-time setup by the owner: Settings > Pages > Source: GitHub Actions; and
+# Settings > Environments > github-pages > Deployment branches and tags: add the tag rule `v*`
+# beside `main`, because a release event's run is on the release's tag.
+
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/pages.yml"]
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      # A release event runs on the release's tag; the site is built from main's site/ anyway.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.repository.default_branch || '' }}
+      - name: Test the build script
+        run: python3 -m unittest discover -s site -v
+      # No --offline: a failed API read fails the build and keeps the deployed site.
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 site/build.py --out _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

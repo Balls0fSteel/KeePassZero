@@ -30,6 +30,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 | [docs/TESTING.md](docs/TESTING.md) | Test layers, fixtures, interop, fuzzing, how to run |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0-M9 with "done" criteria |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Open design items and post-1.0 ideas |
+| [docs/WEBSITE.md](docs/WEBSITE.md) | The GitHub Pages website in `site/`: build, preview, owner setup |
 
 ## Hard rules
 

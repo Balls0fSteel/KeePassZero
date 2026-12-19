@@ -43,7 +43,8 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
       `dist/store/KeePassZero-<version>.msixbundle` (or the per-architecture `.msix` files).
 - [ ] Age rating questionnaire (no user-generated content, no network, no purchases).
 - [ ] Privacy policy URL: the app collects, stores and sends nothing (D1). The policy text
-      says exactly that; the owner hosts it at a URL of their choosing.
+      says exactly that. The URL is the website's privacy page, `<site address>privacy.html`
+      (`site/privacy.html`, docs/WEBSITE.md), once the owner has set up GitHub Pages.
 - [ ] Store listing: text from [listing/description.md](../../packaging/windows/listing/description.md),
       keeping its "Store version" paragraph (D25: no browser support, app data inside the
       package and removed on uninstall); category (Utilities & tools or Productivity), screenshots
@@ -63,6 +64,7 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
       MSIX files (Store only).
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
       Store link, that the app never checks for updates (D1), and which edition to choose.
-- [ ] Download page: post the Windows section from
-      [listing/download-page.md](../../packaging/windows/listing/download-page.md) (the
-      edition table, hash check, SmartScreen note), with the version and links filled in.
+- [ ] Download page: `site/download.html` fills in the version and links from the
+      release by itself (the Pages workflow reruns when the release is published); check
+      the page afterwards. Its text mirrors
+      [listing/download-page.md](../../packaging/windows/listing/download-page.md).

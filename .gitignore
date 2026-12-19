@@ -64,3 +64,6 @@ __pycache__/
 /packaging/windows/build/
 # Local Store identity (Partner Center values never enter Git)
 /packaging/windows/*.local.*
+
+# Website build output (site/build.py)
+/_site/

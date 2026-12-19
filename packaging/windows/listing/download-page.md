@@ -1,7 +1,8 @@
 # Download page: Windows section (draft)
 
-Draft text for the download page, for the owner to post when the page exists. Nothing
-here is published. `<version>` and the links are filled in at release time.
+**The download page now lives in `site/download.html`** (docs/WEBSITE.md), which fills in
+the version and links from the newest GitHub release. This file stays as the Store-facing
+reference of the same text; keep the two in step. Nothing here is published by itself.
 
 ## Which Windows download?
 

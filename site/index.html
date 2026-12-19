@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KeePassZero: a password manager for KeePass databases</title>
+<meta name="description" content="A free password manager for KeePass databases. Your file, no network, safe saving. Mac and Windows.">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="canonical" href="{{SITE_URL}}index.html">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+{{HEADER}}
+<main id="main"><div class="wrap">
+<div class="hero">
+<img src="img/icon-512.png" width="128" height="128" alt="KeePassZero app icon">
+<div>
+<h1>KeePassZero</h1>
+<p class="lead">A free password manager for KeePass databases. Your passwords stay in a file you own, and the app never goes online.</p>
+<p><a class="btn" href="download.html">Download</a></p>
+</div>
+</div>
+<div class="note"><strong>Status: before 1.0.</strong> KeePassZero is still being built and tested. There is no release date, and
+nothing here is a promise of one. The <a href="download.html">download page</a> shows what exists today.</div>
+
+<h2>What it is</h2>
+<ul class="features">
+<li><strong>KeePass databases.</strong> It opens and edits standard <code>.kdbx</code> files (KDBX 3.1 and 4.x, and saves 4.1), so you can keep using other KeePass apps next to it.</li>
+<li><strong>Your file, your storage.</strong> Keep the database wherever you like: on the computer, on a USB stick, or in a folder that a sync service keeps up to date.</li>
+<li><strong>No network.</strong> The app never opens a network connection: no accounts, no telemetry, no update checks. See <a href="privacy.html">Privacy</a>.</li>
+<li><strong>Safe saving.</strong> Every save is checked before it replaces your file, a backup of the previous version is kept, and changes another app made in the meantime are merged instead of overwritten. Things the app does not understand are kept as they were.</li>
+<li><strong>Native.</strong> A shared core written in Rust, with a native interface on each platform: SwiftUI on the Mac, and a Windows desktop app.</li>
+<li><strong>Everything free.</strong> There is no paid tier. Passwords, one-time codes, a generator and a strength check are all in the one app.</li>
+</ul>
+
+<h2>Platforms</h2>
+<p>The Mac app comes first and will be free on the Mac App Store. The Windows app is built for
+the Microsoft Store and as a portable download here. The two Windows versions differ in a few ways, which the
+<a href="download.html">download page</a> states plainly. iPhone and iPad follow later.</p>
+
+<h2>Source and licence</h2>
+<p>The source code is on <a href="{{REPO_URL}}">GitHub</a>. It is free to use, change and share for noncommercial
+purposes under the PolyForm Noncommercial 1.0.0 licence. That is a source-available licence, not an OSI open-source licence.</p>
+</div></main>
+{{FOOTER}}
+</body>
+</html>
