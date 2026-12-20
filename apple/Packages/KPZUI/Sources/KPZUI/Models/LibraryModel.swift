@@ -80,6 +80,47 @@ public final class LibraryModel {
 
     /// The sidebar tree: the root group and its sub-groups (recycle bin left out).
     public var groups: [GroupNode]
+    public var expandedGroups: Set<String> = []
+
+    /// Only stable identifiers cross a lock. Never persist search terms or tag names.
+    struct Position: Codable {
+        var group: String?
+        var smart: String?
+        var entry: String?
+        var expanded: Set<String>
+    }
+
+    var position: Position {
+        var result = Position(entry: selectedEntryID, expanded: expandedGroups)
+        switch selection {
+        case .group(let id): result.group = id
+        case .smart(let list): result.smart = list.rawValue
+        case .tag, nil: result.entry = nil
+        }
+        return result
+    }
+
+    func restore(_ position: Position) {
+        var available = Set<String>()
+        func visit(_ nodes: [GroupNode]) {
+            for node in nodes {
+                available.insert(node.id)
+                if let children = node.children { visit(children) }
+            }
+        }
+        visit(groups)
+        expandedGroups = position.expanded.intersection(available)
+        if let group = position.group {
+            guard available.contains(group) else { return }
+            selection = .group(group)
+        } else if let raw = position.smart, let list = SmartList(rawValue: raw) {
+            selection = .smart(list)
+        }
+        if let id = position.entry, visibleEntries.contains(where: { $0.id == id }) {
+            selectedEntryID = id
+        }
+    }
+
     /// Every tag used outside the recycle bin, sorted.
     public var tags: [String]
     /// How many entries carry each tag.
@@ -90,7 +131,7 @@ public final class LibraryModel {
             if searchText.isEmpty { recompute() } else { scheduleSearch() }
         }
     }
-    /// The toolbar search field. Searching covers the whole database (UX.md, Search), or
+    /// The library search field. Searching covers the whole database (UX.md, Search), or
     /// the recycle bin while it is selected.
     public var searchText: String = "" {
         didSet { if searchText != oldValue { scheduleSearch() } }
@@ -293,6 +334,7 @@ public final class LibraryModel {
         searchMatches = nil
         visibleEntries = []
         groups = []
+        expandedGroups = []
         tags = []
         tagCounts = [:]
         selectedEntryID = nil

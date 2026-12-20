@@ -1135,13 +1135,18 @@ mod tests {
 
     #[test]
     fn the_parent_is_named_only_when_its_signature_verifies() {
-        // This test program is unsigned, and so is whatever started it.
+        // The test binary is unsigned, but the runner can be a signed build.
         assert!(!authenticode_valid(&me()));
-        let name = parent_name(std::process::id()).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned());
-        assert!(
-            name == UNKNOWN_PROCESS || name.starts_with(UNVERIFIED_PROGRAM),
-            "{name}"
-        );
+        let pid = std::process::id();
+        let name = parent_name(pid).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned());
+        if name != UNKNOWN_PROCESS && !name.starts_with(UNVERIFIED_PROGRAM) {
+            let image = parent_of(pid).and_then(|(parent, _)| process_image(parent));
+            assert!(
+                image.is_some_and(
+                    |path| authenticode_valid(&path) && version_name(&path).as_ref() == Some(&name)
+                )
+            );
+        }
         assert_eq!(unverified("chrome.exe"), "Unverified program\nchrome");
         assert_eq!(unverified("a\nb\u{7}.exe"), "Unverified program\nab");
         assert_eq!(unverified(""), UNVERIFIED_PROGRAM);

@@ -48,7 +48,9 @@ and is not a setting.
 
 The settings live in `%LOCALAPPDATA%\KeePassZero\settings.json` (version 1; local
 on purpose, so database paths never roam to a domain server): numbers,
-switches and database paths, never a password, key file name or entry. A missing
+switches, database paths and opaque group and entry IDs for recent files.
+Removing a recent file clears its saved position. No password, search text,
+key file name or entry content goes into settings. A missing
 or damaged file gives the defaults and never stops the app; a damaged file is
 kept as `settings.json.damaged` before the first write. A file written by a newer
 version is not overwritten (the dialog says so), and keys this version does not

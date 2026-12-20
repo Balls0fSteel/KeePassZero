@@ -26,7 +26,15 @@ pub fn run() -> glib::ExitCode {
         Desktop::launch(app, None);
     });
     app.connect_open(|app, files, _| {
-        Desktop::launch(app, files.first().and_then(gio::File::path));
+        let mut opened = std::collections::HashSet::new();
+        for path in files.iter().filter_map(gio::File::path) {
+            if opened.insert(path.clone()) {
+                Desktop::launch(app, Some(path));
+            }
+        }
+        if opened.is_empty() {
+            Desktop::launch(app, None);
+        }
     });
     app.run()
 }
@@ -295,6 +303,7 @@ impl Desktop {
         if let Some(lib) = self.library.take() {
             self.close_editors(&lib);
             lib.clear();
+            lib.save_position(&self.root);
         }
     }
 
@@ -535,7 +544,9 @@ impl Desktop {
                     if let Some(win) = ui.window.upgrade() {
                         ui.last_event.set(Instant::now());
                         let recovery = ui.recovery_path(&reader.source.path);
-                        ui.library.replace(Some(Library::show(&win, reader, recovery)));
+                        let lib = Library::show(&win, reader, recovery);
+                        lib.restore_position(&ui.root);
+                        ui.library.replace(Some(lib));
                     }
                 }
                 Err(message) => ui.show_form(message),

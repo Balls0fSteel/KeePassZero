@@ -236,6 +236,7 @@ impl Editor {
                     }
                     old.clear();
                     let new = Library::show(&win, saved.reader, false);
+                    new.restore_selection(&old);
                     if let Some(id) = saved.selected {
                         new.select(&id);
                     }

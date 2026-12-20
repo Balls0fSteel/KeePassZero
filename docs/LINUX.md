@@ -24,8 +24,14 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 
 ## Open and browse
 
-- Open a file with **Ctrl+O** or pass one local file when launching. Choosing
+- Open a file with **Ctrl+O** or pass local files when launching. Each
+  distinct path opens a window. With desktop integration, you can also use
+  **Open With** on a KDBX file. Choosing
   another database locks the current one immediately, even if you cancel.
+- After locking or quitting, open and unlock the same file to return to its
+  group or one-time codes list and entry. GTK keeps only IDs in the private
+  per-database state file named `view`. The search starts empty. Recovery
+  copies have no saved position. The terminal client has its own interface.
 - Supply a password, a key file, or both. Leave the password blank for key-only.
   The preview limits databases to 512 MiB and key files to 16 MiB. It refuses
   unusual derivation costs and memory requests above 512 MiB.

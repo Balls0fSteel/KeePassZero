@@ -327,6 +327,42 @@ private func row(_ library: LibraryModel, titled title: String) throws -> EntryR
 }
 
 @MainActor
+@Test func lockResumesGroupWithoutPersistingWhenRecentsAreOff() async throws {
+    let t = TestApp()
+    t.app.settings.recentListEnabled = false
+    let session = await t.unlocked()
+    let library = try #require(session.library)
+    let entry = try #require(library.visibleEntries.first)
+    library.selection = .group(entry.groupID)
+    library.selectedEntryID = entry.id
+    session.lock()
+    #expect(t.defaults.object(forKey: AppModel.positionsKey) == nil)
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    #expect(session.library?.selection == .group(entry.groupID))
+    #expect(session.library?.selectedEntryID == entry.id)
+    t.app.close(session)
+    let fresh = await t.unlocked()
+    #expect(fresh.library?.selection == .smart(.allEntries))
+    #expect(fresh.library?.selectedEntryID == nil)
+}
+
+@MainActor
+@Test func staleGroupCannotSelectAnotherAccountAfterUnlock() async throws {
+    let t = TestApp()
+    let session = await t.unlocked()
+    let entry = try #require(session.library?.visibleEntries.first)
+    session.lock()
+    session.position = .init(group: "removed", entry: entry.id, expanded: ["removed"])
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    let library = try #require(session.library)
+    #expect(library.selection == .smart(.allEntries))
+    #expect(library.expandedGroups.isEmpty)
+    #expect(library.selectedEntryID == nil)
+}
+
+@MainActor
 @Test func lockTriggersFollowTheSettings() async {
     let t = TestApp()
     let session = await t.unlocked()

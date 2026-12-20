@@ -122,7 +122,10 @@ public final class AppModel {
             #endif
         case .recentListEnabled:
             // AutoFill reaches databases through the recent list: without it, no identities.
-            if !settings.recentListEnabled { identitySync.removeAll() }
+            if !settings.recentListEnabled {
+                settings.storage.removeObject(forKey: Self.positionsKey)
+                identitySync.removeAll()
+            }
         default: break
         }
     }
@@ -130,6 +133,7 @@ public final class AppModel {
     /// Removes a database from the recent list and drops its identities.
     public func removeRecent(id: UUID) {
         recents.remove(id: id)
+        forgetPosition(id)
         identitySync.forget(database: id)
     }
 
@@ -355,7 +359,27 @@ public final class AppModel {
 
     // MARK: Internals
 
+    static let positionsKey = "databasePositions"
+
+    private var positions: [String: Data] {
+        get { settings.storage.dictionary(forKey: Self.positionsKey) as? [String: Data] ?? [:] }
+        set { settings.storage.set(newValue, forKey: Self.positionsKey) }
+    }
+
+    private func forgetPosition(_ id: UUID) {
+        positions.removeValue(forKey: id.uuidString)
+    }
+
     private func add(_ session: DatabaseSession) {
+        let id = session.id
+        if settings.recentListEnabled, let data = positions[id.uuidString] {
+            session.position = try? PropertyListDecoder().decode(LibraryModel.Position.self, from: data)
+        }
+        session.savePosition = { [weak self] value in
+            guard let self, self.settings.recentListEnabled,
+                self.recents.contains(id: id) else { return }
+            self.positions[id.uuidString] = try? PropertyListEncoder().encode(value)
+        }
         session.onKeyFileBookmarkChange = { [weak self] in self?.record($0) }
         sessions.append(session)
     }
@@ -371,7 +395,10 @@ public final class AppModel {
                 keyFileBookmark: session.keyFileBookmark, lastOpened: services.now(),
                 shared: shared.database, sharedKeyFile: shared.keyFile))
         // Trimmed off the end of the list: AutoFill can no longer reach them.
-        for id in trimmed { identitySync.forget(database: id) }
+        for id in trimmed {
+            forgetPosition(id)
+            identitySync.forget(database: id)
+        }
     }
 
     // MARK: Sharing with the AutoFill extension

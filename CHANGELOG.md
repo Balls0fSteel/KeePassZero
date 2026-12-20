@@ -2,6 +2,17 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_231904_1797805144 Desktop sessions and Mac search
+
+- Restore group and entry after authentication on Mac, Windows and GTK. The Mac
+  also remembers expanded branches and smart lists. Search now stays within
+  the detail column. A focused welcome window offers configured Touch ID when
+  it takes a locked database.
+- Support Windows file association and multiple Linux launch paths. Fix the
+  Windows settings fallback when a file blocks the new directory. Check
+  signed test runners against their actual signature and version metadata.
+- See [desktop session checks](docs/work/done/desktop-sessions.md).
+
 ## 2026-12-20_225124_1797803484 Finder support for Mac databases
 
 - Register KeePassZero as an alternate editor for KDBX files. Finder opens

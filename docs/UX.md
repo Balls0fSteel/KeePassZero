@@ -47,7 +47,9 @@ Three columns in a split view:
    concealed with a reveal toggle and a strength bar; one-time code with its countdown;
    passkey summary; URLs; notes; custom fields; attachments with Quick Look; tags; history.
 
-Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customisation.
+The toolbar holds the sidebar toggle, New Entry and Lock. Search sits above the
+detail pane, clear of the vertical dividers. After unlocking a recent database,
+restore expanded folders, the group or smart list and any still-visible entry.
 
 ## Unlock form
 
@@ -121,7 +123,7 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 
 ## Search
 
-- The toolbar field searches the current database as you type: title, user name, URL,
+- The search field searches the current database as you type: title, user name, URL,
   notes, tags, custom field names and non-protected values. Protected values are searched
   only when a setting says so.
 - A scope control switches to all unlocked databases.

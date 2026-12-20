@@ -14,15 +14,18 @@ public struct LibraryView: View {
     @Bindable var ui: SessionUIState
     /// Called by the toolbar's Lock button.
     var onLock: (() -> Void)?
+    let searchFocused: FocusState<Bool>.Binding?
+    @FocusState private var localSearch: Bool
 
     public init(
         library: LibraryModel, editor: DatabaseEditor? = nil, ui: SessionUIState = SessionUIState(),
-        onLock: (() -> Void)? = nil
+        searchFocused: FocusState<Bool>.Binding? = nil, onLock: (() -> Void)? = nil
     ) {
         self.library = library
         self.editor = editor
         self.ui = ui
         self.onLock = onLock
+        self.searchFocused = searchFocused
     }
 
     private var actions: SessionActions? {
@@ -40,11 +43,33 @@ public struct LibraryView: View {
             }
             .navigationSplitViewColumnWidth(min: 340, ideal: 520)
         } detail: {
-            EntryPane(library: library, editor: editor)
-                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
-                .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
+            // Keep the search field entirely inside one column. The toolbar's
+            // split-view tracking separator could draw through it when resizing.
+            VStack(spacing: 0) {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(L("Search"), text: $library.searchText)
+                        .textFieldStyle(.plain)
+                        .focused(searchFocused ?? $localSearch)
+                        .onExitCommand { library.searchText = "" }
+                    if !library.searchText.isEmpty {
+                        Button { library.searchText = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(L("Clear search")))
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.quaternary, in: Capsule())
+                .padding(10)
+                Divider()
+                EntryPane(library: library, editor: editor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+            .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
         }
-        .searchable(text: $library.searchText, prompt: Text(L("Search")))
         .toolbar {
             if let actions {
                 ToolbarItem(placement: .primaryAction) {
@@ -208,10 +233,7 @@ public struct SidebarView: View {
         List(selection: $library.selection) {
             if !library.groups.isEmpty {
                 Section(L("Groups")) {
-                    OutlineGroup(library.groups, children: \.children) { group in
-                        GroupRow(group: group, actions: actions)
-                            .tag(SidebarItem.group(group.id))
-                    }
+                    GroupTree(nodes: library.groups, library: library, actions: actions)
                 }
             }
             Section(L("Smart Lists")) {
@@ -237,6 +259,32 @@ public struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .accessibilityLabel(Text(L("Groups, smart lists and tags")))
+    }
+}
+
+private struct GroupTree: View {
+    let nodes: [GroupNode]
+    let library: LibraryModel
+    let actions: SessionActions?
+
+    var body: some View {
+        ForEach(nodes) { group in
+            let row = GroupRow(group: group, actions: actions)
+            if let children = group.children, !children.isEmpty {
+                DisclosureGroup(isExpanded: Binding(
+                    get: { library.expandedGroups.contains(group.id) },
+                    set: { open in
+                        if open { library.expandedGroups.insert(group.id) }
+                        else { library.expandedGroups.remove(group.id) }
+                    }
+                )) {
+                    GroupTree(nodes: children, library: library, actions: actions)
+                } label: { row }
+                .tag(SidebarItem.group(group.id))
+            } else {
+                row.tag(SidebarItem.group(group.id))
+            }
+        }
     }
 }
 

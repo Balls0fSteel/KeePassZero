@@ -193,6 +193,11 @@ public final class AppController {
             if let token = emptySlot(), let slot = slots[token] {
                 slot.sessionID = session.id
                 slot.claim(session.id)
+                #if os(macOS)
+                    // Opening into an already active welcome window does not
+                    // generate another didBecomeKey notification.
+                    if slot.window?.isKeyWindow == true { windowDidBecomeKey(token) }
+                #endif
             } else if let openWindowForSession {
                 pending.insert(session.id)
                 openWindowForSession(session.id)

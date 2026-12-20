@@ -25,6 +25,12 @@ screenshots of personal data and actual databases out of reports.
 - [ ] **Edit.** Create an entry and group, move the entry, undo and redo. Change
   a generated password twice, inspect history and restore a version. Edit tags,
   custom fields and icons. Reopen in KeePassXC and check protected values.
+- [ ] **Resume.** Expand two branches, select a nested group and an entry,
+  lock the screen, then unlock the database. Repeat after quitting. Check
+  that the same branches, group and entry return with passwords masked.
+  Open a second copy and verify it remembers its own selection.
+- [ ] **Search.** Press Command-F, type, drag both dividers and resize the
+  window. The field stays inside the right pane. Escape clears the text.
 - [ ] **Window height.** On the next build, drag the bottom edge up and down
   on the welcome screen, while locked, after unlocking and with multiple tabs.
   Try a short window with hardware key options expanded. Scroll to Unlock.

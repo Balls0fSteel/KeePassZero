@@ -29,6 +29,11 @@ choose **More info**, then **Run anyway**. The release also has `LICENSE.md` and
 
 ## Open and unlock
 
+Use **Open with** on a local `.kdbx` file in Explorer or choose the portable
+executable as its handler. After authentication, recent databases return to
+the saved group and entry. Clearing the recent list clears those positions.
+To reopen the files themselves at launch, choose **At start** in Settings.
+
 1. Choose **Open database…** (Ctrl+O) and select a KDBX file, or pick one from **Recent
    databases** (double-click, or Enter).
 2. Type the master password under **Master password**. If the database needs a key file,

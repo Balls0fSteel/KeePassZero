@@ -20,9 +20,13 @@ public struct EntryTableView: View {
 
     public var body: some View {
         ScrollViewReader { proxy in
-            table.onChange(of: library.selectedEntryID) { _, id in
-                if let id, library.canNavigateMatches { proxy.scrollTo(id) }
-            }
+            table
+                .onAppear {
+                    if let id = library.selectedEntryID { proxy.scrollTo(id) }
+                }
+                .onChange(of: library.selectedEntryID) { _, id in
+                    if let id, library.canNavigateMatches { proxy.scrollTo(id) }
+                }
         }
     }
 

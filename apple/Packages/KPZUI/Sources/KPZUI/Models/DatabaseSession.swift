@@ -65,6 +65,9 @@ public final class DatabaseSession: Identifiable {
     @ObservationIgnored private var keyHold: HardwareKeyHold?
     /// The tab was closed: the session never unlocks again.
     @ObservationIgnored private(set) var isClosed = false
+    /// Opaque navigation IDs survive a lock, even with recent files disabled.
+    @ObservationIgnored var position: LibraryModel.Position?
+    @ObservationIgnored var savePosition: ((LibraryModel.Position) -> Void)?
     /// Told when the remembered key file or the database's bookmark changes (the app
     /// updates the recent list and the bookmarks AutoFill uses).
     @ObservationIgnored var onKeyFileBookmarkChange: (@MainActor (DatabaseSession) -> Void)?
@@ -190,6 +193,10 @@ public final class DatabaseSession: Identifiable {
         endAttempt()
         editor?.discard()
         editor = nil
+        if let library {
+            position = library.position
+            savePosition?(library.position)
+        }
         library?.discard()
         library = nil
         vault?.lock()
@@ -580,6 +587,7 @@ public final class DatabaseSession: Identifiable {
         attemptKind = nil
         adoptAttemptDevice(for: vault)
         let library = LibraryModel(vault: vault, snapshot: snapshot, services: services)
+        if let position { library.restore(position) }
         self.library = library
         let editor = DatabaseEditor(
             vault: vault,

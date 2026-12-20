@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_225956_1797803996
+Updated: 2026-12-20_231904_1797805144
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -33,7 +33,8 @@ before publication. Keep the website branch independent. A push needs approval.
    group. Test the upgrade from build 2. Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill and run the [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
-   with synthetic copies.
+   with synthetic copies. Session restore and the new search layout need a
+   later beta. See [desktop sessions](docs/work/done/desktop-sessions.md).
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
@@ -97,10 +98,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.
   Lint each native UI on its target. The portable Windows tests run on Linux.
 
-- Windows native tests have not run since `92bc928`: keyed snapshots and the second-pass
-  review fixes (R13 to R21) were checked on the Mac only (unit tests, and Clippy for the
-  Windows target). Run the client suite on the VM 4 times once its RAM is raised, then the
-  new hand checks in `docs/WINDOWS-MANUAL-TESTS.md`.
+- Investigate intermittent Windows browser pairing and named pipe timeouts in
+  full VM runs. All passed in isolation. See [results](docs/work/done/desktop-sessions.md).
 
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still

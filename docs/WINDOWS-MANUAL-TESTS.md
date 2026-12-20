@@ -8,6 +8,15 @@ Record build, architecture, Windows and provider versions, pass/fail and the
 step where behavior differed. Omit personal details, paths and field values.
 Stop on any unexpected overwrite or missing recovery copy.
 
+## Desktop sessions
+
+- [ ] Use Explorer’s **Open with** for a local KDBX with spaces in its name.
+      Test the installed package and the portable executable separately.
+      Select a group and entry, lock Windows, return and unlock the database.
+      Check that both selections return and the search is blank.
+- [ ] Quit and reopen with recent files on. Repeat with Windows Hello. Clear
+      the recent list and verify the next launch forgets those selections.
+
 ## Hardware keys (needs a real YubiKey; the VM has none)
 
 Run on x64 and on ARM64.

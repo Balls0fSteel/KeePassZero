@@ -1,7 +1,7 @@
 //! App settings: one small JSON file, shared by every window of the process.
 //!
-//! The file holds numbers, switches and database paths. It never holds a
-//! password, a key file or anything from inside a database. The recent list
+//! The file holds preferences, database paths and opaque view IDs. It never
+//! holds passwords, key files, searches, group names or entry fields. The recent list
 //! shows where databases live; turning "remember recent files" off clears it.
 //! A missing, damaged or newer-format file gives the defaults and never stops
 //! the app. A file written by a newer version is never overwritten, and keys
@@ -51,6 +51,8 @@ pub struct Settings {
     pub windows_hello: bool,
     /// Database paths, newest first, at most `RECENT_MAX`.
     pub recent: Vec<String>,
+    /// Path, group ID and entry ID. Empty IDs mean all entries or no selection.
+    positions: Vec<(String, String, String)>,
     /// D25: the Store edition's guide was shown once (never set by the portable edition).
     pub store_guide_shown: bool,
     /// What happens at start. `Reopen` needs `remember_recent`.
@@ -74,6 +76,7 @@ impl Default for Settings {
             remember_recent: true,
             windows_hello: true,
             recent: Vec::new(),
+            positions: Vec::new(),
             store_guide_shown: false,
             at_start: AtStart::Recent,
             reopen: Vec::new(),
@@ -203,24 +206,46 @@ impl Settings {
         self.recent.retain(|p| !same_text(p, &text));
         self.recent.insert(0, text);
         self.recent.truncate(RECENT_MAX);
-        self.prune_hardware_keys();
+        self.prune_recent_state();
     }
 
     /// The hardware-key memory lives and dies with the recent list: a path that is not in it
     /// is forgotten (R19).
-    fn prune_hardware_keys(&mut self) {
+    fn prune_recent_state(&mut self) {
         let recent = &self.recent;
+        self.positions
+            .retain(|(p, _, _)| recent.iter().any(|r| same_text(r, p)));
         self.hardware_keys
             .retain(|(p, _)| recent.iter().any(|r| same_text(r, p)));
     }
 
+    pub fn position(&self, path: &Path) -> Option<(&str, &str)> {
+        let path = path.to_str()?;
+        self.positions
+            .iter()
+            .find(|(p, _, _)| same_text(p, path))
+            .map(|(_, g, e)| (g.as_str(), e.as_str()))
+    }
+
+    pub fn record_position(&mut self, path: &Path, group: &str, entry: &str) {
+        let Some(text) = path.to_str() else { return };
+        if !self.remember_recent || !self.recent.iter().any(|r| same_text(r, text)) {
+            return;
+        }
+        self.positions.retain(|(p, _, _)| !same_text(p, text));
+        self.positions
+            .push((text.to_owned(), group.to_owned(), entry.to_owned()));
+    }
+
     pub fn forget_recent(&mut self, path: &str) {
         self.recent.retain(|p| !same_text(p, path));
+        self.positions.retain(|(p, _, _)| !same_text(p, path));
         self.hardware_keys.retain(|(p, _)| !same_text(p, path));
     }
 
     pub fn clear_recent(&mut self) {
         self.recent.clear();
+        self.positions.clear();
         self.hardware_keys.clear();
     }
 
@@ -255,8 +280,7 @@ impl Settings {
     pub fn set_remember_recent(&mut self, on: bool) {
         self.remember_recent = on;
         if !on {
-            self.recent.clear();
-            self.hardware_keys.clear();
+            self.clear_recent();
             self.set_at_start(AtStart::Recent);
         }
     }
@@ -410,7 +434,18 @@ impl Settings {
                 }
             }
         }
-        self.prune_hardware_keys();
+        if let Some(Value::Array(items)) = map.get("positions") {
+            for item in items.iter().take(RECENT_MAX) {
+                if let Ok((path, group, entry)) =
+                    serde_json::from_value::<(String, String, String)>(item.clone())
+                    && group.len() <= 64
+                    && entry.len() <= 64
+                {
+                    self.record_position(Path::new(&path), &group, &entry);
+                }
+            }
+        }
+        self.prune_recent_state();
     }
 
     fn to_map(&self, mut extra: Map<String, Value>) -> Map<String, Value> {
@@ -420,6 +455,7 @@ impl Settings {
             self.idle_minutes.map_or(Value::Null, Value::from),
         );
         extra.insert("clipboard_clear_seconds".into(), self.clipboard_seconds.into());
+        extra.insert("positions".into(), serde_json::json!(self.positions));
         extra.insert("lock_on_minimize".into(), self.lock_on_minimize.into());
         extra.insert("browser_support".into(), self.browser_support.into());
         extra.insert("remember_recent".into(), self.remember_recent.into());
@@ -667,7 +703,11 @@ pub fn migrate(old: &Path, new: &Path) -> Migration {
         Ok(()) => {}
         // Another process started at the same time and made the new file first: it wins, and
         // nothing of it is touched.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Migration::NewWins,
+        // Windows also reports AlreadyExists when a file blocks an ancestor
+        // directory. Only an actual destination can win a migration race.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && new.is_file() => {
+            return Migration::NewWins;
+        }
         Err(_) => return Migration::Failed,
     }
     let copy = Store::load(new.to_path_buf());
@@ -1413,6 +1453,22 @@ mod tests {
         s.record_hardware_key(&abs("a.kdbx"), None);
         assert_eq!(s.hardware_key_slot(&abs("a.kdbx")), None);
         assert_eq!(s.hardware_keys.len(), 1);
+    }
+
+    #[test]
+    fn positions_round_trip_and_follow_recent_files() {
+        let path = abs("a.kdbx");
+        let mut s = Settings::default();
+        s.record_recent(&path);
+        s.record_position(&path, "group", "entry");
+        let mut restored = Settings::default();
+        restored.apply(&s.to_map(Map::new()));
+        assert_eq!(restored.position(&path), Some(("group", "entry")));
+        assert!(restored.position(&abs("b.kdbx")).is_none());
+        restored.forget_recent(path.to_str().unwrap_or_default());
+        assert!(restored.position(&path).is_none());
+        s.set_remember_recent(false);
+        assert!(s.position(&path).is_none());
     }
 
     #[test]

@@ -183,10 +183,9 @@ public struct SessionView: View {
     @ViewBuilder
     private func libraryView(_ library: LibraryModel) -> some View {
         let view = LibraryView(
-            library: library, editor: session.editor, ui: ui, onLock: { session.requestLock() })
+            library: library, editor: session.editor, ui: ui, searchFocused: searchFocused, onLock: { session.requestLock() })
         if let searchFocused {
             view
-                .searchFocused(searchFocused)
                 .focusedSceneValue(\.searchFocus, SearchFocusAction { searchFocused.wrappedValue = true })
         } else {
             view

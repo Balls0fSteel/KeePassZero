@@ -197,6 +197,78 @@ impl Library {
         lib
     }
 
+    // The per-file state directory is private and keyed by the canonical path digest.
+    // Store only opaque IDs, never the path, label, query, or any entry fields.
+    fn position_file(&self, root: &std::path::Path) -> Option<PathBuf> {
+        if self.recovery {
+            return None;
+        }
+        Some(
+            saving::prepare_folder(root, &self.reader.source.digest)
+                .ok()?
+                .join("view"),
+        )
+    }
+
+    pub(super) fn save_position(&self, root: &std::path::Path) {
+        let Some(file) = self.position_file(root) else {
+            return;
+        };
+        let group = match self.groups.selected_row().map(|g| g.index()) {
+            Some(1) => "codes",
+            Some(i) if i >= 2 => {
+                let Some(g) = self.reader.groups.get((i - 2) as usize) else {
+                    return;
+                };
+                &g.id
+            }
+            _ => "all",
+        };
+        let entry = self.row().map_or("", |row| row.id.as_str());
+        let value = format!("{group}:{entry}");
+        let _ = gio::File::for_path(file).replace_contents(
+            value.as_bytes(),
+            None,
+            false,
+            gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+            gio::Cancellable::NONE,
+        );
+    }
+
+    pub(super) fn restore_position(&self, root: &std::path::Path) {
+        let Some(file) = self.position_file(root) else {
+            return;
+        };
+        if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return;
+        }
+        let Ok(data) = kpz_store::load_bounded(&file, 128) else {
+            return;
+        };
+        let Some((group, entry)) = std::str::from_utf8(&data.bytes)
+            .ok()
+            .and_then(|s| s.split_once(':'))
+        else {
+            return;
+        };
+        // Do not silently substitute the first account for a missing selection.
+        self.selection.set_can_unselect(true);
+        self.selection.unselect_all();
+        let index = match group {
+            "all" => 0,
+            "codes" => 1,
+            id => {
+                let Some(i) = self.reader.groups.iter().position(|g| g.id == id) else {
+                    return;
+                };
+                i as i32 + 2
+            }
+        };
+        self.groups.select_row(self.groups.row_at_index(index).as_ref());
+        self.selection.unselect_all();
+        self.select(entry);
+    }
+
     pub(super) fn restore_selection(self: &Rc<Self>, old: &Library) {
         let index = old.groups.selected_row().map_or(0, |g| g.index());
         let row = if index < 2 {
@@ -745,6 +817,18 @@ mod tests {
         until(|| ui.library.borrow().is_none());
         assert!(lib.reader.vault.is_locked() && lib.otp.text().is_empty());
         assert!(cb.content().is_none());
+        submit("test")?;
+        until(|| ui.pending.borrow().is_none());
+        let resumed = ui.library.borrow().clone().ok_or("resume failed")?;
+        assert!(resumed.groups.selected_row().is_some_and(|g| g.index() == 1));
+        assert!(resumed.search.text().is_empty());
+        assert!(resumed.row().map(|r| &r.id) == lib.row().map(|r| &r.id));
+        resumed.groups.select_row(resumed.groups.row_at_index(2).as_ref());
+        ui.lock();
+        submit("test")?;
+        until(|| ui.pending.borrow().is_none());
+        let returned = ui.library.borrow().clone().ok_or("group resume failed")?;
+        assert!(returned.groups.selected_row().is_some_and(|g| g.index() == 2));
         ui.path
             .replace(Some(fixture("k3_aeskdf100_keyfile_arbitrary.kdbx")));
         ui.key.replace(Some(fixture("keyfile_arbitrary128.key")));

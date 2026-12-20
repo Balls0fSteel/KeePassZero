@@ -16,6 +16,12 @@ file. Keep a safe copy of that key file separately. Use Command-F to find an
 entry, Command-G and Shift-Command-G to move through matches, Command-C to copy
 its password and Command-L to lock the tab. Shift-Command-L locks all tabs.
 
+After you unlock, the app returns to your group or smart list, expanded
+folders and selected entry. The Mac remembers these locally for recent
+databases. Removing a recent database clears its saved position. With recents
+off, the position lasts only for the open tab. Searches, tag filters and
+revealed passwords are cleared on lock.
+
 Double-click an entry or select it and press Return or Command-E. Its editor
 opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
@@ -33,7 +39,9 @@ locks, when another user logs in), how long a copied password stays on the clipb
 long Touch ID quick unlock works before the password is needed again, and the privacy
 choices (search protected fields, hide windows from screenshots and screen sharing).
 Turn Touch ID on for a database in the File menu with **Use Touch ID for This Database**;
-it starts after the next unlock with the password.
+if already unlocked with your password, it can start immediately. Otherwise
+unlock once with your password. The active tab offers Touch ID once per lock.
+The default password interval is seven days. A hardware key still requires a touch.
 The first edit of an older 3.1 file may request a format upgrade. Keep a copy
 in its original format for older clients. A master-key change applies to new
 saves. Existing backups still require the credentials in use when they were made.

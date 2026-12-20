@@ -146,12 +146,21 @@ private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
         #expect(windows.emptyOpened == 0)
     }
 
-    @Test func openTabsComeBackLockedAfterARelaunch() async {
+    @Test func openTabsComeBackLockedAfterARelaunch() async throws {
         let test = TestApp()
         let controller = AppController(app: test.app, defaults: test.defaults)
         let session = await test.unlocked()
         controller.sync()
         #expect(controller.savedTabs().map(\.id) == [session.id])
+
+        let library = try #require(session.library)
+        let entry = try #require(library.visibleEntries.first)
+        library.expandedGroups = [entry.groupID, "missing"]
+        library.selection = .group(entry.groupID)
+        library.selectedEntryID = entry.id
+        library.searchText = "never persisted"
+        controller.prepareForTermination()
+        controller.finishTermination()
 
         // A new app over the same defaults and files.
         let relaunched = AppModel(
@@ -164,7 +173,19 @@ private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
         _ = AppController(app: relaunched, defaults: test.defaults)
         #expect(relaunched.sessions.map(\.id) == [session.id])
         #expect(relaunched.sessions.first?.state == .locked)
-        #expect(relaunched.sessions.first?.displayName == session.displayName)
+        let restored = try #require(relaunched.sessions.first)
+        #expect(restored.displayName == session.displayName)
+        #expect(restored.library == nil)
+        restored.unlockForm.password = fastPassword
+        await restored.unlock()
+        let resumed = try #require(restored.library)
+        #expect(resumed.selection == .group(entry.groupID))
+        #expect(resumed.expandedGroups == [entry.groupID])
+        #expect(resumed.selectedEntryID == entry.id)
+        #expect(resumed.searchText.isEmpty)
+        relaunched.removeRecent(id: restored.id)
+        restored.lock()
+        #expect(test.defaults.dictionary(forKey: AppModel.positionsKey)?.isEmpty == true)
     }
 
     @Test func noTabsAreRememberedWhileTheRecentListIsOff() async {

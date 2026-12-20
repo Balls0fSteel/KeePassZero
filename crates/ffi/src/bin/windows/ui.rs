@@ -1660,6 +1660,20 @@ impl Window {
         }
         self.clipboard.clear(self.root, true);
         self.wipe_pass();
+        let position = if !self.recovering && !self.folders.is_empty() {
+            self.path.clone().map(|path| {
+                (
+                    path,
+                    self.selected_group().map(|g| g.id.clone()).unwrap_or_default(),
+                    self.rows
+                        .get(self.entries.index())
+                        .map(|r| r.id.clone())
+                        .unwrap_or_default(),
+                )
+            })
+        } else {
+            None
+        };
         self.find.set("");
         self.find.message(EM_EMPTYUNDOBUFFER, 0, 0);
         self.groups.reset();
@@ -1671,6 +1685,9 @@ impl Window {
         self.attachments.borrow_mut().clear();
         self.update_recovery_hint();
         self.status.set("Locked. Enter your credentials to unlock.");
+        if let Some((path, group, entry)) = position {
+            let _ = settings::update(|s| s.record_position(&path, &group, &entry));
+        }
         self.refresh_hello();
         self.layout();
         self.pass.focus();
@@ -1851,6 +1868,7 @@ impl Window {
                 }
                 self.layout();
                 self.refresh();
+                self.restore_position();
                 self.find.focus();
                 if let Some(text) = self.weak_kdf.take() {
                     self.status.set(&text);
@@ -2039,6 +2057,32 @@ impl Window {
             }
         }
         self.sync_browser();
+    }
+
+    /// Called only after unlock and the initial disk reconciliation. No search
+    /// text survives. Missing IDs never select a different row by index.
+    fn restore_position(&mut self) {
+        let settings = settings::current();
+        let Some((group, entry)) = self
+            .path
+            .as_deref()
+            .and_then(|p| settings.position(p))
+            .filter(|_| !self.recovering)
+        else {
+            return;
+        };
+        if !group.is_empty() {
+            let Some(i) = self.folders.iter().position(|g| g.id == group) else {
+                self.entries.message(LB_SETCURSEL, usize::MAX, 0);
+                self.detail();
+                return;
+            };
+            self.groups.message(LB_SETCURSEL, i + 1, 0);
+            self.refresh();
+        }
+        let index = self.rows.iter().position(|r| r.id == entry).unwrap_or(usize::MAX);
+        self.entries.message(LB_SETCURSEL, index, 0);
+        self.detail();
     }
 
     fn reload_groups(&mut self) -> bool {
@@ -3309,6 +3353,7 @@ impl Window {
                     self.detail();
                 }
                 if opening {
+                    self.restore_position();
                     self.find.focus();
                 } else if !background {
                     self.entries.focus();
@@ -3329,6 +3374,7 @@ impl Window {
                 } else if self.reload_groups() {
                     self.layout();
                     self.refresh();
+                    self.restore_position();
                     self.status
                         .set("Opened without sync. Check backup access and reopen before editing.");
                 }
@@ -3864,7 +3910,23 @@ pub fn run() {
         {
             first.status.set(note);
         }
-        if settings::current().at_start == settings::AtStart::Reopen {
+        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
+            && let Some(first) = windows.first_mut()
+        {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("kdbx"))
+                && !settings::is_remote(&path)
+                && let Ok(path) = std::path::absolute(path)
+                && !settings::is_remote(&path)
+                && let Some(path) =
+                    settings::files_within(vec![path], std::time::Duration::from_secs(2)).pop()
+            {
+                first.choose_path(path, false);
+            } else {
+                first.status.set("Use Open to select a KeePass database.");
+            }
+        } else if settings::current().at_start == settings::AtStart::Reopen {
             let mut more = Vec::new();
             if let Some(first) = windows.first_mut() {
                 reopen_databases(first, &mut more);
@@ -4077,6 +4139,51 @@ mod tests {
         {
             assert!(control.input().is_some_and(|t| t.is_empty()));
         }
+    }
+
+    #[test]
+    fn native_group_and_entry_resume_only_after_unlock() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let path = dir.0.join("view.KDBX");
+        std::fs::copy(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"),
+            &path,
+        )?;
+        let config = dir.0.join("prefs.json");
+        settings::init(Some(config.clone()));
+        let mut w = Window::create().ok_or("desktop")?;
+        w.backups = Some(dir.0.join("backups"));
+        assert!(w.choose_path(path.clone(), false));
+        w.pass.set("demopass");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        let row = w.rows.first().ok_or("entry")?.clone();
+        let group = w
+            .folders
+            .iter()
+            .position(|g| g.id == row.group_id)
+            .ok_or("group")?;
+        w.groups.message(LB_SETCURSEL, group + 1, 0);
+        w.refresh();
+        w.lock();
+        assert_locked(&w);
+        drop(w);
+        settings::init(Some(config));
+        let mut next = Window::create().ok_or("desktop")?;
+        next.backups = Some(dir.0.join("backups"));
+        assert!(next.choose_path(path, false));
+        assert_locked(&next);
+        next.pass.set("demopass");
+        next.command(UNLOCK);
+        wait(&mut next)?;
+        assert!(next.selected_group().is_some_and(|g| g.id == row.group_id));
+        assert!(
+            next.rows
+                .get(next.entries.index())
+                .is_some_and(|r| r.id == row.id)
+        );
+        next.lock();
+        Ok(())
     }
 
     #[test]

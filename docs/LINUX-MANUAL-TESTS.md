@@ -10,6 +10,13 @@ For the static binary, start with the [terminal checklist](#static-cli-and-tui).
 Run the [Nextcloud](#nextcloud) and [OneDrive](#onedrive-and-late-changes)
 checks in both the AppImage and the static terminal editor.
 
+## Desktop sessions
+
+- [ ] Open two disposable databases through the file manager or AppImage.
+      Choose different groups and entries. Test Ctrl+L, screen lock and quit.
+      Unlock each file and check its own group and entry return, search is
+      empty and secrets are masked. Repeat with One-time codes.
+
 ## Priority 1 · Save and recover
 
 - [ ] Follow the [launch steps](LINUX.md). Open a disposable password database.
