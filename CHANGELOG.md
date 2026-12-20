@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_145457_1797774897 Static Linux CLI and terminal editor
+
+- Built [one executable per Linux architecture](docs/LINUX-TERMINAL.md) for
+  commands and full-screen editing. Shared GTK session and recovery code,
+  added automatic CLI backups, and ordered recovery copies within each second.
+- Fixed a prompt race found under emulation by disabling echo before displaying
+  the static CLI prompt. Blocked hidden confirmations in undersized terminals.
+- Verified native ARM64 in two VMs, emulated x86-64, isolated roots, SSH,
+  GNU Screen, concurrent GTK edits, idle locking and independent KeePassXC
+  reads. See [test details and release gates](docs/work/static-terminal.md).
+  The binaries and archives remain local pending native and licensing checks.
+
 ## 2026-12-20_141625_1797772585 Linux editing, backups and recovery
 
 - Added independent entry editors, group creation and renaming, verified saves,

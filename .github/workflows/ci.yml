@@ -19,6 +19,27 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  terminal:
+    name: Static Linux CLI and TUI
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Lint terminal client
+        run: nice -n 19 cargo clippy --locked -p kpz-cli --features tui --all-targets -- -D warnings
+      - name: Build and verify static PIE
+        run: nice -n 19 tools/linux/package-static.sh
+      - name: Test commands and interactive terminal
+        run: |
+          export XDG_STATE_HOME="$RUNNER_TEMP/state"
+          RUSTFLAGS="-C target-feature=+crt-static" nice -n 19 cargo test --locked --release \
+            --target "$(uname -m)-unknown-linux-gnu" -p kpz-cli --features tui
+          python3 -m venv --without-pip "$HOME/.venv-linux"
+          nice -n 19 "$HOME/.venv-linux/bin/python" tools/linux/test-terminal.py dist/linux/kpz-static-*-"$(uname -m)"
+
   windows:
     name: Windows desktop preview
     runs-on: windows-2025

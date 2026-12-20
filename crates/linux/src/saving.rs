@@ -136,12 +136,46 @@ fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The same state and advisory lock are used by all Linux writers.
+pub fn recovery_root() -> Option<PathBuf> {
+    let absolute = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    absolute("XDG_STATE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))
+        .map(|state| state.join("keepasszero/recovery"))
+}
+
+pub fn recovery_path(root: &Path, path: &Path) -> bool {
+    path.starts_with(root) || path.extension().is_some_and(|s| s.eq_ignore_ascii_case("bak"))
+}
+
+pub fn prepare_folder(root: &Path, digest: &str) -> Result<PathBuf> {
+    if digest.len() != 64 || !digest.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(FAILED);
+    }
+    private_dir(root)?;
+    let folder = root.join(digest);
+    private_dir(&folder)?;
+    Ok(folder)
+}
+
+pub fn writer(folder: &Path) -> Result<File> {
+    let guard = File::open(folder).map_err(|_| FAILED)?;
+    guard
+        .try_lock()
+        .map_err(|_| "Another writer is saving. Please retry.")?;
+    Ok(guard)
+}
+
 impl Write {
     fn prepare(&self) -> Result<PathBuf> {
-        private_dir(&self.root)?;
-        let folder = self.root.join(&self.source.digest);
-        private_dir(&folder)?;
-        Ok(folder)
+        if recovery_path(&self.root, &self.source.path) {
+            return Err("Recovery copies are read-only.");
+        }
+        prepare_folder(&self.root, &self.source.digest)
     }
 
     /// Called only on a worker. A draft can be converted without upgrading
@@ -164,8 +198,7 @@ impl Write {
         let path = &self.source.path;
         // A per-database directory lock survives replacement of the database
         // inode. The kernel releases it on close, including after a crash.
-        let guard = File::open(&folder).map_err(|_| KEPT)?;
-        guard.try_lock().map_err(|_| KEPT)?;
+        let _guard = writer(&folder).map_err(|_| KEPT)?;
         let policy = Backups {
             dir: folder,
             keep: 10,
@@ -272,6 +305,7 @@ pub struct CopyInfo {
     pub path: PathBuf,
     pub pending: bool,
     pub modified: i64,
+    subsecond: i64,
     pub size: u64,
     pub database: String,
 }
@@ -307,13 +341,14 @@ pub fn copies(root: &Path) -> Result<Vec<CopyInfo>> {
                     path: file.path(),
                     pending,
                     modified: meta.mtime(),
+                    subsecond: meta.mtime_nsec(),
                     size: meta.len(),
                     database: database.clone(),
                 });
             }
         }
     }
-    list.sort_by_key(|c| std::cmp::Reverse(c.modified));
+    list.sort_by_key(|c| std::cmp::Reverse((c.modified, c.subsecond, c.pending)));
     Ok(list)
 }
 

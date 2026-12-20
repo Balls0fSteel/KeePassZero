@@ -3,6 +3,9 @@
 The GTK 4 preview edits existing local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
 Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). There is no Linux release yet.
 
+For a terminal or a system without GTK, use the [static CLI and TUI](LINUX-TERMINAL.md).
+Both clients share the same recovery directory and writer lock.
+
 ## Run a local build
 
 Choose `x86_64` for Intel or AMD and `aarch64` for 64-bit ARM. In the directory

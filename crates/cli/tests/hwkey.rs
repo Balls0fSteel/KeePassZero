@@ -43,6 +43,11 @@ fn text(b: &[u8]) -> String {
 
 #[test]
 fn fake_hardware_key_round_trip() {
+    if cfg!(all(feature = "tui", target_os = "linux")) {
+        let out = kpz(&["info", "unused", "--hwkey-fake"], "", None);
+        assert_eq!(out.status.code(), Some(1));
+        return;
+    }
     let db = db_path();
     let f = db.to_str().unwrap();
     let out = kpz(

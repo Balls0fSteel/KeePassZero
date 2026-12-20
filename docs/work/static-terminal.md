@@ -1,74 +1,52 @@
-# One static Linux binary for CLI and TUI
+# Static Linux terminal client
 
 ## Goal and acceptance
 
-Ship a separate `kpz-static` download per architecture. The same executable
-supports existing CLI commands and `kpz-static tui [file]`. Keep no-argument
-and redirected CLI behavior stable. Never start a full-screen interface in a
-pipeline. GTK stays in the AppImage.
+One executable per architecture with scripted commands and explicit
+`kpz-static tui [file] [--key-file path]`. Keep GTK in the AppImage. The
+local build is complete. Public acceptance needs the remaining gates below.
+See [D30](../DECISIONS.md), the [guide and build instructions](../LINUX-TERMINAL.md)
+and [owner checklist](../LINUX-MANUAL-TESTS.md#static-cli-and-tui).
 
-Done means both artifacts pass the CLI compatibility suite, a scripted
-terminal session and verified save/recovery tests in a minimal environment
-without GTK, an installed dynamic loader, network access or helper commands.
-Require native ARM64 and x86-64 acceptance before public release.
+## Implementation
 
-## What we proved
+- [x] Feature-gate the combined dispatcher, preserve scripts, limit inputs,
+      require a terminal for the TUI and disable the test hardware key.
+- [x] Share the Linux session library, per-path lock and recovery policy.
+      The combined CLI defaults to ten rolling backups. Explicit custom CLI
+      backup folders retain their default of three.
+- [x] Implement browsing, search, group and entry editing, protected fields,
+      codes, lock, suspend, verified save, merge, draft and exclusive restore.
+      Use Crossterm for terminal events and a small cell-aware renderer.
+- [x] Package raw static PIE binaries, archives with notices and SHA-256 files.
+      Added an opt-in GTK cross-client test and a CI job for the static binary.
+      CI itself awaits an authorized push.
 
-- [x] Built the existing CLI alone as static PIE on Debian for both GNU/Linux
-      targets. `readelf -l -d` showed no interpreter or required shared objects.
-      ARM64 ran natively and x86-64 through QEMU. Each verified a fixture,
-      the GTK editor's saved file, a backup and an encrypted pending draft.
-      This proves the current CLI only. No terminal UI dependency was added.
+## Local verification
 
-Reproduce in a configured Linux build environment, once per target. The
-x86-64 cross target needs a linker and static C runtime for that architecture.
+| Environment | Result |
+|---|---|
+| Debian 13 and Ubuntu 26.04, native ARM64 | Workspace 612 regular and 9 expensive tests per VM, doctests, Clippy, 12 GTK/session tests under Xvfb with a concurrent terminal writer, 37 combined CLI test cases per VM |
+| Debian, x86-64 under QEMU | Static build and 37 combined CLI cases. Native GTK also accepted a competing x86-64 terminal writer |
+| Both architectures | No ELF interpreter or NEEDED entry. All eight scripted groups passed in private PTYs and again with no library tree, network or helpers in the guest root. Only the x86-64 run also mounts the static emulator |
+| Interactive checks | Real reveal and idle deadlines on both ARM64 guests, SSH on both, GNU Screen on Ubuntu, job suspension, termination and echo restoration |
+| Independent reader | Five of the 37 CLI cases self-skip on Linux without KeePassXC. All 33 default CLI cases passed on the Mac with KeePassXC required. KeePassXC also read the actual Linux merged and recovered files from each architecture |
+| Other regressions | 182 portable Windows tests on Debian, default Mac workspace lint and formatting |
 
-```bash
-target=aarch64-unknown-linux-gnu  # also x86_64-unknown-linux-gnu
-CARGO_INCREMENTAL=0 RUSTFLAGS="-C target-feature=+crt-static" \
-  nice -n 19 cargo build --locked --release --target "$target" -p kpz-cli
-readelf -l -d "target/$target/release/kpz"
-```
+The scripted tests cover an immediate response to a password prompt, stdin
+scripts with a separate controlling terminal, cancellation, Unicode paste,
+resize during confirmation, editing and clearing protected data, key files,
+upgrade consent, TOTP, compatible concurrent changes, writer exclusion,
+blocked storage, ten-copy rotation, draft inspection and refused overwrite.
+An emulated run caught echo still enabled at prompt display. The static CLI
+now enters raw mode first. A synthetic failed encryption and a stale unlock
+are checked in the Rust tests. A real encryption failure is not induced by
+the PTY harness.
 
-## Implementation sequence
+## Before public distribution
 
-1. **Keep one command dispatcher.** Add a `tui` Cargo feature to
-   [kpz-cli](../../crates/cli/src/main.rs). Dispatch the explicit subcommand
-   before parsing file commands. Require terminal input and output via
-   `IsTerminal`. Keep exit codes, stdout, stdin scripts and password prompts
-   unchanged. Audit the existing test-only options before promoting the CLI
-   to a supported user tool. Bound every file read and keep secrets out of
-   arguments, shell history, diagnostics and panic reports.
-2. **Prove the terminal layer first.** Trial Crossterm for terminal events and
-   Ratatui for rendering, with only required features enabled. Check licences,
-   transitive dependencies, static linking, binary size and notices before
-   adoption. Keep the renderer behind a small interface to test at fixed sizes.
-   Repeat the GNU static build. Compare musl builds if portability or runtime
-   file lookups fail the minimal-system tests.
-3. **Share session operations.** Move GTK-independent reading and saving from
-   [Linux](../../crates/linux/src/) into a small platform-neutral module or
-   crate. Keep one implementation of bounded open, protected-field handling,
-   checked snapshots, private storage, writer exclusion, merge, draft staging
-   and recovery. Confirm CLI and TUI never link GTK or require D-Bus. Use the
-   same recovery location and writer lock for all Linux writers. Preserve CLI
-   script semantics and document any change to backup defaults first.
-4. **Build a keyboard-first reader.** Use an alternate screen, hidden password
-   prompt, group and entry lists, search, details, masked fields and on-demand
-   codes. Support narrow terminals and Unicode cell widths. Sanitize controls
-   and escape sequences in every filename and database value before rendering.
-   Keep the clipboard off by default, including OSC 52 over SSH. Lock on idle
-   and before suspension. Clear secret-bearing buffers, restore echo, cursor
-   and terminal mode on normal exit, errors and handled interruptions.
-5. **Add editing and recovery.** Support explicit save, discard, draft on
-   lock, backup inspection and exclusive restore. Exercise competing GTK and
-   terminal writers, unavailable storage, failed verification, key files,
-   legacy upgrades and stale unlock completions. Never send secrets to an
-   external editor or a plaintext temporary file.
-6. **Package and verify.** Produce versioned static PIE files and checksums
-   separately from AppImages. Fail builds with an ELF interpreter or NEEDED
-   entry. Test with a private pseudo-terminal and disposable fixtures, including
-   resize, paste, Unicode, interrupted unlock, suspend/resume and terminal
-   cleanup. Test a minimal root with no library tree, a real console, SSH and
-   a multiplexer. Record any runtime data dependencies and redistribution
-   requirements. Review privacy, licences and release authorization before
-   publishing.
+- [ ] Native Intel or AMD Linux, a physical text console, additional terminal
+      emulators and manual provider, interruption and disk-space trials.
+- [ ] Review static GNU runtime distribution, corresponding source and
+      relinking materials. Recheck licences and consider musl if appropriate.
+- [ ] Run hosted CI and establish authenticated distribution with owner approval.

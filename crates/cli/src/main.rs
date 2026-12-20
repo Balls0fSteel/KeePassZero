@@ -1,4 +1,4 @@
-//! `kpz`: headless tool for tests and interop checks.
+//! `kpz`: command-line tools and an optional Linux terminal interface.
 //!
 //! ```text
 //! kpz info <file>                          format, cipher, KDF; counts when a key is given
@@ -28,7 +28,14 @@
 mod commands;
 mod script;
 mod services;
+#[cfg(all(feature = "tui", target_os = "linux"))]
+mod tui;
 mod write;
+
+#[cfg(not(all(feature = "tui", target_os = "linux")))]
+use rpassword::prompt_password;
+#[cfg(all(feature = "tui", target_os = "linux"))]
+use tui::prompt_password;
 
 use std::ffi::OsString;
 use std::io::BufRead;
@@ -59,9 +66,6 @@ credentials:
   --password-stdin   read the password from the first line of stdin
   --key-file <path>  add a key file
   --no-password      no password part (key file only)
-  --hwkey-fake       TEST ONLY: a software stand-in for a hardware key. Its secret
-                     (hex) comes from the environment variable KPZ_TEST_HWKEY_FAKE_SECRET,
-                     never from an argument; unset means no device is plugged in.
 
 new credentials (create, passwd):
   (default)              prompt twice; with --password-stdin the next stdin line
@@ -70,7 +74,7 @@ new credentials (create, passwd):
 
 save options:
   --backups <dir>    keep rolling backups of the replaced file there
-  --keep <n>         how many backups (default 3)
+  --keep <n>         how many backups (custom folder default 3)
   --upgrade          allow saving a KDBX 3.1 database as KDBX 4.1
 
 create:
@@ -185,6 +189,7 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
                 );
             }
             "--upgrade" => args.upgrade = true,
+            #[cfg(not(all(feature = "tui", target_os = "linux")))]
             "--hwkey-fake" => args.hwkey_fake = true,
             "--script" => args.script = true,
             "--kdf" => {
@@ -305,12 +310,12 @@ pub(crate) fn credentials(args: &Args) -> Result<CompositeKey, String> {
             let trimmed = trimmed.strip_suffix('\r').unwrap_or(trimmed);
             Zeroizing::new(trimmed.to_owned())
         } else {
-            Zeroizing::new(rpassword::prompt_password("Password: ").map_err(|_| "cannot read the password")?)
+            Zeroizing::new(prompt_password("Password: ").map_err(|_| "cannot read the password")?)
         };
         key = key.with_password(password.as_bytes());
     }
     if let Some(path) = &args.key_file {
-        let bytes = Zeroizing::new(std::fs::read(path).map_err(|_| "cannot read the key file")?);
+        let bytes = Zeroizing::new(bounded(path, KEY_LIMIT).map_err(|_| "cannot read the key file")?);
         key = key.with_key_file(&bytes).map_err(|e| e.to_string())?;
     }
     Ok(key)
@@ -319,6 +324,12 @@ pub(crate) fn credentials(args: &Args) -> Result<CompositeKey, String> {
 /// The test-only fake hardware key, when `--hwkey-fake` asks for it. Its secret is read
 /// (hex) from `KPZ_TEST_HWKEY_FAKE_SECRET`; without the variable the fake is "not plugged
 /// in". There is no real transport in the CLI yet (D15: the Mac app brings it).
+#[cfg(all(feature = "tui", target_os = "linux"))]
+pub(crate) fn hw_device(_: &Args) -> Result<Option<SoftwareKey>, String> {
+    Ok(None)
+}
+
+#[cfg(not(all(feature = "tui", target_os = "linux")))]
 pub(crate) fn hw_device(args: &Args) -> Result<Option<SoftwareKey>, String> {
     if !args.hwkey_fake {
         return Ok(None);
@@ -349,22 +360,61 @@ pub(crate) fn read_key(
     hw: Option<&SoftwareKey>,
     bytes: &[u8],
 ) -> Result<CompositeKey, String> {
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    if kpz_ffi::kdf_cost_slice(bytes).is_ok_and(|c| c.unusual || c.memory_bytes > DB_LIMIT) {
+        return Err("key derivation exceeds the terminal limits".into());
+    }
     match hw {
         None => Ok(base.clone()),
         Some(dev) => kpz_hwkey::unlock_key(base, bytes, dev).map_err(|e| e.to_string()),
     }
 }
 
+fn usage() -> String {
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    return format!(
+        "{USAGE}\n\n  kpz tui [file] [--key-file path]    interactive Linux editor\n  Existing databases get 10 local backups by default. --backups selects a custom folder."
+    );
+    #[cfg(not(all(feature = "tui", target_os = "linux")))]
+    format!(
+        "{USAGE}\n  --hwkey-fake       TEST ONLY: a software stand-in for a hardware key. Its secret
+                     (hex) comes from the environment variable KPZ_TEST_HWKEY_FAKE_SECRET,
+                     never from an argument; unset means no device is plugged in."
+    )
+}
+
+const DB_LIMIT: u64 = 512 << 20;
+const KEY_LIMIT: u64 = 16 << 20;
+
+fn bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, &'static str> {
+    if !path.is_file() {
+        return Err("file unavailable");
+    }
+    kpz_store::load_bounded(path, limit)
+        .map(|file| file.bytes)
+        .map_err(|_| "file unavailable or too large")
+}
+
 fn main() -> ExitCode {
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    {
+        if !kpz_ffi::harden_process() {
+            return ExitCode::from(5);
+        }
+        std::panic::set_hook(Box::new(|_| tui::restore_on_panic()));
+        if std::env::args_os().nth(1).is_some_and(|v| v == "tui") {
+            return tui::run(std::env::args_os().skip(2));
+        }
+    }
     let args = match parse_args(std::env::args_os().skip(1)) {
         Parsed::Run(a) => a,
         Parsed::Help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return ExitCode::SUCCESS;
         }
         Parsed::Usage(msg) => {
             eprintln!("kpz: {msg}");
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return ExitCode::from(1);
         }
     };
@@ -378,7 +428,7 @@ fn main() -> ExitCode {
         return write::run(&args);
     }
     // Paths are not echoed: a database path is private (AGENTS.md, rule 4).
-    let bytes = match std::fs::read(&args.file) {
+    let bytes = match bounded(&args.file, DB_LIMIT) {
         Ok(b) => b,
         Err(_) => {
             eprintln!("kpz: cannot read the database file");

@@ -393,3 +393,21 @@ newer version by mistake. Desktop lock closes editors even on draft failure.
 This keeps the GTK preview useful while provider timing, native desktops
 and uncoordinated writers still need [manual checks](LINUX-MANUAL-TESTS.md).
 Background reconciliation and direct provider access remain separate.
+
+## D30 · One static Linux terminal binary
+
+The explicit `tui` command shares the CLI dispatcher and the Linux session
+library. GTK stays optional. This preserves piped commands and allows the
+same file to run on headless installations. Crossterm provides safe terminal
+control, events and bracketed paste. A small renderer uses unicode-width for
+cell clipping. Signal-hook lets the event loop restore the terminal on
+interrupts. The static CLI disables echo before showing any password prompt.
+
+The combined build defaults to the same ten backups and per-path writer
+lock as GTK. An explicit CLI backup directory preserves its three-copy
+default. Interactive edits use the D29 encrypted draft and merge protocol.
+No external editor, clipboard forwarding or application networking is added.
+
+Use the GNU static runtime for local tests on ARM64 and x86-64. This is a
+local preview under D17. Public distribution requires a separate runtime
+licence and relinking review, native testing and release authorization.

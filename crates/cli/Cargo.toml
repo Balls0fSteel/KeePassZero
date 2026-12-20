@@ -1,6 +1,6 @@
 [package]
 name = "kpz-cli"
-description = "kpz: headless tool for tests and interop checks"
+description = "KeePassZero command line and optional Linux terminal interface"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -19,6 +19,16 @@ kpz-store.workspace = true
 kpz-hwkey.workspace = true
 rpassword.workspace = true
 zeroize.workspace = true
+
+[features]
+tui = ["dep:kpz-linux", "dep:kpz-ffi", "dep:crossterm", "dep:unicode-width", "dep:signal-hook"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+kpz-linux = { path = "../linux", features = ["session"], optional = true }
+kpz-ffi = { path = "../ffi", features = ["desktop-edit"], optional = true }
+crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"], optional = true }
+unicode-width = { version = "0.2", optional = true }
+signal-hook = { version = "0.3", default-features = false, optional = true }
 
 [dev-dependencies]
 getrandom.workspace = true

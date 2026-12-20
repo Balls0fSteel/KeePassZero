@@ -132,6 +132,9 @@ fn read_script() -> Result<Zeroizing<String>, Failure> {
             break;
         }
         let part = chunk.get(..n).unwrap_or_default();
+        if buf.len() + n > 16 << 20 {
+            return Err(Failure::other("change script exceeds 16 MiB"));
+        }
         if buf.len() + n > buf.capacity() {
             let mut bigger = Zeroizing::new(Vec::with_capacity((buf.len() + n).max(buf.capacity() * 2)));
             bigger.extend_from_slice(&buf);
@@ -162,12 +165,11 @@ fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
             Zeroizing::new(t.strip_suffix('\r').unwrap_or(t).to_owned())
         } else {
             let a = Zeroizing::new(
-                rpassword::prompt_password("New password: ")
+                crate::prompt_password("New password: ")
                     .map_err(|_| Failure::other("cannot read the password"))?,
             );
             let b = Zeroizing::new(
-                rpassword::prompt_password("Repeat: ")
-                    .map_err(|_| Failure::other("cannot read the password"))?,
+                crate::prompt_password("Repeat: ").map_err(|_| Failure::other("cannot read the password"))?,
             );
             if a != b {
                 return Err(Failure::other("the passwords differ"));
@@ -177,8 +179,9 @@ fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
         key = key.with_password(password.as_bytes());
     }
     if let Some(path) = &args.new_key_file {
-        let bytes =
-            Zeroizing::new(std::fs::read(path).map_err(|_| Failure::other("cannot read the key file"))?);
+        let bytes = Zeroizing::new(
+            crate::bounded(path, crate::KEY_LIMIT).map_err(|_| Failure::other("cannot read the key file"))?,
+        );
         key = key.with_key_file(&bytes)?;
     }
     if key.is_empty() && !args.hwkey_fake {
@@ -251,6 +254,9 @@ fn save(
     let hw = hw_device(args).map_err(Failure::other)?;
     if identity.is_none() {
         let (bytes, full) = encrypt(vault, key, hw.as_ref(), &VaultSaveOptions::default())?;
+        if bytes.len() as u64 > crate::DB_LIMIT {
+            return Err(Failure::other("edited database exceeds 512 MiB"));
+        }
         let v: &Vault = vault;
         kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, &full).is_ok())?;
         return Ok(());
@@ -259,19 +265,74 @@ fn save(
         allow_upgrade: args.upgrade,
         ..VaultSaveOptions::default()
     };
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    let (_guard, backups, resolved) = {
+        use kpz_linux::saving;
+        use std::os::unix::fs::MetadataExt;
+        let root =
+            saving::recovery_root().ok_or_else(|| Failure::other("private state folder unavailable"))?;
+        let source = path
+            .canonicalize()
+            .map_err(|_| Failure::other("file unavailable"))?;
+        if saving::recovery_path(&root, &source)
+            || !source
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.nlink() == 1 && !m.permissions().readonly())
+        {
+            return Err(Failure::other(
+                "cannot replace a read-only, recovery or multiply linked file",
+            ));
+        }
+        std::fs::File::options()
+            .write(true)
+            .open(&source)
+            .map_err(|_| Failure::other("file is not writable"))?;
+        let digest = kpz_store::path_digest(&source).map_err(|_| Failure::other("file unavailable"))?;
+        let dir = saving::prepare_folder(&root, &digest).map_err(Failure::other)?;
+        let guard = saving::writer(&dir).map_err(Failure::other)?;
+        (
+            guard,
+            backups(args).or_else(|| {
+                Some(Backups {
+                    dir,
+                    keep: args.keep.unwrap_or(10),
+                })
+            }),
+            source,
+        )
+    };
+    #[cfg(not(all(feature = "tui", target_os = "linux")))]
     let backups = backups(args);
     let mut expected = identity.cloned();
     for attempt in 0..2 {
         let (bytes, full) = encrypt(vault, key, hw.as_ref(), &options)?;
+        if bytes.len() as u64 > crate::DB_LIMIT {
+            return Err(Failure::other("edited database exceeds 512 MiB"));
+        }
         let v: &Vault = vault;
+        #[cfg(all(feature = "tui", target_os = "linux"))]
+        let path = {
+            if path.canonicalize().as_ref().ok() != Some(&resolved)
+                || !std::fs::symlink_metadata(&resolved).is_ok_and(|m| {
+                    use std::os::unix::fs::MetadataExt;
+                    m.is_file() && m.nlink() == 1 && !m.permissions().readonly()
+                })
+            {
+                return Err(Failure::other("database moved or access changed"));
+            }
+            resolved.as_path()
+        };
         match kpz_store::save(path, &bytes, expected.as_ref(), backups.as_ref(), |b| {
             v.verify_saved(b, &full).is_ok()
         }) {
             Ok(_) => return Ok(()),
             Err(StoreError::Changed) if attempt == 0 => {
-                let loaded = kpz_store::load(path)?;
+                let loaded = kpz_store::load_bounded(path, crate::DB_LIMIT)?;
                 let theirs_key = read_key(read_base, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
                 let theirs = Vault::open(&loaded.bytes, &theirs_key)?;
+                if vault.root().id().is_nil() || vault.root().id() != theirs.root().id() {
+                    return Err(Failure::other("database replaced by a different file"));
+                }
                 let report = vault
                     .merge(&theirs, now())
                     .map_err(|e| Failure::other(e.to_string()))?;
@@ -326,7 +387,10 @@ fn create(args: &Args) -> Result<(), Failure> {
 }
 
 fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure> {
-    let loaded = kpz_store::load(&args.file)?;
+    if !args.file.is_file() {
+        return Err(Failure::other("cannot read the database file"));
+    }
+    let loaded = kpz_store::load_bounded(&args.file, crate::DB_LIMIT)?;
     let key = credentials(args).map_err(Failure::other)?;
     let hw = hw_device(args).map_err(Failure::other)?;
     let full = read_key(&key, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
@@ -348,8 +412,8 @@ fn edit(args: &Args) -> Result<(), Failure> {
 fn merge(args: &Args) -> Result<(), Failure> {
     let (loaded, key, mut vault) = load(args)?;
     let other_path = args.other.as_ref().ok_or_else(Failure::usage)?;
-    let other_bytes =
-        std::fs::read(other_path).map_err(|_| Failure::other("cannot read the other database file"))?;
+    let other_bytes = crate::bounded(other_path, crate::DB_LIMIT)
+        .map_err(|_| Failure::other("cannot read the other database file"))?;
     let hw = hw_device(args).map_err(Failure::other)?;
     let other_key = read_key(&key, hw.as_ref(), &other_bytes).map_err(Failure::other)?;
     let other = Vault::open(&other_bytes, &other_key)?;

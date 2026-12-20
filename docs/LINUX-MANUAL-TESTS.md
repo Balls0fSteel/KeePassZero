@@ -6,6 +6,9 @@ their test credentials. Keep a separate baseline and use a temporary local
 folder for recovered files. Disable clipboard history and remote clipboard
 sharing for the first pass.
 
+For the static binary, start with the [terminal checklist](#static-cli-and-tui).
+The other sections cover the GTK AppImage and shared storage behavior.
+
 ## Priority 1 · Save and recover
 
 - [ ] Follow the [launch steps](LINUX.md). Open a disposable password database.
@@ -83,3 +86,44 @@ sharing for the first pass.
 Record build checksum, architecture, distribution, GTK version, desktop,
 display server, steps and outcome. Keep secrets, database names, paths,
 URLs, clipboard contents and personal identifiers out of reports.
+
+## Static CLI and TUI
+
+Use the [terminal guide](LINUX-TERMINAL.md) and synthetic copies only. The
+automated runs cover ARM64 in two VMs, emulated x86-64, private terminals,
+SSH, GNU Screen and empty-root tests. These checks cover what remains.
+
+- [ ] **Native hardware.** On Intel or AMD Linux verify the checksums, then run
+      `--help`, `verify` and `tui` without GTK installed. Try a real Linux virtual
+      console and your everyday terminal on ARM64 and x86-64. Check readable
+      contrast, function keys, Unicode, narrow windows and resizing mid-edit.
+- [ ] **Prompts and scripts.** Create a disposable database with the CLI.
+      Try fast paste, repeated prompts, a mismatch and Ctrl+C. No password
+      may echo. Verify that echo and cursor return on exit. Check your
+      normal stdin workflow with dummy data. A redirected TUI must refuse.
+- [ ] **Privacy.** Try password-only, key-only and combined credentials.
+      Search by tag and by a dummy password. The latter must not match by
+      password alone. Compare a code across rollover. Reveal with **p/t**,
+      check hiding, then lock with **Ctrl+L**. Check scrollback, your SSH
+      client and multiplexer history. Never use a real secret for this test.
+- [ ] **Job control.** Edit notes with a multiline paste. Suspend with
+      **Ctrl+Z**, resume with `fg` and confirm the first frame is locked.
+      Check the draft in **Ctrl+R**. Repeat over your usual SSH connection.
+      Lock before detaching, sleeping or switching sessions. Check the effect
+      of a dropped connection separately. Forced termination can lose a draft.
+- [ ] **Round trip.** Change a protected field, preserve a different one,
+      rename a group and try discard and deletion. Check fields, history,
+      attachments and codes in another KeePass app. Decline a 3.1 upgrade,
+      verify the file is unchanged, then accept and save a second change.
+- [ ] **Mixed clients.** Use GTK and the terminal on the same synced test
+      copy with the same private state directory. Save different entries,
+      then conflicting edits. Check the previous revision, pending copy and
+      history. Inspect the terminal draft in GTK and a GTK backup in the TUI.
+      Try **x** to an existing path, then a new one. Verify the original and
+      exported files independently. Reopen to see late provider changes.
+- [ ] **Failure handling.** Repeat the small disposable volume and offline
+      provider trials above. Confirm the editor never reports a failed save
+      as successful. Verify the file and inspect recovery before retrying.
+
+Report only the build checksum, architecture, distribution, terminal type,
+dimensions and sanitized result. Keep terminal captures private.

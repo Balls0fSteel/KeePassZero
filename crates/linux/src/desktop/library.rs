@@ -481,7 +481,9 @@ mod tests {
     fn exercise_editors(app: &gtk::Application) -> Result<(), &'static str> {
         use crate::saving::tests::{Scratch, read};
         let s = Scratch::new()?;
-        let ui = Desktop::with_root(app, Some(s.db.clone()), s.root.clone());
+        let state = s.root.clone();
+        let recovery = state.join("keepasszero/recovery");
+        let ui = Desktop::with_root(app, Some(s.db.clone()), recovery.clone());
         let win = ui.window.upgrade().ok_or("no window")?;
         let unlock = || -> Result<(), &'static str> {
             let entry = find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).ok_or("no password field")?;
@@ -510,6 +512,32 @@ mod tests {
         unlock()?;
         let first = open("edit")?;
         input(&first)?.set_text("first draft");
+        // When testing a packaged terminal binary, edit from that independent
+        // process while the GTK editor is still based on the old revision.
+        let terminal = std::env::var_os("KPZ_TEST_TERMINAL");
+        if let Some(binary) = &terminal {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            let mut child = Command::new(binary)
+                .arg("edit")
+                .arg(&s.db)
+                .arg("--password-stdin")
+                .env("XDG_STATE_HOME", &state)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| "could not start terminal client")?;
+            child
+                .stdin
+                .take()
+                .ok_or("no input")?
+                .write_all(b"demopass\nadd-entry\t/\tterminal record\n")
+                .map_err(|_| "script failed")?;
+            assert!(child.wait().is_ok_and(|status| status.success()));
+            let backups = saving::copies(&recovery)?;
+            assert!(backups.len() == 1 && backups.first().is_some_and(|b| !b.pending));
+        }
         let second = open("new")?;
         assert!(ui.editors.borrow().len() == 2);
         input(&second)?.set_text("second record");
@@ -520,6 +548,14 @@ mod tests {
         until(|| !ui.busy.get());
         assert!(ui.editors.borrow().is_empty());
         let disk = read(&s.db)?;
+        if terminal.is_some() {
+            assert!(
+                disk.entries
+                    .iter()
+                    .any(|e| e.title.as_deref() == Some("terminal record"))
+            );
+            assert!(saving::copies(&recovery)?.len() >= 3);
+        }
         for name in ["first draft", "second record"] {
             assert!(disk.entries.iter().any(|e| e.title.as_deref() == Some(name)));
         }

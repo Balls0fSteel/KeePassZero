@@ -1,0 +1,137 @@
+# KeePassZero in a Linux terminal
+
+The local preview combines the existing CLI and a keyboard editor in **one
+static executable per architecture**. No GTK, AppImage launcher, display server,
+D-Bus service or network is required. Start with a disposable copy of a
+[synthetic fixture](../tests/fixtures/MANIFEST.md). Keep a separate baseline.
+
+## Run
+
+From the local `dist/linux` directory, choose `aarch64` for ARM64 or `x86_64`
+for Intel and AMD. The checksum file covers both the raw executable and
+the archive. The archive adds the project licence and third-party notices.
+Checksums detect transfer errors and do not authenticate the publisher.
+
+```bash
+app="kpz-static-0.1.0-$(uname -m)"
+sha256sum --check "$app.sha256"
+"./$app" --help
+"./$app" tui
+```
+
+Use a UTF-8 terminal with ANSI cursor addressing and an alternate screen.
+The minimum is 28 columns by 9 rows. At 101 columns the group list, entries
+and details appear together. **?** shows shortcuts in the unlocked library.
+Use **Ctrl+L** to lock before you leave, detach a multiplexer or let the
+computer sleep. A terminal cannot guarantee notification of a desktop lock,
+forced process stop, machine suspend or disconnected client.
+
+## Open and navigate
+
+- Type a path or launch with `"./$app" tui demo.kdbx --key-file demo.key`.
+  Omit the key option when unused. Inside the form, enter literal paths
+  relative to the starting directory or absolute paths. Shell expansion is
+  disabled. Use **Tab** or **Shift+Tab** to change fields, **Ctrl+U** to clear
+  one and **Enter** to move to the password or submit. Leave the password
+  blank for a key-only file. **Ctrl+O** locks and returns to path entry.
+- **Tab** switches between groups and entries. Choose All entries, One-time
+  codes or a single group. Move with arrows, **j/k**, **Home/End** or page keys.
+  **/** filters titles, usernames, URLs and tags. Press **Enter** to accept
+  or **Esc** to clear. From the entry list **Esc** resets all filters.
+- **Enter** opens details. Up and down scroll by field. **p** reveals a
+  resolved password and **t** a time-based code for up to ten seconds.
+  Press the same key again to hide. **Esc** returns to the list. Long values
+  may require resizing. Control characters are replaced for display.
+- Five minutes without input locks the vault. **Ctrl+Z** locks before job
+  suspension. **q** exits from the library, **Esc** from unlock, **Ctrl+C**
+  from any screen. The app never sends values to the clipboard. Terminal
+  logging, screenshots and multiplexer history can still capture visible data.
+  Use only trusted terminals and disable recording.
+
+## Edit, save and recover
+
+**n** adds an entry, **e** edits it and **d** requests deletion. **g** adds
+a subgroup and **r** renames the selected group. New items go into the selected
+group or the root when using a virtual list. **Tab** advances through title,
+username, URL, password and notes. **Ctrl+J** inserts a newline in notes.
+Existing protected values are never prefilled. Leave their inputs empty to
+keep them, type a replacement or toggle removal with **Ctrl+D**. **Ctrl+S**
+saves. **Esc** cancels with a discard question for changed forms. Answer
+**y/n** to confirm or decline deletions, discards and KDBX 3.1 upgrades.
+
+The TUI shares [GTK save and recovery](LINUX.md#backups-and-recovery).
+A save stages an encrypted, verified pending copy, checks the source, backs up
+the previous file and verifies the replacement. Compatible external entry
+changes can merge during save. If the file changed incompatibly, inspect the
+pending copy. Lock and reopen to see changes arriving after save. Locking
+or exiting with a dirty form attempts an encrypted draft. A submitted save
+can finish after lock. If storage is unavailable or encryption fails, a
+draft may be lost. Retry a failed save while the editor is still open.
+
+Press **Ctrl+R** to lock and list drafts and backups, newest first. Wait for
+any active operation and press again if prompted. Select with **Enter**, supply
+that version's original credentials and inspect it read-only. **x** restores
+to a **new path** on a filesystem that supports hard links. Reopen the result
+with **Ctrl+O**. Keep the original until you have compared the two.
+
+The recovery directory is `$XDG_STATE_HOME/keepasszero/recovery`, defaulting
+to `~/.local/state/keepasszero/recovery`. Use the same private state location
+across clients for writer exclusion and shared recovery. Each database path
+gets ten rolling backups. Pending copies are separate. Keep independent backups.
+
+## Command line
+
+```bash
+"./$app" create demo.kdbx
+"./$app" verify demo.kdbx
+"./$app" ls demo.kdbx
+"./$app" tui demo.kdbx
+```
+
+Use **create** for new databases. CLI commands keep their stdin and exit-code
+conventions. No arguments print usage. Only **tui** enters full screen and it
+requires terminal input and output. Passwords come from a hidden prompt or
+a trusted pipe with `--password-stdin`. Never enter real secrets in arguments,
+shell history, redirected output or test scripts. **show --reveal**, **totp**
+and **generate** intentionally print secrets. File paths and search arguments
+can be visible to the shell and other processes.
+
+**edit** takes a [tab-separated script](../crates/cli/src/script.rs) on stdin
+after any password line. CLI replacements use the shared writer lock and
+default backups. An explicit `--backups` directory uses the existing custom
+policy of three copies unless overridden by `--keep`. Open custom backups
+by path. Only interactive edits have automatic pending drafts. The test
+hardware key is disabled. The preview limits database and attachment reads
+to 512 MiB, key files and CLI scripts to 16 MiB, and interactive input to
+1 MiB per field. Unusual derivation costs are refused on unlock.
+
+## Build and reproduce
+
+Use the repository Rust version, a GNU Linux target with static C runtime
+and linker, Bash, binutils, jq, tar, gzip and coreutils. Cross builds need
+the Rust target and matching target linker. The build rejects an unexpected
+architecture, dynamic loader, required shared objects and local build paths.
+The GTK feature stays off. No terminal build is authorized for publication.
+
+```bash
+export CARGO_INCREMENTAL=0
+arch=$(uname -m)
+target="$arch-unknown-linux-gnu"
+nice -n 19 tools/linux/package-static.sh "$arch"
+app="$PWD/dist/linux/kpz-static-0.1.0-$arch"
+nice -n 19 cargo clippy --locked -p kpz-cli --features tui --all-targets -- -D warnings
+state=$(mktemp -d)
+XDG_STATE_HOME="$state" RUSTFLAGS="-C target-feature=+crt-static" \
+  nice -n 19 cargo test --locked --release --target "$target" -p kpz-cli --features tui
+nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --idle
+nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --minimal
+```
+
+Remove the disposable test state afterwards. The Python harness uses only the
+standard library. **--idle** adds a real five-minute wait. **--minimal** needs
+bubblewrap with user namespaces and builds an isolated root containing only
+the executable, test workspace and kernel interfaces. For x86-64 on ARM64,
+pass **--qemu** with a static qemu-x86_64 installed. Set `KPZ_TEST_TERMINAL`
+to the absolute local binary path in the [GTK tests](LINUX.md#build-and-test)
+to exercise a terminal write while a GTK form is open. Finish the
+[manual tests](LINUX-MANUAL-TESTS.md#static-cli-and-tui) before daily use.

@@ -108,7 +108,8 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
             want(3)?;
             let id = entry(vault, arg(0)?)?;
             let path = PathBuf::from(unescape(arg(2)?).as_str());
-            let data = std::fs::read(&path).map_err(|_| "cannot read the attachment file")?;
+            let data =
+                crate::bounded(&path, crate::DB_LIMIT).map_err(|_| "cannot read the attachment file")?;
             let change = EntryChange::SetAttachment {
                 name: unescape(arg(1)?).to_string(),
                 data: SecretBytes::new(data),

@@ -72,12 +72,8 @@ impl Desktop {
         Self::with_root(
             app,
             path,
-            std::env::var_os("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .unwrap_or_else(|| glib::home_dir().join(".local/state"))
-                .join("keepasszero")
-                .join("recovery"),
+            saving::recovery_root()
+                .unwrap_or_else(|| glib::home_dir().join(".local/state/keepasszero/recovery")),
         )
     }
 

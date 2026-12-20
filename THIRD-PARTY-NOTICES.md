@@ -12,6 +12,10 @@ copyright, and the last section holds the full licence texts.
 
 | Crate | Licence | Used for | Why this one |
 |---|---|---|---|
+| `rpassword` | Apache-2.0 | CLI | Password prompt without echo |
+| `crossterm` | MIT | Linux terminal | Terminal modes, keyboard events and bracketed paste |
+| `signal-hook` | MIT OR Apache-2.0 | Linux terminal | Signal flags for cleanup and suspension |
+| `unicode-width` | MIT OR Apache-2.0 | Linux terminal | Character widths for layout and clipping |
 | `gtk4` | MIT | Optional Linux desktop | Safe Rust bindings to the system GTK 4 toolkit (D28) |
 | `aes` | MIT OR Apache-2.0 | AES-256 (payload cipher, AES-KDF) | RustCrypto, audited family (D3) |
 | `cbc` | MIT OR Apache-2.0 | CBC mode with PKCS#7 for AES and Twofish | RustCrypto |
@@ -54,7 +58,6 @@ Development only (never linked into a release build):
 |---|---|---|
 | `keepass` | MIT | Differential test oracle for reading and for files we write (D3) |
 | `proptest` | MIT OR Apache-2.0 | Property tests (random vaults, edit sequences, merge) |
-| `rpassword` | Apache-2.0 | `kpz` command-line password prompt (the `kpz` test tool is not shipped) |
 
 ## Every crate in a shipped artifact
 
@@ -267,6 +270,31 @@ procedural macros. Shared crates appear in the tables above.
 | `slab` | 0.4.12 | MIT | Copyright (c) 2019 Carl Lerche |
 | `smallvec` | 1.16.6 | MIT OR Apache-2.0 | Copyright (c) 2018 The Servo Project Developers |
 | `toml_edit` | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | Copyright (c) Individual contributors |
+
+### Static Linux terminal preview
+
+Additional crates for `kpz-cli --features tui` on both architectures.
+The local static build also links the target toolchain's GNU C library.
+Keep it local pending review of the corresponding runtime sources, licence
+texts and relinking materials for distribution.
+
+| Crate | Version | Licence | Copyright |
+|---|---|---|---|
+| `rpassword` | 7.5.5 | Apache-2.0 | none stated in the licence file |
+| `crossterm` | 0.29.0 | MIT | Copyright (c) 2019 Timon |
+| `document-features` | 0.2.11 | MIT OR Apache-2.0 | Copyright (c) 2020 Olivier Goffart |
+| `litrs` | 0.4.1 | MIT/Apache-2.0 | Copyright (c) 2020 Project Developers |
+| `lock_api` | 0.4.14 | MIT OR Apache-2.0 | Copyright (c) 2016 The Rust Project Developers |
+| `log` | 0.4.35 | MIT OR Apache-2.0 | Copyright (c) 2014 The Rust Project Developers |
+| `mio` | 1.2.6 | MIT | Copyright (c) 2014 Carl Lerche and other MIO contributors |
+| `parking_lot` | 0.12.5 | MIT OR Apache-2.0 | Copyright (c) 2016 The Rust Project Developers |
+| `parking_lot_core` | 0.9.12 | MIT OR Apache-2.0 | Copyright (c) 2016 The Rust Project Developers |
+| `rtoolbox` | 0.0.6 | Apache-2.0 | none stated in the licence file |
+| `scopeguard` | 1.2.0 | MIT OR Apache-2.0 | Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers |
+| `signal-hook` | 0.3.18 | Apache-2.0/MIT | Copyright (c) 2017 tokio-jsonrpc developers |
+| `signal-hook-mio` | 0.2.5 | MIT OR Apache-2.0 | Copyright (c) 2017 tokio-jsonrpc developers |
+| `signal-hook-registry` | 1.4.5 | Apache-2.0/MIT | Copyright (c) 2017 tokio-jsonrpc developers |
+| `unicode-width` | 0.2.3 | MIT OR Apache-2.0 | Copyright (c) 2015 The Rust Project Developers |
 
 ### Linux system toolkit and AppImage runtime
 

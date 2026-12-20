@@ -3,7 +3,7 @@ use std::path::Path;
 
 impl Desktop {
     pub(super) fn recovery_path(&self, path: &Path) -> bool {
-        path.starts_with(&self.root) || path.extension().is_some_and(|s| s.eq_ignore_ascii_case("bak"))
+        saving::recovery_path(&self.root, path)
     }
 
     pub(super) fn recover(self: &Rc<Self>) {

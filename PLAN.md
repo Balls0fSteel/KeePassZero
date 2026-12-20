@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_141625_1797772585
+Updated: 2026-12-20_145457_1797774897
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -82,7 +82,8 @@ Mac 1.0 remains separate.
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 The [Linux editor](docs/work/linux.md) has local AppImages with verified saves and recovery.
 Run [desktop and sync trials](docs/LINUX-MANUAL-TESTS.md) before daily use.
-The [static CLI and TUI plan](docs/work/static-terminal.md) starts with a proven CLI-only build.
+The [static CLI and TUI](docs/work/static-terminal.md) passed VM tests. Run the
+[terminal checklist](docs/LINUX-MANUAL-TESTS.md#static-cli-and-tui) on native x86-64 next.
 
 ## Open design items
 

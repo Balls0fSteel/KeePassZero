@@ -16,6 +16,10 @@ encrypted backups and recovery. Local AppImages for ARM64 and x86-64 require
 system GTK 4.10 or later. Start with disposable copies and follow the
 [Linux test checklist](docs/LINUX-MANUAL-TESTS.md).
 
+The [Linux terminal preview](docs/LINUX-TERMINAL.md) combines the CLI and
+a keyboard editor in one static executable for each architecture. Use
+`kpz-static tui` for interactive use or `kpz-static --help` for commands.
+
 ## What it will be
 
 - **Your file, your storage.** KeePassZero opens and saves standard `.kdbx` files (KDBX 3.1

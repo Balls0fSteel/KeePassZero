@@ -13,7 +13,8 @@ path = "src/main.rs"
 required-features = ["linux-ui"]
 
 [features]
-linux-ui = ["dep:gtk4", "dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
+session = ["dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
+linux-ui = ["session", "dep:gtk4"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.10.3", features = ["v4_10"], optional = true }
