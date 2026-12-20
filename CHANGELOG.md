@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_211706_1797797826 Continuous graphical Nextcloud sync across accounts
+
+- Verified live edits, offline conflicts, three concurrent writers, notification
+  delivery, session restart and folder permissions on [three Linux desktops](docs/work/done/linux-nextcloud-desktop.md).
+- Documented delayed permission changes, recovery of refused edits and local
+  checkpoints after revocation. Updated the [manual checklist](docs/LINUX-MANUAL-TESTS.md#nextcloud).
+
 ## 2026-12-20_205004_1797796204 Independent Linux Nextcloud clients
 
 - Exercised real conflict copies, concurrent uploads, interrupted downloads,

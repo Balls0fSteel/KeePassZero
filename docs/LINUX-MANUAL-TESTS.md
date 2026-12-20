@@ -93,18 +93,42 @@ desktop sync command. Each sync pass ran on demand.
 - [x] Check that two extra sync passes leave all 20 server ETags and local
       file hashes unchanged. Compare with a fresh fourth client download.
 
+### Passed with the graphical Nextcloud client
+
+The [continuous sync trials](work/done/linux-nextcloud-desktop.md) used
+three Linux desktops, three accounts and folders with different permissions.
+
+- [x] Verify automatic uploads and downloads in both directions. Check
+      changes during GTK editing and after locking, then restart the sync
+      apps and a whole desktop session without a new browser login.
+- [x] Disconnect one client, edit on both sides, then reconnect with the
+      editor open, locked or closed. Keep each original conflict copy and
+      compare the merged download in KeePassXC.
+- [x] Test tray icons and a conflict notification. With the client in
+      German, recover an edit from its conflict file without a checkpoint.
+- [x] Confirm the private control file stays private. Grant and withdraw
+      edit rights, including during an edit and while offline. Recover a
+      pending edit to a separate file and verify the server stayed unchanged.
+- [x] Revoke a folder share and check automatic locking, local checkpoint
+      recovery and loss of further updates. Share it again and edit both ways.
+- [x] Pause three sync processes, edit one shared file from all three
+      accounts and resume together. Verify each addition appears once
+      and each earlier branch remains recoverable.
+
 ### Still to test on your desktop
 
-- [ ] Use a new disposable folder on two devices with the graphical
-      Nextcloud client running continuously. Keep each recovery folder
-      and any key file outside sync. Check the tray status and notifications.
-- [ ] Disconnect one device, edit on both, then reconnect while one editor
-      is open. Repeat across sleep and resume, screen lock and restart.
-      Verify each edit appears once and uploads settle. Compare a separate
-      server download in another KeePass reader.
-- [ ] Check the actual localized conflict filenames. Keep every sibling
-      until all devices agree. If you use shared folders, repeat with
-      separate accounts and temporarily read-only access.
+Use a disposable folder and synthetic data throughout. Keep key files and
+recovery folders outside sync.
+
+- [ ] On your usual desktop, check tray status and notification visibility
+      with your language, display server and notification settings. Check
+      your actual conflict filenames and keep all copies until verified.
+- [ ] Disconnect one device and edit on both. Try real sleep and wake,
+      OS screen lock and reboot. Check that the editor locks, the keyring
+      reconnects and each edit appears once in an independent server download.
+- [ ] With your normal sync settings, change read-only access and wait for
+      the new permissions to reach the local file. Confirm an offline edit
+      remains recoverable before discarding any copy. See the [sharing notes](LINUX.md#nextcloud-shared-folders).
 - [ ] For an intentional rollback, close every editor and download an older
       revision to a **new path outside sync**. Confirm that it stays separate
       and the active primary on the server is unchanged.

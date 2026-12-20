@@ -138,6 +138,23 @@ may not match. Compare these separately on disposable copies. Keep
 intentionally independent branches outside matching names. Never remove a
 provider copy until you have independently checked the result.
 
+### Nextcloud shared folders
+
+**A verified save confirms the local file.** Check Nextcloud's status and
+an independent server download before relying on a change on another device.
+Permissions can reach the desktop later than the server. In the [desktop
+trials](work/done/linux-nextcloud-desktop.md), a local file stayed read-only
+after editing rights returned, until the owner's next update arrived.
+
+If a save is refused, inspect **Recover** and export any pending copy outside
+sync. Keep the original conflict file too. When edit access returns, reopening
+the primary can merge offline changes and upload them. Compare the versions
+before resuming if those changes should stay separate.
+
+**Removing a share does not erase existing copies.** Revocation removed
+the synced primary in the trial. A previous encrypted checkpoint could still
+be opened locally with the original credentials.
+
 ## Backups and recovery
 
 **Ctrl+R** or **Recover** locks the library and lists encrypted copies by

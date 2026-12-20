@@ -73,7 +73,8 @@ KeePassXC provided independent checks. KeePassZero itself remained offline.
 
 ## Remaining checks
 
-Use the [desktop checklist](../../LINUX-MANUAL-TESTS.md#nextcloud) for
-continuous graphical sync, sleep, localized names and shared-folder access
-across accounts. Native AppImage FUSE mounting and independent OneDrive
-clients remain separate tests.
+The [graphical client trials](linux-nextcloud-desktop.md) subsequently
+covered continuous sync and shared folders across accounts. Use the
+[desktop checklist](../../LINUX-MANUAL-TESTS.md#nextcloud) for physical
+sleep, screen lock and local desktop behavior. Native AppImage FUSE
+mounting and independent OneDrive clients remain separate tests.

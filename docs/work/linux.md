@@ -57,8 +57,9 @@ Both had development libraries. Tests used synthetic files and Xvfb.
   verified the edited database, backup, pending draft and recovered file.
 - [OneDrive through UTM](done/linux-onedrive.md) and [independent Nextcloud
   clients](done/linux-nextcloud.md) passed with KeePassXC reads. The x86-64
-  AppImage ran under Xvfb in extraction mode. Native FUSE mounting, a clean
-  desktop installation, actual suspend, Wayland and continuous sync remain open.
+  AppImage ran under Xvfb in extraction mode. [Graphical Nextcloud clients](done/linux-nextcloud-desktop.md)
+  synced continuously across accounts. Native FUSE mounting, a clean desktop
+  installation, actual suspend and Wayland remain open.
 
 ## Next milestones
 
