@@ -1,7 +1,5 @@
 // The detail column (UX.md, Main layout and Editing): the selected entry's detail with Edit
-// (Command-E), History, Duplicate and Delete; the editor in its place while
-// `LibraryModel.editingEntryID` is the selected entry. Changing the selection with unsaved
-// edits asks Save, Discard or Cancel.
+// (Command-E), History, Duplicate and Delete. Mac editors live in their own windows.
 
 import KPZCore
 import SwiftUI
@@ -125,7 +123,11 @@ public struct EntryPane: View {
             Button {
                 library.editingEntryID = library.selectedEntryID
             } label: {
-                Text(L("Edit"))
+                #if os(macOS)
+                    Label(L("Edit"), systemImage: "macwindow.badge.plus")
+                #else
+                    Text(L("Edit"))
+                #endif
             }
             .keyboardShortcut("e", modifiers: .command)
         }
@@ -165,6 +167,16 @@ public struct EntryPane: View {
     /// Opens a draft when the library asks for one, drops it when it no longer does. The
     /// editor shows once the entry is also the selected one.
     private func syncDraft() {
+        #if os(macOS)
+            guard let id = library.editingEntryID, let editor else { return }
+            library.editingEntryID = nil
+            library.entryWindows.window(for: id, editor: editor)?.window.makeKeyAndOrderFront(nil)
+        #else
+            syncInlineDraft()
+        #endif
+    }
+
+    private func syncInlineDraft() {
         guard let id = library.editingEntryID, let editor else {
             dropDraft()
             return

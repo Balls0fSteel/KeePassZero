@@ -20,6 +20,20 @@ screenshots of personal data and actual databases out of reports.
 - [ ] **Edit.** Create an entry and group, move the entry, undo and redo. Change
   a generated password twice, inspect history and restore a version. Edit tags,
   custom fields and icons. Reopen in KeePassXC and check protected values.
+- [ ] **Window height.** On the next build, drag the bottom edge up and down
+  on the welcome screen, while locked, after unlocking and with multiple tabs.
+  Try a short window with hardware key options expanded. Scroll to Unlock.
+- [ ] **Two editors.** Double-click one entry and press Command-E on another.
+  Position them side by side. Change both, browse the main table and reopen the
+  first entry. Its original draft should return. Save one with Command-S and
+  cancel the other. Reopen the database and verify only the saved change.
+- [ ] **Closing and locking.** Try Command-W, closing the database tab,
+  Command-L and quitting with a changed draft. Test Cancel, Save and Discard.
+  With disposable edits, trigger an automatic lock. All editor windows must
+  close, including minimized ones, and stay closed after unlocking.
+- [ ] **One-time codes.** Narrow the detail pane. Check that the entire code
+  stays on one line, the countdown moves below it and Copy still works through
+  a rollover. Expand the pane again.
 - [ ] **Attachments.** Add and export a small file. Select it again alongside
   another file. Expect a duplicate warning, no partial addition and the original
   intact. Cancel the picker and check that nothing changed.

@@ -110,7 +110,10 @@ public final class LibraryModel {
     /// True while a search runs in the core.
     public private(set) var isSearching = false
 
-    /// The entry whose editor is open in the detail column (M5); nil shows the detail.
+    #if os(macOS)
+        let entryWindows = EntryWindows()
+    #endif
+    /// An edit request. The Mac opens the window and clears this immediately.
     public var editingEntryID: EntryRow.ID?
     /// An entry to select as soon as the table shows it (a new entry appears only after
     /// the library reloads).
@@ -278,6 +281,9 @@ public final class LibraryModel {
 
     /// Drops every snapshot and revealed value (lock).
     func discard() {
+        #if os(macOS)
+            entryWindows.discardAll()
+        #endif
         dragScope = UUID()
         searchTask?.cancel()
         searchGeneration += 1

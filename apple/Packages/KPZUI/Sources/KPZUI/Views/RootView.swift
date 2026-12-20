@@ -23,6 +23,7 @@ import SwiftUI
 
         public var body: some View {
             content
+                .databaseWindowLayout(unlocked: controller.session(for: sessionID)?.state == .unlocked)
                 .background(
                     WindowAccessor { [controller, token] window in
                         controller.attach(window, to: token)
@@ -81,12 +82,25 @@ import SwiftUI
                         controller.sessionStateChanged(session)
                     }
             } else {
-                WelcomeView(
-                    app: controller.app, onOpen: { controller.open(urls: $0) },
-                    onOpenRecent: { controller.show(controller.app.open(recent: $0)) },
-                    onNewDatabase: { showNewDatabase = true })
-                    .navigationTitle(Text(verbatim: "KeePassZero"))
+                ScrollView {
+                    WelcomeView(
+                        app: controller.app, onOpen: { controller.open(urls: $0) },
+                        onOpenRecent: { controller.show(controller.app.open(recent: $0)) },
+                        onNewDatabase: { showNewDatabase = true })
+                }
+                .defaultScrollAnchor(.center, for: .alignment)
+                .navigationTitle(Text(verbatim: "KeePassZero"))
             }
+        }
+    }
+
+    // Let long forms and split-view contents scroll inside the window. Their ideal
+    // heights must never become the minimum height of the entire tab group.
+    extension View {
+        func databaseWindowLayout(unlocked: Bool) -> some View {
+            frame(
+                minWidth: unlocked ? 820 : 500, maxWidth: .infinity,
+                minHeight: 400, maxHeight: .infinity)
         }
     }
 #endif
@@ -131,7 +145,10 @@ public struct SessionView: View {
                         \.sessionActions,
                         session.editor.map { SessionActions(library: library, editor: $0, ui: ui) })
             } else {
-                UnlockView(session: session)
+                ScrollView {
+                    UnlockView(session: session)
+                }
+                .defaultScrollAnchor(.center, for: .alignment)
             }
         }
         .toolbar {
@@ -166,7 +183,7 @@ public struct SessionView: View {
     @ViewBuilder
     private func libraryView(_ library: LibraryModel) -> some View {
         let view = LibraryView(
-            library: library, editor: session.editor, ui: ui, onLock: { session.lockSoon() })
+            library: library, editor: session.editor, ui: ui, onLock: { session.requestLock() })
         if let searchFocused {
             view
                 .searchFocused(searchFocused)

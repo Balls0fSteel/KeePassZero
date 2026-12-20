@@ -2,6 +2,17 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_095124_1797756684 Mac entry windows and resizing
+
+- Double-click, Return and Command-E open independent resizable editors.
+  Reopening a draft brings it forward. Editors check for conflicting changes
+  before saving or deleting. Explicit closes and locks ask about drafts.
+- Set a smaller minimum height for database windows and let tall forms scroll.
+  One-time codes keep their digits together and move the countdown below when
+  space is tight. Added compact layout snapshots and editor lifecycle tests.
+- Included [manual window checks](docs/MANUAL-TESTS.md) for the next beta.
+  The existing internal build is unchanged.
+
 ## 2026-12-20_093015_1797755415 Release privacy review
 
 - Removed unrelated project references and temporary branch identifiers from

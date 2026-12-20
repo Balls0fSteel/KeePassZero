@@ -39,6 +39,12 @@ private func demoEditor() -> EntryEditorModel {
 @MainActor
 @Test func entryEditorSnapshots() throws {
     try snapEditor(EntryEditorView(model: demoEditor()), "EntryEditor")
+    try snapEditor(
+        EntryEditorView(model: demoEditor()), "EntryEditor-window",
+        size: CGSize(width: 540, height: 600))
+    try snapEditor(
+        EntryEditorView(model: demoEditor()), "EntryEditor-small",
+        size: CGSize(width: 440, height: 340))
 }
 
 @MainActor

@@ -10,6 +10,16 @@ file. Keep a safe copy of that key file separately. Use Command-F to find an
 entry, Command-G and Shift-Command-G to move through matches, Command-C to copy
 its password and Command-L to lock the tab. Shift-Command-L locks all tabs.
 
+Double-click an entry or select it and press Return or Command-E. Its editor
+opens in a separate window. Open another entry to edit both side by side.
+Opening the same entry again brings its existing window forward.
+
+**Save** or Command-Return applies that draft to the database. Command-S also
+writes the database to disk. Closing a changed editor with Command-W lets you
+save, discard or go back. **Save before leaving your Mac.** An automatic lock
+clears unsubmitted drafts. If a newer version prevents saving, copy any edits
+you need before cancelling and reopening the entry.
+
 Settings → General → Saving has **Save changes automatically** and **Backups to keep**
 (the number of previous versions kept: None, 3, 5, 10, 20 or 50). Settings → Security
 holds the locking choices (lock after inactivity, when the Mac sleeps, when the screen

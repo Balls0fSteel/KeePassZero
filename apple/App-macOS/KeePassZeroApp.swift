@@ -15,6 +15,8 @@ struct KeePassZeroApp: App {
         WindowGroup(id: AppController.windowGroupID, for: UUID.self) { $sessionID in
             DatabaseWindow(controller: delegate.controller, sessionID: $sessionID)
         }
+        .defaultSize(width: 1080, height: 640)
+        .windowResizability(.contentMinSize)
         // The app restores its own tabs, locked, from bookmarks (AppController); the
         // system's window restoration would bring back windows without their sessions.
         .restorationBehavior(.disabled)
@@ -78,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controller.resolveEntryWindows() else { return .terminateCancel }
         controller.prepareForTermination()
         guard controller.app.hasUnsavedChanges else { return .terminateNow }
         // Unsaved edits are written (or kept in the container) before the process ends.

@@ -166,36 +166,57 @@ struct OneTimeCodeRow: View {
             Text(L("One-Time Code"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                // A one-time code is a secret too: copied only with the clipboard rules.
-                Text(grouped)
-                    .font(.system(.title3, design: .monospaced))
-                    .textSelection(.disabled)
-                if let left = secondsLeft {
-                    // Text and a gauge: the time is never shown by the gauge alone.
-                    Gauge(value: Double(min(max(left, 0), 30)), in: 0...30) {
-                        Text(L("Seconds left"))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    digits
+                    countdown
+                    Spacer(minLength: 0)
+                    copyButton
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        digits
+                        Spacer(minLength: 0)
+                        copyButton
                     }
-                    .gaugeStyle(.accessoryLinearCapacity)
-                    .frame(width: 60)
-                    .labelsHidden()
-                    Text(LocalizedStringResource("Changes in \(left) s", bundle: packageBundle))
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    countdown
                 }
-                Spacer()
-                Button {
-                    copy()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(L("Copy One-Time Code")))
-                .help(Text(L("Copy")))
             }
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .contain)
+    }
+
+    private var digits: some View {
+        Text(grouped)
+            .font(.system(.title3, design: .monospaced))
+            .fixedSize()
+            .textSelection(.disabled)
+    }
+
+    @ViewBuilder private var countdown: some View {
+        if let left = secondsLeft {
+            HStack(spacing: 8) {
+                Gauge(value: Double(min(max(left, 0), 30)), in: 0...30) {
+                    Text(L("Seconds left"))
+                }
+                .gaugeStyle(.accessoryLinearCapacity)
+                .frame(width: 60)
+                .labelsHidden()
+                Text(LocalizedStringResource("Changes in \(left) s", bundle: packageBundle))
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+        }
+    }
+
+    private var copyButton: some View {
+        Button(action: copy) { Image(systemName: "doc.on.doc") }
+            .buttonStyle(.borderless)
+            .fixedSize()
+            .accessibilityLabel(Text(L("Copy One-Time Code")))
+            .help(Text(L("Copy")))
     }
 }
 

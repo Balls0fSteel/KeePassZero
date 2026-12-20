@@ -239,6 +239,14 @@ public final class AppController {
         offeredQuickUnlock.remove(id)
         quickUnlockTasks.removeValue(forKey: id)?.cancel()
         guard let session = session(for: id) else { return }
+        #if os(macOS)
+            // SwiftUI reports tab closure after the window is gone. Restore the tab
+            // if a draft was invalid or the user cancelled the close.
+            if session.library?.entryWindows.resolveChanges() == false {
+                openWindowForSession?(id)
+                return
+            }
+        #endif
         guard let editor = session.editor, editor.isDirty || editor.isSaving else {
             finishClosing(session)
             return
@@ -369,6 +377,14 @@ public final class AppController {
     // MARK: AppKit windows
 
     #if os(macOS)
+        var editingSession: DatabaseSession? {
+            app.sessions.first { $0.library?.entryWindows.focused != nil }
+        }
+
+        public func resolveEntryWindows() -> Bool {
+            app.sessions.allSatisfy { $0.library?.entryWindows.resolveChanges() != false }
+        }
+
         /// The NSWindow of the window `token`: tabbing, screen-capture block, lock glyph,
         /// key and close notifications.
         public func attach(_ window: NSWindow, to token: UUID) {
@@ -433,6 +449,9 @@ public final class AppController {
         /// Applies `AppSettings.blockScreenCapture` to every database window (D12).
         public func applyScreenCapture() {
             let blocked = app.settings.blockScreenCapture
+            for session in app.sessions {
+                session.library?.entryWindows.applyScreenCapture(blocked)
+            }
             for slot in slots.values {
                 if let window = slot.window { ScreenCapture.setBlocked(blocked, for: window) }
             }

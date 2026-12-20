@@ -22,6 +22,9 @@
         }
 
         public var body: some Commands {
+            let editingSession = controller.editingSession
+            let entry = editingSession?.library?.entryWindows.focused
+            let lockTarget = editingSession ?? session
             // File. Replacing `.newItem` also removes "New Window" (Command-N is New Entry
             // from M5). The system's Close (Command-W) closes the tab, which closes and
             // locks its database.
@@ -48,16 +51,27 @@
                     .keyboardShortcut("t")
             }
             CommandGroup(after: .saveItem) {
-                Button(L("Save")) { actions?.save() }
-                    .keyboardShortcut("s")
-                    .disabled(actions?.canSave != true)
+                Button(L("Save")) {
+                    if let entry {
+                        // File > Save also writes the database when auto-save is off.
+                        if entry.save(), let editor = editingSession?.editor {
+                            Task { await editor.save() }
+                        }
+                    } else {
+                        actions?.save()
+                    }
+                }
+                .keyboardShortcut("s")
+                .disabled(!(entry?.model.canSave ?? (actions?.canSave == true)))
                 Divider()
-                Button(L("Lock")) { session?.lockSoon() }
+                Button(L("Lock")) { lockTarget?.requestLock() }
                     .keyboardShortcut("l")
-                    .disabled(session == nil || session?.state == .locked)
-                Button(L("Lock All")) { controller.app.lockAll() }
-                    .keyboardShortcut("l", modifiers: [.command, .shift])
-                    .disabled(controller.app.sessions.isEmpty)
+                    .disabled(lockTarget == nil || lockTarget?.state == .locked)
+                Button(L("Lock All")) {
+                    if controller.resolveEntryWindows() { controller.app.lockAll() }
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(controller.app.sessions.isEmpty)
                 Divider()
                 if let session {
                     QuickUnlockToggle(session: session)

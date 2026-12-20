@@ -132,8 +132,10 @@ public struct StrengthMeter: View {
             if let estimate {
                 Text(Self.name(estimate.rating))
                     .font(.callout)
+                    .fixedSize()
                 Text(L("\(Int(estimate.bits.rounded())) bits"))
                     .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                    .fixedSize()
             }
         }
         .accessibilityElement(children: .ignore)

@@ -202,6 +202,14 @@ public final class DatabaseSession: Identifiable {
         prepareForm()
     }
 
+    /// An explicit lock can ask about drafts. Automatic locks must never wait for a dialog.
+    func requestLock() {
+        #if os(macOS)
+            guard library?.entryWindows.resolveChanges() != false else { return }
+        #endif
+        lockSoon()
+    }
+
     /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
     public func lockSoon() {
         guard let editor, state == .unlocked,

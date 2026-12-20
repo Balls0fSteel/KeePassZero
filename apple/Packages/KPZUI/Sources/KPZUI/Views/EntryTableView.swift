@@ -59,7 +59,7 @@ public struct EntryTableView: View {
         }
         .contextMenu(forSelectionType: EntryRow.ID.self) { ids in
             if let actions, let id = ids.first {
-                Button(L("Edit")) {
+                Button(editLabel) {
                     library.selectedEntryID = id
                     library.editingEntryID = id
                 }
@@ -86,5 +86,13 @@ public struct EntryTableView: View {
                 }
             }
         }
+    }
+
+    private var editLabel: LocalizedStringResource {
+        #if os(macOS)
+            L("Edit in New Window")
+        #else
+            L("Edit")
+        #endif
     }
 }

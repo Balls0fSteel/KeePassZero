@@ -308,3 +308,75 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
     await #expect(throws: PlatformError.readFailed) { try await model.importFiles([b]) }
     #expect(model.draft.attachments.isEmpty)
 }
+
+@MainActor
+@Test func separateEntryWindowsKeepDraftsIndependent() async throws {
+    let (test, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let library = try #require(session.library)
+    let other = try #require(try EntryActions.duplicate(id, editor: editor))
+    let windows = library.entryWindows
+    let first = try #require(windows.window(for: id, editor: editor))
+    let second = try #require(windows.window(for: other, editor: editor))
+    #expect(first.window !== second.window)
+    #expect(first.window.tabbingMode == .disallowed)
+    #expect(!first.window.isRestorable)
+    #expect(first.window.styleMask.contains(.resizable))
+    #expect(first.window.contentMinSize.height < 400)
+    first.model.draft.title = "Demo A"
+    library.select(entry: other)
+    second.model.draft.title = "Demo B"
+    #expect(windows.window(for: id, editor: editor) === first)
+    let controller = AppController(app: test.app)
+    first.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    #expect(controller.editingSession === session)
+    first.save()
+    #expect(first.model.isClosed)
+    #expect(first.window.contentView == nil)
+    #expect(controller.editingSession == nil)
+    #expect(second.model.isDirty)
+    #expect(try editor.vault.entry(id: id).title == "Demo A")
+    #expect(try editor.vault.entry(id: other).title != "Demo B")
+    second.save()
+    #expect(try editor.vault.entry(id: other).title == "Demo B")
+    #expect(try editor.vault.entry(id: id).title == "Demo A")
+    #expect(await editor.save())
+}
+
+@MainActor
+@Test func securityLockDropsAllEntryWindowsAndTheirDrafts() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    let windows = try #require(session.library?.entryWindows)
+    let other = try #require(try EntryActions.duplicate(id, editor: editor))
+    let first = try #require(windows.window(for: id, editor: editor))
+    let second = try #require(windows.window(for: other, editor: editor))
+    first.model.draft.notes = "Draft"
+    _ = second.model.addField()
+    #expect(!second.model.canSave)
+    session.lock()
+    for item in [first, second] {
+        #expect(item.model.isClosed)
+        #expect(item.model.draft == EntryDraft())
+        #expect(item.window.contentView == nil)
+    }
+    #expect(windows.window(for: id, editor: editor) == nil)
+}
+
+@MainActor
+@Test func oldEntryWindowCannotOverwriteAChangedEntry() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let windows = try #require(session.library?.entryWindows)
+    let first = try #require(windows.window(for: id, editor: editor))
+    first.model.draft.title = "Unsaved"
+    try editor.apply(.editEntry(entryId: id, changes: [.setField(name: "Title", value: "Newer", protect: nil)]))
+    first.save()
+    #expect(first.model.entryChanged && first.model.isDirty)
+    #expect(first.model.delete() == nil)
+    #expect(try editor.vault.entry(id: id).title == "Newer")
+    first.window.close()
+    let fresh = try #require(windows.window(for: id, editor: editor))
+    #expect(fresh !== first)
+    #expect(!fresh.model.isDirty && fresh.model.matchesCurrentEntry())
+    #expect(fresh.windowShouldClose(fresh.window))
+}

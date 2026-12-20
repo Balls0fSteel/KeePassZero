@@ -151,3 +151,43 @@ private func snap(_ view: some View, _ name: String) throws {
             colorScheme: scheme, mode: .hostingView)
     }
 }
+
+#if os(macOS)
+    @MainActor
+    @Test func databaseWindowCanShrinkVertically() throws {
+        let controller = AppController(app: Demo.app())
+        let welcome = NSHostingController(rootView: DatabaseWindow(controller: controller, sessionID: .constant(nil)))
+        #expect(welcome.sizeThatFits(in: .zero).height <= 400)
+        let session = DatabaseSession(displayName: "Demo Database")
+        session.unlockForm.hardwareKey.isOn = true
+        let locked = NSHostingController(rootView: SessionView(session: session).databaseWindowLayout(unlocked: false))
+        #expect(locked.sizeThatFits(in: .zero).height <= 400)
+        let view = LibraryView(library: Demo.library()).databaseWindowLayout(unlocked: true)
+        let host = NSHostingController(rootView: view)
+        let minimum = host.sizeThatFits(in: .zero)
+        #expect(minimum.height <= 400)
+        #expect(minimum.width <= 820)
+        for height: CGFloat in [400, 640, 850] {
+            let size = host.sizeThatFits(in: CGSize(width: 940, height: height))
+            #expect(size.height == height)
+        }
+        _ = try Snapshot.write(
+            view, name: "Library-short", size: CGSize(width: 820, height: 400),
+            colorScheme: .light, mode: .hostingView)
+    }
+
+    @MainActor
+    @Test func narrowOneTimeCodeMovesCountdownBelowDigits() throws {
+        for code in ["123456", "12345678"] {
+            let row = OneTimeCodeRow(code: code, secondsLeft: 18, copy: {}).padding(20)
+            let host = NSHostingController(rootView: row)
+            let narrow = host.sizeThatFits(in: CGSize(width: 280, height: 240))
+            let wide = host.sizeThatFits(in: CGSize(width: 480, height: 240))
+            #expect(narrow.width <= 280)
+            #expect(narrow.height > wide.height)
+            _ = try Snapshot.write(
+                row, name: "OneTimeCode-narrow-\(code.count)", size: CGSize(width: 280, height: 124),
+                colorScheme: .light, mode: .hostingView)
+        }
+    }
+#endif

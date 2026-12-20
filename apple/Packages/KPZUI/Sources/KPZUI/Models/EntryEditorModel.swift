@@ -1,4 +1,4 @@
-// The entry editor (UX.md, Editing): a draft of one entry, edited in the detail column and
+// The entry editor (UX.md, Editing): a draft of one entry, edited independently and
 // written back as ONE `Command.editEntry` holding only what changed, so a save adds one
 // history version. Protected values are revealed into the draft only while the editor is
 // open; `discard()` empties every draft string on close and lock.
@@ -125,6 +125,7 @@ public final class EntryEditorModel {
     public private(set) var passwordStrength: StrengthEstimate?
     /// The last save or file read failed (no details: AGENTS.md rule 4).
     public private(set) var failed = false
+    public private(set) var entryChanged = false
     /// Set after `save`, `cancel` or `discard`: the draft is empty and the model done.
     public private(set) var isClosed = false
     /// The entry is in the recycle bin.
@@ -361,6 +362,20 @@ public final class EntryEditorModel {
 
     // MARK: Saving
 
+    /// The vault can change while this draft is open (undo, history restore,
+    /// browser save or merge). Changes to *other* entries are harmless.
+    func matchesCurrentEntry() -> Bool {
+        guard let editor, var current = try? Self.load(entryID, vault: editor.vault),
+            current.inRecycleBin == inRecycleBin,
+            current.draft.fields.elementsEqual(original.fields, by: {
+                $0.name == $1.name && $0.value == $1.value && $0.isProtected == $1.isProtected
+            })
+        else { return false }
+        // Custom field UUIDs belong only to the form, not to the underlying data.
+        current.draft.fields = original.fields
+        return current.draft == original
+    }
+
     /// The edits that turn the loaded entry into the draft; empty when nothing changed.
     func changes() -> [EntryEdit] {
         var out: [EntryEdit] = []
@@ -419,6 +434,8 @@ public final class EntryEditorModel {
         guard canSave else { return false }
         let edits = changes()
         if !edits.isEmpty, let editor {
+            entryChanged = !matchesCurrentEntry()
+            guard !entryChanged else { return false }
             do {
                 try editor.apply(.editEntry(entryId: entryID, changes: edits))
             } catch {
@@ -471,6 +488,8 @@ public final class EntryEditorModel {
     @discardableResult
     public func delete() -> DeletionKind? {
         guard let editor else { return nil }
+        entryChanged = !matchesCurrentEntry()
+        guard !entryChanged else { return nil }
         do {
             let kind = try EntryActions.delete(entryID, editor: editor)
             discard()

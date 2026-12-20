@@ -29,6 +29,11 @@ the starting design, to be refined against real builds. Decision numbers refer t
 
 ## Main layout
 
+The Mac database window starts at 1080 × 640 points with a 400-point minimum
+content height. The welcome and unlock forms scroll when space is short.
+The detail column keeps at least 280 points. When the countdown no longer fits
+beside a one-time code, it moves below the digits and copy button.
+
 Three columns in a split view:
 
 1. **Sidebar:** the group tree; below it smart lists (All Entries, One-Time Codes, Passkeys,
@@ -85,8 +90,12 @@ Toolbar: sidebar toggle, New Entry, search field, Lock. Standard toolbar customi
 
 ## Editing
 
-- Edit in place in the detail column (Command-E or double-click), with Save and Cancel.
-  Each saved edit adds a history item.
+- On the Mac, double-click, Return or Command-E opens a separate resizable editor.
+  Keep the detail pane available for browsing. Reuse an existing window for the
+  same entry in the same database. Each saved edit adds a history item.
+- Keep window titles generic and never restore editors on launch. Ask about
+  unsaved drafts on window or tab close, explicit lock and quit. Automatic
+  security locks clear drafts without waiting for input.
 - New Entry opens the same editor with the generator one click away.
 - Password generator: length, character classes, exclusions, word-based passphrases;
   Copy and Use Password remember settings for the active mode, including exclusions

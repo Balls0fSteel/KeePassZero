@@ -1,4 +1,4 @@
-// The entry editor in the detail column (UX.md, Editing): a grouped form with the standard
+// The entry editor (UX.md, Editing): a grouped form with the standard
 // fields, generator, strength, tags, expiry, custom fields, attachments and icon; Cancel
 // (Escape) and Save (Command-Return).
 
@@ -39,6 +39,14 @@ public struct EntryEditorView: View {
             attachmentsSection
         }
         .formStyle(.grouped)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if model.entryChanged {
+                Label(L("This entry changed or was removed. Copy any edits you need before reopening it."),
+                      systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding()
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
         .fileImporter(
             isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true
@@ -285,6 +293,7 @@ public struct EntryEditorView: View {
             } label: {
                 Text(model.inRecycleBin ? L("Delete") : L("Move to Recycle Bin"))
             }
+            .fixedSize()
             if model.failed {
                 Label(L("The entry could not be saved."), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)

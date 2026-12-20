@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_093015_1797755415
+Updated: 2026-12-20_095124_1797756684
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -32,7 +32,9 @@ before publication. Keep the website branch independent. A push needs approval.
 1. Mac TestFlight 0.1 (2) is ready for beta testing in the private internal
    group. Both testers invited. Install from TestFlight. Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
-   Enable AutoFill and open each synthetic copy once.
+   Enable AutoFill and open each synthetic copy once. The Mac window fixes
+   are local and need the [window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
+   in the next beta.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.

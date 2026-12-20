@@ -41,6 +41,8 @@ public struct LibraryView: View {
             .navigationSplitViewColumnWidth(min: 340, ideal: 520)
         } detail: {
             EntryPane(library: library, editor: editor)
+                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+                .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
         }
         .searchable(text: $library.searchText, prompt: Text(L("Search")))
         .toolbar {
