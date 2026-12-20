@@ -69,5 +69,7 @@ without one.
 - **Favicon download:** network, opt-in, decision under D1.
 - **SSH agent** integration; **Secret Service / credential-helper** style integrations.
 - **Sharing a single entry** safely.
-- **Other platforms** on the same core: Linux, Android. [Windows](WINDOWS.md) reconciles copies on unlock and while open. Independent provider trials and localized naming patterns remain open.
+- **Other platforms** on the same core include [Linux](work/done/linux-feasibility.md)
+  and Android. [Windows](WINDOWS.md) reconciles copies on unlock and while open.
+  Independent provider trials and localized naming patterns remain open.
 - **Apple Watch and Vision** only if there is a clear use.

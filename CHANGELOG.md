@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_133108_1797769868 Linux feasibility
+
+- Verified the Rust workspace on Linux and exercised a temporary two-window
+  GTK 4 client with a synthetic edit, verified save, backup and reopen on ARM64
+  and emulated x86-64. Recorded [estimates and packaging checks](docs/work/done/linux-feasibility.md).
+  No application dependency or release target changed.
+
 ## 2026-12-20_095124_1797756684 Mac entry windows and resizing
 
 - Double-click, Return and Command-E open independent resizable editors.
