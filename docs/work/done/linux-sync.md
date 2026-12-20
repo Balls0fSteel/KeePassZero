@@ -39,5 +39,6 @@ the [Linux guide](../../LINUX.md#automatic-merging-and-onedrive) and
 
 These initial tests simulated delivery. The subsequent [OneDrive trial](linux-onedrive.md)
 covered uploads, online-only files and downloads using a shared folder.
-Native x86-64, actual conflict naming and multi-client convergence remain
-owner checks. Builds are local previews.
+The [three-client trial](linux-replicas.md) covered native x86-64 terminal
+clients with controlled delivery. Native x86-64 GTK, actual conflict naming
+and convergence through separate OneDrive clients remain owner checks.

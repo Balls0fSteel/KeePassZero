@@ -46,7 +46,9 @@ the PTY harness.
 
 ## Before public distribution
 
-- [ ] Native Intel or AMD Linux, a physical text console, additional terminal
+- [x] [Native x86-64 terminal and three-client trials](done/linux-replicas.md)
+      on three Linux releases.
+- [ ] A physical text console, additional terminal
       emulators and manual provider, interruption and disk-space trials.
 - [ ] Review static GNU runtime distribution, corresponding source and
       relinking materials. Recheck licences and consider musl if appropriate.

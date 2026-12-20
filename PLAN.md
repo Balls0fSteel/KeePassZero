@@ -83,7 +83,7 @@ After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
 passed [OneDrive shared-folder trials](docs/work/done/linux-onedrive.md). Run the
 [two-client OneDrive trials](docs/LINUX-MANUAL-TESTS.md#onedrive-and-late-changes)
-and native x86-64 checks before daily use.
+and native x86-64 GTK checks. [Native terminal trials](docs/work/done/linux-replicas.md) passed.
 
 ## Open design items
 

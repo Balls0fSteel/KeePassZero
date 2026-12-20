@@ -41,6 +41,7 @@ jobs:
             --target "$(uname -m)-unknown-linux-gnu" -p kpz-cli --features tui
           python3 -m venv --without-pip "$HOME/.venv-linux"
           nice -n 19 "$HOME/.venv-linux/bin/python" tools/linux/test-terminal.py dist/linux/kpz-static-*-"$(uname -m)"
+          nice -n 19 "$HOME/.venv-linux/bin/python" tools/linux/test-replicas.py --local dist/linux/kpz-static-*-"$(uname -m)"
 
   windows:
     name: Windows desktop preview

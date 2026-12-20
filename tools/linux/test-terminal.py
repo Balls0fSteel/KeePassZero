@@ -1,5 +1,6 @@
 """Private PTY acceptance tests. Never echo captured terminal contents or paths."""
 import argparse
+import base64
 import fcntl
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import shutil
 import signal
 import struct
 import subprocess as sp
+import sys
 import tempfile
 import termios
 import time
@@ -19,6 +21,7 @@ parser.add_argument("binary", type=Path)
 parser.add_argument("--qemu", action="store_true", help="run x86-64 on ARM64")
 parser.add_argument("--minimal", action="store_true", help="empty bubblewrap root with no library tree")
 parser.add_argument("--idle", action="store_true", help="also wait for real reveal and idle deadlines")
+parser.add_argument("--replica", choices="ABC", help=argparse.SUPPRESS)
 args = parser.parse_args()
 fixtures = Path(__file__).resolve().parents[2] / "tests/fixtures"
 pw = b"demopass"
@@ -425,6 +428,89 @@ def test_sync():
     check(all(name in out for name in (b"ScriptEdit", b"ScriptLocal", b"ScriptRemote", b"ScriptCopy")))
 
 
+def replica(role):
+    """Worker for test-replicas.py. Only encrypted fixture revisions cross the pipes."""
+    primary = work / db
+    labels = [b"ReplicaA", b"ReplicaB", b"ReplicaC"]
+    own = labels["ABC".index(role)]
+
+    def exchange():
+        # Refuse to stream the test protocol to an interactive console.
+        check(not sys.stdout.isatty() and not sys.stdin.isatty())
+        print(base64.b64encode(primary.read_bytes()).decode(), flush=True)
+        line = sys.stdin.buffer.readline(65536)
+        check(line.endswith(b"\n"))
+        return base64.b64decode(line[:-1], validate=True)
+
+    def replace(data):
+        temp = work / "incoming"
+        temp.write_bytes(data)
+        temp.replace(primary)
+
+    def verify(expected):
+        listing = cli("ls", db, "--password-stdin", data=pw+b"\n")
+        for label in labels:
+            check(listing.count(label) == int(label in expected))
+        cli("verify", db, "--password-stdin", data=pw+b"\n")
+
+    with Session(db) as s:
+        s.unlock()
+        s.wait(b"Saved and verified", b"n"+own+b"\x13")
+        original = primary.read_bytes()
+        if role == "B":
+            s.wait(b"Locked", b"\x0c")
+        elif role == "C":
+            s.quit(b"q")
+        incoming = exchange()
+        replace(incoming)
+        if role == "A":
+            s.wait(b"Merged changes from disk")
+        elif role == "B":
+            s.wait(b"Cannot unlock", b"wrong-pass\r")
+            check(primary.read_bytes() == incoming)
+            s.wait(b"Merged changes from disk", pw+b"\r")
+        if role != "C":
+            s.quit(b"q")
+    if role == "C":
+        check(primary.read_bytes() == incoming)
+        with Session(db) as s:
+            s.wait(b"Enter Unlock")
+            s.wait(b"Merged changes from disk", pw+b"\r")
+            s.quit(b"q")
+    verify([own, labels[("ABC".index(role)+1) % 3]])
+    backups = [f.read_bytes() for f in work.glob("state/**/kpz-backup-*.bak")]
+    check(original in backups and incoming in backups)
+
+    # Each peer now has a different pair. Deliver the next pair twice, plus
+    # a stale revision. A damaged fourth sibling must not poison valid ones.
+    pair = exchange()
+    copies = [pair, pair, original, pair[:80]]
+    for i, data in enumerate(copies):
+        (work / f"sample-PC{i}.kdbx").write_bytes(data)
+    with Session(db) as s:
+        s.wait(b"Enter Unlock")
+        s.wait(b"could not be merged", pw+b"\r")
+        s.quit(b"q")
+    verify(labels)
+    for i, data in enumerate(copies):
+        sibling = work / f"sample-PC{i}.kdbx"
+        check(sibling.read_bytes() == data)
+        sibling.unlink()
+
+    # Settle on A's complete revision. A replay of this file or an earlier
+    # sibling must not trigger a new encryption/upload loop.
+    canonical = exchange()
+    replace(canonical)
+    (work / "sample-LAPTOP-OLD.kdbx").write_bytes(incoming)
+    for _ in range(2):
+        with Session(db) as s:
+            s.unlock()
+            s.quit(b"q")
+        check(primary.read_bytes() == canonical)
+    verify(labels)
+    check(exchange() == b"done")
+
+
 def test_deadlines():
     with Session(fast) as s:
         s.unlock()
@@ -442,6 +528,9 @@ def test_deadlines():
 with tempfile.TemporaryDirectory() as folder:
     try:
         configure(folder)
+        if args.replica:
+            replica(args.replica)
+            sys.exit(0)
         for test in (test_cli, test_reader, test_editor, test_legacy_and_key, test_merge, test_events,
                      test_edit_fields, test_storage, test_sync):
             test()
@@ -450,5 +539,6 @@ with tempfile.TemporaryDirectory() as folder:
             test_deadlines()
             print("test_deadlines passed")
     except Exception as error:
-        print(type(error).__name__, "at lines", [f.lineno for f in traceback.extract_tb(error.__traceback__)])
+        print(type(error).__name__, "at lines", [f.lineno for f in traceback.extract_tb(error.__traceback__)],
+              file=sys.stderr)
         raise SystemExit(1) from None

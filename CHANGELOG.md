@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_202740_1797794860 Three independent Linux terminal clients
+
+- Ran all nine terminal test groups on three native x86-64 guests. Rotated
+  their open, locked and closed roles through three rounds of delayed edits,
+  duplicate deliveries, stale and damaged siblings and replay of a complete file.
+- Added the [three-client scenario](docs/work/done/linux-replicas.md) to
+  the Linux CI job using isolated local processes. The same test supports
+  SSH hosts. Actual OneDrive delivery between independent clients remains open.
+
 ## 2026-12-20_201932_1797794372 Linux OneDrive shared-folder trials
 
 - Verified saves, automatic merges and checkpoint recovery with the Linux

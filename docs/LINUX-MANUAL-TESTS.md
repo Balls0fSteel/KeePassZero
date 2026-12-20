@@ -86,7 +86,15 @@ Mac's OneDrive client. [Trial details and remount steps](work/done/linux-onedriv
       and the original bytes survived. **Download files on the Mac first.**
       A guest read through VirtFS did not trigger a download.
 
-### Still to test with independent clients
+### Passed on three independent Linux machines
+
+- [x] Run the [three-client test](work/done/linux-replicas.md) with separate
+      disks and recovery directories. Rotate the open, locked and closed roles.
+      Keep both pre-merge revisions, accept duplicate and stale copies, leave
+      damaged copies untouched and reopen the complete file without rewriting.
+      The harness controlled delivery over SSH.
+
+### Still to test with independent OneDrive clients
 
 Two VMs sharing a folder see each other's writes directly. They cannot
 test delivery between separate OneDrive caches or force a provider-generated
@@ -157,11 +165,12 @@ URLs, clipboard contents and personal identifiers out of reports.
 ## Static CLI and TUI
 
 Use the [terminal guide](LINUX-TERMINAL.md) and synthetic copies only. The
-automated runs cover ARM64 in two VMs, emulated x86-64, private terminals,
+automated runs cover ARM64, native and emulated x86-64, private terminals,
 SSH, GNU Screen and empty-root tests. These checks cover what remains.
 
-- [ ] **Native hardware.** On Intel or AMD Linux verify the checksums, then run
-      `--help`, `verify` and `tui` without GTK installed. Try a real Linux virtual
+- [x] **Native x86-64.** Verify the build digest and exercise CLI commands
+      and interactive editing on Debian 13, Ubuntu 24.04 and Ubuntu 26.04.
+- [ ] **Physical display and keyboard.** Try a real Linux virtual
       console and your everyday terminal on ARM64 and x86-64. Check readable
       contrast, function keys, Unicode, narrow windows and resizing mid-edit.
 - [ ] **Prompts and scripts.** Create a disposable database with the CLI.

@@ -132,6 +132,7 @@ XDG_STATE_HOME="$state" RUSTFLAGS="-C target-feature=+crt-static" \
   nice -n 19 cargo test --locked --release --target "$target" -p kpz-cli --features tui
 nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --idle
 nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --minimal
+nice -n 19 ~/.venv-linux/bin/python tools/linux/test-replicas.py --local "$app"
 ```
 
 Remove the disposable test state afterwards. The Python harness uses only the
@@ -142,3 +143,7 @@ pass **--qemu** with a static qemu-x86_64 installed. Set `KPZ_TEST_TERMINAL`
 to the absolute local binary path in the [GTK tests](LINUX.md#build-and-test)
 to exercise a terminal write while a GTK form is open. Finish the
 [manual tests](LINUX-MANUAL-TESTS.md#static-cli-and-tui) before daily use.
+
+The [three-client test](work/done/linux-replicas.md) runs separate processes
+with independent local files and recovery directories. It can also use
+three preconfigured SSH hosts to run the same scenario across machines.
