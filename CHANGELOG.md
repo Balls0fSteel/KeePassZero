@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_091405_1797754445: Website live and linked from the Mac draft
+
+- Published just the website on a separate GitHub Pages branch. Verified the
+  homepage, support, privacy, download and donation pages and their assets.
+- Confirmed three draft listing URLs and both TestFlight website URLs in
+  App Store Connect. The app remains in private testing.
+- Documented anonymous Apple distribution on the site and added a test to
+  prevent email addresses in rendered pages. All nine website tests passed.
+
 ## 2026-12-19_224611_1797716771: Internal testers and project website
 
 - Verified both requested TestFlight invitations for Mac 0.1 (2).

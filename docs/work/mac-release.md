@@ -71,7 +71,11 @@ signing metadata, account details and test logs outside Git.
 - [ ] Freeze version and build number across both targets. Archive with production
   signing and validate in Xcode. Check identifiers, profiles, entitlements,
   supported architectures, app icon and embedded extension. No debug permissions.
-- [ ] Prepare store description, support and privacy pages, actual data-use and
+- [x] Verify GitHub Pages links for marketing, support and privacy on the Mac
+  draft and the marketing and privacy links on TestFlight.
+- [ ] Review public seller identity and the support contact route before submission.
+  Keep the Apple distributor anonymous on the project site.
+- [ ] Prepare store description, actual data-use and
   encryption declarations, review instructions and synthetic-only screenshots.
   Verify artwork, window titles and metadata before upload.
 - [ ] Obtain upload approval. TestFlight clean install and upgrade must both pass

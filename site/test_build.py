@@ -71,6 +71,14 @@ class Tests(unittest.TestCase):
         self.assertTrue((out / ".nojekyll").exists())
         d.cleanup()
 
+    def test_public_pages_exclude_contact_addresses(self):
+        d, out = built([])
+        self.addCleanup(d.cleanup)
+        for path in out.rglob("*.html"):
+            text = path.read_text().lower()
+            self.assertNotIn("mailto:", text, path.name)
+            self.assertNotRegex(text, r"[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}", path.name)
+
     def test_unfilled_placeholder_fails(self):
         with self.assertRaises(build.BuildError):
             build.render("<p>{{NOPE}}</p>", build.urls("a/b"), "", "", "x.html", "", "1")

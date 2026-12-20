@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-19_224611_1797716771
+Updated: 2026-12-20_091405_1797754445
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -50,10 +50,10 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
-0b. **Before going public:** enable [GitHub Pages](docs/WEBSITE.md), confirm public support
-   contact details and set the listing URLs. Check that the PayPal
-   link is the one wanted for KeePassZero; App Store Connect products
-   for the Mac Support pane (`docs/work/support-purchase.md`).
+0b. **Before going public:** confirm the App Store seller identity and support
+   contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
+   source until an approved push. Decide whether to enable optional
+   [support purchases](docs/work/support-purchase.md).
 1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
 2. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would

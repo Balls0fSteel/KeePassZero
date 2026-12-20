@@ -97,6 +97,11 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   unrelated projects out of tracked files and Git metadata.
   Exception (owner, D26): the GitHub Sponsors and PayPal donation links, in
   `.github/FUNDING.yml`, `README.md` and `site/donate.html` only.
+- **Public website.** Describe the Apple distributor only as an independent
+  third-party developer. Keep names, company details, contact addresses and signing
+  metadata out of the site and repository. Use GitHub Issues and TestFlight for help.
+  Publish only reviewed site files on the isolated `gh-pages` branch with authorization.
+  Never merge the application branch into it. See [website notes](docs/WEBSITE.md).
 - **Real databases never enter the repo.** `.gitignore` blocks `*.kdbx`, `*.kdb`, `*.key`
   and `*.keyx` everywhere except `tests/fixtures/`. Do not force-add one.
 - **Fixtures are synthetic.** Before committing a database made in another app, decrypt it

@@ -1,7 +1,7 @@
 # Website
 
-The project website is plain static HTML in `site/`, deployed by GitHub Pages from this
-repository by `.github/workflows/pages.yml`. English only for now.
+The project website is plain static HTML in `site/`, published on GitHub Pages from the
+root of the independent `gh-pages` branch. English only for now.
 
 ## What it holds
 
@@ -45,21 +45,29 @@ open -g _site/index.html
 
 `--offline` skips the API; `--releases-json FILE` feeds a saved API answer. `_site/` is not tracked.
 
-## One-time setup by the owner
+## Website-only publication
 
-Nothing deploys until the owner pushes to a public repository.
+The beta site has its own branch history. The remote default branch holds the licence
+only. Keep application changes local until separately authorized for publication.
 
-1. The repository must be public (free GitHub Pages).
-2. Settings > Pages > Build and deployment > Source: **GitHub Actions**.
-3. Settings > Environments > `github-pages` > Deployment branches and tags: allow `main`
-   and add the tag rule `v*` (release events run on the release's tag).
-4. Run the `Pages` workflow once (Actions > Pages > Run workflow). The site address is
-   shown in the deploy job and in Settings > Pages.
-5. Check the deployed pages before setting listing links. Use the GitHub Pages root for
-   marketing, `privacy.html` for the privacy policy and `support.html` for user help.
-   Before public submission, add approved public contact details to the support page
-   per [Apple’s support URL requirements](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/).
-   Review purchase disclosures again if the app enables purchases.
+For an approved update, build offline with the placeholder above. In a separate
+`gh-pages` worktree, refresh only the six rendered HTML pages, CSS and three PNGs.
+Keep the existing Jekyll front matter and use `{{ site.github.repository_url }}`
+and `{{ '/' | absolute_url }}` for the public URLs. Keep the donation page under
+`site/donate.html` with permalink `/donate.html`. Leave Jekyll enabled. Review the
+rendered diff and every outgoing commit before pushing only `gh-pages`. Check the
+Pages deployment commit and live HTTPS links, including the privacy and support pages.
 
-The site then rebuilds on pushes to `main` that touch `site/`, and when a release is
-published, edited or deleted.
+The Mac draft uses the Pages root for marketing, `privacy.html` for the policy and
+`support.html` for help. TestFlight uses the same marketing and privacy URLs.
+The support page uses GitHub Issues and TestFlight feedback. Keep contact addresses
+and distributor details out of the public repository. Before submission, verify
+[Apple’s support URL requirements](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)
+and arrange an appropriate contact route outside GitHub if needed.
+
+## Future automation
+
+After separate approval to publish the app source and workflow, switching Pages to
+GitHub Actions would enable `.github/workflows/pages.yml`. Allow `main` and tags
+matching `v*` in the Pages deployment environment and verify a manual run first.
+Recheck the beta language and purchase disclosures before public release.
