@@ -63,12 +63,15 @@ The TUI shares [GTK save and recovery](LINUX.md#backups-and-recovery).
 A save stages an encrypted, verified pending copy, checks the source, backs up
 the previous file and verifies the replacement. Compatible external entry
 changes can merge during save. If the file changed incompatibly, inspect the
-pending copy. Lock and reopen to see changes arriving after save. Locking
+pending copy. [Automatic merging](LINUX.md#automatic-merging-and-onedrive)
+watches for late replacements and OneDrive copies while browsing. After lock
+or quit it reconciles the encrypted checkpoint on the next unlock. A merge
+may update the primary at unlock. Locking
 or exiting with a dirty form attempts an encrypted draft. A submitted save
 can finish after lock. If storage is unavailable or encryption fails, a
 draft may be lost. Retry a failed save while the editor is still open.
 
-Press **Ctrl+R** to lock and list drafts and backups, newest first. Wait for
+Press **Ctrl+R** to lock and list checkpoints, drafts and backups, newest first. Wait for
 any active operation and press again if prompted. Select with **Enter**, supply
 that version's original credentials and inspect it read-only. **x** restores
 to a **new path** on a filesystem that supports hard links. Reopen the result
@@ -97,7 +100,11 @@ and **generate** intentionally print secrets. File paths and search arguments
 can be visible to the shell and other processes.
 
 **edit** takes a [tab-separated script](../crates/cli/src/script.rs) on stdin
-after any password line. CLI replacements use the shared writer lock and
+after any password line. The static CLI checks compatible checkpoints and
+conflict copies before applying `edit`, `merge` or `passwd` and records
+verified writes. Read commands and `verify` leave the primary untouched.
+One-shot commands stop when they exit. Use `tui` for continuous monitoring.
+CLI replacements use the shared writer lock and
 default backups. An explicit `--backups` directory uses the existing custom
 policy of three copies unless overridden by `--keep`. Open custom backups
 by path. Only interactive edits have automatic pending drafts. The test

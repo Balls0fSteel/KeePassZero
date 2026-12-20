@@ -331,7 +331,8 @@ a conflict file. Unchanged copies can stay in place.
 
 Only compatible KDBX 4 copies with matching credentials and the same database
 root qualify. Automatic discovery considers up to eight regular files and
-512 MiB total per scan. Links are skipped. Review skipped or incompatible
+512 MiB total per scan. If more than eight files match, review the entire
+set manually. Links are skipped. Review skipped or incompatible
 copies separately. The primary keeps its encryption settings.
 
 ## Recovery

@@ -30,6 +30,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Lint terminal client
         run: nice -n 19 cargo clippy --locked -p kpz-cli --features tui --all-targets -- -D warnings
+      - name: Test shared desktop synchronization without GTK
+        run: nice -n 19 cargo test --locked --release --lib -p kpz-linux -p kpz-ffi --features kpz-linux/session
       - name: Build and verify static PIE
         run: nice -n 19 tools/linux/package-static.sh
       - name: Test commands and interactive terminal

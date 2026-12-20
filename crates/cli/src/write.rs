@@ -239,6 +239,74 @@ fn encrypt(
     ))
 }
 
+#[cfg(all(feature = "tui", target_os = "linux"))]
+fn reconcile(
+    vault: &mut Vault,
+    key: &CompositeKey,
+    path: &Path,
+    disk: &FileIdentity,
+) -> Result<bool, Failure> {
+    use kpz_linux::saving;
+    let path = path
+        .canonicalize()
+        .map_err(|_| Failure::other("file unavailable"))?;
+    if vault.needs_upgrade() || !path.extension().is_some_and(|s| s.eq_ignore_ascii_case("kdbx")) {
+        return Ok(false);
+    }
+    let root = saving::recovery_root().ok_or_else(|| Failure::other("private state folder unavailable"))?;
+    if saving::recovery_path(&root, &path) {
+        return Err(Failure::other("recovery copies are read-only"));
+    }
+    let digest = kpz_store::path_digest(&path).map_err(|_| Failure::other("file unavailable"))?;
+    let folder = saving::prepare_folder(&root, &digest).map_err(Failure::other)?;
+    let checkpoint = folder.join(kpz_linux::sync::CHECKPOINT);
+    let at = now();
+    let report = kpz_ffi::desktop::sync::collect_with(&path, disk, Some(&checkpoint), None, |bytes| {
+        let mut other = Vault::open(&bytes, key).map_err(|_| ())?;
+        if vault.root().id().is_nil() || vault.root().id() != other.root().id() {
+            return Err(());
+        }
+        let mut combined = vault.clone();
+        let delta = combined.merge(&other, at).map_err(|_| ())?;
+        if delta.skipped_ambiguous != 0 || other.merge(&combined, at).map_err(|_| ())?.skipped_ambiguous != 0
+        {
+            return Err(());
+        }
+        *vault = combined;
+        Ok(delta.changed())
+    });
+    if report.checkpoint_failed {
+        return Err(Failure::other(
+            "cannot reconcile local checkpoint. Inspect Recover before saving",
+        ));
+    }
+    if report.skipped {
+        eprintln!("kpz: some conflict copies could not be merged. Originals kept.");
+    }
+    Ok(report.changed())
+}
+
+#[cfg(all(feature = "tui", target_os = "linux"))]
+fn remember_new(path: &Path, bytes: &[u8], id: &FileIdentity) -> Result<(), ()> {
+    use kpz_linux::saving;
+    let root = saving::recovery_root().ok_or(())?;
+    let digest = kpz_store::path_digest(path).map_err(|_| ())?;
+    let folder = saving::prepare_folder(&root, &digest).map_err(|_| ())?;
+    let _guard = saving::writer(&folder).map_err(|_| ())?;
+    if folder
+        .join(kpz_linux::sync::CHECKPOINT)
+        .try_exists()
+        .map_err(|_| ())?
+        || kpz_store::load_bounded(path, crate::DB_LIMIT)
+            .map_err(|_| ())?
+            .identity
+            != *id
+    {
+        return Err(());
+    }
+    kpz_linux::sync::record(&folder, bytes, id, None).map_err(|_| ())
+}
+
 /// Encrypt with `key`, then save through `kpz-store`. `identity: None` creates a new file
 /// and never replaces one. When the file changed since `identity` was taken, open it as
 /// it is now with `read_key` (the old credentials for `passwd`), merge it into `vault`
@@ -258,7 +326,11 @@ fn save(
             return Err(Failure::other("edited database exceeds 512 MiB"));
         }
         let v: &Vault = vault;
-        kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, &full).is_ok())?;
+        let _id = kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, &full).is_ok())?;
+        #[cfg(all(feature = "tui", target_os = "linux"))]
+        if remember_new(path, &bytes, &_id).is_err() {
+            eprintln!("kpz: created file, but local checkpoint unavailable");
+        }
         return Ok(());
     }
     let options = VaultSaveOptions {
@@ -266,7 +338,7 @@ fn save(
         ..VaultSaveOptions::default()
     };
     #[cfg(all(feature = "tui", target_os = "linux"))]
-    let (_guard, backups, resolved) = {
+    let (_guard, backups, resolved, folder) = {
         use kpz_linux::saving;
         use std::os::unix::fs::MetadataExt;
         let root =
@@ -294,11 +366,12 @@ fn save(
             guard,
             backups(args).or_else(|| {
                 Some(Backups {
-                    dir,
+                    dir: dir.clone(),
                     keep: args.keep.unwrap_or(10),
                 })
             }),
             source,
+            dir,
         )
     };
     #[cfg(not(all(feature = "tui", target_os = "linux")))]
@@ -325,7 +398,13 @@ fn save(
         match kpz_store::save(path, &bytes, expected.as_ref(), backups.as_ref(), |b| {
             v.verify_saved(b, &full).is_ok()
         }) {
-            Ok(_) => return Ok(()),
+            Ok(_id) => {
+                #[cfg(all(feature = "tui", target_os = "linux"))]
+                if kpz_linux::sync::record(&folder, &bytes, &_id, expected.as_ref()).is_err() {
+                    eprintln!("kpz: saved file, but local checkpoint unavailable. Check Recover.");
+                }
+                return Ok(());
+            }
             Err(StoreError::Changed) if attempt == 0 => {
                 let loaded = kpz_store::load_bounded(path, crate::DB_LIMIT)?;
                 let theirs_key = read_key(read_base, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
@@ -386,7 +465,7 @@ fn create(args: &Args) -> Result<(), Failure> {
     Ok(())
 }
 
-fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure> {
+fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault, bool), Failure> {
     if !args.file.is_file() {
         return Err(Failure::other("cannot read the database file"));
     }
@@ -395,11 +474,19 @@ fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault), Failure
     let hw = hw_device(args).map_err(Failure::other)?;
     let full = read_key(&key, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
     let vault = Vault::open(&loaded.bytes, &full)?;
-    Ok((loaded, key, vault))
+    // Resolve the baseline before applying user commands. A later merge
+    // must not quietly undo a scripted edit or retarget it by title.
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    if args.command != "verify" {
+        let mut vault = vault;
+        let changed = reconcile(&mut vault, &key, &args.file, &loaded.identity)?;
+        return Ok((loaded, key, vault, changed));
+    }
+    Ok((loaded, key, vault, false))
 }
 
 fn edit(args: &Args) -> Result<(), Failure> {
-    let (loaded, key, mut vault) = load(args)?;
+    let (loaded, key, mut vault, _) = load(args)?;
     let script = read_script()?;
     let lines = crate::script::apply(&mut vault, &script, now()).map_err(Failure::other)?;
     save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)?;
@@ -410,7 +497,7 @@ fn edit(args: &Args) -> Result<(), Failure> {
 }
 
 fn merge(args: &Args) -> Result<(), Failure> {
-    let (loaded, key, mut vault) = load(args)?;
+    let (loaded, key, mut vault, reconciled) = load(args)?;
     let other_path = args.other.as_ref().ok_or_else(Failure::usage)?;
     let other_bytes = crate::bounded(other_path, crate::DB_LIMIT)
         .map_err(|_| Failure::other("cannot read the other database file"))?;
@@ -421,14 +508,14 @@ fn merge(args: &Args) -> Result<(), Failure> {
         .merge(&other, now())
         .map_err(|e| Failure::other(e.to_string()))?;
     print_report("merged", &report);
-    if !report.changed() {
+    if !report.changed() && !reconciled {
         return Ok(());
     }
     save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
 }
 
 fn passwd(args: &Args) -> Result<(), Failure> {
-    let (loaded, old, mut vault) = load(args)?;
+    let (loaded, old, mut vault, _) = load(args)?;
     let key = new_credentials(args)?;
     vault.credentials_changed(now());
     save(&args.file, &mut vault, &key, &old, Some(&loaded.identity), args)
@@ -437,7 +524,7 @@ fn passwd(args: &Args) -> Result<(), Failure> {
 /// Open the file, then save it in memory and check the result reads back the same. Writes
 /// nothing.
 fn verify(args: &Args) -> Result<(), Failure> {
-    let (_loaded, key, vault) = load(args)?;
+    let (_loaded, key, vault, _) = load(args)?;
     let options = VaultSaveOptions {
         allow_upgrade: true,
         ..VaultSaveOptions::default()

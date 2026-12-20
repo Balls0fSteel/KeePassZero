@@ -411,3 +411,25 @@ No external editor, clipboard forwarding or application networking is added.
 Use the GNU static runtime for local tests on ARM64 and x86-64. This is a
 local preview under D17. Public distribution requires a separate runtime
 licence and relinking review, native testing and release authorization.
+
+## D31 · Reconcile Linux databases after save and on unlock
+
+GTK and the TUI watch authenticated KDBX 4 primaries and recognized siblings
+in the same local directory. They share the Windows file probe, bounded copy
+discovery and authenticated merge checks. A polling thread holds only paths
+and file identities. A worker rereads the primary under the per-path writer
+lock and merges a private snapshot. An incoming superset needs no rewrite.
+A lock or closed window always wins over a late worker result.
+
+Keep the last confirmed encrypted revision as a private checkpoint per
+canonical path. Reconcile again at unlock. No credentials are persisted
+and no background agent runs after exit. Preserve the old checkpoint when
+an ordinary backup covers a different revision. Retain up to three of those
+generations in addition to the ten primary backups and separate pending edits.
+The static CLI reconciles on mutating commands and keeps read commands read-only.
+
+A filename is only a discovery hint. Accept only authenticated compatible
+copies with a matching root. More than eight matches require manual review
+on both platforms to avoid picking an arbitrary subset. Keep every sibling.
+The recovery view and legacy databases stay outside automatic merging.
+Provider access remains the job of the user's sync client under D1.

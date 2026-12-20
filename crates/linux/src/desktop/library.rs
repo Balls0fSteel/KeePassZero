@@ -166,6 +166,9 @@ impl Library {
         pad(&footer, 9);
         lib.count.set_hexpand(true);
         footer.append(&lib.count);
+        if let Some(text) = lib.reader.notice {
+            lib.status.set_text(text);
+        }
         lib.status.set_wrap(true);
         lib.status.set_max_width_chars(64);
         footer.append(&lib.status);
@@ -192,6 +195,25 @@ impl Library {
         lib.filter();
         lib.search.grab_focus();
         lib
+    }
+
+    pub(super) fn restore_selection(self: &Rc<Self>, old: &Library) {
+        let index = old.groups.selected_row().map_or(0, |g| g.index());
+        let row = if index < 2 {
+            index
+        } else {
+            old.reader
+                .groups
+                .get((index - 2) as usize)
+                .and_then(|before| self.reader.groups.iter().position(|g| g.id == before.id))
+                .map_or(0, |i| i as i32 + 2)
+        };
+        self.groups.select_row(self.groups.row_at_index(row).as_ref());
+        self.search.set_text(&old.search.text());
+        self.filter();
+        if let Some(entry) = old.row() {
+            self.select(&entry.id);
+        }
     }
 
     fn filter(self: &Rc<Self>) {
@@ -536,7 +558,8 @@ mod tests {
                 .map_err(|_| "script failed")?;
             assert!(child.wait().is_ok_and(|status| status.success()));
             let backups = saving::copies(&recovery)?;
-            assert!(backups.len() == 1 && backups.first().is_some_and(|b| !b.pending));
+            assert!(backups.iter().filter(|b| !b.checkpoint && !b.pending).count() == 1);
+            assert!(backups.iter().any(|b| b.checkpoint));
         }
         let second = open("new")?;
         assert!(ui.editors.borrow().len() == 2);
@@ -559,6 +582,29 @@ mod tests {
         for name in ["first draft", "second record"] {
             assert!(disk.entries.iter().any(|e| e.title.as_deref() == Some(name)));
         }
+        // An independent writer replaces the primary while browsing, then
+        // a conflict copy arrives. The real timer must re-arm both times.
+        let baseline = read(&fixture(FAST))?;
+        let incoming = s.branch(&baseline, "remote item")?;
+        let sibling = s.branch(&baseline, "another device")?;
+        let has = |title: &str| {
+            ui.library
+                .borrow()
+                .as_ref()
+                .is_some_and(|l| l.reader.entries.iter().any(|e| e.title.as_deref() == Some(title)))
+        };
+        std::fs::write(&s.db, incoming).map_err(|_| "write")?;
+        until(|| has("remote item"));
+        assert!(has("first draft") && has("second record"));
+        let peer = s.db.with_file_name("copy-PC8.kdbx");
+        std::fs::write(&peer, &sibling).map_err(|_| "write")?;
+        until(|| has("another device"));
+        assert!(has("remote item") && std::fs::read(&peer).is_ok_and(|b| b == sibling));
+        ui.lock();
+        std::fs::write(&s.db, s.branch(&baseline, "locked delivery")?).map_err(|_| "write")?;
+        unlock()?;
+        assert!(has("locked delivery") && has("first draft") && has("another device"));
+        let disk = read(&s.db)?;
         let editor = open("edit")?;
         let secret =
             find::<gtk::PasswordEntry>(editor.upcast_ref(), &|_| true).ok_or("no password editor")?;
@@ -631,7 +677,8 @@ mod tests {
         app.register(gio::Cancellable::NONE)
             .map_err(|_| "registration failed")?;
         exercise_editors(&app)?;
-        let ui = Desktop::launch(&app, Some(fixture(FAST)));
+        let scratch = crate::saving::tests::Scratch::new()?;
+        let ui = Desktop::with_root(&app, Some(fixture(FAST)), scratch.root.clone());
         let win = ui.window.upgrade().ok_or("window missing")?;
         let submit = |password: &str| -> Result<(), &'static str> {
             let entry =

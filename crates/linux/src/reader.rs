@@ -11,6 +11,8 @@ const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
 const UNLOCK_ERROR: &str = "Cannot unlock. Check your password, key file and database.";
 
 pub struct Reader {
+    pub(crate) watch: Option<kpz_ffi::desktop::sync::Watch>,
+    pub notice: Option<&'static str>,
     pub source: Source,
     pub vault: Arc<Vault>,
     pub groups: Vec<GroupInfo>,
@@ -90,6 +92,8 @@ impl Reader {
 
     pub fn from_vault(vault: Arc<Vault>, source: Source) -> Result<Self, &'static str> {
         let mut reader = Self {
+            watch: None,
+            notice: None,
             source,
             vault,
             groups: Vec::new(),

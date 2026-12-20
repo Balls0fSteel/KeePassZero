@@ -114,8 +114,12 @@ fn edit_reopen_history_backup_and_exclusive_recovery() -> Result<()> {
     assert!(*pw(&readback)? == b"replacement");
     assert!(*pw(&r)? == b"hunter2");
     let list = copies(&s.root)?;
-    assert!(list.len() == 1);
-    let backup = list.first().ok_or(FAILED)?;
+    assert!(list.len() == 2);
+    assert!(
+        list.iter()
+            .any(|c| c.checkpoint && bytes(&c.path).is_ok_and(|b| b == bytes(&s.db).unwrap_or_default()))
+    );
+    let backup = list.iter().find(|c| !c.checkpoint).ok_or(FAILED)?;
     assert!(!backup.pending && bytes(&backup.path)? == original);
     assert!(fs::metadata(&backup.path).map_err(|_| FAILED)?.mode() & 0o777 == 0o600);
     let opened = read(&backup.path)?;
@@ -165,7 +169,7 @@ fn group_entry_delete_and_rotation_keep_pending() -> Result<()> {
     assert!(current.entries.iter().all(|e| e.id != id));
     assert!(current.groups.iter().any(|g| g.name == "Renamed"));
     let list = copies(&s.root)?;
-    assert!(list.iter().filter(|c| !c.pending).count() == 10);
+    assert!(list.iter().filter(|c| !c.pending && !c.checkpoint).count() == 10);
     let pending = list.iter().find(|c| c.pending).ok_or(FAILED)?;
     assert!(
         read(&pending.path)?
@@ -342,5 +346,177 @@ fn combined_key_keeps_both_factors_and_untouched_fields() -> Result<()> {
         };
         assert!(read(&initial)? == read(&saved)?);
     }
+    Ok(())
+}
+
+impl Scratch {
+    fn live(&self) -> Result<Reader> {
+        Reader::open_live(
+            &self.db,
+            None,
+            SecretBytes::new(b"demopass".to_vec()),
+            Arc::new(CancelToken::new()),
+            &self.root,
+        )
+    }
+    fn checkpoint(&self) -> Result<PathBuf> {
+        copies(&self.root)?
+            .into_iter()
+            .find(|c| c.checkpoint)
+            .map(|c| c.path)
+            .ok_or(FAILED)
+    }
+    fn add(&self, r: &Reader, title: &str) -> Result<Write> {
+        let id = r.groups.first().ok_or(FAILED)?.id.clone();
+        self.write(r, Change::Fields(Target::New(id), vec![set("Title", title)]))
+    }
+    pub(crate) fn branch(&self, r: &Reader, title: &str) -> Result<Vec<u8>> {
+        let change = self.add(r, title)?;
+        change.change.apply(&change.snapshot, now()?)?;
+        encrypt(&change.snapshot, false)
+    }
+}
+
+fn titles(r: &Reader, names: &[&str]) -> bool {
+    names
+        .iter()
+        .all(|&title| r.entries.iter().any(|e| e.title.as_deref() == Some(title)))
+}
+
+#[test]
+fn closed_session_merges_baseline_and_siblings_exactly_once() -> Result<()> {
+    let s = Scratch::new()?;
+    let base = s.live()?;
+    let checkpoint = s.checkpoint()?;
+    assert!(bytes(&checkpoint)? == bytes(&s.db)?);
+    let incoming = s.branch(&base, "incoming")?;
+    let sibling = s.branch(&base, "sibling")?;
+    let other = s.branch(&base, "also here")?;
+    drop(commit(s.add(&base, "local")?)?);
+    drop(base);
+    let local = bytes(&s.db)?;
+    assert!(bytes(&checkpoint)? == local);
+    let pc = s.dir.join("copy-PC2.kdbx");
+    let conflict = s.dir.join("copy (conflicted copy 2026).KDBX");
+    fs::write(&pc, &sibling).map_err(|_| FAILED)?;
+    fs::write(&conflict, &other).map_err(|_| FAILED)?;
+    fs::write(&s.db, &incoming).map_err(|_| FAILED)?;
+    assert!(
+        Reader::open_live(
+            &s.db,
+            None,
+            SecretBytes::new(b"wrong".to_vec()),
+            Arc::new(CancelToken::new()),
+            &s.root
+        )
+        .is_err()
+    );
+    assert!(bytes(&checkpoint)? == local && bytes(&s.db)? == incoming);
+    let r = s.live()?;
+    assert!(r.notice.is_some_and(|s| s.contains("conflict copies")));
+    assert!(titles(&r, &["local", "incoming", "sibling", "also here"]));
+    let merged = bytes(&s.db)?;
+    assert!(merged == bytes(&checkpoint)? && bytes(&pc)? == sibling && bytes(&conflict)? == other);
+    let list = copies(&s.root)?;
+    for previous in [local, incoming] {
+        assert!(
+            list.iter()
+                .any(|c| !c.pending && !c.checkpoint && bytes(&c.path).is_ok_and(|b| b == previous))
+        );
+    }
+    let again = s.live()?;
+    assert!(again.notice.is_none() && bytes(&s.db)? == merged);
+    assert!(copies(&s.root)?.len() == list.len());
+    Ok(())
+}
+
+#[test]
+fn authenticated_superset_refreshes_without_rewrite_and_checkpoint_is_read_only() -> Result<()> {
+    let s = Scratch::new()?;
+    let base = s.live()?;
+    let before = bytes(&s.db)?;
+    let incoming = s.branch(&base, "remote")?;
+    fs::write(&s.db, &incoming).map_err(|_| FAILED)?;
+    let next = s.live()?;
+    assert!(titles(&next, &["remote"]));
+    assert!(bytes(&s.db)? == incoming && bytes(&s.checkpoint()?)? == incoming);
+    assert!(
+        copies(&s.root)?
+            .iter()
+            .any(|c| bytes(&c.path).is_ok_and(|b| b == before))
+    );
+    let copy = Reader::open_live(
+        &s.checkpoint()?,
+        None,
+        SecretBytes::new(b"demopass".to_vec()),
+        Arc::new(CancelToken::new()),
+        &s.root,
+    )?;
+    assert!(copy.watch.is_none());
+    assert!(s.edit(&copy, "blocked")?.commit().is_err());
+    assert!(bytes(&s.checkpoint()?)? == incoming);
+    Ok(())
+}
+
+#[test]
+fn corrupt_checkpoint_and_untrusted_siblings_do_not_replace_primary() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = s.live()?;
+    let original = bytes(&s.db)?;
+    let fork = s.branch(&r, "other")?;
+    let ignored = s.dir.join("copy-old.kdbx");
+    fs::write(&ignored, &fork).map_err(|_| FAILED)?;
+    std::os::unix::fs::symlink(&ignored, s.dir.join("copy-PC.kdbx")).map_err(|_| FAILED)?;
+    fs::write(s.dir.join("copy-DESKTOP-X.kdbx"), b"partial").map_err(|_| FAILED)?;
+    fs::copy(
+        fixture("k40_argon2d64m_aes_pw_totp.kdbx"),
+        s.dir.join("copy-Laptop-1.kdbx"),
+    )
+    .map_err(|_| FAILED)?;
+    let read = s.live()?;
+    assert!(read.notice.is_some_and(|m| m.contains("could not be merged")));
+    assert!(!titles(&read, &["other"]) && bytes(&s.db)? == original);
+    let checkpoint = s.checkpoint()?;
+    fs::write(&checkpoint, b"invalid").map_err(|_| FAILED)?;
+    fs::write(s.dir.join("copy-PC3.kdbx"), &fork).map_err(|_| FAILED)?;
+    let paused = s.live()?;
+    assert!(paused.notice.is_some_and(|m| m.contains("Checkpoint")));
+    assert!(paused.watch.is_none() && !titles(&paused, &["other"]));
+    assert!(bytes(&s.db)? == original && bytes(&checkpoint)? == b"invalid");
+    Ok(())
+}
+
+#[test]
+fn too_many_conflicts_do_not_import_an_arbitrary_subset() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = s.live()?;
+    let fork = s.branch(&r, "another device")?;
+    let before = bytes(&s.db)?;
+    for i in 1..=9 {
+        fs::write(s.dir.join(format!("copy-PC{i}.kdbx")), &fork).map_err(|_| FAILED)?;
+    }
+    let checked = s.live()?;
+    assert!(checked.notice.is_some() && bytes(&s.db)? == before);
+    Ok(())
+}
+
+#[test]
+fn failed_refresh_keeps_the_checkpoint_and_never_recreates_missing_primary() -> Result<()> {
+    use crate::sync::Refresh;
+    let s = Scratch::new()?;
+    let r = s.live()?;
+    let before = bytes(&s.db)?;
+    let checkpoint = s.checkpoint()?;
+    let run = || Refresh::new(&r, &s.root)?.run(None);
+    fs::remove_file(&s.db).map_err(|_| FAILED)?;
+    assert!(run().is_err() && !s.db.exists() && bytes(&checkpoint)? == before);
+    fs::write(&s.db, b"damaged").map_err(|_| FAILED)?;
+    assert!(run().is_err() && bytes(&s.db)? == b"damaged" && bytes(&checkpoint)? == before);
+    fs::write(&s.db, &before).map_err(|_| FAILED)?;
+    fs::write(s.dir.join("copy-PC2.kdbx"), s.branch(&r, "other")?).map_err(|_| FAILED)?;
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert!(Refresh::new(&r, &s.root)?.run(Some(&cancel)).is_err());
+    assert!(bytes(&s.db)? == before);
     Ok(())
 }

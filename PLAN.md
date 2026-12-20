@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_145457_1797774897
+Updated: 2026-12-20_194445_1797792285
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -80,10 +80,10 @@ Mac 1.0 remains separate.
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
-The [Linux editor](docs/work/linux.md) has local AppImages with verified saves and recovery.
-Run [desktop and sync trials](docs/LINUX-MANUAL-TESTS.md) before daily use.
-The [static CLI and TUI](docs/work/static-terminal.md) passed VM tests. Run the
-[terminal checklist](docs/LINUX-MANUAL-TESTS.md#static-cli-and-tui) on native x86-64 next.
+The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
+[merge late changes and conflict copies](docs/work/done/linux-sync.md). Run the
+[two-client OneDrive trials](docs/LINUX-MANUAL-TESTS.md#onedrive-and-late-changes)
+and native x86-64 checks before daily use.
 
 ## Open design items
 

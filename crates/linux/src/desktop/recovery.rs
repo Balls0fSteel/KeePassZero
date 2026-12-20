@@ -43,7 +43,13 @@ impl Desktop {
                 let date = glib::DateTime::from_unix_local(item.modified)
                     .and_then(|d| d.format("%Y-%m-%d  %H:%M:%S"))
                     .unwrap_or_default();
-                let kind = if item.pending { "Pending edit" } else { "Backup" };
+                let kind = if item.pending {
+                    "Pending edit"
+                } else if item.checkpoint {
+                    "Checkpoint"
+                } else {
+                    "Backup"
+                };
                 let id = if current.as_ref() == Some(&item.database) {
                     "Current database"
                 } else {

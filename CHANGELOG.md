@@ -2,6 +2,17 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_194445_1797792285 Linux automatic merging and OneDrive conflict copies
+
+- GTK and the TUI reconcile stable file replacements and recognized siblings
+  while browsing, then use an encrypted per-path checkpoint on the next unlock.
+  Static CLI writers share this recovery state. Read commands remain read-only.
+- Shared the Windows probe and authenticated copy checks. Both desktops now
+  leave sets larger than eight for review. Kept conflicting files untouched.
+- Rebuilt both architectures and tested on Debian and Ubuntu, with x86-64 under
+  emulation. See [VM results](docs/work/done/linux-sync.md) and the remaining
+  [two-device OneDrive tests](docs/LINUX-MANUAL-TESTS.md#onedrive-and-late-changes).
+
 ## 2026-12-20_145457_1797774897 Static Linux CLI and terminal editor
 
 - Built [one executable per Linux architecture](docs/LINUX-TERMINAL.md) for

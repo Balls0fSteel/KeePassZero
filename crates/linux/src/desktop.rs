@@ -226,10 +226,65 @@ impl Desktop {
             };
             if ui.last_event.get().elapsed() >= IDLE {
                 ui.lock();
-            } else if let Some(lib) = ui.library.borrow().as_ref() {
-                lib.tick();
+            } else {
+                if let Some(lib) = ui.library.borrow().as_ref() {
+                    lib.tick();
+                }
+                ui.poll_sync();
             }
             glib::ControlFlow::Continue
+        });
+    }
+
+    fn poll_sync(self: &Rc<Self>) {
+        if self.busy.get() || !self.editors.borrow().is_empty() {
+            return;
+        }
+        let Some(lib) = self.library.borrow().clone() else {
+            return;
+        };
+        let refresh = match lib.reader.refresh(&self.root) {
+            Ok(None) => return,
+            Ok(Some(job)) => job,
+            Err(msg) => {
+                self.lock();
+                self.show_form(msg);
+                return;
+            }
+        };
+        self.busy.set(true);
+        lib.status.set_text("Checking outside changes…");
+        let weak = Rc::downgrade(self);
+        let source = Rc::downgrade(&lib);
+        let guard = self
+            .window
+            .upgrade()
+            .and_then(|w| w.application())
+            .map(|a| a.hold());
+        let job = gio::spawn_blocking(move || refresh.run(None));
+        glib::spawn_future_local(async move {
+            let result = job.await.unwrap_or(Err("Sync interrupted. Check Recover."));
+            drop(guard);
+            let Some(ui) = weak.upgrade() else { return };
+            ui.busy.set(false);
+            let (Some(old), Some(win)) = (source.upgrade(), ui.window.upgrade()) else {
+                return;
+            };
+            if !ui.library.borrow().as_ref().is_some_and(|l| Rc::ptr_eq(l, &old)) {
+                return;
+            }
+            match result {
+                Ok(reader) => {
+                    old.clear();
+                    let new = Library::show(&win, reader, false);
+                    new.restore_selection(&old);
+                    ui.library.replace(Some(new));
+                }
+                Err(message) => {
+                    ui.lock();
+                    ui.show_form(message);
+                }
+            }
         });
     }
 
@@ -453,9 +508,17 @@ impl Desktop {
         let key = self.key.borrow().clone();
         let weak = Rc::downgrade(self);
         let cancel = token.clone();
-        let job = gio::spawn_blocking(move || Reader::open(&path, key.as_deref(), password, cancel));
+        let root = self.root.clone();
+        let guard = self
+            .window
+            .upgrade()
+            .and_then(|w| w.application())
+            .map(|a| a.hold());
+        let job =
+            gio::spawn_blocking(move || Reader::open_live(&path, key.as_deref(), password, cancel, &root));
         glib::spawn_future_local(async move {
             let result = job.await.unwrap_or(Err("Unlock interrupted."));
+            drop(guard);
             let Some(ui) = weak.upgrade() else { return };
             if token.is_cancelled()
                 || !ui

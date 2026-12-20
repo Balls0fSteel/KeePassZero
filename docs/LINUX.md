@@ -40,9 +40,9 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   the window and listens for GTK screensaver and system login manager events.
   Desktop support varies. Lock manually before leaving. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
-- Use a fully downloaded local copy in a synced folder. There is no provider
-  login, watch service, conflict-copy scan, hardware key, quick unlock or
-  browser integration in this preview.
+- Use a fully downloaded local copy in a synced folder. The provider handles
+  transfers. The app works on local files without signing in to any service.
+  Hardware keys, quick unlock and browser integration remain separate work.
 
 ## Edit and save
 
@@ -72,8 +72,55 @@ When the editor reports weak derivation settings, saving retains them.
   race occurs, compare the pending copy and the current file. A simultaneous
   save can also leave a pending copy. Avoid concurrent writes. A writer that
   ignores coordination can still race the final check and rename.
-- There is no background merge after save. Lock and unlock to read later
-  changes. Never delete provider-created conflict copies until compared.
+
+## Automatic merging and OneDrive
+
+**A successful unlock can update the primary file without pressing Save.**
+GTK and the TUI reconcile local KDBX 4 files with the `.kdbx` extension.
+Recovery previews never start monitoring. Convert a KDBX 3.1 file explicitly
+before relying on automatic merging.
+
+While unlocked the app checks the primary file and the surrounding folder
+every two seconds. It compares content about every 30 seconds even if size
+and timestamp match. It waits for two stable observations before responding
+to a change. Leave the database open after saving. An open editor defers
+the refresh until you save or close it. A brief rename gap is tolerated.
+Persistent read failures or an incompatible replacement can lock the app.
+Check the primary and **Recover** before continuing.
+
+- If a new file already includes the local changes, the view updates without
+  another write. Identical file contents do not trigger another save.
+- If the incoming file lacks local changes, the app merges on top of that
+  authenticated version, preserving its encryption settings. It backs up
+  the incoming version and verifies the replacement. For competing changes
+  to one entry, check entry history and the previous local copy in Recover.
+  The disk version wins a timestamp tie.
+- Locking stops monitoring. A submitted operation may finish without
+  reopening the vault. On the next unlock at the same path the app compares
+  the current file with the last encrypted local **checkpoint**. This works
+  after quitting too. No password, key file or background service is needed
+  while closed. A moved file or different state directory starts a new history.
+- If a checkpoint cannot be authenticated, both files remain available for
+  inspection and automatic merging pauses. If the primary is missing, open
+  the checkpoint from Recover with its original credentials and export to a
+  **new path**. For a deliberate rollback, use a different name in a separate
+  directory. Overwriting the monitored path can bring newer changes back.
+
+### Conflict copies
+
+For `Vault.kdbx`, recognized names include `Vault-DESKTOP-123.kdbx`,
+`Vault-LAPTOP-456.kdbx`, `Vault-PC2.kdbx` and
+`Vault (conflicted copy 2026).kdbx`. Matching is case-insensitive. Names
+are only hints. Each copy must authenticate with the current credentials,
+have the same nonempty database root identifier and pass the merge checks.
+The original sibling files stay untouched.
+
+The automatic scan skips links, limits input to 512 MiB total and leaves a
+set of more than eight matches for manual review. A custom device suffix,
+numbered duplicate such as `Vault (1).kdbx`, or translated conflict label
+may not match. Compare these separately on disposable copies. Keep
+intentionally independent branches outside matching names. Never remove a
+provider copy until you have independently checked the result.
 
 ## Backups and recovery
 
@@ -88,6 +135,9 @@ The recovery folder is `$XDG_STATE_HOME/keepasszero/recovery` or
 `~/.local/state/keepasszero/recovery` by default. Keep it private, persistent
 and outside synced storage. Each canonical path has its own subfolder.
 The app retains ten rolling backups per path after successful rotation.
+The checkpoint is the exact authenticated encrypted KDBX, including for a
+file opened without editing. Up to three prior checkpoint generations are
+kept separately when a normal backup did not already cover that revision.
 Pending copies are separate and do not expire. Review them before removing
 unneeded copies. Moving a database changes its identifier.
 

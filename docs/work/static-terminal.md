@@ -33,7 +33,8 @@ and [owner checklist](../LINUX-MANUAL-TESTS.md#static-cli-and-tui).
 | Independent reader | Five of the 37 CLI cases self-skip on Linux without KeePassXC. All 33 default CLI cases passed on the Mac with KeePassXC required. KeePassXC also read the actual Linux merged and recovered files from each architecture |
 | Other regressions | 182 portable Windows tests on Debian, default Mac workspace lint and formatting |
 
-The scripted tests cover an immediate response to a password prompt, stdin
+The [subsequent synchronization run](done/linux-sync.md) added a ninth PTY group.
+The original scripted tests cover an immediate response to a password prompt, stdin
 scripts with a separate controlling terminal, cancellation, Unicode paste,
 resize during confirmation, editing and clearing protected data, key files,
 upgrade consent, TOTP, compatible concurrent changes, writer exclusion,

@@ -7,7 +7,8 @@ folder for recovered files. Disable clipboard history and remote clipboard
 sharing for the first pass.
 
 For the static binary, start with the [terminal checklist](#static-cli-and-tui).
-The other sections cover the GTK AppImage and shared storage behavior.
+Run the [OneDrive checks](#onedrive-and-late-changes) in both the AppImage
+and the static terminal editor.
 
 ## Priority 1 · Save and recover
 
@@ -60,10 +61,52 @@ The other sections cover the GTK AppImage and shared storage behavior.
       another device while editing. Allow sync to finish before saving locally.
       Check the merge or pending-copy warning. Try a renamed file, an unrelated
       replacement and a conflict copy. No unrelated file may be overwritten.
-      For changes arriving **after** save, lock and unlock to reload.
+      Continue with the two-device checks below.
 - [ ] On a disposable small volume, try insufficient space and interruption
       during save. Open the surviving file and check recovery. A process killed
       before staging may have no draft. Never test this on the system volume.
+
+## OneDrive and late changes
+
+Use a **new disposable folder** with two independent sync clients and a
+fully downloaded KDBX 4 test database. Keep an untouched baseline outside
+the folder. Start both devices from the same file. Give each device its
+own private local recovery directory. Save a separate copy of each revision
+before resuming sync. [Expected behavior](LINUX.md#automatic-merging-and-onedrive).
+
+- [ ] **After saving.** Pause sync. Add a different entry on each device.
+      Save locally and leave the library open. Resume transfers so the other
+      revision arrives last. After it settles, wait up to 40 seconds without
+      saving or reopening. Both entries must appear. Check that the combined
+      file syncs back and that updates stop once the devices agree.
+- [ ] **While editing.** Let another revision arrive with a local form open.
+      The typed values must stay intact. Try Save and, in a separate run,
+      close the editor. Verify the merged file or review the pending copy.
+      Repeat with changes to the same entry and a remote deletion. Compare
+      history, backup and earlier local revision before accepting the result.
+- [ ] **Locked.** Save a new local edit and lock with **Ctrl+L**. Deliver an
+      independent revision. The screen must stay locked. Try a wrong password
+      first. Only the successful unlock should reconcile both changes. Lock
+      during a slow refresh and confirm no late result unlocks the screen.
+- [ ] **Closed.** Quit after saving, deliver a different revision, relaunch
+      and unlock the same path. Verify both edits and the incoming backup.
+      Quit and reopen again. Check that the file is unchanged. Repeat with
+      GTK saving and the TUI reopening, then swap roles.
+- [ ] **Real conflict copy.** Let OneDrive create a sibling by reconnecting
+      divergent offline edits. Record only the anonymized filename pattern.
+      Verify that a recognized copy contributes its changes exactly once,
+      stays intact and can be reopened. Change the sibling again and repeat.
+      Compare custom device names and numbered copies manually.
+- [ ] **Failure cases.** Try an online-only file, a rename gap, an unrelated
+      same-password database, a new master password and a damaged sibling.
+      Check warnings and confirm no unrelated file was replaced. If the
+      primary disappears, use **Ctrl+R** to inspect **Checkpoint**, then
+      restore to a fresh path with **Save a Copy** or **x** in the TUI.
+- [ ] **Independent verification.** After each trial use a separate KeePass
+      reader on a copy. Compare fields, protected data, attachments, groups,
+      history and codes. Check that both the previous local revision and
+      incoming revision are recoverable when they differed. Keep originals
+      until all devices agree.
 
 ## Priority 3 · Desktop acceptance
 
@@ -120,7 +163,7 @@ SSH, GNU Screen and empty-root tests. These checks cover what remains.
       then conflicting edits. Check the previous revision, pending copy and
       history. Inspect the terminal draft in GTK and a GTK backup in the TUI.
       Try **x** to an existing path, then a new one. Verify the original and
-      exported files independently. Reopen to see late provider changes.
+      exported files independently. Check automatic refresh while browsing.
 - [ ] **Failure handling.** Repeat the small disposable volume and offline
       provider trials above. Confirm the editor never reports a failed save
       as successful. Verify the file and inspect recovery before retrying.

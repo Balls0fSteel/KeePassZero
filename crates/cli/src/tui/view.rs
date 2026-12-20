@@ -490,7 +490,13 @@ pub(super) fn draw(a: &App, width: usize, height: usize) -> Zeroizing<String> {
                     if i == a.copy { FOCUS } else { NORMAL },
                     &format!(
                         "{}  {:.10}  {}  {}",
-                        if c.pending { "Draft " } else { "Backup" },
+                        if c.pending {
+                            "Draft "
+                        } else if c.checkpoint {
+                            "Checkpoint"
+                        } else {
+                            "Backup"
+                        },
                         c.database,
                         c.modified,
                         c.size

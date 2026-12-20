@@ -60,9 +60,10 @@ Both had development libraries. Tests used synthetic files and Xvfb.
 
 ## Next milestones
 
-1. Extend provider handling to changes arriving after save and conflict
-   copies. Exercise crash recovery and multiple writers on real storage.
-   The [combined static CLI and TUI](static-terminal.md) is a separate target.
+1. Run the [OneDrive checks](../LINUX-MANUAL-TESTS.md#onedrive-and-late-changes)
+   with independent clients. [Late, locked and closed-session merges](done/linux-sync.md)
+   passed VM tests in the AppImage and [static terminal](static-terminal.md).
+   Exercise crash recovery and multiple writers on real storage.
 2. Before public packaging, settle minimum library versions, test on clean
    desktops, review all runtime and library redistribution materials (D28),
    and establish an authenticated release and update process.

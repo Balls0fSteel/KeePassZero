@@ -159,6 +159,7 @@ fn interact(app: &mut App) -> io::Result<()> {
             app.finish();
             dirty = true;
         }
+        dirty |= app.poll_sync();
         if app.reveal.is_some_and(|(_, at)| at.elapsed() >= REVEAL) {
             app.reveal = None;
             dirty = true;
@@ -238,6 +239,7 @@ enum Page {
 
 enum Outcome {
     Open(saving::Result<Reader>),
+    Refresh(saving::Result<Reader>, Page),
     Save(Result<Saved, Failure>),
     Draft(saving::Result<()>),
     Restore(bool),
@@ -318,8 +320,9 @@ impl App {
         self.cancel = Some(token.clone());
         self.page = Page::Waiting;
         self.message = "Unlocking...";
+        let root = self.root.clone();
         self.job = Some(std::thread::spawn(move || {
-            Outcome::Open(Reader::open(&path, key.as_deref(), password, token))
+            Outcome::Open(Reader::open_live(&path, key.as_deref(), password, token, &root))
         }));
     }
 
@@ -343,6 +346,67 @@ impl App {
         self.last = Instant::now();
     }
 
+    fn poll_sync(&mut self) -> bool {
+        if self.job.is_some()
+            || !matches!(
+                self.page,
+                Page::Entries | Page::Groups | Page::Detail | Page::Search
+            )
+        {
+            return false;
+        }
+        let Some(reader) = self.reader.as_ref() else {
+            return false;
+        };
+        let refresh = match reader.refresh(&self.root) {
+            Ok(None) => return false,
+            Ok(Some(job)) => job,
+            Err(msg) => {
+                self.lock();
+                self.message = msg;
+                return true;
+            }
+        };
+        self.reveal = None;
+        let page = self.page;
+        self.page = Page::Waiting;
+        self.message = "Checking outside changes...";
+        self.job = Some(std::thread::spawn(move || {
+            Outcome::Refresh(refresh.run(None), page)
+        }));
+        true
+    }
+
+    fn refreshed(&mut self, r: Reader, page: Page) {
+        let selected = self.row().map(|e| e.id.clone());
+        if let Some(i) = self.group.checked_sub(2) {
+            self.group = self
+                .reader
+                .as_ref()
+                .and_then(|old| old.groups.get(i))
+                .and_then(|g| r.groups.iter().position(|new| new.id == g.id))
+                .map_or(0, |i| i + 2);
+        }
+        self.message = r.notice.unwrap_or("Checked outside changes");
+        self.reader = Some(r);
+        self.filter();
+        let position = selected.and_then(|id| {
+            self.hits.iter().position(|&i| {
+                self.reader
+                    .as_ref()
+                    .and_then(|r| r.entries.get(i))
+                    .is_some_and(|e| e.id == id)
+            })
+        });
+        self.selected = position.unwrap_or_default();
+        self.page = if page == Page::Detail && position.is_none() {
+            Page::Entries
+        } else {
+            page
+        };
+        // Background activity must not extend the idle deadline.
+    }
+
     fn finish(&mut self) {
         let Some(job) = self.job.take() else { return };
         let active = self.page == Page::Waiting;
@@ -354,12 +418,23 @@ impl App {
                 }
                 match result {
                     Ok(r) => {
+                        self.message = r.notice.unwrap_or("Unlocked");
                         self.install(r, None);
-                        self.message = "Unlocked";
                     }
                     Err(msg) => {
                         self.page = Page::Login;
                         self.message = msg;
+                    }
+                }
+            }
+            Ok(Outcome::Refresh(result, page)) => {
+                if active {
+                    match result {
+                        Ok(r) => self.refreshed(r, page),
+                        Err(msg) => {
+                            self.lock();
+                            self.message = msg;
+                        }
                     }
                 }
             }
@@ -780,7 +855,7 @@ mod tests {
     fn sample() -> App {
         let file =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
-        App::new(PathBuf::from("unused"), file.to_str().unwrap_or_default(), "")
+        App::new(file.join("unavailable"), file.to_str().unwrap_or_default(), "")
     }
 
     fn send(app: &mut App, key: char) {

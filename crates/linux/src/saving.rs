@@ -120,7 +120,7 @@ fn private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
+pub(crate) fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
     let bytes = vault
         .save(
             SaveOptions {
@@ -199,33 +199,9 @@ impl Write {
         // A per-database directory lock survives replacement of the database
         // inode. The kernel releases it on close, including after a crash.
         let _guard = writer(&folder).map_err(|_| KEPT)?;
-        let policy = Backups {
-            dir: folder,
-            keep: 10,
-        };
-        let write = |v: &Vault, data: &[u8], expected: &FileIdentity| {
-            let meta = fs::symlink_metadata(path).map_err(|_| StoreError::Changed)?;
-            if self.source.requested.canonicalize().as_ref().ok() != Some(path)
-                || !meta.is_file()
-                || meta.permissions().readonly()
-                || meta.nlink() != 1
-                || kpz_store::path_digest(path).ok().as_ref() != Some(&self.source.digest)
-            {
-                return Err(StoreError::Changed);
-            }
-            // Renaming in a writable directory alone can bypass a read-only
-            // ACL on the original. Check write access without truncating it.
-            File::options()
-                .write(true)
-                .open(path)
-                .map_err(|e| StoreError::Io {
-                    step: kpz_store::Step::CheckUnchanged,
-                    kind: e.kind(),
-                })?;
-            kpz_store::save(path, data, Some(expected), Some(&policy), |read| {
-                v.verify_saved(read.to_vec(), None).is_ok()
-            })
-        };
+        let mut backed_up = self.source.identity.clone();
+        let write =
+            |v: &Vault, data: &[u8], expected: &FileIdentity| self.source.replace(&folder, v, data, expected);
         let mut message = "Saved and verified";
         let written = match write(&vault, &bytes, &self.source.identity) {
             Ok(id) => id,
@@ -256,6 +232,7 @@ impl Write {
                 vault = merged;
                 bytes = encrypt(&vault, self.upgrade).map_err(|_| KEPT)?;
                 message = "Merged outside changes and saved";
+                backed_up = disk.identity.clone();
                 write(&vault, &bytes, &disk.identity).map_err(store_failure)?
             }
             Err(error) => return Err(store_failure(error).into()),
@@ -268,12 +245,22 @@ impl Write {
             vault = vault.reopen_verified(&current.bytes).map_err(|_| KEPT)?;
         }
         let source = Source {
-            identity: current.identity,
+            identity: current.identity.clone(),
             ..self.source
         };
-        let reader = Reader::from_vault(vault, source).map_err(|_| KEPT)?;
-        if fs::remove_file(pending).is_err() {
-            message = "Saved. An extra pending copy remains in Recover.";
+        let mut reader = Reader::from_vault(vault, source).map_err(|_| KEPT)?;
+        if crate::sync::record(&folder, &current.bytes, &current.identity, Some(&backed_up)).is_err() {
+            // The pending version may predate a concurrent merge.
+            message = "Saved. Checkpoint unavailable. Pending copy retained in Recover.";
+        } else {
+            if fs::remove_file(pending).is_err() {
+                message = "Saved. An extra pending copy remains in Recover.";
+            }
+            // Empty baseline deliberately rechecks siblings that arrived during editing.
+            reader.monitor(Default::default());
+        }
+        if let Some(warning) = reader.notice {
+            message = warning;
         }
         Ok(Saved {
             reader,
@@ -283,7 +270,44 @@ impl Write {
     }
 }
 
-fn now() -> Result<i64> {
+impl Source {
+    pub(crate) fn replace(
+        &self,
+        folder: &Path,
+        v: &Vault,
+        data: &[u8],
+        expected: &FileIdentity,
+    ) -> kpz_store::Result<FileIdentity> {
+        let policy = Backups {
+            dir: folder.to_owned(),
+            keep: 10,
+        };
+        let path = &self.path;
+        let meta = fs::symlink_metadata(path).map_err(|_| StoreError::Changed)?;
+        if self.requested.canonicalize().as_ref().ok() != Some(path)
+            || !meta.is_file()
+            || meta.permissions().readonly()
+            || meta.nlink() != 1
+            || kpz_store::path_digest(path).ok().as_ref() != Some(&self.digest)
+        {
+            return Err(StoreError::Changed);
+        }
+        // Renaming in a writable directory alone can bypass a read-only
+        // ACL on the original. Check write access without truncating it.
+        File::options()
+            .write(true)
+            .open(path)
+            .map_err(|e| StoreError::Io {
+                step: kpz_store::Step::CheckUnchanged,
+                kind: e.kind(),
+            })?;
+        kpz_store::save(path, data, Some(expected), Some(&policy), |read| {
+            v.verify_saved(read.to_vec(), None).is_ok()
+        })
+    }
+}
+
+pub(crate) fn now() -> Result<i64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -304,6 +328,7 @@ fn store_failure(error: StoreError) -> &'static str {
 pub struct CopyInfo {
     pub path: PathBuf,
     pub pending: bool,
+    pub checkpoint: bool,
     pub modified: i64,
     subsecond: i64,
     pub size: u64,
@@ -330,7 +355,8 @@ pub fn copies(root: &Path) -> Result<Vec<CopyInfo>> {
             let name = file.file_name();
             let name = name.to_string_lossy();
             let pending = name.starts_with("pending-");
-            if !(pending || name.starts_with("kpz-backup-"))
+            let checkpoint = name == crate::sync::CHECKPOINT;
+            if !(pending || checkpoint || name.starts_with("kpz-backup-"))
                 || !name.ends_with(".bak")
                 || !file.file_type().is_ok_and(|t| t.is_file())
             {
@@ -340,6 +366,7 @@ pub fn copies(root: &Path) -> Result<Vec<CopyInfo>> {
                 list.push(CopyInfo {
                     path: file.path(),
                     pending,
+                    checkpoint,
                     modified: meta.mtime(),
                     subsecond: meta.mtime_nsec(),
                     size: meta.len(),

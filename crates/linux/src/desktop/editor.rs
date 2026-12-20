@@ -258,6 +258,9 @@ impl Editor {
 
 impl Desktop {
     pub(super) fn edit(self: &Rc<Self>, action: &str) {
+        if self.busy.get() {
+            return;
+        }
         let Some(lib) = self.library.borrow().clone() else {
             return;
         };

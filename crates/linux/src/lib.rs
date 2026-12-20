@@ -6,3 +6,4 @@
 pub mod desktop;
 pub mod reader;
 pub mod saving;
+pub mod sync;

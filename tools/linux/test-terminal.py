@@ -333,7 +333,8 @@ def test_storage():
             if len(list(path.glob("kpz-backup-*.bak"))) >= 3:
                 cli("edit", db, "--password-stdin", data=change, status=5)
                 with Session(db) as s:
-                    s.unlock()
+                    s.wait(b"Enter Unlock")
+                    s.wait(b"Automatic sync paused", pw+b"\r")
                     s.wait(b"Save not confirmed", b"nAnother\x13")
                     s.quit(status=5)
                 break
@@ -349,6 +350,79 @@ def test_storage():
     for item in path.glob("*.bak"):
         check(b"private-test" not in item.read_bytes())
         cli("verify", str(item.relative_to(work)), "--password-stdin", data=pw+b"\n")
+
+
+def test_sync():
+    # Build independent revisions from the same synthetic baseline. Delivery
+    # uses replacement, not a local writer sharing the monitored checkpoint.
+    primary = work / "sync.kdbx"
+    sibling = work / "sync-DESKTOP-X1.kdbx"
+    shutil.copyfile(work / fast, primary)
+
+    def branch(title):
+        scratch = work / (title + ".kdbx")
+        shutil.copyfile(work / fast, scratch)
+        cli("edit", scratch.name, "--password-stdin",
+            data=pw+b"\nadd-entry\t/\t"+title.encode()+b"\n")
+        return scratch
+
+    def includes(*titles):
+        out = cli("ls", primary.name, "--password-stdin", data=pw+b"\n")
+        check(all(out.count(t.encode()) == 1 for t in titles))
+
+    remote = branch("FirstRemote")
+    incoming = remote.read_bytes()
+    with Session(primary.name) as s:
+        s.unlock()
+        s.wait(b"Saved and verified", b"nLocalEntry\x13")
+        local = primary.read_bytes()
+        remote.replace(primary)
+        s.wait(b"Merged changes from disk")
+        includes("LocalEntry", "FirstRemote")
+        backups = list(work.glob("state/**/kpz-backup-*.bak"))
+        check(all(any(f.read_bytes() == prior for f in backups) for prior in (incoming, local)))
+        branch("FromSibling").replace(sibling)
+        original = sibling.read_bytes()
+        s.wait(b"Merged conflict copies")
+        includes("LocalEntry", "FirstRemote", "FromSibling")
+        check(sibling.read_bytes() == original)
+        s.wait(b"Locked", b"\x0c")
+        branch("WhileLocked").replace(primary)
+        s.wait(b"Merged changes from disk", pw+b"\r")
+        includes("LocalEntry", "FirstRemote", "FromSibling", "WhileLocked")
+        s.quit(b"q")
+    branch("WhileClosed").replace(primary)
+    branch("ExtraCopy").replace(sibling)
+    with Session(primary.name) as s:
+        s.wait(b"Enter Unlock")
+        s.wait(b"Merged conflict copies", pw+b"\r")
+        s.quit(b"q")
+    includes("LocalEntry", "FirstRemote", "FromSibling", "WhileLocked", "WhileClosed", "ExtraCopy")
+    merged = primary.read_bytes()
+    with Session(primary.name) as s:
+        s.unlock()
+        check(primary.read_bytes() == merged)
+        # A same-password database with another root must never be imported.
+        unrelated = work / "sync-PC3.kdbx"
+        cli("create", unrelated.name, "--password-stdin", "--kdf", "aes:100", data=pw+b"\n")
+        s.wait(b"could not be merged")
+        check(primary.read_bytes() == merged)
+        unrelated.replace(primary)
+        replacement = primary.read_bytes()
+        s.wait(b"Cannot reconcile")
+        check(primary.read_bytes() == replacement)
+        s.quit()
+    # Noninteractive reads leave disk untouched. A mutating command
+    # reconciles the previous checkpoint and another compatible sibling.
+    scripted = branch("ScriptLocal")
+    branch("ScriptRemote").replace(scripted)
+    branch("ScriptCopy").replace(work / "ScriptLocal-PC4.kdbx")
+    before = scripted.read_bytes()
+    cli("verify", scripted.name, "--password-stdin", data=pw+b"\n")
+    check(scripted.read_bytes() == before)
+    cli("edit", scripted.name, "--password-stdin", data=pw+b"\nadd-entry\t/\tScriptEdit\n")
+    out = cli("ls", scripted.name, "--password-stdin", data=pw+b"\n")
+    check(all(name in out for name in (b"ScriptEdit", b"ScriptLocal", b"ScriptRemote", b"ScriptCopy")))
 
 
 def test_deadlines():
@@ -369,7 +443,7 @@ with tempfile.TemporaryDirectory() as folder:
     try:
         configure(folder)
         for test in (test_cli, test_reader, test_editor, test_legacy_and_key, test_merge, test_events,
-                     test_edit_fields, test_storage):
+                     test_edit_fields, test_storage, test_sync):
             test()
             print(test.__name__, "passed", flush=True)
         if args.idle:

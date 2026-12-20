@@ -1,4 +1,5 @@
 //! Platform-independent encrypted staging and exclusive recovery for desktop clients.
+pub mod sync;
 use crate::Vault;
 use kpz_store::FileIdentity;
 use std::fs;
