@@ -14,7 +14,10 @@ struct KeePassZeroApp: App {
     var body: some Scene {
         WindowGroup(id: AppController.windowGroupID, for: UUID.self) { $sessionID in
             DatabaseWindow(controller: delegate.controller, sessionID: $sessionID)
+                .onOpenURL { delegate.controller.openDocument($0) }
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1080, height: 640)
         .windowResizability(.contentMinSize)
         // The app restores its own tabs, locked, from bookmarks (AppController); the

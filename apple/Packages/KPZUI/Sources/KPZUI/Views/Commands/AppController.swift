@@ -215,8 +215,18 @@ public final class AppController {
         // A window already shows it, or one was requested and has not registered yet.
         if slots.values.contains(where: { $0.sessionID == session.id }) { return }
         if pending.contains(session.id) { return }
+        // A Finder event can arrive before the first window connects. Leave that
+        // session unclaimed so the first sync can give it a window.
+        guard let openWindowForSession else { return }
         pending.insert(session.id)
-        openWindowForSession?(session.id)
+        openWindowForSession(session.id)
+    }
+
+    /// Only accept local database documents, including files in provider folders.
+    public func openDocument(_ url: URL) {
+        guard !isTerminating, url.isFileURL, url.pathExtension.lowercased() == "kdbx",
+            !url.hasDirectoryPath else { return }
+        open(urls: [url])
     }
 
     /// Opens `urls` (each in its own tab; one already open selects its tab).

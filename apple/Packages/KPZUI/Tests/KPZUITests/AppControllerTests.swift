@@ -53,6 +53,34 @@ private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
 
 @MainActor
 @Suite struct AppControllerTests {
+    @Test func finderOpenBeforeFirstWindowAndWhileRunning() {
+        let test = TestApp()
+        let controller = AppController(app: test.app, defaults: test.defaults)
+        let windows = FakeWindows()
+        let first = fixtureURL(fastFixture)
+        controller.openDocument(first)
+        windows.connect(controller)
+        let welcome = windows.appear(controller)
+        #expect(controller.windowSessions == test.app.sessions.map { Optional($0.id) })
+        #expect(windows.shows[welcome] == .some(test.app.sessions.first?.id))
+        controller.openDocument(fixtureURL(binFixture))
+        controller.openDocument(first)
+        #expect(test.app.sessions.count == 2)
+        #expect(test.app.sessions.allSatisfy { $0.state == .locked })
+        #expect(windows.opened == [test.app.sessions.last?.id].compactMap { $0 })
+    }
+
+    @Test func finderAcceptsOnlyDatabaseFileURLs() throws {
+        let test = TestApp()
+        let controller = AppController(app: test.app, defaults: test.defaults)
+        controller.openDocument(try #require(URL(string: "https://example.invalid/test.kdbx")))
+        controller.openDocument(URL(fileURLWithPath: "/test.keyx"))
+        controller.openDocument(URL(fileURLWithPath: "/folder.kdbx", isDirectory: true))
+        #expect(test.app.sessions.isEmpty)
+        controller.openDocument(fixtureURL(fastFixture).deletingPathExtension().appendingPathExtension("KDBX"))
+        #expect(test.app.sessions.count == 1)
+    }
+
     @Test func welcomeWindowTakesTheFirstSessionAndNewWindowsTheRest() {
         let test = TestApp()
         let controller = AppController(app: test.app, defaults: test.defaults)

@@ -14,6 +14,11 @@ screenshots of personal data and actual databases out of reports.
   and [codes database](../tests/fixtures/gen_k41_chacha20_argon2id_pw_otp_refs.kdbx)
   into a fresh test folder outside the repo. Use the synthetic credentials in
   the [fixture manifest](../tests/fixtures/MANIFEST.md). Keep backups enabled.
+- [ ] **Finder.** Quit the app. Use **Open With → KeePassZero** on one copy.
+  Confirm its unlock screen appears. Open both copies together from Finder
+  while running and check there is one tab per file. Reopen the first with
+  an edit in progress and verify the draft survives. If you choose KeePassZero
+  as the [default app](MAC-GUIDE.md#open-edit-and-lock), test double-click too.
 - [ ] **Open and lock.** Open both copies, try an incorrect key, then unlock.
   Opening the same file selects its existing tab. Quit and reopen. Tabs return
   locked. Disable recents and verify they no longer return.

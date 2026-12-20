@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_225124_1797803484 Finder support for Mac databases
+
+- Register KeePassZero as an alternate editor for KDBX files. Finder opens
+  use the same bookmarks and tabs as File → Open, including when a file
+  arrives before the first window connects. Keep the user's default intact.
+- Check the document declaration in the exported installer. All 334 Swift
+  tests passed, including cold launch routing, multiple files and repeat opens.
+  Apple validated the internal 0.1 (3) installer and confirmed the build
+  is in beta testing for the existing group.
+
 ## 2026-12-20_211706_1797797826 Continuous graphical Nextcloud sync across accounts
 
 - Verified live edits, offline conflicts, three concurrent writers, notification

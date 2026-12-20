@@ -5,7 +5,13 @@ independent backup before trying a separate copy of personal data.
 
 ## Open, edit and lock
 
-Use Command-O to select a KDBX file. Provide the password and any required key
+Use Command-O to select a KDBX file, or in Finder right-click a `.kdbx` file
+and choose **Open With → KeePassZero**. To use KeePassZero for every double-click,
+select a database in Finder, press Command-I, choose KeePassZero under
+**Open with**, then click **Change All…** and confirm. Repeat with another
+app to switch back.
+
+Provide the password and any required key
 file. Keep a safe copy of that key file separately. Use Command-F to find an
 entry, Command-G and Shift-Command-G to move through matches, Command-C to copy
 its password and Command-L to lock the tab. Shift-Command-L locks all tabs.

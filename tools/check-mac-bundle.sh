@@ -63,6 +63,13 @@ for kind in app extension; do
 done
 check_paths "$app/Contents/Helpers/keepasszero-proxy"
 id=$(info "$app" CFBundleIdentifier)
+document=CFBundleDocumentTypes:0
+imported=UTImportedTypeDeclarations:0
+[[ $(info "$app" "$document:CFBundleTypeRole") == Editor ]] || fail "database role"
+[[ $(info "$app" "$document:LSHandlerRank") == Alternate ]] || fail "database handler rank"
+[[ $(info "$app" "$document:LSItemContentTypes:0") == org.keepass.kdbx ]] || fail "database type"
+[[ $(info "$app" "$imported:UTTypeIdentifier") == org.keepass.kdbx ]] || fail "imported type"
+[[ $(info "$app" "$imported:UTTypeTagSpecification:public.filename-extension:0") == kdbx ]] || fail "database extension"
 [[ -n "$id" && $(info "$extension" CFBundleIdentifier) == "$id.autofill" ]] || fail "extension ID"
 for key in CFBundleVersion CFBundleShortVersionString; do
     value=$(info "$app" "$key")
