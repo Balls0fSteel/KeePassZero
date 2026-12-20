@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the GTK reader on Linux. Only the packaging tool fetches the pinned
+# Build the GTK editor on Linux. Only the packaging tool fetches the pinned
 # AppImage runtime, and only if a local copy isn't supplied.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

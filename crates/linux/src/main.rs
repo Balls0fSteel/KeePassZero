@@ -1,4 +1,4 @@
-//! GTK desktop reader. All file access is read-only. AppImage and native builds use
+//! GTK desktop editor. AppImage and native builds use
 //! the same binary and the same vault API as the other desktop clients.
 #![forbid(unsafe_code)]
 
@@ -6,6 +6,8 @@
 mod desktop;
 #[cfg(target_os = "linux")]
 mod reader;
+#[cfg(target_os = "linux")]
+mod saving;
 
 #[cfg(target_os = "linux")]
 fn main() -> gtk4::glib::ExitCode {

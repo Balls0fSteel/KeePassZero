@@ -1,6 +1,6 @@
 # KeePassZero for Linux
 
-The GTK 4 preview opens **read-only** snapshots of local KDBX 3.1 and 4.x files.
+The GTK 4 preview edits existing local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
 Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). There is no Linux release yet.
 
 ## Run a local build
@@ -19,7 +19,7 @@ The builds were made on Debian 13. When FUSE mounting is unavailable, try
 `APPIMAGE_EXTRACT_AND_RUN=1 "./$app"`. This still requires the system libraries.
 The local checksums detect transfer errors. They do not authenticate a publisher.
 
-## Use the reader
+## Open and browse
 
 - Open a file with **Ctrl+O** or pass one local file when launching. Choosing
   another database locks the current one immediately, even if you cancel.
@@ -33,13 +33,72 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   update every second. Counter-based codes and protected custom fields are
   unavailable. Clipboard clearing after 30 seconds or on lock only applies
   while the app owns the copied item. Clipboard history tools may retain copies.
-- **Ctrl+L** locks. The reader also locks after five minutes without input in
+- **Ctrl+L** locks. The app also locks after five minutes without input in
   the window and listens for GTK screensaver and system login manager events.
   Desktop support varies. Lock manually before leaving. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
-- A synced file must be available locally. Lock and unlock to read changes.
-  The preview doesn't watch, merge, edit or save. It has no provider login,
-  browser integration, hardware key support or quick unlock.
+- Use a fully downloaded local copy in a synced folder. There is no provider
+  login, watch service, conflict-copy scan, hardware key, quick unlock or
+  browser integration in this preview.
+
+## Edit and save
+
+Double-click an entry or use **Ctrl+E**. Open different entries in separate
+windows. Use **Ctrl+N** for a new entry and **Ctrl+Shift+N** for a subgroup.
+Select a group first or the new item goes in the root. **F2** renames the
+selected group. Start with an existing database. New database creation,
+moving items and editing attachments or custom fields are still pending.
+
+Edit the standard fields. Passwords and other protected fields start blank.
+Leave these untouched to keep their values, type a replacement or explicitly
+select **Clear existing value**. Deleting an entry needs confirmation and
+uses the database's recycle-bin setting. Deletion can be permanent.
+
+**Ctrl+S** or **Save** submits one editor. Saving a 3.1 file requires explicit
+approval for conversion to 4.1. The previous format remains in the backup.
+When the editor reports weak derivation settings, saving retains them.
+
+- A private snapshot is encrypted and verified in the recovery folder.
+  A sibling temporary file is flushed, read back and checked against the
+  updated vault. The previous disk contents are backed up and checked before
+  atomic replacement. The app verifies the installed bytes before retiring
+  the pending copy.
+- If an outside writer changed the database, the editor tries one compatible
+  entry merge against the authenticated file. If the submitted fields would
+  be lost, the file is incompatible, a structural change conflicts or another
+  race occurs, compare the pending copy and the current file. A simultaneous
+  save can also leave a pending copy. Avoid concurrent writes. A writer that
+  ignores coordination can still race the final check and rename.
+- There is no background merge after save. Lock and unlock to read later
+  changes. Never delete provider-created conflict copies until compared.
+
+## Backups and recovery
+
+**Ctrl+R** or **Recover** locks the library and lists encrypted copies by
+time, type, database identifier and size. Unlock one with the credentials
+that protected that version, including any key file. Inspect it read-only
+and use **Save a Copy** to export to a **new filename** on a filesystem
+supporting hard links. An existing destination is never replaced. Reopen
+the export to edit it.
+
+The recovery folder is `$XDG_STATE_HOME/keepasszero/recovery` or
+`~/.local/state/keepasszero/recovery` by default. Keep it private, persistent
+and outside synced storage. Each canonical path has its own subfolder.
+The app retains ten rolling backups per path after successful rotation.
+Pending copies are separate and do not expire. Review them before removing
+unneeded copies. Moving a database changes its identifier.
+
+- **Discard** drops the editor's unsaved changes. Closing a changed editor,
+  locking or quitting normally attempts to keep each draft separately as
+  an encrypted KDBX 4.1 pending copy. A submitted save may finish after lock.
+  Refresh the recovery list if encryption was still running when you opened it.
+- A draft is not guaranteed. A crash before staging, encryption failure,
+  invalid input or unavailable storage can prevent it. The app locks even if
+  draft creation fails. If an ordinary save reports a storage problem and
+  leaves the form open, correct the problem and retry before closing.
+- Read-only and multiply linked files are refused for replacement. Keep
+  independent backups while testing. A recovery folder on the same disk
+  cannot protect against loss of the disk.
 
 ## Build and test
 

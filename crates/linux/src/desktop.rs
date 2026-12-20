@@ -7,7 +7,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod editor;
 mod library;
+mod recovery;
+use crate::saving::{self, Target};
+use editor::Editor;
 use library::Library;
 
 const IDLE: Duration = Duration::from_secs(300);
@@ -55,12 +59,29 @@ struct Desktop {
     key: RefCell<Option<PathBuf>>,
     pending: RefCell<Option<Arc<CancelToken>>>,
     library: RefCell<Option<Rc<Library>>>,
+    editors: RefCell<Vec<Rc<Editor>>>,
+    root: PathBuf,
+    busy: Cell<bool>,
+    notice: glib::WeakRef<gtk::Label>,
     last_event: Cell<Instant>,
     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
 }
 
 impl Desktop {
     fn launch(app: &gtk::Application, path: Option<PathBuf>) -> Rc<Self> {
+        Self::with_root(
+            app,
+            path,
+            std::env::var_os("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| glib::home_dir().join(".local/state"))
+                .join("keepasszero")
+                .join("recovery"),
+        )
+    }
+
+    fn with_root(app: &gtk::Application, path: Option<PathBuf>, root: PathBuf) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("KeePassZero")
@@ -74,6 +95,10 @@ impl Desktop {
             key: RefCell::default(),
             pending: RefCell::default(),
             library: RefCell::default(),
+            root,
+            editors: RefCell::default(),
+            busy: Cell::default(),
+            notice: glib::WeakRef::new(),
             last_event: Cell::new(Instant::now()),
             subscriptions: RefCell::default(),
         });
@@ -95,7 +120,7 @@ impl Desktop {
         desktop
     }
 
-    fn install_controls(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
+    fn track_activity(self: &Rc<Self>, win: &impl IsA<gtk::Widget>) {
         let events = gtk::EventControllerLegacy::new();
         events.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
@@ -114,7 +139,17 @@ impl Desktop {
             glib::Propagation::Proceed
         });
         win.add_controller(events);
+    }
+
+    fn install_controls(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
+        self.track_activity(win);
         for (name, shortcut) in [
+            ("new", "<Control>n"),
+            ("edit", "<Control>e"),
+            ("group", "<Control><Shift>n"),
+            ("rename", "F2"),
+            ("recover", "<Control>r"),
+            ("export", "<Control><Shift>s"),
             ("lock", "<Control>l"),
             ("open", "<Control>o"),
             ("find", "<Control>f"),
@@ -126,6 +161,9 @@ impl Desktop {
                 match name {
                     "lock" => ui.lock(),
                     "open" => ui.choose(None),
+                    "recover" => ui.recover(),
+                    "export" => ui.export(),
+                    "new" | "edit" | "group" | "rename" => ui.edit(name),
                     _ => {
                         if let Some(lib) = ui.library.borrow().as_ref() {
                             lib.search.grab_focus();
@@ -199,11 +237,12 @@ impl Desktop {
         });
     }
 
-    fn clear(&self) {
+    fn clear(self: &Rc<Self>) {
         if let Some(token) = self.pending.take() {
             token.cancel();
         }
         if let Some(lib) = self.library.take() {
+            self.close_editors(&lib);
             lib.clear();
         }
     }
@@ -310,6 +349,7 @@ impl Desktop {
         let open = gtk::Button::with_label("Open…");
         open.set_action_name(Some("win.open"));
         header.append(&open);
+        header.append(&action_button("Recover…", "win.recover"));
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         page.append(&header);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -323,7 +363,14 @@ impl Desktop {
         let title = label("KeePassZero", "title-1");
         title.set_halign(gtk::Align::Center);
         card.append(&title);
-        let subtitle = label("READ-ONLY PREVIEW", "eyebrow");
+        let subtitle = label(
+            if self.path.borrow().as_ref().is_some_and(|p| self.recovery_path(p)) {
+                "RECOVERY COPY · READ ONLY"
+            } else {
+                "LINUX PREVIEW"
+            },
+            "eyebrow",
+        );
         subtitle.set_halign(gtk::Align::Center);
         card.append(&subtitle);
         let path = self.path.borrow().clone();
@@ -380,10 +427,23 @@ impl Desktop {
             error.set_max_width_chars(38);
             card.append(&error);
         }
+        let notice = label("", "dim-label");
+        notice.set_max_width_chars(40);
+        notice.set_wrap(true);
+        notice.set_visible(false);
+        self.notice.set(Some(&notice));
+        card.append(&notice);
         page.append(&scroll(&card));
         win.set_child(Some(&page));
         if password.parent().is_some() {
             password.grab_focus();
+        }
+    }
+
+    fn notify_locked(&self, message: &str) {
+        if let Some(notice) = self.notice.upgrade() {
+            notice.set_text(message);
+            notice.set_visible(true);
         }
     }
 
@@ -415,7 +475,8 @@ impl Desktop {
                 Ok(reader) => {
                     if let Some(win) = ui.window.upgrade() {
                         ui.last_event.set(Instant::now());
-                        ui.library.replace(Some(Library::show(&win, reader)));
+                        let recovery = ui.recovery_path(&reader.source.path);
+                        ui.library.replace(Some(Library::show(&win, reader, recovery)));
                     }
                 }
                 Err(message) => ui.show_form(message),
@@ -429,4 +490,10 @@ fn basename(path: &std::path::Path) -> String {
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned()
+}
+
+fn action_button(title: &str, action: &str) -> gtk::Button {
+    let b = gtk::Button::with_label(title);
+    b.set_action_name(Some(action));
+    b
 }

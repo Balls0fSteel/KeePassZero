@@ -359,6 +359,8 @@ refusal, follows D4: we do not stand between the user and their own file (owner,
 
 ## D28: GTK 4 Linux reader and local AppImage previews
 
+The initial read-only scope is superseded by D29.
+
 The first Linux client uses the system GTK 4 through the MIT-licensed gtk4-rs
 bindings. It links the shared Rust vault directly. Linux builds are opt-in
 and open databases read-only. Keep Mac and Windows release gates separate.
@@ -372,3 +374,22 @@ review of notices, corresponding source and relinking materials before release.
 The owner chose GTK 4 and AppImage after the [Linux trial](work/done/linux-feasibility.md).
 This keeps a native desktop and reuses the tested engine without adding a new
 language bridge. Writes wait for end-to-end backup, verification and recovery tests.
+
+## D29: Linux editing and recovery
+
+The Linux preview can edit existing databases. Entry windows submit changes
+to private snapshots. Windows and Linux share the Rust desktop helpers for
+staging, field comparisons and exclusive recovery. The Linux client stores
+encrypted copies outside the database directory in private per-path state.
+Successful saves rotate ten previous versions. Pending drafts stay separate.
+
+Following D11, a changed source requires an authenticated merge before any
+replacement. The first Linux editor retries once for compatible entry edits.
+If a submitted value would disappear, a group or deletion conflicts, or a
+second writer wins again, preserve both copies for manual comparison. Open
+recovery copies read-only and export to a new filename to avoid replacing a
+newer version by mistake. Desktop lock closes editors even on draft failure.
+
+This keeps the GTK preview useful while provider timing, native desktops
+and uncoordinated writers still need [manual checks](LINUX-MANUAL-TESTS.md).
+Background reconciliation and direct provider access remain separate.

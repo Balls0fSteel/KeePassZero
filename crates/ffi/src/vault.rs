@@ -165,7 +165,7 @@ impl State {
     /// Copy `from`'s hardware-key state (device, base parts, composite fingerprint, open
     /// proof and whether it was checked) into this state. Not the composite key (the caller
     /// sets the one that fits) and not the transformed keys.
-    #[cfg(feature = "windows-ui")]
+    #[cfg(feature = "desktop-edit")]
     fn carry_hw(&mut self, from: &State) {
         let Some(h) = &from.hw else { return };
         for (slot, _) in [Slot::BaseA, Slot::BaseB].into_iter().zip(0..h.parts) {
@@ -330,7 +330,7 @@ impl Vault {
         })
     }
 
-    /// Rebase a private Windows edit on authenticated disk contents. Keep the
+    /// Rebase a private desktop edit on authenticated disk contents. Keep the
     /// disk header (including KDF settings and unknown records) and use the same
     /// two-direction compatibility checks as reconcile_file. Neither input is
     /// mutated. The flag says whether the incoming disk copy lacks local
@@ -345,7 +345,7 @@ impl Vault {
     /// the hardware-key state of this vault (device, base parts, open proof and whether
     /// it was checked) and the fingerprint of the incoming file's KDF, so saving it is
     /// exactly like saving this vault: only the same device can write the file (D18).
-    #[cfg(feature = "windows-ui")]
+    #[cfg(feature = "desktop-edit")]
     pub fn merged_for_save(&self, bytes: &[u8], now_unix: i64) -> Result<(Arc<Self>, bool), VaultError> {
         let now = timestamp(now_unix)?;
         let (key, cached, _) = self.key_for(bytes)?;
@@ -383,7 +383,27 @@ impl Vault {
         })
     }
 
-    /// Isolate a Windows save from the visible vault. Only credential-based
+    /// Reopen a just-upgraded file using the existing credentials, adopting
+    /// its converted KDBX 4 header and attachment layout. Like a normal open,
+    /// this authenticates the new file without relying on a cached key.
+    #[cfg(feature = "desktop-edit")]
+    pub fn reopen_verified(&self, bytes: &[u8]) -> Result<Arc<Self>, VaultError> {
+        let key = self.with(|s| {
+            if s.hw.is_some() || !s.composite_checked || s.key_empty {
+                return Err(VaultError::Unsupported);
+            }
+            Ok(s.composite())
+        })?;
+        let opened = kpz_core::Vault::open_with_cache(bytes, &key, &[], None)?;
+        self.with(|s| {
+            s.vault
+                .verify_opened(&opened.vault)
+                .map_err(|_| VaultError::SaveFailed)
+        })?;
+        Ok(Self::new(State::opened(opened, &key, UnlockPath::Credentials)))
+    }
+
+    /// Isolate a desktop save from the visible vault. Only credential-based
     /// sessions with a checked composite can start an independent write.
     ///
     /// **Hardware-key vaults** get a snapshot that saves exactly like this vault: the
@@ -397,7 +417,7 @@ impl Vault {
     /// snapshot of a vault made in this session and never saved has no proof yet; its
     /// first save defines it, in the snapshot only. This vault is never touched by what
     /// the snapshot does, so a failed save or credential change is undone by dropping it.
-    #[cfg(feature = "windows-ui")]
+    #[cfg(feature = "desktop-edit")]
     pub fn edit_snapshot(&self) -> Result<Arc<Self>, VaultError> {
         self.with(|s| {
             if s.key_empty || !s.composite_checked {

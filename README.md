@@ -11,8 +11,9 @@ The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified 
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
 
-The [Linux GTK 4 preview](docs/LINUX.md) opens databases read-only. Local AppImage
-builds for ARM64 and x86-64 require system GTK 4.10 or later. See the
+The [Linux GTK 4 preview](docs/LINUX.md) edits existing databases with verified saves,
+encrypted backups and recovery. Local AppImages for ARM64 and x86-64 require
+system GTK 4.10 or later. Start with disposable copies and follow the
 [Linux test checklist](docs/LINUX-MANUAL-TESTS.md).
 
 ## What it will be

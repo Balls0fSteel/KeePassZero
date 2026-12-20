@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_141625_1797772585 Linux editing, backups and recovery
+
+- Added independent entry editors, group creation and renaming, verified saves,
+  encrypted drafts, rolling backups and exclusive recovery in the [GTK client](docs/LINUX.md).
+  The desktop clients share snapshot, merge, staging and recovery helpers.
+- Confirmed a second edit after KDBX 3.1 conversion by reopening the verified
+  4.1 file with the existing credentials. Fixed focus loss in closing editors.
+- Made the portable Windows watcher test exercise a definite timestamp change.
+  Equal-metadata replacements retain their separate content-probe test.
+- Exercised both [Linux builds](docs/work/linux.md) through recovery and proved
+  static CLI builds for both architectures. Recorded the [combined terminal plan](docs/work/static-terminal.md).
+
 ## 2026-12-20_135441_1797771281 Linux GTK 4 reader and AppImage builds
 
 - Added an opt-in [Linux preview](docs/LINUX.md) with password and key-file

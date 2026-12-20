@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_135441_1797771281
+Updated: 2026-12-20_141625_1797772585
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -80,9 +80,9 @@ Mac 1.0 remains separate.
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
-The [Linux GTK reader](docs/work/linux.md) has local read-only AppImages.
-Next run the [manual checks](docs/LINUX-MANUAL-TESTS.md) on clean desktops and
-prove safe editing and recovery separately from the Mac and Windows release.
+The [Linux editor](docs/work/linux.md) has local AppImages with verified saves and recovery.
+Run [desktop and sync trials](docs/LINUX-MANUAL-TESTS.md) before daily use.
+The [static CLI and TUI plan](docs/work/static-terminal.md) starts with a proven CLI-only build.
 
 ## Open design items
 
@@ -93,6 +93,9 @@ M5; the provider tests in the backlog item are the hand checks), installing the 
 sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
+
+- Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.
+  Lint each native UI on its target. The portable Windows tests run on Linux.
 
 - Windows native tests have not run since `92bc928`: keyed snapshots and the second-pass
   review fixes (R13 to R21) were checked on the Mac only (unit tests, and Clippy for the

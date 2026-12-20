@@ -64,6 +64,8 @@
 mod browser;
 mod cancel;
 mod command;
+#[cfg(feature = "desktop-edit")]
+pub mod desktop;
 mod error;
 mod hwkey;
 mod locked;

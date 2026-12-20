@@ -18,7 +18,8 @@ path = "src/bin/uniffi-bindgen-swift.rs"
 required-features = ["bindgen"]
 
 [features]
-windows-ui = ["dep:kpz-store", "dep:getrandom", "dep:serde_json"]
+desktop-edit = ["dep:kpz-store", "dep:getrandom"]
+windows-ui = ["desktop-edit", "dep:serde_json"]
 # The Swift binding generator (clap, cargo_metadata, askama, ...): only for the bin, never
 # linked into the library the apps ship.
 bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]

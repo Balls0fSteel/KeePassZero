@@ -3,14 +3,15 @@ use crate::reader::matches;
 use zeroize::Zeroizing;
 
 pub(super) struct Library {
-    reader: Reader,
+    pub(super) reader: Reader,
+    pub(super) recovery: bool,
     pub(super) search: gtk::SearchEntry,
     groups: gtk::ListBox,
     visible: RefCell<Vec<usize>>,
     titles: gtk::StringList,
     selection: gtk::SingleSelection,
     detail: gtk::Box,
-    status: gtk::Label,
+    pub(super) status: gtk::Label,
     count: gtk::Label,
     otp: gtk::Label,
     remaining: gtk::Label,
@@ -72,10 +73,11 @@ fn entries(selection: &gtk::SingleSelection) -> gtk::ListView {
 }
 
 impl Library {
-    pub(super) fn show(win: &gtk::ApplicationWindow, reader: Reader) -> Rc<Self> {
+    pub(super) fn show(win: &gtk::ApplicationWindow, reader: Reader, recovery: bool) -> Rc<Self> {
         let titles = gtk::StringList::new(&[]);
         let lib = Rc::new(Self {
             reader,
+            recovery,
             search: gtk::SearchEntry::new(),
             groups: gtk::ListBox::new(),
             visible: RefCell::default(),
@@ -94,7 +96,17 @@ impl Library {
         let open = gtk::Button::with_label("Open…");
         open.set_action_name(Some("win.open"));
         toolbar.append(&open);
-        toolbar.append(&label("READ ONLY", "eyebrow"));
+        toolbar.append(&action_button("Recover…", "win.recover"));
+        if recovery {
+            toolbar.append(&label("READ ONLY", "eyebrow"));
+            let export = action_button("Save a Copy…", "win.export");
+            export.add_css_class("suggested-action");
+            toolbar.append(&export);
+        } else {
+            let new = action_button("New Entry", "win.new");
+            new.add_css_class("suggested-action");
+            toolbar.append(&new);
+        }
         lib.search.set_hexpand(true);
         lib.search
             .set_placeholder_text(Some("Search titles, usernames, URLs and tags"));
@@ -117,9 +129,28 @@ impl Library {
         lib.groups.select_row(lib.groups.row_at_index(0).as_ref());
         let sidebar = scroll(&lib.groups);
         sidebar.set_width_request(195);
-        body.append(&sidebar);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        column.append(&sidebar);
+        if !recovery {
+            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            pad(&buttons, 6);
+            buttons.append(&action_button("+ Group", "win.group"));
+            buttons.append(&action_button("Rename", "win.rename"));
+            column.append(&buttons);
+        }
+        body.append(&column);
         body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        let list = scroll(&entries(&lib.selection));
+        let rows = entries(&lib.selection);
+        if !recovery {
+            let weak = lib.selection.downgrade();
+            rows.connect_activate(move |view, i| {
+                if let Some(selection) = weak.upgrade() {
+                    selection.set_selected(i);
+                    let _ = view.activate_action("win.edit", None);
+                }
+            });
+        }
+        let list = scroll(&rows);
         list.set_width_request(225);
         list.set_hexpand(true);
         body.append(&list);
@@ -135,6 +166,8 @@ impl Library {
         pad(&footer, 9);
         lib.count.set_hexpand(true);
         footer.append(&lib.count);
+        lib.status.set_wrap(true);
+        lib.status.set_max_width_chars(64);
         footer.append(&lib.status);
         page.append(&footer);
         let weak = Rc::downgrade(&lib);
@@ -202,6 +235,35 @@ impl Library {
         self.details();
     }
 
+    pub(super) fn select(&self, id: &str) {
+        if let Some(i) = self
+            .visible
+            .borrow()
+            .iter()
+            .position(|i| self.reader.entries.get(*i).is_some_and(|row| row.id == id))
+        {
+            self.selection.set_selected(i as u32);
+        }
+    }
+
+    pub(super) fn target(&self, action: &str) -> Option<Target> {
+        if self.recovery {
+            return None;
+        }
+        let selected = self.groups.selected_row()?.index();
+        let group = usize::try_from(selected - 2)
+            .ok()
+            .and_then(|i| self.reader.groups.get(i));
+        let parent = group.or_else(|| self.reader.groups.first())?.id.clone();
+        match action {
+            "new" => Some(Target::New(parent)),
+            "edit" => Some(Target::Entry(self.row()?.id.clone())),
+            "group" => Some(Target::NewGroup(parent)),
+            "rename" => Some(Target::Group(group?.id.clone())),
+            _ => None,
+        }
+    }
+
     fn row(&self) -> Option<&kpz_ffi::EntrySummary> {
         let index = *self.visible.borrow().get(self.selection.selected() as usize)?;
         self.reader.entries.get(index)
@@ -225,8 +287,12 @@ impl Library {
             self.detail.append(&label("Entry unavailable", "error"));
             return;
         };
-        self.detail
-            .append(&fields_label(&entry.group_path.join("  /  "), "dim-label"));
+        let section = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        section.append(&fields_label(&entry.group_path.join("  /  "), "dim-label"));
+        if !self.recovery {
+            section.append(&action_button("Edit", "win.edit"));
+        }
+        self.detail.append(&section);
         self.detail.append(&fields_label(
             entry
                 .title
@@ -412,6 +478,114 @@ mod tests {
         None
     }
 
+    fn exercise_editors(app: &gtk::Application) -> Result<(), &'static str> {
+        use crate::saving::tests::{Scratch, read};
+        let s = Scratch::new()?;
+        let ui = Desktop::with_root(app, Some(s.db.clone()), s.root.clone());
+        let win = ui.window.upgrade().ok_or("no window")?;
+        let unlock = || -> Result<(), &'static str> {
+            let entry = find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).ok_or("no password field")?;
+            entry.set_text("demopass");
+            entry.emit_by_name::<()>("activate", &[]);
+            until(|| ui.pending.borrow().is_none());
+            assert!(ui.library.borrow().is_some());
+            Ok(())
+        };
+        let open = |action: &str| -> Result<gtk::Window, &'static str> {
+            win.lookup_action(action).ok_or("missing action")?.activate(None);
+            ui.editors
+                .borrow()
+                .last()
+                .map(|e| e.win.clone())
+                .ok_or("no editor")
+        };
+        let input = |w: &gtk::Window| find::<gtk::Entry>(w.upcast_ref(), &|_| true).ok_or("no title entry");
+        let save = |w: &gtk::Window| -> Result<(), &'static str> {
+            find::<gtk::Button>(w.upcast_ref(), &|b| b.label().as_deref() == Some("Save"))
+                .ok_or("no Save")?
+                .emit_clicked();
+            assert!(ui.busy.get());
+            Ok(())
+        };
+        unlock()?;
+        let first = open("edit")?;
+        input(&first)?.set_text("first draft");
+        let second = open("new")?;
+        assert!(ui.editors.borrow().len() == 2);
+        input(&second)?.set_text("second record");
+        save(&second)?;
+        until(|| !ui.busy.get());
+        assert!(ui.editors.borrow().len() == 1 && input(&first)?.text() == "first draft");
+        save(&first)?;
+        until(|| !ui.busy.get());
+        assert!(ui.editors.borrow().is_empty());
+        let disk = read(&s.db)?;
+        for name in ["first draft", "second record"] {
+            assert!(disk.entries.iter().any(|e| e.title.as_deref() == Some(name)));
+        }
+        let editor = open("edit")?;
+        let secret =
+            find::<gtk::PasswordEntry>(editor.upcast_ref(), &|_| true).ok_or("no password editor")?;
+        assert!(secret.text().is_empty());
+        secret.set_text("new password");
+        ui.lock();
+        assert!(ui.library.borrow().is_none() && ui.editors.borrow().is_empty());
+        assert!(secret.text().is_empty() && !editor.is_visible());
+        until(|| ui.notice.upgrade().is_some_and(|n| n.text() == saving::DRAFT));
+        assert!(read(&s.db)?.source.identity == disk.source.identity);
+        ui.recover();
+        let pending = || {
+            find::<gtk::Button>(win.upcast_ref(), &|b| {
+                b.label().is_some_and(|l| l.contains("Pending edit"))
+            })
+        };
+        until(|| pending().is_some());
+        pending().ok_or("no pending copy")?.emit_clicked();
+        unlock()?;
+        ui.edit("edit");
+        assert!(ui.editors.borrow().is_empty());
+        assert!(ui.library.borrow().as_ref().is_some_and(|l| l.recovery));
+        ui.path.replace(Some(s.db.clone()));
+        ui.lock();
+        unlock()?;
+        let third = open("edit")?;
+        input(&third)?.set_text("saved before lock");
+        save(&third)?;
+        ui.lock();
+        until(|| !ui.busy.get());
+        assert!(ui.library.borrow().is_none() && !third.is_visible());
+        assert!(
+            read(&s.db)?
+                .entries
+                .iter()
+                .any(|e| e.title.as_deref() == Some("saved before lock"))
+        );
+        unlock()?;
+        let blocked = open("edit")?;
+        input(&blocked)?.set_text("cannot encrypt");
+        ui.library
+            .borrow()
+            .as_ref()
+            .ok_or("missing session")?
+            .reader
+            .vault
+            .lock();
+        find::<gtk::Button>(blocked.upcast_ref(), &|b| b.label().as_deref() == Some("Save"))
+            .ok_or("no Save")?
+            .emit_clicked();
+        assert!(!blocked.is_visible() && ui.library.borrow().is_none() && ui.editors.borrow().is_empty());
+        unlock()?;
+        let last = open("edit")?;
+        input(&last)?.set_text("unsaved");
+        std::fs::rename(&s.root, s.root.with_extension("moved")).map_err(|_| "move")?;
+        std::fs::write(&s.root, b"blocked").map_err(|_| "block")?;
+        ui.lock();
+        until(|| ui.notice.upgrade().is_some_and(|n| n.text() == saving::LOST));
+        assert!(!last.is_visible() && ui.editors.borrow().is_empty() && ui.library.borrow().is_none());
+        win.close();
+        Ok(())
+    }
+
     #[test]
     fn gtk_reader_lifecycle() -> Result<(), &'static str> {
         gtk::init().map_err(|_| "Run under xvfb-run")?;
@@ -420,6 +594,7 @@ mod tests {
             .build();
         app.register(gio::Cancellable::NONE)
             .map_err(|_| "registration failed")?;
+        exercise_editors(&app)?;
         let ui = Desktop::launch(&app, Some(fixture(FAST)));
         let win = ui.window.upgrade().ok_or("window missing")?;
         let submit = |password: &str| -> Result<(), &'static str> {

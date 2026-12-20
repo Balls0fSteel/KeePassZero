@@ -1,6 +1,6 @@
 [package]
 name = "kpz-linux"
-description = "KeePassZero GTK 4 desktop reader"
+description = "KeePassZero GTK 4 desktop editor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,7 @@ linux-ui = ["dep:gtk4", "dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.10.3", features = ["v4_10"], optional = true }
-kpz-ffi = { path = "../ffi", optional = true }
+kpz-ffi = { path = "../ffi", features = ["desktop-edit"], optional = true }
 kpz-store = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 

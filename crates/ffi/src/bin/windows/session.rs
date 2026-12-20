@@ -33,7 +33,7 @@ pub fn clipboard() -> Duration {
 
 type Result<T> = std::result::Result<T, &'static str>;
 const READ_ERROR: &str = "Cannot read this file. Check access, size and offline availability.";
-pub const DB_LIMIT: u64 = 512 << 20;
+pub use kpz_ffi::desktop::DB_LIMIT;
 pub const KEY_LIMIT: u64 = 16 << 20;
 
 pub fn read(path: &Path, limit: u64) -> Result<SecretBytes> {

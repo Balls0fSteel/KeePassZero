@@ -3,13 +3,15 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-const DB_LIMIT: u64 = 512 << 20;
+use crate::saving::Source;
+use kpz_ffi::desktop::DB_LIMIT;
 const KEY_LIMIT: u64 = 16 << 20;
 const READ_ERROR: &str = "Cannot read the database. Check access, size and offline availability.";
 const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
 const UNLOCK_ERROR: &str = "Cannot unlock. Check your password, key file and database.";
 
 pub struct Reader {
+    pub source: Source,
     pub vault: Arc<Vault>,
     pub groups: Vec<GroupInfo>,
     pub entries: Vec<EntrySummary>,
@@ -40,6 +42,14 @@ fn read_key(path: &Path) -> Result<SecretBytes, &'static str> {
     Ok(bytes)
 }
 
+pub fn check_cost(bytes: &[u8]) -> Result<(), &'static str> {
+    let cost = kpz_ffi::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
+    if cost.unusual || cost.memory_bytes > 512 << 20 {
+        return Err("Key derivation exceeds this preview’s limits.");
+    }
+    Ok(())
+}
+
 impl Reader {
     /// Runs on a worker. No path, library error or database value crosses the error boundary.
     pub fn open(
@@ -51,11 +61,11 @@ impl Reader {
         if token.is_cancelled() || !path.is_file() {
             return Err(READ_ERROR);
         }
-        let loaded = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| READ_ERROR)?;
-        let cost = kpz_ffi::kdf_cost_slice(&loaded.bytes).map_err(|_| "Cannot read the KDBX header.")?;
-        if cost.unusual || cost.memory_bytes > 512 << 20 {
-            return Err("Key derivation exceeds this preview’s limits.");
-        }
+        let requested = path.to_owned();
+        let path = path.canonicalize().map_err(|_| READ_ERROR)?;
+        let digest = kpz_store::path_digest(&path).map_err(|_| READ_ERROR)?;
+        let loaded = kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
+        check_cost(&loaded.bytes)?;
         let key_file = key.map(read_key).transpose()?;
         let password = (!password.is_empty() || key_file.is_none()).then_some(password);
         let vault = Vault::open(
@@ -64,14 +74,27 @@ impl Reader {
             Some(token.clone()),
         )
         .map_err(|_| UNLOCK_ERROR)?;
+        if token.is_cancelled() {
+            return Err(UNLOCK_ERROR);
+        }
+        Self::from_vault(
+            vault,
+            Source {
+                identity: loaded.identity,
+                requested,
+                path,
+                digest,
+            },
+        )
+    }
+
+    pub fn from_vault(vault: Arc<Vault>, source: Source) -> Result<Self, &'static str> {
         let mut reader = Self {
+            source,
             vault,
             groups: Vec::new(),
             entries: Vec::new(),
         };
-        if token.is_cancelled() {
-            return Err(UNLOCK_ERROR);
-        }
         reader.groups = reader.vault.groups().map_err(|_| UNLOCK_ERROR)?;
         reader.groups.retain(|g| !g.in_recycle_bin && !g.is_recycle_bin);
         reader.entries = reader
