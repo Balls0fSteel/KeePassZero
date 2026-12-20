@@ -114,6 +114,8 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   `apple/Config/Local.xcconfig` and the keychain, never in tracked files. The tracked
   project must build with the values from `Local.xcconfig.example`.
 - **Clock:** tracked files do not name the time zone of the project clock or a machine path.
+  Use `TZ=UTC git commit` and `TZ=UTC git tag` for Git metadata. Keep the existing
+  project clock for tracking entries. Omit temporary worktree IDs from merge messages.
 - Before committing, review the staged diff, filenames, commit message and Git identities.
   `tools/privacy-check.sh` runs as a pre-commit, commit-msg and pre-push hook once enabled
   (`git config core.hooksPath tools/githooks`); it is a net under the review, not a

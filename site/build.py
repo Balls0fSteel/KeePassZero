@@ -4,7 +4,7 @@
     python3 site/build.py --offline --repo example/KeePassZero     # local preview, no network
     GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=... python3 site/build.py   # as the workflow does
 
-The sources hold no account name or site URL. They hold placeholders, which this script fills:
+The donation links are fixed. This script fills repository and site placeholders:
 {{REPO}} owner/name, {{REPO_URL}}, {{SITE_URL}} (with trailing slash), {{RELEASES_URL}},
 {{VERSION}} (newest release, or "<version>"), {{HEADER}} and {{FOOTER}} (site/partials).
 The block <!-- build:release -->...<!-- /build:release --> of download.html is replaced by the
@@ -25,7 +25,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 SITE = Path(__file__).resolve().parent
-SKIP = {"build.py", "test_build.py", "partials", "__pycache__"}
+PUBLIC_FILES = (
+    "index.html", "download.html", "privacy.html", "support.html", "donate.html", "404.html",
+    "css/style.css", "img/favicon.png", "img/icon-128.png", "img/icon-512.png",
+)
 ASSET_RE = re.compile(r"^keepasszero-(windows|proxy)-(.+)-(x64|arm64)\.exe$")
 PLACEHOLDER_RE = re.compile(r"\{\{[^}]*\}\}")
 BLOCK_RE = re.compile(r"<!-- build:release -->.*?<!-- /build:release -->", re.S)
@@ -127,6 +130,11 @@ def render(text: str, values: dict, header: str, footer: str, page: str,
 
 
 def build(out: Path, repo: str, releases: list | None) -> None:
+    # Local drafts and metadata must never enter a Pages deployment.
+    for name in (*PUBLIC_FILES, "partials/header.html", "partials/footer.html"):
+        src = SITE / name
+        if not src.is_file() or src.resolve() != src:
+            raise BuildError(f"Missing or linked site input: {name}")
     values = urls(repo)
     header = (SITE / "partials/header.html").read_text(encoding="utf-8")
     footer = (SITE / "partials/footer.html").read_text(encoding="utf-8")
@@ -134,10 +142,9 @@ def build(out: Path, repo: str, releases: list | None) -> None:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    for src in sorted(SITE.rglob("*")):
-        rel = src.relative_to(SITE)
-        if rel.parts[0] in SKIP or src.is_dir():
-            continue
+    for name in PUBLIC_FILES:
+        src = SITE / name
+        rel = Path(name)
         dst = out / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.suffix == ".html":

@@ -26,6 +26,7 @@ export KPZ_BROWSER_GROUP="${KPZ_BROWSER_GROUP:-}"
 profile_flag=()
 profile_dir=debug
 if [[ "${CONFIGURATION:-Debug}" == "Release" ]]; then
+    source tools/apple-release-flags.sh
     profile_flag=(--release)
     profile_dir=release
 fi

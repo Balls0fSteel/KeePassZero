@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_093015_1797755415 Release privacy review
+
+- Removed unrelated project references and temporary branch identifiers from
+  unpublished history. Updated revision links and normalized Git dates to UTC.
+  The public licence and website histories are unchanged.
+- Remapped Rust build paths for Apple releases. The bundle check rejected the
+  old internal export and passed a fresh universal archive.
+- Tightened local file checks and restricted website and Windows artifact
+  contents. See the [review and release checks](docs/work/done/release-privacy.md).
+
 ## 2026-12-20_091405_1797754445: Website live and linked from the Mac draft
 
 - Published just the website on a separate GitHub Pages branch. Verified the

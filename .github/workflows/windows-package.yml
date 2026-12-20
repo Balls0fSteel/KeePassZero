@@ -40,5 +40,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: keepasszero-windows-dist
-          path: dist/
+          path: |
+            dist/keepasszero-windows-*.exe
+            dist/keepasszero-proxy-*.exe
+            dist/SHA256SUMS
+            dist/LICENSE.md
+            dist/THIRD-PARTY-NOTICES.md
+            dist/store/KeePassZero-*.msix
+            dist/store/KeePassZero-*.msixbundle
           if-no-files-found: error

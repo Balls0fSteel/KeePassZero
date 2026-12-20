@@ -111,10 +111,12 @@ scan() {
 # check_names CONTEXT FILE: FILE holds one path per line
 check_names() {
   [ -s "$2" ] || return 0
-  grep -E '\.(kdbx|kdb|key|keyx)$' "$2" | grep -v '^tests/fixtures/' | sed 's/$/:/' >"$tmp/bad"
+  grep -Ei '\.(kdbx|kdb|key|keyx)(\..*)?$' "$2" | grep -v '^tests/fixtures/' | sed 's/$/:/' >"$tmp/bad"
   [ -s "$tmp/bad" ] && finding "$1" 'database or key file outside tests/fixtures/' "$tmp/bad"
-  grep -E '(^|/)(Local\.xcconfig|\.DS_Store|\.env(\.[^/]*)?)$|(^|/)xcuserdata/|\.(mobileprovision|provisionprofile|p12|p8|cer|certSigningRequest|xcuserstate)$' \
-    "$2" | sed 's/$/:/' >"$tmp/bad"
+  grep -Ei -e '(^|/)(Local\.xcconfig(\.[^/]*)?|\.DS_Store|\.env(\.[^/]*)?)$' \
+    -e '(^|/)xcuserdata/|\.(xcarchive|dSYM)/|^packaging/windows/[^/]+\.local\.' \
+    -e '\.(mobileprovision|provisionprofile|p12|p8|pfx|pem|cer|certSigningRequest|keychain-db|pkg|pdb|xcuserstate)$' \
+    "$2" | grep -Fvx 'apple/Config/Local.xcconfig.example' | sed 's/$/:/' >"$tmp/bad"
   [ -s "$tmp/bad" ] && finding "$1" 'local or signing file' "$tmp/bad"
   sed 's/^/file name:/' "$2" >"$tmp/namelines"
   scan "$1" "$tmp/namelines"
@@ -152,7 +154,6 @@ check_staged() {
     git var GIT_COMMITTER_IDENT 2>/dev/null
   } | sed -e 's/ [0-9]* [-+][0-9]*$//' -e 's/^/identity:/' | sort -u >"$tmp/ident"
   scan_local 'staged' "$tmp/ident"
-  echo "privacy-check: committing as $(sed 's/^identity://' "$tmp/ident" | tr '\n' ' ')" >&2
 }
 
 check_commit() {

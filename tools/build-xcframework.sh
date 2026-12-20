@@ -60,10 +60,13 @@ done
 
 start=$SECONDS
 
-for t in "${targets[@]}"; do
-    echo "==> kpz-ffi for $t"
-    nice -n 19 cargo build --quiet --package kpz-ffi --lib --release --target "$t"
-done
+(
+    source tools/apple-release-flags.sh
+    for t in "${targets[@]}"; do
+        echo "==> kpz-ffi for $t"
+        nice -n 19 cargo build --quiet --package kpz-ffi --lib --release --target "$t"
+    done
+)
 
 echo "==> Swift bindings"
 nice -n 19 cargo build --quiet --package kpz-ffi --features bindgen --bin uniffi-bindgen-swift

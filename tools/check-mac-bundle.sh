@@ -10,6 +10,17 @@ scratch=$(mktemp -d)
 trap 'rm -f "$scratch/app" "$scratch/extension" "$scratch/profile"; rmdir "$scratch"' EXIT
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
 info() { plist "$1/Contents/Info.plist" "$2"; }
+check_paths() {
+    local result
+    [[ -x "$1" ]] || fail "missing executable"
+    if LC_ALL=C grep -aFq -e '/Users/' -e '/Volumes/' -e '/var/folders/' \
+        -e "$HOME/" -e "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/" "$1"; then
+        fail "private build path in executable"
+    else
+        result=$?
+        [[ $result == 1 ]] || fail "could not scan executable"
+    fi
+}
 # Xcode export can leave a valid development signature on a resource
 # bundle. Verify the actual signing leaf against the enclosing profile.
 check_internal_signing() {
@@ -37,7 +48,7 @@ for kind in app extension; do
     [[ -d "$bundle" ]] || fail "missing $kind"
     codesign --verify --strict "$bundle" 2>/dev/null || fail "$kind signature"
     executable="$bundle/Contents/MacOS/$(info "$bundle" CFBundleExecutable)"
-    [[ -x "$executable" ]] || fail "$kind executable"
+    check_paths "$executable"
     archs=" $(lipo -archs "$executable") "
     [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]] || fail "$kind architectures"
     codesign -d --entitlements :- "$bundle" >"$scratch/$kind" 2>/dev/null || fail "$kind entitlements"
@@ -50,6 +61,7 @@ for kind in app extension; do
         if [[ $1 == --internal ]]; then check_internal_signing "$bundle" "$kind"; fi
     fi
 done
+check_paths "$app/Contents/Helpers/keepasszero-proxy"
 id=$(info "$app" CFBundleIdentifier)
 [[ -n "$id" && $(info "$extension" CFBundleIdentifier) == "$id.autofill" ]] || fail "extension ID"
 for key in CFBundleVersion CFBundleShortVersionString; do

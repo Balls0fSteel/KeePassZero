@@ -12,7 +12,8 @@ How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
 beside it, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
 all of them) and `dist/store/` (MSIX per architecture, optional bundle; each MSIX also carries
 `LICENSE.md` and `THIRD-PARTY-NOTICES.md` beside `KeePassZero.exe`). The `windows-package.yml` workflow does the same
-on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
+on `v*` tags and manual runs. Its artifact includes only matching packages, executables,
+notices and checksums from `dist/`.
 
 ## Before either release
 
@@ -23,6 +24,9 @@ on `v*` tags and manual runs and uploads `dist/` as a workflow artifact.
       since its "Reconciled on" date (`cargo tree -e normal` per artifact and target), and
       `cargo deny check` and `cargo audit` are clean or each finding is recorded in `deny.toml`.
 - [ ] A packaged build from a clean checkout started and unlocked the demo database.
+- [ ] Check the actual release files against `SHA256SUMS`. Inspect both clients and
+      proxies for private paths and debug references. Keep Store identity metadata
+      and packages out of the portable downloads.
 
 - [ ] Edition checks (D25), on a test machine with synthetic data
   - install the portable edition first, then the Store edition, and on a clean machine

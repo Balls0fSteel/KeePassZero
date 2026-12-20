@@ -71,6 +71,9 @@ signing metadata, account details and test logs outside Git.
 - [ ] Freeze version and build number across both targets. Archive with production
   signing and validate in Xcode. Check identifiers, profiles, entitlements,
   supported architectures, app icon and embedded extension. No debug permissions.
+- [ ] Rebuild the XCFramework and archive from the reviewed revision. Run the
+  bundle check on the exported app, including the private path scan. Keep the
+  archive, symbols and installer out of the source release.
 - [x] Verify GitHub Pages links for marketing, support and privacy on the Mac
   draft and the marketing and privacy links on TestFlight.
 - [ ] Review public seller identity and the support contact route before submission.

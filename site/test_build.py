@@ -1,7 +1,9 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import build
 
@@ -24,6 +26,28 @@ def built(releases):
 
 
 class Tests(unittest.TestCase):
+    def test_only_reviewed_files_are_published(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            site = root / "site"
+            out = root / "out"
+            for name in (*build.PUBLIC_FILES, "partials/header.html", "partials/footer.html"):
+                (site / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(build.SITE / name, site / name)
+            (site / "draft.html").write_text("draft")
+            (site / "img/extra.png").write_bytes(b"draft")
+            with patch.object(build, "SITE", site):
+                build.build(out, "example/KeePassZero", [])
+                self.assertEqual({p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()},
+                                 {*build.PUBLIC_FILES, ".nojekyll"})
+
+    def test_linked_inputs_are_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "index.html").symlink_to(build.SITE / "index.html")
+            with patch.object(build, "SITE", root), self.assertRaisesRegex(build.BuildError, "index.html"):
+                build.build(root / "out", "example/KeePassZero", [])
+
     def test_urls(self):
         u = build.urls("Ann/Proj")
         self.assertEqual(u["SITE_URL"], "https://ann.github.io/Proj/")

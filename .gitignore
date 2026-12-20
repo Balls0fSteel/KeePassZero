@@ -4,6 +4,10 @@
 *.kdb
 *.key
 *.keyx
+*.kdbx.*
+*.kdb.*
+*.key.*
+*.keyx.*
 !/tests/fixtures/**/*.kdbx
 !/tests/fixtures/**/*.kdb
 !/tests/fixtures/**/*.key
@@ -11,13 +15,21 @@
 
 # Signing and credentials (local only)
 Local.xcconfig
-/apple/Config/Local.xcconfig
+Local.xcconfig.*
+!/apple/Config/Local.xcconfig.example
 *.mobileprovision
 *.provisionprofile
 *.p12
 *.p8
 *.cer
 *.certSigningRequest
+*.xcarchive/
+*.pkg
+*.pfx
+*.pem
+*.keychain-db
+*.dSYM/
+*.pdb
 .env
 .env.*
 

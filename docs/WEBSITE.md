@@ -23,7 +23,10 @@ Edition facts on the download page come from D22 and D25; keep them in step with
 
 ## Placeholders and releases
 
-Tracked files hold no account name and no site URL. `build.py` fills `{{REPO}}`,
+Only the donation page carries approved account links. Add any new public asset to
+`PUBLIC_FILES` in `site/build.py` after reviewing it, including its metadata.
+The build ignores other files and refuses symlinks in its inputs.
+`build.py` fills `{{REPO}}`,
 `{{REPO_URL}}`, `{{SITE_URL}}`, `{{RELEASES_URL}}` from `GITHUB_REPOSITORY` (set by
 Actions) or `--repo owner/name`, and `{{VERSION}}`. In `download.html` the block between
 `<!-- build:release -->` and `<!-- /build:release -->` is replaced with the newest

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_091405_1797754445
+Updated: 2026-12-20_093015_1797755415
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -24,6 +24,10 @@ what [road-to-1.0](docs/work/road-to-1.0.md) still lists.
 and [release checklist](docs/work/mac-release.md). Local checks pass
 (489 Rust plus 8 release, 14 + 61 + 166 Swift, eight fuzz targets, ad-hoc
 universal Release archive). Hosted CI awaits an authorized push.
+
+The [history privacy review](docs/work/done/release-privacy.md) covered the local
+1.0 source history. Check all later changes, the release tag and the exact packages
+before publication. Keep the website branch independent. A push needs approval.
 
 1. Mac TestFlight 0.1 (2) is ready for beta testing in the private internal
    group. Both testers invited. Install from TestFlight. Keep France out of
@@ -54,8 +58,7 @@ Mac 1.0 remains separate.
    contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
    source until an approved push. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
-1. **Commit dates** carry the local UTC offset. Keep that, or commit in UTC in this repo?
-2. **Common-password list:** the strength estimate uses a hand-written list of about 700.
+1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
    catch more; it needs a download. Wanted?
 
