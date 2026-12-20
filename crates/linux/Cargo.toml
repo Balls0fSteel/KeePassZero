@@ -1,0 +1,25 @@
+[package]
+name = "kpz-linux"
+description = "KeePassZero GTK 4 desktop reader"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "keepasszero"
+path = "src/main.rs"
+required-features = ["linux-ui"]
+
+[features]
+linux-ui = ["dep:gtk4", "dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = { version = "0.10.3", features = ["v4_10"], optional = true }
+kpz-ffi = { path = "../ffi", optional = true }
+kpz-store = { workspace = true, optional = true }
+zeroize = { workspace = true, optional = true }
+
+[lints]
+workspace = true

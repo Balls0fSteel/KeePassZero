@@ -1,0 +1,10 @@
+.title-1 { font-size: 1.65em; font-weight: bold; }
+.heading { font-weight: bold; font-size: 1.08em; }
+.eyebrow { font-weight: bold; font-size: .84em; letter-spacing: 1px; opacity: .7; }
+.otp { font-family: monospace; font-weight: bold; font-size: 1.5em; letter-spacing: 2px; }
+.toolbar { padding: 8px 12px; }
+.sidebar row { border-radius: 7px; margin: 2px 6px; }
+.sidebar { padding-top: 6px; }
+/* Some themes dim the selection to pale grey while the search box has focus. */
+listview row:selected { background-color: #1d568e; color: white; }
+listview row:selected label { color: white; opacity: 1; }

@@ -1,0 +1,172 @@
+use kpz_ffi::{CancelToken, Credentials, EntrySummary, GroupInfo, SecretBytes, Vault};
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+
+const DB_LIMIT: u64 = 512 << 20;
+const KEY_LIMIT: u64 = 16 << 20;
+const READ_ERROR: &str = "Cannot read the database. Check access, size and offline availability.";
+const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
+const UNLOCK_ERROR: &str = "Cannot unlock. Check your password, key file and database.";
+
+pub struct Reader {
+    pub vault: Arc<Vault>,
+    pub groups: Vec<GroupInfo>,
+    pub entries: Vec<EntrySummary>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.vault.lock();
+    }
+}
+
+fn read_key(path: &Path) -> Result<SecretBytes, &'static str> {
+    if !path.is_file() {
+        return Err(KEY_ERROR);
+    }
+    let file = std::fs::File::open(path).map_err(|_| KEY_ERROR)?;
+    let meta = file.metadata().map_err(|_| KEY_ERROR)?;
+    if !meta.is_file() || meta.len() > KEY_LIMIT {
+        return Err(KEY_ERROR);
+    }
+    let mut bytes = SecretBytes::new(Vec::with_capacity(meta.len() as usize + 1));
+    file.take(meta.len() + 1)
+        .read_to_end(bytes.as_mut_vec())
+        .map_err(|_| KEY_ERROR)?;
+    if bytes.len() as u64 != meta.len() {
+        return Err(KEY_ERROR);
+    }
+    Ok(bytes)
+}
+
+impl Reader {
+    /// Runs on a worker. No path, library error or database value crosses the error boundary.
+    pub fn open(
+        path: &Path,
+        key: Option<&Path>,
+        password: SecretBytes,
+        token: Arc<CancelToken>,
+    ) -> Result<Self, &'static str> {
+        if token.is_cancelled() || !path.is_file() {
+            return Err(READ_ERROR);
+        }
+        let loaded = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| READ_ERROR)?;
+        let cost = kpz_ffi::kdf_cost_slice(&loaded.bytes).map_err(|_| "Cannot read the KDBX header.")?;
+        if cost.unusual || cost.memory_bytes > 512 << 20 {
+            return Err("Key derivation exceeds this preview’s limits.");
+        }
+        let key_file = key.map(read_key).transpose()?;
+        let password = (!password.is_empty() || key_file.is_none()).then_some(password);
+        let vault = Vault::open(
+            loaded.bytes,
+            Credentials { password, key_file },
+            Some(token.clone()),
+        )
+        .map_err(|_| UNLOCK_ERROR)?;
+        let mut reader = Self {
+            vault,
+            groups: Vec::new(),
+            entries: Vec::new(),
+        };
+        if token.is_cancelled() {
+            return Err(UNLOCK_ERROR);
+        }
+        reader.groups = reader.vault.groups().map_err(|_| UNLOCK_ERROR)?;
+        reader.groups.retain(|g| !g.in_recycle_bin && !g.is_recycle_bin);
+        reader.entries = reader
+            .vault
+            .entries(String::new(), Default::default())
+            .map_err(|_| UNLOCK_ERROR)?;
+        reader
+            .entries
+            .sort_by_cached_key(|e| e.title.as_deref().unwrap_or_default().to_lowercase());
+        Ok(reader)
+    }
+}
+
+pub fn matches(row: &EntrySummary, query: &str, group: Option<&str>, codes: bool) -> bool {
+    if row.in_recycle_bin || group.is_some_and(|id| id != row.group_id) || (codes && !row.has_otp) {
+        return false;
+    }
+    query.is_empty()
+        || [&row.title, &row.user_name, &row.url]
+            .into_iter()
+            .flatten()
+            .chain(row.tags.iter())
+            .any(|s| s.to_lowercase().contains(query))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    pub const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
+    pub const OTP: &str = "k40_argon2d64m_aes_pw_totp.kdbx";
+
+    pub fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name)
+    }
+
+    fn open(file: &str, key: Option<&str>, password: &[u8]) -> Result<Reader, &'static str> {
+        Reader::open(
+            &fixture(file),
+            key.map(fixture).as_deref(),
+            SecretBytes::new(password.to_vec()),
+            Arc::new(CancelToken::new()),
+        )
+    }
+
+    #[test]
+    fn password_reader_filter_and_lock() -> Result<(), &'static str> {
+        let before = std::fs::read(fixture(FAST)).map_err(|_| READ_ERROR)?;
+        let reader = open(FAST, None, b"demopass")?;
+        let row = reader.entries.first().ok_or("missing entry")?;
+        assert!(matches(row, "test", Some(&row.group_id), false));
+        assert!(matches(row, "jdoe", None, false));
+        assert!(!matches(row, "", Some("other"), false));
+        assert!(!matches(row, "", None, true));
+        assert!(!matches(row, "hunter2", None, false));
+        let vault = reader.vault.clone();
+        drop(reader);
+        assert!(vault.is_locked());
+        assert!(std::fs::read(fixture(FAST)).map_err(|_| READ_ERROR)? == before);
+        Ok(())
+    }
+
+    #[test]
+    fn key_only_and_combined_credentials() -> Result<(), &'static str> {
+        let key = open(
+            "k3_aeskdf100_keyfile_arbitrary.kdbx",
+            Some("keyfile_arbitrary128.key"),
+            b"",
+        )?;
+        assert!(!key.entries.is_empty());
+        let file = "gen_k41_chacha20_argon2id_nocomp_pw_keyfile_raw32.kdbx";
+        let both = open(file, Some("gen_keyfile_raw32.key"), b"fixturepass")?;
+        assert!(!both.entries.is_empty());
+        assert!(open(file, None, b"fixturepass").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_invalid_and_cancelled_input() {
+        assert!(matches!(open(FAST, None, b"wrong"), Err(UNLOCK_ERROR)));
+        assert!(matches!(open(FAST, Some("missing"), b""), Err(KEY_ERROR)));
+        assert!(matches!(open("", None, b""), Err(READ_ERROR)));
+        assert!(open("gen_keyfile_raw32.key", None, b"").is_err());
+        let token = Arc::new(CancelToken::new());
+        token.cancel();
+        assert!(
+            Reader::open(
+                &fixture(FAST),
+                None,
+                SecretBytes::new(b"demopass".to_vec()),
+                token
+            )
+            .is_err()
+        );
+    }
+}

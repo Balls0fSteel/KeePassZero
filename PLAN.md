@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_133108_1797769868
+Updated: 2026-12-20_135441_1797771281
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -80,8 +80,9 @@ Mac 1.0 remains separate.
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
-For [Linux](docs/work/done/linux-feasibility.md), review GTK runtime licensing
-under D17 and test AppImage packaging on clean systems before committing to a release.
+The [Linux GTK reader](docs/work/linux.md) has local read-only AppImages.
+Next run the [manual checks](docs/LINUX-MANUAL-TESTS.md) on clean desktops and
+prove safe editing and recovery separately from the Mac and Windows release.
 
 ## Open design items
 

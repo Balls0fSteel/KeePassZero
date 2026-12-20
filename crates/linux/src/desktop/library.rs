@@ -1,0 +1,503 @@
+use super::*;
+use crate::reader::matches;
+use zeroize::Zeroizing;
+
+pub(super) struct Library {
+    reader: Reader,
+    pub(super) search: gtk::SearchEntry,
+    groups: gtk::ListBox,
+    visible: RefCell<Vec<usize>>,
+    titles: gtk::StringList,
+    selection: gtk::SingleSelection,
+    detail: gtk::Box,
+    status: gtk::Label,
+    count: gtk::Label,
+    otp: gtk::Label,
+    remaining: gtk::Label,
+    copied: RefCell<Option<(glib::WeakRef<gdk::ContentProvider>, Instant)>>,
+}
+
+fn group_row(name: &str, icon: &str, depth: u32) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    pad(&row, 9);
+    row.set_margin_start(9 + 12 * depth.min(5) as i32);
+    row.append(&gtk::Image::from_icon_name(icon));
+    let text = label(name, "body");
+    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row.append(&text);
+    row
+}
+
+fn fields_label(value: &str, style: &str) -> gtk::Label {
+    let text = label(value, style);
+    text.set_wrap(true);
+    text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    text.set_max_width_chars(36);
+    text.set_hexpand(true);
+    text
+}
+
+fn entries(selection: &gtk::SingleSelection) -> gtk::ListView {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, object| {
+        if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
+            let stack = gtk::Box::new(gtk::Orientation::Vertical, 3);
+            for class in ["heading", "dim-label"] {
+                let text = label("", class);
+                text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                stack.append(&text);
+            }
+            pad(&stack, 10);
+            item.set_child(Some(&stack));
+        }
+    });
+    factory.connect_bind(|_, object| {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
+            return;
+        };
+        if let (Some(row), Some(stack)) = (
+            item.item().and_downcast::<gtk::StringObject>(),
+            item.child().and_downcast::<gtk::Box>(),
+        ) && let Some(title) = stack.first_child().and_downcast::<gtk::Label>()
+            && let Some(sub) = stack.last_child().and_downcast::<gtk::Label>()
+        {
+            let value = row.string();
+            let (name, subtitle) = value.split_once('\n').unwrap_or((&value, ""));
+            title.set_text(name);
+            sub.set_text(subtitle);
+            sub.set_visible(!subtitle.is_empty());
+        }
+    });
+    gtk::ListView::new(Some(selection.clone()), Some(factory))
+}
+
+impl Library {
+    pub(super) fn show(win: &gtk::ApplicationWindow, reader: Reader) -> Rc<Self> {
+        let titles = gtk::StringList::new(&[]);
+        let lib = Rc::new(Self {
+            reader,
+            search: gtk::SearchEntry::new(),
+            groups: gtk::ListBox::new(),
+            visible: RefCell::default(),
+            selection: gtk::SingleSelection::new(Some(titles.clone())),
+            titles,
+            detail: gtk::Box::new(gtk::Orientation::Vertical, 18),
+            status: label("", "dim-label"),
+            count: label("", "dim-label"),
+            otp: label("", "otp"),
+            remaining: label("", "dim-label"),
+            copied: RefCell::default(),
+        });
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        toolbar.add_css_class("toolbar");
+        let open = gtk::Button::with_label("Open…");
+        open.set_action_name(Some("win.open"));
+        toolbar.append(&open);
+        toolbar.append(&label("READ ONLY", "eyebrow"));
+        lib.search.set_hexpand(true);
+        lib.search
+            .set_placeholder_text(Some("Search titles, usernames, URLs and tags"));
+        toolbar.append(&lib.search);
+        let lock = gtk::Button::with_label("Lock");
+        lock.set_action_name(Some("win.lock"));
+        toolbar.append(&lock);
+        page.append(&toolbar);
+        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+        let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        lib.groups.add_css_class("sidebar");
+        lib.groups
+            .append(&group_row("All entries", "view-list-symbolic", 0));
+        lib.groups
+            .append(&group_row("One-time codes", "alarm-symbolic", 0));
+        for g in &lib.reader.groups {
+            lib.groups.append(&group_row(&g.name, "folder-symbolic", g.depth));
+        }
+        lib.groups.select_row(lib.groups.row_at_index(0).as_ref());
+        let sidebar = scroll(&lib.groups);
+        sidebar.set_width_request(195);
+        body.append(&sidebar);
+        body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        let list = scroll(&entries(&lib.selection));
+        list.set_width_request(225);
+        list.set_hexpand(true);
+        body.append(&list);
+        body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        pad(&lib.detail, 22);
+        let detail = scroll(&lib.detail);
+        detail.set_width_request(320);
+        detail.set_hexpand(true);
+        body.append(&detail);
+        page.append(&body);
+        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        pad(&footer, 9);
+        lib.count.set_hexpand(true);
+        footer.append(&lib.count);
+        footer.append(&lib.status);
+        page.append(&footer);
+        let weak = Rc::downgrade(&lib);
+        lib.groups.connect_row_selected(move |_, _| {
+            if let Some(lib) = weak.upgrade() {
+                lib.filter();
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        lib.search.connect_search_changed(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.filter();
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        lib.selection.connect_selected_notify(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.details();
+            }
+        });
+        win.set_child(Some(&page));
+        lib.filter();
+        lib.search.grab_focus();
+        lib
+    }
+
+    fn filter(self: &Rc<Self>) {
+        let index = self.groups.selected_row().map_or(0, |row| row.index());
+        let group = usize::try_from(index - 2)
+            .ok()
+            .and_then(|i| self.reader.groups.get(i));
+        let query = self.search.text().trim().to_lowercase();
+        let mut visible = Vec::new();
+        let mut titles = Vec::new();
+        for (i, row) in self.reader.entries.iter().enumerate() {
+            if matches(row, &query, group.map(|g| g.id.as_str()), index == 1) {
+                visible.push(i);
+                let title = row
+                    .title
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Untitled");
+                let sub = row
+                    .user_name
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .or(row.url.as_deref())
+                    .unwrap_or("");
+                titles.push(format!(
+                    "{}\n{}",
+                    title.replace(['\n', '\r'], " "),
+                    sub.replace(['\n', '\r'], " ")
+                ));
+            }
+        }
+        if visible.len() == 1 {
+            self.count.set_text("1 entry");
+        } else {
+            self.count.set_text(&format!("{} entries", visible.len()));
+        }
+        self.visible.replace(visible);
+        let strings = titles.iter().map(String::as_str).collect::<Vec<_>>();
+        self.titles.splice(0, self.titles.n_items(), &strings);
+        self.selection.set_selected(0);
+        self.details();
+    }
+
+    fn row(&self) -> Option<&kpz_ffi::EntrySummary> {
+        let index = *self.visible.borrow().get(self.selection.selected() as usize)?;
+        self.reader.entries.get(index)
+    }
+
+    fn details(self: &Rc<Self>) {
+        self.otp.set_text("");
+        self.remaining.set_text("");
+        if let Some(parent) = self.otp.parent().and_downcast::<gtk::Box>() {
+            parent.remove(&self.otp);
+            parent.remove(&self.remaining);
+        }
+        while let Some(child) = self.detail.first_child() {
+            self.detail.remove(&child);
+        }
+        let Some(row) = self.row() else {
+            self.detail.append(&label("No matching entries", "heading"));
+            return;
+        };
+        let Ok(entry) = self.reader.vault.entry(row.id.clone()) else {
+            self.detail.append(&label("Entry unavailable", "error"));
+            return;
+        };
+        self.detail
+            .append(&fields_label(&entry.group_path.join("  /  "), "dim-label"));
+        self.detail.append(&fields_label(
+            entry
+                .title
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled"),
+            "title-1",
+        ));
+        if row
+            .expires_at
+            .is_some_and(|end| end <= glib::real_time() / 1_000_000)
+        {
+            self.detail.append(&label("Expired", "warning"));
+        }
+        for name in ["UserName", "Password", "URL"] {
+            if let Some(field) = entry.fields.iter().find(|f| f.name == name && f.has_value) {
+                self.field(field);
+            }
+        }
+        if row.has_otp {
+            let code = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            code.set_hexpand(true);
+            code.append(&label("One-time code", "dim-label"));
+            if self.update_code(false) {
+                code.append(&self.otp);
+                code.append(&self.remaining);
+                self.copy_row(&code, None);
+            } else {
+                code.append(&fields_label("Only time-based codes are available.", "dim-label"));
+                self.detail.append(&code);
+            }
+        }
+        for f in &entry.fields {
+            if !matches!(f.name.as_str(), "Title" | "UserName" | "Password" | "URL")
+                && !f.sensitive
+                && f.has_value
+            {
+                self.field(f);
+            }
+        }
+        if !entry.tags.is_empty() {
+            self.detail
+                .append(&fields_label(&entry.tags.join(" · "), "dim-label"));
+        }
+    }
+
+    fn field(self: &Rc<Self>, f: &kpz_ffi::FieldInfo) {
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let name = if f.name == "UserName" { "Username" } else { &f.name };
+        stack.append(&fields_label(name, "dim-label"));
+        stack.append(&fields_label(f.value.as_deref().unwrap_or("••••••••"), "body"));
+        self.copy_row(&stack, Some(f.name.clone()));
+    }
+
+    fn copy_row(self: &Rc<Self>, stack: &gtk::Box, name: Option<String>) {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.append(stack);
+        let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+        copy.set_valign(gtk::Align::Center);
+        copy.set_tooltip_text(Some(&format!(
+            "Copy {}",
+            name.as_deref().unwrap_or("one-time code")
+        )));
+        let weak = Rc::downgrade(self);
+        copy.connect_clicked(move |_| {
+            let Some(lib) = weak.upgrade() else { return };
+            let Some(row) = lib.row() else { return };
+            if let Some(name) = &name {
+                if let Ok(bytes) = lib.reader.vault.resolve(row.id.clone(), name.clone()) {
+                    let bytes = Zeroizing::new(bytes);
+                    if let Ok(text) = std::str::from_utf8(&bytes) {
+                        lib.copy(text);
+                        return;
+                    }
+                }
+            } else if lib.update_code(true) {
+                return;
+            }
+            lib.status.set_text("Could not copy");
+        });
+        row.append(&copy);
+        self.detail.append(&row);
+    }
+
+    fn update_code(&self, copy: bool) -> bool {
+        let Some(row) = self.row() else { return false };
+        let now = glib::real_time() / 1_000_000;
+        if let Ok(Some(value)) = self.reader.vault.totp(row.id.clone(), now) {
+            let code = Zeroizing::new(value.code);
+            if value.period != 0 {
+                self.otp.set_text(&code);
+                self.remaining
+                    .set_text(&format!("Refreshes in {} s", value.remaining));
+                if copy {
+                    self.copy(&code);
+                }
+                return true;
+            }
+        }
+        self.otp.set_text("");
+        self.remaining.set_text("Code unavailable");
+        false
+    }
+
+    fn copy(&self, text: &str) {
+        let provider = gdk::ContentProvider::new_union(&[
+            gdk::ContentProvider::for_value(&text.to_value()),
+            gdk::ContentProvider::for_bytes(
+                "application/x-kde-passwordManagerHint",
+                &glib::Bytes::from_static(b"secret"),
+            ),
+        ]);
+        if self.search.clipboard().set_content(Some(&provider)).is_ok() {
+            self.copied.replace(Some((provider.downgrade(), Instant::now())));
+            self.status.set_text("Copied · clears in 30 seconds");
+        } else {
+            self.status.set_text("Clipboard unavailable");
+        }
+    }
+
+    fn expire(&self, force: bool) {
+        let Some((weak, time)) = self.copied.borrow().clone() else {
+            return;
+        };
+        let cb = self.search.clipboard();
+        if cb.is_local() && weak.upgrade().is_some_and(|p| cb.content().as_ref() == Some(&p)) {
+            if !force && time.elapsed() < COPY_TIME {
+                return;
+            }
+            if cb.set_content(None::<&gdk::ContentProvider>).is_err() {
+                self.status.set_text("Clear the clipboard manually");
+                return;
+            }
+        }
+        self.copied.take();
+        self.status.set_text("");
+    }
+
+    pub(super) fn tick(&self) {
+        self.expire(false);
+        if self.otp.parent().is_some() {
+            self.update_code(false);
+        }
+    }
+
+    pub(super) fn clear(&self) {
+        self.expire(true);
+        self.otp.set_text("");
+        self.reader.vault.lock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::tests::{FAST, OTP, fixture};
+
+    fn until(condition: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !condition() {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "GTK operation timed out"
+            );
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn find<T: IsA<gtk::Widget>>(widget: &gtk::Widget, predicate: &impl Fn(&T) -> bool) -> Option<T> {
+        if let Ok(value) = widget.clone().downcast::<T>()
+            && predicate(&value)
+        {
+            return Some(value);
+        }
+        let mut next = widget.first_child();
+        while let Some(w) = next {
+            if let Some(result) = find(&w, predicate) {
+                return Some(result);
+            }
+            next = w.next_sibling();
+        }
+        None
+    }
+
+    #[test]
+    fn gtk_reader_lifecycle() -> Result<(), &'static str> {
+        gtk::init().map_err(|_| "Run under xvfb-run")?;
+        let app = gtk::Application::builder()
+            .flags(gio::ApplicationFlags::NON_UNIQUE)
+            .build();
+        app.register(gio::Cancellable::NONE)
+            .map_err(|_| "registration failed")?;
+        let ui = Desktop::launch(&app, Some(fixture(FAST)));
+        let win = ui.window.upgrade().ok_or("window missing")?;
+        let submit = |password: &str| -> Result<(), &'static str> {
+            let entry =
+                find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).ok_or("missing password entry")?;
+            entry.set_text(password);
+            entry.emit_by_name::<()>("activate", &[]);
+            assert!(entry.text().is_empty());
+            Ok(())
+        };
+        submit("wrong")?;
+        until(|| ui.pending.borrow().is_none());
+        assert!(ui.library.borrow().is_none());
+        submit("demopass")?;
+        ui.lock();
+        submit("demopass")?;
+        until(|| ui.pending.borrow().is_none());
+        let lib = ui.library.borrow().clone().ok_or("unlock failed")?;
+        lib.search.set_text("absent");
+        until(|| lib.row().is_none());
+        lib.search.set_text("JDOE");
+        until(|| lib.row().is_some());
+        let click = |hint: &str| -> Result<(), &'static str> {
+            let button =
+                find::<gtk::Button>(win.upcast_ref(), &|b| b.tooltip_text().as_deref() == Some(hint))
+                    .ok_or("missing copy control")?;
+            button.emit_clicked();
+            Ok(())
+        };
+        click("Copy Password")?;
+        let cb = lib.search.clipboard();
+        assert!(cb.is_local());
+        let read = || {
+            let result = Rc::new(RefCell::new(None));
+            let output = result.clone();
+            cb.read_text_async(gio::Cancellable::NONE, move |value| {
+                output.replace(Some(value.ok().flatten()));
+            });
+            until(|| result.borrow().is_some());
+            result.take().flatten()
+        };
+        assert!(read().as_deref() == Some("hunter2"));
+        if let Some((_, time)) = lib.copied.borrow_mut().as_mut() {
+            *time -= COPY_TIME;
+        }
+        lib.tick();
+        assert!(cb.content().is_none());
+        click("Copy Password")?;
+        cb.set_text("other");
+        win.lookup_action("lock").ok_or("missing lock")?.activate(None);
+        assert!(lib.reader.vault.is_locked());
+        assert!(read().as_deref() == Some("other"));
+        drop(lib);
+        ui.path.replace(Some(fixture(OTP)));
+        ui.lock();
+        submit("test")?;
+        until(|| ui.pending.borrow().is_none());
+        let lib = ui.library.borrow().clone().ok_or("OTP unlock failed")?;
+        lib.groups.select_row(lib.groups.row_at_index(1).as_ref());
+        lib.tick();
+        assert!(lib.otp.parent().is_some() && !lib.otp.text().is_empty());
+        click("Copy one-time code")?;
+        assert!(read().is_some_and(|s| s == lib.otp.text()));
+        ui.last_event.set(Instant::now() - IDLE);
+        until(|| ui.library.borrow().is_none());
+        assert!(lib.reader.vault.is_locked() && lib.otp.text().is_empty());
+        assert!(cb.content().is_none());
+        ui.path
+            .replace(Some(fixture("k3_aeskdf100_keyfile_arbitrary.kdbx")));
+        ui.key.replace(Some(fixture("keyfile_arbitrary128.key")));
+        ui.lock();
+        submit("")?;
+        until(|| ui.pending.borrow().is_none());
+        let key_lib = ui.library.borrow().clone().ok_or("key-only unlock failed")?;
+        key_lib.copy("temporary");
+        assert!(cb.is_local());
+        win.close();
+        assert!(key_lib.reader.vault.is_locked() && cb.content().is_none());
+        Ok(())
+    }
+}

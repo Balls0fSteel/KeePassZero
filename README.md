@@ -11,6 +11,10 @@ The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified 
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
 
+The [Linux GTK 4 preview](docs/LINUX.md) opens databases read-only. Local AppImage
+builds for ARM64 and x86-64 require system GTK 4.10 or later. See the
+[Linux test checklist](docs/LINUX-MANUAL-TESTS.md).
+
 ## What it will be
 
 - **Your file, your storage.** KeePassZero opens and saves standard `.kdbx` files (KDBX 3.1

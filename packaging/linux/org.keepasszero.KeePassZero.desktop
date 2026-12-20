@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KeePassZero
+Comment=Browse local KeePass databases in read-only mode
+Exec=keepasszero %f
+Icon=org.keepasszero.KeePassZero
+Terminal=false
+Categories=Utility;
+MimeType=application/x-keepass2;

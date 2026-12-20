@@ -164,6 +164,8 @@ browser extensions.
 
 ## D17: Dependencies
 
+Partially superseded by D19 and D28.
+
 Few, well-maintained, permissively licensed (MIT, Apache-2.0, BSD, ISC, Zlib). `Cargo.lock`
 is committed; licences and advisories are checked in CI; each new dependency is justified in
 its commit and listed in `THIRD-PARTY-NOTICES.md`. `#![forbid(unsafe_code)]` everywhere
@@ -354,3 +356,19 @@ database must keep working.
 Local settings keep file paths on the machine (owner, 2026-12-19). A warning, not a
 refusal, follows D4: we do not stand between the user and their own file (owner,
 2026-12-19). **Turned down:** CCID first; a refusal below the floor; roaming settings.
+
+## D28: GTK 4 Linux reader and local AppImage previews
+
+The first Linux client uses the system GTK 4 through the MIT-licensed gtk4-rs
+bindings. It links the shared Rust vault directly. Linux builds are opt-in
+and open databases read-only. Keep Mac and Windows release gates separate.
+
+This narrows D17 for Linux previews to allow dynamic use of the host's GTK
+stack and the unmodified, hash-pinned Type 2 AppImage launcher, including its
+libfuse component. System libraries remain replaceable by the distribution.
+Bundling the toolkit and public redistribution of the launcher need a separate
+review of notices, corresponding source and relinking materials before release.
+
+The owner chose GTK 4 and AppImage after the [Linux trial](work/done/linux-feasibility.md).
+This keeps a native desktop and reuses the tested engine without adding a new
+language bridge. Writes wait for end-to-end backup, verification and recovery tests.

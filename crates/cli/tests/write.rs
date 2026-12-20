@@ -113,11 +113,11 @@ fn create_refuses_an_existing_file() {
     let dir = TempDir::new();
     let db = create(&dir);
     let before = std::fs::read(&db).unwrap();
-    let out = kpz(
-        &["create", s(&db), "--password-stdin", "--kdf", FAST],
-        &format!("{PW}\n"),
-    );
+    // The existing-file check precedes the password prompt. Sending input here
+    // races the child's exit and can fail with BrokenPipe on Linux.
+    let out = kpz(&["create", s(&db), "--password-stdin", "--kdf", FAST], "");
     assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("create does not overwrite"));
     assert!(std::fs::read(&db).unwrap() == before);
 }
 

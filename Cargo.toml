@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates/ffi", "crates/cli", "crates/browser"]
+members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates/ffi", "crates/cli", "crates/browser", "crates/linux"]
 exclude = ["fuzz"]
 
 [workspace.package]

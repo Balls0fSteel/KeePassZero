@@ -1,8 +1,9 @@
 # Third-party notices
 
 KeePassZero is licensed under PolyForm Noncommercial 1.0.0 (`LICENSE.md`). It includes the
-third-party software below. Every licence is permissive (D17), except MPL-2.0 for UniFFI and
-the public-suffix list, used unmodified (D19). Their own dependencies are in `Cargo.lock` and
+third-party software below. The Rust dependencies use permissive licences (D17) except for
+UniFFI and the public-suffix list, used unmodified under MPL-2.0 (D19). See also the Linux
+system libraries and AppImage runtime below (D28). Rust dependencies are in `Cargo.lock` and
 are checked for licence and advisories by `cargo deny` in CI. The first table lists the crates
 the project uses directly; the second section lists every crate that ships, with licence and
 copyright, and the last section holds the full licence texts.
@@ -11,6 +12,7 @@ copyright, and the last section holds the full licence texts.
 
 | Crate | Licence | Used for | Why this one |
 |---|---|---|---|
+| `gtk4` | MIT | Optional Linux desktop | Safe Rust bindings to the system GTK 4 toolkit (D28) |
 | `aes` | MIT OR Apache-2.0 | AES-256 (payload cipher, AES-KDF) | RustCrypto, audited family (D3) |
 | `cbc` | MIT OR Apache-2.0 | CBC mode with PKCS#7 for AES and Twofish | RustCrypto |
 | `twofish` | MIT OR Apache-2.0 | Twofish payload cipher | RustCrypto |
@@ -56,7 +58,7 @@ Development only (never linked into a release build):
 
 ## Every crate in a shipped artifact
 
-Reconciled on 2026-12-19 with `Cargo.lock` using `cargo tree -e normal` (normal edges, no dev or
+Reconciled for Mac and Windows on 2026-12-19 with `Cargo.lock` using `cargo tree -e normal` (normal edges, no dev or
 build edges) for each shipped artifact and target:
 
 - **Mac library**: `kpz-ffi` as built by `tools/build-xcframework.sh`, for `aarch64-apple-darwin`
@@ -220,6 +222,97 @@ output is compiled in.
 | `uniffi_meta` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
 | `winnow` | 1.0.5 | MIT | none stated in the licence file |
 | `zeroize_derive` | 1.5.0 | Apache-2.0 OR MIT | Copyright (c) 2019-2026 The RustCrypto Project Developers |
+
+### Linux desktop preview
+
+The additional crates below come from the normal dependency tree of
+`kpz-linux --features linux-ui` for GNU/Linux ARM64 and x86-64, including
+procedural macros. Shared crates appear in the tables above.
+
+| Crate | Version | Licence (as declared) | Copyright lines in its licence file |
+|---|---|---|---|
+| `cairo-rs` | 0.21.5 | MIT | none stated in the licence file |
+| `cairo-sys-rs` | 0.21.5 | MIT | none stated in the licence file |
+| `field-offset` | 0.3.6 | MIT OR Apache-2.0 | Copyright (c) 2016-2021 Diggory Blake, and other contributors. |
+| `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-core` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-executor` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-io` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-macro` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-task` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `futures-util` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
+| `gdk-pixbuf` | 0.21.5 | MIT | none stated in the licence file |
+| `gdk-pixbuf-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `gdk4` | 0.10.3 | MIT | none stated in the licence file |
+| `gdk4-sys` | 0.10.3 | MIT | none stated in the licence file |
+| `gio` | 0.21.5 | MIT | none stated in the licence file |
+| `gio-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `glib` | 0.21.5 | MIT | none stated in the licence file |
+| `glib-macros` | 0.21.5 | MIT | none stated in the licence file |
+| `glib-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `gobject-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `graphene-rs` | 0.21.5 | MIT | none stated in the licence file |
+| `graphene-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `gsk4` | 0.10.3 | MIT | none stated in the licence file |
+| `gsk4-sys` | 0.10.3 | MIT | none stated in the licence file |
+| `gtk4` | 0.10.3 | MIT | none stated in the licence file |
+| `gtk4-macros` | 0.10.3 | MIT | none stated in the licence file |
+| `gtk4-sys` | 0.10.3 | MIT | none stated in the licence file |
+| `linux-raw-sys` | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | none stated in the licence file |
+| `memoffset` | 0.9.1 | MIT | Copyright (c) 2017 Gilad Naaman |
+| `pango` | 0.21.5 | MIT | none stated in the licence file |
+| `pango-sys` | 0.21.5 | MIT | none stated in the licence file |
+| `pin-project-lite` | 0.2.19 | Apache-2.0 OR MIT | none stated in the licence file |
+| `proc-macro-crate` | 3.5.0 | MIT OR Apache-2.0 | none stated in the licence file |
+| `slab` | 0.4.12 | MIT | Copyright (c) 2019 Carl Lerche |
+| `smallvec` | 1.16.6 | MIT OR Apache-2.0 | Copyright (c) 2018 The Servo Project Developers |
+| `toml_edit` | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | Copyright (c) Individual contributors |
+
+### Linux system toolkit and AppImage runtime
+
+The Linux preview dynamically links the host's [GTK 4](https://www.gtk.org/)
+(LGPL-2.1-or-later) and related system libraries. The preview does not bundle them.
+The AppImage prepends an unmodified [Type 2 runtime](https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef)
+whose SHA-256 digests are pinned in `tools/linux/package.sh`. Its upstream notice follows.
+
+```text
+MIT License
+
+Copyright (c) 2004-23 probonopd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The AppImage runtime executable contains statically linked code from
+the following third party libraries, which are licensed under
+the following terms:
+
+* musl libc, licensed under the terms of
+  https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
+* libfuse, licensed under the terms of
+  https://github.com/libfuse/libfuse/blob/master/LGPL2.txt
+* squashfuse, licensed under the terms of
+  https://github.com/vasi/squashfuse/blob/master/LICENSE
+* libzstd, licensed under the terms of
+  https://github.com/facebook/zstd/blob/dev/LICENSE
+* zlib, licensed under the terms of
+  https://zlib.net/zlib_license.html
+```
 
 ## Data
 

@@ -2,6 +2,17 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_135441_1797771281 Linux GTK 4 reader and AppImage builds
+
+- Added an opt-in [Linux preview](docs/LINUX.md) with password and key-file
+  unlock, browsing, search, timed codes, clipboard expiry and locking. The
+  reader leaves databases unchanged. D28 scopes the Linux dependencies.
+- Built local ARM64 and x86-64 AppImages with pinned runtimes and checksums.
+  Recorded [VM results and limits](docs/work/linux.md) and a
+  [manual checklist](docs/LINUX-MANUAL-TESTS.md).
+- Removed a race from the CLI overwrite refusal test. It now verifies the
+  specific early refusal without writing into a potentially closed pipe.
+
 ## 2026-12-20_133108_1797769868 Linux feasibility
 
 - Verified the Rust workspace on Linux and exercised a temporary two-window
