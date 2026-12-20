@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_201932_1797794372 Linux OneDrive shared-folder trials
+
+- Verified saves, automatic merges and checkpoint recovery with the Linux
+  previews on Debian and Ubuntu through one Mac OneDrive client. Confirmed
+  uploads, downloaded the online-only results and checked them with KeePassXC.
+- Both guests refused edits on online-only files until the host downloaded
+  them. Added [remount instructions](docs/work/done/linux-onedrive.md) and
+  separated completed checks from [two-client tests](docs/LINUX-MANUAL-TESTS.md#onedrive-and-late-changes).
+
 ## 2026-12-20_194445_1797792285 Linux automatic merging and OneDrive conflict copies
 
 - GTK and the TUI reconcile stable file replacements and recognized siblings

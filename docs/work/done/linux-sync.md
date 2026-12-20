@@ -37,7 +37,7 @@ the [Linux guide](../../LINUX.md#automatic-merging-and-onedrive) and
   received a primary replacement and the other received the combined file
   as a sibling. Both changes survived and KeePassXC confirmed the result.
 
-No OneDrive share was mounted in the guests. The tests simulated file
-delivery and did not connect to a provider. Native x86-64, actual OneDrive
-naming and timing, placeholder availability and multi-client convergence
-remain owner checks. Builds are local previews.
+These initial tests simulated delivery. The subsequent [OneDrive trial](linux-onedrive.md)
+covered uploads, online-only files and downloads using a shared folder.
+Native x86-64, actual conflict naming and multi-client convergence remain
+owner checks. Builds are local previews.

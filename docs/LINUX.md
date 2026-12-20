@@ -80,6 +80,11 @@ GTK and the TUI reconcile local KDBX 4 files with the `.kdbx` extension.
 Recovery previews never start monitoring. Convert a KDBX 3.1 file explicitly
 before relying on automatic merging.
 
+When using UTM VirtFS with OneDrive, download the file on the Mac before
+opening it in Linux. An online-only placeholder can return a temporary
+read error in the VM. If that happens, let the Mac finish downloading the
+file and reopen it in Linux. See the [OneDrive trials](work/done/linux-onedrive.md).
+
 While unlocked the app checks the primary file and the surrounding folder
 every two seconds. It compares content about every 30 seconds even if size
 and timestamp match. It waits for two stable observations before responding

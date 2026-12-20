@@ -68,6 +68,30 @@ and the static terminal editor.
 
 ## OneDrive and late changes
 
+### Passed with one OneDrive client
+
+Debian and Ubuntu shared one test folder through UTM VirtFS. Both used the
+Mac's OneDrive client. [Trial details and remount steps](work/done/linux-onedrive.md).
+
+- [x] Save through the CLI, GTK AppImage and TUI. Check OneDrive upload
+      status and compare the files byte for byte after making them
+      online-only and downloading them again on the Mac.
+- [x] From the other VM, replace the primary after saving, then add a
+      manually named conflict copy. Verify automatic merging, the local
+      backup and the untouched sibling in both editors.
+- [x] Replace the primary while locked and again after quitting. Check that
+      reconciliation waits for unlock. Verify all five edits exactly once
+      with KeePassXC and reopen the restored results in both guests.
+- [x] Try a CLI edit on an online-only file. Both guests refused the write
+      and the original bytes survived. **Download files on the Mac first.**
+      A guest read through VirtFS did not trigger a download.
+
+### Still to test with independent clients
+
+Two VMs sharing a folder see each other's writes directly. They cannot
+test delivery between separate OneDrive caches or force a provider-generated
+conflict. Check those behaviors on two separately synced devices.
+
 Use a **new disposable folder** with two independent sync clients and a
 fully downloaded KDBX 4 test database. Keep an untouched baseline outside
 the folder. Start both devices from the same file. Give each device its

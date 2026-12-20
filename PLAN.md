@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-20_194445_1797792285
+Updated: 2026-12-20_201932_1797794372
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -81,7 +81,7 @@ Mac 1.0 remains separate.
 
 After 1.0: iPhone and iPad, then the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
-[merge late changes and conflict copies](docs/work/done/linux-sync.md). Run the
+passed [OneDrive shared-folder trials](docs/work/done/linux-onedrive.md). Run the
 [two-client OneDrive trials](docs/LINUX-MANUAL-TESTS.md#onedrive-and-late-changes)
 and native x86-64 checks before daily use.
 
