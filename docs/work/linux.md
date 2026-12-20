@@ -55,9 +55,10 @@ Both had development libraries. Tests used synthetic files and Xvfb.
   Debian checked real clipboard expiry after 30 seconds and preservation of
   a newer copy on both architectures. Both static CLI proofs independently
   verified the edited database, backup, pending draft and recovered file.
-- [OneDrive through UTM](done/linux-onedrive.md) passed with independent
-  KeePassXC reads. Native x86-64 launch and FUSE mounting, a clean installation,
-  actual suspend, Wayland and independent sync clients are open.
+- [OneDrive through UTM](done/linux-onedrive.md) and [independent Nextcloud
+  clients](done/linux-nextcloud.md) passed with KeePassXC reads. The x86-64
+  AppImage ran under Xvfb in extraction mode. Native FUSE mounting, a clean
+  desktop installation, actual suspend, Wayland and continuous sync remain open.
 
 ## Next milestones
 

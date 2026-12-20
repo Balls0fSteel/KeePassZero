@@ -13,7 +13,7 @@ Use a synthetic copy while testing. The Windows target is opt-in.
 
 The [Linux GTK 4 preview](docs/LINUX.md) edits existing databases with verified saves,
 encrypted backups and recovery. Both GTK and the terminal editor
-[merge late changes and OneDrive conflict copies](docs/LINUX.md#automatic-merging-and-onedrive)
+[merge late changes and recognized Nextcloud and OneDrive conflict copies](docs/LINUX.md#automatic-merging-and-onedrive)
 while open and on the next unlock. Local AppImages for ARM64 and x86-64 require
 system GTK 4.10 or later. Start with disposable copies and follow the
 [Linux test checklist](docs/LINUX-MANUAL-TESTS.md).

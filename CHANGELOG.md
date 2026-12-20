@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-20_205004_1797796204 Independent Linux Nextcloud clients
+
+- Exercised real conflict copies, concurrent uploads, interrupted downloads,
+  unsafe replacements and recovery in the [Nextcloud trials](docs/work/done/linux-nextcloud.md).
+  Three writers and a fresh fourth client agreed on all 20 file hashes.
+- A retry recovered an incomplete batch after SQLite locking. Used PostgreSQL
+  for the larger scenarios. Documented how newer edits can reappear after a
+  server rollback and updated the [manual checks](docs/LINUX-MANUAL-TESTS.md#nextcloud).
+
 ## 2026-12-20_202740_1797794860 Three independent Linux terminal clients
 
 - Ran all nine terminal test groups on three native x86-64 guests. Rotated

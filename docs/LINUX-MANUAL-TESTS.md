@@ -7,8 +7,8 @@ folder for recovered files. Disable clipboard history and remote clipboard
 sharing for the first pass.
 
 For the static binary, start with the [terminal checklist](#static-cli-and-tui).
-Run the [OneDrive checks](#onedrive-and-late-changes) in both the AppImage
-and the static terminal editor.
+Run the [Nextcloud](#nextcloud) and [OneDrive](#onedrive-and-late-changes)
+checks in both the AppImage and the static terminal editor.
 
 ## Priority 1 · Save and recover
 
@@ -65,6 +65,49 @@ and the static terminal editor.
 - [ ] On a disposable small volume, try insufficient space and interruption
       during save. Open the surviving file and check recovery. A process killed
       before staging may have no draft. Never test this on the system volume.
+
+## Nextcloud
+
+### Passed with independent sync clients
+
+The [test report](work/done/linux-nextcloud.md) covers a private server,
+three Linux machines with separate sync journals and the real Nextcloud
+desktop sync command. Each sync pass ran on demand.
+
+- [x] Reconnect divergent offline writers with the library open, locked
+      and closed. Try a wrong password, then unlock correctly. Verify the
+      original conflict files, backups and combined database.
+- [x] Save a GTK form after another revision arrives. Discard a terminal
+      form in a separate run. Recover an offline change from a genuine
+      conflict copy with no prior local checkpoint.
+- [x] Race three uploads. Check protected field history, an entry move
+      alongside a field edit, and a newer deletion versus an older edit.
+      Verify a database requiring both a password and a separate key file.
+- [x] Interrupt an attachment download, confirm the prior file is intact,
+      retry and compare the extracted attachment byte for byte.
+- [x] Receive a rename, deletion, damaged database, different database with
+      the same password and changed master password. Verify automatic locking
+      and restore the old checkpoint to a new path without changing the source.
+- [x] Restore from Nextcloud trash and version history. Confirm that a client
+      still open at the original path can merge newer edits back into a rollback.
+- [x] Check that two extra sync passes leave all 20 server ETags and local
+      file hashes unchanged. Compare with a fresh fourth client download.
+
+### Still to test on your desktop
+
+- [ ] Use a new disposable folder on two devices with the graphical
+      Nextcloud client running continuously. Keep each recovery folder
+      and any key file outside sync. Check the tray status and notifications.
+- [ ] Disconnect one device, edit on both, then reconnect while one editor
+      is open. Repeat across sleep and resume, screen lock and restart.
+      Verify each edit appears once and uploads settle. Compare a separate
+      server download in another KeePass reader.
+- [ ] Check the actual localized conflict filenames. Keep every sibling
+      until all devices agree. If you use shared folders, repeat with
+      separate accounts and temporarily read-only access.
+- [ ] For an intentional rollback, close every editor and download an older
+      revision to a **new path outside sync**. Confirm that it stays separate
+      and the active primary on the server is unchanged.
 
 ## OneDrive and late changes
 

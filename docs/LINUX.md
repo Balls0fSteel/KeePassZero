@@ -108,10 +108,21 @@ Check the primary and **Recover** before continuing.
 - If a checkpoint cannot be authenticated, both files remain available for
   inspection and automatic merging pauses. If the primary is missing, open
   the checkpoint from Recover with its original credentials and export to a
-  **new path**. For a deliberate rollback, use a different name in a separate
-  directory. Overwriting the monitored path can bring newer changes back.
+  **new path**.
 
 ### Conflict copies
+
+Nextcloud can leave an offline edit in a local `(conflicted copy …)` file
+while the primary contains the server revision. Open the primary on the
+machine that has the conflict copy. Check both edits, keep the sibling and
+let Nextcloud upload the merged primary before checking the other clients.
+In the [three-client trials](work/done/linux-nextcloud.md) these siblings
+stayed local. A fresh client could download only the primary.
+
+**For a deliberate rollback**, close the editors on every machine. Download
+the historical version into a separate folder outside sync and review it
+there. Give it a new path if you decide to use it. Restoring over the active
+path can cause an unlocked client or its checkpoint to put newer edits back.
 
 For `Vault.kdbx`, recognized names include `Vault-DESKTOP-123.kdbx`,
 `Vault-LAPTOP-456.kdbx`, `Vault-PC2.kdbx` and

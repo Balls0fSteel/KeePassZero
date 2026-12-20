@@ -64,7 +64,8 @@ A save stages an encrypted, verified pending copy, checks the source, backs up
 the previous file and verifies the replacement. Compatible external entry
 changes can merge during save. If the file changed incompatibly, inspect the
 pending copy. [Automatic merging](LINUX.md#automatic-merging-and-onedrive)
-watches for late replacements and OneDrive copies while browsing. After lock
+watches for late replacements and recognized Nextcloud and OneDrive conflict
+copies while browsing. After lock
 or quit it reconciles the encrypted checkpoint on the next unlock. A merge
 may update the primary at unlock. Locking
 or exiting with a dirty form attempts an encrypted draft. A submitted save
