@@ -1,0 +1,446 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		000000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = 000000000000000000000005;
+			compatibilityVersion = "Xcode 16.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = 000000000000000000000002;
+			productRefGroup = 000000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			packageReferences = (00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C);
+			targets = (000000000000000000000064, 0000000000000000000000C8, 00000000000000000000012C, 000000000000000000000190);
+			preferredProjectObjectVersion = 77;
+		};
+		000000000000000000000002 = {
+			isa = PBXGroup;
+			children = (000000000000000000000065, 0000000000000000000000C9, 00000000000000000000012D, 000000000000000000000191, 000000000000000000000004, 000000000000000000000003, 000000000000000000000029, 00000000000000000000002A, 00000000000000000000002B, 00000000000000000000002C);
+			sourceTree = "<group>";
+		};
+		000000000000000000000003 = {
+			isa = PBXGroup;
+			name = Products;
+			children = (000000000000000000000066, 0000000000000000000000CA, 00000000000000000000012E);
+			sourceTree = "<group>";
+		};
+		000000000000000000000004 = {
+			isa = PBXFileReference;
+			path = "Config/iOS.xcconfig";
+			sourceTree = "<group>";
+			lastKnownFileType = text.xcconfig;
+		};
+		000000000000000000000005 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000006, 000000000000000000000007);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000006 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ENABLE_TESTABILITY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; DEBUG_INFORMATION_FORMAT = dwarf; };
+			baseConfigurationReference = 000000000000000000000004;
+		};
+		000000000000000000000007 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { SWIFT_COMPILATION_MODE = wholemodule; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; };
+			baseConfigurationReference = 000000000000000000000004;
+		};
+		00000000000000000000000A = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/KPZCore";
+		};
+		00000000000000000000000B = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/KPZPlatform";
+		};
+		00000000000000000000000C = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "Packages/KPZUI";
+		};
+		000000000000000000000010 = {
+			isa = PBXBuildFile;
+			fileRef = 0000000000000000000000CA;
+			settings = { ATTRIBUTES = (RemoveHeadersOnCopy); };
+		};
+		000000000000000000000011 = {
+			isa = PBXCopyFilesBuildPhase;
+			name = "Embed App Extensions";
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (000000000000000000000010);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000029 = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "../tests/fixtures/k40_aeskdf10_aes_pw.kdbx";
+			sourceTree = "<group>";
+		};
+		00000000000000000000002A = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "../tests/fixtures/gen_k41_chacha20_argon2id_pw_otp_refs.kdbx";
+			sourceTree = "<group>";
+		};
+		00000000000000000000002B = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "../tests/fixtures/k40_argon2d_aes_pw_keyfile_xmlv2.kdbx";
+			sourceTree = "<group>";
+		};
+		00000000000000000000002C = {
+			isa = PBXFileReference;
+			lastKnownFileType = file;
+			path = "../tests/fixtures/keyfile_xmlv2_a.keyx";
+			sourceTree = "<group>";
+		};
+		000000000000000000000033 = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000029;
+		};
+		000000000000000000000034 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000002A;
+		};
+		000000000000000000000035 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000002B;
+		};
+		000000000000000000000036 = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000002C;
+		};
+		000000000000000000000064 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000069;
+			buildPhases = (00000000000000000000006E, 000000000000000000000070, 00000000000000000000006F, 000000000000000000000011);
+			buildRules = ();
+			dependencies = (000000000000000000000074);
+			fileSystemSynchronizedGroups = (000000000000000000000065);
+			name = KeePassZero;
+			packageProductDependencies = (000000000000000000000078, 000000000000000000000079, 00000000000000000000007A);
+			productName = KeePassZero;
+			productReference = 000000000000000000000066;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000065 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "App-iOS";
+			sourceTree = "<group>";
+		};
+		000000000000000000000066 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			path = KeePassZero.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000069 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (00000000000000000000006A, 00000000000000000000006B);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000006A = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; CODE_SIGN_ENTITLEMENTS = "Config/Phone.entitlements"; INFOPLIST_FILE = "Config/PhoneInfo.plist"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; };
+		};
+		00000000000000000000006B = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID)"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; CODE_SIGN_ENTITLEMENTS = "Config/Phone.entitlements"; INFOPLIST_FILE = "Config/PhoneInfo.plist"; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; };
+		};
+		00000000000000000000006E = {
+			isa = PBXSourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000006F = {
+			isa = PBXResourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000070 = {
+			isa = PBXFrameworksBuildPhase;
+			files = (000000000000000000000082, 000000000000000000000083, 000000000000000000000084);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000073 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 0000000000000000000000C8;
+			remoteInfo = KeePassZeroAutoFill;
+		};
+		000000000000000000000074 = {
+			isa = PBXTargetDependency;
+			target = 0000000000000000000000C8;
+			targetProxy = 000000000000000000000073;
+		};
+		000000000000000000000078 = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000A;
+			productName = KPZCore;
+		};
+		000000000000000000000079 = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000B;
+			productName = KPZPlatform;
+		};
+		00000000000000000000007A = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000C;
+			productName = KPZUI;
+		};
+		000000000000000000000082 = {
+			isa = PBXBuildFile;
+			productRef = 000000000000000000000078;
+		};
+		000000000000000000000083 = {
+			isa = PBXBuildFile;
+			productRef = 000000000000000000000079;
+		};
+		000000000000000000000084 = {
+			isa = PBXBuildFile;
+			productRef = 00000000000000000000007A;
+		};
+		0000000000000000000000C8 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0000000000000000000000CD;
+			buildPhases = (0000000000000000000000D2, 0000000000000000000000D4, 0000000000000000000000D3);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (0000000000000000000000C9);
+			name = KeePassZeroAutoFill;
+			packageProductDependencies = (0000000000000000000000DC, 0000000000000000000000DD, 0000000000000000000000DE);
+			productName = KeePassZeroAutoFill;
+			productReference = 0000000000000000000000CA;
+			productType = "com.apple.product-type.app-extension";
+		};
+		0000000000000000000000C9 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "AutoFill-iOS";
+			sourceTree = "<group>";
+		};
+		0000000000000000000000CA = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			path = KeePassZeroAutoFill.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		0000000000000000000000CD = {
+			isa = XCConfigurationList;
+			buildConfigurations = (0000000000000000000000CE, 0000000000000000000000CF);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0000000000000000000000CE = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).autofill"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; CODE_SIGN_ENTITLEMENTS = "Config/Phone.entitlements"; INFOPLIST_FILE = "Config/PhoneAutoFillInfo.plist"; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; };
+		};
+		0000000000000000000000CF = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).autofill"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; CODE_SIGN_ENTITLEMENTS = "Config/Phone.entitlements"; INFOPLIST_FILE = "Config/PhoneAutoFillInfo.plist"; APPLICATION_EXTENSION_API_ONLY = YES; SKIP_INSTALL = YES; };
+		};
+		0000000000000000000000D2 = {
+			isa = PBXSourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0000000000000000000000D3 = {
+			isa = PBXResourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0000000000000000000000D4 = {
+			isa = PBXFrameworksBuildPhase;
+			files = (0000000000000000000000E6, 0000000000000000000000E7, 0000000000000000000000E8);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0000000000000000000000DC = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000A;
+			productName = KPZCore;
+		};
+		0000000000000000000000DD = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000B;
+			productName = KPZPlatform;
+		};
+		0000000000000000000000DE = {
+			isa = XCSwiftPackageProductDependency;
+			package = 00000000000000000000000C;
+			productName = KPZUI;
+		};
+		0000000000000000000000E6 = {
+			isa = PBXBuildFile;
+			productRef = 0000000000000000000000DC;
+		};
+		0000000000000000000000E7 = {
+			isa = PBXBuildFile;
+			productRef = 0000000000000000000000DD;
+		};
+		0000000000000000000000E8 = {
+			isa = PBXBuildFile;
+			productRef = 0000000000000000000000DE;
+		};
+		00000000000000000000012C = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000131;
+			buildPhases = (000000000000000000000136, 000000000000000000000138, 000000000000000000000137);
+			buildRules = ();
+			dependencies = (00000000000000000000013C);
+			fileSystemSynchronizedGroups = (00000000000000000000012D);
+			name = PhoneTests;
+			packageProductDependencies = ();
+			productName = PhoneTests;
+			productReference = 00000000000000000000012E;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		00000000000000000000012D = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Tests-iOS";
+			sourceTree = "<group>";
+		};
+		00000000000000000000012E = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			path = PhoneTests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000131 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000132, 000000000000000000000133);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000132 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).tests"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KeePassZero.app/KeePassZero"; BUNDLE_LOADER = "$(TEST_HOST)"; };
+		};
+		000000000000000000000133 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).tests"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/KeePassZero.app/KeePassZero"; BUNDLE_LOADER = "$(TEST_HOST)"; };
+		};
+		000000000000000000000136 = {
+			isa = PBXSourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000137 = {
+			isa = PBXResourcesBuildPhase;
+			files = (000000000000000000000033, 000000000000000000000034, 000000000000000000000035, 000000000000000000000036);
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000138 = {
+			isa = PBXFrameworksBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000013B = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000064;
+			remoteInfo = KeePassZero;
+		};
+		00000000000000000000013C = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000064;
+			targetProxy = 00000000000000000000013B;
+		};
+		000000000000000000000190 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000195;
+			buildPhases = (00000000000000000000019A, 00000000000000000000019C, 00000000000000000000019B);
+			buildRules = ();
+			dependencies = (0000000000000000000001A0);
+			fileSystemSynchronizedGroups = (000000000000000000000191);
+			name = PhoneUITests;
+			packageProductDependencies = ();
+			productName = PhoneUITests;
+			productReference = 000000000000000000000192;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		000000000000000000000191 = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "UITests-iOS";
+			sourceTree = "<group>";
+		};
+		000000000000000000000192 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.cfbundle;
+			path = PhoneUITests.xctest;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		000000000000000000000195 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (000000000000000000000196, 000000000000000000000197);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000196 = {
+			isa = XCBuildConfiguration;
+			name = Debug;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).uitests"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; TEST_TARGET_NAME = KeePassZero; };
+		};
+		000000000000000000000197 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = "$(KPZ_PHONE_ID).uitests"; PRODUCT_NAME = "$(TARGET_NAME)"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"; TEST_TARGET_NAME = KeePassZero; };
+		};
+		00000000000000000000019A = {
+			isa = PBXSourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000019B = {
+			isa = PBXResourcesBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000019C = {
+			isa = PBXFrameworksBuildPhase;
+			files = ();
+			buildActionMask = 2147483647;
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		00000000000000000000019F = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000064;
+			remoteInfo = KeePassZero;
+		};
+		0000000000000000000001A0 = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000064;
+			targetProxy = 00000000000000000000019F;
+		};
+	};
+	rootObject = 000000000000000000000001;
+}

@@ -44,7 +44,11 @@ public struct EntryDetailView: View {
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            #if os(macOS)
             .background(Color(nsColor: .textBackgroundColor))
+            #else
+            .background(Color(uiColor: .systemBackground))
+            #endif
             .overlay(alignment: .bottom) {
                 if let notice = detail.lastCopy {
                     CopyNoticeView(notice: notice)

@@ -230,7 +230,7 @@ public enum UnlockFailure: Sendable, Equatable {
         case .quickUnlockFailed:
             String(localized: "Quick unlock did not work. Enter the password.", bundle: .module)
         case .unlockInApp:
-            String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or turn on Touch ID for it there.", bundle: .module)
+            String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or enable Quick Unlock for it there.", bundle: .module)
         case .openInAppFirst:
             String(localized: "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.", bundle: .module)
         case .needsHardwareKey:

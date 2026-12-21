@@ -76,6 +76,9 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 - Apple: `nice -n 19 tools/build-xcframework.sh` (about a minute; `--mac-only` is
   quicker), then `nice -n 19 swift test` in each of `apple/Packages/KPZCore`,
   `KPZPlatform` and `KPZUI`. The XCFramework and the generated bindings are not tracked.
+- iPhone preview: use the full XCFramework, project `apple/KeePassZero-iOS.xcodeproj`
+  and scheme `KeePassZero-iOS` on an arm64 simulator. See
+  [device checks](docs/IPHONE-MANUAL-TESTS.md) for signing and scope.
 - Mac app: `nice -n 19 xcodebuild -project apple/KeePassZero.xcodeproj -scheme
   KeePassZero -configuration Debug -derivedDataPath <scratch dir> build` (ad-hoc signed,
   no team needed; `apple/Config/Local.xcconfig` from the `.example` sets a team). The

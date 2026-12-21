@@ -7,6 +7,11 @@ A free, native password manager for KeePass databases. Apple platforms first, ot
 > [synthetic test copies](docs/MANUAL-TESTS.md) and see the
 > [Mac recovery guide](docs/MAC-GUIDE.md) before testing.
 
+The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) opens KDBX files read-only
+through Files, including providers such as OneDrive. It includes optional
+Face ID Quick Unlock and an AutoFill extension for passwords and one-time codes.
+Device testing is pending.
+
 The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified saves, encrypted backups and recovery.
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
@@ -40,7 +45,7 @@ a keyboard editor in one static executable for each architecture. Use
 
 ## Roadmap
 
-Mac app first, then iPhone and iPad, then other platforms on the same core. See
+The Mac app and the iPhone, Windows and Linux previews share a Rust core. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the milestones and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
 

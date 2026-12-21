@@ -42,6 +42,7 @@ public struct UnlockView: View {
 
                 keyFileRow(form: form)
 
+                #if os(macOS)
                 HardwareKeyControl(choice: form.hardwareKey, isLocked: form.isBusy)
                 if form.hardwareKey.isOn {
                     Text(L("Touch ID is not used with a hardware key: the key is asked at every unlock."))
@@ -49,6 +50,7 @@ public struct UnlockView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                #endif
 
                 if form.canQuickUnlock, !form.hardwareKey.isOn {
                     Button {
@@ -58,10 +60,10 @@ public struct UnlockView: View {
                             Task { await session.quickUnlock() }
                         }
                     } label: {
-                        Label(L("Unlock with Touch ID"), systemImage: "touchid")
+                        Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
                     }
                     .disabled(form.isBusy)
-                    .help(Text(L("Unlock with Touch ID")))
+                    .help(Text(BiometricLabel.unlock))
                 }
             }
 
@@ -108,11 +110,16 @@ public struct UnlockView: View {
                 }
             }
         }
+        #if os(macOS)
         .frame(width: 340)
         .padding(40)
+        #else
+        .frame(maxWidth: 380)
+        .padding(22)
+        #endif
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            passwordFocused = true
+            passwordFocused = !form.canQuickUnlock
         }
         .alert(
             Text(L("Unlock with an unusual key derivation?")),

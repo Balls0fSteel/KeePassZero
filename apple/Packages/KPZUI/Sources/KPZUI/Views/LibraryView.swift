@@ -51,7 +51,9 @@ public struct LibraryView: View {
                     TextField(L("Search"), text: $library.searchText)
                         .textFieldStyle(.plain)
                         .focused(searchFocused ?? $localSearch)
+                #if os(macOS)
                         .onExitCommand { library.searchText = "" }
+                #endif
                     if !library.searchText.isEmpty {
                         Button { library.searchText = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -310,7 +312,9 @@ struct GroupRow: View {
                         focused = true
                     }
                     .onSubmit { actions.renameGroup(group.id, to: name) }
+                #if os(macOS)
                     .onExitCommand { actions.ui.renamingGroupID = nil }
+                #endif
                     .onChange(of: focused) {
                         if !focused, isRenaming { actions.renameGroup(group.id, to: name) }
                     }

@@ -172,7 +172,12 @@ final class IdentityStoreSync {
         guard settings.identityStoreEnabled, settings.recentListEnabled,
             isInRecentList(database)
         else { return }
-        parts[database] = identities.map(IdentityRecord.init)
+        #if os(iOS)
+            // The phone provider currently advertises passwords and codes only.
+            parts[database] = identities.map(IdentityRecord.init).filter { $0.kind != .passkey }
+        #else
+            parts[database] = identities.map(IdentityRecord.init)
+        #endif
         persist()
         schedule(.replace)
     }

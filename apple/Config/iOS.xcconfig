@@ -1,0 +1,24 @@
+// Device signing uses the local team and reverse DNS prefix. Keep simulator
+// builds independent from the team's device and Mac signing settings.
+BUNDLE_ID_PREFIX = org.example.keepasszero
+#include? "Local.xcconfig"
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+CODE_SIGN_IDENTITY[sdk=iphonesimulator*] = -
+DEVELOPMENT_TEAM[sdk=iphonesimulator*] =
+BUNDLE_ID_PREFIX[sdk=iphonesimulator*] = org.example.keepasszero
+KPZ_PHONE_ID = $(BUNDLE_ID_PREFIX).phone
+KPZ_PHONE_GROUP = group.$(KPZ_PHONE_ID)
+IPHONEOS_DEPLOYMENT_TARGET = 26.0
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+TARGETED_DEVICE_FAMILY = 1
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete
+MARKETING_VERSION = 0.1
+CURRENT_PROJECT_VERSION = 1
+GENERATE_INFOPLIST_FILE = YES
+// The simulator slice in tools/build-xcframework.sh is arm64.
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
+ALWAYS_SEARCH_USER_PATHS = NO

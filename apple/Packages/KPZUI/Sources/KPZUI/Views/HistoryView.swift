@@ -105,7 +105,11 @@ public struct HistoryView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            #if os(macOS)
             .background(Color(nsColor: .textBackgroundColor))
+            #else
+            .background(Color(uiColor: .systemBackground))
+            #endif
         }
     }
 

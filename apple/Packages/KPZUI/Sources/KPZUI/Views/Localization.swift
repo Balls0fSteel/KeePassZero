@@ -11,3 +11,21 @@ let packageBundle: LocalizedStringResource.BundleDescription = .atURL(Bundle.mod
 func L(_ key: String.LocalizationValue) -> LocalizedStringResource {
     LocalizedStringResource(key, bundle: packageBundle)
 }
+
+#if os(iOS)
+import LocalAuthentication
+#endif
+
+enum BiometricLabel {
+    static var face: Bool {
+        #if os(iOS)
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return context.biometryType == .faceID
+        #else
+        return false
+        #endif
+    }
+    static var unlock: LocalizedStringResource { face ? L("Unlock with Face ID") : L("Unlock with Touch ID") }
+    static var icon: String { face ? "faceid" : "touchid" }
+}

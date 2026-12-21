@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_092551_1797841551 iPhone preview
+
+- Added an iOS 26+ read-only app with Files, optional Face ID or Touch ID
+  Quick Unlock, and password and one-time code AutoFill. Database access goes
+  through Files and the user's provider. Backgrounding locks the vault.
+- Verified simulator builds, local fixture unlock, restored selection and lock,
+  AutoFill model results, the unsigned device build and shared Mac Swift tests.
+  See [implementation notes](docs/work/done/iphone-preview.md) and the
+  [physical iPhone checklist](docs/IPHONE-MANUAL-TESTS.md) for what remains.
+
 ## 2026-12-20_231904_1797805144 Desktop sessions and Mac search
 
 - Restore group and entry after authentication on Mac, Windows and GTK. The Mac

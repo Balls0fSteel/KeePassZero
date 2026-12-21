@@ -2,7 +2,8 @@
 // The zero is a vault dial with a keyhole at its center.
 import AppKit
 
-let catalog = URL(fileURLWithPath: "apple/App-macOS/Assets.xcassets")
+let phone = CommandLine.arguments.contains("--iphone")
+let catalog = URL(fileURLWithPath: phone ? "apple/App-iOS/Assets.xcassets" : "apple/App-macOS/Assets.xcassets")
 let icons = catalog.appendingPathComponent("AppIcon.appiconset")
 try FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
 let info: [String: Any] = ["version": 1, "author": "xcode"]
@@ -30,8 +31,12 @@ func render(_ pixels: Int) throws -> Data {
         let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
         NSGradient(starting: color(top), ending: color(bottom))!.draw(in: path, angle: -90)
     }
-    face(824, 824, 188, 0x37dfcc, 0x072449)
-    face(814, 814, 183, 0x14798a, 0x081630)
+    if phone {
+        face(1024, 1024, 0, 0x14798a, 0x081630)
+    } else {
+        face(824, 824, 188, 0x37dfcc, 0x072449)
+        face(814, 814, 183, 0x14798a, 0x081630)
+    }
     if pixels >= 64 {
         for tick in 0..<32 {
             NSGraphicsContext.saveGraphicsState()
@@ -56,7 +61,15 @@ func render(_ pixels: Int) throws -> Data {
     stem.close()
     stem.fill()
     // Retain the pixel and color chunks only. The encoder can add EXIF.
-    let encoded = bitmap.representation(using: .png, properties: [:])!
+    var output = bitmap
+    if phone {
+        let rgb = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        rgb.draw(bitmap.cgImage!, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+        output = NSBitmapImageRep(cgImage: rgb.makeImage()!)
+    }
+    let encoded = output.representation(using: .png, properties: [:])!
     var png = Data(encoded.prefix(8))
     var index = 8
     while index < encoded.count {
@@ -69,6 +82,14 @@ func render(_ pixels: Int) throws -> Data {
         index = end
     }
     return png
+}
+
+if phone {
+    try render(1024).write(to: icons.appendingPathComponent("Vault.png"))
+    try manifest(icons, ["info": info, "images": [
+        ["size": "1024x1024", "idiom": "universal", "platform": "ios", "filename": "Vault.png"]
+    ]])
+    exit(0)
 }
 
 var images: [[String: String]] = []

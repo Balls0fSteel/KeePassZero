@@ -33,7 +33,9 @@ public struct AutoFillView: View {
             }
             .padding(12)
         }
+        #if os(macOS)
         .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 440)
+        #endif
     }
 
     @ViewBuilder private var page: some View {
@@ -41,7 +43,10 @@ public struct AutoFillView: View {
         case .choosing:
             AutoFillDatabaseList(model: model)
         case .locked, .unlocking:
-            AutoFillUnlockForm(model: model)
+            ScrollView {
+                AutoFillUnlockForm(model: model)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
         case .unlocked:
             if model.mode == .passkeyRegistration {
                 AutoFillRegistrationForm(model: model)
@@ -179,7 +184,7 @@ struct AutoFillUnlockForm: View {
                 Button {
                     Task { await model.quickUnlock() }
                 } label: {
-                    Label(L("Unlock with Touch ID"), systemImage: "touchid")
+                    Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
                 }
                 .disabled(form.isBusy)
             }
@@ -201,11 +206,11 @@ struct AutoFillUnlockForm: View {
                 }
             }
         }
-        .frame(width: 320)
+        .frame(maxWidth: 320)
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            passwordFocused = true
+            passwordFocused = !form.canQuickUnlock
             Task { await model.unlockFormAppeared() }
         }
         // Back to the password after a failed unlock (or a stopped one).
@@ -294,7 +299,12 @@ struct AutoFillEntryList: View {
                 }
             }
         }
+        #if os(macOS)
         .onAppear { focus = .search }
+        #else
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        #endif
     }
 
     /// Selection keys: passkeys and entries can share an entry id.
