@@ -1,4 +1,5 @@
-//! Free functions: password generator, strength estimate, process hardening.
+//! Free functions: password generator, strength estimate, one-time-code setup links,
+//! process hardening.
 
 use kpz_core::generator::{self, CharsetProfile as CoreCharset, PassphraseProfile as CorePassphrase};
 use kpz_core::strength;
@@ -91,6 +92,33 @@ pub fn generate_password(profile: PasswordProfile) -> Result<SecretBytes, VaultE
 #[uniffi::export]
 pub fn profile_entropy(profile: PasswordProfile) -> f64 {
     generator::profile_entropy(&profile.into())
+}
+
+/// Who an `otpauth://` setup link says its code is for. Names only, never the secret.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OneTimeCodeSetup {
+    /// The service, for example a site's name.
+    pub issuer: Option<String>,
+    /// The account at that service.
+    pub account: Option<String>,
+}
+
+impl std::fmt::Debug for OneTimeCodeSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OneTimeCodeSetup").finish_non_exhaustive()
+    }
+}
+
+/// Check an `otpauth://` link another app handed over, before anything is stored
+/// (`Command.setUpOneTimeCode`). `InvalidArgument` when it is not a readable setup link,
+/// `Unsupported` for a kind of code we do not make (counter-based ones too).
+#[uniffi::export]
+pub fn one_time_code_setup(uri: SecretString) -> Result<OneTimeCodeSetup, VaultError> {
+    let settings = kpz_core::otp::parse_setup_link(uri.as_str())?;
+    Ok(OneTimeCodeSetup {
+        issuer: settings.issuer,
+        account: settings.account,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

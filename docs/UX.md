@@ -105,6 +105,10 @@ restore expanded folders, the group or smart list and any still-visible entry.
 - The entry icon picker offers the database's existing custom PNG icons up to
   256 KiB and the standard icons. Choosing a standard icon clears the entry's custom
   selection and leaves the database icon available to other entries.
+- A one-time-code setup link opens a sheet over the unlocked database used last: entries
+  that fit the link first, then the rest, New Entry on top, and a database picker when
+  several are unlocked. While everything is locked, a banner says what waits and offers
+  Cancel. Afterwards the entry is selected, because the site asks for its code next.
 - Deleting moves to the recycle bin when the database has one; emptying the bin and
   deleting without a bin ask for confirmation.
 - **Auto-save is on by default:** each committed edit is saved with the safe-save path

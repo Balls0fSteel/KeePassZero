@@ -315,6 +315,20 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   already under way still completes, so the file may hold a passkey the site never heard
   of. It is an ordinary entry the user can see and delete in the app; nothing marks it.
 
+## One-time-code setup links (D32)
+
+- Any web page or app can open an `otpauth://` link, so it is untrusted input. The core
+  checks it before anything is shown: at most 4096 bytes, time-based codes only, issuer
+  and account cut to 200 characters without control or text-direction characters.
+- Nothing is stored until the user picks an entry and confirms. An entry that has a code
+  is never chosen for the user, and the sheet says that the code will be replaced. The
+  old one stays in the entry's history, within the database's history limits.
+- The link holds the seed. It stays in memory, is never logged, and is dropped when it is
+  stored or cancelled, after ten minutes, and when a lock trigger fires on the Mac. On the
+  phone it outlives the lock at backgrounding: the user comes from Safari and unlocks.
+  Swift's copy cannot be wiped (see Memory).
+- The app declares the scheme and never makes itself the default handler.
+
 ## Browser support (D16)
 
 - Off by default. Turning it on installs the native-messaging manifest, which in a sandbox

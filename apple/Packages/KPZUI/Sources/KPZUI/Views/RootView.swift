@@ -23,6 +23,11 @@ import SwiftUI
 
         public var body: some View {
             content
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    CodeSetupBanner(
+                        app: controller.app,
+                        unlocked: controller.session(for: sessionID)?.state == .unlocked)
+                }
                 .databaseWindowLayout(unlocked: controller.session(for: sessionID)?.state == .unlocked)
                 .background(
                     WindowAccessor { [controller, token] window in
@@ -69,6 +74,16 @@ import SwiftUI
                 ) { prompt in
                     BrowserPromptSheet(bridge: controller.app.browser, prompt: prompt)
                 }
+                // A one-time-code setup link: which entry gets the code.
+                .sheet(
+                    item: Binding(
+                        get: { controller.codeSetup(for: sessionID) },
+                        set: { if $0 == nil { controller.app.endCodeSetup() } })
+                ) { request in
+                    if let session = controller.session(for: sessionID) {
+                        CodeSetupSheet(controller: controller, request: request, session: session)
+                    }
+                }
         }
 
         @ViewBuilder
@@ -90,6 +105,26 @@ import SwiftUI
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
                 .navigationTitle(Text(verbatim: "KeePassZero"))
+            }
+        }
+    }
+
+    /// Keeps the setup model for as long as the sheet is open.
+    private struct CodeSetupSheet: View {
+        let controller: AppController
+        @State private var model: CodeSetupModel
+
+        init(controller: AppController, request: CodeSetupRequest, session: DatabaseSession) {
+            self.controller = controller
+            _model = State(
+                initialValue: CodeSetupModel(app: controller.app, request: request, session: session))
+        }
+
+        var body: some View {
+            CodeSetupView(model: model) { stored in
+                controller.app.endCodeSetup()
+                // The entry with its new code may be in another tab.
+                if stored { controller.show(model.session) }
             }
         }
     }

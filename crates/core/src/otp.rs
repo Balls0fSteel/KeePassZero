@@ -24,7 +24,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::edit::EntryChange;
 use crate::model::Entry;
 use crate::time::Timestamp;
-use crate::tree::FieldValue;
+use crate::tree::{EditError, FieldValue};
 use crate::uuid::Uuid;
 use crate::vault::Vault;
 
@@ -944,9 +944,121 @@ pub fn changes_for(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
     }
 }
 
+// ------------------------------------------------------------------ setup links
+
+/// Longest `otpauth://` link accepted from outside the app.
+const MAX_SETUP_LINK: usize = 4096;
+/// Longest issuer or account name taken from such a link, in characters.
+const MAX_SETUP_NAME: usize = 200;
+
+/// A name from a setup link, fit to show and to store: one line, no control or
+/// text-direction characters (they could make it read as another name), bounded.
+fn setup_name(name: Option<String>) -> Option<String> {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let clean: String = name?
+        .chars()
+        .filter(|c| !hidden(*c))
+        .take(MAX_SETUP_NAME)
+        .collect();
+    let clean = clean.trim();
+    (!clean.is_empty()).then(|| clean.to_owned())
+}
+
+/// Read an `otpauth://` link another app handed over (a web page or a QR code: untrusted).
+/// Stricter than [`parse_uri`]: bounded, names cleaned, and time-based codes only, because
+/// nothing in the apps advances a counter yet.
+pub fn parse_setup_link(uri: &str) -> Result<OtpSettings, OtpError> {
+    if uri.len() > MAX_SETUP_LINK {
+        return Err(OtpError::Malformed("link too long"));
+    }
+    let mut settings = parse_uri(uri)?;
+    if matches!(settings.kind, OtpKind::Hotp { .. }) {
+        return Err(OtpError::Unsupported("counter-based codes"));
+    }
+    settings.issuer = setup_name(settings.issuer);
+    settings.account = setup_name(settings.account);
+    Ok(settings)
+}
+
+/// Any field of any one-time-code convention, settings included.
+fn is_otp_field(name: &str) -> bool {
+    name == F_OTP
+        || name == F_SEED
+        || name == F_SETTINGS
+        || name.starts_with("TimeOtp-")
+        || name.starts_with("HmacOtp-")
+}
+
+/// The changes that make `settings` the only one-time code of `entry`. An entry that has a
+/// code keeps its convention (so the app that wrote it still reads the new one); what is
+/// left of the old code in any other field goes, or another app would show stale codes.
+fn setup_changes(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
+    let mut settings = settings.clone();
+    if let Ok(Some(current)) = settings_of(entry) {
+        settings.convention = current.convention;
+    }
+    let mut changes = changes_for(entry, &settings);
+    let stale: Vec<String> = entry
+        .fields
+        .iter()
+        .map(|f| f.name())
+        .filter(|name| {
+            is_otp_field(name)
+                && !changes.iter().any(|c| match c {
+                    EntryChange::SetField { name: n, .. } | EntryChange::RemoveField(n) => n == name,
+                    _ => false,
+                })
+        })
+        .map(str::to_owned)
+        .collect();
+    changes.extend(stale.into_iter().map(EntryChange::RemoveField));
+    changes
+}
+
+/// Where a setup link's code goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtpTarget {
+    /// A new entry in this group, named after the link's issuer and account.
+    NewEntryIn(Uuid),
+    /// This entry; a code it has is replaced (the old one stays in its history).
+    Entry(Uuid),
+}
+
 // ------------------------------------------------------------------ the vault
 
 impl Vault {
+    /// Store the code of a link read with [`parse_setup_link`], as one edit. Returns the
+    /// entry that holds it.
+    pub fn set_up_otp(
+        &mut self,
+        target: OtpTarget,
+        settings: &OtpSettings,
+        now: Timestamp,
+    ) -> Result<Uuid, EditError> {
+        let (id, named) = match target {
+            OtpTarget::Entry(id) => (id, false),
+            OtpTarget::NewEntryIn(group) => {
+                self.group(&group).ok_or(EditError::NoSuchGroup)?;
+                (self.add_entry(&group, now)?, true)
+            }
+        };
+        let entry = self.entry(&id).ok_or(EditError::NoSuchEntry)?;
+        let mut changes = setup_changes(entry, settings);
+        if named {
+            if let Some(title) = settings.issuer.as_ref().or(settings.account.as_ref()) {
+                changes.push(plain("Title", title.as_str()));
+            }
+            if let Some(account) = &settings.account {
+                changes.push(plain("UserName", account.as_str()));
+            }
+        }
+        self.edit_entry(&id, changes, now)?;
+        Ok(id)
+    }
+
     /// The one-time-code settings of `entry`, from whichever convention it uses.
     /// `Ok(None)` when it has none (or the entry does not exist).
     pub fn otp_settings(&self, entry: &Uuid) -> Result<Option<OtpSettings>, OtpError> {

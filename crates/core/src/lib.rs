@@ -45,7 +45,7 @@ pub use edit::{Deletion, EntryChange, MAX_ICON_ID, NewDatabase};
 pub use generator::Profile;
 pub use merge::MergeReport;
 pub use model::{Attachment, Entry, Field, Group, Meta};
-pub use otp::{OtpCode, OtpSettings};
+pub use otp::{OtpCode, OtpSettings, OtpTarget};
 pub use passkey::{CredentialIdentity, IdentityKind, Passkey, PasskeyError, PasskeyInfo, PasskeyTarget};
 pub use save::{SaveError, VaultSaveOptions};
 pub use search::{SearchOptions, TagCount};

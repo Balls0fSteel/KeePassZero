@@ -32,6 +32,9 @@ final class PhoneTests: XCTestCase {
         for bundle in [app, provider] {
             XCTAssertNotNil(bundle.infoDictionary?["NSFaceIDUsageDescription"])
         }
+        // Lists the app under "Set Up Codes In" in the system settings.
+        let types = app.infoDictionary?["CFBundleURLTypes"] as? [[String: Any]]
+        XCTAssertEqual(types?.first?["CFBundleURLSchemes"] as? [String], [AppModel.codeSetupScheme])
         let info = provider.infoDictionary?["NSExtension"] as? [String: Any]
         XCTAssertEqual(info?["NSExtensionPointIdentifier"] as? String,
                        "com.apple.authentication-services-credential-provider-ui")

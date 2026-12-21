@@ -94,6 +94,11 @@ from the app's local save. Follow the [full trial](work/mac-daily-use.md#provide
   Open each test copy once in the signed app. Fill a test password and one-time
   code in Safari and another app. After restarting, repeat before launching
   KeePassZero. Check Cancel and turning suggestions on and back off.
+- [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Turn on
+  two-factor sign-in for a disposable account and open its setup link, then its QR code
+  from Safari's context menu. Try it with the app closed, locked, unlocked and with two
+  databases open. Check that the site accepts the code, and that an entry with a code
+  warns before it is replaced. Set the choice back afterwards.
 - [ ] Register and sign in with a disposable passkey. Sign in from KeePassXC and
   repeat in reverse. Check cancellation, duplicate registration, read-only
   database refusal and the AutoFill backup in Settings.

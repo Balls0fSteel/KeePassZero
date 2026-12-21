@@ -205,6 +205,24 @@ public final class LibraryModel {
         selectedEntryID = id
     }
 
+    /// Every entry outside the recycle bin, whatever the sidebar and the search show.
+    var entriesInUse: [EntryRow] { allRows.filter { !$0.inRecycleBin } }
+
+    /// Selects `id` even when the current list or search hides it, now or as soon as the
+    /// library reloads (a new entry, made in `group`).
+    func reveal(entry id: EntryRow.ID, in group: String?) {
+        pendingEntrySelection = id
+        searchText = ""
+        if visibleEntries.contains(where: { $0.id == id }) {
+            pendingEntrySelection = nil
+            selectedEntryID = id
+        } else if let group, selection == .group(group) {
+            // It appears here with the reload.
+        } else {
+            selection = .smart(.allEntries)
+        }
+    }
+
     var canNavigateMatches: Bool {
         !isSearching && !searchText.isEmpty && searchMatches != nil
             && !visibleEntries.isEmpty && editingEntryID == nil

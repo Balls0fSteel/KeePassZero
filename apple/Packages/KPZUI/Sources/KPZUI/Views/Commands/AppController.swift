@@ -31,6 +31,10 @@ public final class AppController {
     /// sessions nor forgets the open tabs.
     public private(set) var isTerminating = false
 
+    /// The unlocked database whose window asks where a setup link's code goes; stays the
+    /// same while it is unlocked, so the sheet does not move between windows.
+    private var codeSetupSessionID: UUID?
+
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var slots: [UUID: Slot] = [:]
     /// Registration order of the slots, for a stable choice.
@@ -204,6 +208,7 @@ public final class AppController {
             }
         }
         saveOpenTabs()
+        placeCodeSetup()
     }
 
     /// Brings the tab that shows `session` to the front, giving it a window first if needed.
@@ -225,6 +230,41 @@ public final class AppController {
         guard let openWindowForSession else { return }
         pending.insert(session.id)
         openWindowForSession(session.id)
+    }
+
+    /// What the system hands over: a database from Finder, or a one-time-code setup link.
+    public func openURL(_ url: URL) {
+        guard !isTerminating else { return }
+        guard app.receiveCodeSetup(url) else { return openDocument(url) }
+        codeSetupSessionID = nil
+        placeCodeSetup()
+        if let session = session(for: codeSetupSessionID) { show(session) }
+    }
+
+    /// The setup link the window of `sessionID` asks about, if it is the one to ask.
+    func codeSetup(for sessionID: UUID?) -> CodeSetupRequest? {
+        guard let sessionID, sessionID == codeSetupSessionID,
+            session(for: sessionID)?.state == .unlocked
+        else { return nil }
+        return app.codeSetup
+    }
+
+    /// Picks the window that asks: the unlocked database used last, else the first one to
+    /// be unlocked.
+    private func placeCodeSetup() {
+        guard app.codeSetup != nil else {
+            if codeSetupSessionID != nil { codeSetupSessionID = nil }
+            return
+        }
+        if session(for: codeSetupSessionID)?.state == .unlocked { return }
+        let target = app.sessions
+            .filter { $0.state == .unlocked }
+            .max { lastKey(of: $0.id) < lastKey(of: $1.id) }?.id
+        if codeSetupSessionID != target { codeSetupSessionID = target }
+    }
+
+    private func lastKey(of id: UUID) -> Int {
+        slots.values.first { $0.sessionID == id }?.lastKey ?? 0
     }
 
     /// Only accept local database documents, including files in provider folders.
@@ -323,6 +363,7 @@ public final class AppController {
     /// A session's state changed: once unlocked, the next lock offers Touch ID again.
     public func sessionStateChanged(_ session: DatabaseSession) {
         if session.state == .unlocked { offeredQuickUnlock.remove(session.id) }
+        placeCodeSetup()
         #if os(macOS)
             for slot in slots.values where slot.sessionID == session.id {
                 if let window = slot.window { updateTabAccessory(window, session: session) }

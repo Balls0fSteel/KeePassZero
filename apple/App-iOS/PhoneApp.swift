@@ -63,6 +63,11 @@ struct PhoneRoot: View {
                 home
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !phone.securing, !phone.blocked {
+                CodeSetupBanner(app: phone.app, unlocked: phone.current?.state == .unlocked)
+            }
+        }
         // Remove a pushed detail and any sheets when their library locks.
         .id(phone.visibleLibraryID)
         .tint(scheme == .dark ? .teal : Color(red: 0.02, green: 0.40, blue: 0.46))
@@ -86,7 +91,10 @@ struct PhoneRoot: View {
                 if (error as? CocoaError)?.code != .userCancelled { phone.badFile = true }
             }
         }
-        .onOpenURL { open($0) }
+        .onOpenURL { url in
+            // A one-time-code setup link waits for a database; anything else is a file.
+            if phone.app.receiveCodeSetup(url) { settings = false } else { open(url) }
+        }
         .alert("Cannot open database", isPresented: $phone.badFile) {
             Button("OK") {}
         } message: { Text("Choose a .kdbx file in Files and make sure it is available on this iPhone.") }

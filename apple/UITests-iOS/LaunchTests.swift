@@ -18,7 +18,56 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
+    /// A one-time-code setup link reaches the app and waits for a database.
+    @MainActor
+    func testSetupLinkWaitsForADatabase() throws {
+        let app = XCUIApplication()
+        app.launch()
+        app.open(try XCTUnwrap(URL(string: "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP&issuer=Example")))
+        let banner = app.staticTexts["Unlock a database to add the one-time code for Example."]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10))
+        app.buttons["Cancel setting up the one-time code"].tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        app.open(try XCTUnwrap(URL(string: "otpauth://totp/Example")))
+        XCTAssertTrue(app.staticTexts["This link does not hold a readable one-time code."]
+            .waitForExistence(timeout: 10))
+    }
+
     #if targetEnvironment(simulator) && KPZ_TEST_FILES
+    // Same preparation as the test below, which must run first: it leaves the fixture in
+    // the recent list.
+    @MainActor
+    func testTheSetupLinkIsStoredInANewEntry() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // Opens the app anew: the link arrives before any database is chosen.
+        app.open(try XCTUnwrap(URL(string: "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP&issuer=Example")))
+        XCTAssertTrue(app.staticTexts["Unlock a database to add the one-time code for Example."]
+            .waitForExistence(timeout: 10))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'LibraryTest'")).firstMatch.tap()
+        let field = app.secureTextFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("demopass")
+        app.buttons["Unlock"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Set Up Code"].waitForExistence(timeout: 8))
+        let store = app.buttons["Add Code"]
+        XCTAssertFalse(store.isEnabled)
+        app.cells.containing(NSPredicate(format: "label == 'New Entry'")).firstMatch.tap()
+        XCTAssertTrue(store.isEnabled)
+        let sheet = XCTAttachment(screenshot: app.screenshot())
+        sheet.name = "setup-sheet"
+        sheet.lifetime = .keepAlways
+        add(sheet)
+        store.tap()
+        XCTAssertTrue(app.navigationBars["Entry"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Example"].waitForExistence(timeout: 5))
+        let entry = XCTAttachment(screenshot: app.screenshot())
+        entry.name = "setup-entry"
+        entry.lifetime = .keepAlways
+        add(entry)
+    }
+
     // Run only on a fresh English simulator with the synthetic fixture in
     // On My iPhone, as described in docs/work/done/iphone-preview.md.
     @MainActor

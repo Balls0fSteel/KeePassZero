@@ -316,6 +316,15 @@ pub enum Command {
         user_name: String,
         user_handle: Vec<u8>,
     },
+    /// Store the one-time code of an `otpauth://` setup link (check it with
+    /// `oneTimeCodeSetup` first): in a new entry of `group_id` named after the link, or in
+    /// the existing entry `entry_id` (exactly one of the two), where it replaces a code the
+    /// entry has. `created_id` names a new entry. Undoable.
+    SetUpOneTimeCode {
+        group_id: Option<String>,
+        entry_id: Option<String>,
+        uri: SecretString,
+    },
 }
 
 impl std::fmt::Debug for Command {
@@ -349,6 +358,7 @@ pub enum CommandKind {
     SetCompression,
     ChangeCredentials,
     CreatePasskey,
+    SetUpOneTimeCode,
 }
 
 impl CommandKind {
@@ -390,6 +400,7 @@ impl Command {
             Command::SetCompression { .. } => CommandKind::SetCompression,
             Command::ChangeCredentials { .. } => CommandKind::ChangeCredentials,
             Command::CreatePasskey { .. } => CommandKind::CreatePasskey,
+            Command::SetUpOneTimeCode { .. } => CommandKind::SetUpOneTimeCode,
         }
     }
 }

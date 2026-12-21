@@ -2,7 +2,7 @@
 //! `otpauth://` URIs and base32 secrets: no panic on any text; a parsed URI writes back
 //! and parses to the same settings.
 
-use kpz_core::otp::{code, decode_base32, parse_uri, to_uri};
+use kpz_core::otp::{code, decode_base32, parse_setup_link, parse_uri, to_uri};
 use kpz_core::time::Timestamp;
 use libfuzzer_sys::fuzz_target;
 
@@ -11,6 +11,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let _ = decode_base32(text);
+    let _ = parse_setup_link(text);
     if let Ok(s) = parse_uri(text) {
         if let Some(now) = Timestamp::from_unix(1_700_000_000) {
             let _ = code(&s, now);

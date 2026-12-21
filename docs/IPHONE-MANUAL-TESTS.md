@@ -147,6 +147,9 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Use `gen_k41_chacha20_argon2id_pw_otp_refs.kdbx` with `fixturepass` or
   a disposable TOTP login. Check a code field and repeat after rollover.
   Compare with the Mac while both clocks agree. Each request must authenticate.
+- [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Open a
+  disposable account's setup link in Safari and scan a QR code with Camera. Unlock,
+  add the code to an entry and check that the site accepts it.
 - [ ] Switch away while the provider is unlocked. It must not return an old
   credential on resume. Test a larger synthetic vault. Record any extension
   termination or memory refusal and try again with Quick Unlock enabled.

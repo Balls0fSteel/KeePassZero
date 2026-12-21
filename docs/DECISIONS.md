@@ -433,3 +433,16 @@ copies with a matching root. More than eight matches require manual review
 on both platforms to avoid picking an arbitrary subset. Keep every sibling.
 The recovery view and legacy databases stay outside automatic merging.
 Provider access remains the job of the user's sync client under D1.
+
+## D32 · One-time-code setup links on Apple platforms
+
+macOS and iOS list every app that declares the `otpauth` URL scheme under "Set Up Codes
+In" in their AutoFill settings, and open setup links and QR codes in the chosen one. The
+Mac and iPhone apps declare it. `otpauth-migration` (bulk export from another app) and
+Apple's own `apple-otpauth` stay undeclared.
+
+The core parses the link and stores the code as one undoable edit. An entry that has a
+code keeps its form, so the app that wrote it still reads the new one. The leftovers of
+other forms go, because another app would show codes of the old seed. Counter-based links
+are refused: no app here advances a counter yet, so the second code would be wrong.
+The checks on the link are in SECURITY_DESIGN.md.

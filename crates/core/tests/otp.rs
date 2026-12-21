@@ -9,9 +9,9 @@
 
 use kpz_core::otp::{
     Algorithm, Convention, Encoder, OtpError, OtpKind, OtpSettings, changes_for, code, code_and_advance,
-    decode_base32, parse_uri, to_uri,
+    decode_base32, parse_setup_link, parse_uri, to_uri,
 };
-use kpz_core::{EntryChange, FieldValue, NewDatabase, Timestamp, Uuid, Vault};
+use kpz_core::{EntryChange, FieldValue, NewDatabase, OtpTarget, Timestamp, Uuid, Vault};
 use kpz_kdbx::crypto::cipher::Cipher;
 use kpz_kdbx::crypto::kdf::Kdf;
 use kpz_kdbx::header::Compression;
@@ -824,4 +824,133 @@ fn encoders_round_trip_through_long_secrets() {
             "{name}"
         );
     }
+}
+
+// ------------------------------------------------------------------ setup links
+
+const SETUP: &str = "otpauth://totp/Example:demo%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example";
+
+fn field(v: &Vault, e: &Uuid, name: &str) -> Option<String> {
+    let f = v.entry(e).unwrap().field(name)?;
+    Some(f.reveal().as_str().to_owned())
+}
+
+fn otp_names(v: &Vault, e: &Uuid) -> Vec<String> {
+    let mut names: Vec<String> = v
+        .entry(e)
+        .unwrap()
+        .fields
+        .iter()
+        .map(|f| f.name().to_owned())
+        .filter(|n| n.to_ascii_lowercase().contains("otp"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn setup_link_makes_a_named_entry() {
+    let (mut v, _) = vault();
+    let now = ts(1_800_000_100);
+    let s = parse_setup_link(SETUP).unwrap();
+    let group = v.root().id();
+    let id = v.set_up_otp(OtpTarget::NewEntryIn(group), &s, now).unwrap();
+    assert_eq!(field(&v, &id, "Title").as_deref(), Some("Example"));
+    assert_eq!(field(&v, &id, "UserName").as_deref(), Some("demo@example.com"));
+    assert!(v.entry(&id).unwrap().field("otp").unwrap().is_protected());
+    let expected = code(&parse_uri(SETUP).unwrap(), now).unwrap();
+    assert_eq!(text(&v.otp(&id, now).unwrap().unwrap()), text(&expected));
+}
+
+#[test]
+fn setup_link_replaces_every_older_form_and_keeps_the_rest() {
+    let now = ts(1_800_000_100);
+    let old = "GEZDGNBVGY3TQOJQ";
+    let old_uri = format!("otpauth://totp/x?secret={old}");
+    let s = parse_setup_link(SETUP).unwrap();
+    let expected = text(&code(&s, now).unwrap());
+    // Fields before, one-time-code fields after.
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+    let cases: [Case; 5] = [
+        (&[("otp", &old_uri)], &["otp"]),
+        // Two conventions side by side: the one that is read stays, the stale one goes.
+        (
+            &[
+                ("otp", &old_uri),
+                ("TimeOtp-Secret-Base32", old),
+                ("TimeOtp-Period", "60"),
+            ],
+            &["otp"],
+        ),
+        (
+            &[("TimeOtp-Secret-Base32", old), ("TimeOtp-Period", "60")],
+            &[
+                "TimeOtp-Algorithm",
+                "TimeOtp-Length",
+                "TimeOtp-Period",
+                "TimeOtp-Secret-Base32",
+            ],
+        ),
+        (
+            &[("TOTP Seed", old), ("TOTP Settings", "60;8")],
+            &["TOTP Seed", "TOTP Settings"],
+        ),
+        // Unreadable: nothing to keep.
+        (&[("otp", "otpauth://totp/x")], &["otp"]),
+    ];
+    for (before, after) in cases {
+        let (mut v, e) = vault();
+        set(&mut v, &e, before);
+        set(
+            &mut v,
+            &e,
+            &[("Title", "Mine"), ("Password", "kept"), ("PIN", "1234")],
+        );
+        assert_eq!(v.set_up_otp(OtpTarget::Entry(e), &s, now), Ok(e));
+        assert_eq!(otp_names(&v, &e), after);
+        assert_eq!(text(&v.otp(&e, now).unwrap().unwrap()), expected);
+        for (name, value) in [("Title", "Mine"), ("Password", "kept"), ("PIN", "1234")] {
+            assert_eq!(field(&v, &e, name).as_deref(), Some(value));
+        }
+        assert!(v.entry(&e).unwrap().history.is_some());
+    }
+}
+
+#[test]
+fn setup_link_is_checked_before_use() {
+    assert!(matches!(
+        parse_setup_link("otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1"),
+        Err(OtpError::Unsupported(_))
+    ));
+    for bad in [
+        "",
+        "https://example.com",
+        "otpauth://totp/x",
+        "otpauth-migration://offline?data=AA",
+    ] {
+        assert!(matches!(parse_setup_link(bad), Err(OtpError::Malformed(_))));
+    }
+    let long = format!("{SETUP}&image={}", "a".repeat(5000));
+    assert!(matches!(parse_setup_link(&long), Err(OtpError::Malformed(_))));
+
+    // Names: control and direction characters go, length is bounded, blank is none.
+    let tricky = format!(
+        "otpauth://totp/%0A?secret={SENTINEL}&issuer=%E2%80%AEEx%00am%0Aple{}",
+        "x".repeat(400)
+    );
+    let s = parse_setup_link(&tricky).unwrap();
+    let issuer = s.issuer.unwrap();
+    assert!(issuer.starts_with("Examplex"));
+    assert_eq!(issuer.chars().count(), 200);
+    assert_eq!(s.account, None);
+}
+
+#[test]
+fn setup_needs_an_existing_target() {
+    let (mut v, _) = vault();
+    let now = ts(1_800_000_100);
+    let s = parse_setup_link(SETUP).unwrap();
+    let nowhere = Uuid::from_hex(&"0".repeat(31).chars().chain(['1']).collect::<String>()).unwrap();
+    assert!(v.set_up_otp(OtpTarget::Entry(nowhere), &s, now).is_err());
+    assert!(v.set_up_otp(OtpTarget::NewEntryIn(nowhere), &s, now).is_err());
 }

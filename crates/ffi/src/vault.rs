@@ -1557,6 +1557,23 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
             let (id, _) = v.create_passkey(target, &rp_id, &user_name, &user_handle, now)?;
             created = Some(id);
         }
+        Command::SetUpOneTimeCode {
+            group_id,
+            entry_id,
+            uri,
+        } => {
+            let settings = kpz_core::otp::parse_setup_link(uri.as_str())?;
+            match (group_id, entry_id) {
+                (Some(g), None) => {
+                    let target = kpz_core::OtpTarget::NewEntryIn(uuid(&g)?);
+                    created = Some(v.set_up_otp(target, &settings, now)?);
+                }
+                (None, Some(e)) => {
+                    v.set_up_otp(kpz_core::OtpTarget::Entry(uuid(&e)?), &settings, now)?;
+                }
+                _ => return Err(VaultError::InvalidArgument),
+            }
+        }
     }
     Ok((created, deletion))
 }

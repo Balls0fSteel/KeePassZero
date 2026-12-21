@@ -615,7 +615,8 @@ pub struct ApplyResult {
     /// The vault's revision after the change.
     pub revision: u64,
     /// The new entry or group, for `AddEntry`, `AddGroup`, `DuplicateEntry`,
-    /// `AddCustomIcon` and `CreatePasskey` (the entry holding the passkey).
+    /// `AddCustomIcon`, `CreatePasskey` (the entry holding the passkey) and
+    /// `SetUpOneTimeCode` into a group.
     pub created_id: Option<String>,
     /// For deletes: whether the object went to the recycle bin or was removed.
     pub deletion: Option<DeletionKind>,

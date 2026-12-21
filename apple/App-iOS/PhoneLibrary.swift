@@ -100,6 +100,18 @@ struct PhoneLibrary: View {
                 .privacyShield()
             }
         }
+        // An open entry form finishes first; the setup link waits meanwhile. Not `canEdit`:
+        // a save in the background must not close the sheet.
+        .sheet(item: Binding(
+            get: {
+                session.editor?.recoveryOnly == false && phone.draft == nil ? phone.app.codeSetup : nil
+            },
+            set: { if $0 == nil { phone.app.endCodeSetup() } }
+        )) { request in
+            PhoneCodeSetup(phone: phone, request: request, session: session) { showingEntry = true }
+                .simultaneousGesture(activityGesture)
+                .privacyShield()
+        }
         .sheet(isPresented: $recovering) {
             BackupRecoveryView(recents: phone.app.recents.items).privacyShield()
         }
@@ -237,6 +249,28 @@ struct PhoneLibrary: View {
         case .smart(.expiring): return "Expiring"
         case .smart(.recycleBin): return "Recycle Bin"
         default: return "All Entries"
+        }
+    }
+}
+
+/// Keeps the setup model for as long as the sheet is open.
+private struct PhoneCodeSetup: View {
+    let phone: PhoneModel
+    let stored: () -> Void
+    @State private var model: CodeSetupModel
+
+    init(phone: PhoneModel, request: CodeSetupRequest, session: DatabaseSession, stored: @escaping () -> Void) {
+        self.phone = phone
+        self.stored = stored
+        _model = State(initialValue: CodeSetupModel(app: phone.app, request: request, session: session))
+    }
+
+    var body: some View {
+        CodeSetupView(model: model) { done in
+            phone.app.endCodeSetup()
+            guard done else { return }
+            stored()
+            phone.save()
         }
     }
 }

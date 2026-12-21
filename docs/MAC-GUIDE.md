@@ -84,6 +84,12 @@ optional and share site and account information with macOS. Turn off **Show logi
 AutoFill suggestions before unlocking** in Settings → General if you prefer to search
 after unlocking.
 
+**Setting up one-time codes.** On the same settings page, choose KeePassZero under
+**Set Up Codes In**. A site's setup link, or a QR code opened from Safari, then opens
+KeePassZero. Unlock a database if none is open, pick the entry you sign in with (or
+**New Entry**) and choose **Add Code**. The entry shows the code the site asks for
+next. A link that is not used within ten minutes is dropped.
+
 ## Browser extensions (KeePassXC-Browser)
 
 Needs a team-signed build (the proxy and the app meet in the app group's folder) and

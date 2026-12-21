@@ -48,6 +48,12 @@ public final class AppModel {
     /// bookmarks there that the extension can resolve (`RecentDatabase.shared`).
     @ObservationIgnored public internal(set) var sharesWithExtension = false
 
+    /// A one-time-code setup link waiting for an entry, or why the last one was refused
+    /// (CodeSetup.swift). In memory only.
+    public internal(set) var codeSetup: CodeSetupRequest?
+    public internal(set) var codeSetupProblem: CodeSetupProblem?
+    @ObservationIgnored var codeSetupTimer: Task<Void, Never>?
+
     @ObservationIgnored let services: SessionServices
     @ObservationIgnored private var triggerTask: Task<Void, Never>?
 
@@ -317,7 +323,10 @@ public final class AppModel {
             case .idle: settings.idleLockMinutes > 0
             case .quit: true
             }
-        if lock { lockAll() }
+        if lock {
+            endCodeSetup()  // a setup link holds a secret too
+            lockAll()
+        }
     }
 
     /// Listens to `triggers` until `stopObserving()` (one consumer of its stream).

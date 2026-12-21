@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_213533_1797885333 One-time-code setup links on Mac and iPhone
+
+- Declare the `otpauth` link scheme, so the system offers KeePassZero under "Set Up
+  Codes In". A setup link or QR code opens a sheet that suggests fitting entries,
+  makes a new one or replaces a code after saying so (D32).
+- The core checks links, stores the code as one undoable edit in the form the entry
+  already uses and removes leftovers of other forms. Counter-based links are refused.
+- macOS leaves apps in temporary folders out of its handler list. To check the
+  registration, copy the build to an ordinary folder first and unregister it afterwards.
+- Passed 628 Rust tests, 347 Swift tests, and the hosted and UI tests in the iPhone
+  simulator, including a link stored in a new entry. Choosing the app in the system
+  settings and a real site's code remain on the [Mac](docs/MANUAL-TESTS.md) and
+  [iPhone](docs/IPHONE-MANUAL-TESTS.md) checklists.
+
 ## 2026-12-21_171514_1797869714 Published 1.0 Beta 1
 
 - Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.1)
