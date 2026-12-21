@@ -10,8 +10,8 @@ real database, key file or password; a synthetic file that shows the problem is 
 
 ## Status
 
-KeePassZero is in development and has no releases. Once releases exist, security
-fixes go to the latest release.
+KeePassZero 1.0 is in beta. Security fixes target the newest beta. Check
+[releases](https://github.com/Balls0fSteel/KeePassZero/releases) for updates.
 
 ## Design
 

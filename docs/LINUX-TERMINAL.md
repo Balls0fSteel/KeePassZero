@@ -119,7 +119,7 @@ Use the repository Rust version, a GNU Linux target with static C runtime
 and linker, Bash, binutils, jq, tar, gzip and coreutils. Cross builds need
 the Rust target and matching target linker. The build rejects an unexpected
 architecture, dynamic loader, required shared objects and local build paths.
-The GTK feature stays off. No terminal build is authorized for publication.
+The GTK feature stays off. The 1.0 beta ships terminal source only.
 
 ```bash
 export CARGO_INCREMENTAL=0

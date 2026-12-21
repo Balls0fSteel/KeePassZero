@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_170019_1797868819 1.0 Beta 1
+
+- Prepare the first public source beta and unsigned Windows portable downloads.
+  See the [beta guide](docs/BETA.md) for checksum verification and device tests.
+- Apple binaries stay in private TestFlight. Linux packages remain local builds.
+  The website workflow validates the site. Publication uses the independent
+  Pages branch. Enabled private security reports before publication.
+
 ## 2026-12-21_101407_1797844447 iPhone editing and internal TestFlight
 
 - Added entry editing, new groups, undo and redo for existing phone databases.

@@ -74,6 +74,6 @@ notices and checksums from `dist/`.
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
       Store link, that the app never checks for updates (D1), and which edition to choose.
 - [ ] Download page: `site/download.html` fills in the version and links from the
-      release by itself (the Pages workflow reruns when the release is published); check
+      release by itself (refresh the independent Pages branch after publication); check
       the page afterwards. Its text mirrors
       [listing/download-page.md](../../packaging/windows/listing/download-page.md).

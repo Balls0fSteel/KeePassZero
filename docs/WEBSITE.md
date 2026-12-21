@@ -7,10 +7,10 @@ root of the independent `gh-pages` branch. English only for now.
 
 | File | Content |
 |---|---|
-| `site/index.html` | What KeePassZero is; status "before 1.0", no dates |
-| `site/download.html` | Mac (Mac App Store, not released yet, D21); Windows edition table (D25), the newest release's files, `Get-FileHash` check, SmartScreen note |
+| `site/index.html` | What KeePassZero is; beta status and platform availability |
+| `site/download.html` | Apple TestFlight, Linux source, the newest release's files, `Get-FileHash` check, SmartScreen note |
 | `site/privacy.html` | The app collects and sends nothing (D1); the site sets no cookies; GitHub hosts it. This is the Store listings' privacy policy URL |
-| `site/support.html` | Mac beta installation, safe troubleshooting, TestFlight feedback and GitHub Issues |
+| `site/support.html` | Apple beta installation, safe troubleshooting, TestFlight feedback and GitHub Issues |
 | `site/donate.html` | Optional donations, separate from product support |
 | `site/404.html` | Not-found page (links are made root-relative at build time) |
 | `site/css/style.css`, `site/img/` | One stylesheet (light and dark); the Mac app icon's PNGs (no metadata) |
@@ -32,7 +32,7 @@ Actions) or `--repo owner/name`, and `{{VERSION}}`. In `download.html` the block
 `<!-- build:release -->` and `<!-- /build:release -->` is replaced with the newest
 non-draft release's `keepasszero-windows-<v>-{x64,arm64}.exe`,
 `keepasszero-proxy-<v>-{x64,arm64}.exe` and `SHA256SUMS` links, read from the GitHub
-releases API with the workflow token. With no release it shows "No release yet" and links
+releases API or a reviewed JSON file. With no release it shows "No release yet" and links
 the releases page. Only `https://github.com/` asset URLs are used. A placeholder left
 unfilled, a broken local link or malformed HTML fails the build.
 
@@ -50,10 +50,13 @@ open -g _site/index.html
 
 ## Website-only publication
 
-The beta site has its own branch history. The remote default branch holds the licence
-only. Keep application changes local until separately authorized for publication.
+The beta site has its own branch history. Never merge application source into it.
+The workflow checks the site without deploying. For an approved release,
+save the public releases API response outside the tracked tree, verify the tag
+and asset list, and pass it to the builder with `--releases-json FILE`
+and `--repo example/KeePassZero`. Use `--offline` only for local previews.
 
-For an approved update, build offline with the placeholder above. In a separate
+In a separate
 `gh-pages` worktree, refresh only the six rendered HTML pages, CSS and three PNGs.
 Keep the existing Jekyll front matter and use `{{ site.github.repository_url }}`
 and `{{ '/' | absolute_url }}` for the public URLs. Keep the donation page under
@@ -67,10 +70,3 @@ The support page uses GitHub Issues and TestFlight feedback. Keep contact addres
 and distributor details out of the public repository. Before submission, verify
 [Apple’s support URL requirements](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/)
 and arrange an appropriate contact route outside GitHub if needed.
-
-## Future automation
-
-After separate approval to publish the app source and workflow, switching Pages to
-GitHub Actions would enable `.github/workflows/pages.yml`. Allow `main` and tags
-matching `v*` in the Pages deployment environment and verify a manual run first.
-Recheck the beta language and purchase disclosures before public release.

@@ -4,30 +4,22 @@
 
 ## Now
 
-Updated: 2026-12-21_101407_1797844447
+Updated: 2026-12-21_170019_1797868819
 
-**Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
-The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
-morning: `kpz-hwkey` with FFI (M7 Rust half), `kpz-browser` with FFI and proxy (M8
-engine half and Mac wiring), engine budgets and indexed merge (M9), a security review
-with its fixes, and on Windows groups, generator, attachments, tags, custom fields and
-history. Wave 7 (D22-D24) added on Windows: new database, master key and database
-settings, app settings and recent files, separate windows, Windows Hello quick unlock,
-browser support in the UI, and packaging (portable exe and proxy with `SHA256SUMS`, Store
-MSIX); a security review and its fixes followed. Wave 8 (D27) added hardware keys (YubiKey over USB HID) on the Mac and Windows, the whole-app security review with its fixes, Windows settings in
-`%LOCALAPPDATA%`, release notices and user guides. Windows now needs the owner's hand checks
-(`docs/WINDOWS-MANUAL-TESTS.md`), answers to question 0a, the Store account, and a look at
-what [road-to-1.0](docs/work/road-to-1.0.md) still lists.
+**1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
+[release checks](docs/work/beta-1.md). Publish portable Windows x64 and ARM64
+binaries and the source. Keep Apple testing private and Linux builds local.
+Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
+The Windows Store still needs a developer account, identity and hand checks.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
-and [release checklist](docs/work/mac-release.md). Local checks pass
-(489 Rust plus 8 release, 14 + 61 + 166 Swift, eight fuzz targets, ad-hoc
-universal Release archive). Hosted CI awaits an authorized push.
+and [release checklist](docs/work/mac-release.md). The beta passed 612 Rust tests and nine
+expensive fixtures. Recheck hosted CI and signed builds before stable release.
 
 The [history privacy review](docs/work/done/release-privacy.md) covered the local
 1.0 source history. Check all later changes, the release tag and the exact packages
-before publication. Keep the website branch independent. A push needs approval.
+before each release. Keep the website branch independent.
 
 1. Mac TestFlight 0.1 (3) is in beta testing in the private internal
    group. Test the upgrade from build 2. Keep France out of
@@ -56,9 +48,9 @@ Mac 1.0 remains separate.
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
-0b. **Before going public:** confirm the App Store seller identity and support
+0b. **Before App Store submission:** confirm the App Store seller identity and support
    contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
-   source until an approved push. Decide whether to enable optional
+   source. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
 1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
@@ -75,7 +67,7 @@ Mac 1.0 remains separate.
 | M4 | Mac app: read | built; owner's hand checks pending |
 | M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
-| M7 | Hardware keys | Rust and FFI built with a software fake; Mac transport, UI and real-key check open |
+| M7 | Hardware keys | Mac and Windows built, real-key checks open |
 | M8 | Browser support | built (Mac); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
@@ -141,8 +133,6 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   draw toolbars, the settings tab bar or the sidebar's vibrancy.
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
-- Private vulnerability reporting may not be enabled on the GitHub repository yet;
-  SECURITY.md points to it.
 
 ## Ideas
 

@@ -1,7 +1,7 @@
 # KeePassZero for Linux
 
 The GTK 4 preview edits existing local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
-Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). There is no Linux release yet.
+Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). The 1.0 beta provides Linux source for local builds.
 
 For a terminal or a system without GTK, use the [static CLI and TUI](LINUX-TERMINAL.md).
 Both clients share the same recovery directory and writer lock.

@@ -50,3 +50,6 @@ th { background: var(--code-bg); }
 ul.features { padding-left: 1.2rem; }
 footer.site { border-top: 1px solid var(--border); padding: 1rem 0 2rem; color: var(--muted); font-size: 0.92rem; }
 footer.site a { color: var(--muted); }
+
+/* Architecture-specific release filenames can exceed a narrow phone screen. */
+#portable ~ ul a { overflow-wrap: anywhere; }

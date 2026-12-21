@@ -74,6 +74,21 @@ class Tests(unittest.TestCase):
         self.assertIn("keepasszero-windows-1.2.3-x64.exe -Algorithm", page)
         d.cleanup()
 
+    def test_beta_downloads_and_platforms(self):
+        releases = json.loads(json.dumps(REL).replace("1.2.3", "1.0.0-beta.1"))
+        releases[1]["prerelease"] = True
+        d, out = built(releases)
+        self.addCleanup(d.cleanup)
+        page = (out / "download.html").read_text()
+        self.assertIn("v1.0.0-beta.1</a> (pre-release)", page)
+        for kind in ("windows", "proxy"):
+            for arch in ("x64", "arm64"):
+                self.assertIn(f"/keepasszero-{kind}-1.0.0-beta.1-{arch}.exe", page)
+        self.assertIn("SHA256SUMS", page)
+        self.assertIn("TestFlight", page)
+        self.assertIn("no official Linux binaries", page)
+        self.assertNotIn("No release yet", page)
+
     def test_foreign_asset_urls_are_dropped(self):
         rel = [{"tag_name": "v1.0.0", "assets": [
             {"name": "SHA256SUMS", "browser_download_url": "https://evil.example/SHA256SUMS"}]}]

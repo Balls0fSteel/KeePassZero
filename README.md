@@ -1,11 +1,19 @@
 # KeePassZero
 
-A free, native password manager for KeePass databases. Apple platforms first, others later.
+A free, native password manager for KeePass databases.
 
-> **Mac development build.** Opening, editing, local recovery and AutoFill are
-> implemented. Signed acceptance and real provider trials are pending. Use
-> [synthetic test copies](docs/MANUAL-TESTS.md) and see the
-> [Mac recovery guide](docs/MAC-GUIDE.md) before testing.
+## 1.0 Beta 1
+
+[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.1) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+
+> **Test with disposable databases.** Keep an independent backup and check
+> changes on both devices before trusting a sync provider. Never share real
+> data in bug reports.
+
+Windows has portable x64 and ARM64 downloads. Linux is available to build
+from source. Mac and iPhone builds remain invitation-only through TestFlight.
+The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
+See the [Mac test checklist](docs/MANUAL-TESTS.md).
 
 The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits existing KDBX files
 through Files, including providers such as OneDrive. It verifies saves, keeps
@@ -27,14 +35,14 @@ The [Linux terminal preview](docs/LINUX-TERMINAL.md) combines the CLI and
 a keyboard editor in one static executable for each architecture. Use
 `kpz-static tui` for interactive use or `kpz-static --help` for commands.
 
-## What it will be
+## How it works
 
 - **Your file, your storage.** KeePassZero opens and saves standard `.kdbx` files (KDBX 3.1
   and 4.x). Keep them wherever you like and keep using other KeePass apps next to it.
 - **Native.** A Rust core with a native interface per platform. On the Mac that means
   SwiftUI, window tabs with one database per tab, and Liquid Glass the way the system does it.
-- **Complete, for everyone.** System AutoFill with passkeys, one-time codes, hardware keys
-  and browser-extension support are part of the app, not of a paid tier.
+- **Free features.** Support for AutoFill, passkeys, hardware keys and browser integration
+  varies by platform. There is no paid tier.
 
 ## The "Zero" in the name
 
@@ -52,8 +60,7 @@ The Mac app and the iPhone, Windows and Linux previews share a Rust core. See
 ## Support
 
 KeePassZero is free, and nothing in it is locked. Its development is paid for by donations:
-[GitHub Sponsors](https://github.com/sponsors/Balls0fSteel) or [PayPal](https://www.paypal.com/ncp/payment/2UDQNM8TGRUA4). On the Mac and
-iPhone, optional support purchases through the App Store do the same; they unlock nothing.
+[GitHub Sponsors](https://github.com/sponsors/Balls0fSteel) or [PayPal](https://www.paypal.com/ncp/payment/2UDQNM8TGRUA4). The current Apple betas have no in-app purchases.
 
 ## Licence
 
