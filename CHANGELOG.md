@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_220042_1797886842 Internal TestFlight 1.0 (6)
+
+- Mac and iPhone 1.0 (6) carry the one-time-code setup links. The Mac build also
+  brings session restore and the new search layout. Checked signatures, profiles,
+  versions, the internal-only mark, the link scheme and private paths in the exported
+  packages. Apple validated both and lists them in internal beta testing.
+- Installing them and the hand checks remain open. No public submission.
+
 ## 2026-12-21_213533_1797885333 One-time-code setup links on Mac and iPhone
 
 - Declare the `otpauth` link scheme, so the system offers KeePassZero under "Set Up

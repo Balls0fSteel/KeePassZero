@@ -60,9 +60,13 @@ signing metadata, account details and test logs outside Git.
 - [x] Mac 0.1 (3) passed package checks and Apple validation. App Store Connect
   confirmed internal-only beta testing in the same group alongside build 2.
   The Mac encryption implementation and export answer are unchanged.
+- [x] Mac and iPhone 1.0 (6) from `e15ceb4` passed package checks and Apple
+  validation and are in internal beta testing. Encryption is unchanged. Right after
+  processing, Apple may answer "not found" for several minutes when a build
+  joins the group. Repeat only that step.
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
-  with disposable databases. Test the upgrade from build 2 to 3, including
+  with disposable databases. Test the upgrade from build 3 to 6, including
   Finder opening, separate entry editors and resizing.
 - [ ] Use a new build number and a separate distribution export for any
   external testing or App Store submission. Obtain approval first.

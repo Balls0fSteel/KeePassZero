@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-21_213533_1797885333
+Updated: 2026-12-21_220042_1797886842
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -21,12 +21,12 @@ The [history privacy review](docs/work/done/release-privacy.md) covered the loca
 1.0 source history. Check all later changes, the release tag and the exact packages
 before each release. Keep the website branch independent.
 
-1. Mac TestFlight 0.1 (3) is in beta testing in the private internal
-   group. Test the upgrade from build 2. Keep France out of
+1. TestFlight 1.0 (6) for Mac and iPhone is in beta testing in the private internal
+   group. Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill and run the [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
-   with synthetic copies. Session restore, the new search layout and
-   one-time-code setup links (D32) need a later beta. See [desktop sessions](docs/work/done/desktop-sessions.md).
+   with synthetic copies. Session restore, the new search layout and one-time-code
+   setup links (D32) are new in it. See [desktop sessions](docs/work/done/desktop-sessions.md).
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
@@ -71,7 +71,7 @@ Mac 1.0 remains separate.
 | M8 | Browser support | built (Mac); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
-The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 0.1 (5).
+The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (6).
 Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
