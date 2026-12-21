@@ -80,12 +80,15 @@ jobs:
           for package in KPZCore KPZPlatform KPZUI; do
             nice -n 19 swift test --package-path "apple/Packages/$package"
           done
-      - name: Check universal Release app and embedded AutoFill extension
+      # A plain build retains local object paths in its debug map. Check
+      # the stripped archive exactly as in the local release checklist.
+      - name: Check universal Release archive and embedded AutoFill extension
         run: |
           nice -n 19 xcodebuild -quiet -project apple/KeePassZero.xcodeproj \
             -scheme KeePassZero -configuration Release -destination 'generic/platform=macOS' \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" build
-          app="$RUNNER_TEMP/DerivedData/Build/Products/Release/KeePassZero.app"
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -archivePath "$RUNNER_TEMP/KeePassZero.xcarchive" archive
+          app="$RUNNER_TEMP/KeePassZero.xcarchive/Products/Applications/KeePassZero.app"
           tools/check-mac-bundle.sh --local "$app"
 
   test:
