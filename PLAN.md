@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-21_092551_1797841551
+Updated: 2026-12-21_101407_1797844447
 
 **Road to 1.0:** the gap list and worker waves are in [road-to-1.0](docs/work/road-to-1.0.md).
 The owner wants Windows in 1.0 too; the Mac mostly needs hand checks. Since this
@@ -79,8 +79,8 @@ Mac 1.0 remains separate.
 | M8 | Browser support | built (Mac); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
-The [iPhone preview](docs/work/done/iphone-preview.md) is read-only. Next run the
-[device checks](docs/IPHONE-MANUAL-TESTS.md) for Files, Face ID and AutoFill.
+The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 0.1 (5).
+Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
 passed [continuous Nextcloud sharing](docs/work/done/linux-nextcloud-desktop.md) and

@@ -284,7 +284,7 @@ public final class DatabaseEditor {
 
     private func scheduleAutoSave() {
         autoSaveTask?.cancel()
-        guard hasUnsavedChanges, services.settings.autoSave, !discarded, !isClosing else { return }
+        guard hasUnsavedChanges, services.settings.autoSave, !discarded, !isClosing, !recoveryOnly else { return }
         let delay = autoSaveDelay
         autoSaveTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -322,6 +322,7 @@ public final class DatabaseEditor {
     /// One save, run from the queue: merges a file changed elsewhere and writes again
     /// until the file holds this vault, or fails.
     private func runSave() async -> Bool {
+        guard !recoveryOnly else { return fail(.writeFailed) }
         isSaving = true
         defer { isSaving = false }
         let vault = vault
@@ -538,7 +539,7 @@ public final class DatabaseEditor {
                 self.safeRevision = self.savedRevision
                 return true
             }
-            if await self.runSave() {
+            if !self.recoveryOnly, await self.runSave() {
                 self.safeRevision = self.savedRevision
                 return true
             }
@@ -550,6 +551,28 @@ public final class DatabaseEditor {
         if !safe { resumeAfterRefusedLock() }
         return safe
     }
+
+    /// A phone moving to the background may have an unfinished form.
+    /// Drain earlier writes, then keep the draft as a separate encrypted
+    /// recovery file. Never publish an unfinished form to the provider.
+    func keepDraft(_ draft: EntryEditorModel) async -> Bool {
+        beginClosing()
+        let kept = await serialized { [weak self] in
+            guard let self, !self.discarded else { return false }
+            self.isClosing = false
+            let applied = draft.save()
+            self.beginClosing()
+            guard applied else { return false }
+            self.recoveryOnly = true
+            return await self.keepUnsaved()
+        }
+        if !kept { resumeAfterRefusedLock() }
+        return kept
+    }
+
+    // If even local storage failed, retry the checkpoint without ever
+    // substituting a provider write for it.
+    public private(set) var recoveryOnly = false
 
     /// Keeps the current state as an encrypted copy beside the backups, verified.
     ///
@@ -564,6 +587,11 @@ public final class DatabaseEditor {
         guard let store = services.backupStore(),
             let bytes = try? await offMain({ try vault.save(options: options, cancel: nil) })
         else { return false }
+        #if os(iOS)
+        do {
+            try await offMain { try vault.verifySaved(bytes: bytes, cancel: nil) }
+        } catch { return false }
+        #endif
         let key = Self.unsavedKey(backupKey)
         // A recovery copy may be the only record of an edit. Never rotate
         // these with ordinary backups. The store verifies the exact new file.

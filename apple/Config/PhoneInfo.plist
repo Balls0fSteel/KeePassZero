@@ -10,7 +10,7 @@
 			<key>CFBundleTypeName</key>
 			<string>KeePass Database</string>
 			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
+			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
@@ -19,8 +19,6 @@
 			</array>
 		</dict>
 	</array>
-	<key>KPZAppGroup</key>
-	<string>$(KPZ_PHONE_GROUP)</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>

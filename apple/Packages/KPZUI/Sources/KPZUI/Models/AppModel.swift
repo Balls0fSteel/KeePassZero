@@ -59,14 +59,19 @@ public final class AppModel {
         fileReader: FileReader = FileReader(), defaults: UserDefaults = .standard,
         sharedContainer: SharedContainer? = nil
     ) {
+        #if os(iOS)
+        // The phone shares file references via the app's keychain access group.
+        let shares = true
+        #else
         let shares = sharedContainer?.isShared == true
+        #endif
         self.init(
             settings: settings, recents: recents, clipboard: clipboard, quickUnlock: quickUnlock,
             bookmarks: bookmarks, fileReader: fileReader,
             quickUnlockClient: CoreQuickUnlockClient(),
             files: PlatformFileAccess(
                 bookmarks: bookmarks, reader: fileReader,
-                sharedOwner: shares ? sharedContainer?.bookmarkOwnerFile() : nil),
+                sharedOwner: sharedContainer?.bookmarkOwnerFile()),
             defaults: defaults, now: { .now }, sharedContainer: sharedContainer)
         sharesWithExtension = shares
     }

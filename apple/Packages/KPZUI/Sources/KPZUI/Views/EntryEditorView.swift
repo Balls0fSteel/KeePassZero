@@ -37,6 +37,15 @@ public struct EntryEditorView: View {
             Section { tagsAndExpiry } header: { Text(L("Tags and Expiry")) }
             customFieldsSection
             attachmentsSection
+            #if os(iOS)
+            if !model.isNew {
+                Section {
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Text(model.deletesPermanently ? "Delete Permanently" : "Move to Recycle Bin")
+                    }
+                }
+            }
+            #endif
         }
         .formStyle(.grouped)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -47,7 +56,33 @@ public struct EntryEditorView: View {
                     .padding()
             }
         }
+        #if os(iOS)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack {
+                if model.failed || !model.isValid {
+                    Text(model.failed ? "Could not apply this edit." : "Check the marked fields.")
+                        .foregroundStyle(.red)
+                }
+                if model.isDirty {
+                    Text("Locking keeps valid unfinished edits in encrypted recovery.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal).background(.bar)
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(L("Cancel")) { model.cancel(); close() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L("Save")) { if model.save() { close() } }
+                    .disabled(!model.canSave || !model.isDirty)
+            }
+        }
+        #else
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+        #endif
         .fileImporter(
             isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true
         ) { result in
@@ -74,7 +109,7 @@ public struct EntryEditorView: View {
             exportFile = nil
         }
         .confirmationDialog(
-            Text(L("Delete this entry permanently?")), isPresented: $confirmDelete
+            Text(model.deletesPermanently ? L("Delete this entry permanently?") : L("Move to Recycle Bin")), isPresented: $confirmDelete
         ) {
             Button(role: .destructive) {
                 if model.delete() != nil { close() }
@@ -82,7 +117,7 @@ public struct EntryEditorView: View {
                 Text(L("Delete"))
             }
         } message: {
-            Text(L("It cannot be restored from the recycle bin."))
+            if model.deletesPermanently { Text(L("It cannot be restored from the recycle bin.")) }
         }
     }
 

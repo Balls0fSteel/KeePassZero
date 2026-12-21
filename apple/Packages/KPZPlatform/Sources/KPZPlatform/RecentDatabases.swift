@@ -148,10 +148,14 @@ public final class RecentDatabases {
     public func clear() {
         items = []
         defaults.removeObject(forKey: key)
+        onChange?()
     }
+
+    @ObservationIgnored public var onChange: (() -> Void)?
 
     private func save() {
         guard isEnabled, let data = try? JSONEncoder().encode(items) else { return }
         defaults.set(data, forKey: key)
+        onChange?()
     }
 }

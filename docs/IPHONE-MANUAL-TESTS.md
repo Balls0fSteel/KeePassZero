@@ -1,11 +1,22 @@
 # KeePassZero on iPhone
 
-This first iOS 26+ build reads one database at a time. It can fill passwords
-and time-based codes. Editing, saving, passkeys and hardware keys are outside
-this preview. Files handles downloads and synchronization. KeePassZero has
-no cloud sign-in and does not monitor a database for live changes.
+## Install the internal beta
 
-## Install a development build
+- [ ] In TestFlight, check that KeePassZero **0.1 (5)** is the iPhone build.
+  Install it on iOS 26 or newer. Keep a separate verified copy of every
+  database elsewhere. Uninstalling the app can remove all local recovery files.
+- [ ] Use **only disposable databases** until the tests below pass, especially
+  the two-device save, offline and recovery checks. Start with a local file,
+  then OneDrive, then the other providers you use.
+
+This version edits existing KDBX files one at a time. Files handles downloads
+and synchronization. A successful write means the file passed local checks.
+Check the desktop copy separately to confirm the provider has uploaded it.
+Create new databases on desktop. Phone AutoFill fills passwords and time-based
+codes. Passkeys and hardware keys remain outside this build.
+
+<details>
+<summary>Optional local development build</summary>
 
 - [ ] On the Mac, run `nice -n 19 tools/build-xcframework.sh` from the repository
   root with the iOS device and Apple Silicon simulator Rust targets installed.
@@ -13,11 +24,14 @@ no cloud sign-in and does not monitor a database for live changes.
 - [ ] Open `apple/KeePassZero-iOS.xcodeproj`. Use the **KeePassZero-iOS** scheme.
   Use the team and unique bundle prefix in the ignored `apple/Config/Local.xcconfig`
   (see the example alongside it). Check signing on the app and extension.
-  Their identifiers end in `.phone` and `.phone.autofill`. Both profiles must
-  support AutoFill Credential Provider, the same app group
-  (`group.<prefix>.phone`) and shared keychain group for the app identifier.
+  Use the existing app identifier and its `.autofill` extension. Both targets
+  need AutoFill Credential Provider and the same first Keychain access group.
+  The phone app shares a device-only bookmark index and Quick Unlock through
+  the Keychain. No iOS App Group is required.
 - [ ] Choose your paired iPhone in Xcode and run the app. A simulator build or
   unsigned device build cannot be installed on your phone.
+
+</details>
 
 ## First pass with disposable files
 
@@ -41,6 +55,54 @@ on your Mac. Never enter real credentials in the test vault.
   newer clipboard item survives. Switching apps locks immediately, so use
   AutoFill to enter credentials in another app.
 
+## Editing and saving
+
+- [ ] In **… → New Group**, create a group, then tap **+**. Cancel a new
+  entry and confirm no blank entry appears. Create one with a title, login,
+  generated password, URL, multiline notes, tags, expiry, a protected custom
+  field and a small attachment. A missing or duplicate field name must block
+  Save. Confirm the new entry appears in the intended group.
+- [ ] Open the entry and tap **Edit**. Change a field and cancel. Check the
+  original remains. Save another change, lock, reopen and inspect it. Exercise
+  **… → Undo** and **Redo**. Verify the same file in a desktop KeePass reader,
+  including custom fields, the attachment and unrelated entries.
+- [ ] Delete a disposable entry. Check the confirmation and the recycle bin
+  where enabled. Verify Undo before locking. Try rotating the phone and
+  using large text with the keyboard up.
+- [ ] Enable Quick Unlock before saving, then check Face ID after saving
+  and again after force-quitting and reopening. Verify the new password
+  through AutoFill with the main app closed.
+- [ ] Use a disposable KDBX 3.1 file. Confirm an upgrade is required before
+  writing. Check that the old file remains on disk until you approve, and
+  that an encrypted copy of the previous version is available afterward.
+
+## Backups and recovery
+
+- [ ] Set **Settings → Backups** to two. Save three distinct changes to a
+  local file. From the home screen select **Recover a Backup**. Expect two
+  regular backups for this database, newest first. Export each via **Save
+  Copy** into a writable folder. Open each with the credentials used at that
+  time and check the previous values. The live file must be unchanged.
+- [ ] While editing an entry, type a valid change and switch apps before
+  tapping Save. Expect a lock and an encrypted recovery copy. Verify the
+  original remains unchanged. Reopen from Recents, **Merge Recovered Changes**
+  and confirm the edit persists after another unlock. Keep the recovered copy
+  separately if you want to compare versions before merging.
+- [ ] Repeat with an incomplete custom field. The app must cover the editor
+  and require device authentication to correct the draft. Authenticate,
+  correct the field and wait five minutes without interacting. Check that the
+  idle lock runs again and offers recovery after unlocking. If both recovery
+  and saving fail, keep the app open, free space and retry locking. Do not
+  force-quit during a failed lock. Unsaved changes may exist only in memory.
+- [ ] On a disposable copy, remove the original or revoke write permission
+  while editing. Save and lock. Check the warning and export the encrypted
+  **Unsaved changes** copy from the home screen even if the original won't
+  open. Confirm it contains your edit. Restore a known good original before
+  attempting a merge. Failed merges must retain the recovery copy.
+- [ ] With Remember databases off or after forgetting a file, check **Recover
+  a Backup** by date, size and short identifier. Recovery files can outlive
+  their recent-list entry. A newly selected file may have a different ID.
+
 ## OneDrive first, then other providers
 
 - [ ] Sign in to OneDrive in its own app. In Files, use **Browse → … → Edit**
@@ -49,6 +111,14 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Change a dummy entry on the Mac. Wait for OneDrive to sync. Close and
   reopen the database on the phone and confirm the change appears. Check the
   phone left the file unchanged and no conflict copy was created.
+- [ ] Save a new test entry on the phone and confirm it reaches the Mac.
+  Edit different entries on the two devices, reconnect and verify both edits.
+  For changes to the same entry, inspect history and keep both files if
+  OneDrive creates a conflict copy. Automatic discovery of separate conflict
+  copies is outside this beta.
+- [ ] Switch apps immediately after Save. Check the reopened file or the
+  recovery list before repeating. Cancel the Files folder picker during
+  export and confirm a later retry succeeds.
 - [ ] Repeat online and offline with a downloaded file. Try an unavailable
   file, a rename, removal of access and reselecting it from Files. Expect
   either the provider's available copy or a clear error without revealing

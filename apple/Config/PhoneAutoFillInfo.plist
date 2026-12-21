@@ -4,8 +4,6 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>KeePassZero AutoFill</string>
-	<key>KPZAppGroup</key>
-	<string>$(KPZ_PHONE_GROUP)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

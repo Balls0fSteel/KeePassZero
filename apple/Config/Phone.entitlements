@@ -4,10 +4,6 @@
 <dict>
 	<key>com.apple.developer.authentication-services.autofill-credential-provider</key>
 	<true/>
-	<key>com.apple.security.application-groups</key>
-	<array>
-		<string>$(KPZ_PHONE_GROUP)</string>
-	</array>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(KPZ_PHONE_ID)</string>

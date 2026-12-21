@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_101407_1797844447 iPhone editing and internal TestFlight
+
+- Added entry editing, new groups, undo and redo for existing phone databases.
+  Coordinated saves verify the replacement, keep encrypted backups and merge
+  compatible changes to the original. Recovery can export a separate copy.
+- Backgrounding keeps valid unfinished edits in encrypted recovery. A refused
+  lock covers the editor until the user can authenticate or retry storage.
+  The phone AutoFill provider reads its file index from the shared Keychain.
+- Passed 16 hosted and two UI tests in the simulator and 336 shared Swift tests.
+  Apple confirmed 0.1 (5) in internal testing. See the [implementation notes](docs/work/done/iphone-editing.md)
+  and [device checklist](docs/IPHONE-MANUAL-TESTS.md). Use disposable files.
+
 ## 2026-12-21_092551_1797841551 iPhone preview
 
 - Added an iOS 26+ read-only app with Files, optional Face ID or Touch ID

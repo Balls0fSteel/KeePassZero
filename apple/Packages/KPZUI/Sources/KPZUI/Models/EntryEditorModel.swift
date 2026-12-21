@@ -146,7 +146,7 @@ public final class EntryEditorModel {
         GeneratorModel(services: editor?.sessionServices)
     }
 
-    init?(editor: DatabaseEditor, entryID: String) {
+    public init?(editor: DatabaseEditor, entryID: String) {
         guard let loaded = try? Self.load(entryID, vault: editor.vault) else { return nil }
         self.entryID = entryID
         self.editor = editor
@@ -158,6 +158,17 @@ public final class EntryEditorModel {
             $0.size > 0 && $0.size <= 256 * 1024 && seen.insert($0.id).inserted
         }
         updateStrength()
+    }
+
+    private var destination: String?
+    public var isNew: Bool { destination != nil }
+    public private(set) var createdID: String?
+
+    /// Cancel never creates a blank entry, even with auto-save enabled.
+    public convenience init(editor: DatabaseEditor, newIn group: String) {
+        self.init(entryID: "", draft: EntryDraft())
+        self.editor = editor
+        destination = group
     }
 
     /// A draft over fixed values (previews, snapshots). Saving only closes it.
@@ -433,7 +444,25 @@ public final class EntryEditorModel {
     public func save() -> Bool {
         guard canSave else { return false }
         let edits = changes()
-        if !edits.isEmpty, let editor {
+        if let destination, let editor {
+            guard !edits.isEmpty else { return false }
+            do {
+                guard let id = try editor.apply(.addEntry(groupId: destination)).createdId
+                else { failed = true; return false }
+                // Both commands run synchronously on the main actor. Roll back
+                // the insertion if the core refuses a field or attachment.
+                do {
+                    try editor.apply(.editEntry(entryId: id, changes: edits))
+                } catch {
+                    try editor.undo()
+                    throw error
+                }
+                createdID = id
+            } catch {
+                failed = true
+                return false
+            }
+        } else if !edits.isEmpty, let editor {
             entryChanged = !matchesCurrentEntry()
             guard !entryChanged else { return false }
             do {

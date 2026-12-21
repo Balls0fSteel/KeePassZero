@@ -2,6 +2,7 @@ import KPZCore
 import KPZPlatform
 import KPZUI
 import SwiftUI
+import LocalAuthentication
 import UniformTypeIdentifiers
 
 @MainActor
@@ -34,7 +35,24 @@ final class PhoneClipboard: ClipboardService {
 final class PhoneModel {
     let app: AppModel
     private(set) var current: DatabaseSession?
+    var draft: EntryEditorModel?
+    private(set) var securing = false
+    private(set) var blocked = false
+    /// Reset navigation and the inactivity timer even if a failed lock
+    /// leaves the same library in memory until the owner authenticates.
+    var visibleLibraryID: ObjectIdentifier? {
+        guard !securing, !blocked else { return nil }
+        return current?.library.map(ObjectIdentifier.init)
+    }
     var badFile = false
+    var notice: String?
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    private var authentication: LAContext?
+    private var mustFinishLock: Bool {
+        draft?.isDirty == true || current?.editor?.hasUnsavedChanges == true ||
+            current?.editor?.isSaving == true
+    }
+    var indexFailed = false
 
     init(container: SharedContainer = .current(),
          quick: any QuickUnlockStore = SecureEnclaveQuickUnlockStore()) {
@@ -45,6 +63,20 @@ final class PhoneModel {
                        clipboard: PhoneClipboard(), quickUnlock: quick,
                        sharedContainer: container)
         app.refreshSharedBookmarks()
+        if app.settings.backupCount < 1 { app.settings.backupCount = 10 }
+        if defaults === UserDefaults.standard {
+            let publish = { [weak self] in
+                guard let self else { return }
+                indexFailed = !PhoneAutoFillIndex().publish(app.recents, settings: app.settings)
+            }
+            app.recents.onChange = publish
+            let previous = app.settings.onChange
+            app.settings.onChange = { key in
+                previous?(key)
+                if [.recentListEnabled, .quickUnlockDays, .quickUnlockDatabases].contains(key) { publish() }
+            }
+            publish()
+        }
     }
 
     func open(_ url: URL) {
@@ -52,16 +84,25 @@ final class PhoneModel {
         else { badFile = true; return }
         let started = url.startAccessingSecurityScopedResource()
         defer { if started { url.stopAccessingSecurityScopedResource() } }
+        guard !securing, !blocked, !mustFinishLock else {
+            notice = "Finish your current edit or lock the database before opening another file."
+            return
+        }
         close()
         current = app.open(url: url)
     }
 
     func open(_ recent: RecentDatabase) {
+        guard !securing, !blocked, !mustFinishLock else { return }
         close()
         current = app.open(recent: recent)
     }
 
     func close() {
+        guard !securing, !blocked else { return }
+        if mustFinishLock { lock(closeAfter: true); return }
+        draft?.discard()
+        draft = nil
         if let current { app.close(current) }
         current = nil
     }
@@ -80,6 +121,75 @@ final class PhoneModel {
         app.removeRecent(id: recent.id)
     }
 
-    // Phone sessions expose no mutation commands, so locking is synchronous.
-    func lock() { current?.lock() }
+    func finishForm() {
+        let changed = current?.editor?.hasUnsavedChanges == true
+        draft = nil
+        if changed { save() }
+    }
+
+    func save() {
+        guard let editor = current?.editor, !securing, !blocked else { return }
+        Task { _ = await editor.save() }
+    }
+
+    func lock(closeAfter: Bool = false) {
+        authentication?.invalidate()
+        authentication = nil
+        guard let session = current, !securing else { return }
+        app.clipboard.clearIfOurs()
+        session.library?.detail?.concealAll()
+        if !mustFinishLock {
+            draft?.discard()
+            draft = nil
+            session.lock()
+            blocked = false
+            if closeAfter { close() }
+            return
+        }
+        securing = true
+        let editing = draft
+        let editor = session.editor
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Secure database") { [weak self] in
+            self?.endBackgroundTask()
+        }
+        Task {
+            let safe: Bool
+            let unfinished = editing?.isDirty == true || editor?.recoveryOnly == true
+            if let editing, editing.isDirty {
+                safe = await session.lockKeepingDraft(editing)
+            } else {
+                safe = await session.lockSavingFirst()
+            }
+            endBackgroundTask()
+            securing = false
+            blocked = !safe
+            if editing?.isClosed == true || safe { draft = nil }
+            guard safe else { return }
+            if unfinished || editor?.hasUnsavedChanges == true {
+                notice = "Changes are in encrypted recovery on this iPhone. Unlock to merge them or use Recover a Backup."
+            }
+            if closeAfter { close() }
+        }
+    }
+
+    private func endBackgroundTask() {
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
+
+    /// Keep a refused lock completely covered. Only the phone owner may
+    /// return to an invalid or conflicting draft to correct it.
+    func resumeEditing() async {
+        guard blocked, !securing, current?.editor?.recoveryOnly != true else { return }
+        let context = LAContext()
+        authentication = context
+        defer { if authentication === context { authentication = nil } }
+        if (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
+                localizedReason: "Return to unsaved changes in KeePassZero")) == true,
+           authentication === context, !securing, UIApplication.shared.applicationState != .background {
+            blocked = false
+        }
+    }
 }

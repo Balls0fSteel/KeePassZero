@@ -14,6 +14,7 @@ struct PhoneRoot: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @State private var phone = PhoneModel()
+    @State private var recovering = false
     @State private var picking = false
     @State private var settings = false
     @State private var activity = ContinuousClock.now
@@ -21,10 +22,24 @@ struct PhoneRoot: View {
 
     var body: some View {
         NavigationStack {
-            if let session = phone.current {
+            if phone.securing || phone.blocked {
+                VStack(spacing: 18) {
+                    Image(systemName: "lock.fill").font(.largeTitle)
+                    if phone.securing {
+                        ProgressView("Securing changes…")
+                    } else {
+                        Text("Changes need attention").font(.headline)
+                        Text("An unfinished edit or a storage error prevented a safe lock. Your changes are still in memory. Keep the app open.")
+                        Button("Retry Lock") { phone.lock() }.buttonStyle(.borderedProminent)
+                        if phone.current?.editor?.recoveryOnly != true {
+                            Button("Authenticate to Review") { Task { await phone.resumeEditing() } }
+                        }
+                    }
+                }.padding().multilineTextAlignment(.center)
+            } else if let session = phone.current {
                 Group {
                     if let library = session.library, session.state == .unlocked {
-                        PhoneLibrary(library: library, session: session, activity: $activity,
+                        PhoneLibrary(library: library, session: session, phone: phone, activity: $activity,
                                      remembered: phone.app.recents.contains(id: session.id))
                     } else {
                         ScrollView {
@@ -49,8 +64,20 @@ struct PhoneRoot: View {
             }
         }
         // Remove a pushed detail and any sheets when their library locks.
-        .id(phone.current?.library.map(ObjectIdentifier.init))
+        .id(phone.visibleLibraryID)
         .tint(scheme == .dark ? .teal : Color(red: 0.02, green: 0.40, blue: 0.46))
+        .sheet(isPresented: $recovering) {
+            BackupRecoveryView(recents: phone.app.recents.items).privacyShield()
+        }
+        .alert("KeePassZero", isPresented: Binding(get: { phone.notice != nil }, set: {
+            if !$0 { phone.notice = nil }
+        })) { Button("OK") { phone.notice = nil } } message: { Text(phone.notice ?? "") }
+        .onChange(of: phone.blocked) { _, blocked in
+            if !blocked { activity = .now }
+        }
+        .onChange(of: phone.securing) { _, working in
+            if !working && !phone.blocked && phone.notice == nil { offerIfReady() }
+        }
         .sheet(isPresented: $settings) { PhoneSettings(phone: phone).privacyShield() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
             switch $0 {
@@ -76,14 +103,14 @@ struct PhoneRoot: View {
         }
         .privacyShield()
         // The root stays mounted while a detail is pushed or a sheet is open.
-        .task(id: phone.current?.library.map(ObjectIdentifier.init)) {
-            guard let session = phone.current, let library = session.library else { return }
+        .task(id: phone.visibleLibraryID) {
+            guard phone.visibleLibraryID != nil, let session = phone.current, let library = session.library else { return }
             activity = .now
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 guard session.library === library else { return }
                 if activity.duration(to: .now) >= .seconds(300) {
-                    session.lock()
+                    phone.lock()
                     return
                 }
             }
@@ -104,7 +131,7 @@ struct PhoneRoot: View {
     // Consume this request before prompting. Face ID itself can make the scene
     // inactive and active again, including when the user cancels.
     private func offerIfReady() {
-        guard pendingQuickUnlock, phase == .active else { return }
+        guard pendingQuickUnlock, phase == .active, !phone.securing, !phone.blocked else { return }
         pendingQuickUnlock = false
         guard let session = phone.current, session.state == .locked else { return }
         session.refreshQuickUnlockButton()
@@ -137,7 +164,14 @@ struct PhoneRoot: View {
                 }
                 .buttonStyle(.plain)
             } footer: {
-                Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Databases open read-only.")
+                Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Saves keep encrypted backups on this iPhone.")
+            }
+            Section {
+                Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
+            }
+            if phone.indexFailed {
+                Text("AutoFill could not update its database list. Reopen KeePassZero after unlocking your phone.")
+                    .foregroundStyle(.orange)
             }
             if !phone.app.recents.items.isEmpty {
                 Section("Recent Databases") {
@@ -175,6 +209,11 @@ private struct PhoneSettings: View {
         @Bindable var settings = phone.app.settings
         NavigationStack {
             Form {
+                Section("Backups") {
+                    Stepper("Keep \(settings.backupCount) per database", value: $settings.backupCount, in: 1...100)
+                    Text("Each save backs up the previous encrypted database locally. Recovery copies of unsaved changes are kept separately.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Quick Unlock") {
                     Picker("Require password after", selection: $settings.quickUnlockDays) {
                         ForEach([1, 3, 7, 14, 30], id: \.self) { days in

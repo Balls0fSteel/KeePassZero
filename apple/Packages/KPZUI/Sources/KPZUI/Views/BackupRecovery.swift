@@ -12,7 +12,12 @@ struct BackupRecoveryButton: View {
     }
 }
 
-private struct BackupRecoveryView: View {
+public struct BackupRecoveryView: View {
+    private let names: [String: String]
+    public init(recents: [RecentDatabase] = []) {
+        names = Dictionary(recents.map { ($0.id.uuidString, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+    }
+
     private struct Copy: Identifiable, Sendable {
         let store: BackupStore
         let fromAutoFill: Bool
@@ -28,22 +33,32 @@ private struct BackupRecoveryView: View {
     @State private var busy = true
     @State private var message: LocalizedStringResource?
 
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(L("Recover a Backup")).font(.headline)
             Text(L("Save an encrypted copy to a folder, then open it with the key used at the time. The original stays unchanged."))
             List(copies) { copy in
-                HStack {
+                #if os(iOS)
+                let layout = AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                #else
+                let layout = AnyLayout(HStackLayout())
+                #endif
+                layout {
                     VStack(alignment: .leading) {
+                        if let name = names[copy.key.replacingOccurrences(of: "-unsaved", with: "")] {
+                            Text(verbatim: name).font(.headline).lineLimit(1)
+                        }
                         Text(copy.item.date, format: .dateTime.year().month().day().hour().minute().second())
                         HStack {
                             Text(copy.key.hasSuffix("-unsaved") ? L("Unsaved changes") : L("Backup"))
                             if copy.fromAutoFill { Text(L("AutoFill")) }
                             Text(verbatim: String(copy.key.prefix(8)))
                             Text(copy.item.size, format: .byteCount(style: .file))
-                        }.foregroundStyle(.secondary)
+                        }.font(.caption).foregroundStyle(.secondary)
                     }
+                    #if os(macOS)
                     Spacer()
+                    #endif
                     Button(L("Save Copy…")) {
                         selection = copy
                         picking = true
@@ -63,7 +78,9 @@ private struct BackupRecoveryView: View {
             }
         }
         .padding()
+        #if os(macOS)
         .frame(width: 520, height: 420)
+        #endif
         .interactiveDismissDisabled(busy)
         .task {
             defer { busy = false }
@@ -97,7 +114,7 @@ private struct BackupRecoveryView: View {
                     busy = false
                 }
                 do {
-                    let destination = folder.appendingPathComponent("Recovered-\(selection.item.id)")
+                    let destination = folder.appendingPathComponent("Recovered-\(UUID().uuidString).kdbx")
                     try await selection.store.exportCopy(selection.item, key: selection.key, to: destination)
                     message = L("Encrypted copy saved. Open it to check your entries.")
                 } catch {

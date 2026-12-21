@@ -60,8 +60,26 @@ final class LaunchTests: XCTestCase {
         field.typeText("demopass")
         app.buttons["Unlock"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Entry"].waitForExistence(timeout: 5))
+        app.buttons["Edit"].firstMatch.tap()
+        let title = app.textFields.firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 6))
+        title.tap()
+        title.typeText(" updated")
+        app.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["test entry updated"].waitForExistence(timeout: 8))
+        app.buttons["Lock"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("demopass")
+        app.buttons["Unlock"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["test entry updated"].waitForExistence(timeout: 8))
         app.buttons["Lock"].firstMatch.tap()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.buttons["Databases"].tap()
+        app.buttons["Recover a Backup"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Save Copy'"))
+            .firstMatch.waitForExistence(timeout: 6))
+        app.buttons["Done"].firstMatch.tap()
     }
     #endif
 }

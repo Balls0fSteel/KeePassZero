@@ -7,8 +7,9 @@ CODE_SIGN_IDENTITY = Apple Development
 CODE_SIGN_IDENTITY[sdk=iphonesimulator*] = -
 DEVELOPMENT_TEAM[sdk=iphonesimulator*] =
 BUNDLE_ID_PREFIX[sdk=iphonesimulator*] = org.example.keepasszero
-KPZ_PHONE_ID = $(BUNDLE_ID_PREFIX).phone
-KPZ_PHONE_GROUP = group.$(KPZ_PHONE_ID)
+// The iPhone beta belongs to the existing multi-platform app record.
+KPZ_PHONE_ID = $(BUNDLE_ID_PREFIX)
+KPZ_PHONE_ID[sdk=iphonesimulator*] = $(BUNDLE_ID_PREFIX).phone
 IPHONEOS_DEPLOYMENT_TARGET = 26.0
 SDKROOT = iphoneos
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
@@ -17,7 +18,7 @@ TARGETED_DEVICE_FAMILY = 1
 SWIFT_VERSION = 6.0
 SWIFT_STRICT_CONCURRENCY = complete
 MARKETING_VERSION = 0.1
-CURRENT_PROJECT_VERSION = 1
+CURRENT_PROJECT_VERSION = 5
 GENERATE_INFOPLIST_FILE = YES
 // The simulator slice in tools/build-xcframework.sh is arm64.
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64

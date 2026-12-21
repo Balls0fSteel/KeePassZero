@@ -23,12 +23,12 @@ final class PhoneTests: XCTestCase {
         try await test(PhoneModel(container: container, quick: store), container, store)
     }
 
-    func testEmbeddedExtensionAndGroup() throws {
+    func testEmbeddedExtensionAndUsageDescriptions() throws {
         let app = Bundle.main
         let plugins = try XCTUnwrap(app.builtInPlugInsURL)
         let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "KeePassZeroAutoFill.appex")))
-        XCTAssertTrue(SharedContainer.current().isShared)
-        XCTAssertEqual(provider.infoDictionary?["KPZAppGroup"] as? String, SharedContainer.current().groupIdentifier)
+        XCTAssertNil(provider.infoDictionary?["KPZAppGroup"])
+        XCTAssertNil(app.infoDictionary?["KPZAppGroup"])
         for bundle in [app, provider] {
             XCTAssertNotNil(bundle.infoDictionary?["NSFaceIDUsageDescription"])
         }
@@ -143,6 +143,61 @@ final class PhoneTests: XCTestCase {
             provider.begin(mode: .password, services: [])
             XCTAssertTrue(provider.choosableDatabases.isEmpty)
             XCTAssertTrue(provider.recentListOff)
+        }
+    }
+
+    func testPhoneLockCoversInvalidDraftAndStopsFileSwitch() async throws {
+        try await exercise { phone, _, _ in
+            phone.open(try fixture(fast))
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            let editor = try XCTUnwrap(session.editor)
+            let root = try XCTUnwrap(session.library?.groups.first?.id)
+            let draft = EntryEditorModel(editor: editor, newIn: root)
+            phone.draft = draft
+            draft.addField()
+            phone.open(try fixture("gen_k41_chacha20_argon2id_pw_otp_refs"))
+            XCTAssertTrue(phone.current === session)
+            XCTAssertNotNil(phone.visibleLibraryID)
+            phone.lock()
+            XCTAssertNil(phone.visibleLibraryID)
+            XCTAssertTrue(phone.securing)
+            for _ in 0..<120 where phone.securing { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertTrue(phone.blocked)
+            XCTAssertNil(phone.visibleLibraryID)
+            XCTAssertTrue(draft.isDirty)
+            phone.close()
+            XCTAssertTrue(phone.current === session)
+            draft.cancel()
+            phone.lock()
+            XCTAssertFalse(phone.blocked)
+            XCTAssertNil(session.library)
+        }
+    }
+
+    func testDeviceOnlyAutoFillIndex() async throws {
+        try await exercise { phone, _, store in
+            let index = PhoneAutoFillIndex(account: UUID().uuidString)
+            defer { index.clear() }
+            phone.open(try fixture("gen_k41_chacha20_argon2id_pw_otp_refs"))
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "fixturepass", keyFile: nil)
+            XCTAssertTrue(session.setQuickUnlockEnabled(true))
+            phone.close()
+            XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
+            let snapshot = index.read()
+            XCTAssertEqual(snapshot.items.count, 1)
+            XCTAssertTrue(snapshot.items.first?.bookmark.isEmpty == true)
+            XCTAssertNil(snapshot.items.first?.keyFileBookmark)
+            let provider = AutoFillModel(index: snapshot, quickUnlock: store)
+            provider.begin(mode: .password, services: [])
+            await provider.unlockFormAppeared()
+            XCTAssertTrue(provider.isUnlocked)
+            provider.cancel()
+            phone.setRemembered(false)
+            XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
+            XCTAssertTrue(index.read().items.isEmpty)
+            XCTAssertFalse(index.read().enabled)
         }
     }
 

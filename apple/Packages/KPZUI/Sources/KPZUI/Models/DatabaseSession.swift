@@ -209,6 +209,14 @@ public final class DatabaseSession: Identifiable {
         prepareForm()
     }
 
+    /// Protect an unfinished phone form without silently committing it.
+    public func lockKeepingDraft(_ draft: EntryEditorModel) async -> Bool {
+        guard let editor, state == .unlocked, draft.isDirty else { return await lockSavingFirst() }
+        guard await editor.keepDraft(draft) else { return false }
+        if self.editor === editor { lock() }
+        return true
+    }
+
     /// An explicit lock can ask about drafts. Automatic locks must never wait for a dialog.
     func requestLock() {
         #if os(macOS)

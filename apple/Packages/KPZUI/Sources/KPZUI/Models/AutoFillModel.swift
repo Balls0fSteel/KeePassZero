@@ -388,6 +388,17 @@ public final class AutoFillModel {
     /// Where a registration keeps the backup of the file it replaces.
     @ObservationIgnored private let backupStore: @Sendable () -> BackupStore?
 
+    #if os(iOS)
+    public convenience init(index: PhoneAutoFillIndex.Snapshot, quickUnlock: any QuickUnlockStore) {
+        let settings = AppSettings(recentEnabled: index.enabled, unlockDays: index.days,
+                                   unlockRecords: index.dates)
+        self.init(settings: settings, databases: index.items, quickUnlockStore: quickUnlock,
+                  quickUnlockClient: CoreQuickUnlockClient(),
+                  files: SharedBookmarkFileAccess(bookmarks: BookmarkStore(), reader: FileReader(), owner: nil),
+                  now: { .now }, backupStore: { nil })
+    }
+    #endif
+
     /// The extension's model over the app group's shared settings and recent list.
     public convenience init(container: SharedContainer, quickUnlock: any QuickUnlockStore) {
         let settings = AppSettings(defaults: container.defaults)

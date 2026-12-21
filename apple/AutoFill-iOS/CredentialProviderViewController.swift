@@ -57,7 +57,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         host?.willMove(toParent: nil)
         host?.view.removeFromSuperview()
         host?.removeFromParent()
-        let model = AutoFillModel(container: .current(), quickUnlock: SecureEnclaveQuickUnlockStore())
+        let model = AutoFillModel(index: PhoneAutoFillIndex().read(), quickUnlock: SecureEnclaveQuickUnlockStore())
         self.model = model
         model.onCancel = { [weak self] in self?.cancel(.userCanceled) }
         model.onFail = { [weak self] _ in self?.cancel(.failed) }

@@ -358,7 +358,7 @@ public struct DatabaseFileWriter: Sendable {
     private static func runBlocking(_ body: @escaping @Sendable () async throws -> Void) throws {
         let outcome = Outcome()
         let done = DispatchSemaphore(value: 0)
-        Task.detached {
+        Task.detached(priority: .userInitiated) {
             do {
                 try await body()
             } catch {

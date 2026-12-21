@@ -96,7 +96,8 @@ public final class AppSettings {
     public var storage: UserDefaults { defaults }
 
     /// Reads the settings from `defaults`; missing keys take the defaults.
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = .standard, recentEnabled: Bool? = nil,
+                unlockDays: Int? = nil, unlockRecords: [String: Double]? = nil) {
         self.defaults = defaults
         func int(_ key: Key, _ fallback: Int) -> Int {
             defaults.object(forKey: key.rawValue) as? Int ?? fallback
@@ -109,15 +110,15 @@ public final class AppSettings {
         lockOnScreenLock = bool(.lockOnScreenLock, true)
         lockOnUserSwitch = bool(.lockOnUserSwitch, true)
         clipboardSeconds = int(.clipboardSeconds, 30)
-        recentListEnabled = bool(.recentListEnabled, true)
-        quickUnlockDays = int(.quickUnlockDays, 7)
+        recentListEnabled = recentEnabled ?? bool(.recentListEnabled, true)
+        quickUnlockDays = unlockDays ?? int(.quickUnlockDays, 7)
         searchProtected = bool(.searchProtected, false)
         blockScreenCapture = bool(.blockScreenCapture, false)
         autoSave = bool(.autoSave, true)
         backupCount = Self.clampBackupCount(int(.backupCount, 10))
         identityStoreEnabled = bool(.identityStoreEnabled, false)
         browserSupportEnabled = bool(.browserSupportEnabled, false)
-        let table = defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
+        let table: [String: Any] = unlockRecords ?? defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]
         var records: [UUID: TimeInterval] = [:]
         for (key, value) in table {
             guard let id = UUID(uuidString: key), let seconds = value as? Double else { continue }

@@ -7,10 +7,10 @@ A free, native password manager for KeePass databases. Apple platforms first, ot
 > [synthetic test copies](docs/MANUAL-TESTS.md) and see the
 > [Mac recovery guide](docs/MAC-GUIDE.md) before testing.
 
-The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) opens KDBX files read-only
-through Files, including providers such as OneDrive. It includes optional
-Face ID Quick Unlock and an AutoFill extension for passwords and one-time codes.
-Device testing is pending.
+The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits existing KDBX files
+through Files, including providers such as OneDrive. It verifies saves, keeps
+encrypted backups and offers recovery, Face ID Quick Unlock and AutoFill for
+passwords and one-time codes. Use disposable files during device testing.
 
 The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified saves, encrypted backups and recovery.
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.

@@ -37,7 +37,9 @@ public struct GeneratorView: View {
                 }
             }
             .formStyle(.grouped)
+            #if os(macOS)
             .scrollDisabled(true)
+            #endif
 
             HStack {
                 Button(action: model.regenerate) {
@@ -58,7 +60,9 @@ public struct GeneratorView: View {
             }
         }
         .padding()
+        #if os(macOS)
         .frame(minWidth: 380)
+        #endif
     }
 
     private var candidate: some View {

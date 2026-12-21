@@ -1,3 +1,4 @@
+import KPZCore
 import KPZPlatform
 import KPZUI
 import LocalAuthentication
@@ -6,6 +7,10 @@ import SwiftUI
 struct PhoneLibrary: View {
     @Bindable var library: LibraryModel
     let session: DatabaseSession
+    @Bindable var phone: PhoneModel
+    @State private var newGroup = false
+    @State private var groupName = ""
+    @State private var recovering = false
     @Binding var activity: ContinuousClock.Instant
     let remembered: Bool
     @State private var groups = false
@@ -16,6 +21,9 @@ struct PhoneLibrary: View {
 
     var body: some View {
         List {
+            if let editor = session.editor {
+                PhoneSaveStatus(editor: editor, phone: phone)
+            }
             Button { groups = true } label: {
                 HStack {
                     Label(groupTitle, systemImage: "folder")
@@ -58,9 +66,57 @@ struct PhoneLibrary: View {
             EntryDetailView(detail: library.detail)
                 .navigationTitle("Entry")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { lock }
+                .toolbar {
+                    Button("Edit") { editEntry() }.disabled(!canEdit)
+                    lock
+                }
+                .safeAreaInset(edge: .bottom) {
+                    if let editor = session.editor {
+                        PhoneSaveStatus(editor: editor, phone: phone)
+                            .padding(.horizontal).background(.bar)
+                    }
+                }
                 .onDisappear { library.detail?.concealAll() }
                 .simultaneousGesture(activityGesture)
+        }
+        .sheet(isPresented: Binding(get: { phone.draft != nil }, set: { _ in })) {
+            if let draft = phone.draft {
+                NavigationStack {
+                    EntryEditorView(model: draft) {
+                        if draft.createdID != nil {
+                            if library.selection != .smart(.allEntries), let group = targetGroup {
+                                library.selection = .group(group)
+                            }
+                            library.searchText = ""
+                        }
+                        phone.finishForm()
+                    }
+                    .navigationTitle(draft.isNew ? "New Entry" : "Edit Entry")
+                    .navigationBarTitleDisplayMode(.inline)
+                }
+                .interactiveDismissDisabled()
+                .simultaneousGesture(activityGesture)
+                .onChange(of: draft.draft) { activity = .now }
+                .privacyShield()
+            }
+        }
+        .sheet(isPresented: $recovering) {
+            BackupRecoveryView(recents: phone.app.recents.items).privacyShield()
+        }
+        .alert("New Group", isPresented: $newGroup) {
+            TextField("Name", text: $groupName)
+            Button("Cancel", role: .cancel) { groupName = "" }
+            Button("Create") {
+                defer { groupName = "" }
+                guard let group = targetGroup, let editor = session.editor else { return }
+                do {
+                    let result = try editor.apply(.addGroup(parentId: group,
+                        name: groupName.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    if let id = result.createdId { library.selection = .group(id) }
+                    library.searchText = ""
+                    phone.save()
+                } catch { phone.notice = "Could not create the group." }
+            }.disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .sheet(isPresented: $groups) {
             NavigationStack {
@@ -77,8 +133,22 @@ struct PhoneLibrary: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button("New Entry", systemImage: "plus") {
+                    guard let editor = session.editor, let group = targetGroup else { return }
+                    phone.draft = EntryEditorModel(editor: editor, newIn: group)
+                }.disabled(!canEdit || targetGroup == nil)
                 lock
                 Menu {
+                    Button("New Group", systemImage: "folder.badge.plus") { newGroup = true }
+                        .disabled(!canEdit || targetGroup == nil)
+                    if let editor = session.editor {
+                        Button("Undo", systemImage: "arrow.uturn.backward") { revise(editor, redo: false) }
+                            .disabled(!editor.canUndo || editor.isSaving)
+                        Button("Redo", systemImage: "arrow.uturn.forward") { revise(editor, redo: true) }
+                            .disabled(!editor.canRedo || editor.isSaving)
+                    }
+                    Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
+                    Divider()
                     Toggle(biometricTitle, isOn: Binding(get: { quickEnabled }, set: setQuick))
                         .disabled(!quickEnabled && (!session.quickUnlockPossible || !remembered))
                     if !remembered {
@@ -104,12 +174,38 @@ struct PhoneLibrary: View {
         .simultaneousGesture(activityGesture)
     }
 
+    private var targetGroup: String? {
+        if case .group(let id) = library.selection { return id }
+        return library.groups.first?.id
+    }
+
+    private var canEdit: Bool {
+        guard let editor = session.editor else { return false }
+        return !editor.isSaving && !editor.isClosing && !editor.recoveryOnly
+    }
+
+    private func editEntry() {
+        guard let editor = session.editor, let id = library.selectedEntryID,
+              let form = EntryEditorModel(editor: editor, entryID: id) else {
+            phone.notice = "This entry is no longer available."
+            return
+        }
+        phone.draft = form
+    }
+
+    private func revise(_ editor: DatabaseEditor, redo: Bool) {
+        do {
+            if redo { try editor.redo() } else { try editor.undo() }
+            phone.save()
+        } catch { phone.notice = "The change could not be applied." }
+    }
+
     private var activityGesture: some Gesture {
         DragGesture(minimumDistance: 0).onEnded { _ in activity = .now }
     }
 
     private var lock: some View {
-        Button("Lock", systemImage: "lock.fill") { session.lock() }
+        Button("Lock", systemImage: "lock.fill") { phone.lock() }
     }
 
     private var biometricTitle: String {
