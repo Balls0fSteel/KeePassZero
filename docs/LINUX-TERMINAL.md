@@ -13,7 +13,7 @@ the archive. The archive adds the project licence and third-party notices.
 Checksums detect transfer errors and do not authenticate the publisher.
 
 ```bash
-app="kpz-static-0.1.0-$(uname -m)"
+app="kpz-static-1.0.0-beta.1-$(uname -m)"
 sha256sum --check "$app.sha256"
 "./$app" --help
 "./$app" tui
@@ -126,7 +126,7 @@ export CARGO_INCREMENTAL=0
 arch=$(uname -m)
 target="$arch-unknown-linux-gnu"
 nice -n 19 tools/linux/package-static.sh "$arch"
-app="$PWD/dist/linux/kpz-static-0.1.0-$arch"
+app="$PWD/dist/linux/kpz-static-1.0.0-beta.1-$arch"
 nice -n 19 cargo clippy --locked -p kpz-cli --features tui --all-targets -- -D warnings
 state=$(mktemp -d)
 XDG_STATE_HOME="$state" RUSTFLAGS="-C target-feature=+crt-static" \

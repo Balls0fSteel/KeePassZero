@@ -7,6 +7,9 @@ of a database and keep an independent backup of the real one. Developers: see
 
 ## Two editions
 
+The [1.0 beta](BETA.md) includes only the portable app. The Microsoft Store
+column describes the planned edition for the stable release.
+
 | | Portable (GitHub) | Microsoft Store |
 |---|---|---|
 | Get it | One `.exe` per kind of PC (x64, or ARM64 on Snapdragon-type PCs), from the GitHub releases page | The Store app |
@@ -23,8 +26,9 @@ time it starts; File > **About the Store version…** shows it again.
 **Check a portable download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
 download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
 and compare the long number with the line for that file. If it differs, delete the file and
-download it again. Only then, at the SmartScreen warning ("Windows protected your PC"),
-choose **More info**, then **Run anyway**. The release also has `LICENSE.md` and
+download it again. SmartScreen may warn about unsigned files. A matching checksum
+alone cannot verify the publisher. If you are unsure where the file came from,
+do not run it. The release also has `LICENSE.md` and
 `THIRD-PARTY-NOTICES.md`.
 
 ## Open and unlock

@@ -620,8 +620,8 @@ clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
 Undo, editing one-time-code and passkey fields and in-place attachment replacement
-remain open. Distribution is decided (D22):
-the Microsoft Store and a portable executable on GitHub; no release has been published yet.
+remain open. The [1.0 beta](BETA.md) offers the portable executable
+on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 
 ## Browser support
 
