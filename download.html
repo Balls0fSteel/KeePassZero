@@ -7,7 +7,7 @@ layout: null
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download KeePassZero</title>
-<meta name="description" content="Download KeePassZero for Mac and Windows, and check your download.">
+<meta name="description" content="Get KeePassZero 1.0 Beta 1 for Windows, build from source or find Apple beta information.">
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="canonical" href="{{ '/' | absolute_url }}download.html">
 <link rel="stylesheet" href="css/style.css">
@@ -20,57 +20,42 @@ layout: null
 </div></header>
 
 <main id="main"><div class="wrap">
-<h1>Download</h1>
-<p>KeePassZero is not at version 1.0 yet. What exists today is listed here.</p>
-
-<h2 id="mac">Mac</h2>
-<p><strong>Private beta.</strong> Invited testers can <a href="support.html">install through TestFlight</a> on macOS 26 or later.
-The public Mac app will be distributed through the Mac App Store only, which also delivers its
-updates. There is no direct Mac download.</p>
+<h1>Get KeePassZero 1.0 Beta 1</h1>
+<p class="lead">Start with a disposable database and keep a separate backup.
+<a href="{{ site.github.repository_url }}/blob/main/docs/BETA.md">What to test</a></p>
 
 <h2 id="windows">Windows</h2>
-<h3>Which Windows download?</h3>
-<p>There are two Windows versions of KeePassZero. Both open the same databases.</p>
-<div class="scroll"><table>
-<thead><tr><th scope="col"></th><th scope="col">Portable (GitHub)</th><th scope="col">Microsoft Store</th></tr></thead>
-<tbody>
-<tr><th scope="row">Browser extension (KeePassXC-Browser)</th><td>Yes</td><td><strong>No</strong></td></tr>
-<tr><th scope="row">Updates</th><td>Download each new release yourself</td><td>Automatic</td></tr>
-<tr><th scope="row">First start</th><td>Windows SmartScreen warns, because the file is not signed</td><td>No warning</td></tr>
-<tr><th scope="row">Settings, Windows Hello, backups and drafts</th><td>In your user folder; kept if you delete the app</td><td>Inside the app; <strong>removed when you uninstall it</strong></td></tr>
-<tr><th scope="row">Your databases</th><td>Anywhere you choose</td><td>Anywhere you choose</td></tr>
-</tbody></table></div>
-<p>Choose the Store version if you do not need the browser extension and want automatic updates.
-Choose the portable version if you want your browser to fill in passwords.</p>
-<div class="warn"><strong>The Store version does less.</strong> It cannot work with the browser extension, and it keeps its
-settings, recent files, Windows Hello data, backups and unsaved-change drafts inside the app, so uninstalling it removes
-them. Your databases are never touched by an uninstall. The Store version explains this itself when it first starts, and again under File > About the Store version.</div>
-<p>You can install both. Each keeps its own settings and Windows Hello, so set them up in each. Both can open and save
-the same database safely.</p>
-<p>The Microsoft Store page is not available yet; this page will link it once the app is published there.</p>
-
-<h3 id="portable">Portable download</h3>
-<p><strong>No release yet.</strong> See the <a href="{{ site.github.repository_url }}/releases">releases page</a> on GitHub.</p>
-<p>Each release has two files per kind of PC. Put both in the same folder:</p>
+<p id="portable">Choose the Windows executable for your PC. The second file, the proxy, is optional.
+For browser integration, keep the matching proxy next to the app with its original name.</p>
+<p>Newest release: <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.1">v1.0.0-beta.1</a> (pre-release).</p>
 <ul>
-<li><code>keepasszero-windows-&lt;version&gt;-x64.exe</code> and <code>keepasszero-proxy-&lt;version&gt;-x64.exe</code>: most PCs.</li>
-<li><code>keepasszero-windows-&lt;version&gt;-arm64.exe</code> and <code>keepasszero-proxy-&lt;version&gt;-arm64.exe</code>: PCs with an ARM processor, such as Snapdragon.</li>
-<li><code>LICENSE.md</code> and <code>THIRD-PARTY-NOTICES.md</code>: the licence and the notices of the parts KeePassZero is built from.</li>
-<li><code>SHA256SUMS</code>: the fingerprints of all these files.</li>
+<li>Most PCs (x64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-windows-1.0.0-beta.1-x64.exe">keepasszero-windows-1.0.0-beta.1-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-proxy-1.0.0-beta.1-x64.exe">keepasszero-proxy-1.0.0-beta.1-x64.exe</a></li>
+<li>ARM PCs (arm64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-windows-1.0.0-beta.1-arm64.exe">keepasszero-windows-1.0.0-beta.1-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-proxy-1.0.0-beta.1-arm64.exe">keepasszero-proxy-1.0.0-beta.1-arm64.exe</a></li>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/SHA256SUMS">SHA256SUMS</a></li>
 </ul>
-<p>The proxy is only needed for the browser extension. KeePassZero runs without it.</p>
-
+<p>Download updates here. The app does not check for them.
+The Microsoft Store edition is not available during this beta.</p>
 <h3 id="check">Check your download</h3>
 <p>In PowerShell, in the download folder:</p>
-<pre><code>Get-FileHash .\keepasszero-windows-&lt;version&gt;-x64.exe -Algorithm SHA256</code></pre>
+<pre><code>Get-FileHash .\keepasszero-windows-1.0.0-beta.1-x64.exe -Algorithm SHA256</code></pre>
 <p>The long number it prints must match the line for that file in <code>SHA256SUMS</code>. If it does not, delete the
 file and download it again.</p>
 
 <h3 id="smartscreen">The SmartScreen warning</h3>
-<p>The portable files are not code-signed, so on first start Windows may say "Windows protected your PC". If the hash
-matched, choose <strong>More info</strong>, then <strong>Run anyway</strong>. The Store version does not show this warning.</p>
+<p>The portable files are unsigned. Windows may show a SmartScreen warning.
+A checksum can detect a damaged download but cannot verify the publisher.
+If you are unsure of the file’s origin, do not run it.</p>
 
-<p>Look for published builds on the <a href="{{ site.github.repository_url }}/releases">releases page</a>.</p>
+<h2 id="linux">Linux</h2>
+<p>Build the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.1/docs/LINUX.md">GTK 4 desktop app</a>
+or the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.1/docs/LINUX-TERMINAL.md">CLI and terminal editor</a>
+from the <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.1">beta source</a>.
+There are no official Linux binaries in this release.</p>
+
+<h2 id="mac">Mac and iPhone</h2>
+<p>Invited testers can <a href="support.html">install through TestFlight</a> on macOS 26 or iOS 26 and later.
+An independent third-party developer handles Apple distribution.
+Public Apple downloads will use the App Store.</p>
 </div></main>
 <footer class="site"><div class="wrap">
 <p>KeePassZero is licensed for noncommercial use under the
