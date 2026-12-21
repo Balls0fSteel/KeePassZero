@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_223745_1797889065 Internal TestFlight 1.0 (7)
+
+- Mac and iPhone 1.0 (7) are in internal beta testing with the passkey fix and the
+  layout with details below. Package checks and Apple validation passed. The iPhone
+  build has no visible changes. Whether macOS and a site accept a new passkey is
+  still a hand check. No public submission.
+
 ## 2026-12-21_222244_1797888164 Passkeys macOS accepts, and a layout with details below
 
 - macOS refused every passkey made in the Mac AutoFill extension ("AuthData is missing

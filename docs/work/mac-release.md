@@ -64,9 +64,11 @@ signing metadata, account details and test logs outside Git.
   validation and are in internal beta testing. Encryption is unchanged. Right after
   processing, Apple may answer "not found" for several minutes when a build
   joins the group. Repeat only that step.
+- [x] Mac and iPhone 1.0 (7) from `a7658f7` passed the same checks and are in internal
+  beta testing. It carries the passkey flag fix, which only a real registration confirms.
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
-  with disposable databases. Test the upgrade from build 3 to 6, including
+  with disposable databases. Test the upgrade from build 3 to 7, including
   Finder opening, separate entry editors and resizing.
 - [ ] Use a new build number and a separate distribution export for any
   external testing or App Store submission. Obtain approval first.
