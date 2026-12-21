@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_171514_1797869714 Published 1.0 Beta 1
+
+- Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.1)
+  and checked all seven downloads and the independent Pages deployment.
+- Changed Mac CI to check the stripped archive. Plain builds retain local
+  debug paths. No Apple binary was uploaded. See the [publication checks](docs/work/done/beta-1.md).
+
 ## 2026-12-21_170019_1797868819 1.0 Beta 1
 
 - Prepare the first public source beta and unsigned Windows portable downloads.

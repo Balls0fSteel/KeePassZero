@@ -4,11 +4,11 @@
 
 ## Now
 
-Updated: 2026-12-21_170019_1797868819
+Updated: 2026-12-21_171514_1797869714
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
-[release checks](docs/work/beta-1.md). Publish portable Windows x64 and ARM64
-binaries and the source. Keep Apple testing private and Linux builds local.
+[publication checks](docs/work/done/beta-1.md). The source and portable Windows
+binaries are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 
@@ -61,9 +61,9 @@ Mac 1.0 remains separate.
 | | Milestone | State |
 |---|---|---|
 | M0 | Foundation | done |
-| M1 | Engine: read | built and fuzzed; CI at the first push |
-| M2 | Engine: write and merge | done; CI at the first push |
-| M3 | Core services and FFI | done; CI at the first push |
+| M1 | Engine: read | built and fuzzed |
+| M2 | Engine: write and merge | done |
+| M3 | Core services and FFI | done |
 | M4 | Mac app: read | built; owner's hand checks pending |
 | M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
