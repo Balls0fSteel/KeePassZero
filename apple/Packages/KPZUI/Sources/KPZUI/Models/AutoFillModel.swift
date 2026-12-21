@@ -333,6 +333,10 @@ public final class AutoFillModel {
     public private(set) var fillError: String?
     /// Passkeys for the sign-in (`mode == .passkey`), in the database's order.
     public private(set) var passkeys: [AutoFillPasskey] = []
+    /// The database has passkeys for the relying party, but the site named the ones it
+    /// accepts and none of ours is among them (removed there, or never registered): the
+    /// sheet says so instead of leaving them out without a word.
+    public private(set) var hasOnlyUnacceptedPasskeys = false
     /// The sign-in being answered (`mode == .passkey`).
     public private(set) var assertion: PasskeyAssertionRequest?
     /// The registration being answered (`mode == .passkeyRegistration`).
@@ -727,6 +731,7 @@ public final class AutoFillModel {
         suggested = []
         others = []
         passkeys = []
+        hasOnlyUnacceptedPasskeys = false
         groups = []
         groupID = nil
         searchText = ""
@@ -826,9 +831,14 @@ public final class AutoFillModel {
 
     private func offeredPasskeys() -> [PasskeyInfo] {
         guard let vault, let request = assertion else { return [] }
-        let all = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
         return PasskeyFilter.offered(
-            all, relyingParty: request.relyingParty, allowed: request.allowedCredentials)
+            sitePasskeys(vault), relyingParty: request.relyingParty, allowed: request.allowedCredentials)
+    }
+
+    /// Every passkey of the sign-in's relying party, accepted by the site or not.
+    private func sitePasskeys(_ vault: Vault) -> [PasskeyInfo] {
+        guard let request = assertion else { return [] }
+        return (try? vault.passkeys(rpId: request.relyingParty)) ?? []
     }
 
     // MARK: Registration
@@ -1079,6 +1089,7 @@ public final class AutoFillModel {
             suggested = []
             others = []
             passkeys = []
+            hasOnlyUnacceptedPasskeys = false
             return
         }
         let options = SearchOptions(hasOtp: mode == .oneTimeCode)
@@ -1091,6 +1102,7 @@ public final class AutoFillModel {
         (suggested, others) = AutoFillRanking.split(rows)
         guard mode == .passkey else {
             passkeys = []
+            hasOnlyUnacceptedPasskeys = false
             return
         }
         // A sign-in lists the site's passwords below its passkeys; the rest only on search.
@@ -1098,7 +1110,9 @@ public final class AutoFillModel {
         let titles = Dictionary(
             summaries.map { ($0.id, $0.title ?? "") }, uniquingKeysWith: { first, _ in first })
         let shown = Set(summaries.map(\.id))
-        passkeys = offeredPasskeys().filter { searchText.isEmpty || shown.contains($0.entryId) }
+        let offered = offeredPasskeys()
+        hasOnlyUnacceptedPasskeys = offered.isEmpty && !sitePasskeys(vault).isEmpty
+        passkeys = offered.filter { searchText.isEmpty || shown.contains($0.entryId) }
             .map {
                 AutoFillPasskey(
                     id: $0.entryId, title: titles[$0.entryId] ?? "", userName: $0.userName,

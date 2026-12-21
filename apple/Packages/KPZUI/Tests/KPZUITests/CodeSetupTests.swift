@@ -22,7 +22,7 @@ private func request(_ text: String) throws -> CodeSetupRequest {
 
 /// An unlocked copy of a fixture (auto-save off).
 @MainActor
-private func openCopy(_ t: TestApp, _ fixture: String = fastFixture, password: String = fastPassword)
+func openCopy(_ t: TestApp, _ fixture: String = fastFixture, password: String = fastPassword)
     async throws -> (session: DatabaseSession, url: URL)
 {
     let dir = FileManager.default.temporaryDirectory.appending(path: "KPZUICode-\(UUID().uuidString)")
@@ -39,7 +39,7 @@ private func openCopy(_ t: TestApp, _ fixture: String = fastFixture, password: S
     return (session, url)
 }
 
-private func removeCopy(_ url: URL) {
+func removeCopy(_ url: URL) {
     try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
 }
 

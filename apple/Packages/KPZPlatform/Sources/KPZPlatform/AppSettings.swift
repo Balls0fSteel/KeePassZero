@@ -3,6 +3,14 @@
 import Foundation
 import Observation
 
+/// Where a database window shows the selected entry (UX.md, Main layout).
+public enum DetailPosition: String, CaseIterable, Sendable {
+    /// A third column beside the entry list.
+    case right
+    /// Below the entry list, which then gets the full width.
+    case below
+}
+
 /// The user's settings. Each property is stored in UserDefaults when it changes.
 @MainActor
 @Observable
@@ -12,7 +20,7 @@ public final class AppSettings {
         case idleLockMinutes, lockOnSleep, lockOnScreenLock, lockOnUserSwitch
         case clipboardSeconds, recentListEnabled, quickUnlockDays, searchProtected
         case blockScreenCapture, quickUnlockDatabases, approvedKdfCosts
-        case autoSave, backupCount
+        case autoSave, backupCount, detailPosition
         /// M6: hand site names and user names to the system's AutoFill identity store.
         /// The AutoFill extension reads this key.
         case identityStoreEnabled
@@ -50,6 +58,10 @@ public final class AppSettings {
     }
     /// Save shortly after each edit and before lock, tab close and quit.
     public var autoSave: Bool { didSet { save(.autoSave, autoSave) } }
+    /// Entry details beside the list or below it, for every database window.
+    public var detailPosition: DetailPosition {
+        didSet { save(.detailPosition, detailPosition.rawValue) }
+    }
     /// Offer logins in AutoFill suggestions before a database is unlocked: site names, user
     /// names and passkey ids go to the system's identity store, never passwords or codes.
     /// Off by default.
@@ -116,6 +128,9 @@ public final class AppSettings {
         blockScreenCapture = bool(.blockScreenCapture, false)
         autoSave = bool(.autoSave, true)
         backupCount = Self.clampBackupCount(int(.backupCount, 10))
+        detailPosition =
+            defaults.string(forKey: Key.detailPosition.rawValue)
+            .flatMap(DetailPosition.init(rawValue:)) ?? .right
         identityStoreEnabled = bool(.identityStoreEnabled, false)
         browserSupportEnabled = bool(.browserSupportEnabled, false)
         let table: [String: Any] = unlockRecords ?? defaults.dictionary(forKey: Key.quickUnlockDatabases.rawValue) ?? [:]

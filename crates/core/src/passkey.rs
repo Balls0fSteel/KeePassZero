@@ -68,9 +68,11 @@ pub const FLAG_BS: u8 = 0x10;
 pub const FLAG_AT: u8 = 0x40;
 
 /// The flags of an assertion; registration adds [`FLAG_AT`]. A key in a database file can
-/// be copied and synced, so it is backup eligible (BE); whether a copy exists right now is
-/// unknown, so backup state (BS, which may change between uses) stays clear.
-pub const ASSERTION_FLAGS: u8 = FLAG_UP | FLAG_UV | FLAG_BE;
+/// be copied and synced, so it is backup eligible (BE), and the file is what the user backs
+/// up and syncs, so it also says backed up (BS). BS is not optional here: macOS refuses a
+/// provider's new passkey without it ("AuthData is missing a required flag"), after the
+/// entry was already saved. BS may change between uses, so passkeys made earlier are fine.
+pub const ASSERTION_FLAGS: u8 = FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS;
 /// The AAGUID in registrations: all zeros ("none" attestation).
 pub const AAGUID: [u8; 16] = [0; 16];
 /// Length of a credential id made here.

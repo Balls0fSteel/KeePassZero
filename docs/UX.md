@@ -47,8 +47,13 @@ Three columns in a split view:
    concealed with a reveal toggle and a strength bar; one-time code with its countdown;
    passkey summary; URLs; notes; custom fields; attachments with Quick Look; tags; history.
 
-The toolbar holds the sidebar toggle, New Entry and Lock. Search sits above the
-detail pane, clear of the vertical dividers. After unlocking a recent database,
+A second layout puts the detail below the table, which then takes the full width beside
+the sidebar. View > Details on the Right / Details Below the List switches every window
+(also in the toolbar's Database Options menu); the divider position is remembered.
+
+The toolbar holds the sidebar toggle, New Entry and Lock. Search never goes into the
+toolbar, where it can cross a column divider: it sits above the detail pane, or above
+the table at the right when the detail is below. After unlocking a recent database,
 restore expanded folders, the group or smart list and any still-visible entry.
 
 ## Unlock form
@@ -178,7 +183,8 @@ Browsers (paired browsers, revoke) . Generator defaults . Advanced.
 AutoFill (M6, Mac): the extension's sheet says what is asked ("Sign in to example.com",
 "Save a passkey for example.com"), lists the recent databases (one goes straight to
 unlock), offers Touch ID once by itself, then shows the site's passkeys and logins first;
-search shows the rest. Arrow keys and Return pick, Escape cancels (also during a save).
+search shows the rest. When the site accepts none of the database's passkeys for it, the
+sheet says so and what to do. Arrow keys and Return pick, Escape cancels (also during a save).
 Registration shows site, user name, database and a group picker; the site hears of the
 passkey only after the file holds it. Every error says what to do next. Settings >
 General > AutoFill: suggestions before unlock (opt-in), with what macOS is given.

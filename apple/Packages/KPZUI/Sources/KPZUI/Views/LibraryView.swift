@@ -3,6 +3,7 @@
 // drop), the save state and banners, the database sheets and confirmations.
 
 import KPZCore
+import KPZPlatform
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,12 +16,16 @@ public struct LibraryView: View {
     /// Called by the toolbar's Lock button.
     var onLock: (() -> Void)?
     let searchFocused: FocusState<Bool>.Binding?
+    /// The selected entry beside the list or below it.
+    let detailPosition: DetailPosition
     @FocusState private var localSearch: Bool
 
     public init(
         library: LibraryModel, editor: DatabaseEditor? = nil, ui: SessionUIState = SessionUIState(),
-        searchFocused: FocusState<Bool>.Binding? = nil, onLock: (() -> Void)? = nil
+        detailPosition: DetailPosition = .right, searchFocused: FocusState<Bool>.Binding? = nil,
+        onLock: (() -> Void)? = nil
     ) {
+        self.detailPosition = detailPosition
         self.library = library
         self.editor = editor
         self.ui = ui
@@ -33,45 +38,7 @@ public struct LibraryView: View {
     }
 
     public var body: some View {
-        NavigationSplitView {
-            SidebarView(library: library, actions: actions)
-                .navigationSplitViewColumnWidth(min: 160, ideal: 210, max: 320)
-        } content: {
-            VStack(spacing: 0) {
-                if let editor { EditorStatusBanners(editor: editor) }
-                EntryTableView(library: library, actions: actions)
-            }
-            .navigationSplitViewColumnWidth(min: 340, ideal: 520)
-        } detail: {
-            // Keep the search field entirely inside one column. The toolbar's
-            // split-view tracking separator could draw through it when resizing.
-            VStack(spacing: 0) {
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(L("Search"), text: $library.searchText)
-                        .textFieldStyle(.plain)
-                        .focused(searchFocused ?? $localSearch)
-                #if os(macOS)
-                        .onExitCommand { library.searchText = "" }
-                #endif
-                    if !library.searchText.isEmpty {
-                        Button { library.searchText = "" } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(L("Clear search")))
-                    }
-                }
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.quaternary, in: Capsule())
-                .padding(10)
-                Divider()
-                EntryPane(library: library, editor: editor)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .navigationSplitViewColumnWidth(min: 280, ideal: 360)
-            .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
-        }
+        columns
         .toolbar {
             if let actions {
                 ToolbarItem(placement: .primaryAction) {
@@ -123,6 +90,99 @@ public struct LibraryView: View {
         }
     }
 
+    @ViewBuilder private var columns: some View {
+        switch detailPosition {
+        case .right:
+            NavigationSplitView {
+                sidebar
+            } content: {
+                entryList
+                    .navigationSplitViewColumnWidth(min: 340, ideal: 520)
+            } detail: {
+                VStack(spacing: 0) {
+                    searchField
+                        .padding(10)
+                    Divider()
+                    entryPane
+                }
+                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
+                .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
+            }
+        case .below:
+            NavigationSplitView {
+                sidebar
+            } detail: {
+                VStack(spacing: 0) {
+                    searchField
+                        .frame(maxWidth: 360)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(10)
+                    Divider()
+                    stackedPanes
+                }
+                .frame(minWidth: 440, minHeight: 0, maxHeight: .infinity)
+            }
+        }
+    }
+
+    @ViewBuilder private var stackedPanes: some View {
+        #if os(macOS)
+            VSplitView {
+                entryList
+                    .frame(minHeight: 110, idealHeight: 260, maxHeight: .infinity)
+                    .background(SplitPositionMemory(name: "KPZDetailBelow"))
+                entryPane
+                    .frame(minHeight: 140, idealHeight: 260, maxHeight: .infinity)
+            }
+        #else
+            VStack(spacing: 0) {
+                entryList
+                Divider()
+                entryPane
+            }
+        #endif
+    }
+
+    private var sidebar: some View {
+        SidebarView(library: library, actions: actions)
+            .navigationSplitViewColumnWidth(min: 160, ideal: 210, max: 320)
+    }
+
+    private var entryList: some View {
+        VStack(spacing: 0) {
+            if let editor { EditorStatusBanners(editor: editor) }
+            EntryTableView(library: library, actions: actions)
+        }
+    }
+
+    private var entryPane: some View {
+        EntryPane(library: library, editor: editor)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// Inside a pane, never in the toolbar: there the split view's tracking separator
+    /// draws through it, and the field can start left of the divider.
+    private var searchField: some View {
+        HStack {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L("Search"), text: $library.searchText)
+                .textFieldStyle(.plain)
+                .focused(searchFocused ?? $localSearch)
+                #if os(macOS)
+                    .onExitCommand { library.searchText = "" }
+                #endif
+            if !library.searchText.isEmpty {
+                Button { library.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(L("Clear search")))
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.quaternary, in: Capsule())
+    }
+
     private var confirmationShown: Binding<Bool> {
         Binding(
             get: { ui.confirmation != nil },
@@ -159,6 +219,55 @@ public struct LibraryView: View {
         }
     }
 }
+
+/// The menu items that place the entry details: View menu and Database Options.
+struct DetailPositionPicker: View {
+    @Bindable var settings: AppSettings
+
+    var body: some View {
+        Picker(L("Layout"), selection: $settings.detailPosition) {
+            Label(L("Details on the Right"), systemImage: "rectangle.split.3x1").tag(DetailPosition.right)
+            Label(L("Details Below the List"), systemImage: "rectangle.split.1x2").tag(DetailPosition.below)
+        }
+        .pickerStyle(.inline)
+    }
+}
+
+#if os(macOS)
+    /// Lets AppKit remember the divider of the split view around it under `name` (a
+    /// position only, in the app's own defaults).
+    struct SplitPositionMemory: NSViewRepresentable {
+        let name: String
+
+        func makeNSView(context: Context) -> NSView { Finder(name: name) }
+        func updateNSView(_ view: NSView, context: Context) {}
+
+        private final class Finder: NSView {
+            let name: String
+
+            init(name: String) {
+                self.name = name
+                super.init(frame: .zero)
+            }
+
+            @available(*, unavailable) required init?(coder: NSCoder) { nil }
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                guard window != nil else { return }
+                // After the first layout: restoring before it would be overwritten.
+                Task { @MainActor [weak self] in
+                    var parent = self?.superview
+                    while let view = parent, !(view is NSSplitView) { parent = view.superview }
+                    guard let split = parent as? NSSplitView, !split.isVertical,
+                        split.autosaveName == nil, let name = self?.name
+                    else { return }
+                    split.autosaveName = name
+                }
+            }
+        }
+    }
+#endif
 
 /// The Database Settings sheet, its model made once when the sheet opens.
 struct DatabaseSettingsSheet: View {

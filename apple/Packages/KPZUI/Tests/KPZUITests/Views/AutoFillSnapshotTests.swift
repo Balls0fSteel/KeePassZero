@@ -106,6 +106,18 @@ private let clientDataHash = Data(repeating: 7, count: 32)
     #expect(list.passkeys.count == 2)
     try write(list, "autofill-passkeys-light")
 
+    // The site accepts none of the database's passkeys.
+    let unaccepted = demoModel(recent, extra: [second])
+    unaccepted.beginPasskeyAssertion(
+        PasskeyAssertionRequest(
+            relyingParty: "example.test", clientDataHash: clientDataHash,
+            allowedCredentials: [Data(repeating: 9, count: 32)]))
+    unaccepted.select(recent)
+    unaccepted.unlockForm.password = demoPassword
+    await unaccepted.unlock()
+    #expect(unaccepted.hasOnlyUnacceptedPasskeys)
+    try write(unaccepted, "autofill-passkeys-unaccepted-light")
+
     // The registration form.
     let register = demoModel(recent)
     register.beginPasskeyRegistration(

@@ -99,6 +99,12 @@ from the app's local save. Follow the [full trial](work/mac-daily-use.md#provide
   from Safari's context menu. Try it with the app closed, locked, unlocked and with two
   databases open. Check that the site accepts the code, and that an entry with a code
   warns before it is replaced. Set the choice back afterwards.
+- [ ] Switch between **View → Details on the Right** and **Details Below the List**.
+  Drag the divider, resize the window, search, lock and relaunch. The search field
+  stays inside its pane and the divider position comes back.
+- [ ] Register a disposable passkey in Safari and in a Chromium browser. The site must
+  confirm it. Then sign in with it. Remove it on the site and try again: the sheet says
+  that the site does not accept the saved passkey.
 - [ ] Register and sign in with a disposable passkey. Sign in from KeePassXC and
   repeat in reverse. Check cancellation, duplicate registration, read-only
   database refusal and the AutoFill backup in Settings.

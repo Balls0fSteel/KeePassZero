@@ -22,6 +22,11 @@ databases. Removing a recent database clears its saved position. With recents
 off, the position lasts only for the open tab. Searches, tag filters and
 revealed passwords are cleared on lock.
 
+Choose **View → Details Below the List** to show the selected entry under the
+list instead of beside it. The list then gets the full width. The same choice is
+in the **Database Options** menu in the toolbar. It applies to every database, and
+the app remembers where you drag the divider.
+
 Double-click an entry or select it and press Return or Command-E. Its editor
 opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
@@ -83,6 +88,12 @@ app to grant access. Keep the file available locally. Pre-unlock suggestions are
 optional and share site and account information with macOS. Turn off **Show logins in
 AutoFill suggestions before unlocking** in Settings → General if you prefer to search
 after unlocking.
+
+**Passkeys.** KeePassZero lists only the saved passkeys a site accepts, and says so
+when it accepts none of them. That happens when the passkey was removed on the site
+or never registered there. Versions up to 1.0 (6) could save a new passkey that
+macOS then refused, so the site never got it. Sign in another way, delete that
+saved passkey entry and create a new passkey in your account settings on the site.
 
 **Setting up one-time codes.** On the same settings page, choose KeePassZero under
 **Set Up Codes In**. A site's setup link, or a QR code opened from Safari, then opens

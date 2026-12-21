@@ -233,6 +233,35 @@ private func publicKey(in authenticatorData: Data) throws -> P256.Signing.Public
     // A passkey outside the allowed list is never signed, even when asked by id.
     #expect(harness.model.fill(entryID: harness.database.first.entry) == nil)
     #expect(harness.model.fill(entryID: harness.database.other.entry) == nil)
+    #expect(!harness.model.hasOnlyUnacceptedPasskeys)
+}
+
+/// A passkey the site never got (or removed) is left out, and the sheet says why.
+@MainActor
+@Test func signInSaysWhenTheSiteAcceptsNoneOfOurPasskeys() async throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyAssertion(
+        PasskeyAssertionRequest(
+            relyingParty: "example.com", clientDataHash: clientDataHash,
+            allowedCredentials: [Data(repeating: 9, count: 32)]))
+    await harness.unlock()
+    #expect(harness.model.passkeys.isEmpty)
+    #expect(harness.model.hasOnlyUnacceptedPasskeys)
+    #expect(harness.model.suggested.map(\.id) == [harness.database.passwordEntry])
+    // Searching does not change what the site accepts; locking forgets it.
+    harness.model.searchText = "nothing matches this"
+    #expect(harness.model.hasOnlyUnacceptedPasskeys)
+    harness.model.lock()
+    #expect(!harness.model.hasOnlyUnacceptedPasskeys)
+
+    // A site we hold no passkey for gets no such message.
+    let none = try PasskeyHarness()
+    none.model.beginPasskeyAssertion(
+        PasskeyAssertionRequest(
+            relyingParty: "unknown.example", clientDataHash: clientDataHash,
+            allowedCredentials: [Data(repeating: 9, count: 32)]))
+    await none.unlock()
+    #expect(!none.model.hasOnlyUnacceptedPasskeys)
 }
 
 @MainActor

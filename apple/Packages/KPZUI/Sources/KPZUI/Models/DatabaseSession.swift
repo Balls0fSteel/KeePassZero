@@ -76,6 +76,9 @@ public final class DatabaseSession: Identifiable {
         case password, quick
     }
 
+    /// The app's settings (the window layout, for the views).
+    var settings: AppSettings { services.settings }
+
     /// A session with preview services and no file (previews, snapshots).
     public convenience init(id: UUID = UUID(), displayName: String) {
         self.init(

@@ -171,6 +171,10 @@
             }
 
             // View: sidebar and toolbar items.
+            CommandGroup(before: .sidebar) {
+                DetailPositionPicker(settings: controller.app.settings)
+                Divider()
+            }
             SidebarCommands()
             ToolbarCommands()
         }

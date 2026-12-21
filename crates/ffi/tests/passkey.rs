@@ -109,7 +109,7 @@ fn create_register_assert_and_reopen() {
         &reg.authenticator_data[..32],
         Sha256::digest(RP.as_bytes()).as_slice()
     );
-    assert_eq!(reg.authenticator_data[32], 0x4d); // UP UV BE AT
+    assert_eq!(reg.authenticator_data[32], 0x5d); // UP UV BE BS AT
     let public = public_key(&reg);
 
     let listed = v.passkeys(RP.to_uppercase()).unwrap();
@@ -126,7 +126,7 @@ fn create_register_assert_and_reopen() {
     assert_eq!(a.credential_id, reg.credential_id);
     assert_eq!(a.user_handle, HANDLE);
     assert_eq!(a.authenticator_data.len(), 37);
-    assert_eq!(a.authenticator_data[32], 0x0d); // UP UV BE
+    assert_eq!(a.authenticator_data[32], 0x1d); // UP UV BE BS
     verify(&public, &a, &cdh);
     assert_eq!(
         v.passkey_assert(id.clone(), vec![0; 16], NOW).unwrap_err(),

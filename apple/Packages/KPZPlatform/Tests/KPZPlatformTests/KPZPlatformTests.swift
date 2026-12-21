@@ -27,6 +27,7 @@ import Testing
     #expect(!settings.blockScreenCapture)
     #expect(settings.quickUnlockDatabases.isEmpty)
     #expect(!settings.identityStoreEnabled)
+    #expect(settings.detailPosition == .right)
 }
 
 @MainActor
@@ -36,10 +37,19 @@ import Testing
     settings.idleLockMinutes = 3
     settings.blockScreenCapture = true
     settings.clipboardSeconds = 0
+    settings.detailPosition = .below
     let reread = AppSettings(defaults: defaults)
+    #expect(reread.detailPosition == .below)
     #expect(reread.idleLockMinutes == 3)
     #expect(reread.blockScreenCapture)
     #expect(reread.clipboardClearAfter == nil)
+}
+
+@MainActor
+@Test func anUnknownDetailPositionFallsBackToTheDefault() {
+    let defaults = freshDefaults()
+    defaults.set("elsewhere", forKey: AppSettings.Key.detailPosition.rawValue)
+    #expect(AppSettings(defaults: defaults).detailPosition == .right)
 }
 
 @MainActor

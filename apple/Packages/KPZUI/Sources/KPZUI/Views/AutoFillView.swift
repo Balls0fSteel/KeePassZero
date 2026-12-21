@@ -251,6 +251,19 @@ struct AutoFillEntryList: View {
                     .padding(.horizontal, 12)
                     .padding(.bottom, 8)
             }
+            if model.hasOnlyUnacceptedPasskeys {
+                Label {
+                    Text(L("This site does not accept the passkey saved in this database. Sign in another way, delete the saved passkey, then create a new one in your account settings on the site."))
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "person.badge.key").accessibilityHidden(true)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
             if model.suggested.isEmpty && model.others.isEmpty && model.passkeys.isEmpty {
                 if model.searchText.isEmpty {
                     ContentUnavailableView {
@@ -333,7 +346,8 @@ struct AutoFillEntryList: View {
     private var emptyTitle: LocalizedStringResource {
         switch model.mode {
         case .oneTimeCode: L("No One-Time Codes")
-        case .passkey: L("No Passkeys for This Site")
+        case .passkey:
+            model.hasOnlyUnacceptedPasskeys ? L("No Other Logins") : L("No Passkeys for This Site")
         default: L("No Entries")
         }
     }
@@ -349,7 +363,10 @@ struct AutoFillEntryList: View {
     private var emptyDescription: LocalizedStringResource {
         switch model.mode {
         case .oneTimeCode: L("No entry in this database has a one-time code. Choose another database, or add a code in KeePassZero.")
-        case .passkey: L("This database has no passkey or password for this site. Search to find another login, or choose another database.")
+        case .passkey:
+            model.hasOnlyUnacceptedPasskeys
+                ? L("Search to find another login, or choose another database.")
+                : L("This database has no passkey or password for this site. Search to find another login, or choose another database.")
         default: L("No entry in this database has a password to fill. Choose another database, or add the login in KeePassZero.")
         }
     }

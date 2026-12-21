@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-21_222244_1797888164 Passkeys macOS accepts, and a layout with details below
+
+- macOS refused every passkey made in the Mac AutoFill extension ("AuthData is missing
+  a required flag") after the entry was saved, so the site never got it and later sign-ins
+  did not list it. The authenticator data now sets the backup-state flag (BS) too. Earlier
+  orphans must be deleted and created again. The unit tests had checked our own choice of
+  flags, not what the system takes; a real registration stays a hand check.
+- The AutoFill sheet says when a site accepts none of the saved passkeys for it.
+- Added View > Details Below the List beside the three-column layout. The divider is
+  remembered. A window test covers both layouts and keeps the search field in its pane.
+- The search field crossing a divider was seen in an old development build that was
+  still in use. 0.1 (3) and earlier have it; 1.0 (6) does not.
+
 ## 2026-12-21_220042_1797886842 Internal TestFlight 1.0 (6)
 
 - Mac and iPhone 1.0 (6) carry the one-time-code setup links. The Mac build also

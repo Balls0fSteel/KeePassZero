@@ -153,8 +153,8 @@ fn reads_a_key_written_elsewhere_and_signs_verifiably() {
         &a.authenticator_data[..32],
         Sha256::digest(RP.as_bytes()).as_slice()
     );
-    assert_eq!(a.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE);
-    assert_eq!(a.authenticator_data[32] & FLAG_BS, 0);
+    // All four: macOS refuses a provider's answer without BS.
+    assert_eq!(a.authenticator_data[32], FLAG_UP | FLAG_UV | FLAG_BE | FLAG_BS);
     assert_eq!(a.authenticator_data[32], ASSERTION_FLAGS);
     assert_eq!(&a.authenticator_data[33..37], &[0, 0, 0, 0]);
     verify(&hex(TEST_PUB), &a.authenticator_data, &cdh, &a.signature);
@@ -293,6 +293,7 @@ fn created_passkey_uses_the_keepassxc_fields_and_survives_save() {
     let ad = &reg.authenticator_data;
     assert_eq!(&ad[..32], Sha256::digest(RP.as_bytes()).as_slice());
     assert_eq!(ad[32], ASSERTION_FLAGS | FLAG_AT);
+    assert_eq!(ad[32], 0x5d); // UP UV BE BS AT
     assert_eq!(&ad[33..37], &[0, 0, 0, 0]);
     assert_eq!(&ad[37..53], &[0; 16]);
     assert_eq!(&ad[53..55], &[0, 32]);

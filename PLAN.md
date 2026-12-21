@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-21_220042_1797886842
+Updated: 2026-12-21_222244_1797888164
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -26,7 +26,8 @@ before each release. Keep the website branch independent.
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill and run the [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
    with synthetic copies. Session restore, the new search layout and one-time-code
-   setup links (D32) are new in it. See [desktop sessions](docs/work/done/desktop-sessions.md).
+   setup links (D32) are new in it. Passkeys made with it are refused by macOS. The
+   fix and the layout with details below need the next build. See [desktop sessions](docs/work/done/desktop-sessions.md).
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.

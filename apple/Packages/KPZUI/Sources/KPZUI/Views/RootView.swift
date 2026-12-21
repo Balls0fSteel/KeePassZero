@@ -195,6 +195,10 @@ public struct SessionView: View {
                         Divider()
                     }
                     QuickUnlockToggle(session: session)
+                    if session.state == .unlocked {
+                        Divider()
+                        DetailPositionPicker(settings: session.settings)
+                    }
                 } label: {
                     Label(L("Database Options"), systemImage: "ellipsis.circle")
                 }
@@ -218,7 +222,8 @@ public struct SessionView: View {
     @ViewBuilder
     private func libraryView(_ library: LibraryModel) -> some View {
         let view = LibraryView(
-            library: library, editor: session.editor, ui: ui, searchFocused: searchFocused, onLock: { session.requestLock() })
+            library: library, editor: session.editor, ui: ui, detailPosition: session.settings.detailPosition,
+            searchFocused: searchFocused, onLock: { session.requestLock() })
         if let searchFocused {
             view
                 .focusedSceneValue(\.searchFocus, SearchFocusAction { searchFocused.wrappedValue = true })

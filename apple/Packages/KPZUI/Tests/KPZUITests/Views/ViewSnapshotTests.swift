@@ -177,6 +177,22 @@ private func snap(_ view: some View, _ name: String) throws {
     }
 
     @MainActor
+    @Test func detailsBelowTheListFitTheSmallestWindow() throws {
+        let view = LibraryView(library: Demo.library(), detailPosition: .below, onLock: {})
+            .databaseWindowLayout(unlocked: true)
+        let minimum = NSHostingController(rootView: view).sizeThatFits(in: .zero)
+        #expect(minimum.height <= 400)
+        #expect(minimum.width <= 820)
+        for (name, size) in [("short", CGSize(width: 820, height: 400)), ("default", CGSize(width: 1080, height: 640))] {
+            for (scheme, suffix) in [(ColorScheme.light, "light"), (.dark, "dark")] {
+                _ = try Snapshot.write(
+                    view, name: "Library-below-\(name)-\(suffix)", size: size,
+                    colorScheme: scheme, mode: .hostingView)
+            }
+        }
+    }
+
+    @MainActor
     @Test func narrowOneTimeCodeMovesCountdownBelowDigits() throws {
         for code in ["123456", "12345678"] {
             let row = OneTimeCodeRow(code: code, secondsLeft: 18, copy: {}).padding(20)
