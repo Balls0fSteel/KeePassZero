@@ -2,7 +2,7 @@
 
 ## Install the internal beta
 
-- [ ] In TestFlight, check that KeePassZero **1.0 (9)** is the iPhone build.
+- [ ] In TestFlight, check that KeePassZero **1.0 (10)** is the iPhone build.
   Install it on iOS 26 or newer. Keep a separate verified copy of every
   database elsewhere. Uninstalling the app can remove all local recovery files.
 - [ ] Use **only disposable databases** until the tests below pass, especially

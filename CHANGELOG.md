@@ -2,6 +2,11 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_220431_1797973471 Internal TestFlight 1.0 (10)
+
+- Mac and iPhone 1.0 (10) from `bb59baf` are in internal beta testing. It fixes the Mac crash while searching; nothing
+  changed for iPhone. Package checks and Apple validation passed. No public submission.
+
 ## 2026-12-22_220431_1797973471 Android: an offline app beside the online one
 
 - **KeePassZero Offline** (D38) is built from the same code without the `:cloud` module and without the `INTERNET`

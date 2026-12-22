@@ -70,9 +70,11 @@ signing metadata, account details and test logs outside Git.
   beta testing. It fixes the one-time-code countdown.
 - [x] Mac and iPhone 1.0 (9) from `a224348` passed the same checks and are in internal
   beta testing. It fixes the Mac search freeze.
+- [x] Mac and iPhone 1.0 (10) from `bb59baf` passed the same checks and are in internal
+  beta testing. It fixes the Mac crash while searching.
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
-  with disposable databases. Test the upgrade from build 3 to 9, including
+  with disposable databases. Test the upgrade from build 3 to 10, including
   Finder opening, separate entry editors and resizing.
 - [ ] Use a new build number and a separate distribution export for any
   external testing or App Store submission. Obtain approval first.
