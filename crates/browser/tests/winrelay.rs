@@ -148,3 +148,19 @@ fn the_binary_without_a_listener_exits_with_a_fixed_code() {
     assert_eq!(out.status.code(), Some(3));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("nobody"));
 }
+
+#[test]
+fn a_busy_pipe_is_waited_for() {
+    let n = name("busy");
+    let app = server(&n);
+    let first = Pipe::connect(&n).unwrap();
+    // The only instance is taken; it is free again after longer than half a second.
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        drop(first);
+        app.disconnect();
+        app.wait_connect(&Event::new().unwrap()).unwrap()
+    });
+    assert!(Pipe::connect(&n).is_ok());
+    assert!(t.join().unwrap());
+}

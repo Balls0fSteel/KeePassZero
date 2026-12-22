@@ -338,6 +338,15 @@ the result. Leave real databases out of the test folder.
 - [ ] Resize and change display scaling. Check Tab, Shift+Tab, Enter,
   arrow keys, high contrast and Narrator in browse, edit and recovery.
   Check long names and that warnings and action buttons remain visible.
+- [ ] Make the window as small as it goes, unlocked, editing and locked: every button
+  and box is visible and readable. Repeat at 150 percent scaling.
+- [ ] With **Set up code…** paste a synthetic `otpauth://totp/` link into an entry, then into a
+  new entry. The code matches another authenticator, counts down for each entry you select and
+  is copied with Ctrl+T.
+- [ ] On a Polish or German keyboard type AltGr characters in every box: they appear and
+  nothing locks, saves or closes.
+- [ ] Start an edit, then sign out of Windows without saving. After signing in, the draft is
+  under **Recover…**.
 - [ ] Copy synthetic values. Check the clipboard expiry (30 seconds by default), lock and exit. Replace
   the clipboard text before expiry and confirm the replacement survives.
   Check Win+V and clipboard sync on a test account: a copied password must not appear in Win+V

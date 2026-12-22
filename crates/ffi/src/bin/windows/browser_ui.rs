@@ -57,6 +57,12 @@ const QUIET: Duration = Duration::from_millis(1500);
 pub const LOCK_QUIET: Duration = Duration::from_secs(5);
 /// How many times in a row a save may find the gate busy before it stops waiting for it.
 pub const BUSY_PATIENCE: Duration = Duration::from_secs(20);
+/// A save of browser changes starts only after the browser has been silent this long. A
+/// browser sends several requests in a row (pair, then ask for a login); a save closes its
+/// connection, so one in the middle would refuse the rest.
+const SETTLE: Duration = Duration::from_secs(1);
+/// With a browser that never goes silent, save between two requests after this long.
+const SETTLE_LIMIT: Duration = Duration::from_secs(10);
 /// A little shorter than the server's two minutes, so the window answers first.
 const PROMPT_LIMIT: Duration = Duration::from_secs(115);
 
@@ -297,6 +303,8 @@ pub struct Link {
     refused: Option<u64>,
     /// Since when snapshots keep finding the gate busy (the gate stays paused meanwhile).
     busy_since: Option<Instant>,
+    /// Since when a save of browser changes waits for the browser to go silent.
+    unsaved_since: Option<Instant>,
 }
 
 /// Why no snapshot was made.
@@ -320,6 +328,7 @@ impl Link {
             snapped: None,
             refused: None,
             busy_since: None,
+            unsaved_since: None,
         }
     }
 
@@ -332,6 +341,7 @@ impl Link {
         self.snapped = None;
         self.refused = None;
         self.busy_since = None;
+        self.unsaved_since = None;
         self.gate = Some(gate.clone());
         self.hub.publish(self.owner, Some((vault.clone(), gate)));
     }
@@ -343,6 +353,7 @@ impl Link {
         self.snapped = None;
         self.refused = None;
         self.busy_since = None;
+        self.unsaved_since = None;
         self.hub.publish(self.owner, None);
     }
 
@@ -416,6 +427,25 @@ impl Link {
                 Err(Snap::Failed)
             }
         }
+    }
+
+    /// A browser request is inside the vault, perhaps waiting for the user's answer.
+    pub fn is_busy(&self) -> bool {
+        self.gate.as_ref().is_some_and(|g| g.inside() > 0)
+    }
+
+    /// Whether a save of browser changes may start now: nothing is inside and the browser has
+    /// been silent for [`SETTLE`]. `true` leaves the gate **paused**: the caller snapshots or
+    /// calls [`resume`](Link::resume).
+    pub fn settled(&mut self) -> bool {
+        let Some(gate) = &self.gate else { return true };
+        let since = *self.unsaved_since.get_or_insert_with(Instant::now);
+        let silent = gate.since_last().is_none_or(|t| t >= SETTLE);
+        if (silent || since.elapsed() >= SETTLE_LIMIT) && gate.pause_if_quiet() {
+            self.unsaved_since = None;
+            return true;
+        }
+        false
     }
 
     /// Whether a caller that found the gate busy may keep waiting for it. When the patience
@@ -1243,6 +1273,30 @@ mod tests {
         drop(stuck);
         assert!(link.snapshot(&v).is_ok(), "the retry finds it quiet");
         assert!(!gate.is_open(), "paused for the write");
+        link.resume();
+        assert!(gate.is_open());
+    }
+
+    #[test]
+    fn a_save_of_browser_changes_waits_until_the_browser_is_quiet() {
+        let mut link = Link::new(Hub::new());
+        assert!(link.settled(), "no browser, nothing to wait for");
+        link.attach(&vault());
+        let gate = link.gate().unwrap();
+        // A question is open: no save starts and the request is not refused.
+        let inside = gate.enter().unwrap();
+        assert!(link.is_busy() && !link.settled() && gate.is_open());
+        drop(inside);
+        // It was answered: the browser's next request follows at once and must get in.
+        assert!(!link.settled());
+        drop(gate.enter().expect("the next request of the same action"));
+        let start = Instant::now();
+        while !link.settled() {
+            assert!(start.elapsed() < SETTLE_LIMIT + Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(start.elapsed() >= SETTLE / 2);
+        assert!(!gate.is_open(), "paused for the snapshot in the same step");
         link.resume();
         assert!(gate.is_open());
     }

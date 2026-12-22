@@ -218,10 +218,12 @@ fn map_error(code: u32) -> io::Error {
 
 impl Pipe {
     /// Open the pipe `name` as a client. Identification level only: the server cannot
-    /// impersonate this process. A busy pipe is retried for about half a second.
+    /// impersonate this process. A busy pipe is retried for about five seconds: the server
+    /// makes its next instance as soon as it has taken a client, but it needs a processor for
+    /// that, and half a second was too short on a busy machine.
     pub fn connect(name: &str) -> io::Result<Pipe> {
         let wname = wide(name);
-        for _ in 0..10 {
+        for _ in 0..100 {
             // SAFETY: valid NUL-terminated name.
             let h = unsafe {
                 CreateFileW(

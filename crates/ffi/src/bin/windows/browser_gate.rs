@@ -12,13 +12,16 @@
 //! - **Which window answers:** the unlocked window that was in front last ([`pick`]).
 //! - **Dirty** is read live from the vault's revision, never from a flag ([`dirty`]).
 #![cfg_attr(not(windows), allow(dead_code))] // only the Windows build uses it outside tests
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-const OPEN: u8 = 0;
-const PAUSED: u8 = 1;
-const RETIRED: u8 = 2;
+const OPEN: usize = 0;
+const PAUSED: usize = 1;
+const RETIRED: usize = 2;
+/// The low bits of [`Gate::word`] hold the state, the rest counts the requests inside.
+const STATE: usize = 3;
+const ONE: usize = 4;
 
 /// The plain reply for a request the gate refused: the protocol's "Database not opened".
 pub const NOT_OPENED: &[u8] = br#"{"action":"","error":"Database not opened","errorCode":1}"#;
@@ -26,8 +29,10 @@ pub const NOT_OPENED: &[u8] = br#"{"action":"","error":"Database not opened","er
 /// Admission of browser requests to one database (one unlocked session of one window).
 pub struct Gate {
     owner: u64,
-    state: AtomicU8,
-    inflight: AtomicUsize,
+    /// State and count in one word, so "nobody is inside, close now" is one step.
+    word: AtomicUsize,
+    /// When the last request left.
+    left: Mutex<Option<Instant>>,
 }
 
 /// A request inside the gate. Dropping it leaves.
@@ -35,7 +40,8 @@ pub struct Entry<'a>(&'a Gate);
 
 impl Drop for Entry<'_> {
     fn drop(&mut self) {
-        self.0.inflight.fetch_sub(1, Ordering::SeqCst);
+        *self.0.left.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+        self.0.word.fetch_sub(ONE, Ordering::SeqCst);
     }
 }
 
@@ -44,8 +50,8 @@ impl Gate {
     pub fn new(owner: u64) -> Arc<Gate> {
         Arc::new(Gate {
             owner,
-            state: AtomicU8::new(OPEN),
-            inflight: AtomicUsize::new(0),
+            word: AtomicUsize::new(OPEN),
+            left: Mutex::new(None),
         })
     }
 
@@ -54,51 +60,73 @@ impl Gate {
         self.owner
     }
 
+    fn state(&self) -> usize {
+        self.word.load(Ordering::SeqCst) & STATE
+    }
+
+    /// Change the state when `allowed` agrees with the present word.
+    fn switch(&self, to: usize, allowed: impl Fn(usize) -> bool) -> bool {
+        self.word
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
+                allowed(word).then_some((word & !STATE) | to)
+            })
+            .is_ok()
+    }
+
     pub fn is_open(&self) -> bool {
-        self.state.load(Ordering::SeqCst) == OPEN
+        self.state() == OPEN
     }
 
     /// Refuse new requests until [`resume`](Gate::resume). Does not wait; see
     /// [`wait_quiet`](Gate::wait_quiet).
     pub fn pause(&self) {
-        let _ = self
-            .state
-            .compare_exchange(OPEN, PAUSED, Ordering::SeqCst, Ordering::SeqCst);
+        self.switch(PAUSED, |word| word & STATE == OPEN);
+    }
+
+    /// Pause only if no request is inside. `true`: the gate is paused and quiet. `false`:
+    /// nothing changed, so a question that is being answered is not refused by the pause.
+    pub fn pause_if_quiet(&self) -> bool {
+        self.switch(PAUSED, |word| word == OPEN || word == PAUSED)
+    }
+
+    /// How long ago the last request left; `None` when there was none.
+    pub fn since_last(&self) -> Option<Duration> {
+        self.left
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .map(|at| at.elapsed())
     }
 
     /// Admit requests again after a pause that did not end with a new vault. A retired gate
     /// stays closed for good.
     pub fn resume(&self) {
-        let _ = self
-            .state
-            .compare_exchange(PAUSED, OPEN, Ordering::SeqCst, Ordering::SeqCst);
+        self.switch(OPEN, |word| word & STATE == PAUSED);
     }
 
     /// Close for good (the vault was replaced, locked or its window is closing).
     pub fn retire(&self) {
-        self.state.store(RETIRED, Ordering::SeqCst);
+        self.switch(RETIRED, |_| true);
     }
 
     pub fn is_retired(&self) -> bool {
-        self.state.load(Ordering::SeqCst) == RETIRED
+        self.state() == RETIRED
     }
 
-    /// Enter with a request; `None` when the gate is not open. The count goes up before the
-    /// state is read, so a pause followed by [`wait_quiet`](Gate::wait_quiet) never misses a
-    /// request that saw the gate open.
+    /// Enter with a request; `None` when the gate is not open. The state is checked and the
+    /// count raised in one step, so a pause followed by [`wait_quiet`](Gate::wait_quiet)
+    /// never misses a request that saw the gate open.
     pub fn enter(&self) -> Option<Entry<'_>> {
-        self.inflight.fetch_add(1, Ordering::SeqCst);
-        if self.state.load(Ordering::SeqCst) == OPEN {
-            Some(Entry(self))
-        } else {
-            self.inflight.fetch_sub(1, Ordering::SeqCst);
-            None
-        }
+        self.word
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |word| {
+                (word & STATE == OPEN).then_some(word + ONE)
+            })
+            .is_ok()
+            .then(|| Entry(self))
     }
 
     /// Requests inside the gate now.
     pub fn inside(&self) -> usize {
-        self.inflight.load(Ordering::SeqCst)
+        self.word.load(Ordering::SeqCst) / ONE
     }
 
     /// Wait until no request is inside, at most `limit`. `true` when quiet.
@@ -208,19 +236,37 @@ mod tests {
     }
 
     #[test]
+    fn a_quiet_pause_never_shuts_out_a_request_that_is_inside() {
+        let gate = Gate::new(1);
+        assert!(gate.since_last().is_none());
+        let inside = gate.enter();
+        assert!(!gate.pause_if_quiet() && gate.is_open());
+        drop(inside);
+        assert!(gate.since_last().is_some());
+        assert!(gate.pause_if_quiet() && !gate.is_open());
+        assert!(gate.pause_if_quiet(), "already paused and quiet");
+        gate.retire();
+        assert!(!gate.pause_if_quiet() && gate.is_retired());
+    }
+
+    #[test]
     fn a_waiter_sees_a_request_that_left_from_another_thread() {
         let gate = Gate::new(1);
         let g = gate.clone();
-        let entry_gate = gate.clone();
+        // Told, not guessed: on a busy machine the request could come and go unseen.
+        let (entered, inside) = std::sync::mpsc::channel();
+        let (paused, go) = std::sync::mpsc::channel::<()>();
         let t = std::thread::spawn(move || {
             let e = g.enter();
+            let _ = entered.send(e.is_some());
+            let _ = go.recv();
             std::thread::sleep(Duration::from_millis(40));
             drop(e);
         });
-        while entry_gate.inside() == 0 {
-            std::thread::yield_now();
-        }
+        assert_eq!(inside.recv(), Ok(true));
         gate.pause();
+        assert_eq!(gate.inside(), 1);
+        assert!(paused.send(()).is_ok());
         assert!(gate.wait_quiet(Duration::from_secs(5)));
         assert!(t.join().is_ok());
     }

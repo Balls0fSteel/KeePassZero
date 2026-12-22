@@ -60,7 +60,9 @@ pub struct Opened {
 pub fn check_cost(bytes: &[u8]) -> Result<()> {
     let cost = kpz_ffi::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
     if cost.unusual || cost.memory_bytes > 512 << 20 {
-        return Err("Key derivation exceeds the Windows preview limit.");
+        return Err(
+            "Unlocking this database needs more memory or time than the Windows preview allows (512 MiB).",
+        );
     }
     Ok(())
 }

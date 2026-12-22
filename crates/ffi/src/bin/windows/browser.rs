@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -348,10 +348,15 @@ fn accept_loop(
             Ok(true) => failures = 0,
             // Only the stop event ends the loop.
             Ok(false) => break,
+            // A client that connected and left at once: reset the instance and listen again
+            // without a pause, so the next client does not find the pipe busy.
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {
+                waiting.disconnect();
+                continue;
+            }
             Err(_) => {
-                // A client that connected and left at once (broken pipe, no data), or a failed
-                // wait: not the end of browser support. Reset the instance and listen again;
-                // after repeated failures make a fresh instance and back off.
+                // A failed wait is not the end of browser support. Reset the instance and
+                // listen again; after repeated failures make a fresh instance and back off.
                 if shared.stopped.load(Ordering::SeqCst) {
                     break;
                 }
@@ -390,7 +395,10 @@ fn accept_loop(
 
 /// Peer check, limits, then a thread for the client. Anything refused is disconnected here.
 fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: Pipe) {
-    let Some(peer) = peer_of(&client, expected) else {
+    // Only the path check runs on this thread. Naming the program behind the proxy reads the
+    // process list and verifies a signature, which can take seconds on a busy machine: done
+    // here it kept every other browser waiting, so it is left until a question needs it.
+    let Some(pid) = peer_of(&client, expected) else {
         client.disconnect();
         return;
     };
@@ -425,16 +433,7 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
     let handle = thread::Builder::new()
         .name("kpz-browser-client".into())
         .spawn(move || {
-            serve(
-                &shared2,
-                id,
-                &client,
-                &activity,
-                &peer.asked_by,
-                &vault,
-                events,
-                timeout,
-            );
+            serve(&shared2, id, &client, &activity, pid, &vault, events, timeout);
             client.shutdown();
             client.disconnect();
             lock(&shared2.bound).retain(|(i, _)| *i != id);
@@ -454,7 +453,7 @@ fn serve(
     id: u64,
     pipe: &Pipe,
     activity: &Activity,
-    asked_by: &str,
+    pid: u32,
     vault: &VaultProvider,
     events: Sender<BrowserEvent>,
     timeout: Duration,
@@ -470,7 +469,8 @@ fn serve(
         events,
         vault: vault.clone(),
         gate: gate.clone(),
-        asked_by: asked_by.to_owned(),
+        pid,
+        asked_by: OnceLock::new(),
         timeout,
     });
     let Ok(connection) = BrowserConnection::new(vault, host) else {
@@ -550,11 +550,20 @@ struct PromptHost {
     events: Sender<BrowserEvent>,
     vault: Arc<Vault>,
     gate: Arc<Gate>,
-    asked_by: String,
+    /// The proxy's process id.
+    pid: u32,
+    /// Who started it, found when the first question is asked.
+    asked_by: OnceLock<String>,
     timeout: Duration,
 }
 
 impl PromptHost {
+    fn asked_by(&self) -> String {
+        self.asked_by
+            .get_or_init(|| parent_name(self.pid).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned()))
+            .clone()
+    }
+
     /// Ask the UI; `None` is a refusal (limit, timeout, stop, no UI).
     fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> BrowserEvent) -> Option<T> {
         if !self.gate.is_open() {
@@ -579,11 +588,12 @@ impl PromptHost {
         self.events.send(make(tx)).ok()?;
         let deadline = Instant::now() + self.timeout;
         loop {
-            if self.shared.stopped.load(Ordering::SeqCst)
-                || self.state.dropped.load(Ordering::SeqCst)
-                || !self.gate.is_open()
-            {
+            if self.shared.stopped.load(Ordering::SeqCst) || self.state.dropped.load(Ordering::SeqCst) {
                 return None;
+            }
+            if !self.gate.is_open() {
+                // An answer that is already here still counts.
+                return rx.try_recv().ok();
             }
             let left = deadline.checked_duration_since(Instant::now())?;
             match rx.recv_timeout(left.min(TICK)) {
@@ -601,7 +611,7 @@ impl BrowserHost for PromptHost {
             .ask(|reply| BrowserEvent::Pairing {
                 database: self.vault.clone(),
                 gate: self.gate.clone(),
-                asked_by: self.asked_by.clone(),
+                asked_by: self.asked_by(),
                 fingerprint,
                 reply,
             })
@@ -618,7 +628,7 @@ impl BrowserHost for PromptHost {
             .ask(|reply| BrowserEvent::Consent {
                 database: self.vault.clone(),
                 gate: self.gate.clone(),
-                asked_by: self.asked_by.clone(),
+                asked_by: self.asked_by(),
                 kind,
                 site,
                 association,
@@ -715,24 +725,15 @@ fn create_instance(wname: &[u16], sd: &SecurityDescriptor, first: bool) -> io::R
 
 // ------------------------------------------------------------------ peers
 
-struct Peer {
-    asked_by: String,
-}
-
-/// `Some` when the client of `pipe` is the expected proxy.
-fn peer_of(pipe: &Pipe, expected: &Path) -> Option<Peer> {
+/// The process id of the client of `pipe`, when it is the expected proxy.
+fn peer_of(pipe: &Pipe, expected: &Path) -> Option<u32> {
     let mut pid = 0u32;
     // SAFETY: valid server handle, valid out pointer.
     if unsafe { GetNamedPipeClientProcessId(pipe.as_raw(), &mut pid) } == 0 || pid == 0 {
         return None;
     }
     let image = process_image(pid)?;
-    if !same_path(&image, expected) {
-        return None;
-    }
-    Some(Peer {
-        asked_by: parent_name(pid).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned()),
-    })
+    same_path(&image, expected).then_some(pid)
 }
 
 /// Canonical comparison of two paths (Windows paths ignore case).
@@ -1240,7 +1241,8 @@ mod tests {
             events: tx,
             vault: fixture_vault(),
             gate: Gate::new(1),
-            asked_by: "Test browser".into(),
+            pid: 0,
+            asked_by: OnceLock::from(String::from("Test browser")),
             timeout,
         })
     }

@@ -8,17 +8,19 @@ pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
 use kpz_ffi::{
     CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, HardwareKey, KdfSettings, SaveOptions,
-    Vault, VaultError, YubiKeyOtp,
+    SecretString, Vault, VaultError, YubiKeyOtp,
 };
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const CONFLICT: &str = "File changed or moved. Your edits are in Recover → pending. Compare both copies.";
 pub const KEPT: &str = "Save failed. Find your encrypted edits in Recover → pending.";
+pub const READ_ONLY: &str = "The database file is read-only. Nothing was changed in it. Find your encrypted edits in Recover → pending.";
 pub const DRAFT: &str = "Draft kept as an encrypted copy. Choose Recover and open a pending file.";
 
 #[derive(Clone)]
@@ -136,6 +138,13 @@ pub enum Change {
     Key(KeyChange),
     /// New credentials and a hardware key added, kept, replaced or removed.
     HwKey(HwKeyChange),
+    /// Store the one-time code of a checked setup link: in `entry`, or in a new entry of
+    /// `group` (exactly one of the two).
+    OneTimeCode {
+        group: Option<String>,
+        entry: Option<String>,
+        uri: SecretString,
+    },
 }
 
 impl Change {
@@ -204,6 +213,11 @@ impl Change {
             },
             Change::RestoreHistory { id, index } => Command::RestoreHistory { entry_id: id, index },
             Change::DeleteHistory { id, index } => Command::DeleteHistory { entry_id: id, index },
+            Change::OneTimeCode { group, entry, uri } => Command::SetUpOneTimeCode {
+                group_id: group,
+                entry_id: entry,
+                uri,
+            },
         })
     }
 }
@@ -236,13 +250,37 @@ pub fn folder() -> Option<PathBuf> {
         .map(|p| p.join("KeePassZero").join("Backups"))
 }
 
+/// `path` for a Win32 call, NUL terminated. The standard library opens paths beyond the old
+/// 260 character limit by itself, but a call of our own needs the `\\?\` form for them,
+/// unless the administrator lifted the limit. Without it a database in a deep folder opened
+/// and then could not be saved.
+#[cfg(windows)]
+fn long_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Prefix};
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let text: Vec<u16> = full.as_os_str().encode_wide().collect();
+    let prefix = match full.components().next() {
+        _ if text.len() < 240 => None,
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::Disk(_) => Some((r"\\?\", 0)),
+            Prefix::UNC(..) => Some((r"\\?\UNC\", 2)),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (lead, skip) = prefix.unwrap_or(("", 0));
+    lead.encode_utf16()
+        .chain(text.into_iter().skip(skip))
+        .chain([0])
+        .collect()
+}
+
 #[cfg(windows)]
 fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
-    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    let from = wide(temp);
-    let to = wide(destination);
+    let from = long_path(temp);
+    let to = long_path(destination);
     // A scanner or indexer that just looked at the temporary file or the database can make
     // the first try fail; ReplaceFileW either replaces or changes nothing, so trying again is
     // safe.
@@ -270,6 +308,36 @@ fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
 #[cfg(not(windows))]
 fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
     super::retry::with("replace", || fs::rename(temp, destination))
+}
+
+/// The file carries the read-only attribute, so a save cannot replace it.
+pub fn read_only(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.permissions().readonly())
+}
+
+/// Saves of a form or of browser changes that are still running, in every window.
+static WRITES: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts one of them from before its thread starts until it is dropped.
+pub struct Busy(());
+impl Busy {
+    pub fn new() -> Self {
+        WRITES.fetch_add(1, Ordering::SeqCst);
+        Self(())
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        WRITES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Wait until no such save runs, at most `limit`: Windows is about to end the process.
+pub fn finish_writes(limit: Duration) {
+    let start = Instant::now();
+    while WRITES.load(Ordering::SeqCst) > 0 && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 pub type Outcome = std::result::Result<Saved, Failure>;
@@ -584,7 +652,7 @@ impl Revision {
             keep: 10,
         };
         let write = |v: &Vault, data: &[u8], expected: &FileIdentity| {
-            if fs::metadata(&self.path).is_ok_and(|m| m.permissions().readonly()) {
+            if read_only(&self.path) {
                 return Err(StoreError::Io {
                     step: kpz_store::Step::Replace,
                     kind: std::io::ErrorKind::PermissionDenied,
@@ -700,6 +768,7 @@ impl Revision {
                     })?
                 }
             }
+            Some(Err(_)) if read_only(&self.path) => return Err(Failure::Stored(READ_ONLY)),
             Some(Err(_)) => return Err(Failure::Stored(KEPT)),
         };
         // Never retire the recovery file if an uncoordinated writer won the swap.
@@ -744,7 +813,7 @@ impl Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kpz_ffi::{Credentials, SecretBytes, SecretString};
+    use kpz_ffi::{Credentials, SecretBytes};
     type Test = std::result::Result<(), Box<dyn std::error::Error>>;
     const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
     fn fixture(name: &str) -> PathBuf {
@@ -853,6 +922,105 @@ mod tests {
             primary.identity,
             primary.vault.edit_snapshot()?,
         )?)
+    }
+
+    #[test]
+    fn a_database_in_a_very_deep_folder_with_other_letters_is_saved() -> Test {
+        let mut d = Scratch::new()?;
+        let top = d.0.clone();
+        // Well beyond 260 characters, whatever the temporary folder is called.
+        for _ in 0..6 {
+            d.0.push(format!("árvíztűrő 測試 {}", "x".repeat(40)));
+        }
+        fs::create_dir_all(&d.0)?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let saved = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        open(&path, false)?.vault.entry(saved.selected.clone())?;
+        // A merge with a changed file takes the same way.
+        fs::copy(fixture(FAST), &path)?;
+        let merged = d
+            .write(&saved.opened)?
+            .commit(saved.opened.vault.edit_snapshot()?)?;
+        assert!(merged.merged);
+        open(&path, false)?.vault.entry(saved.selected)?;
+        d.0 = top;
+        Ok(())
+    }
+
+    #[test]
+    fn a_read_only_file_is_left_alone_and_named_as_the_reason() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let before = fs::read(&path)?;
+        let original = fs::metadata(&path)?.permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        fs::set_permissions(&path, locked)?;
+        assert!(read_only(&path));
+        let result = d.write(&base)?.commit(base.vault.edit_snapshot()?);
+        fs::set_permissions(&path, original)?;
+        assert!(matches!(result, Err(Failure::Stored(READ_ONLY))));
+        assert!(fs::read(&path)? == before);
+        d.count("pending-", 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_keeps_a_passkey_and_writes_the_usual_aes_kdf_id() -> Test {
+        const USUAL: [u8; 16] = [
+            0xC9, 0xD9, 0xF3, 0x9A, 0x62, 0x8A, 0x44, 0x60, 0xBF, 0x74, 0x0D, 0x08, 0xC1, 0x8A, 0x4F, 0xEA,
+        ];
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let id = base
+            .vault
+            .apply(
+                Command::CreatePasskey {
+                    group_id: Some(base.vault.info()?.root_group_id),
+                    entry_id: None,
+                    rp_id: "example.org".into(),
+                    user_name: "demo".into(),
+                    user_handle: vec![1, 2, 3],
+                },
+                1_800_000_000,
+            )?
+            .created_id
+            .ok_or(FAILED)?;
+        let fields = |vault: &Vault| -> std::result::Result<Vec<(String, Vec<u8>)>, VaultError> {
+            vault
+                .entry(id.clone())?
+                .fields
+                .into_iter()
+                .filter(|f| f.name.starts_with("KPEX_PASSKEY_"))
+                .map(|f| Ok((f.name.clone(), vault.reveal(id.clone(), f.name)?)))
+                .collect()
+        };
+        let before = fields(&base.vault)?;
+        assert!(before.len() >= 4);
+        let mut write = d.write(&base)?;
+        write.target = Target::Existing(id.clone());
+        write.commit(base.vault.edit_snapshot()?)?;
+        let saved = open(&path, false)?;
+        assert!(fields(&saved.vault)? == before, "the passkey is unchanged");
+        assert!(
+            saved
+                .vault
+                .passkey_assert(id.clone(), vec![0; 32], 1_800_000_000)
+                .is_ok()
+        );
+        let bytes = fs::read(&path)?;
+        let header = bytes.get(..1024.min(bytes.len())).ok_or(FAILED)?;
+        assert!(
+            header.windows(16).any(|w| w == USUAL),
+            "KeePassium knows this id only"
+        );
+        Ok(())
     }
 
     #[test]
@@ -1333,7 +1501,7 @@ mod tests {
         fs::set_permissions(&path, restricted)?;
         let refused = d.write(&source)?.commit(source.vault.edit_snapshot()?);
         fs::set_permissions(&path, original)?;
-        assert!(matches!(refused, Err(Failure::Stored(KEPT))));
+        assert!(matches!(refused, Err(Failure::Stored(READ_ONLY))));
         let handle = OpenOptions::new().read(true).share_mode(1).open(&path)?;
         let blocked = d.write(&source)?.commit(source.vault.edit_snapshot()?);
         drop(handle);

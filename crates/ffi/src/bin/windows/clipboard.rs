@@ -14,8 +14,16 @@ const UNICODE: u32 = 13; // CF_UNICODETEXT
 struct Open;
 impl Open {
     fn acquire(owner: HWND) -> Option<Self> {
-        // SAFETY: owner is the live top-level window on this thread.
-        (unsafe { OpenClipboard(owner) } != 0).then(|| Self)
+        // Another program (a clipboard manager, remote desktop) can hold the clipboard for a
+        // moment: try again instead of failing a copy or leaving a secret behind at exit.
+        for pause in [10, 20, 40, 80, 0] {
+            // SAFETY: owner is the live top-level window on this thread.
+            if unsafe { OpenClipboard(owner) } != 0 {
+                return Some(Self);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+        }
+        None
     }
 }
 impl Drop for Open {

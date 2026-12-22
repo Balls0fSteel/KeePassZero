@@ -61,10 +61,14 @@ website, tags, custom field names and the values of unprotected fields. **Detail
 selected entry's user name, website, tags and attachments. Passwords are never
 displayed in the window.
 
-- **Copy username**, **Copy password** and **Copy one-time code** put the value on the
-  clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
+- **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy code** (Ctrl+T) put the
+  value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
   KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
   history and cloud sync, but other clipboard tools may still capture it.
+- An entry with a one-time code shows the code and the seconds left. An entry with a passkey
+  says so; to sign in with it, use the Mac or iPhone app.
+- **Set up code…** adds a one-time code. Paste the setup link or type the key the website shows
+  (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
 - **Lock** (Ctrl+L, or Escape) locks the window. It also locks when it is minimized (a
   setting), when the Windows session locks, disconnects or suspends, and after minutes
   without input (a setting).
@@ -76,7 +80,8 @@ Unlock again to see changes made elsewhere.
 **New entry** (Ctrl+N) and **Edit entry** (Ctrl+E) open the editor: **Title**, **Username**,
 **Website**, **New password**, **Notes**, **Tags**, **Custom fields**. Leave the password
 box blank to keep the current password. A line under it rates what you type. **Save**
-(Ctrl+S) saves; **Cancel edit** drops the changes.
+(Ctrl+S) saves; **Cancel edit** drops the changes. If something cannot be saved, the form stays
+open and the line at the bottom says why.
 
 - **Generate…** (Ctrl+G) opens **Generate password**. **Characters** has a length (1 to
   1024), Lowercase a-z, Uppercase A-Z, Digits 0-9, Symbols and Leave out look-alike

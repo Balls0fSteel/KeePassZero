@@ -15,7 +15,9 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
    key-file-only access. Cancel stops waiting for an unlock.
 3. Choose a group on the left. The entry list includes its subgroups. Use
    Ctrl+F to search. Select an entry to see its username and website.
-4. Use the copy buttons for a username, password or time-based code. A password
+4. Use the copy buttons for a username (Ctrl+B), password (Ctrl+C) or one-time
+   code (Ctrl+T). An entry with a code shows it with the seconds left. Inside a
+   text box Ctrl+C copies the selected text as usual. A password
    is fetched on demand. Copied text expires after 30 seconds if still owned by
    this window (the time is a [setting](#settings-recent-files-and-windows)).
    Win+V history and cloud clipboard sync are opted out of in the same step as the copy
@@ -111,7 +113,10 @@ Edit the title, username, website, password and notes (see
 [Passwords and attachments](#passwords-and-attachments)). Protected non-password
 fields are disabled. The masked password box accepts a replacement only.
 Leave it blank to keep the current password. **Cancel edit** discards changes.
-Ctrl+S saves to the open file. Writing uses KDBX 4.1 and editing a 3.1 file
+Ctrl+S saves to the open file. If a save is refused before anything is written
+(for example a tag that is too long, or encryption failed), the form stays open
+with the edit in it and the status line says why. A read-only file says so when you
+start an edit. Writing uses KDBX 4.1 and editing a 3.1 file
 requires upgrade consent. Declining leaves it untouched.
 
 ## Passwords and attachments
@@ -145,6 +150,27 @@ Add and remove are off for entries in the recycle bin and while browsing a
 recovered copy. Large attachments make saving slower and count toward the
 512 MiB database limit. Replacing an attachment's bytes in place, protected
 attachments and drag and drop remain open.
+
+## One-time codes and passkeys
+
+**Set up code…** takes the setup link of a website (`otpauth://totp/...`) or its
+Base32 key, typed or pasted, and stores it in the selected entry or in a new entry named
+after the link. It asks before it replaces an entry's earlier code, which stays in the history.
+Counter-based codes and the export links of Google Authenticator are refused in words.
+The window does not scan QR codes: most sites also show the key as text. The details
+pane shows the current code of whichever entry is selected and counts down.
+
+An entry with a passkey says so in the details pane. This app cannot sign in with it;
+the Mac and iPhone apps can. Editing the entry leaves the passkey as it is (tested).
+
+## Small windows, scaling and the keyboard
+
+The window cannot be made smaller than its controls need (764 x 600 units plus the
+frame) and starts no larger than the screen. Below 700 units of height the layout
+is tighter; a test checks that nothing is cut off or overlaps in each state. Scaling
+follows the main display's scale at start: on a second display with another scale Windows
+stretches the window. Tab goes through the editor from top to bottom. AltGr (Ctrl+Alt)
+types characters and never runs a shortcut.
 
 ## Tags, custom fields and entry history
 
@@ -263,6 +289,10 @@ Saving encrypts a snapshot, stages a verified pending file, checks the
 source version, verifies the temporary file and previous-version backup,
 and calls ReplaceFileW. The client checks the resulting contents before
 retiring the pending file. A successful save confirms local storage only.
+
+Database paths longer than 260 characters work without the Windows long-path setting.
+At log-off or shutdown the window locks and Windows is held for up to four seconds while
+an open edit is staged as a pending draft.
 
 ## Automatic merging on save
 
@@ -619,7 +649,7 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Undo, editing one-time-code and passkey fields and in-place attachment replacement
+Undo, editing passkey fields and in-place attachment replacement
 remain open. The [1.0 beta](BETA.md) offers the portable executable
 on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 
@@ -660,7 +690,8 @@ Mac: 8 clients, one open question per connection, 4 open questions overall.
 
 **Who is asking.** "Asked by" shows the parent program's product name only when its
 executable has a valid embedded Authenticode signature (`WinVerifyTrust`, no revocation or
-network lookup) and the parent started before the proxy; the name comes from the signed
+network lookup; looked up only when a question is shown, because it can take a second and
+would keep other programs waiting at the pipe) and the parent started before the proxy; the name comes from the signed
 file's version resource, never from a command line. Otherwise it reads "Unverified program"
 with the file name on a second line (and the default pairing name is "Browser"). Programs
 signed only by catalog count as unverified.
@@ -675,7 +706,10 @@ They are saved through the normal verified path (`saving::Flush`: encrypt, recov
 only the file this session read, verify the readback; a changed disk copy is merged, and the merge keeps
 the browser's edit). Whether a save is due is read live from the vault's revision against the revision
 the last save covered, never from a flag, so a missed event cannot lose an edit. A flush waits
-while an edit form is open (the form's own save includes the browser's changes). A **gate** per open
+while an edit form is open (the form's own save includes the browser's changes). It also waits
+until the browser has been quiet for a second, at most ten seconds in all: the extension sends its
+next request right after a pairing or a new login, and saving in between would refuse it. The
+file watch waits for a request that is inside in the same way. A **gate** per open
 database keeps edits from landing behind a save: before any save snapshot the window refuses new
 browser requests ("Database not opened"), refuses waiting questions and waits (up to 1.5 s) for
 requests already inside. A request that does not leave in time makes the snapshot **busy**, not
@@ -701,7 +735,7 @@ None of this could be checked here (no MSIX is installed); it is an owner hand c
 
 **The proxy checks the pipe's owner.** After connecting, `keepasszero-proxy` asks Windows which
 process owns the server end of the pipe and relays only when that process runs as the same user;
-otherwise it exits as "not listening" (code 3). The accept loop of the app survives clients that
+otherwise it exits as "not listening" (code 3). While every pipe instance is taken it waits up to five seconds. The accept loop of the app survives clients that
 connect and drop at once, and only the stop event ends it.
 
 Details and the transport: [work/m8-browser.md](work/m8-browser.md). Code: `browser.rs` (pipe

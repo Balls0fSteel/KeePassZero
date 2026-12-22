@@ -59,6 +59,9 @@ mod modal;
 #[path = "windows/newdb.rs"]
 mod newdb;
 #[cfg(any(windows, test))]
+#[path = "windows/otpsetup.rs"]
+mod otpsetup;
+#[cfg(any(windows, test))]
 #[path = "windows/passgen.rs"]
 mod passgen;
 #[cfg(any(windows, test))]

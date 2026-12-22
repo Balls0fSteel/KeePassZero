@@ -6,7 +6,7 @@ use super::{
     browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
     dbsettings, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances, modal, newdb,
-    passgen,
+    otpsetup, passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
@@ -96,6 +96,13 @@ const HW_KEYS: usize = 148;
 const HW_SLOT: usize = 149;
 const HW_REFRESH: usize = 150;
 const HW_CANCEL: usize = 151;
+/// Set up a one-time code from a link or a key.
+const CODE_SETUP: usize = 152;
+/// The smallest client area the layout is made for, at 96 dpi. A laptop at 1920 x 1080 and
+/// 150% has a work area of 1280 x 672, and the window with its frame and menu must fit it.
+const MIN_CLIENT: (i32, i32) = (764, 600);
+/// Below this client height the rows move closer together.
+const TIGHT: i32 = 700;
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -159,6 +166,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | USER
                         | PASSWORD
                         | CODE
+                        | CODE_SETUP
                         | CANCEL
                         | NEW
                         | EDIT
@@ -221,27 +229,73 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_QUERYENDSESSION => {
             modal::request_lock();
             send(hwnd, Action::Command(LOCK));
+            // Wakes the loop at once: it does not return for a message that was sent.
+            unsafe { PostMessageW(hwnd, WM_NULL, 0, 0) };
             return 1;
         }
         WM_ENDSESSION => {
             modal::request_lock();
             send(hwnd, Action::Command(LOCK));
+            // Windows may end the process as soon as this returns. The lock that the question
+            // before queued has handed an open form to a worker: let it reach the disk.
+            if wp != 0 {
+                saving::finish_writes(std::time::Duration::from_secs(4));
+            }
         }
         WM_TIMER => send(hwnd, Action::Tick),
         WM_CLOSE => send(hwnd, Action::Close),
         WM_GETMINMAXINFO => {
             // SAFETY: Windows provides a writable MINMAXINFO for this message.
             unsafe {
-                let scale = GetDpiForSystem() as i32;
-                (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
-                    x: 780 * scale / 96,
-                    y: 760 * scale / 96,
-                };
+                let (x, y) = min_window();
+                (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT { x, y };
             }
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     0
+}
+
+/// The smallest window: [`MIN_CLIENT`] and the frame, caption and menu around it.
+fn min_window() -> (i32, i32) {
+    // SAFETY: plain queries.
+    unsafe {
+        let scale = GetDpiForSystem() as i32;
+        let frame = 2 * (GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER));
+        let bars = GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYMENU);
+        (
+            MIN_CLIENT.0 * scale / 96 + frame,
+            MIN_CLIENT.1 * scale / 96 + frame + bars,
+        )
+    }
+}
+
+/// Move a new window so that all of it is on the screen, smaller if it must be.
+fn fit_to_screen(window: HWND) {
+    // SAFETY: a live window of this thread; both structures are plain data with their size set.
+    unsafe {
+        let mut rect = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetWindowRect(window, &mut rect) == 0
+            || GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut info) == 0
+        {
+            return;
+        }
+        let work = info.rcWork;
+        let (min_width, min_height) = min_window();
+        let width = (rect.right - rect.left)
+            .min(work.right - work.left)
+            .max(min_width);
+        let height = (rect.bottom - rect.top)
+            .min(work.bottom - work.top)
+            .max(min_height);
+        let x = rect.left.min(work.right - width).max(work.left);
+        let y = rect.top.min(work.bottom - height).max(work.top);
+        MoveWindow(window, x, y, width, height, 0);
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -320,6 +374,24 @@ impl Control {
     }
 }
 
+/// Stops a list from drawing while it is filled; dropping it draws the result.
+struct Quiet(Control);
+impl Quiet {
+    fn new(list: Control) -> Self {
+        list.message(WM_SETREDRAW, 0, 0);
+        Self(list)
+    }
+}
+impl Drop for Quiet {
+    fn drop(&mut self) {
+        self.0.message(WM_SETREDRAW, 1, 0);
+        // SAFETY: a live control of this thread.
+        unsafe {
+            InvalidateRect(self.0.0, std::ptr::null(), 1);
+        }
+    }
+}
+
 struct Window {
     root: HWND,
     icon: HICON,
@@ -357,6 +429,9 @@ struct Window {
     user: Control,
     password: Control,
     code: Control,
+    code_setup: Control,
+    /// The running one-time code of the selected entry.
+    code_line: Control,
     new_entry: Control,
     edit: Control,
     save: Control,
@@ -403,6 +478,8 @@ struct Window {
     generator: passgen::Settings,
     /// Past-tense text for the group or placement command being saved.
     structural: Option<&'static str>,
+    /// The write in flight only stages the open form as a draft (the window is locking).
+    drafting: bool,
     /// The key file the open database will use once a master key change is saved.
     rekey: Option<Option<PathBuf>>,
     fields: [(Control, Control); 5],
@@ -586,7 +663,7 @@ impl Window {
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1000 * scale / 96,
-                740 * scale / 96,
+                800 * scale / 96,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -695,7 +772,7 @@ impl Window {
                 title: label!("KeePassZero"),
                 status: label!("Choose a database to get started."),
                 open: button!(OPEN, "Open database…"),
-                new_db: button!(NEW_DB, "New database…   Ctrl+Shift+D"),
+                new_db: button!(NEW_DB, "New database…"),
                 database: button!(DATABASE, "Database…"),
                 file: label!("No database selected"),
                 pass_label: label!("Master password"),
@@ -735,9 +812,11 @@ impl Window {
                 entries: list!(ENTRY),
                 detail_label: label!("Details"),
                 details: label!(""),
-                user: button!(USER, "Copy username"),
-                password: button!(PASSWORD, "Copy password"),
-                code: button!(CODE, "Copy one-time code"),
+                user: button!(USER, "Copy username   Ctrl+B"),
+                password: button!(PASSWORD, "Copy password   Ctrl+C"),
+                code: button!(CODE, "Copy code   Ctrl+T"),
+                code_setup: button!(CODE_SETUP, "Set up code…"),
+                code_line: label!(""),
                 new_entry: button!(NEW, "New entry"),
                 edit: button!(EDIT, "Edit entry"),
                 recover: button!(RECOVER, "Recover…"),
@@ -775,6 +854,7 @@ impl Window {
                 attachments: RefCell::new(Vec::new()),
                 generator: passgen::Settings::default(),
                 structural: None,
+                drafting: false,
                 rekey: None,
                 fields: [
                     (label!("Title"), child(w!("EDIT"), 201, "", edit)),
@@ -849,11 +929,51 @@ impl Window {
             for (_, control) in window.fields {
                 control.message(EM_SETLIMITTEXT, 1_048_576, 0);
             }
+            window.order_editor();
             window.update_recovery_hint();
             window.fill_recent();
+            fit_to_screen(root);
             window.layout();
             HELD.with_borrow_mut(|open| open.add(key(root)));
             Some(window)
+        }
+    }
+
+    /// Tab goes through the editor from top to bottom. Tab follows the order of the controls
+    /// in the window, and a screen reader takes a box's name from the label just before it.
+    fn order_editor(&self) {
+        let mut order = Vec::new();
+        for (i, (label, control)) in self.fields.iter().enumerate() {
+            order.extend([*label, *control]);
+            if i == 3 {
+                order.extend([self.generate, self.strength]);
+            }
+        }
+        order.extend([
+            self.tags_label,
+            self.tags,
+            self.cf_label,
+            self.cf_list,
+            self.cf_add,
+            self.cf_edit,
+            self.cf_remove,
+            self.cf_protect,
+            self.discard,
+            self.save,
+        ]);
+        for control in order {
+            // SAFETY: controls of this window; only their order changes.
+            unsafe {
+                SetWindowPos(
+                    control.0,
+                    HWND_BOTTOM,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 
@@ -864,6 +984,7 @@ impl Window {
             GetClientRect(self.root, &mut r);
         }
         let (w, h) = (r.right * 96 / self.scale, r.bottom * 96 / self.scale);
+        let tight = h < TIGHT;
         let place = |c: Control, x, y, width, height| unsafe {
             MoveWindow(c.0, s(x), s(y), s(width), s(height), 1);
         };
@@ -886,6 +1007,7 @@ impl Window {
             self.delete_group,
             self.move_entry,
             self.delete_entry,
+            self.code_setup,
         ] {
             c.show(browsing && !self.recovering);
         }
@@ -966,6 +1088,7 @@ impl Window {
             self.user,
             self.password,
             self.code,
+            self.code_line,
         ] {
             c.show(browsing);
         }
@@ -986,6 +1109,7 @@ impl Window {
             self.user,
             self.password,
             self.code,
+            self.code_setup,
         ] {
             control.enable(!writing);
         }
@@ -1008,19 +1132,32 @@ impl Window {
                     x + 170,
                     y,
                     width,
-                    if i == 4 { (h - y - 330).max(48) } else { 33 },
+                    if i == 4 {
+                        (h - y - if tight { 220 } else { 330 }).max(48)
+                    } else {
+                        33
+                    },
                 );
             }
-            let tags_y = h - 308;
+            // A low window puts the four custom field buttons in two rows of two.
+            let tags_y = h - if tight { 212 } else { 308 };
             place(self.tags_label, x, tags_y + 5, 168, 26);
             place(self.tags, x + 170, tags_y, 470, 33);
-            let cf_y = h - 266;
+            let cf_y = h - if tight { 172 } else { 266 };
             place(self.cf_label, x, cf_y + 5, 168, 26);
-            place(self.cf_list, x + 170, cf_y, 350, 120);
-            place(self.cf_add, x + 530, cf_y, 110, 28);
-            place(self.cf_edit, x + 530, cf_y + 31, 110, 28);
-            place(self.cf_remove, x + 530, cf_y + 62, 110, 28);
-            place(self.cf_protect, x + 530, cf_y + 93, 110, 28);
+            let buttons = [self.cf_add, self.cf_edit, self.cf_remove, self.cf_protect];
+            if tight {
+                place(self.cf_list, x + 170, cf_y, 230, 59);
+                for (i, c) in buttons.into_iter().enumerate() {
+                    let i = i as i32;
+                    place(c, x + 410 + i % 2 * 118, cf_y + i / 2 * 31, 112, 28);
+                }
+            } else {
+                place(self.cf_list, x + 170, cf_y, 350, 120);
+                for (i, c) in buttons.into_iter().enumerate() {
+                    place(c, x + 530, cf_y + i as i32 * 31, 110, 28);
+                }
+            }
             place(self.generate, x + 530, 72 + 46 * 3, 110, 33);
             place(self.strength, x + 170, 72 + 46 * 3 + 36, 470, 26);
             place(self.discard, x + 308, h - 103, 150, 38);
@@ -1030,7 +1167,7 @@ impl Window {
         } else if unlocked {
             let a = w / 4;
             let b = w * 62 / 100;
-            place(self.title, 22, 18, a - 20, 40);
+            place(self.title, 22, 18, a - 30, 40);
             place(self.find_label, a, 27, 64, 26);
             place(self.find, a + 65, 20, w - a - 504, 33);
             place(self.database, w - 424, 18, 130, 37);
@@ -1044,31 +1181,38 @@ impl Window {
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, 104);
+            place(self.details, b, 110, w - b - 24, 106);
+            place(self.code_line, b, 218, w - b - 24, 24);
             let half = (w - b - 32) / 2;
             // Attachments fill the room between the details and the buttons.
             let third = (w - b - 22 - 16) / 3;
-            let list_bottom = h - 276 - 44 - 40;
-            place(self.attach_label, b, 218, w - b - 22, 24);
-            place(self.attach_list, b, 244, w - b - 22, (list_bottom - 244).max(40));
-            place(self.history, b, h - 276 - 38, w - b - 22, 32);
+            // The rows of buttons, counted from the bottom.
+            let (step, tall) = if tight { (34, 30) } else { (44, 36) };
+            let row = |i: i32| h - if tight { 74 } else { 100 } - i * step;
+            let list_bottom = row(6) - 6;
+            place(self.attach_label, b, 244, w - b - 22, 24);
+            place(self.attach_list, b, 270, w - b - 22, (list_bottom - 270).max(40));
+            place(self.history, b, row(5), w - b - 22, tall);
             for (i, c) in [self.attach_add, self.attach_save, self.attach_remove]
                 .into_iter()
                 .enumerate()
             {
-                place(c, b + i as i32 * (third + 8), list_bottom + 6, third, 32);
+                place(c, b + i as i32 * (third + 8), row(6), third, tall);
             }
-            place(self.new_entry, b, h - 276, half, 36);
-            place(self.edit, b + half + 10, h - 276, half, 36);
-            place(self.move_entry, b, h - 232, half, 36);
-            place(self.delete_entry, b + half + 10, h - 232, half, 36);
-            place(self.export, b, h - 276, w - b - 22, 36);
-            for (i, c) in [self.user, self.password, self.code].into_iter().enumerate() {
-                place(c, b, h - 188 + i as i32 * 44, w - b - 22, 36);
-            }
+            place(self.new_entry, b, row(4), half, tall);
+            place(self.edit, b + half + 10, row(4), half, tall);
+            place(self.move_entry, b, row(3), half, tall);
+            place(self.delete_entry, b + half + 10, row(3), half, tall);
+            place(self.export, b, row(4), w - b - 22, tall);
+            place(self.user, b, row(2), w - b - 22, tall);
+            place(self.password, b, row(1), w - b - 22, tall);
+            let wide = (w - b - 30) * 58 / 100;
+            place(self.code, b, row(0), wide, tall);
+            place(self.code_setup, b + wide + 8, row(0), w - b - 30 - wide, tall);
             let cancel_room = if writing && self.key_in_use() { 200 } else { 0 };
             place(self.hw_cancel, w - 222, h - 42, 200, 34);
-            place(self.status, 22, h - 40, w - 44 - cancel_room, 32);
+            // Two lines of text.
+            place(self.status, 22, h - 44, w - 44 - cancel_room, 44);
         } else {
             let x = (w - 440) / 2;
             // The hardware key row (and its lists, once ticked) push the rest down.
@@ -1082,12 +1226,12 @@ impl Window {
             place(self.key, x, y + 204, 210, 38);
             place(self.unlock, x + 230, y + 204, 210, 38);
             place(self.hw_check, x, y + 250, 440, 28);
-            place(self.hw_keys, x, y + 284, 230, 200);
-            place(self.hw_slot, x + 240, y + 284, 130, 200);
-            place(self.hw_refresh, x + 380, y + 283, 60, 30);
+            place(self.hw_keys, x, y + 284, 210, 200);
+            place(self.hw_slot, x + 218, y + 284, 120, 200);
+            place(self.hw_refresh, x + 346, y + 283, 94, 30);
             place(self.hw_note, x, y + 318, 440, 26);
-            place(self.hello, x, y + 256 + off, 270, 36);
-            place(self.hello_forget, x + 280, y + 256 + off, 160, 36);
+            place(self.hello, x, y + 256 + off, 234, 36);
+            place(self.hello_forget, x + 242, y + 256 + off, 198, 36);
             place(self.status, x, y + 306 + off, 440, 52);
             place(self.recover, x, y + 360 + off, 210, 36);
             if emergency {
@@ -1095,15 +1239,17 @@ impl Window {
             }
             place(self.cancel, x + 230, y + 360 + off, 210, 36);
             place(self.new_db, x + 230, y + 360 + off, 210, 36);
+            // The recent list takes what is left, and goes when that is less than two lines.
+            let top = y + 436 + off;
+            let tall = (h - top - 46).min(if hw_on { 70 } else { 100 });
+            if tall < 40 {
+                for c in [self.recent_label, self.recent, self.recent_clear] {
+                    c.show(false);
+                }
+            }
             place(self.recent_label, x, y + 410 + off, 440, 24);
-            place(self.recent, x, y + 436 + off, 440, if hw_on { 70 } else { 100 });
-            place(
-                self.recent_clear,
-                x,
-                y + 542 + off - if hw_on { 30 } else { 0 },
-                210,
-                32,
-            );
+            place(self.recent, x, top, 440, tall.max(0));
+            place(self.recent_clear, x, top + tall + 6, 210, 32);
         }
     }
     /// Show the recent list from the shared settings.
@@ -1681,6 +1827,7 @@ impl Window {
         self.rows.clear();
         self.folders.clear();
         self.details.set("");
+        self.code_line.set("");
         self.attach_list.reset();
         self.attachments.borrow_mut().clear();
         self.update_recovery_hint();
@@ -1784,6 +1931,7 @@ impl Window {
         }
         if self.writing.is_none()
             && self.editing.is_none()
+            && !self.link.is_busy()
             && self.watch.as_ref().is_some_and(Watch::ready)
             && let Some(watch) = self.watch.take()
         {
@@ -1801,6 +1949,7 @@ impl Window {
             self.link.resume();
             self.rewatch(retry.revision);
         }
+        self.show_code();
         self.poll_browser();
         self.poll_hello();
         let Some(result) = self.pending.as_ref().and_then(Pending::poll) else {
@@ -1968,8 +2117,10 @@ impl Window {
             Err(Snap::Failed) => return Err(saving::FAILED),
         };
         let (tx, rx) = mpsc::channel();
+        let busy = saving::Busy::new();
         if std::thread::Builder::new()
             .spawn(move || {
+                let _busy = busy;
                 let _ = tx.send(request.commit(snapshot));
             })
             .is_err()
@@ -2004,6 +2155,10 @@ impl Window {
             return;
         }
         let upgrade = vault.info().is_ok_and(|i| i.needs_upgrade);
+        // Not between two requests of one browser action, and never under an open question.
+        if !upgrade && !self.link.settled() {
+            return;
+        }
         let result = if upgrade {
             Err(
                 "The browser changed this database. Saving needs the upgrade to KDBX 4: edit an entry to save.",
@@ -2018,6 +2173,9 @@ impl Window {
             Err(message) => {
                 // Do not retry this revision every tick; the next change or a lock tries again.
                 self.link.flush_refused(&vault);
+                if self.writing.is_none() {
+                    self.link.resume();
+                }
                 self.status.set(message);
             }
             Ok(()) => {}
@@ -2113,6 +2271,8 @@ impl Window {
             .and_then(|i| self.folders.get(i))
             .map(|g| g.id.clone());
         let query = self.find.input();
+        // Drawing once at the end keeps a long list from being painted line by line.
+        let _quiet = Quiet::new(self.entries);
         self.entries.reset();
         self.rows.clear();
         let Some(query) = query else {
@@ -2122,6 +2282,7 @@ impl Window {
         };
         match session::search(v, query.to_string(), group) {
             Ok(rows) => {
+                self.entries.message(LB_INITSTORAGE, rows.len(), 64);
                 for row in rows {
                     let title = row
                         .title
@@ -2168,9 +2329,14 @@ impl Window {
         self.user.enable(row.is_some_and(|r| r.user_name.is_some()));
         self.password.enable(row.is_some_and(|r| r.has_password));
         self.code.enable(row.is_some_and(|r| r.has_otp));
+        self.code_setup.enable(match row {
+            Some(row) => !row.in_recycle_bin,
+            None => groups::can_add_group_in(group),
+        });
+        self.show_code();
         if let Some(row) = row {
             self.details.set(&format!(
-                "{}\r\nUsername: {}\r\nWebsite: {}\r\nTags: {}",
+                "{}\r\nUsername: {}\r\nWebsite: {}\r\nTags: {}{}",
                 row.title.as_deref().unwrap_or("Untitled"),
                 row.user_name.as_deref().unwrap_or("—"),
                 row.url.as_deref().unwrap_or("—"),
@@ -2178,12 +2344,116 @@ impl Window {
                     "—".to_owned()
                 } else {
                     fields::tags_text(&row.tags)
+                },
+                if row.has_passkey {
+                    "\r\nPasskey: saved. Sign in with it on a Mac or iPhone."
+                } else {
+                    ""
                 }
             ));
         } else {
             self.details.set("No entry selected");
         }
         self.show_attachments(row);
+    }
+
+    /// Show the code of the selected entry and how long it lasts. Runs on every tick, whatever
+    /// entry is selected; the text is replaced only when it changed, so it does not flicker.
+    fn show_code(&self) {
+        let browsing = self.editing.is_none() && !self.locking;
+        let text = self
+            .vault
+            .as_ref()
+            .zip(self.rows.get(self.entries.index()))
+            .filter(|(_, row)| browsing && row.has_otp)
+            .and_then(|(vault, row)| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+                let code = vault.totp(row.id.clone(), now).ok().flatten();
+                let text = otpsetup::line(code.as_ref());
+                if let Some(code) = code {
+                    drop(Zeroizing::new(code.code));
+                }
+                Some(text)
+            })
+            .unwrap_or_default();
+        if self.code_line.input().as_deref() != Some(&*text) {
+            self.code_line.set(&text);
+        }
+    }
+
+    /// Set up a one-time code from a pasted link or key: ask, check, choose where it goes,
+    /// then save like any other change.
+    fn set_up_code(&mut self) -> saving::Result<()> {
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|r| !r.in_recycle_bin)
+            .cloned();
+        let Some(pasted) = dialog::secret(
+            self.root,
+            "Set up a one-time code",
+            "Paste the setup link (otpauth://) or the setup key (hidden)",
+        ) else {
+            return Ok(());
+        };
+        let setup = otpsetup::read(&pasted)?;
+        drop(pasted);
+        let group = self.selected_group();
+        let group = groups::can_add_group_in(group)
+            .then(|| group.map_or(info.root_group_id.clone(), |g| g.id.clone()));
+        // A bare key names nothing, so it can only go to an entry that exists.
+        let new = group.filter(|_| setup.name.is_some());
+        let entry = match (row, new.is_some()) {
+            (None, true) => None,
+            (None, false) => return Err("Select the entry this code belongs to first."),
+            (Some(row), false) => Some(row),
+            (Some(row), true) => {
+                let name = setup.name.as_deref().unwrap_or_default();
+                let Some(at) = dialog::choose(
+                    self.root,
+                    "Store the one-time code",
+                    "Where should the code go?",
+                    vec![
+                        format!(
+                            "The selected entry: {}",
+                            row.title
+                                .as_deref()
+                                .filter(|t| !t.is_empty())
+                                .unwrap_or("Untitled")
+                        ),
+                        format!("A new entry: {name}"),
+                    ],
+                ) else {
+                    return Ok(());
+                };
+                (at == 0).then_some(row)
+            }
+        };
+        if let Some(row) = &entry
+            && row.has_otp
+            && !self.confirm(
+                "This entry already has a one-time code. Replace it? The old one stays in the entry's history.",
+                w!("Replace one-time code"),
+            )
+        {
+            return Ok(());
+        }
+        self.upgrade_consent(&info)?;
+        let (entry, group, done) = match entry {
+            Some(row) => (Some(row.id), None, "One-time code stored."),
+            None => (None, new, "Entry added with its one-time code."),
+        };
+        self.save_structure(
+            Change::OneTimeCode {
+                group,
+                entry,
+                uri: setup.uri,
+            },
+            done,
+            info.needs_upgrade,
+        )
     }
 
     /// Fill the attachment list for `row`, keeping the selection when the
@@ -3033,6 +3303,11 @@ impl Window {
         if self.backups.is_none() {
             return Err("Backup storage is unavailable. Cannot start editing.");
         }
+        if self.path.as_deref().is_some_and(saving::read_only) {
+            return Err(
+                "This database file is read-only. Clear Read-only in the file's Properties to edit it.",
+            );
+        }
         let info = vault.info().map_err(|_| saving::FAILED)?;
         let target = if new {
             let group = self
@@ -3171,8 +3446,10 @@ impl Window {
             Err(Snap::Failed) => return Err(saving::FAILED),
         };
         let (tx, rx) = mpsc::channel();
+        let busy = saving::Busy::new();
         if std::thread::Builder::new()
             .spawn(move || {
+                let _busy = busy;
                 let _ = tx.send(request.commit(snapshot));
             })
             .is_err()
@@ -3181,6 +3458,7 @@ impl Window {
             return Err(saving::FAILED);
         }
         self.watch = None;
+        self.drafting = draft_only;
         self.writing = Some(rx);
         self.layout();
         self.status.set(if self.key_device.is_some() && !draft_only {
@@ -3208,11 +3486,15 @@ impl Window {
         // The gate also stays shut where the window locks below (`finish_lock` retires it).
         let keeps_vault = match &result {
             Err(Failure::Resume | Failure::Device(_)) => self.vault.is_some(),
-            Err(Failure::Unstaged(_)) => self.structural.is_some() && self.vault.is_some(),
+            Err(Failure::Unstaged(_)) => {
+                (self.structural.is_some() || (self.editing.is_some() && !self.drafting))
+                    && self.vault.is_some()
+            }
             _ => false,
         };
         self.link.write_ended(!keeps_vault);
         let browser = std::mem::take(&mut self.browser_flush);
+        let drafting = std::mem::take(&mut self.drafting);
         let structural = self.structural.take();
         let rekey = self.rekey.take();
         let hw_after = self.hw_after.take();
@@ -3424,6 +3706,15 @@ impl Window {
                 self.layout();
                 self.status.set(message);
             }
+            // A refused save of the form: nothing was written and the vault is unchanged, so
+            // locking now would only throw away what was typed.
+            Err(Failure::Unstaged(message))
+                if self.editing.is_some() && !drafting && self.vault.is_some() =>
+            {
+                self.layout();
+                self.status
+                    .set(&format!("{message} Nothing was saved. Your edit is still open."));
+            }
             Err(Failure::Unstaged(message)) => self.unstaged(message),
         }
     }
@@ -3541,8 +3832,10 @@ impl Window {
         if self.editing.is_some() {
             match id {
                 SAVE => {
+                    // Nothing was written: the form stays open with what was typed.
                     if let Err(message) = self.submit(false) {
-                        self.unstaged(message);
+                        self.last = Instant::now();
+                        self.status.set(message);
                     }
                 }
                 GENERATE => self.generate_password(),
@@ -3571,6 +3864,11 @@ impl Window {
                 }
                 NEW_GROUP | RENAME_GROUP | DELETE_GROUP | MOVE_ENTRY | DELETE_ENTRY if !self.recovering => {
                     if let Err(message) = self.structure_command(id) {
+                        self.status.set(message);
+                    }
+                }
+                CODE_SETUP if !self.recovering => {
+                    if let Err(message) = self.set_up_code() {
                         self.status.set(message);
                     }
                 }
@@ -3677,12 +3975,24 @@ impl Window {
             return false;
         }
         let key = msg.wParam as u16;
-        if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 {
+        let down = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+        if down(VK_CONTROL) {
+            // Windows reports AltGr as Ctrl+Alt. On many keyboards it types letters and signs
+            // (in Polish AltGr+L is a letter, in Hungarian AltGr+comma is a semicolon), so it
+            // must never run a shortcut.
+            if down(VK_MENU) {
+                return false;
+            }
+            let browsing = self.vault.is_some() && self.editing.is_none() && self.writing.is_none();
             match key {
+                VK_B if browsing => self.command(USER),
+                // In the search box Ctrl+C copies the text selected there.
+                VK_C if browsing && msg.hwnd != self.find.0 => self.command(PASSWORD),
+                VK_T if browsing => self.command(CODE),
                 VK_L => self.lock(),
                 VK_S if self.editing.is_some() => self.command(SAVE),
                 VK_G if self.editing.is_some() => self.command(GENERATE),
-                VK_N if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => self.command(NEW_WINDOW),
+                VK_N if down(VK_SHIFT) => self.command(NEW_WINDOW),
                 VK_N if self.vault.is_some() => self.command(NEW),
                 VK_E if self.vault.is_some() => self.command(EDIT),
                 VK_F if self.vault.is_some() && self.editing.is_none() && self.writing.is_none() => {
@@ -3690,7 +4000,7 @@ impl Window {
                 }
                 VK_O if self.vault.is_none() => self.command(OPEN),
                 VK_OEM_COMMA => self.command(SETTINGS),
-                VK_D if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => self.command(NEW_DB),
+                VK_D if down(VK_SHIFT) => self.command(NEW_DB),
                 _ => return false,
             }
         } else if key == VK_DELETE && self.vault.is_some() && self.editing.is_none() && !self.recovering {
@@ -4187,7 +4497,8 @@ mod tests {
     }
 
     #[test]
-    fn encryption_refusal_and_setup_errors_always_lock() -> Result<(), Box<dyn std::error::Error>> {
+    fn a_refused_save_keeps_the_form_and_a_refused_lock_still_locks() -> Result<(), Box<dyn std::error::Error>>
+    {
         let dir = scratch()?;
         let path = dir.0.join("test.kdbx");
         std::fs::copy(
@@ -4225,10 +4536,26 @@ mod tests {
                     window.tick();
                 }
             }
-            if mode != 0 {
+            if mode == 0 {
+                // Nothing was written, so the edit is still there to be saved or cancelled.
+                wait(&mut window)?;
+                assert!(window.vault.is_some() && v.info().is_ok());
+                let typed = window.fields.get(3).and_then(|(_, c)| c.input());
+                assert_eq!(typed.as_deref().map(String::as_str), Some("synthetic"));
+                assert!(status_has(&window, "Your edit is still open"));
+                assert!(kpz_store::identity(&path)? == initial);
+                // A mistake found before the worker starts keeps the form as well.
+                window.tags.set(&"x".repeat(300));
+                window.command(SAVE);
+                assert!(window.writing.is_none() && window.editing.is_some());
+                assert!(status_has(&window, "too long"));
+                window.command(DISCARD);
+                window.lock();
                 assert_locked(&window);
-                assert!(v.info().is_err());
+                continue;
             }
+            assert_locked(&window);
+            assert!(v.info().is_err());
             wait(&mut window)?;
             assert_locked(&window);
             assert!(v.info().is_err() && !window.closing);
@@ -5164,6 +5491,401 @@ mod tests {
         assert!(!step(&mut windows));
         assert!(windows.is_empty());
         assert!(QUEUE.with_borrow(VecDeque::is_empty));
+        Ok(())
+    }
+
+    // ---- one-time codes, keyboard, layout, long lists, shutdown
+
+    /// Type `text` into the prompt `title` and press OK, then pick line `at` of the list that
+    /// follows (`None`: no list follows).
+    fn answer_setup(text: String, at: Option<usize>) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let find = |title: &str| {
+                let start = Instant::now();
+                loop {
+                    // SAFETY: a lookup by title.
+                    let found = unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) };
+                    if !found.is_null() || start.elapsed() > Duration::from_secs(10) {
+                        std::thread::sleep(Duration::from_millis(200));
+                        return found;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            // SAFETY: messages to dialogs of this process; the text outlives the call.
+            unsafe {
+                let prompt = find("Set up a one-time code");
+                if prompt.is_null() {
+                    return false;
+                }
+                let edit = GetDlgItem(prompt, 1001);
+                SendMessageW(edit, WM_SETTEXT, 0, wide(&text).as_ptr() as isize);
+                PostMessageW(prompt, WM_COMMAND, IDOK as usize, 0);
+                if let Some(at) = at {
+                    let list = find("Store the one-time code");
+                    if list.is_null() {
+                        return false;
+                    }
+                    SendMessageW(GetDlgItem(list, 1002), LB_SETCURSEL, at, 0);
+                    PostMessageW(list, WM_COMMAND, IDOK as usize, 0);
+                }
+            }
+            true
+        })
+    }
+
+    #[test]
+    fn native_a_code_is_set_up_and_counts_down_for_every_entry_shown()
+    -> Result<(), Box<dyn std::error::Error>> {
+        const LINK: &str = "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP&issuer=Example";
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "codes.kdbx")?;
+        wait(&mut window)?;
+        let shown = |w: &Window| w.code_line.input().map(|s| s.to_string()).unwrap_or_default();
+        assert_eq!(shown(&window), "");
+        // Something else pasted by mistake changes nothing.
+        let driver = answer_setup("not a link".into(), None);
+        let before = kpz_store::identity(window.path.as_deref().ok_or("path")?)?;
+        window.command(CODE_SETUP);
+        assert!(driver.join().unwrap_or(false));
+        assert!(window.writing.is_none() && status_has(&window, "not a setup link"));
+        assert!(before == kpz_store::identity(window.path.as_deref().ok_or("path")?)?);
+        // Into the selected entry.
+        let first = window.rows.get(window.entries.index()).ok_or("row")?.id.clone();
+        let count = window.rows.len();
+        let driver = answer_setup(LINK.into(), Some(0));
+        window.command(CODE_SETUP);
+        assert!(driver.join().unwrap_or(false));
+        wait(&mut window)?;
+        assert!(status_has(&window, "One-time code stored."));
+        assert_eq!(window.rows.len(), count);
+        assert!(window.rows.iter().any(|r| r.id == first && r.has_otp));
+        // Into a new entry named after the link.
+        let driver = answer_setup(LINK.into(), Some(1));
+        window.command(CODE_SETUP);
+        assert!(driver.join().unwrap_or(false));
+        wait(&mut window)?;
+        assert_eq!(window.rows.len(), count + 1);
+        // The line runs for each entry with a code, not only for the first one shown.
+        let with_code: Vec<usize> = (0..window.rows.len())
+            .filter(|i| window.rows.get(*i).is_some_and(|r| r.has_otp))
+            .collect();
+        assert_eq!(with_code.len(), 2);
+        for at in with_code {
+            window.entries.message(LB_SETCURSEL, at, 0);
+            window.command(ENTRY);
+            let start = shown(&window);
+            assert!(start.starts_with("One-time code: "), "a code is shown");
+            tick_for(&mut window, 5, |w| shown(w) != start)?;
+        }
+        window.command(NEW);
+        type_field(&window, 0, "No code")?;
+        window.command(SAVE);
+        wait(&mut window)?;
+        let without = window.rows.iter().position(|r| !r.has_otp).ok_or("plain entry")?;
+        window.entries.message(LB_SETCURSEL, without, 0);
+        window.command(ENTRY);
+        assert_eq!(shown(&window), "");
+        window.lock();
+        assert_eq!(shown(&window), "");
+        Ok(())
+    }
+
+    #[test]
+    fn altgr_types_and_never_runs_a_shortcut() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "altgr.kdbx")?;
+        wait(&mut window)?;
+        window.command(NEW);
+        let press = |window: &mut Window, keys: &[u16], key: u16| {
+            let mut state = [0u8; 256];
+            for held in keys {
+                if let Some(slot) = state.get_mut(usize::from(*held)) {
+                    *slot = 0x80;
+                }
+            }
+            // SAFETY: the key state of this thread only, a buffer of the size it needs.
+            unsafe { SetKeyboardState(state.as_ptr()) };
+            let handled = window.keyboard(&MSG {
+                hwnd: window.pass.0,
+                message: WM_KEYDOWN,
+                wParam: usize::from(key),
+                ..Default::default()
+            });
+            // SAFETY: as above.
+            unsafe { SetKeyboardState([0u8; 256].as_ptr()) };
+            handled
+        };
+        for key in [
+            VK_L,
+            VK_S,
+            VK_G,
+            VK_E,
+            VK_N,
+            VK_OEM_COMMA,
+            VK_D,
+            VK_O,
+            VK_F,
+            VK_B,
+            VK_C,
+            VK_T,
+        ] {
+            assert!(!press(&mut window, &[VK_CONTROL, VK_MENU], key), "{key}");
+        }
+        assert!(window.vault.is_some() && window.editing.is_some());
+        window.command(DISCARD);
+        assert!(press(&mut window, &[VK_CONTROL], VK_B));
+        assert!(status_has(&window, "Copied.") || status_has(&window, "Cannot copy"));
+        assert!(press(&mut window, &[VK_CONTROL], VK_L));
+        assert_locked(&window);
+        Ok(())
+    }
+
+    #[test]
+    fn tab_goes_through_the_editor_from_top_to_bottom() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "tab.kdbx")?;
+        wait(&mut window)?;
+        window.command(NEW);
+        let inputs = window.fields.map(|(_, input)| input);
+        let [title, user, site, password, notes] = inputs;
+        let expected = [
+            title,
+            user,
+            site,
+            password,
+            window.generate,
+            notes,
+            window.tags,
+            window.cf_list,
+            window.cf_add,
+            window.cf_edit,
+            window.cf_remove,
+            window.cf_protect,
+            window.discard,
+            window.save,
+        ];
+        let mut at = title.0;
+        for (i, control) in expected.iter().enumerate() {
+            assert!(at == control.0, "stop {i}");
+            // SAFETY: a query on live controls of this thread.
+            at = unsafe { GetNextDlgTabItem(window.root, at, 0) };
+        }
+        window.command(DISCARD);
+        window.lock();
+        Ok(())
+    }
+
+    /// The visible controls and their places in the client area.
+    fn places(window: &Window) -> Vec<(HWND, RECT)> {
+        let mut found = Vec::new();
+        // SAFETY: walks the children of a live window of this thread.
+        unsafe {
+            let mut child = GetWindow(window.root, GW_CHILD);
+            while !child.is_null() {
+                let mut rect = RECT::default();
+                GetWindowRect(child, &mut rect);
+                let mut corner = POINT {
+                    x: rect.left,
+                    y: rect.top,
+                };
+                ScreenToClient(window.root, &mut corner);
+                let style = GetWindowLongW(child, GWL_STYLE) as u32;
+                if style & WS_VISIBLE != 0 {
+                    found.push((
+                        child,
+                        RECT {
+                            left: corner.x,
+                            top: corner.y,
+                            right: corner.x + rect.right - rect.left,
+                            bottom: corner.y + rect.bottom - rect.top,
+                        },
+                    ));
+                }
+                child = GetWindow(child, GW_HWNDNEXT);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_smallest_window_shows_every_control_without_overlap() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "small.kdbx")?;
+        wait(&mut window)?;
+        let check = |window: &Window, what: &str| {
+            for height in [MIN_CLIENT.1, 640, TIGHT, 900] {
+                // SAFETY: resizes and measures a window of this thread.
+                let client = unsafe {
+                    let (width, tall) = min_window();
+                    let extra = (height - MIN_CLIENT.1) * window.scale / 96;
+                    SetWindowPos(
+                        window.root,
+                        null_mut(),
+                        0,
+                        0,
+                        width,
+                        tall + extra,
+                        SWP_NOMOVE | SWP_NOZORDER,
+                    );
+                    let mut client = RECT::default();
+                    GetClientRect(window.root, &mut client);
+                    client
+                };
+                window.layout();
+                let all = places(window);
+                assert!(all.len() > 5, "{what}: controls are shown");
+                for (control, place) in &all {
+                    let mut ideal = SIZE::default();
+                    // SAFETY: BCM_GETIDEALSIZE fills a SIZE; other controls do not know it.
+                    unsafe { SendMessageW(*control, 0x1601, 0, (&raw mut ideal) as isize) };
+                    assert!(
+                        ideal.cx <= place.right - place.left,
+                        "{what}: the text of a button is cut off: {:?}",
+                        Control(*control).input().map(|s| s.to_string())
+                    );
+                }
+                for (i, (_, a)) in all.iter().enumerate() {
+                    assert!(
+                        a.left >= 0 && a.top >= 0 && a.right <= client.right && a.bottom <= client.bottom,
+                        "{what} at {height}: control {i} is cut off: {},{} {},{} in {},{}",
+                        a.left,
+                        a.top,
+                        a.right,
+                        a.bottom,
+                        client.right,
+                        client.bottom
+                    );
+                    for (j, (_, b)) in all.iter().enumerate().skip(i + 1) {
+                        assert!(
+                            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top,
+                            "{what} at {height}: controls {i} and {j} overlap: {},{} {},{} and {},{} {},{}",
+                            a.left,
+                            a.top,
+                            a.right,
+                            a.bottom,
+                            b.left,
+                            b.top,
+                            b.right,
+                            b.bottom
+                        );
+                    }
+                }
+            }
+        };
+        check(&window, "browsing");
+        window.command(NEW);
+        check(&window, "editing");
+        window.command(DISCARD);
+        window.lock();
+        check(&window, "locked");
+        window.hw_check.set_checked(true);
+        check(&window, "locked with a hardware key");
+        window.hw_check.set_checked(false);
+        window.hello_offer = true;
+        check(&window, "locked with Windows Hello");
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_list_searches_without_a_freeze() -> Result<(), Box<dyn std::error::Error>> {
+        const MANY: usize = 2_000;
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "many.kdbx")?;
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("unlock")?;
+        let root = vault.info()?.root_group_id;
+        for i in 0..MANY {
+            let id = vault
+                .apply(
+                    Command::AddEntry {
+                        group_id: root.clone(),
+                    },
+                    1_800_000_000,
+                )?
+                .created_id
+                .ok_or("entry")?;
+            vault.apply(
+                Command::EditEntry {
+                    entry_id: id,
+                    changes: vec![EntryEdit::SetField {
+                        name: "Title".into(),
+                        value: SecretString::new(format!("Synthetic {i} of many")),
+                        protect: None,
+                    }],
+                },
+                1_800_000_000,
+            )?;
+        }
+        // SAFETY: shows a window of this thread, so that drawing counts too.
+        unsafe { ShowWindow(window.root, SW_SHOWNOACTIVATE) };
+        for query in ["Synthetic 1321", "synthetic", ""] {
+            window.find.set(query);
+            let start = Instant::now();
+            window.command(FIND);
+            // SAFETY: draws a window of this thread now.
+            unsafe { UpdateWindow(window.entries.0) };
+            let took = start.elapsed();
+            assert!(took < Duration::from_secs(2), "{took:?}");
+            assert_eq!(
+                window.entries.message(LB_GETCOUNT, 0, 0) as usize,
+                window.rows.len()
+            );
+        }
+        assert!(window.rows.len() > MANY);
+        // Not saved: these entries were never part of an edit in the window.
+        window.vault.take();
+        window.finish_lock();
+        Ok(())
+    }
+
+    #[test]
+    fn native_logging_off_writes_the_open_form_as_a_draft_first() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "logoff.kdbx")?;
+        wait(&mut window)?;
+        window.command(NEW);
+        type_field(&window, 0, "Unfinished")?;
+        let folder = window.backups.clone().ok_or("backups")?;
+        let root = window.root as isize;
+        let system = std::thread::spawn(move || {
+            let pending = || {
+                std::fs::read_dir(&folder)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+                    .count()
+            };
+            let before = pending();
+            // SAFETY: what Windows sends to every window at log-off.
+            unsafe {
+                let agreed = SendMessageW(root as HWND, WM_QUERYENDSESSION, 0, 0);
+                SendMessageW(root as HWND, WM_ENDSESSION, 1, 0);
+                // The process may end here: what is on disk now is what counts.
+                (agreed, before, pending())
+            }
+        });
+        let mut windows = vec![window];
+        let mut msg = MSG::default();
+        while !system.is_finished() {
+            assert!(step(&mut windows));
+            // SAFETY: the loop of `run`, for the windows of this thread.
+            unsafe {
+                if GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+        let (agreed, before, after) = system.join().map_err(|_| "system thread")?;
+        assert_eq!(agreed, 1);
+        assert_eq!(
+            after,
+            before + 1,
+            "the draft was on disk before the session could end"
+        );
+        step(&mut windows);
+        assert!(windows.first().is_some_and(|w| w.vault.is_none()));
         Ok(())
     }
 
