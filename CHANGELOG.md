@@ -2,6 +2,10 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_231947_1797977987 Privacy page published
+
+- The website's privacy page now says who is responsible for the data the app handles (Pages commit `ed6b362`).
+
 ## 2026-12-22_231647_1797977807 Dropbox application prepared
 
 - [Icons, texts and steps](docs/work/dropbox-approval.md) for Dropbox's production approval, checked against the

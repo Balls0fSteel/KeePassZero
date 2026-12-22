@@ -69,4 +69,4 @@ Description:
 - Neither the name nor the icon may contain or resemble Dropbox's. Name Dropbox only where the app connects to it, and never
   suggest a partnership.
 - Dropbox's terms ask that users are told who is responsible for the privacy, security and integrity of the data
-  the app handles. `site/privacy.html` says so; **publish that page** before applying.
+  the app handles. The published privacy page says so.
