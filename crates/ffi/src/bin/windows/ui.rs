@@ -5500,18 +5500,7 @@ mod tests {
     /// follows (`None`: no list follows).
     fn answer_setup(text: String, at: Option<usize>) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
-            let find = |title: &str| {
-                let start = Instant::now();
-                loop {
-                    // SAFETY: a lookup by title.
-                    let found = unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) };
-                    if !found.is_null() || start.elapsed() > Duration::from_secs(10) {
-                        std::thread::sleep(Duration::from_millis(200));
-                        return found;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-            };
+            let find = |title: &str| crate::dialog::wait_open(title).unwrap_or(null_mut());
             // SAFETY: messages to dialogs of this process; the text outlives the call.
             unsafe {
                 let prompt = find("Set up a one-time code");
@@ -6174,19 +6163,12 @@ mod tests {
     /// Send a session-lock message to `root` once a window titled `title` exists.
     fn lock_session_when_open(title: &'static str, root: isize) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(10) {
-                // SAFETY: a lookup and a sent message to windows of this process.
-                unsafe {
-                    if !FindWindowW(null_mut(), wide(title).as_ptr()).is_null() {
-                        std::thread::sleep(Duration::from_millis(200));
-                        SendMessageW(root as HWND, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0);
-                        return true;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(20));
+            if crate::dialog::wait_open(title).is_none() {
+                return false;
             }
-            false
+            // SAFETY: a sent message to a window of this process.
+            unsafe { SendMessageW(root as HWND, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0) };
+            true
         })
     }
 

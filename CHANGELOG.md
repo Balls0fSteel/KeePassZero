@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_143900_1797946740 Windows checked on x64, and steadier dialog tests
+
+- The Windows changes since Beta 1 (browser pairing that failed now and then, refused edits
+  that stay in the form, one-time-code setup and countdown) passed 903 tests and the nine slow
+  ones on a native x64 server, and 433 in ARM64 and emulated x64 runs before that. The x64
+  portable files and the Store package build.
+- With 48 tests at once, three dialog tests failed: they typed into a dialog before it was
+  ready. They now wait until the dialog is visible and belongs to their own process. Nine
+  further rounds of 426 tests passed, eight of them with that load. No app code changed for it.
+- The packaging privacy scan stops on a build account named "Administrator", because the
+  common-password list contains that word. Build releases under another account name.
+- Not checked here: Windows Hello, a real hardware key, the real browser extension and the
+  OneDrive client. They are in the [checklist](docs/WINDOWS-MANUAL-TESTS.md).
+
 ## 2026-12-22_141809_1797945489 The Android app
 
 - A native Android app on the shared core (D34): opens, edits and saves databases through the

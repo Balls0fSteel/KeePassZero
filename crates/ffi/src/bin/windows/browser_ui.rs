@@ -1601,19 +1601,7 @@ mod tests {
         title: &'static str,
         act: impl FnOnce(HWND) -> bool + Send + 'static,
     ) -> std::thread::JoinHandle<bool> {
-        std::thread::spawn(move || {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(10) {
-                // SAFETY: plain lookups and messages to a window of this process.
-                let found = unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) };
-                if !found.is_null() {
-                    std::thread::sleep(Duration::from_millis(250));
-                    return act(found);
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            false
-        })
+        std::thread::spawn(move || crate::dialog::wait_open(title).is_some_and(act))
     }
 
     #[test]

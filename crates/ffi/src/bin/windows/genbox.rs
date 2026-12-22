@@ -381,25 +381,12 @@ pub fn generate_password_dialog(owner: HWND, settings: &mut Settings) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 
     fn drive(title: &'static str, act: impl FnOnce(HWND) + Send + 'static) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(10) {
-                // SAFETY: plain lookups and posted messages on a window of this process.
-                unsafe {
-                    let found = FindWindowW(null_mut(), wide(title).as_ptr());
-                    if !found.is_null() {
-                        std::thread::sleep(Duration::from_millis(300));
-                        act(found);
-                        return true;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            false
+            let found = crate::dialog::wait_open(title);
+            found.map(act).is_some()
         })
     }
 

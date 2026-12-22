@@ -273,28 +273,44 @@ pub fn choose(owner: HWND, title: &str, label: &str, items: Vec<String>) -> Opti
     .and_then(|s| s.choice)
 }
 
+/// For tests that drive a dialog from another thread: the open dialog with this title. Only of
+/// this process, because tests run side by side, and only once it is visible: before that its
+/// controls may be missing or about to be filled.
+#[cfg(test)]
+pub fn wait_open(title: &str) -> Option<HWND> {
+    use std::time::{Duration, Instant};
+    let title = wide(title);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(30) {
+        let mut found = null_mut();
+        loop {
+            // SAFETY: lookups; a window that is gone meanwhile only makes them fail.
+            unsafe {
+                found = FindWindowExW(null_mut(), found, null_mut(), title.as_ptr());
+                if found.is_null() {
+                    break;
+                }
+                let mut process = 0;
+                GetWindowThreadProcessId(found, &mut process);
+                if process == std::process::id() && IsWindowVisible(found) != 0 {
+                    return Some(found);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     /// Find the dialog by title from another thread, then drive it.
     fn drive(title: &'static str, act: impl FnOnce(HWND) + Send + 'static) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
-            let start = Instant::now();
-            while start.elapsed() < Duration::from_secs(10) {
-                // SAFETY: plain lookups and posted messages on a window of this process.
-                unsafe {
-                    let found = FindWindowW(null_mut(), wide(title).as_ptr());
-                    if !found.is_null() {
-                        std::thread::sleep(Duration::from_millis(200));
-                        act(found);
-                        return true;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            false
+            let found = wait_open(title);
+            found.map(act).is_some()
         })
     }
 

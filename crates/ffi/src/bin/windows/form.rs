@@ -520,21 +520,8 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
-    fn find(title: &'static str) -> Option<HWND> {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(10) {
-            // SAFETY: a plain lookup of a window of this process.
-            let found = unsafe { FindWindowW(null_mut(), wide(title).as_ptr()) };
-            if !found.is_null() {
-                std::thread::sleep(Duration::from_millis(200));
-                return Some(found);
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        None
-    }
+    use crate::dialog::wait_open as find;
 
     fn same(a: &Answers) -> Result<(), String> {
         if a.text(1) == a.text(2) {
