@@ -2,15 +2,16 @@
 
 A free, native password manager for KeePass databases.
 
-## 1.0 Beta 1
+## 1.0 Beta 2
 
-[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.1) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.2) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real
 > data in bug reports.
 
-Windows has portable x64 and ARM64 downloads. Linux is available to build
+Windows has portable x64 and ARM64 downloads, and Android has two apps: one with cloud sign-in and one that
+cannot use the internet at all. Linux is available to build
 from source. Mac and iPhone builds remain invitation-only through TestFlight.
 The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
 See the [Mac test checklist](docs/MANUAL-TESTS.md).
@@ -24,9 +25,9 @@ The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified 
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
 
-The [Android preview](docs/ANDROID.md) opens and edits databases from the phone or a cloud
-app such as OneDrive, fills passwords and codes, keeps passkeys and scans the passkey QR
-codes other devices show. There is no download yet: build it from source.
+The [Android preview](docs/ANDROID.md) opens and edits databases on the phone and, after you sign in there, in
+OneDrive, Dropbox or Google Drive. It fills passwords and codes, keeps passkeys and scans the passkey QR
+codes other devices show. **KeePassZero Offline** is the same app without any internet access.
 
 The [Linux GTK 4 preview](docs/LINUX.md) edits existing databases with verified saves,
 encrypted backups and recovery. Both GTK and the terminal editor

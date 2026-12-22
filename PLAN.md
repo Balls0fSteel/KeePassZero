@@ -4,11 +4,11 @@
 
 ## Now
 
-Updated: 2026-12-22_221018_1797973818
+Updated: 2026-12-22_224152_1797975712
 
-**1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
-[publication checks](docs/work/done/beta-1.md). The source and portable Windows
-binaries are live. Apple testing stays private and Linux builds remain local.
+**1.0 Beta 2** — [Public testing guide](docs/BETA.md) and
+[publication checks](docs/work/done/beta-2.md). The source, portable Windows
+binaries and both Android apps are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 
@@ -61,8 +61,8 @@ Google Drive (D37) works with a real account and is open to everyone; branding i
    contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
    source. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
-0c. **Android:** the final app ID (it cannot change later) and where to publish: Google Play
-   needs a developer account; a download from GitHub does not. A verified publisher at
+0c. **Android:** the final app ID (Beta 2 keeps the preview one) and whether to publish on Google Play,
+   which needs a developer account. A verified publisher at
    Microsoft, without which work and school accounts cannot sign in to OneDrive.
 1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would

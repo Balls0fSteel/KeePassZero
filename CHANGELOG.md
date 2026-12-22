@@ -2,6 +2,11 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_224152_1797975712 1.0 Beta 2 prepared
+
+- Version 1.0.0-beta.2 for all crates and both Android apps. The README, the beta guide and the website describe
+  the Android downloads. The website no longer says that the app never goes online, which is not true on Android.
+
 ## 2026-12-22_221018_1797973818 Android: AutoFill no longer crashes on an empty hint
 
 - An app may describe a login field with a hint that is null. Android passes it on, and the AutofillService crashed

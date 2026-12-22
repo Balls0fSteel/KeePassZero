@@ -1,7 +1,7 @@
 # KeePassZero on Android
 
 A preview for Android 9 and later: it opens, edits and saves KDBX files, fills passwords
-and one-time codes, and keeps passkeys (Android 14 and later). It has not been released.
+and one-time codes, and keeps passkeys (Android 14 and later). [1.0 Beta 2](BETA.md) has it as a download.
 Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the work:
 [android.md](work/android.md). Checks on a phone: [ANDROID-MANUAL-TESTS.md](ANDROID-MANUAL-TESTS.md).
 
