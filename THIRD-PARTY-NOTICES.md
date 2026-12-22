@@ -356,6 +356,7 @@ releaseRuntimeClasspath` prints all of them.
 | Kotlin standard library, `kotlinx-coroutines`, `atomicfu`, `kotlinx-serialization` | Apache-2.0; Copyright JetBrains s.r.o. and Kotlin contributors | Language runtime, background work |
 | `net.java.dev.jna:jna` | Apache-2.0 (chosen from LGPL-2.1-or-later OR Apache-2.0); Copyright Timothy Wall and others | Calls from Kotlin into the Rust core (UniFFI) |
 | libffi, inside JNA | MIT; Copyright (c) Anthony Green, Red Hat, Inc and others | The same |
+| Material Icons, paths in `android/app/src/main/res/drawable/ic_*.xml` (not the app icon) | Apache-2.0; Copyright Google | Symbols on buttons and entries |
 | `com.google.zxing:core` | Apache-2.0; Copyright ZXing authors | Reading QR codes on the phone itself, without Google's online or Play services scanner |
 | Guava (`guava`, `failureaccess`, `listenablefuture`), Dagger, AutoValue, Error Prone and J2ObjC annotations | Apache-2.0; Copyright Google and the projects' authors | Brought in by CameraX and Credentials |
 | `jsr305`, `javax.inject`, `jakarta.inject`, `jspecify`, `org.jetbrains:annotations` | Apache-2.0 | Annotations, brought in by the above |
