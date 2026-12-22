@@ -550,7 +550,7 @@ Follows D35 and D36 for a third service.
   verifier that never leaves our process (PKCE), and an answer counts once, with its state value only.
 - **A save names the version it replaces.** Version 3 of Drive's interface cannot do that. Version 2 describes files
   with an `etag`, so the upload goes there with `If-Match`, right after a look that the content is still the one we know.
-  Google does not document the refusal, so it is to be checked on the real service.
+  Google does not document the refusal; a check on the real service showed it (412).
 - **One name, one new database.** Drive would keep two files of one name; the app refuses among the files it sees.
 - **A file in the trash counts as missing.** Drive still answers for it, and a save would vanish with it.
 - **Signing out** also ends the access at Google when there is a connection.

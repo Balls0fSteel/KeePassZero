@@ -84,19 +84,19 @@ Read on 2026-12-22 in the providers' own documentation:
   ending `kdbx` and an upload to an `id:` address work on the real one too. Open there: a change
   from two devices at once, no connection, a team's space. A lasting token does not run out. 500 users at
   most until Dropbox approves the app, and it must be applied for once 50 have linked it.
-- **Google Drive** is built in (D37) and tested on a simulation (`FakeDrive`) written from the
-  documentation. Google's sign-in page accepts the registration, the return address and the picker's
-  parameters. To check on the real one:
-  - Sign in, choose a file, open, save, make a new database, choose another file.
-  - **Does version 2 honour `If-Match`?** Its files carry an `etag`, but the documentation does not promise the
-    refusal. If it does not refuse, two saves in the same second could still replace one another; Drive keeps
-    the older version, and the app looks at the version right before each upload.
-  - The same for a file above 5 MB, which goes up in parts.
+- **Google Drive** is built in (D37), tested on a simulation (`FakeDrive`) and, on 2026-12-22, with a real account:
+  - Signing in, making, saving, opening again, and choosing a file of another app on Google's page all work.
+  - **Version 2 honours `If-Match`,** which its documentation does not promise: an upload with an old `etag` gets 412
+    `conditionNotMet` and the newer version stays. In parts, the start is accepted (200) even with an old `etag`, but the
+    end is refused with 412, also when the change came after the start.
+  - In production since then, without a review. Google shows no name or logo of ours until the branding is
+    verified, which needs proof that the website is ours.
+  - Open: a file above 8 MB, which goes up in several parts, no connection, shared drives.
 
 ## Known gaps
 
-- Not tried yet: a real fingerprint, the passkey exchange with a computer, a real Google
-  Drive, other cloud apps than OneDrive, TalkBack, Android 9 to 13.
+- Not tried yet: a real fingerprint, the passkey exchange with a computer, other cloud
+  apps than OneDrive, TalkBack, Android 9 to 13.
 - **On one Xiaomi phone (HyperOS 4, Android 17)** the switch that turns KeePassZero on for
   passkeys moved when tapped through USB, but the system did not store it. A finger is untested.
 - OneDrive's app offers opening files but not creating them. Make a new database on the phone

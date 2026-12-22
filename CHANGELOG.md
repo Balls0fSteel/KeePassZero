@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_211557_1797970557 Google Drive checked with a real account and opened to everyone
+
+- On the real phone with test databases: signing in, making a database, saving, opening it again, and choosing,
+  opening and saving a file that another app had put into Drive. The app did not see that file before.
+- The real Drive refuses an upload over a newer version (412), also for an upload in parts when the change
+  comes in the middle of it. A temporary build tried this; none of it is in the app.
+- The website's privacy page is published, and the registration is in production: any Google account can sign in,
+  and Google asks for no review. Google does not show the app's name and logo until the branding is verified.
+- Not checked on the real service: a file above 8 MB, opening without a connection, shared drives.
+
 ## 2026-12-22_210021_1797969621 Android: Google Drive built in
 
 - The Android app can sign in to Google Drive as well (D37). The user chooses a database on Google's own

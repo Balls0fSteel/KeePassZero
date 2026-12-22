@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_210021_1797969621
+Updated: 2026-12-22_211557_1797970557
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -50,8 +50,7 @@ Mac 1.0 remains separate.
 passkeys. OneDrive is built in (D35) and works with a real account. Dropbox (D36) is
 registered and opens and saves there. Next: a change from two devices at once in it, a file someone
 else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md), and an offline version last.
-Google Drive (D37) is built and registered for testing: check it with a real account, publish the
-new privacy page, then **Publish app** at Google. [State and gaps](docs/work/android.md).
+Google Drive (D37) works with a real account and is open to everyone; branding is unverified. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**
 
