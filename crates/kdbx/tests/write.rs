@@ -321,6 +321,31 @@ fn unknown_records_and_custom_data_survive() {
     assert_eq!(kept.get("X-keep"), Some(&VariantValue::Bool(true)));
 }
 
+/// Another app must still know the KDF after our save: the id its own file had stays, and an
+/// upgraded KDBX 3.1 file gets the AES-KDF id that KeePass and KeePassXC write.
+#[test]
+fn a_save_writes_the_kdf_id_other_apps_write() {
+    const AES: [u8; 16] = [
+        0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea,
+    ];
+    let id = |k: &Kdbx| match k.header.kdf_parameters.as_ref().and_then(|d| d.get("$UUID")) {
+        Some(VariantValue::Bytes(b)) => Some(b.clone()),
+        _ => None,
+    };
+    for file in [
+        "k3_aeskdf6000_salsa20_pw.kdbx",
+        "k40_aeskdf10_aes_pw.kdbx",
+        "k40_argon2d_aes_pw.kdbx",
+        "k40_argon2id_aes_pw.kdbx",
+        "k41_aeskdf100_aes_pw_customdata.kdbx",
+    ] {
+        let fx = common::fixture(file);
+        let before = fx.open().unwrap();
+        let back = open(&save(&before, &fx.key(), &renew()).unwrap(), &fx.key()).unwrap();
+        assert_eq!(id(&back), Some(id(&before).unwrap_or(AES.to_vec())), "{file}");
+    }
+}
+
 #[test]
 fn kdbx3_only_records_are_not_written() {
     // A 3.1 source: its header holds records that exist only in 3.x; the 4.1 header has none.

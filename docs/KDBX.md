@@ -26,7 +26,7 @@ files written by other apps before code relies on it.
 | Cipher ChaCha20 | yes | yes (default for new databases) |
 | Cipher Twofish-CBC | yes | yes, only to keep an existing database's choice |
 | KDF Argon2id, Argon2d | yes | yes (Argon2id default) |
-| KDF AES-KDF | yes | yes, only to keep an existing database's choice |
+| KDF AES-KDF | yes, both ids | yes, only to keep an existing database's choice; always with id `C9D9F39A-628A-4460-BF74-0D08C18A4FEA` |
 | Compression gzip / none | yes | yes |
 | Inner stream ChaCha20 | yes | yes |
 | Inner stream Salsa20 | yes | no |
@@ -135,6 +135,10 @@ automated checks are `crates/cli/tests/interop.rs`. No source was read (D5).
 
 - **New files:** `db-create` and `import` write KDBX 3.1 with AES-KDF tuned to a target
   time (at least 100 ms); the desktop app's defaults may differ.
+- **AES-KDF id in KDBX 4 files:** files from KeePass and KeePassXC carry
+  `C9D9F39A-628A-4460-BF74-0D08C18A4FEA`, the KDBX 3.1 id. KeePassXC also reads
+  `7C02BB82-79A7-4AC0-927D-114A00648238`; KeePassium refuses it ("Unsupported KDF").
+  KeePassZero up to Apple build 8 and Beta 1 wrote the second one.
 - **Saving keeps the format and KDF** of a KDBX 4.1 file we wrote, and **renews the KDF
   seed** (salt) along with the master seed.
 - **Deleting a group for good records a deletion for the group and everything inside**,

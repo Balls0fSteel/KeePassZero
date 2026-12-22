@@ -132,12 +132,14 @@ fn count_run() {
     KDF_RUNS.with(|c| c.set(c.get().saturating_add(1)));
 }
 
-/// KDF identifiers (`$UUID` in the KDBX 4 `KdfParameters`). KDBX 4 files write the first
-/// AES-KDF id; the second is the one KDBX 3.1 uses and is accepted as the same KDF.
-const UUID_AES_KDBX4: [u8; 16] = [
+/// KDF identifiers (`$UUID` in the KDBX 4 `KdfParameters`). AES-KDF has two ids for the
+/// same function. KeePass and KeePassXC write `UUID_AES` in KDBX 4 files too, and some
+/// apps (KeePassium) know no other, so it is the one we write. `UUID_AES_ALT` is only read:
+/// KeePassZero wrote it until December 2026, and the next save replaces it.
+const UUID_AES_ALT: [u8; 16] = [
     0x7c, 0x02, 0xbb, 0x82, 0x79, 0xa7, 0x4a, 0xc0, 0x92, 0x7d, 0x11, 0x4a, 0x00, 0x64, 0x82, 0x38,
 ];
-const UUID_AES_KDBX3: [u8; 16] = [
+const UUID_AES: [u8; 16] = [
     0xc9, 0xd9, 0xf3, 0x9a, 0x62, 0x8a, 0x44, 0x60, 0xbf, 0x74, 0x0d, 0x08, 0xc1, 0x8a, 0x4f, 0xea,
 ];
 const UUID_ARGON2D: [u8; 16] = [
@@ -233,7 +235,7 @@ impl Kdf {
     /// With `base`, the dictionary this KDF was read from (same KDF family), every item is
     /// kept in order and the known ones are updated, keeping their stored value types
     /// (D4). Otherwise a fresh dictionary in the usual order. AES-KDF is always written
-    /// with the KDBX 4 AES id.
+    /// with the id every app reads (`UUID_AES`).
     pub fn to_variant(&self, base: Option<&VariantDictionary>) -> VariantDictionary {
         let uuid = self.uuid();
         let mut dict = match base {
@@ -273,7 +275,7 @@ impl Kdf {
 
     fn uuid(&self) -> [u8; 16] {
         match self {
-            Kdf::Aes { .. } => UUID_AES_KDBX4,
+            Kdf::Aes { .. } => UUID_AES,
             Kdf::Argon2 {
                 kind: Argon2Kind::D, ..
             } => UUID_ARGON2D,
@@ -292,7 +294,7 @@ impl Kdf {
             _ => return Err(Error::Unsupported(Unsupported::KdfParameter("$UUID"))),
         };
         match uuid {
-            UUID_AES_KDBX4 | UUID_AES_KDBX3 => {
+            UUID_AES_ALT | UUID_AES => {
                 let seed = match dict.get("S") {
                     Some(VariantValue::Bytes(b)) => <[u8; 32]>::try_from(b.as_slice())
                         .map_err(|_| Error::Unsupported(Unsupported::KdfParameter("S")))?,
@@ -624,7 +626,7 @@ fn base_matches(base: &VariantDictionary, uuid: &[u8; 16]) -> bool {
     let Some(VariantValue::Bytes(b)) = base.get("$UUID") else {
         return false;
     };
-    let is_aes = |u: &[u8]| u == UUID_AES_KDBX4 || u == UUID_AES_KDBX3;
+    let is_aes = |u: &[u8]| u == UUID_AES_ALT || u == UUID_AES;
     b.as_slice() == uuid || (is_aes(b) && is_aes(uuid))
 }
 
@@ -730,7 +732,7 @@ mod tests {
 
     #[test]
     fn aes_kdf_both_uuids() {
-        for uuid in [UUID_AES_KDBX4, UUID_AES_KDBX3] {
+        for uuid in [UUID_AES_ALT, UUID_AES] {
             let k = Kdf::from_variant(&aes_dict(uuid, 6000)).unwrap();
             assert_eq!(k.describe(), "AES-KDF, 6000 rounds");
             let out = k.transform(&composite()).unwrap();
@@ -739,7 +741,7 @@ mod tests {
                 unhex("6f2bf1b83a97b99d3cee1d10a25e53dc793eab85099d5c9324b1fc33f3dcee1f")
             );
         }
-        let one = Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 1)).unwrap();
+        let one = Kdf::from_variant(&aes_dict(UUID_AES_ALT, 1)).unwrap();
         assert_eq!(
             one.transform(&composite()).unwrap().to_vec(),
             unhex("c8a99168a053854c0c557b5eff2b4581d7898307068f5a9d880f06a837ff6407")
@@ -749,20 +751,20 @@ mod tests {
     #[test]
     fn aes_kdf_rejects_bad_parameters() {
         assert_eq!(
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 0)).unwrap_err(),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, 0)).unwrap_err(),
             Error::Unsupported(Unsupported::KdfParameter("R"))
         );
         assert!(matches!(
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, u64::MAX)),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, u64::MAX)),
             Err(Error::LimitExceeded(_))
         ));
-        let mut d = aes_dict(UUID_AES_KDBX4, 5);
+        let mut d = aes_dict(UUID_AES_ALT, 5);
         d.items.retain(|(k, _)| k != "S");
         assert_eq!(
             Kdf::from_variant(&d).unwrap_err(),
             Error::Unsupported(Unsupported::KdfParameter("S"))
         );
-        let mut d = aes_dict(UUID_AES_KDBX4, 5);
+        let mut d = aes_dict(UUID_AES_ALT, 5);
         d.items[2].1 = VariantValue::Bytes(vec![0; 31]);
         assert!(Kdf::from_variant(&d).is_err());
     }
@@ -931,10 +933,7 @@ mod tests {
         let d = aes.to_variant(None);
         let keys: Vec<&str> = d.items.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(keys, ["$UUID", "R", "S"]);
-        assert_eq!(
-            d.get("$UUID"),
-            Some(&VariantValue::Bytes(UUID_AES_KDBX4.to_vec()))
-        );
+        assert_eq!(d.get("$UUID"), Some(&VariantValue::Bytes(UUID_AES.to_vec())));
         assert_eq!(d.version, 0x0100);
         assert!(matches!(
             Kdf::from_variant(&d).unwrap(),
@@ -1002,13 +1001,12 @@ mod tests {
             rounds: 10,
         };
         assert_eq!(other.to_variant(Some(&base)), other.to_variant(None));
-        // The KDBX 3 AES id is written as the KDBX 4 one.
-        let b3 = aes_dict(UUID_AES_KDBX3, 10);
-        let out = Kdf::from_variant(&b3).unwrap().to_variant(Some(&b3));
-        assert_eq!(
-            out.get("$UUID"),
-            Some(&VariantValue::Bytes(UUID_AES_KDBX4.to_vec()))
-        );
+        // Both AES ids are read; the one every app knows is written.
+        for id in [UUID_AES, UUID_AES_ALT] {
+            let base = aes_dict(id, 10);
+            let out = Kdf::from_variant(&base).unwrap().to_variant(Some(&base));
+            assert_eq!(out.get("$UUID"), Some(&VariantValue::Bytes(UUID_AES.to_vec())));
+        }
     }
 
     #[test]
@@ -1035,9 +1033,9 @@ mod tests {
     fn never_cancelled_token_gives_the_same_keys() {
         let token = CancelToken::new();
         for k in [
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 6000)).unwrap(),
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 1)).unwrap(),
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, AES_ROUNDS_PER_POLL + 1)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, 6000)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, 1)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, AES_ROUNDS_PER_POLL + 1)).unwrap(),
             Kdf::from_variant(&argon_dict(UUID_ARGON2D, 8 << 20, 2, 0x10)).unwrap(),
             rfc9106(Argon2Kind::Id),
         ] {
@@ -1064,7 +1062,7 @@ mod tests {
     /// AES-KDF with more rounds than any test may run, and a heavy Argon2.
     fn heavy_kdfs() -> [Kdf; 2] {
         [
-            Kdf::from_variant(&aes_dict(UUID_AES_KDBX4, 50_000_000)).unwrap(),
+            Kdf::from_variant(&aes_dict(UUID_AES_ALT, 50_000_000)).unwrap(),
             heavy_argon2(),
         ]
     }
