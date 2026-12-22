@@ -109,7 +109,7 @@ The team-signed Debug build launched and macOS registered its extension. Open
 System Settings > General > AutoFill & Passwords and turn on KeePassZero. Use
 synthetic copies first. A tester with Touch ID handles the biometric checks.
 
-A fresh team-signed Debug build of `ff689ea` is in the ignored `build/m6-signed/` folder
+A fresh team-signed Debug build of `ff689ea` was in the ignored `build/m6-signed/` folder until 2026-12-22
 (app and extension share the app group and keychain group; the extension registers on
 first start). It is installed in `/Applications` and KeePassZero is listed in AutoFill &
 Passwords. Findings: System Settings lists the provider only when the **app** carries the

@@ -129,7 +129,7 @@ To give it your team, once:
 5. Touch ID needs a Mac with a Touch ID sensor or a Magic Keyboard with Touch ID.
 
 Done 2026-12-18 for the owner: a team-signed development build (wildcard team profile,
-keychain access group present, starts) in the ignored `build/m4-signed/` folder. Notes:
+keychain access group present, starts) in the ignored `build/m4-signed/` folder (deleted 2026-12-22). Notes:
 the signing certificate must sit in an unlocked keychain the build can see (a locked
 build keychain makes `codesign` prompt); `KPZ_ENTITLEMENTS` in `Local.xcconfig` switches
 to `KeePassZero-Signed.entitlements`; without an Xcode account sign-in, `xcodebuild`

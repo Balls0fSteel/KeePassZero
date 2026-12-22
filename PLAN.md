@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_095622_1797929782
+Updated: 2026-12-22_095816_1797929896
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -96,8 +96,9 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   code logs that warning too when a search grows the table, but stalls under 0.2 s in
   hidden windows with up to 3,000 synthetic entries, as does the old source. Not tested: a
   visible window, a real assistive client. Next: a `sample` taken during a freeze.
-- Development builds share the app ID of the TestFlight build, so macOS may open an old
-  one instead. Check the version in the About window before reporting a problem.
+- Signed development builds share the app ID of the TestFlight build, so macOS may open
+  one instead. Old ones were deleted on 2026-12-22. Delete new ones after use and keep
+  release archives in folders ending in `.noindex`.
 
 - Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.
   Lint each native UI on its target. The portable Windows tests run on Linux.
