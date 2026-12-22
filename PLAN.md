@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_213156_1797971516
+Updated: 2026-12-22_220431_1797973471
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -49,8 +49,9 @@ Mac 1.0 remains separate.
 **Android preview.** The [app](docs/ANDROID.md) opens, edits, saves, fills logins and keeps
 passkeys. OneDrive is built in (D35) and works with a real account. Dropbox (D36) is
 registered and opens and saves there. Next: a change from two devices at once in it, a file someone
-else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md), and an offline version last.
-Google Drive (D37) works with a real account and is open to everyone; branding is unverified. [State and gaps](docs/work/android.md).
+else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
+Google Drive (D37) works with a real account and is open to everyone; branding is unverified.
+**KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**
 

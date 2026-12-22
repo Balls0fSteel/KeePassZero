@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">KeePassZero</string>
 
     <!-- Common words -->
     <string name="ok">OK</string>
@@ -373,7 +372,6 @@
     <string name="remember_databases_hint">Needed for quick unlock and autofill.</string>
     <string name="remember_off_title">Forget all databases?</string>
     <string name="remember_off_text">The list is emptied and quick unlock is turned off. The files stay where they are.</string>
-    <string name="no_network">KeePassZero has no permission to use the internet. Your cloud app moves the file, not KeePassZero.</string>
     <string name="backup_count">Backups per database</string>
     <string name="backup_count_hint">Backups are encrypted and stay on this phone.</string>
     <string name="about">About</string>

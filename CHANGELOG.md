@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_220431_1797973471 Android: an offline app beside the online one
+
+- **KeePassZero Offline** (D38) is built from the same code without the `:cloud` module and without the `INTERNET`
+  permission. It has its own app ID, so both apps can be installed at once.
+- `tools/check-apk.sh --offline` refuses that permission and any trace of our network code in the finished package. A
+  device test tries to connect and Android refuses it. 41 tests pass on Android 14, 16 and 16 with 16 KB pages.
+- Fixed: Settings in the online app still said that it has no permission to use the internet.
+- With two apps, Gradle tasks such as `lintRelease` and `assembleDebugAndroidTest` skip the app without a word. CI and the
+  docs now name both. A test that tapped a list before its rows were drawn now waits for them.
+
 ## 2026-12-22_213156_1797971516 Mac: searching no longer crashes the app
 
 - 1.0 (9) could crash during a search ("Index out of range" while the entry table was updated). Its fix for the

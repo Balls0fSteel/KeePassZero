@@ -17,6 +17,8 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   go to the top of your Drive.
 - **Without a connection** the last version seen on this phone opens. Changes wait, encrypted, and
   are merged into the file at the next save or unlock with a connection.
+- **KeePassZero Offline** is the same app without any internet access (D38): it has no sign-in to cloud services, and
+  Android refuses it every connection. It opens files on the phone, and those another app offers in the file window.
 - **Other places:** **This phone or another app** opens the system's file window, which shows
   others when their apps are installed. There "Saved" means the other
   app has the file, not that it has uploaded it.
@@ -51,13 +53,17 @@ Name the SDK in `ANDROID_HOME` or in the untracked `android/local.properties` (`
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 nice -n 19 tools/build-android.sh                       # Rust core and Kotlin bindings
-(cd android && nice -n 19 ./gradlew assembleDebug assembleDebugAndroidTest testDebugUnitTest)
+(cd android && nice -n 19 ./gradlew assembleDebug assembleAndroidTest testDebugUnitTest testOnlineDebugUnitTest testOfflineDebugUnitTest)
 nice -n 19 tools/android-emulator.sh up 36              # also 34 and 36-16k; prints the serial
-nice -n 19 tools/android-test.sh emulator-5556          # core, fill and app tests on it
+nice -n 19 tools/android-test.sh emulator-5556          # all device tests on it, of both apps
 tools/android-emulator.sh down emulator-5556
-(cd android && nice -n 19 ./gradlew assembleRelease lintRelease)
-tools/check-apk.sh target/android/app/outputs/apk/release/app-release-unsigned.apk
+(cd android && nice -n 19 ./gradlew assembleRelease lintRelease lintOnlineRelease lintOfflineRelease)
+tools/check-apk.sh target/android/app/outputs/apk/online/release/app-online-release-unsigned.apk
+tools/check-apk.sh --offline target/android/app/outputs/apk/offline/release/app-offline-release-unsigned.apk
 ```
+
+The app comes in two versions: `online` and `offline`. For one of them name it in the task, as in
+`assembleOfflineRelease`. Tasks without a name, such as `lintRelease`, may skip the app.
 
 `android/local.properties` also takes `kpz.applicationId` and, to sign a release build,
 `kpz.storeFile`, `kpz.storePassword`, `kpz.keyAlias` and `kpz.keyPassword`. None of them belong

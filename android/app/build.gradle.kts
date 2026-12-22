@@ -19,10 +19,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        // From the owner's registrations with the services. One without it is not offered.
-        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${local.getProperty("kpz.oneDriveClientId").orEmpty()}\"")
-        buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("kpz.dropboxAppKey").orEmpty()}\"")
-        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${local.getProperty("kpz.googleClientId").orEmpty()}\"")
         // JNA brings more; without our core for them the app must not install there.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -42,6 +38,19 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
+    }
+    // Two apps from the same code (D38). Both can be installed at once.
+    flavorDimensions += "network"
+    productFlavors {
+        create("online") {
+            isDefault = true
+            // From the owner's registrations with the services. One without it is not offered.
+            buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${local.getProperty("kpz.oneDriveClientId").orEmpty()}\"")
+            buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("kpz.dropboxAppKey").orEmpty()}\"")
+            buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${local.getProperty("kpz.googleClientId").orEmpty()}\"")
+        }
+        // Without the cloud module, so without network code and the INTERNET permission.
+        create("offline") { applicationIdSuffix = ".offline" }
     }
     buildFeatures {
         compose = true
@@ -83,7 +92,7 @@ androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(pa
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":cloud"))
+    "onlineImplementation"(project(":cloud"))
     implementation(project(":fill"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

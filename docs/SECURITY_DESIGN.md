@@ -321,6 +321,8 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   system's certificate checks, and only to Dropbox, Google's sign-in and Drive, Microsoft's sign-in and Graph, and to the
   file addresses Graph hands out. Those never get our token. An answer to a sign-in counts once, and
   only with the state value of the question that is open.
+- **The offline app (D38)** has neither that module nor the `INTERNET` permission, so Android refuses it every
+  connection.
 - **Cloud accounts:** the lasting token is sealed with an AES-256-GCM key in the Android
   Keystore, outside every backup. The access token stays in memory. Whoever holds the lasting
   token reaches the user's files at that service, not the content of the database. Signing out removes

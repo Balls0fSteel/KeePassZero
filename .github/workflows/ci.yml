@@ -110,9 +110,11 @@ jobs:
         run: nice -n 19 tools/build-android.sh
       - name: Test, lint and build
         working-directory: android
-        run: nice -n 19 ./gradlew testDebugUnitTest lintRelease assembleRelease assembleDebugAndroidTest
-      - name: Check the package
-        run: tools/check-apk.sh target/android/app/outputs/apk/release/app-release-unsigned.apk
+        run: nice -n 19 ./gradlew testDebugUnitTest testOnlineDebugUnitTest testOfflineDebugUnitTest lintRelease lintOnlineRelease lintOfflineRelease assembleRelease assembleAndroidTest
+      - name: Check the packages
+        run: |
+          tools/check-apk.sh target/android/app/outputs/apk/online/release/app-online-release-unsigned.apk
+          tools/check-apk.sh --offline target/android/app/outputs/apk/offline/release/app-offline-release-unsigned.apk
 
   test:
     name: fmt, clippy, tests (${{ matrix.os }})

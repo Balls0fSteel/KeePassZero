@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">KeePassZero</string>
+    <string name="no_network">KeePassZero uses the internet only for the cloud services you sign in to. For other files your cloud app does that.</string>
+</resources>

@@ -204,7 +204,7 @@ Gradle modules in `android/`, on `kpz-ffi` through UniFFI's Kotlin bindings and 
 | `:core` | Files behind the system picker, safe saving with recovery, the open session, locking, quick unlock, settings, clipboard. No screens. Other modules see only `Api.kt`. |
 | `:cloud` | All network code and the `INTERNET` permission: sign-in, OneDrive, Dropbox and Google Drive (D35-D37). |
 | `:fill` | Autofill service, passkey and password provider, their pages, the QR scanner. |
-| `:app` | The Compose screens. |
+| `:app` | The Compose screens. Built as `online` and, without `:cloud`, as `offline` (D38). |
 | `:fillclient` | A login app the tests sign in from. Never shipped. |
 
 The app and the services share one process and one open session, so a lock closes both.

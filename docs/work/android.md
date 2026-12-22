@@ -26,11 +26,11 @@ including one another device offers as a QR code (D34).
 | Core | `tools/build-android.sh` builds `kpz-ffi` as `libkpz_ffi.so` and its Kotlin bindings | all format, crypto, merge and passkey work (D2) |
 | `:core` | `android/core` | bindings, file access, safe saving, session, quick unlock, settings; no UI |
 | `:fill` | `android/fill` | autofill, password and passkey provider with their pages, QR scanner |
-| `:app` | `android/app` | Compose screens |
+| `:app` | `android/app` | Compose screens; builds the online and the offline app (D38) |
 | `:fillclient` | `android/fillclient` | login app the tests sign in from; never shipped |
 
 - Kotlin, Jetpack Compose, Material 3. Android 9 (API 28) and later; passkeys need Android 14.
-- No `INTERNET` permission, checked on the finished package by `tools/check-apk.sh`. QR codes are read by
+- `INTERNET` only for `:cloud`, and not at all in the offline app (D38), checked on the finished package by `tools/check-apk.sh`. QR codes are read by
   ZXing on the phone, not by a Google service.
 - Nothing secret in saved instance state, logs, crash text or the recents picture.
   `FLAG_SECURE` is on by default.

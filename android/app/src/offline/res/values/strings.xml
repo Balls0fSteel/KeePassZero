@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">KeePassZero Offline</string>
+    <!-- In the system's lists of autofill and passkey apps. -->
+    <string name="fill_app_name" tools:ignore="UnusedResources">KeePassZero Offline</string>
+    <string name="no_network">KeePassZero has no permission to use the internet. Your cloud app moves the file, not KeePassZero.</string>
+</resources>

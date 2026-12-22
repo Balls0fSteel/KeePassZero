@@ -555,3 +555,17 @@ Follows D35 and D36 for a third service.
 - **A file in the trash counts as missing.** Drive still answers for it, and a save would vanish with it.
 - **Signing out** also ends the access at Google when there is a connection.
 - The client ID stays in the untracked `android/local.properties`.
+
+## D38 · A second Android app without the internet
+
+For people who want an app that cannot connect, and not only a promise that it does not.
+
+- **Same code, two builds** (Gradle flavours `online` and `offline`), so both get every fix. A fork would drift.
+- **The offline app leaves out the whole `:cloud` module,** with its network code, its sign-in page and the
+  `INTERNET` permission. Its manifest also removes the permission should a library ever ask for it. Android itself then
+  refuses every connection.
+- **Proven on the finished package:** `tools/check-apk.sh --offline` refuses the permission and any trace of our network
+  code, and a device test tries to connect and is refused.
+- **An app of its own:** its ID ends in `.offline` and its name is "KeePassZero Offline". Both can be installed at
+  once; they share no settings or quick unlock.
+- **What it cannot promise:** a file chosen from another app's storage, such as a cloud app, is still moved by that app.
