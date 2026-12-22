@@ -79,3 +79,14 @@ __pycache__/
 
 # Website build output (site/build.py)
 /_site/
+
+# Android: local SDK path, app ID and signing; Gradle state; output of tools/build-android.sh
+/android/local.properties
+/android/.gradle/
+/android/.kotlin/
+/android/core/src/main/jniLibs/
+/android/core/src/main/kotlin-generated/
+*.jks
+*.keystore
+*.apk
+*.aab

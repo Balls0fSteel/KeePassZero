@@ -462,3 +462,26 @@ The phone has no app group, so the backup of the file a new passkey replaces sta
 extension's own container. The app cannot list it. The save is verified as on the Mac.
 iOS offers a passkey at sign-in only when the app may tell it which ones exist
 ("Suggest matching logins", off by default).
+
+## D34 · The Android app
+
+Native Kotlin and Compose on the shared Rust core (D2), for Android 9 and later. It has no
+`INTERNET` permission, so the system itself enforces D1.
+
+- **Files** come through the system picker, which includes the cloud apps on the phone.
+  Android has no atomic replace there, so a save first keeps the old and the new bytes in
+  private storage, then writes and reads back ([protocol](work/android.md#safe-saving-through-a-provider)).
+- **Passkey QR codes.** Many phone cameras show a `FIDO:/` code as plain text. Our scanner
+  reads it on the phone with ZXing and hands the link to Google Play services only, never to
+  another app. Play services runs the exchange with the other device and asks which password
+  manager keeps the passkey (Android 14 and later). We do not implement the exchange
+  ourselves: it needs network, Bluetooth and somebody's relay server.
+- **Who asks for a passkey.** A browser's own origin and hash are trusted only when the
+  browser and its signing certificate are on Google's published list, bundled with the app.
+  For any other app we build the client data ourselves with that app's certificate as the
+  origin, and the user confirms the app and the site. The site checks that origin. We cannot
+  fetch the site's list of apps without a network.
+- **Quick unlock** wraps the same material as on the Mac (D20) with a key in the Android
+  Keystore that needs a strong biometric for every use.
+- **New libraries:** AndroidX, Kotlin coroutines, JNA and ZXing, all Apache-2.0.
+- The app ID and the signing key stay in the untracked `android/local.properties`.

@@ -1,0 +1,5 @@
+# Kotlin bindings of the Android app (tools/build-android.sh). The Swift settings are in
+# uniffi.toml; this file overrides nothing there.
+[crates.kpz_ffi.bindings.kotlin]
+package_name = "app.keepasszero.ffi"
+android = true
