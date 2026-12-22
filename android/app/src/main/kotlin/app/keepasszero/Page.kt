@@ -1,0 +1,46 @@
+package app.keepasszero
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.Composable
+import app.keepasszero.core.Session
+import app.keepasszero.ffi.Vault
+import app.keepasszero.ffi.VaultException
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+
+/**
+ * One screen and its state. Pages live in [AppModel.pages], so they survive a rotation, and
+ * nothing of them goes into the saved instance state.
+ */
+abstract class Page(val app: AppModel) {
+    val key: Int = made++
+    val scope = MainScope()
+
+    /** Kept here, so that coming back to a long page finds it where it was left. */
+    val scroll = ScrollState(0)
+
+    /** True while Back has something to do on this page, such as asking about unsaved text. */
+    open val interceptsBack: Boolean get() = false
+    open fun onBack() = Unit
+
+    /** Forgets everything shown. Called when the page goes away and at once on a lock. */
+    open fun close() = scope.cancel()
+
+    @Composable
+    abstract fun Content()
+
+    private companion object {
+        var made = 0
+    }
+}
+
+/** A page over the open database; it goes away with the lock. */
+abstract class VaultPage(app: AppModel, val session: Session) : Page(app) {
+    /** Null when the database is locked or the thing asked for is gone. */
+    suspend fun <T> read(block: (Vault) -> T): T? =
+        try {
+            session.read(block)
+        } catch (_: VaultException) {
+            null
+        }
+}

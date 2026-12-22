@@ -1,0 +1,193 @@
+package app.keepasszero.pages
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import app.keepasszero.AppModel
+import app.keepasszero.R
+import app.keepasszero.VaultPage
+import app.keepasszero.core.Session
+import app.keepasszero.core.now
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.CustomIconInfo
+import app.keepasszero.ffi.Vault
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.ffi.oneTimeCodeSetup
+import app.keepasszero.ui.Words
+import app.keepasszero.ui.fileName
+import app.keepasszero.ui.readFile
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import java.net.URLEncoder
+
+/** The form for a new entry ([entryId] null) or an existing one. Lost on a lock, never written half done. */
+class EditPage(app: AppModel, session: Session, val entryId: String?, private val groupId: String) : VaultPage(app, session) {
+    private var original = EntryDraft()
+    var draft by mutableStateOf<EntryDraft?>(null)
+    var hasPasskey by mutableStateOf(false)
+        private set
+    var customIcons by mutableStateOf<List<CustomIconInfo>>(emptyList())
+        private set
+    var working by mutableStateOf(false)
+        private set
+    var asksToLeave by mutableStateOf(false)
+
+    val isDirty: Boolean get() = draft.let { it != null && it != original }
+    override val interceptsBack get() = isDirty || working
+
+    override fun onBack() {
+        if (!working) asksToLeave = true
+    }
+
+    init {
+        scope.launch {
+            val start = read(::load) ?: return@launch app.remove(this@EditPage)
+            original = start
+            draft = start
+        }
+        scope.launch { snapshotFlow { draft }.collectLatest { app.core.sessions.userActive() } }
+    }
+
+    override fun close() {
+        super.close()
+        original = EntryDraft()
+        draft = null
+    }
+
+    private fun load(vault: Vault): EntryDraft {
+        customIcons = vault.customIcons().filter { it.size > 0u }
+        if (entryId == null) return EntryDraft(userName = vault.databaseSettings().defaultUserName)
+        hasPasskey = vault.entry(entryId).hasPasskey
+        return read(vault, entryId)
+    }
+
+    private fun read(vault: Vault, id: String): EntryDraft {
+        val entry = vault.entry(id)
+        val values = entry.fields.filter { !isPasskeyField(it.name) && !isCodeField(it.name) }.associate { field ->
+            field.name to when {
+                !field.hasValue -> ""
+                else -> field.value ?: vault.reveal(id, field.name).let { bytes -> bytes.decodeToString().also { bytes.fill(0) } }
+            }
+        }
+        return EntryDraft(
+            title = values[TITLE].orEmpty(),
+            userName = values[USER_NAME].orEmpty(),
+            password = values[PASSWORD].orEmpty(),
+            url = values[URL].orEmpty(),
+            notes = values[NOTES].orEmpty(),
+            tags = entry.tags.joinToString(", "),
+            expiresAt = entry.expiresAt,
+            iconId = entry.iconId?.toInt() ?: 0,
+            customIconId = entry.customIconId,
+            fields = entry.fields.filter { isCustomField(it.name) }.map { FieldDraft(it.name, values[it.name].orEmpty(), it.`protected`) },
+            files = entry.attachments.map { FileDraft(it.name, it.size?.toLong()) },
+            codeFields = entry.fields.filter { isCodeField(it.name) }.map { it.name },
+        )
+    }
+
+    fun update(change: (EntryDraft) -> EntryDraft) {
+        draft = draft?.let(change)
+    }
+
+    fun addField() = update { it.copy(fields = it.fields + FieldDraft("", "", isProtected = false, isProtectionChosen = false)) }
+
+    fun setField(field: FieldDraft) = update { d -> d.copy(fields = d.fields.map { if (it.key == field.key) field else it }) }
+
+    fun removeField(field: FieldDraft) = update { d -> d.copy(fields = d.fields.filter { it.key != field.key }) }
+
+    /** Fields named like a secret are protected without being asked. */
+    fun nameField(field: FieldDraft, name: String) {
+        setField(field.copy(name = name))
+        if (field.isProtectionChosen || name.isBlank()) return
+        scope.launch {
+            val secret = read { it.shouldProtect(entryId ?: groupId, name) } ?: return@launch
+            draft?.fields?.firstOrNull { it.key == field.key && it.name == name && !it.isProtectionChosen }
+                ?.let { setField(it.copy(isProtected = secret)) }
+        }
+    }
+
+    fun addFile(context: Context, uri: Uri) {
+        scope.launch {
+            val name = fileName(context, uri).ifEmpty { "file" }
+            val data = readFile(context, uri, MAX_FILE)
+            when {
+                data == null -> app.problem = Words(R.string.file_not_added)
+                draft?.files?.any { it.name == name } == true -> app.problem = Words(R.string.file_exists)
+                else -> update { it.copy(files = it.files + FileDraft(name, data.size.toLong(), data)) }
+            }
+        }
+    }
+
+    /** Takes an `otpauth` link or the bare setup key many sites show as text. */
+    fun addCode(text: String) {
+        val key = text.filterNot { it.isWhitespace() || it == '-' }
+        val link = if (text.trim().startsWith("otpauth:", ignoreCase = true)) text.trim() else {
+            val label = URLEncoder.encode(draft?.title.orEmpty().ifEmpty { "KeePassZero" }, "UTF-8").replace("+", "%20")
+            "otpauth://totp/$label?secret=" + URLEncoder.encode(key.uppercase(), "UTF-8")
+        }
+        try {
+            oneTimeCodeSetup(link)
+            update { it.copy(codeLink = link) }
+        } catch (_: VaultException.Unsupported) {
+            app.problem = Words(R.string.link_unsupported)
+        } catch (_: VaultException) {
+            app.problem = Words(R.string.code_unreadable)
+        }
+    }
+
+    fun removeCode() = update { it.copy(codeLink = null, codeFields = emptyList()) }
+
+    private class ChangedElsewhere : Exception()
+
+    fun save() {
+        val new = draft ?: return
+        if (!isDirty) return app.remove(this)
+        if (!new.isValid || working) return
+        working = true
+        // A new entry starts empty; the user name filled in for it is a change too.
+        val changes = new.changes(if (entryId == null) EntryDraft() else original)
+        val link = new.codeLink
+        var created: String? = null
+        var isStale = false
+        scope.launch {
+            val done = app.change { vault ->
+                val id = entryId ?: vault.apply(Command.AddEntry(groupId), now()).createdId!!.also { created = it }
+                if (entryId != null) {
+                    // A merge may have changed the entry since the form opened. Never write over that unseen.
+                    val current = read(vault, entryId)
+                    isStale = new.touched(original).any { current.value(it) != original.value(it) }
+                    if (isStale) throw ChangedElsewhere()
+                }
+                buildList {
+                    if (changes.isNotEmpty()) add(Command.EditEntry(id, changes))
+                    if (link != null) add(Command.SetUpOneTimeCode(null, id, link))
+                }
+            }
+            working = false
+            if (done) {
+                app.remove(this@EditPage)
+                created?.let { app.push(EntryPage(app, session, it)) }
+                app.askForEntry()
+            } else {
+                app.problem = Words(if (isStale) R.string.entry_changed else R.string.change_refused)
+            }
+        }
+    }
+
+    fun discard() {
+        app.remove(this)
+        app.askForEntry()
+    }
+
+    @Composable
+    override fun Content() = EditScreen(this)
+
+    private companion object {
+        /** A phone copies an attachment several times in memory while it saves. */
+        const val MAX_FILE = 32 * 1024 * 1024
+    }
+}

@@ -2,6 +2,23 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_141809_1797945489 The Android app
+
+- A native Android app on the shared core (D34): opens, edits and saves databases through the
+  system picker, so also from OneDrive and other cloud apps on the phone; quick unlock,
+  automatic locking, backups and recovery; fills passwords and one-time codes; keeps passkeys.
+  Its scanner reads the passkey QR code of another device and hands it to Google Play
+  services, which phone cameras often do not. It has no internet permission.
+- Tests on emulators with Android 14, 16 and 16 with 16 KB pages: 72 for files and saving, 30
+  for filling and passkeys, 32 for the screens, all passing. Android 14 needed two fixes: it
+  blocked the page that saves a new login, and its check for passkey providers fails with a
+  system error, which crashed Settings.
+- `tools/android-relay.py` passed one file between Android, `kpz` and KeePassXC, with a save the
+  cloud lost and a conflict copy in between. No entry, attachment or value went missing. When
+  both sides changed one entry, the newer version wins and the other is in its history.
+- Not checked yet: a real phone, real cloud apps, a real fingerprint, Android 9 to 13.
+  See the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
+
 ## 2026-12-22_113811_1797935891 Files other apps can open again, and passkeys on iPhone
 
 - KeePassium refused databases saved by KeePassZero ("Unsupported KDF"). AES-KDF has two

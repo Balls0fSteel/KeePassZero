@@ -1,0 +1,41 @@
+# Android checks on a real phone
+
+Use **only disposable databases** until every part below passes, and keep another copy of each.
+What the emulators cover is in [android.md](work/android.md).
+
+## First: does this phone allow it?
+
+- [ ] **Settings → Autofill → Passkeys** opens a page where KeePassZero can be turned on. On
+  HyperOS look under "Additional services" too. Restart the phone: it is still on.
+- [ ] The same for filling passwords.
+
+## Files
+
+- [ ] Open a synthetic database from the phone's storage, change an entry, lock, unlock.
+- [ ] The same from **OneDrive**. Then check on the OneDrive website that the file is new, and
+  open it on a computer. Repeat with the other cloud apps you use.
+- [ ] Change one entry on the computer and another on the phone while the phone is offline.
+  Go online, open the app: both changes are in the file on both devices.
+- [ ] Restart the phone. The database still opens from the recent list without the picker.
+- [ ] Remove the app from the recent apps right after tapping Save. The change is there after
+  the next unlock.
+
+## Passkeys and filling
+
+- [ ] On the phone, create a passkey for a test account on `webauthn.io` in Chrome, choose
+  KeePassZero, and sign in with it. Repeat in Firefox.
+- [ ] On a computer without that passkey, choose "Use a phone or tablet" when creating one.
+  Scan the code with **Scan QR code** in KeePassZero. Android asks where to keep the passkey,
+  the site accepts it, and signing in the same way works.
+- [ ] The same code with the wrong things off: Bluetooth, then KeePassZero as a provider.
+  The scanner names the cause and opens the right page.
+- [ ] Fill a user name, password and one-time code in a browser and in an app, with the
+  database locked and unlocked. Save a new login from a browser.
+
+## Locking and screen
+
+- [ ] Turn on quick unlock. Unlock with a finger, after a restart too. Add another finger to
+  the phone: the app asks for the password again.
+- [ ] Switch the screen off and on: the database is locked. A copied password is gone from the
+  clipboard after 30 seconds, also when the app is in the background.
+- [ ] TalkBack reads every button. Largest text, dark theme and rotation keep everything usable.

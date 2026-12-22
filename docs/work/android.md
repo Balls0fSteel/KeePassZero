@@ -8,13 +8,16 @@ including one another device offers as a QR code (D34).
 
 - [ ] Opens, browses, searches, edits, creates and saves KDBX files through the system
       file picker, with local files, OneDrive and Nextcloud checked.
-- [ ] A save survives a killed app, a full disk, a provider that truncates, returns stale
+- [x] A save survives a killed app, a full disk, a provider that truncates, returns stale
       data or refuses writes, and a change made elsewhere meanwhile.
-- [ ] Quick unlock with a fingerprint or face, automatic locking, clipboard clearing.
-- [ ] Autofill for passwords and one-time codes in apps and browsers.
+- [ ] Quick unlock with a fingerprint or face (emulated finger only so far), automatic
+      locking, clipboard clearing.
+- [x] Autofill for passwords and one-time codes in apps and browsers.
 - [ ] Passkeys: create and sign in on the phone, and from a scanned QR code.
-- [ ] Tested on Android 9, 14 and 16, with 16 KB pages, and on a real phone.
-- [ ] Files edited in turn on Android, Mac, Windows and Linux stay complete.
+- [ ] Tested on Android 9, 14 and 16, with 16 KB pages, and on a real phone. (14, 16 and
+      16 KB pages done, on emulators.)
+- [x] Files edited in turn on Android and in desktop apps stay complete
+      (`tools/android-relay.py`, with `kpz` and KeePassXC).
 
 ## Shape
 
@@ -22,10 +25,12 @@ including one another device offers as a QR code (D34).
 |---|---|---|
 | Core | `tools/build-android.sh` builds `kpz-ffi` as `libkpz_ffi.so` and its Kotlin bindings | all format, crypto, merge and passkey work (D2) |
 | `:core` | `android/core` | bindings, file access, safe saving, session, quick unlock, settings; no UI |
-| `:app` | `android/app` | Compose screens, autofill, credential provider, scanner |
+| `:fill` | `android/fill` | autofill, password and passkey provider with their pages, QR scanner |
+| `:app` | `android/app` | Compose screens |
+| `:fillclient` | `android/fillclient` | login app the tests sign in from; never shipped |
 
 - Kotlin, Jetpack Compose, Material 3. Android 9 (API 28) and later; passkeys need Android 14.
-- No `INTERNET` permission, checked by a test on the merged manifest. QR codes are read by
+- No `INTERNET` permission, checked on the finished package by `tools/check-apk.sh`. QR codes are read by
   ZXing on the phone, not by a Google service.
 - Nothing secret in saved instance state, logs, crash text or the recents picture.
   `FLAG_SECURE` is on by default.
@@ -45,7 +50,26 @@ Android gives no atomic replace for a provider's file: a write truncates it firs
 
 A finished save means the provider has the bytes. Whether it uploaded them is up to it.
 
+The last version saved here is kept too. If the provider later shows a file without it, the
+next unlock merges it back in.
+
+## Known gaps
+
+- Not tried yet: a real phone, real cloud apps, a real fingerprint, TalkBack, Android 9 to 13.
+- An app's own login form matches only entries with an `androidapp://` address.
+- Edits typed but not saved are lost when the database locks.
+- An older version put back on purpose at the provider is merged with the newer one again.
+- Android 14 may not say whether KeePassZero is turned on for passkeys (its own check failed
+  with a system error on the emulator). Settings says so and the scanner goes ahead.
+
 ## Findings
+
+- **Android 14 blocks the "save login" page** when the system opens it for the app being
+  filled. The autofill service opens it itself on that version. Android 16 does not need this;
+  Android 15 is untested.
+- A password field that is turned off during the unlock loses the keyboard. Both unlock pages
+  give it back after a wrong password.
+- JNA brings libraries for processors our core is not built for; the package leaves them out.
 
 Research on 2026-12-22, not yet checked on a phone:
 

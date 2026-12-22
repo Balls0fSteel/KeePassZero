@@ -1,0 +1,340 @@
+package app.keepasszero
+
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import app.keepasszero.core.SaveState
+import app.keepasszero.ffi.CipherKind
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.KdfSettings
+import app.keepasszero.ffi.SearchOptions
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Changing a database through the screens, then reading the file without them. */
+class EditTest {
+    private val phone = Phone()
+
+    @Before
+    fun fresh() = phone.reset()
+
+    @After
+    fun tidy() = phone.reset()
+
+    private fun simple(fill: (app.keepasszero.ffi.Vault, String) -> Unit = { v, root ->
+        v.addEntry(root, mapOf("Title" to "Mail", "UserName" to "ann", "Password" to "first"))
+    }) = phone.create("Edits", "pw") { fill(it, it.info().rootGroupId) }
+
+    @Test
+    fun anEditIsSavedAndTheOldVersionKept() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "second one")
+        tap(R.string.save)
+        find(By.res("entry_page"))
+        find(By.textContains(text(R.string.saved)), Phone.LONG)
+        waitSaved()
+        inFile(file, "pw") {
+            val entry = it.titled("Mail")
+            assertEquals("second one", it.reveal(entry.id, "Password").decodeToString())
+            assertEquals("ann", entry.userName)
+            assertEquals("first", it.revealHistory(entry.id, 0u, "Password").decodeToString())
+        }
+        // And back again through the history page.
+        scrollAndTap(By.text(text(R.string.history)))
+        tap(By.res("version"))
+        tap(R.string.restore_version)
+        find(By.text(text(R.string.version_restored)))
+        waitSaved()
+        inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    @Test
+    fun aNewEntryWithAFieldACodeAndAGeneratedPassword() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        press(R.string.new_entry)
+        type("edit_title", "Shop")
+        press(R.string.generate_password)
+        val made = find(By.res("generated")).text
+        assertEquals(20, made.length)
+        scrollAndTap(By.text(text(R.string.use_password)))
+        scrollAndTap(By.text(text(R.string.code_type)))
+        find(field(R.string.code_link_or_key)).text = "gezd gnbv gy3t qojq"
+        tap(R.string.add)
+        find(By.text(text(R.string.code_new)))
+        scrollAndTap(By.text(text(R.string.add_field)))
+        type(R.string.field_name, "Security PIN")
+        type(R.string.field_value, "4711")
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        find(By.res("code"))
+        waitSaved()
+        inFile(file, "pw") {
+            val entry = it.entry(it.titled("Shop").id)
+            assertTrue(entry.hasOtp)
+            assertEquals(made, it.reveal(entry.id, "Password").decodeToString())
+            assertEquals("4711", it.reveal(entry.id, "Security PIN").decodeToString())
+        }
+    }
+
+    @Test
+    fun leavingAnEditAsksFirst() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_user", "bob")
+        press(R.string.cancel)
+        find(By.text(text(R.string.discard_title)))
+        tap(R.string.keep_editing)
+        find(By.text("bob"))
+        press(R.string.cancel)
+        tap(R.string.discard)
+        find(By.text("ann"))
+        inFile(file, "pw") { assertEquals("ann", it.titled("Mail").userName) }
+    }
+
+    @Test
+    fun deleteThenRestoreFromTheBin() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.more)
+        tap(R.string.delete)
+        find(By.res("entries"))
+        assertTrue(gone(By.res("entry").hasDescendant(By.text("Mail"))))
+        waitSaved()
+        inFile(file, "pw") { assertTrue(it.titled("Mail").inRecycleBin) }
+        tap(R.string.recycle_bin)
+        openEntry("Mail")
+        press(R.string.more)
+        tap(R.string.restore)
+        find(By.text(text(R.string.restore_to)))
+        tap(By.text("Edits"))
+        device.waitForIdle()
+        Thread.sleep(500)
+        waitSaved()
+        inFile(file, "pw") { assertFalse(it.titled("Mail").inRecycleBin) }
+    }
+
+    @Test
+    fun aPasskeyIsShownAndSurvivesAnEdit() = with(phone) {
+        val file = simple { vault, root ->
+            vault.apply(Command.CreatePasskey(root, null, "example.com", "ann@example.com", byteArrayOf(1, 2, 3)), AT)
+        }
+        fun parts() = inFile(file, "pw") { vault ->
+            val entry = vault.entry(vault.entries("", SearchOptions(hasPasskey = true)).single().id)
+            entry.fields.filter { it.name.startsWith("KPEX_PASSKEY_") }.associate { it.name to vault.reveal(entry.id, it.name).decodeToString() }
+        }
+        val before = parts()
+        open(file, "pw")
+        tap(By.res("entry"))
+        find(By.text(text(R.string.passkey_for, "ann@example.com", "example.com")))
+        assertFalse(has(By.textContains("KPEX"), 300))
+        press(R.string.edit)
+        type("edit_title", "Renamed")
+        tap(R.string.save)
+        find(By.text("Renamed"))
+        waitSaved()
+        assertEquals(before, parts())
+        inFile(file, "pw") { it.titled("Renamed") }
+        Unit
+    }
+
+    @Test
+    fun aFileThatCannotBeWrittenKeepsTheChangeAndTryAgainSavesIt() = with(phone) {
+        val file = simple()
+        val before = file.readBytes()
+        open(file, "pw")
+        file.setReadOnly()
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_user", "bob")
+        tap(R.string.save)
+        find(By.text(text(R.string.save_kept)), Phone.LONG)
+        assertTrue(session().saveState.value is SaveState.Pending)
+        assertArrayEquals(before, file.readBytes())
+        file.setWritable(true)
+        tap(R.string.try_again)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("bob", it.titled("Mail").userName) }
+    }
+
+    @Test
+    fun aChangeFromElsewhereIsMergedInByPullingDown() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        inFile(file, "pw") {
+            it.addEntry(it.info().rootGroupId, mapOf("Title" to "From the computer"))
+            file.writeBytes(it.save(app.keepasszero.ffi.SaveOptions(), null))
+        }
+        find(By.res("entries")).swipe(androidx.test.uiautomator.Direction.DOWN, 0.9f, 1500)
+        find(By.text("From the computer"), Phone.LONG)
+        Unit
+    }
+
+    @Test
+    fun anOldFormatIsConvertedOnlyAfterAYes() = with(phone) {
+        val file = fixture("k3_aeskdf6000_salsa20_pw.kdbx")
+        val before = file.readBytes()
+        open(file, "demopass")
+        press(R.string.new_entry)
+        type("edit_title", "Added")
+        tap(R.string.save)
+        find(By.text(text(R.string.upgrade_title)), Phone.LONG)
+        assertArrayEquals(before, file.readBytes())
+        tap(R.string.not_now)
+        find(By.text(text(R.string.failure_upgrade_needed)))
+        tap(R.string.upgrade)
+        tap(R.string.upgrade)
+        waitSaved()
+        inFile(file, "demopass") {
+            assertEquals(4u.toInt(), it.info().versionMajor.toInt())
+            it.titled("Added")
+        }
+        Unit
+    }
+
+    @Test
+    fun groupsAreMadeRenamedAndDeleted() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        fun name(menu: Int, name: String, done: Int) {
+            press(R.string.more)
+            tap(menu)
+            find(By.clazz("android.widget.EditText").focused(true).enabled(true).hasDescendant(By.text(text(R.string.name))), 2_000).text = name
+            tap(button(done))
+        }
+        name(R.string.new_group, "Travel", R.string.create)
+        tap(By.text("Travel"))
+        name(R.string.rename_group, "Trips", R.string.rename)
+        find(By.text("Trips"))
+        waitSaved()
+        press(R.string.more)
+        tap(R.string.delete_group)
+        tap(R.string.delete)
+        tap(R.string.recycle_bin)
+        find(By.text("Trips"))
+        press(R.string.more)
+        tap(R.string.empty_bin)
+        tap(R.string.empty_bin_confirm)
+        assertTrue(gone(By.text("Trips")))
+        waitSaved()
+        inFile(file, "pw") { vault -> assertTrue(vault.groups().none { it.name == "Trips" }) }
+    }
+
+    @Test
+    fun databaseSettingsAndTheMasterPasswordChange() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        press(R.string.more)
+        tap(R.string.database_settings)
+        find(By.text(text(R.string.name)))
+        type(R.string.default_user_name, "ann@example.com")
+        type(R.string.history_items, "4")
+        scrollTo(By.text(text(R.string.kdf)))
+        type(R.string.kdf_memory, "2")
+        find(By.text(text(R.string.kdf_low_memory)))
+        scrollAndTap(By.text(text(R.string.cipher)))
+        tap(By.text("AES-256"))
+        tap(R.string.save)
+        find(By.res("entries"), Phone.LONG)
+        waitSaved()
+        inFile(file, "pw") {
+            assertEquals("ann@example.com", it.databaseSettings().defaultUserName)
+            assertEquals(4, it.databaseSettings().historyMaxItems)
+            assertEquals(CipherKind.AES256, it.info().cipher)
+            assertEquals(2uL shl 20, (it.info().kdf as KdfSettings.Argon2id).memory)
+        }
+        press(R.string.more)
+        tap(R.string.database_settings)
+        scrollAndTap(By.text(text(R.string.change_key)))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        tap(button(R.string.change_key))
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        waitSaved()
+        inFile(file, "better one") { it.titled("Mail") }
+        assertNull(runCatching { inFile(file, "pw") { } }.getOrNull())
+    }
+
+    @Test
+    fun undoTakesTheLastChangeBack() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.more)
+        tap(R.string.delete)
+        find(By.text(text(R.string.recycle_bin)))
+        press(R.string.more)
+        tap(R.string.undo)
+        find(By.res("entry").hasDescendant(By.text("Mail")))
+        waitSaved()
+        inFile(file, "pw") { assertFalse(it.titled("Mail").inRecycleBin) }
+    }
+
+    /** Through the system's own file page, where cloud apps are too. */
+    @Test
+    fun aNewDatabaseIsMadeAndOpensAgain() = with(phone) {
+        start()
+        tap(R.string.new_database)
+        val name = "Made ${System.currentTimeMillis() % 1_000_000}"
+        type(R.string.name, name)
+        type(R.string.master_password, "a long enough one")
+        type(R.string.repeat_password, "a long enough one")
+        scrollAndTap(By.text(text(R.string.choose_place)))
+        // A stay in the system's page is no reason to lock or to lose what was typed.
+        tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
+        find(By.text(text(R.string.empty_database)), Phone.LONG)
+        press(R.string.new_entry)
+        type("edit_title", "First")
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        waitSaved()
+        press(R.string.lock)
+        unlock("a long enough one")
+        find(By.res("entry_page"), Phone.LONG)
+        find(By.text("First"))
+        shell("find /sdcard/Download -name Made*.kdbx -delete")
+        device.wait(Until.hasObject(By.res("entry_page")), 100)
+        Unit
+    }
+
+    /** What a save that was cut off leaves behind: the head of our file and nothing more. */
+    @Test
+    fun aHalfWrittenFileOpensFromTheBackupAndIsRepaired() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        press(R.string.lock)
+        file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
+        find(field(R.string.master_password))
+        unlock("pw")
+        find(By.text(text(R.string.save_repairs)), Phone.LONG)
+        find(By.res("entry").hasDescendant(By.text("Mail")))
+        tap(R.string.save_repair)
+        waitSaved()
+        inFile(file, "pw") { it.titled("Mail") }
+        Unit
+    }
+
+    @Test
+    fun aBackupCanBeSavedAsAFile() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        press(R.string.more)
+        tap(R.string.backups)
+        tap(By.res("backup"))
+        tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
+        find(By.text(text(R.string.file_saved)), Phone.LONG)
+        shell("find /sdcard/Download -name Edits*.kdbx -delete")
+        assertFalse(isLocked)
+    }
+}

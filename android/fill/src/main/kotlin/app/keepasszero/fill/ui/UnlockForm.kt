@@ -126,6 +126,10 @@ fun UnlockForm(
             focus.requestFocus()
         }
     }
+    // The field was off during the attempt and lost the keyboard.
+    LaunchedEffect(busy, failure) {
+        if (!busy && failure == Failure.WRONG_CREDENTIALS) focus.requestFocus()
+    }
 
     FormColumn(modifier) {
         Text(database.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)

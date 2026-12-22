@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_113811_1797935891
+Updated: 2026-12-22_141809_1797945489
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -46,6 +46,11 @@ Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especiall
 with two independent clients and actual OneDrive-generated conflicts.
 Mac 1.0 remains separate.
 
+**Android preview.** The [app](docs/ANDROID.md) opens, edits and saves through the system
+picker, fills logins and keeps passkeys, also from a scanned code (D34). It is tested on
+emulators only. Next: the [phone checks](docs/ANDROID-MANUAL-TESTS.md), OneDrive and the
+passkey code first. [State and gaps](docs/work/android.md).
+
 **Questions for the owner:**
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
@@ -54,6 +59,8 @@ Mac 1.0 remains separate.
    contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
    source. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
+0c. **Android:** the final app ID (it cannot change later) and where to publish: Google Play
+   needs a developer account; a download from GitHub does not.
 1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
    catch more; it needs a download. Wanted?
@@ -98,15 +105,9 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - **Mac search freeze:** fixed on 2026-12-22, but 1.0 (8) and earlier still have it. The
   next TestFlight build needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
-  one instead. Old ones were deleted on 2026-12-22. Delete new ones after use and keep
-  release archives in folders ending in `.noindex`.
-
+  one instead. Delete them after use and keep release archives in folders ending in `.noindex`.
 - Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.
   Lint each native UI on its target. The portable Windows tests run on Linux.
-
-- Investigate intermittent Windows browser pairing and named pipe timeouts in
-  full VM runs. All passed in isolation. See [results](docs/work/done/desktop-sessions.md).
-
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
   recurse, bounded by the 128-level group limit; a tree built by hand can still overflow
@@ -115,7 +116,6 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   against a KeePassXC YubiKey database (docs/work/m7-hwkey.md).
 - Browser: 12 protocol details are guesses until checked against the real extension
   (docs/work/m8-browser.md). `crypto_box` 0.9 adds a second `cipher` generation.
-
 - Merging stops for conflicting recycle bins, unsupported attachment references or
   extensions that cannot be preserved. Keep both files for manual resolution. Equal
   modification times favor the merge destination (disk on Windows).
@@ -125,12 +125,10 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   is unchecked (needs Windows or Mono).
 - Two copies that change one entry in the same second produce two versions with one
   time after a merge (a true tie; KeePassXC warns about such ties too).
-
 - Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
   URLs, browser-extension data, favourites (before M5/M6/M8), and the hardware-key
   challenge-response (before M7). One-time codes and references are verified.
-- Recheck unmaintained build/test dependencies before release. Local checkers
-  installed under the ignored `target/release-tools/bin` directory.
+- Recheck unmaintained build/test dependencies before release.
 - A cancelled Argon2 run finishes in the background before its key copy is wiped
   (documented limit). A search in the core cannot be cancelled (a lock makes the vault
   refuse further reads).

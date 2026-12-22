@@ -195,9 +195,24 @@ tools/               build-xcframework.sh, privacy-check.sh, githooks/
 docs/                this folder; docs/work/ for tasks in flight
 ```
 
-## Other platforms (later)
+## Android (D34)
+
+Gradle modules in `android/`, on `kpz-ffi` through UniFFI's Kotlin bindings and JNA:
+
+| Module | Job |
+|---|---|
+| `:core` | Files behind the system picker, safe saving with recovery, the open session, locking, quick unlock, settings, clipboard. No screens. Other modules see only `Api.kt`. |
+| `:fill` | Autofill service, passkey and password provider, their pages, the QR scanner. |
+| `:app` | The Compose screens. |
+| `:fillclient` | A login app the tests sign in from. Never shipped. |
+
+The app and the services share one process and one open session, so a lock closes both.
+`kpz-store` is not used: a provider's file has no atomic replace, see
+[safe saving through a provider](work/android.md#safe-saving-through-a-provider).
+
+## Other platforms
 
 The same core serves every platform. Frontends that are not Swift either use UniFFI's other
-bindings (Kotlin for Android) or link the Rust crates directly (a Rust GTK or Win32
+bindings or link the Rust crates directly (a Rust GTK or Win32
 frontend). `kpz-store` gives them the same safe-save
 behaviour the Apple platform layer has.

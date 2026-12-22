@@ -2,6 +2,7 @@ package app.keepasszero.fill
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import androidx.camera.core.ImageProxy
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -16,7 +17,6 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -102,13 +102,20 @@ class ScannerTest {
     @Test
     @SdkSuppress(minSdkVersion = 34)
     fun knowsWhenPasskeysAreNotTurnedOn() {
-        assertTrue(FillStatus.passkeysOn(phone.context))
+        val before = FillStatus.passkeysOn(phone.context)
+        // Android 14 may not say; nothing must stand in the way then.
+        if (Build.VERSION.SDK_INT > 34 || before != null) assertEquals(true, before)
         assertTrue(FillStatus.autofillOn(phone.context))
         phone.shell("settings put secure credential_service_primary com.example/.None")
         phone.shell("settings put secure credential_service com.example/.None")
         Thread.sleep(500)
-        assertFalse(FillStatus.passkeysOn(phone.context))
-        assertEquals(HandoffProblem.PROVIDER_OFF, PasskeyHandoff.problem(phone.context))
+        val on = FillStatus.passkeysOn(phone.context)
+        if (Build.VERSION.SDK_INT == 34 && on == null) {
+            assertNull(PasskeyHandoff.problem(phone.context).takeIf { it == HandoffProblem.PROVIDER_OFF })
+        } else {
+            assertEquals(false, on)
+            assertEquals(HandoffProblem.PROVIDER_OFF, PasskeyHandoff.problem(phone.context))
+        }
         val scanner = openScanner()
         InstrumentationRegistry.getInstrumentation().runOnMainSync { assertTrue(FillStatus.openPasskeySettings(scanner)) }
         phone.find(By.pkg("com.android.settings"))

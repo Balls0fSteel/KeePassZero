@@ -1,4 +1,358 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">KeePassZero</string>
+    <string name="app_name" translatable="false">KeePassZero</string>
+
+    <!-- Common words -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="save">Save</string>
+    <string name="save_as">Save as</string>
+    <string name="add">Add</string>
+    <string name="create">Create</string>
+    <string name="choose">Choose</string>
+    <string name="copy">Copy</string>
+    <string name="edit">Edit</string>
+    <string name="delete">Delete</string>
+    <string name="restore">Restore</string>
+    <string name="forget">Forget</string>
+    <string name="more">More</string>
+    <string name="more_for">More for %1$s</string>
+    <string name="name">Name</string>
+    <string name="never">Never</string>
+    <string name="not_now">Not now</string>
+    <string name="undo">Undo</string>
+    <string name="redo">Redo</string>
+    <string name="lock">Lock</string>
+    <string name="settings">Settings</string>
+    <string name="just_now">Just now</string>
+    <string name="at_once">At once</string>
+    <plurals name="seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <plurals name="minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="days">
+        <item quantity="one">%1$d day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+
+    <!-- Home -->
+    <string name="welcome_title">Your passwords, in your own file</string>
+    <string name="welcome_text">KeePassZero opens KeePass databases (.kdbx). It works without an account and without the internet.</string>
+    <string name="open_hint">OneDrive and other cloud apps on this phone appear in the file picker.</string>
+    <string name="open_database">Open database</string>
+    <string name="new_database">New database</string>
+    <string name="scan_code">Scan QR code</string>
+    <string name="recent_databases">Recent databases</string>
+    <string name="provider_and_time">%1$s, %2$s</string>
+    <string name="forget_database">Remove from list</string>
+    <string name="forget_title">Remove this database from the list?</string>
+    <string name="forget_text">The file stays where it is. Quick unlock for it is turned off.</string>
+    <string name="no_file_picker">This device has no app to choose files with.</string>
+    <string name="link_waits">Open a database to add the one-time code.</string>
+    <string name="link_waits_for">Open a database to add the one-time code for %1$s.</string>
+
+    <!-- New database -->
+    <string name="new_name_default">Passwords</string>
+    <string name="master_password">Master password</string>
+    <string name="repeat_password">Repeat password</string>
+    <string name="passwords_differ">The two passwords are not the same.</string>
+    <string name="master_password_hint">Nobody can reset this password. Keep a copy in a safe place.</string>
+    <string name="key_file">Key file</string>
+    <string name="key_file_none">None. Tap to choose one.</string>
+    <string name="key_file_chosen">Chosen</string>
+    <string name="key_file_remove">Remove key file</string>
+    <string name="key_file_remember">Remember this key file</string>
+    <string name="key_file_hint">Optional. With a key file you need both the password and that exact file to open the database.</string>
+    <string name="choose_place">Choose where to save</string>
+    <string name="new_database_hint">The database is encrypted with ChaCha20 and Argon2id.</string>
+    <plurals name="strength_line">
+        <item quantity="one">%1$s, about %2$d bit</item>
+        <item quantity="other">%1$s, about %2$d bits</item>
+    </plurals>
+    <string name="strength_very_weak">Very weak</string>
+    <string name="strength_weak">Weak</string>
+    <string name="strength_fair">Fair</string>
+    <string name="strength_strong">Strong</string>
+    <string name="strength_very_strong">Very strong</string>
+
+    <!-- Unlock -->
+    <string name="unlock">Unlock</string>
+    <string name="unlocking">Unlocking…</string>
+    <string name="unlock_quick">Use fingerprint or face</string>
+    <string name="pick_again">Choose the file again</string>
+    <string name="recovered">Changes from this phone were missing in the file and have been put back.</string>
+    <string name="show_field">Show %1$s</string>
+    <string name="hide_field">Hide %1$s</string>
+    <string name="hidden_value">Hidden</string>
+
+    <!-- What went wrong and what to do -->
+    <string name="failure_wrong_credentials">Wrong password or key file. Check both and try again.</string>
+    <string name="failure_not_a_database">This file is not a KeePass database. Choose a .kdbx file.</string>
+    <string name="failure_damaged">This file is damaged or incomplete. Check that your cloud app has finished downloading it, or restore a backup.</string>
+    <string name="failure_unsupported">This database uses a feature that KeePassZero does not support, such as a hardware key.</string>
+    <string name="failure_too_large">This database is too large, or asks for more memory than this phone can give.</string>
+    <string name="failure_unusual_cost">This database asks for unusually much memory or work to unlock. If the file came from someone else, it may be made to freeze your phone. Go on only if you know this file.</string>
+    <string name="unusual_title">Unlock this database?</string>
+    <string name="unusual_go_on">Unlock anyway</string>
+    <string name="failure_bad_key_file">The key file cannot be read or is not valid. Choose it again.</string>
+    <string name="failure_no_access">KeePassZero may no longer use this file. Choose it again.</string>
+    <string name="failure_file_missing">The file is not there. It may have been moved or deleted. Choose it again.</string>
+    <string name="failure_offline">The app that holds this file cannot reach it now. Check the internet connection and try again.</string>
+    <string name="failure_read_only">This file cannot be changed here. Check its permissions in the app that holds it.</string>
+    <string name="failure_no_space">There is not enough free space to save. Free some space and try again.</string>
+    <string name="failure_write_not_kept">The app that holds this file did not keep the changes. Try again in a moment.</string>
+    <string name="failure_conflict">The file now holds another version that cannot be merged. Keep both files and compare them on a computer.</string>
+    <string name="failure_upgrade_needed">This database has the old KDBX 3.1 format. It must be upgraded before changes can be saved.</string>
+    <string name="failure_locked">The database is locked. Unlock it to go on.</string>
+    <string name="failure_cancelled">Cancelled.</string>
+    <string name="failure_internal">Something went wrong. Try again.</string>
+    <string name="change_refused">The change could not be made. Nothing was changed.</string>
+    <string name="finish_edit_first">Save or discard the entry you are editing first.</string>
+    <string name="edit_lost">The database locked while you were editing. The text you had not saved is gone.</string>
+
+    <!-- Saving -->
+    <string name="saving">Saving…</string>
+    <string name="save_nothing">No changes to save</string>
+    <string name="saved">Saved</string>
+    <string name="saved_to">Saved and handed to %1$s</string>
+    <string name="save_kept">Your changes are kept, encrypted, on this phone.</string>
+    <string name="save_repairs">The file is damaged, probably by a save that was cut off. You see the last good version. Save to repair the file.</string>
+    <string name="save_repair">Save and repair</string>
+    <string name="file_not_empty">This file already holds something and was not replaced. Choose a new name.</string>
+    <string name="try_again">Try again</string>
+    <string name="upgrade">Upgrade and save</string>
+    <string name="upgrade_title">Save in the newer format?</string>
+    <string name="upgrade_text">This database has the old KDBX 3.1 format. KeePassZero saves KDBX 4.1. Very old KeePass apps may not open it any more. The old file is kept as a backup on this phone.</string>
+    <string name="merged">Changes from the file were added.</string>
+
+    <!-- Browsing -->
+    <string name="close_database">Close database</string>
+    <string name="search_entries">Search entries</string>
+    <string name="clear_search">Clear search</string>
+    <string name="all_entries">All entries</string>
+    <string name="one_time_codes">One-time codes</string>
+    <string name="passkeys">Passkeys</string>
+    <string name="expiring">Expiring</string>
+    <string name="recycle_bin">Recycle bin</string>
+    <string name="untitled">Untitled</string>
+    <string name="has_code">Has a one-time code</string>
+    <string name="has_passkey">Has a passkey</string>
+    <string name="expired">Expired</string>
+    <string name="nothing_found">No entries found.</string>
+    <string name="empty_list">Nothing here.</string>
+    <string name="empty_database">This database is empty. Tap + to add your first entry.</string>
+    <string name="no_entry_chosen">Choose an entry</string>
+    <string name="new_group">New group</string>
+    <string name="rename_group">Rename group</string>
+    <string name="rename">Rename</string>
+    <string name="move_group">Move group</string>
+    <string name="move_to">Move to</string>
+    <string name="delete_group">Delete group</string>
+    <string name="delete_group_text">The group and everything in it goes to the recycle bin. If the recycle bin is off, it is deleted for good.</string>
+    <string name="delete_group_forever">The group and everything in it is deleted for good.</string>
+    <string name="empty_bin">Empty recycle bin</string>
+    <string name="empty_bin_text">Everything in the recycle bin is deleted for good.</string>
+    <string name="empty_bin_confirm">Empty</string>
+
+    <!-- One entry -->
+    <string name="entry">Entry</string>
+    <string name="title">Title</string>
+    <string name="user_name">User name</string>
+    <string name="password">Password</string>
+    <string name="address">Website</string>
+    <string name="notes">Notes</string>
+    <string name="tags">Tags</string>
+    <string name="attachments">Attachments</string>
+    <string name="passkey">Passkey</string>
+    <string name="passkey_for">%1$s at %2$s</string>
+    <string name="one_time_code">One-time code</string>
+    <string name="code_changes">Changes in %1$d s</string>
+    <string name="copy_field">Copy %1$s</string>
+    <string name="copied">%1$s copied.</string>
+    <string name="copied_clears">%1$s copied. Cleared in %2$d s.</string>
+    <string name="open_address">Open website</string>
+    <string name="no_browser">No app on this phone opens this address.</string>
+    <string name="attachment_damaged">Damaged</string>
+    <string name="file_saved">File saved.</string>
+    <string name="file_not_saved">The file could not be saved. Try another place.</string>
+    <string name="expired_on">Expired on %1$s</string>
+    <string name="expires_on">Expires on %1$s</string>
+    <string name="modified_on">Changed on %1$s</string>
+    <string name="created_on">Created on %1$s</string>
+    <string name="move_entry">Move</string>
+    <string name="restore_to">Restore to</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="delete_forever">Delete for good</string>
+    <string name="delete_entry_text">This entry and its history are deleted for good.</string>
+    <string name="moved_to_bin">Moved to the recycle bin.</string>
+
+    <!-- History -->
+    <string name="history">Earlier versions</string>
+    <string name="history_count">Versions kept: %1$d</string>
+    <string name="no_history">No earlier versions.</string>
+    <string name="unknown_time">Unknown time</string>
+    <string name="field_changed">changed since</string>
+    <string name="field_gone">removed since</string>
+    <string name="restore_version">Restore this version</string>
+    <string name="version_restored">Version restored. The entry as it was is now an earlier version.</string>
+    <string name="delete_version">Delete this version</string>
+    <string name="delete_version_text">This earlier version is deleted. The entry itself stays.</string>
+    <string name="version_deleted">Version deleted.</string>
+
+    <!-- Editing -->
+    <string name="new_entry">New entry</string>
+    <string name="edit_entry">Edit entry</string>
+    <string name="change_icon">Change icon</string>
+    <string name="custom_icon">Custom icon</string>
+    <string name="icon_number">Icon %1$d</string>
+    <string name="tags_hint">Separate tags with commas.</string>
+    <string name="discard_title">Discard your changes?</string>
+    <string name="discard_text">What you changed on this page is not saved.</string>
+    <string name="discard">Discard</string>
+    <string name="keep_editing">Keep editing</string>
+    <string name="entry_changed">This entry changed in the file while you were editing it. Copy what you need from here, discard, and edit the entry again.</string>
+    <string name="passkey_kept">Stays as it is when you save.</string>
+    <string name="code_set">Set up</string>
+    <string name="code_new">New code, stored when you save</string>
+    <string name="code_remove">Remove one-time code</string>
+    <string name="code_type">Type a key</string>
+    <string name="code_link_or_key">Setup key or link</string>
+    <string name="code_type_hint">Enter the setup key that the website shows next to its QR code, or an otpauth:// link.</string>
+    <string name="code_unreadable">This is not a readable setup key. Check it and try again.</string>
+    <string name="custom_fields">More fields</string>
+    <string name="add_field">Add field</string>
+    <string name="field_name">Field name</string>
+    <string name="field_value">Value</string>
+    <string name="field_protect">Hide this value</string>
+    <string name="remove_field">Remove field %1$s</string>
+    <string name="field_no_name">Give this field a name.</string>
+    <string name="field_same_name">Another field has this name.</string>
+    <string name="field_reserved_name">KeePass uses this name itself. Choose another.</string>
+    <string name="add_file">Add file</string>
+    <string name="remove_file">Remove file %1$s</string>
+    <string name="file_not_added">The file could not be added. It cannot be read or is larger than 32 MB.</string>
+    <string name="file_exists">This entry already has a file with this name.</string>
+    <string name="expiry">Expiry</string>
+    <string name="never_expires">Never expires</string>
+    <string name="expiry_hint">Tap to choose a day.</string>
+    <string name="expiry_remove">Remove expiry</string>
+
+    <!-- Password generator -->
+    <string name="generate_password">Generate password</string>
+    <string name="generate_again">Generate another</string>
+    <string name="generator_impossible">These choices leave no characters.</string>
+    <string name="characters">Characters</string>
+    <string name="passphrase">Words</string>
+    <string name="length_count">Length: %1$d</string>
+    <plurals name="word_count">
+        <item quantity="one">%1$d word</item>
+        <item quantity="other">%1$d words</item>
+    </plurals>
+    <string name="lower">Small letters</string>
+    <string name="upper">Capital letters</string>
+    <string name="digits">Digits</string>
+    <string name="symbols">Symbols</string>
+    <string name="no_lookalikes">Avoid lookalikes</string>
+    <string name="no_lookalikes_hint">Leaves out letters and digits that look the same, such as O and 0.</string>
+    <string name="leave_out">Never use these characters</string>
+    <string name="separator">Between the words</string>
+    <string name="capitals">Start words with capitals</string>
+    <string name="add_digit">Add a digit</string>
+    <string name="use_password">Use this password</string>
+
+    <!-- One-time-code links -->
+    <string name="set_up_code">Set up code</string>
+    <string name="choose_entry">Choose the entry you sign in with, or make a new one.</string>
+    <string name="suggested">Suggested</string>
+    <string name="entries">Entries</string>
+    <string name="add_code">Add code</string>
+    <string name="replace_code">Replace code</string>
+    <string name="code_replaces">This entry already has a one-time code. The new one replaces it.</string>
+    <string name="link_unsupported">This link sets up a kind of one-time code that KeePassZero does not support.</string>
+    <string name="link_unreadable">This link does not hold a readable one-time code.</string>
+
+    <!-- Database settings -->
+    <string name="database_settings">Database settings</string>
+    <string name="description">Description</string>
+    <string name="default_user_name">User name for new entries</string>
+    <string name="bin_and_history">Recycle bin and earlier versions</string>
+    <string name="use_recycle_bin">Use the recycle bin</string>
+    <string name="use_recycle_bin_hint">Deleted entries stay there until you empty it.</string>
+    <string name="history_items">Earlier versions per entry</string>
+    <string name="history_size">Size of earlier versions per entry (MB)</string>
+    <string name="no_limit_hint">Leave a number empty for no limit.</string>
+    <string name="protection">Protection</string>
+    <string name="change_key">Change master password</string>
+    <string name="change_key_hint">Also sets or removes the key file.</string>
+    <string name="new_master_password">New master password</string>
+    <string name="change_key_text">The new password and key file replace the old ones. Backups on this phone still open with the old ones.</string>
+    <string name="key_changed">Master password changed.</string>
+    <string name="key_changed_quick">Master password changed. Quick unlock is off for this database; turn it on again in the menu.</string>
+    <string name="kdf">Key derivation</string>
+    <string name="kdf_argon2id">Argon2id (recommended)</string>
+    <string name="kdf_hint">Makes guessing the master password slow. Argon2id with 64 MB and 2 passes suits phones and computers. More takes longer at every unlock and save.</string>
+    <string name="kdf_memory">Memory (MB)</string>
+    <string name="kdf_iterations">Passes</string>
+    <string name="kdf_lanes">Threads</string>
+    <string name="kdf_rounds">Rounds</string>
+    <string name="kdf_out_of_range">Use 1 to 1024 MB, 1 to 100 passes, 1 to 64 threads, or up to 1,000,000,000 rounds.</string>
+    <string name="kdf_low_memory">This is weak: use at least 32 MB of memory.</string>
+    <string name="kdf_few_iterations">This is weak: use at least 2 passes.</string>
+    <string name="kdf_few_rounds">This is weak: use Argon2id, or at least 100,000 rounds.</string>
+    <string name="cipher">Encryption</string>
+    <plurals name="format_line">
+        <item quantity="one">Format %1$s, %2$d entry</item>
+        <item quantity="other">Format %1$s, %2$d entries</item>
+    </plurals>
+
+    <!-- Backups -->
+    <string name="backups">Backups</string>
+    <string name="backups_hint">Before each save the file is kept here as it was, encrypted with the master password it had. Tap a backup to save a copy, then open that copy.</string>
+    <string name="backup_unsaved">%1$s, with changes the file does not have</string>
+    <string name="no_backups">No backups yet.</string>
+
+    <!-- Settings -->
+    <string name="locking">Locking</string>
+    <string name="lock_after">Lock after leaving the app</string>
+    <string name="lock_idle">Lock when not used for</string>
+    <string name="lock_hint">The database always locks when the screen goes off.</string>
+    <string name="quick_unlock">Quick unlock</string>
+    <string name="quick_unavailable">Set up a fingerprint or a secure face unlock in the phone settings to use this.</string>
+    <string name="quick_needs_open">Open a database to turn quick unlock on or off for it.</string>
+    <string name="quick_for">Fingerprint or face for %1$s</string>
+    <string name="quick_hint">Anyone whose fingerprint or face this phone accepts can then open it.</string>
+    <string name="quick_days">Ask for the password after</string>
+    <string name="quick_turn_on">Turn on quick unlock</string>
+    <string name="quick_turn_off">Turn off quick unlock</string>
+    <string name="quick_is_on">Quick unlock is on for this database.</string>
+    <string name="quick_gone">Quick unlock is off because the fingerprints or faces on this phone changed, or its time is over. Enter the master password.</string>
+    <string name="quick_not_on">Quick unlock was not turned on.</string>
+    <string name="autofill">Autofill</string>
+    <string name="autofill_passwords">Fill passwords in apps and browsers</string>
+    <string name="service_on">On</string>
+    <string name="service_off">Off. Tap to choose KeePassZero in the phone settings.</string>
+    <string name="service_unknown">The phone does not say. Tap to look in its settings.</string>
+    <string name="service_page_missing">The page did not open. Search for “passwords” in the Settings app and turn on KeePassZero there. On Xiaomi, Redmi and POCO phones, look under Passwords &amp; accounts or Autofill service, then Additional services.</string>
+    <string name="autofill_unsupported">This phone does not offer it.</string>
+    <string name="passkeys_unsupported">Needs Android 14 or later.</string>
+    <string name="privacy">Privacy</string>
+    <string name="clear_clipboard">Clear copied passwords after</string>
+    <string name="block_screenshots">Block screenshots</string>
+    <string name="block_screenshots_hint">Also hides the app in screen recordings.</string>
+    <string name="remember_databases">Remember databases</string>
+    <string name="remember_databases_hint">Needed for quick unlock and autofill.</string>
+    <string name="remember_off_title">Forget all databases?</string>
+    <string name="remember_off_text">The list is emptied and quick unlock is turned off. The files stay where they are.</string>
+    <string name="no_network">KeePassZero has no permission to use the internet. Your cloud app moves the file, not KeePassZero.</string>
+    <string name="backup_count">Backups per database</string>
+    <string name="backup_count_hint">Backups are encrypted and stay on this phone.</string>
+    <string name="about">About</string>
+    <string name="version">Version %1$s</string>
+    <string name="notices">Licences</string>
+    <string name="notices_hint">KeePassZero and the software it uses</string>
 </resources>

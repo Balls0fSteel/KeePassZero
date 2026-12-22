@@ -19,16 +19,29 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        // JNA brings more; without our core for them the app must not install there.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+    val key = local.getProperty("kpz.storeFile")?.let {
+        signingConfigs.create("owner") {
+            storeFile = rootProject.file(it)
+            storePassword = local.getProperty("kpz.storePassword")
+            keyAlias = local.getProperty("kpz.keyAlias")
+            keyPassword = local.getProperty("kpz.keyPassword")
+        }
     }
     buildTypes {
         release {
+            signingConfig = key
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
     buildFeatures { compose = true }
+    // The synthetic databases every platform tests with.
+    sourceSets.getByName("androidTest").assets.directories.add("../../tests/fixtures")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -40,8 +53,30 @@ android {
     }
 }
 
+/** Puts the repository's third-party notices into the app, where their licences ask for them. */
+abstract class PackNotices : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val notices: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun pack() {
+        notices.get().asFile.copyTo(assets.file("notices.md").get().asFile, overwrite = true)
+    }
+}
+
+val packNotices = tasks.register<PackNotices>("packNotices") {
+    notices.set(rootProject.file("../THIRD-PARTY-NOTICES.md"))
+}
+
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(packNotices, PackNotices::assets) }
+
 dependencies {
     implementation(project(":core"))
+    implementation(project(":fill"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
@@ -52,16 +87,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.lifecycle.process)
     implementation(libs.core.ktx)
-    implementation(libs.credentials)
-    implementation(libs.autofill)
-    implementation(libs.camera.camera2)
-    implementation(libs.camera.lifecycle)
-    implementation(libs.camera.view)
-    implementation(libs.zxing)
     testImplementation(libs.junit)
-    androidTestImplementation(platform(libs.compose.bom))
-    androidTestImplementation(libs.compose.ui.test)
-    debugImplementation(libs.compose.ui.test.manifest)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.uiautomator)

@@ -29,13 +29,18 @@ object FillStatus {
     fun autofillOn(context: Context): Boolean =
         context.getSystemService(AutofillManager::class.java)?.hasEnabledAutofillServices() == true
 
-    /** KeePassZero is turned on as a place for passkeys and passwords. */
-    fun passkeysOn(context: Context): Boolean {
+    /**
+     * KeePassZero is turned on as a place for passkeys and passwords. Null: the phone does not
+     * say. Android 14's own check was seen to fail with an error inside the system.
+     */
+    fun passkeysOn(context: Context): Boolean? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
-        val manager = context.getSystemService(android.credentials.CredentialManager::class.java)
-        return manager?.isEnabledCredentialProviderService(
-            ComponentName(context, LoginProviderService::class.java),
-        ) == true
+        val manager = context.getSystemService(android.credentials.CredentialManager::class.java) ?: return false
+        return try {
+            manager.isEnabledCredentialProviderService(ComponentName(context, LoginProviderService::class.java))
+        } catch (_: RuntimeException) {
+            null
+        }
     }
 
     fun bluetoothOn(context: Context): Boolean =

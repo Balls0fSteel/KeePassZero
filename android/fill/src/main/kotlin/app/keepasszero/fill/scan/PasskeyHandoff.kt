@@ -18,7 +18,7 @@ internal object PasskeyHandoff {
 
     fun problem(context: Context): HandoffProblem? = when {
         !FillStatus.passkeysSupported -> HandoffProblem.OLD_ANDROID
-        !FillStatus.passkeysOn(context) -> HandoffProblem.PROVIDER_OFF
+        FillStatus.passkeysOn(context) == false -> HandoffProblem.PROVIDER_OFF
         !FillStatus.bluetoothOn(context) -> HandoffProblem.BLUETOOTH_OFF
         else -> null
     }

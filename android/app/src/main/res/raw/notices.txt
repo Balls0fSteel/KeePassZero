@@ -1,0 +1,4 @@
+KeePassZero
+Copyright (c) 2026 Balls0fSteel. Licensed under the PolyForm Noncommercial License 1.0.0. The source code and the licence text are on GitHub: github.com/Balls0fSteel/KeePassZero
+
+The rest of this page lists the software of others in all KeePassZero apps, with its licences. The parts in this app are those marked "every artifact" and those under "Android app".

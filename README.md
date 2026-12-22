@@ -24,6 +24,10 @@ The [Windows desktop preview](docs/WINDOWS.md) edits KDBX entries with verified 
 It reconciles changes on unlock and monitors the open file and recognized conflict copies.
 Use a synthetic copy while testing. The Windows target is opt-in.
 
+The [Android preview](docs/ANDROID.md) opens and edits databases from the phone or a cloud
+app such as OneDrive, fills passwords and codes, keeps passkeys and scans the passkey QR
+codes other devices show. There is no download yet: build it from source.
+
 The [Linux GTK 4 preview](docs/LINUX.md) edits existing databases with verified saves,
 encrypted backups and recovery. Both GTK and the terminal editor
 [merge late changes and recognized Nextcloud and OneDrive conflict copies](docs/LINUX.md#automatic-merging-and-onedrive)
@@ -53,7 +57,7 @@ a keyboard editor in one static executable for each architecture. Use
 
 ## Roadmap
 
-The Mac app and the iPhone, Windows and Linux previews share a Rust core. See
+The Mac app and the iPhone, Android, Windows and Linux previews share a Rust core. See
 [docs/ROADMAP.md](docs/ROADMAP.md) for the milestones and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together.
 

@@ -91,6 +91,29 @@ jobs:
           app="$RUNNER_TEMP/KeePassZero.xcarchive/Products/Applications/KeePassZero.app"
           tools/check-mac-bundle.sh --local "$app"
 
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install pinned Rust toolchain and Android targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the core and its Kotlin bindings
+        run: nice -n 19 tools/build-android.sh
+      - name: Test, lint and build
+        working-directory: android
+        run: nice -n 19 ./gradlew testDebugUnitTest lintRelease assembleRelease assembleDebugAndroidTest
+      - name: Check the package
+        run: tools/check-apk.sh target/android/app/outputs/apk/release/app-release-unsigned.apk
+
   test:
     name: fmt, clippy, tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

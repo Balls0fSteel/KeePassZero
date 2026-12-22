@@ -315,6 +315,30 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   already under way still completes, so the file may hold a passkey the site never heard
   of. It is an ordinary entry the user can see and delete in the app; nothing marks it.
 
+## Android (D34)
+
+- **Network:** no `INTERNET` permission. `tools/check-apk.sh` checks the finished package,
+  because a library can add permissions.
+- **Files:** a database asks for its key derivation work before any of it is done; an unusual
+  cost needs the user's yes, also for a merge. Backups, the last saved version and unsaved
+  changes lie encrypted in private storage and are left out of the phone's backup.
+- **Quick unlock** seals the material (D20) with an RSA key pair in the Android Keystore, in
+  its own chip where there is one. Saving uses the public half without asking; opening needs a
+  strong biometric every time. A new fingerprint destroys the key.
+- **Passkeys and filling:** a site's name counts only from a browser on Google's list with the
+  right certificate. Any other app speaks for itself, and its passkey use is confirmed by name.
+  Suggestions carry no password; it is read after the tap, from an unlocked database.
+  A site hears of a new passkey only after the file was written and read back.
+- **QR codes** are untrusted: only `FIDO:/` with digits and `otpauth:` get through. The first
+  goes to Google Play services by name, so no other app can receive it.
+- **Screen:** no screenshots or recents picture by default, no windows drawn over the pages that
+  fill or unlock. The app's own fields are closed to autofill services and keyboards are asked
+  not to learn.
+- **Limits:** Kotlin strings cannot be wiped, so shown and typed values stay in memory until
+  the runtime reuses it. Android hides the clipboard from apps in the background, so clearing
+  it then can also remove something copied later elsewhere. A frozen process may be wiped late,
+  but it locks before it shows anything.
+
 ## One-time-code setup links (D32)
 
 - Any web page or app can open an `otpauth://` link, so it is untrusted input. The core

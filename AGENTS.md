@@ -31,6 +31,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0-M9 with "done" criteria |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Open design items and post-1.0 ideas |
 | [docs/WEBSITE.md](docs/WEBSITE.md) | The GitHub Pages website in `site/`: build, preview, owner setup |
+| [docs/ANDROID.md](docs/ANDROID.md) | The Android app: use, build, test (and [phone checks](docs/ANDROID-MANUAL-TESTS.md)) |
 | [docs/WINDOWS-GUIDE.md](docs/WINDOWS-GUIDE.md) | User guide to the Windows app (and [docs/MAC-GUIDE.md](docs/MAC-GUIDE.md) for the Mac) |
 
 ## Hard rules
@@ -88,6 +89,11 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   `KPZUI` writes PNGs there (default: a folder in the temporary directory); see
   `Tests/KPZUITests/Support/Snapshot.swift` (`.hostingView` mode for List, Table and split
   views). An app that must show a window starts with `open -g` and is quit afterwards.
+- Android preview: [docs/ANDROID.md](docs/ANDROID.md) has the build and test commands
+  (`tools/build-android.sh`, `android/gradlew`, `tools/android-emulator.sh`,
+  `tools/android-test.sh`, `tools/android-relay.py`, `tools/check-apk.sh`). The library and
+  its Kotlin bindings are not tracked. The app ID and signing key live only in the untracked
+  `android/local.properties`.
 - Windows preview: [docs/WINDOWS.md](docs/WINDOWS.md). The optional
   `windows-ui` feature builds `keepasszero-windows` inside the FFI package.
   Its Win32 calls stay in the binary. Native control tests need a logged-in desktop.

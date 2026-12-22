@@ -1,0 +1,109 @@
+// Entering and rating passwords.
+
+package app.keepasszero.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import app.keepasszero.R
+import app.keepasszero.ffi.StrengthEstimate
+import app.keepasszero.ffi.StrengthRating
+import app.keepasszero.ffi.estimateStrength
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.nio.CharBuffer
+
+/** The text as UTF-8, without a String in between. The caller wipes the result. */
+fun utf8(text: CharSequence): ByteArray {
+    val buffer = Charsets.UTF_8.encode(CharBuffer.wrap(text))
+    val bytes = ByteArray(buffer.remaining())
+    buffer.get(bytes)
+    buffer.array().fill(0)
+    return bytes
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+fun TextFieldState.wipe() {
+    clearText()
+    undoState.clearHistory()
+}
+
+/** A master password. Typing is hidden until the eye is tapped. */
+@Composable
+fun MasterPasswordField(
+    state: TextFieldState, label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
+    error: String? = null, imeAction: ImeAction = ImeAction.Next, onAction: KeyboardActionHandler? = null,
+) {
+    var shown by remember { mutableStateOf(false) }
+    OutlinedSecureTextField(
+        state, modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, isError = error != null,
+        supportingText = error?.let { { Text(it) } },
+        textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = imeAction),
+        onKeyboardAction = onAction,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+        trailingIcon = { RevealAction(shown, label) { shown = !shown } },
+    )
+}
+
+@Composable
+fun RevealAction(shown: Boolean, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) = IconAction(
+    if (shown) R.drawable.ic_hide else R.drawable.ic_show,
+    stringResource(if (shown) R.string.hide_field else R.string.show_field, label), modifier, onClick = onClick,
+)
+
+val hidden: VisualTransformation = PasswordVisualTransformation()
+
+/** A bar and a word for how hard [password] is to guess. Shows nothing for an empty one. */
+@Composable
+fun StrengthLine(password: CharSequence, modifier: Modifier = Modifier) {
+    val estimate by produceState<StrengthEstimate?>(null, password.toString()) {
+        value = if (password.isEmpty()) null else withContext(Dispatchers.Default) {
+            val bytes = utf8(password)
+            estimateStrength(bytes).also { bytes.fill(0) }
+        }
+    }
+    estimate?.let { StrengthBar(it, modifier) }
+}
+
+@Composable
+fun StrengthBar(estimate: StrengthEstimate, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth()) {
+    val color = when (estimate.rating) {
+        StrengthRating.VERY_WEAK, StrengthRating.WEAK -> MaterialTheme.colorScheme.error
+        StrengthRating.FAIR -> MaterialTheme.colorScheme.secondary
+        StrengthRating.STRONG, StrengthRating.VERY_STRONG -> MaterialTheme.colorScheme.primary
+    }
+    LinearProgressIndicator(
+        progress = { (estimate.bits / 128).coerceIn(0.03, 1.0).toFloat() },
+        Modifier.fillMaxWidth().padding(vertical = 4.dp), color = color,
+    )
+    Text(
+        pluralStringResource(R.plurals.strength_line, estimate.bits.toInt(), stringResource(estimate.rating.words()), estimate.bits.toInt()),
+        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+    )
+}

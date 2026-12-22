@@ -73,7 +73,9 @@ without one.
   and Android. [Windows](WINDOWS.md) reconciles copies on unlock and while open.
   Independent provider trials and localized naming patterns remain open.
 - **Apple Watch and Vision** only if there is a clear use.
-- **Android app.** There is none yet. The owner wants the passkey QR flow (D33) there too.
-  Android 14 and later offer third-party passkey providers for scanned codes
-  (`CredentialProviderService`), so it would come with the app. The Rust core can give
-  Kotlin bindings through UniFFI.
+- **Android app, later:** hardware keys (USB and NFC), remembering an app for an entry, a
+  tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
+  `androidapp://` entries.
+- **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
+  packaged app), dark mode, sharp text when moving between displays with different scaling,
+  asking instead of refusing above 512 MiB of key derivation memory.

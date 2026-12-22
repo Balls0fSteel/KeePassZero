@@ -1,0 +1,328 @@
+// What the activity shows: a stack of pages, the open database, and links that wait for one.
+
+package app.keepasszero
+
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.keepasszero.core.CoreServices
+import app.keepasszero.core.DatabaseRef
+import app.keepasszero.core.EditOutcome
+import app.keepasszero.core.Failure
+import app.keepasszero.core.SaveState
+import app.keepasszero.core.Session
+import app.keepasszero.core.SessionState
+import app.keepasszero.core.StorageException
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.Vault
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.pages.BrowsePage
+import app.keepasszero.pages.CodeLink
+import app.keepasszero.pages.CodeSetupPage
+import app.keepasszero.pages.EditPage
+import app.keepasszero.pages.EntryPage
+import app.keepasszero.pages.HomePage
+import app.keepasszero.pages.Place
+import app.keepasszero.pages.ScanPage
+import app.keepasszero.pages.UnlockPage
+import app.keepasszero.ui.IconCache
+import app.keepasszero.ui.Words
+import app.keepasszero.ui.words
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+
+class AppModel(
+    val core: CoreServices,
+    private val saves: CoroutineScope,
+) : ViewModel() {
+    val pages = mutableStateListOf<Page>()
+
+    var session by mutableStateOf<Session?>(null)
+        private set
+
+    /** The open database was written since it was opened. */
+    var wasSaved by mutableStateOf(false)
+        private set
+
+    /** The old format must be converted before anything can be saved: the question is on screen. */
+    var asksUpgrade by mutableStateOf(false)
+
+    /** A short note at the bottom, and a problem that waits for the user. */
+    var note by mutableStateOf<Words?>(null)
+    var problem by mutableStateOf<Words?>(null)
+
+    /** A one-time-code link that waits until the user picks its entry. */
+    var link by mutableStateOf<CodeLink?>(null)
+        private set
+    private var linkTimer: Job? = null
+
+    /** The system prompt for quick unlock comes up once, when the unlock page is next in front. */
+    var offersQuickUnlock by mutableStateOf(false)
+
+    /** Another app was in front, or this one has just started. */
+    var wasAway = true
+
+    val icons = IconCache()
+
+    /** Where the user was, by id only, to return there after unlocking the same database. */
+    private class Spot(val database: String, val places: List<Place>, val entry: String?)
+
+    private var spot: Spot? = null
+    private var watch: Job? = null
+
+    init {
+        pages += HomePage(this)
+        viewModelScope.launch {
+            core.sessions.state.collect { state ->
+                if (state is SessionState.Open) enter(state.session) else leave()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        pages.forEach { it.close() }
+        pages.clear()
+    }
+
+    // Pages
+
+    fun push(page: Page) {
+        pages += page
+    }
+
+    /** From a list that may have an entry open beside it: the new page takes its place. */
+    fun pushFrom(list: Page, page: Page) {
+        closeAbove(list)
+        push(page)
+    }
+
+    /** The back arrow of a list, which need not be the page in front. */
+    fun backFrom(list: Page) {
+        closeAbove(list)
+        back()
+    }
+
+    private fun closeAbove(page: Page) {
+        while (page in pages && pages.last() !== page) remove(pages.last())
+    }
+
+    fun back() {
+        val top = pages.last()
+        if (top.interceptsBack) top.onBack() else if (pages.size > 1) remove(top)
+    }
+
+    fun remove(page: Page) {
+        if (pages.size > 1 && pages.remove(page)) page.close()
+    }
+
+    private fun show(new: List<Page>) {
+        val old = pages.toList()
+        pages.clear()
+        pages.addAll(new)
+        old.filter { it !in new }.forEach { it.close() }
+    }
+
+    // The open database
+
+    private fun enter(opened: Session) {
+        if (opened === session) return
+        leave()
+        session = opened
+        wasSaved = false
+        asksUpgrade = false
+        offersQuickUnlock = false
+        watch = viewModelScope.launch {
+            var saving = false
+            opened.saveState.collect { state ->
+                if (saving && state == SaveState.Clean) wasSaved = true
+                if (state == SaveState.Pending(Failure.UPGRADE_NEEDED)) asksUpgrade = true
+                saving = state == SaveState.Saving
+            }
+        }
+        val back = spot?.takeIf { it.database == opened.database.id }
+        spot = null
+        show(
+            buildList {
+                add(BrowsePage(this@AppModel, opened, Place.Root))
+                back?.places?.forEach { add(BrowsePage(this@AppModel, opened, it)) }
+                back?.entry?.let { add(EntryPage(this@AppModel, opened, it)) }
+                if (link != null) add(CodeSetupPage(this@AppModel, opened))
+            }
+        )
+    }
+
+    private fun leave() {
+        val closed = session ?: return
+        session = null
+        watch?.cancel()
+        asksUpgrade = false
+        icons.clear()
+        spot = Spot(
+            closed.database.id,
+            pages.filterIsInstance<BrowsePage>().map { it.place }.filter { it != Place.Root },
+            pages.filterIsInstance<EntryPage>().lastOrNull()?.id,
+        )
+        val lost = pages.any { it is EditPage && it.isDirty }
+        show(listOf(HomePage(this), UnlockPage(this, closed.database)))
+        if (lost) problem = Words(R.string.edit_lost)
+    }
+
+    /** The app is in front again. A turned phone is no return. */
+    fun returned() {
+        if (!wasAway) return
+        wasAway = false
+        offersQuickUnlock = true
+        // The file may have been changed on another device meanwhile.
+        val on = session ?: return
+        viewModelScope.launch { if (on.refresh()) note = Words(R.string.merged) }
+    }
+
+    val isEditing: Boolean get() = pages.any { it is EditPage && it.isDirty }
+
+    fun open(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                open(core.recents.add(uri))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = ((e as? StorageException)?.reason ?: Failure.NO_ACCESS).words()
+            }
+        }
+    }
+
+    fun open(database: DatabaseRef) {
+        if (session?.database?.id == database.id) return
+        if (isEditing) {
+            problem = Words(R.string.finish_edit_first)
+            return
+        }
+        core.sessions.lock()
+        leave()
+        show(listOf(HomePage(this), UnlockPage(this, database)))
+        offersQuickUnlock = true
+    }
+
+    fun closeDatabase() {
+        core.sessions.lock()
+        leave()
+        show(listOf(HomePage(this)))
+    }
+
+    fun lock() {
+        core.sessions.lock()
+        leave()
+    }
+
+    // Changes
+
+    /**
+     * Applies one change and saves it. Returns as soon as the change is in memory; the save goes
+     * on, also without the activity, and its result shows in the save line. False: refused, and
+     * nothing changed.
+     */
+    suspend fun change(build: (Vault) -> List<Command>): Boolean {
+        val started = CompletableDeferred<Unit>()
+        return step(started) { on ->
+            on.edit { vault ->
+                started.complete(Unit)
+                build(vault)
+            }
+        }
+    }
+
+    suspend fun undo(): Boolean = step(CompletableDeferred(Unit)) { it.undo() }
+
+    suspend fun redo(): Boolean = step(CompletableDeferred(Unit)) { it.redo() }
+
+    /**
+     * Once [started], edits before this one are done, and the session goes to Saving only when
+     * the change was taken. The revision would not tell: taking a refused change back moves it too.
+     */
+    private suspend fun step(started: CompletableDeferred<Unit>, action: suspend (Session) -> EditOutcome): Boolean {
+        val on = session ?: return false
+        val work = saves.async {
+            try {
+                action(on)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+        }
+        val applied = saves.async {
+            started.await()
+            on.saveState.first { it == SaveState.Saving }
+            true
+        }
+        return select {
+            work.onAwait { it }
+            applied.onAwait { it }
+        }.also { applied.cancel() }
+    }
+
+    fun save() {
+        val on = session ?: return
+        saves.launch { on.save() }
+    }
+
+    fun upgrade() {
+        asksUpgrade = false
+        session?.allowUpgrade = true
+        save()
+    }
+
+    // One-time-code links
+
+    fun receiveLink(uri: String) {
+        endLink()
+        val new = try {
+            CodeLink.read(uri)
+        } catch (_: VaultException.Unsupported) {
+            problem = Words(R.string.link_unsupported)
+            return
+        } catch (_: VaultException) {
+            problem = Words(R.string.link_unreadable)
+            return
+        }
+        link = new
+        linkTimer = viewModelScope.launch {
+            delay(LINK_LIFETIME_MS)
+            endLink()
+        }
+        // An open form comes first; the question follows it.
+        if (!isEditing) askForEntry()
+    }
+
+    fun askForEntry() {
+        val on = session ?: return
+        if (link != null && pages.none { it is CodeSetupPage }) push(CodeSetupPage(this, on))
+    }
+
+    fun endLink() {
+        linkTimer?.cancel()
+        link = null
+        pages.filterIsInstance<CodeSetupPage>().forEach(::remove)
+    }
+
+    fun scan(onSetupLink: (String) -> Unit = ::receiveLink) {
+        if (pages.none { it is ScanPage }) push(ScanPage(this, onSetupLink))
+    }
+
+    private companion object {
+        const val LINK_LIFETIME_MS = 600_000L
+    }
+}
+

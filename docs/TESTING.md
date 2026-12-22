@@ -24,6 +24,11 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
   SwiftUI) or, with `mode: .hostingView`, through an `NSHostingView` in a window that is
   never shown, which also draws List, Table, Form and split views. Snapshots use demo data
   only.
+- Android: [build and test commands](ANDROID.md#building). `tools/android-test.sh <serial>`
+  runs all device tests on one emulator or phone; several can run together.
+  `tools/android-relay.py <serial>` passes one file between the phone, `kpz` and KeePassXC,
+  with a lost save and a conflict copy in between. `tools/check-apk.sh` refuses a finished
+  package with any permission not on its list.
 - Heavy commands always run at low priority. Tests need no network and must not use it.
 - Tests show no windows. A check that needs the running app starts it in the background
   (`open -g`) and quits it afterwards. Simulators are booted one at a time and shut down.

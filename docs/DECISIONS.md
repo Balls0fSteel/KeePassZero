@@ -447,6 +447,9 @@ other forms go, because another app would show codes of the old seed. Counter-ba
 are refused: no app here advances a counter yet, so the second code would be wrong.
 The checks on the link are in SECURITY_DESIGN.md.
 
+Android and Windows use the same core step: Android takes links and scanned codes, Windows a
+pasted link or key. Windows does not register the scheme.
+
 ## D33 · Passkeys on iPhone, and the QR code of another device
 
 The iPhone AutoFill extension saves and uses passkeys, as the Mac one does. When another
@@ -484,4 +487,6 @@ Native Kotlin and Compose on the shared Rust core (D2), for Android 9 and later.
 - **Quick unlock** wraps the same material as on the Mac (D20) with a key in the Android
   Keystore that needs a strong biometric for every use.
 - **New libraries:** AndroidX, Kotlin coroutines, JNA and ZXing, all Apache-2.0.
+- **The last saved version stays on the phone** and is merged into an older file at the next
+  unlock (as D31 does on the desktop), because cloud apps are known to lose a write they accepted.
 - The app ID and the signing key stay in the untracked `android/local.properties`.

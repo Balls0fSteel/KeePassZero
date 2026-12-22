@@ -1,5 +1,7 @@
 package app.keepasszero.fill.autofill
 
+import android.content.Intent
+import android.os.Build
 import android.os.CancellationSignal
 import android.service.autofill.AutofillService
 import android.service.autofill.FillCallback
@@ -54,6 +56,13 @@ class LoginFillService : AutofillService() {
         }
         val userName = forms.filter { it.webDomain == form.webDomain }.firstNotNullOfOrNull { text(it.userName) }
         PendingSave.put(NewLogin(ScreenReader.target(this, app, form), userName ?: "", password.toByteArray()))
-        callback.onSuccess(PageIntents.of(this, SaveLoginActivity::class.java).intentSender)
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // Android 14 opens the page in the name of the app being filled, and then blocks
+            // that. While the system is bound to this service it may open the page itself.
+            startActivity(Intent(this, SaveLoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            callback.onSuccess()
+        } else {
+            callback.onSuccess(PageIntents.of(this, SaveLoginActivity::class.java).intentSender)
+        }
     }
 }

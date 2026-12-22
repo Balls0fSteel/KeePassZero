@@ -1,0 +1,173 @@
+package app.keepasszero.pages
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import app.keepasszero.AppModel
+import app.keepasszero.R
+import app.keepasszero.VaultPage
+import app.keepasszero.core.Session
+import app.keepasszero.core.now
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.EntrySummary
+import app.keepasszero.ffi.GroupInfo
+import app.keepasszero.ffi.SearchOptions
+import app.keepasszero.ffi.TagInfo
+import app.keepasszero.ffi.UndoState
+import app.keepasszero.ffi.Vault
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.ui.Words
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+
+/** What a list page lists. */
+sealed interface Place {
+    /** The database's top group. */
+    data object Root : Place
+    data class Group(val id: String) : Place
+    data object All : Place
+    data object Codes : Place
+    data object Passkeys : Place
+    data object Expiring : Place
+    data class Tag(val name: String) : Place
+}
+
+/** One loaded list. */
+class Listing(
+    val query: String,
+    /** The group shown, null for a list across groups. */
+    val group: GroupInfo?,
+    val groups: List<GroupInfo>,
+    val entries: List<EntrySummary>,
+    val tree: List<GroupInfo>,
+    val tags: List<TagInfo>,
+    val undo: UndoState,
+    val isEmptyDatabase: Boolean,
+)
+
+class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(app, session) {
+    var query by mutableStateOf("")
+    var listing by mutableStateOf<Listing?>(null)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
+    val list = LazyListState()
+
+    override val interceptsBack get() = query.isNotEmpty()
+
+    override fun onBack() {
+        query = ""
+    }
+
+    override fun close() {
+        super.close()
+        query = ""
+        listing = null
+    }
+
+    init {
+        scope.launch {
+            combine(session.revision, snapshotFlow { query.trim() }, ::Pair).collectLatest { (_, text) ->
+                val new = read { load(it, text) }
+                // Null: locked, or this group is gone, also when another copy was merged in.
+                if (new == null) return@collectLatest app.remove(this@BrowsePage)
+                val moved = listing?.let { it.query != text } ?: false
+                listing = new
+                if (moved) list.requestScrollToItem(0)
+            }
+        }
+        scope.launch { snapshotFlow { query }.collectLatest { if (it.isNotEmpty()) app.core.sessions.userActive() } }
+    }
+
+    private fun load(vault: Vault, text: String): Listing {
+        val tree = vault.groups()
+        val info = vault.info()
+        val group = when (place) {
+            Place.Root -> tree.first { it.id == info.rootGroupId }
+            is Place.Group -> tree.firstOrNull { it.id == place.id } ?: throw VaultException.NotFound()
+            else -> null
+        }
+        val inBin = group != null && (group.isRecycleBin || group.inRecycleBin)
+        val options = when {
+            // A search looks everywhere, but the recycle bin keeps to itself.
+            text.isNotEmpty() && inBin -> SearchOptions(groupId = info.recycleBinId, includeSubgroups = true)
+            text.isNotEmpty() -> SearchOptions()
+            group != null -> SearchOptions(groupId = group.id)
+            place is Place.Tag -> SearchOptions(tag = place.name)
+            place == Place.Codes -> SearchOptions(hasOtp = true)
+            place == Place.Passkeys -> SearchOptions(hasPasskey = true)
+            place == Place.Expiring -> SearchOptions(expiresBeforeUnix = now() + EXPIRING_SECONDS)
+            else -> SearchOptions()
+        }
+        val entries = vault.entries(text, options)
+        return Listing(
+            query = text,
+            group = group,
+            groups = if (group == null || text.isNotEmpty()) emptyList()
+            else tree.filter { it.parentId == group.id }.sortedBy { it.isRecycleBin },
+            // The file's order means little on a phone.
+            entries = entries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title.orEmpty() }),
+            tree = tree,
+            tags = if (place == Place.Root) vault.tags() else emptyList(),
+            undo = vault.undoState(),
+            isEmptyDatabase = info.entryCount == 0uL,
+        )
+    }
+
+    fun refresh() {
+        refreshing = true
+        scope.launch {
+            try {
+                if (session.refresh()) app.note = Words(R.string.merged)
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    fun open(entry: EntrySummary) = app.pushFrom(this, EntryPage(app, session, entry.id))
+
+    fun go(to: Place) = app.pushFrom(this, BrowsePage(app, session, to))
+
+    /** New things go into the group shown, or the top group from a list across groups. */
+    fun newEntry() {
+        val target = listing?.group ?: listing?.tree?.firstOrNull() ?: return
+        app.pushFrom(this, EditPage(app, session, null, target.id))
+    }
+
+    fun newGroup(name: String) {
+        val target = listing?.group ?: listing?.tree?.firstOrNull() ?: return
+        run { listOf(Command.AddGroup(target.id, name)) }
+    }
+
+    /** The group may live on in the recycle bin; its page closes in any case. */
+    fun deleteGroup(id: String) {
+        scope.launch {
+            if (app.change { listOf(Command.DeleteGroup(id)) }) app.remove(this@BrowsePage)
+            else app.problem = Words(R.string.change_refused)
+        }
+    }
+
+    /** Applies a change that needs no more than a word when it is refused. */
+    fun run(build: (Vault) -> List<Command>) {
+        scope.launch { if (!app.change(build)) app.problem = Words(R.string.change_refused) }
+    }
+
+    fun revise(redo: Boolean) {
+        scope.launch {
+            val done = if (redo) app.redo() else app.undo()
+            if (!done) app.problem = Words(R.string.change_refused)
+        }
+    }
+
+    @Composable
+    override fun Content() = BrowseScreen(this)
+
+    private companion object {
+        const val EXPIRING_SECONDS = 14 * 86_400L
+    }
+}
