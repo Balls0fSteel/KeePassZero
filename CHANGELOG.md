@@ -2,6 +2,21 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_111730_1797934650 The Mac search freeze is fixed
+
+- A search that made the entry list much longer could freeze the Mac app for 45 s. It
+  happened in 1.0 (6) and 1.0 (8) too, not only in old development builds. A stack sample
+  taken during a freeze showed the entry table discarding row views: AppKit's automatic
+  row heights built the views of every inserted row to measure it. In the test, 540 new
+  rows took 2 s and 1,800 took 17 s.
+- Automatic row heights are now off while the table takes a new list (`quickRowInsertion`).
+  With 3,000 entries the longest stall is under 0.1 s. Leaving them off for good was tried
+  and dropped: rows trailed behind a window resize and the table became too wide.
+- A window test with 900 entries fails without the fix. It opens the window before
+  the unlock; a table alone in a window does not show the stall, which is why earlier
+  tests missed it. The AutoFill and "Set Up Code" lists showed no stall in the same check.
+- Not in a TestFlight build yet, and not yet confirmed with the owner's own database.
+
 ## 2026-12-22_101532_1797930932 Internal TestFlight 1.0 (8)
 
 - Mac and iPhone 1.0 (8) are in internal beta testing with the one-time-code countdown

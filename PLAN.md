@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_101532_1797930932
+Updated: 2026-12-22_111730_1797934650
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -91,12 +91,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
 
-- **Mac search freeze, cause unknown.** On 2026-12-22 a development build of 2026-12-18
-  froze for 45 s, 0.1 s after the first letter of a search, then recovered. The last log
-  line before it was AppKit's "reentrant operation in its NSTableView delegate". Current
-  code logs that warning too when a search grows the table, but stalls under 0.2 s in
-  hidden windows with up to 3,000 synthetic entries, as does the old source. Not tested: a
-  visible window, a real assistive client. Next: a `sample` taken during a freeze.
+- **Mac search freeze:** fixed on 2026-12-22, but 1.0 (8) and earlier still have it. The
+  next TestFlight build needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Old ones were deleted on 2026-12-22. Delete new ones after use and keep
   release archives in folders ending in `.noindex`.
