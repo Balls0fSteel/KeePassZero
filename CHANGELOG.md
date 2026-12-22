@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_173502_1797957302 Dropbox checked with a real account
+
+- On the first real phone, with a test database: browsing folders, making a database, saving an
+  entry, finding the file by its ending and opening it again from Dropbox all work.
+- Not checked on the real service: a change from a second device at the same moment, opening
+  without a connection, a team's space and a file someone else shares.
+
 ## 2026-12-22_170241_1797955361 Android: Dropbox built in
 
 - The Android app can sign in to Dropbox as well (D36): list, open, save, create, merge a change

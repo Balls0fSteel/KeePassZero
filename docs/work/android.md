@@ -80,9 +80,9 @@ Read on 2026-12-22 in the providers' own documentation:
   agree to a new app without a verified publisher; verification needs a partner account and an
   own domain. Personal accounts are not named there.
 - **Dropbox** is built in (D36) and tested on a simulation (`FakeDropbox`) written from the
-  documentation and Dropbox's published API specification. To check first with the real one:
-  that the search finds files by the ending `kdbx`, and that an
-  upload to an `id:` address replaces the file. A lasting token does not run out. 500 users at
+  documentation and Dropbox's published API specification. The search by the
+  ending `kdbx` and an upload to an `id:` address work on the real one too. Open there: a change
+  from two devices at once, no connection, a team's space. A lasting token does not run out. 500 users at
   most until Dropbox approves the app, and it must be applied for once 50 have linked it.
 - **Google Drive:** `drive.file` with Google's own picker reaches an existing file without the
   expensive review, but the way to it is a Play services library that is not open source (D17),
