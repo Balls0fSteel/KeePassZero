@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 14 and later take passkeys and passwords from an app. -->
+    <bool name="fill_passkeys_supported">false</bool>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries><package android:name="app.keepasszero.fillclient" /></queries>
+    <application android:label="KeePassZero test">
+        <provider
+            android:name="app.keepasszero.fill.TestFiles"
+            android:authorities="app.keepasszero.fill.test.files"
+            android:exported="false" />
+        <activity
+            android:name="app.keepasszero.fill.ScannerActivity"
+            android:exported="false" />
+    </application>
+</manifest>

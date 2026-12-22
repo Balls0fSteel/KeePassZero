@@ -1,0 +1,59 @@
+package app.keepasszero.fill.autofill
+
+import android.os.CancellationSignal
+import android.service.autofill.AutofillService
+import android.service.autofill.FillCallback
+import android.service.autofill.FillRequest
+import android.service.autofill.SaveCallback
+import android.service.autofill.SaveRequest
+import app.keepasszero.core.SessionState
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.fill.Fill
+import app.keepasszero.fill.NewLogin
+import app.keepasszero.fill.PageIntents
+import kotlinx.coroutines.launch
+
+/** Fills logins in other apps and browsers, and offers to save new ones. */
+class LoginFillService : AutofillService() {
+    override fun onFillRequest(request: FillRequest, cancellationSignal: CancellationSignal, callback: FillCallback) {
+        val structure = request.fillContexts.last().structure
+        val app = structure.activityComponent.packageName
+        val form = if (app == packageName) null else FormReader.read(ScreenReader.roots(structure))
+        if (form == null) {
+            callback.onSuccess(null)
+            return
+        }
+        val suggestions = Suggestions(
+            this, FillFields(ScreenReader.target(this, app, form), form), Suggestions.inlineRequest(request),
+        )
+        val session = (Fill.services(this).sessions.state.value as? SessionState.Open)?.session
+        val job = Fill.scope.launch {
+            val response = try {
+                session?.read { suggestions.open(it, session.database.id) } ?: suggestions.locked()
+            } catch (_: VaultException) {
+                suggestions.locked()
+            }
+            if (!cancellationSignal.isCanceled) callback.onSuccess(response)
+        }
+        cancellationSignal.setOnCancelListener { job.cancel() }
+    }
+
+    override fun onSaveRequest(request: SaveRequest, callback: SaveCallback) {
+        val last = request.fillContexts.last().structure
+        val app = last.activityComponent.packageName
+        // The newest first: the user name may have been on an earlier page of the same app.
+        val forms = request.fillContexts.asReversed().map { it.structure }
+            .filter { it.activityComponent.packageName == app }
+            .mapNotNull { FormReader.read(ScreenReader.roots(it)) }
+        fun text(field: FormNode<*>?) = field?.text?.takeIf { it.isNotEmpty() }?.toString()
+        val form = forms.firstOrNull { text(it.newPassword) != null || text(it.password) != null }
+        val password = form?.let { text(it.newPassword) ?: text(it.password) }
+        if (app == packageName || form == null || password == null) {
+            callback.onSuccess()
+            return
+        }
+        val userName = forms.filter { it.webDomain == form.webDomain }.firstNotNullOfOrNull { text(it.userName) }
+        PendingSave.put(NewLogin(ScreenReader.target(this, app, form), userName ?: "", password.toByteArray()))
+        callback.onSuccess(PageIntents.of(this, SaveLoginActivity::class.java).intentSender)
+    }
+}

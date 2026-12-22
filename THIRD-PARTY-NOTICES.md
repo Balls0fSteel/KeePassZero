@@ -342,6 +342,28 @@ the following terms:
   https://zlib.net/zlib_license.html
 ```
 
+### Android app
+
+The Android app contains the Rust crates marked "every artifact" above and these libraries,
+unmodified, from Google's and Maven Central's repositories. Versions are pinned in
+`android/gradle/libs.versions.toml`; `./gradlew :app:dependencies --configuration
+releaseRuntimeClasspath` prints all of them.
+
+| Library | Licence | Used for |
+|---|---|---|
+| AndroidX (`androidx.*`: Compose, Material 3, Activity, Lifecycle, Core, Credentials, Autofill, CameraX and the parts they bring) | Apache-2.0; Copyright The Android Open Source Project | Screens, passkey and autofill services, camera |
+| libyuv, inside `androidx.camera:camera-core` | BSD-3-Clause; Copyright 2011 The LibYuv Project Authors | Camera picture conversion |
+| Kotlin standard library, `kotlinx-coroutines`, `atomicfu`, `kotlinx-serialization` | Apache-2.0; Copyright JetBrains s.r.o. and Kotlin contributors | Language runtime, background work |
+| `net.java.dev.jna:jna` | Apache-2.0 (chosen from LGPL-2.1-or-later OR Apache-2.0); Copyright Timothy Wall and others | Calls from Kotlin into the Rust core (UniFFI) |
+| libffi, inside JNA | MIT; Copyright (c) Anthony Green, Red Hat, Inc and others | The same |
+| `com.google.zxing:core` | Apache-2.0; Copyright ZXing authors | Reading QR codes on the phone itself, without Google's online or Play services scanner |
+| Guava (`guava`, `failureaccess`, `listenablefuture`), Dagger, AutoValue, Error Prone and J2ObjC annotations | Apache-2.0; Copyright Google and the projects' authors | Brought in by CameraX and Credentials |
+| `jsr305`, `javax.inject`, `jakarta.inject`, `jspecify`, `org.jetbrains:annotations` | Apache-2.0 | Annotations, brought in by the above |
+| `org.checkerframework:checker-qual` | MIT; Copyright 2004-present by the Checker Framework developers | Annotations, brought in by Guava |
+
+Tests only, never in the app: JUnit 4 (EPL-1.0), AndroidX Test and UI Automator, and
+`com.vaadin.external.google:android-json` (all Apache-2.0).
+
 ## Data
 
 - **Public Suffix List** (https://publicsuffix.org), maintained by Mozilla and the
@@ -353,6 +375,10 @@ the following terms:
   Unchanged from the file published in 2016.
 - `crates/core/data/common.txt`, a list of about 700 common passwords for the strength
   estimate, was written by hand for this project.
+- **Google's list of browsers trusted with passkeys**
+  (`android/fill/src/main/res/raw/fill_trusted_browsers.json`, from
+  https://www.gstatic.com/gpm-passkeys-privileged-apps/apps.json): package names and
+  signing certificate fingerprints, published by Google for passkey providers. Unchanged.
 
 ## Test fixtures
 

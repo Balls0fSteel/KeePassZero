@@ -1,0 +1,148 @@
+package app.keepasszero.fill.autofill
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.Context
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.service.autofill.Dataset
+import android.service.autofill.FillResponse
+import android.service.autofill.InlinePresentation
+import android.service.autofill.SaveInfo
+import android.view.View
+import android.view.autofill.AutofillId
+import android.view.inputmethod.InlineSuggestionsRequest
+import android.widget.RemoteViews
+import androidx.annotation.RequiresApi
+import androidx.autofill.inline.UiVersions
+import androidx.autofill.inline.v1.InlineSuggestionUi
+import app.keepasszero.ffi.Vault
+import app.keepasszero.fill.Login
+import app.keepasszero.fill.Logins
+import app.keepasszero.fill.PageIntents
+import app.keepasszero.fill.R
+
+/**
+ * Builds what Android shows at a login form. No suggestion carries a value: picking one opens
+ * our page for a moment, which reads the entry then. So the system never holds a password
+ * nobody asked for, a one-time code is fresh, and a database locked meanwhile stays locked.
+ */
+internal class Suggestions(
+    private val context: Context,
+    private val fields: FillFields,
+    private val inline: InlineSuggestionsRequest?,
+) {
+    private var inlineUsed = 0
+
+    /** A single "Unlock" suggestion. */
+    fun locked(): FillResponse {
+        val response = FillResponse.Builder()
+        if (fields.fillable.isNotEmpty()) {
+            val page = PageIntents.of(context, UnlockForFillActivity::class.java) {
+                fields.putInto(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) putExtra(UnlockForFillActivity.INLINE, inline)
+            }
+            val title = context.getString(R.string.fill_unlock_app)
+            val inlineRow = inlineRow(title, "", last = true)
+            val ids = fields.fillable.toTypedArray()
+            if (inlineRow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                @Suppress("DEPRECATION")
+                response.setAuthentication(ids, page.intentSender, row(title, ""), inlineRow)
+            } else {
+                @Suppress("DEPRECATION")
+                response.setAuthentication(ids, page.intentSender, row(title, ""))
+            }
+        }
+        saveInfo()?.let(response::setSaveInfo)
+        return response.build()
+    }
+
+    /** The matching entries of an open database, and the way to all others. */
+    fun open(vault: Vault, databaseId: String): FillResponse {
+        val response = FillResponse.Builder()
+        if (fields.fillable.isNotEmpty()) {
+            Logins.matching(vault, fields.target, fields.wanted).take(MAX_ENTRIES).forEach { login ->
+                response.addDataset(suggestion(login.shownTitle(), login.userName, login.id, databaseId, last = false))
+            }
+            response.addDataset(
+                suggestion(context.getString(R.string.fill_search_app), "", null, databaseId, last = true),
+            )
+        }
+        saveInfo()?.let(response::setSaveInfo)
+        return response.build()
+    }
+
+    private fun Login.shownTitle() = title.ifEmpty { context.getString(R.string.fill_no_title) }
+
+    private fun suggestion(title: String, detail: String, entry: String?, databaseId: String, last: Boolean): Dataset {
+        val page = PageIntents.of(context, FillActivity::class.java) {
+            fields.putInto(this)
+            putExtra(PageIntents.DATABASE, databaseId)
+            if (entry != null) putExtra(PageIntents.ENTRY, entry)
+        }
+        @Suppress("DEPRECATION")
+        val dataset = Dataset.Builder(row(title, detail))
+        inlineRow(title, detail, last)?.let {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) dataset.setInlinePresentation(it)
+        }
+        @Suppress("DEPRECATION")
+        fields.fillable.forEach { dataset.setValue(it, null) }
+        return dataset.setAuthentication(page.intentSender).build()
+    }
+
+    private fun row(title: String, detail: String) =
+        RemoteViews(context.packageName, R.layout.fill_suggestion).apply {
+            setTextViewText(R.id.fill_title, title)
+            setTextViewText(R.id.fill_detail, detail)
+            setViewVisibility(R.id.fill_detail, if (detail.isEmpty()) View.GONE else View.VISIBLE)
+        }
+
+    /** A chip in the keyboard's bar. One place stays free for the [last] one, the search. */
+    private fun inlineRow(title: String, detail: String, last: Boolean): InlinePresentation? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || inline == null) return null
+        val places = inline.maxSuggestionCount - if (last) 0 else 1
+        val specs = inline.inlinePresentationSpecs
+        if (inlineUsed >= places || specs.isEmpty()) return null
+        val spec = specs[minOf(inlineUsed, specs.size - 1)]
+        if (UiVersions.INLINE_UI_VERSION_1 !in UiVersions.getVersions(spec.style)) return null
+        inlineUsed++
+        return InlinePresentation(chip(title, detail), spec, false)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    @Suppress("DEPRECATION")
+    @SuppressLint("RestrictedApi") // the slice is what the library makes for the system
+    private fun chip(title: String, detail: String): android.app.slice.Slice {
+        // Android asks for a page that tells about the source, for a long press.
+        val about = PageIntents.of(context, AboutFillActivity::class.java)
+        val icon = Icon.createWithResource(context, R.drawable.fill_ic_key)
+        return InlineSuggestionUi.newContentBuilder(about).apply {
+            setTitle(title)
+            if (detail.isNotEmpty()) setSubtitle(detail)
+            setStartIcon(icon)
+        }.build().slice
+    }
+
+    private fun saveInfo(): SaveInfo? {
+        val password = fields.newPassword ?: fields.password
+        if (password != null) {
+            return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, arrayOf(password)).apply {
+                setOptionalIds(listOfNotNull(fields.userName, fields.password.takeIf { it != password }).toTypedArray())
+            }.build()
+        }
+        // The user name comes first and the password on the next page: remember this one.
+        if (fields.userName != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_USERNAME, arrayOf(fields.userName))
+                .setFlags(SaveInfo.FLAG_DELAY_SAVE).build()
+        }
+        return null
+    }
+
+    companion object {
+        private const val MAX_ENTRIES = 8
+
+        fun inlineRequest(request: android.service.autofill.FillRequest): InlineSuggestionsRequest? =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) request.inlineSuggestionsRequest else null
+    }
+}

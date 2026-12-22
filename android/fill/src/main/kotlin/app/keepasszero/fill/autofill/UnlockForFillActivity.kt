@@ -1,0 +1,57 @@
+package app.keepasszero.fill.autofill
+
+import android.content.Intent
+import android.os.Build
+import android.view.autofill.AutofillManager
+import android.view.inputmethod.InlineSuggestionsRequest
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.res.stringResource
+import app.keepasszero.core.Session
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.fill.R
+import app.keepasszero.fill.ui.Busy
+import app.keepasszero.fill.ui.FormColumn
+import app.keepasszero.fill.ui.SecureActivity
+import app.keepasszero.fill.ui.SessionGate
+
+/** Opened from the "Unlock" suggestion: unlocks, then gives the form its suggestions. */
+internal class UnlockForFillActivity : SecureActivity() {
+    private lateinit var fields: FillFields
+
+    override fun prepare(): Boolean {
+        fields = FillFields.from(intent) ?: return false.also { finish() }
+        return true
+    }
+
+    @Composable
+    override fun Page() {
+        SessionGate(
+            services, stringResource(R.string.fill_unlock_app), fields.target.request(), null, ::close,
+        ) { session, modifier ->
+            LaunchedEffect(session) { answer(session) }
+            FormColumn(modifier) { Busy(stringResource(R.string.fill_looking)) }
+        }
+    }
+
+    private suspend fun answer(session: Session) {
+        val inline = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            FillFields.parcelable(intent, INLINE, InlineSuggestionsRequest::class.java)
+        } else {
+            null
+        }
+        val response = try {
+            session.read { Suggestions(this, fields, inline).open(it, session.database.id) }
+        } catch (_: VaultException) {
+            return // locked again: the form is back
+        }
+        setResult(RESULT_OK, Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, response))
+        // The user picks in the system's list next: also "lock at once" waits for that.
+        services.sessions.expectReturn()
+        finish()
+    }
+
+    companion object {
+        const val INLINE = "inline"
+    }
+}

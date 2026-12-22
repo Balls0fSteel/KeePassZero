@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fill_app_name">KeePassZero</string>
+    <string name="fill_close">Close</string>
+
+    <!-- Unlocking -->
+    <string name="fill_password">Password</string>
+    <string name="fill_no_key_file">No key file</string>
+    <string name="fill_key_file_set">Key file chosen</string>
+    <string name="fill_choose_key_file">Choose key file</string>
+    <string name="fill_remove_key_file">Remove key file</string>
+    <string name="fill_unlock">Unlock</string>
+    <string name="fill_quick_unlock">Unlock with fingerprint or face</string>
+    <string name="fill_unlocking">Unlocking…</string>
+    <string name="fill_stop">Stop</string>
+    <string name="fill_other_database">Other database</string>
+    <string name="fill_choose_database">Choose a database</string>
+    <string name="fill_no_databases">No databases</string>
+    <string name="fill_no_databases_text">Open a database in KeePassZero first. Then it is offered here.</string>
+    <string name="fill_unlock_wrong">The password or key file is wrong.</string>
+    <string name="fill_unlock_bad_key_file">This key file cannot be used. Choose another one.</string>
+    <string name="fill_unlock_no_access">KeePassZero may no longer open this file. Open it once more in KeePassZero, then try again.</string>
+    <string name="fill_unlock_missing">The database file was moved or deleted. Open it again in KeePassZero.</string>
+    <string name="fill_unlock_offline">The database cannot be reached now. Check your connection, then try again.</string>
+    <string name="fill_unlock_damaged">This file is damaged or is not a KeePass database.</string>
+    <string name="fill_unlock_unsupported">KeePassZero cannot open this kind of database.</string>
+    <string name="fill_unlock_unusual_cost">This database asks for unusually much work to unlock. Open it in KeePassZero first. You can allow it there.</string>
+    <string name="fill_unlock_failed">The database could not be opened. Try again.</string>
+
+    <!-- Choosing a login -->
+    <string name="fill_unlock_app">Unlock KeePassZero</string>
+    <string name="fill_search_app">Search in KeePassZero</string>
+    <string name="fill_choose_login">Choose a login</string>
+    <string name="fill_sign_in">Sign in</string>
+    <string name="fill_sign_in_to">Sign in to %1$s</string>
+    <string name="fill_signing_in">Signing in…</string>
+    <string name="fill_looking">Looking for logins…</string>
+    <string name="fill_search">Search</string>
+    <string name="fill_passkeys">Passkeys</string>
+    <string name="fill_suggested">Suggested</string>
+    <string name="fill_other_entries">Other entries</string>
+    <string name="fill_nothing_found">No entries found.</string>
+    <string name="fill_no_title">(no title)</string>
+    <string name="fill_no_user_name">(no user name)</string>
+    <string name="fill_other_site_warning">These entries are not for %1$s. Whoever runs that site gets the one you pick.</string>
+    <string name="fill_other_app_warning">These entries are not linked to the app %1$s. That app gets the one you pick.</string>
+    <string name="fill_claimed_site">The app %1$s says this page is from %2$s. KeePassZero cannot check that. The app gets the login.</string>
+    <string name="fill_unnamed_site">The app %1$s does not say which site this page is from. The app gets the login.</string>
+    <string name="fill_cannot_sign_in">Cannot sign in</string>
+    <string name="fill_entry_gone">This login is no longer in the database, or the site does not accept it.</string>
+    <string name="fill_confirm_passkey">The app %1$s wants to sign in to %2$s with your passkey. Go on only if you trust this app with that account.</string>
+
+    <!-- Saving -->
+    <string name="fill_save_passkey">Save passkey</string>
+    <string name="fill_save_passkey_for">Save a passkey for %1$s</string>
+    <string name="fill_save_login">Save login</string>
+    <string name="fill_save">Save</string>
+    <string name="fill_try_again">Try again</string>
+    <string name="fill_saving">Saving…</string>
+    <string name="fill_site">Site</string>
+    <string name="fill_app">App</string>
+    <string name="fill_app_id">App ID</string>
+    <string name="fill_user_name">User name</string>
+    <string name="fill_database">Database</string>
+    <string name="fill_group">Group</string>
+    <string name="fill_new_entry">New entry</string>
+    <string name="fill_update_entry">Change the password of “%1$s”</string>
+    <string name="fill_confirm_new_passkey">The app %1$s wants to create a passkey for %2$s. Go on only if you trust this app with that account.</string>
+    <string name="fill_cannot_save">Cannot save</string>
+    <string name="fill_old_format">This database uses an older format. Save it once in KeePassZero, then try again.</string>
+    <string name="fill_excluded_passkey">This database already has a passkey for this account. Sign in with that passkey, or choose another database.</string>
+    <string name="fill_unsupported_passkey">This site asks for a kind of passkey that KeePassZero cannot make. Use a password or another passkey app for this site.</string>
+    <string name="fill_passkey_not_used">The site does not have the passkey yet. Try again, or close this page to cancel.</string>
+    <string name="fill_change_kept">The login is kept safe on this phone until it can be saved.</string>
+    <string name="fill_refused">The change could not be made. Nothing was changed.</string>
+    <string name="fill_save_read_only">KeePassZero may not write to this file. Open it once more in KeePassZero and allow changes.</string>
+    <string name="fill_save_missing">The database file was moved or deleted.</string>
+    <string name="fill_save_offline">The database cannot be reached now.</string>
+    <string name="fill_save_no_space">There is no space left where the database is kept.</string>
+    <string name="fill_save_conflict">The database was changed elsewhere and the changes cannot be put together here. Open it in KeePassZero.</string>
+    <string name="fill_save_locked">The database was locked. Unlock it, then try again.</string>
+    <string name="fill_save_failed">The database could not be saved.</string>
+
+    <!-- QR code scanner -->
+    <string name="fill_scan_title">Scan QR code</string>
+    <string name="fill_scan_text">Point the camera at a passkey or one-time code QR code.</string>
+    <string name="fill_unknown_code">This is not a passkey or one-time code QR code.</string>
+    <string name="fill_camera_picture">Camera picture</string>
+    <string name="fill_torch">Light</string>
+    <string name="fill_no_camera">The camera cannot be used now.</string>
+    <string name="fill_scan_again">Scan again</string>
+    <string name="fill_open_settings">Open settings</string>
+    <string name="fill_camera_off">Camera access is off</string>
+    <string name="fill_camera_off_text">KeePassZero needs the camera to read QR codes. Codes are read on this phone, and no picture is kept. In the settings, open Permissions and allow the camera.</string>
+    <string name="fill_old_android">Passkeys need Android 14</string>
+    <string name="fill_old_android_text">This phone has an older Android, which cannot keep passkeys in an app. You can still scan one-time code QR codes.</string>
+    <string name="fill_provider_off">Turn on KeePassZero for passkeys</string>
+    <string name="fill_provider_off_text">Android does not yet use KeePassZero for passkeys. Open the settings and turn on KeePassZero. On Xiaomi, Redmi and POCO phones it may be under Passwords &amp; accounts or Autofill service, as an additional service. Then come back and scan the code again.</string>
+    <string name="fill_provider_off_steps">The settings page did not open. Open the Settings app and search for “passwords”. Open Passwords, passkeys &amp; accounts and turn on KeePassZero. On Xiaomi, Redmi and POCO phones, look under Passwords &amp; accounts or Autofill service, then Additional services. Then come back and scan the code again.</string>
+    <string name="fill_bluetooth_off">Turn on Bluetooth</string>
+    <string name="fill_bluetooth_off_text">The other device checks over Bluetooth that this phone is near. Turn on Bluetooth on both, then scan the code again. You do not have to pair them.</string>
+    <string name="fill_no_play_services">Google Play services did not open the code</string>
+    <string name="fill_no_play_services_text">Android uses Google Play services to pass a passkey to another device. It is missing, turned off or too old on this phone. Update it, then scan the code again.</string>
+
+    <!-- Long press on a suggestion -->
+    <string name="fill_about_title">About this suggestion</string>
+    <string name="fill_about_text">This suggestion comes from KeePassZero, the password manager you chose for autofill. Nothing is filled until you pick a suggestion.</string>
+</resources>
