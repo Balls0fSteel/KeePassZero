@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_101532_1797930932 Internal TestFlight 1.0 (8)
+
+- Mac and iPhone 1.0 (8) are in internal beta testing with the one-time-code countdown
+  fix, the only app change since build 7. Package checks and Apple validation passed.
+  Installing it and watching a countdown remain hand checks. The Mac search freeze
+  is still open. No public submission.
+
 ## 2026-12-22_100301_1797930181 One-time-code countdown runs for every entry
 
 - The countdown and the shown code stood still for every entry but the first one opened,
