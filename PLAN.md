@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_224152_1797975712
+Updated: 2026-12-22_231247_1797977567
 
 **1.0 Beta 2** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-2.md). The source, portable Windows
@@ -51,6 +51,7 @@ passkeys. OneDrive is built in (D35) and works with a real account. Dropbox (D36
 registered and opens and saves there. Next: a change from two devices at once in it, a file someone
 else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
 Google Drive (D37) works with a real account and is open to everyone; branding is unverified.
+**Watch Dropbox:** at 50 linked users apply at once; approval must come within two weeks. Prepare icon and text before.
 **KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**

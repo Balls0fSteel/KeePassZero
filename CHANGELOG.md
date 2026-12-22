@@ -2,6 +2,17 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_231247_1797977567 Published 1.0 Beta 2
+
+- Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.2) with the
+  Windows files and, for the first time, both Android apps, and refreshed the website. See the
+  [checks](docs/work/done/beta-2.md).
+- GitHub had no free Mac machines for its two Mac jobs; the same checks passed locally.
+- Sign-in limits, read in the services' documentation: Google has none for `drive.file`, as far as it says. Dropbox freezes new
+  users unless it has approved the app within two weeks of the 50th, and allows 500 until then. Microsoft's publisher
+  verification, for work and school accounts, needs a partner account, an own domain and a registration made
+  with a work or school account.
+
 ## 2026-12-22_224152_1797975712 1.0 Beta 2 prepared
 
 - Version 1.0.0-beta.2 for all crates and both Android apps. The README, the beta guide and the website describe
