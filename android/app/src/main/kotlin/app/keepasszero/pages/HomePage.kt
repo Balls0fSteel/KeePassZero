@@ -93,7 +93,8 @@ class HomePage(app: AppModel) : Page(app) {
     /** At the bottom, where the thumb is. */
     @Composable
     private fun Actions() {
-        val open = rememberOpenFile(app) { app.open(it) }
+        val pick = rememberOpenFile(app) { app.open(it) }
+        val open = { if (app.core.clouds.isEmpty()) pick() else app.push(PlacesPage(app) { app.open(it) }) }
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column(
                 Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())

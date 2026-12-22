@@ -317,8 +317,16 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
 
 ## Android (D34)
 
-- **Network:** no `INTERNET` permission. `tools/check-apk.sh` checks the finished package,
-  because a library can add permissions.
+- **Network (D35):** only the `:cloud` module opens connections, only over HTTPS with the
+  system's certificate checks, and only to Microsoft's sign-in and Graph, and to the file
+  addresses Graph hands out. Those never get our token. An answer to a sign-in counts once, and
+  only with the state value of the question that is open.
+- **Cloud accounts:** the lasting token is sealed with an AES-256-GCM key in the Android
+  Keystore, outside every backup. The access token stays in memory. Whoever holds the lasting
+  token reaches the user's OneDrive files, not the content of the database. Signing out removes
+  it from the phone; Microsoft's account page can revoke it.
+- **Permissions:** `tools/check-apk.sh` checks the finished package, because a library can add
+  permissions.
 - **Files:** a database asks for its key derivation work before any of it is done; an unusual
   cost needs the user's yes, also for a merge. Backups, the last saved version and unsaved
   changes lie encrypted in private storage and are left out of the phone's backup.

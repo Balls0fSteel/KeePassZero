@@ -3,7 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- CameraX brings this for a video part we do not use. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
-    <!-- No INTERNET permission: the app opens no connection (D1). -->
+    <!-- INTERNET comes with the cloud module only (D35). -->
     <application
         android:name=".KeePassZeroApp"
         android:allowBackup="false"

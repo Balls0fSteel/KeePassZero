@@ -75,7 +75,11 @@ class NewDatabasePage(app: AppModel) : Page(app) {
     override fun Content() {
         val context = LocalContext.current
         val title = name.trim().ifEmpty { stringResource(R.string.new_name_default) }
-        val place = rememberNewFile(app) { create(it, title) }
+        val pick = rememberNewFile(app) { create(it, title) }
+        val place = { file: String ->
+            if (app.core.clouds.isEmpty()) pick(file)
+            else app.push(PlacesPage(app, file) { app.backTo(this); create(it, title) })
+        }
         val same = password.text.contentEquals(repeat.text)
         FormFrame(stringResource(R.string.new_database), app::back) {
             Column(Modifier.padding(horizontal = 16.dp)) {

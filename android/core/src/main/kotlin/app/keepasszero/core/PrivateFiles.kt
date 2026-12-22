@@ -12,7 +12,7 @@ import java.security.MessageDigest
 internal const val PART = ".part"
 
 /** Writes a private file so that it is either whole and on disk, or not there. */
-internal fun writeDurably(file: File, bytes: ByteArray) {
+fun writeDurably(file: File, bytes: ByteArray) {
     val dir = file.parentFile ?: throw IOException()
     if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException()
     val part = File(dir, file.name + PART)
@@ -43,5 +43,5 @@ internal fun syncDirectory(dir: File) {
     }
 }
 
-internal fun sha256(bytes: ByteArray): String =
+fun sha256(bytes: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

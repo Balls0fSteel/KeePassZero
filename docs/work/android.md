@@ -53,6 +53,38 @@ A finished save means the provider has the bytes. Whether it uploaded them is up
 The last version saved here is kept too. If the provider later shows a file without it, the
 next unlock merges it back in.
 
+## Cloud services
+
+`:cloud` implements core's `Cloud` interface; `Documents` sends every `kpz-cloud://` address
+there, so opening, saving, merging, backups and quick unlock are the same as for a picked file.
+Tests run against `FakeGraph`, a strict simulation written from Microsoft's documentation.
+
+With a real personal account and a synthetic database, 2026-12-22:
+
+- Sign-in, the `msauth://` redirect, the list, opening and saving work.
+- A computer and the phone changed the same file within seconds: both changes ended up in the
+  one file and no second copy appeared.
+- **The search gives some files twice.** The list crashed on the repeated ID; now each is
+  listed once.
+- **The search also finds what others share.** Those items carry `remoteItem` and another
+  `driveId`, and `/me/drive/items/<id>` refuses them with 400 `invalidRequest`. They are now
+  asked for under `/drives/<drive>/items/<id>`, and `CloudItem.id` is "drive/item" for them.
+  All of them answered there. Saving to a file someone else shares is only simulated so far.
+- Not tried on the real service: no connection, a sign-in that ran out, a new database.
+
+Read on 2026-12-22 in the providers' own documentation:
+
+- **OneDrive:** `If-Match` is documented for upload sessions, not for the simple upload. Only
+  `quickXorHash` is promised on personal and work accounts. Lasting tokens live 90 days and are
+  replaced at each use. The registration page says people with a work or school account cannot
+  agree to a new app without a verified publisher; verification needs a partner account and an
+  own domain. Personal accounts are not named there.
+- **Dropbox:** PKCE without a secret. An upload can name the revision it replaces. 500 users at
+  most until Dropbox approves the app, and it must be applied for once 50 have linked it.
+- **Google Drive:** `drive.file` with Google's own picker reaches an existing file without the
+  expensive review, but the way to it is a Play services library that is not open source (D17),
+  and no upload can name the version it replaces.
+
 ## Known gaps
 
 - Not tried yet: a real fingerprint, the passkey exchange with a computer, Google Drive and

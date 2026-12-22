@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.keepasszero.core.Cloud
+import app.keepasszero.core.CloudState
 import app.keepasszero.core.CoreServices
 import app.keepasszero.core.DatabaseRef
 import app.keepasszero.core.EditOutcome
@@ -126,6 +128,9 @@ class AppModel(
         back()
     }
 
+    /** Closes what was opened from [page]. */
+    fun backTo(page: Page) = closeAbove(page)
+
     private fun closeAbove(page: Page) {
         while (page in pages && pages.last() !== page) remove(pages.last())
     }
@@ -165,6 +170,11 @@ class AppModel(
         }
         val back = spot?.takeIf { it.database == opened.database.id }
         spot = null
+        when (cloudOf(opened.database)?.state(opened.database.uri)) {
+            CloudState.OFFLINE -> note = Words(R.string.offline_version)
+            CloudState.SIGN_IN -> note = Words(R.string.sign_in_version)
+            else -> Unit
+        }
         show(
             buildList {
                 add(BrowsePage(this@AppModel, opened, Place.Root))
@@ -200,6 +210,10 @@ class AppModel(
         val on = session ?: return
         viewModelScope.launch { if (on.refresh()) note = Words(R.string.merged) }
     }
+
+    /** The service a database is on, when we reach it ourselves. */
+    fun cloudOf(database: DatabaseRef): Cloud? =
+        core.clouds.firstOrNull { database.uri.scheme == Cloud.SCHEME && it.id == database.uri.authority }
 
     val isEditing: Boolean get() = pages.any { it is EditPage && it.isDirty }
 

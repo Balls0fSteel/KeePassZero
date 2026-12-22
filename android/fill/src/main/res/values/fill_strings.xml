@@ -21,6 +21,7 @@
     <string name="fill_unlock_bad_key_file">This key file cannot be used. Choose another one.</string>
     <string name="fill_unlock_no_access">KeePassZero may no longer open this file. Open it once more in KeePassZero, then try again.</string>
     <string name="fill_unlock_missing">The database file was moved or deleted. Open it again in KeePassZero.</string>
+    <string name="fill_cloud_sign_in">The cloud service wants you to sign in again. Open KeePassZero to do that.</string>
     <string name="fill_unlock_offline">The database cannot be reached now. Check your connection, then try again.</string>
     <string name="fill_unlock_damaged">This file is damaged or is not a KeePass database.</string>
     <string name="fill_unlock_unsupported">KeePassZero cannot open this kind of database.</string>

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_154036_1797950436
+Updated: 2026-12-22_162246_1797952966
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -46,10 +46,10 @@ Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especiall
 with two independent clients and actual OneDrive-generated conflicts.
 Mac 1.0 remains separate.
 
-**Android preview.** The [app](docs/ANDROID.md) opens, edits and saves through the system
-picker, fills logins and keeps passkeys, also from a scanned code (D34). Saving through
-OneDrive works on a real phone. Next: the other [phone checks](docs/ANDROID-MANUAL-TESTS.md),
-the passkey code first. [State and gaps](docs/work/android.md).
+**Android preview.** The [app](docs/ANDROID.md) opens, edits, saves, fills logins and keeps
+passkeys. OneDrive is built in (D35) and works with a real account. Next: a file someone else
+shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md), then Dropbox and Google Drive, and an
+offline version last. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**
 
@@ -60,7 +60,8 @@ the passkey code first. [State and gaps](docs/work/android.md).
    source. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
 0c. **Android:** the final app ID (it cannot change later) and where to publish: Google Play
-   needs a developer account; a download from GitHub does not.
+   needs a developer account; a download from GitHub does not. A verified publisher at
+   Microsoft, without which work and school accounts cannot sign in to OneDrive.
 1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
    A larger list from a permissively licensed source (for example SecLists, MIT) would
    catch more; it needs a download. Wanted?

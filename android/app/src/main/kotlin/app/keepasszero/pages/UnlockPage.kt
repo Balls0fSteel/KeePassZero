@@ -178,6 +178,12 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
             if (reason == Failure.NO_ACCESS || reason == Failure.FILE_MISSING) {
                 TextButton(again, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.pick_again)) }
             }
+            val cloud = app.cloudOf(database)
+            if (cloud != null && reason == Failure.SIGN_IN) {
+                TextButton({ app.signIn(context, cloud) }, Modifier.padding(horizontal = 16.dp)) {
+                    Text(stringResource(R.string.sign_in))
+                }
+            }
             // Said before any change is made that could not be saved.
             if (remember { app.core.recents.isLent(database) }) {
                 Warning(stringResource(R.string.lent_file, database.provider ?: stringResource(R.string.other_app)))

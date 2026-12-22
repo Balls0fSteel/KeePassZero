@@ -2,6 +2,7 @@ package app.keepasszero
 
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
+import app.keepasszero.core.Core
 import app.keepasszero.core.SaveState
 import app.keepasszero.ffi.CipherKind
 import app.keepasszero.ffi.Command
@@ -291,6 +292,8 @@ class EditTest {
         type(R.string.master_password, "a long enough one")
         type(R.string.repeat_password, "a long enough one")
         scrollAndTap(By.text(text(R.string.choose_place)))
+        // A build that knows a cloud service asks first.
+        if (Core.clouds.isNotEmpty()) tap(R.string.place_phone)
         // A stay in the system's page is no reason to lock or to lose what was typed.
         tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
         find(By.text(text(R.string.empty_database)), Phone.LONG)

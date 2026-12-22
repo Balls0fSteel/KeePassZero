@@ -490,3 +490,31 @@ Native Kotlin and Compose on the shared Rust core (D2), for Android 9 and later.
 - **The last saved version stays on the phone** and is merged into an older file at the next
   unlock (as D31 does on the desktop), because cloud apps are known to lose a write they accepted.
 - The app ID and the signing key stay in the untracked `android/local.properties`.
+
+## D35 · The Android app reaches cloud services itself
+
+Supersedes D1's "opens no network connection" and D34's missing `INTERNET` permission, for the
+Android app only. The owner decided it on 2026-12-22 after using the app with OneDrive: most
+people keep their database in a cloud, and the ways through other apps are too weak for that.
+The system's file window often shows OneDrive's folder empty, OneDrive's own app lends files
+for reading only, it lets nobody create a file, and two devices saving at once leave a second
+file behind.
+
+- **What stays of D1:** no account with us, no server of ours, no telemetry, no advertising.
+  The app talks to the service the user signed in to, and to nothing before that.
+- **OneDrive first,** through Microsoft Graph. Dropbox and Google Drive have rules of their own
+  ([findings](work/android.md#cloud-services)).
+- **Sign-in** happens on Microsoft's page in the browser (authorization code with PKCE, no
+  secret in the app). The app asks for `Files.ReadWrite`: the narrower app-folder permission
+  cannot open a database that is already somewhere else.
+- **A save names the version it replaces** (`If-Match`). When the file changed meanwhile,
+  OneDrive refuses, and the app merges and tries again. It counts as saved once OneDrive
+  describes a file with our size and checksum.
+- **The last version seen stays on the phone,** still encrypted as it came. It opens without a
+  connection and also when OneDrive wants a new sign-in: that password may be in the database.
+- **No Microsoft library.** MSAL needs a package source of its own and brings far more than the
+  three requests a sign-in takes. Ours is small and tested. No new dependency.
+- **One module, `:cloud`,** holds all network code and the permission. The offline version
+  planned for the end is the app without it.
+- The registration's client ID is not secret, but names its owner. It stays in the untracked
+  `android/local.properties`; a build without it has no OneDrive of its own.

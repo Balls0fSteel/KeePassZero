@@ -157,13 +157,18 @@ class Phone {
     }
 
     fun openEntry(title: String) {
+        // After a search the list still moves.
+        find(By.res("entry").hasDescendant(By.text(title)))
+        device.waitForIdle()
         tap(By.res("entry").hasDescendant(By.text(title)))
         find(By.res("entry_page"))
     }
 
     fun waitSaved() {
-        val session = session()
         val end = System.currentTimeMillis() + LONG
+        // Making and unlocking take a moment, and the unlock page already shows the name.
+        while (isLocked && System.currentTimeMillis() < end) Thread.sleep(50)
+        val session = session()
         while (session.saveState.value != app.keepasszero.core.SaveState.Clean) {
             check(System.currentTimeMillis() < end) { "not saved: ${session.saveState.value}" }
             Thread.sleep(50)

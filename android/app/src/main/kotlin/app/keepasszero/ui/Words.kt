@@ -38,6 +38,7 @@ fun Failure.words(): Words = Words(
         Failure.FILE_MISSING -> R.string.failure_file_missing
         Failure.OFFLINE -> R.string.failure_offline
         Failure.READ_ONLY -> R.string.failure_read_only
+        Failure.SIGN_IN -> R.string.failure_sign_in
         Failure.NO_SPACE -> R.string.failure_no_space
         Failure.WRITE_NOT_KEPT -> R.string.failure_write_not_kept
         Failure.CONFLICT -> R.string.failure_conflict

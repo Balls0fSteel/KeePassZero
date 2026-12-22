@@ -1,6 +1,7 @@
 package app.keepasszero
 
 import android.app.Application
+import app.keepasszero.cloud.Clouds
 import app.keepasszero.core.Core
 import app.keepasszero.core.CoreServices
 import kotlinx.coroutines.CoroutineScope
@@ -16,6 +17,6 @@ class KeePassZeroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        core = Core.start(this)
+        core = Core.start(this, Clouds.start(this, BuildConfig.ONEDRIVE_CLIENT_ID))
     }
 }

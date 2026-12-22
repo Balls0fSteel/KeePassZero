@@ -257,7 +257,12 @@ internal class DatabaseSession(
                 // Only a version that is backed up may be written over.
                 if (!broken && file.isNotEmpty()) parts.copies.backUp(id, file)
                 copy.attempted = true
-                parts.documents.replace(database.uri, bytes)
+                try {
+                    parts.documents.replace(database.uri, bytes, hash)
+                } catch (_: ChangedMeanwhile) {
+                    // Nothing was replaced. Merge what is there now, then try again.
+                    return@repeat
+                }
                 base = sha256(bytes)
                 saved(material)
                 return merged

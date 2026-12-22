@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the Android tests that need a device, on one emulator or phone.
 #
-#   tools/android-test.sh <serial> [core|fill|app]...   default: all three
+#   tools/android-test.sh <serial> [core|cloud|fill|app]...   default: all
 #
 # Build first: cd android && ./gradlew assembleDebug assembleDebugAndroidTest
 # Several devices can run at the same time. The passkey tests need Android 14 or later with
@@ -9,7 +9,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 serial="${1:?serial, see: adb devices}"; shift
-[[ $# -gt 0 ]] || set -- core fill app
+[[ $# -gt 0 ]] || set -- core cloud fill app
 sdk="${ANDROID_HOME:-$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties")}"
 adb=("$sdk/platform-tools/adb" -s "$serial")
 aapt="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)/aapt2"

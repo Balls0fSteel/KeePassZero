@@ -20,7 +20,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "KeePassZero"
-include(":core", ":fill", ":fillclient", ":app")
+include(":core", ":cloud", ":fill", ":fillclient", ":app")
 
 // Build output stays in the repository's ignored target folder.
 val output = rootDir.resolve("../target/android").canonicalFile

@@ -132,6 +132,7 @@ internal class RecentDatabases(
 
     private fun release(uri: Uri) {
         if (_items.value.any { it.uri == uri || it.keyFile == uri }) return
+        documents.forget(uri)
         for (flags in listOf(READ or WRITE, READ)) {
             if (runCatching { resolver.releasePersistableUriPermission(uri, flags) }.isSuccess) return
         }

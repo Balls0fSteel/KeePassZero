@@ -46,7 +46,8 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
    container format, not ciphers, hashes or KDFs.
 4. **No secrets in logs, errors, panics, test output or crash reports.** That covers
    passwords, keys, field values, entry titles, user names, URLs and file paths of databases.
-5. **No network (D1).** Nothing in 1.0 opens a connection. A feature that needs one is
+5. **No network (D1).** Nothing in 1.0 opens a connection, except the Android app's `:cloud`
+   module to the cloud service the user signed in to (D35). Any other feature that needs one is
    opt-in, off by default, and needs a decision entry first.
 6. **Dependencies (D17):** few, permissive licences only, justified in the commit that adds
    them, listed in `THIRD-PARTY-NOTICES.md` (created with the first dependency).

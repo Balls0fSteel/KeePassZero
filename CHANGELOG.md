@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_155320_1797951200 Android: OneDrive built in
+
+- The Android app can sign in to OneDrive itself, list the databases there, open, save and
+  create them (D35). A save names the version it replaces, so a change from another device is
+  merged and never becomes a second file.
+- The last version seen opens without a connection, and when OneDrive wants a new sign-in.
+- All network code is in the new `:cloud` module. An offline version is the app without it.
+- Tried with a real personal account and a synthetic database: a computer and the phone changed
+  the file at once, and both changes ended up in the one file. Two faults only the real service
+  showed are fixed: its search names some files twice, which crashed the list, and files others
+  share live in another drive, so opening one failed. See the
+  [findings](docs/work/android.md#cloud-services).
+
 ## 2026-12-22_154036_1797950436 The Android app on a real phone
 
 - On a Xiaomi phone with Android 17: opening, editing and saving work in Downloads and through

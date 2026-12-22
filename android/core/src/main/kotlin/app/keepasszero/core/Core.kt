@@ -16,8 +16,10 @@ object Core : CoreServices {
     @Volatile
     private var parts: Parts? = null
 
-    fun start(context: Context): CoreServices {
-        synchronized(this) { if (parts == null) parts = Parts(context.applicationContext as Application) }
+    fun start(context: Context, clouds: List<Cloud> = emptyList()): CoreServices {
+        synchronized(this) {
+            if (parts == null) parts = Parts(context.applicationContext as Application, clouds)
+        }
         return this
     }
 
@@ -29,16 +31,17 @@ object Core : CoreServices {
     override val quickUnlock: QuickUnlock get() = started().quickUnlock
     override val backups: Backups get() = started().copies
     override val clipboard: SecretClipboard get() = started().clipboard
+    override val clouds: List<Cloud> get() = started().clouds
 
     internal fun lockIfDue() = started().watch.enforce()
     internal fun clearClipboard() = started().clipboard.clearUnlessForeign()
 }
 
-private class Parts(app: Application) {
+private class Parts(app: Application, val clouds: List<Cloud>) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val folder: File = app.noBackupFilesDir
     val settings = PrefsSettings(app)
-    private val documents = Documents(app, scope)
+    private val documents = Documents(app, scope, clouds)
     val copies = CopyStore(File(folder, "copies")) { settings.current.value.backupCount }
     val recents = RecentDatabases(app, File(folder, "recents.json"), documents, settings)
     val quickUnlock = KeystoreQuickUnlock(app, settings)
@@ -61,7 +64,10 @@ private class Parts(app: Application) {
             }
             watch.enforce()
         }
-        if (!settings.current.value.rememberDatabases) scope.launch { recents.releaseUnlisted() }
+        if (!settings.current.value.rememberDatabases) scope.launch {
+            recents.releaseUnlisted()
+            clouds.forEach { it.forgetFiles() }
+        }
         watch.install(app)
     }
 

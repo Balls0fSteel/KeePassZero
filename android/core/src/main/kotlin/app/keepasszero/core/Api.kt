@@ -23,6 +23,9 @@ interface CoreServices {
     val quickUnlock: QuickUnlock
     val backups: Backups
     val clipboard: SecretClipboard
+
+    /** The services this build reaches itself (D35); none in an offline one. */
+    val clouds: List<Cloud> get() = emptyList()
 }
 
 /** A database the user has opened. The key file's contents are never kept, only where it is. */
@@ -125,6 +128,8 @@ enum class Failure {
     /** The access grant is gone or the provider refuses: pick the file again. */
     NO_ACCESS,
     FILE_MISSING, OFFLINE, READ_ONLY, NO_SPACE,
+    /** The cloud service wants the user to sign in again. */
+    SIGN_IN,
     /** The provider accepted a write but gives other bytes back. */
     WRITE_NOT_KEPT,
     /** The file on the provider is another database, or cannot be merged. */

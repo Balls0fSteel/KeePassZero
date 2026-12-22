@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a finished Android package: no network permission and no other surprise (D1, D34),
+# Checks a finished Android package: no surprising permission (INTERNET is for :cloud, D35),
 # only processors our core is built for, 16 KB page alignment, no debug or private leftovers.
 #
 #   tools/check-apk.sh target/android/app/outputs/apk/release/app-release.apk
@@ -10,7 +10,7 @@ sdk="${ANDROID_HOME:-$(sed -n 's/^sdk\.dir=//p' "$root/android/local.properties"
 tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)"
 bad() { echo "check-apk: $*" >&2; exit 1; }
 
-allowed='CAMERA|HIDE_OVERLAY_WINDOWS|USE_BIOMETRIC|USE_FINGERPRINT'
+allowed='INTERNET|CAMERA|HIDE_OVERLAY_WINDOWS|USE_BIOMETRIC|USE_FINGERPRINT'
 extra="$("$tools/aapt2" dump permissions "$apk" | sed -n "s/^uses-permission: name='\([^']*\)'.*/\1/p" |
     grep -vE "^android\.permission\.($allowed)$|\.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION$" || true)"
 [[ -z $extra ]] || bad "unexpected permissions: $extra"

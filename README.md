@@ -53,7 +53,8 @@ a keyboard editor in one static executable for each architecture. Use
 - Zero paywalls: every feature is in the one free app.
 - Zero accounts: nothing to sign up for.
 - Zero telemetry: the app does not report anything to anyone.
-- Zero network use by default: 1.0 opens no connections at all.
+- Zero network use by default: 1.0 opens no connections at all. Only the Android app can sign in
+  to your cloud storage, when you ask it to.
 
 ## Roadmap
 

@@ -7,24 +7,24 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 
 ## Using it
 
-- **Open a database** through the system's file picker. OneDrive and other cloud apps on the
-  phone appear there if they offer their files to it. The cloud app moves the file; this app
-  has no internet permission. "Saved" means the cloud app has the file, not that it has
-  uploaded it.
+- **OneDrive:** tap **Open database**, then **Sign in to OneDrive**. The browser shows Microsoft's
+  page. After that the app lists the databases it finds in your OneDrive, and your folders. New
+  databases can go there too. The app starts with the database used last. This needs a build
+  with a [Microsoft registration](#registering-with-microsoft).
+- **Without a connection** the last version seen on this phone opens. Changes wait, encrypted, and
+  are merged into the file at the next save or unlock with a connection.
+- **Other places:** **This phone or another app** opens the system's file window, which shows
+  Google Drive, Dropbox and others when their apps are installed. There "Saved" means the other
+  app has the file, not that it has uploaded it.
 - **Changes made elsewhere** are merged when you save, unlock or come back to the app. If the
   cloud app puts an older file back, the last version this phone saved is merged into it at the
   next unlock. So entries also come back after you restore an older version on purpose: delete
   them in the app instead.
-- **Opening from the OneDrive app:** tap the database there and choose KeePassZero. OneDrive only
-  lends the file for reading. Choose the same file once with **Open database**; after that,
-  opening it from OneDrive can save too.
-- **OneDrive shows an empty folder** in the file window: pull the list down, or open the OneDrive
-  app for a moment first. The app starts with the database used last, so this is needed once.
-- **A second file ending in " 1" in OneDrive** means two devices saved at once. Unlock the database
-  on the phone again: its change is then merged into the main file. Look into both files before you
-  delete the copy.
-- **New databases:** OneDrive does not let other apps create files. Save the new database on the
-  phone, move it to OneDrive, and open it from there.
+- **OneDrive through its own app** also works, with limits. Its folder may look empty in the file
+  window until you pull the list down. A database tapped in the OneDrive app is lent for reading
+  only, unless you chose the same file once in the file window. And when two devices save at
+  once it makes a second file ending in " 1": unlock on the phone again to merge, and look into
+  both files before you delete one. Signing in to OneDrive in KeePassZero has none of these.
 - **If a save does not arrive**, the line at the bottom says so. The change is kept encrypted
   on the phone and tried again. Earlier versions are under **… → Backups**.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
@@ -58,3 +58,16 @@ tools/check-apk.sh target/android/app/outputs/apk/release/app-release-unsigned.a
 `android/local.properties` also takes `kpz.applicationId` and, to sign a release build,
 `kpz.storeFile`, `kpz.storePassword`, `kpz.keyAlias` and `kpz.keyPassword`. None of them belong
 in a tracked file. `android/fillclient` is a login app for the tests and is never shipped.
+
+## Registering with Microsoft
+
+A build can reach OneDrive only with a client ID, which whoever publishes the app gets from
+Microsoft. Forks need their own.
+
+1. Open <https://entra.microsoft.com>, then **App registrations → New registration**. Choose
+   accounts in any organisation **and personal Microsoft accounts**. The name is shown to users.
+2. Under **Authentication → Add a platform → Android**, enter the application ID and the
+   signature hash of the signing key. Each signing key needs its own entry:
+   `apksigner verify --print-certs app.apk | sed -n 's/.*SHA-1 digest: //p' | xxd -r -p | base64`
+3. Put the **Application (client) ID** into `android/local.properties` as
+   `kpz.oneDriveClientId`. The app needs no client secret; do not create one.

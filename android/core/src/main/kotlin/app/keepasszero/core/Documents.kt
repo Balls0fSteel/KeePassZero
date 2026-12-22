@@ -24,13 +24,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal suspend fun <T> onIo(block: suspend CoroutineScope.() -> T): T = withContext(Dispatchers.IO, block)
 
 /** Files from other apps: reading, and writing that is checked by reading back. */
-internal class Documents(private val context: Context, private val scope: CoroutineScope) {
+internal class Documents(
+    private val context: Context, private val scope: CoroutineScope, private val clouds: List<Cloud> = emptyList(),
+) {
     private val resolver: ContentResolver = context.contentResolver
 
     /** What a provider says about a file. Any column can be missing. */
     class About(val exists: Boolean, val name: String?, val size: Long?, val flags: Int?)
 
-    fun about(uri: Uri): About {
+    /** The service we reach ourselves, for one of its addresses; null for every other file. */
+    private fun cloud(uri: Uri): Cloud? {
+        if (uri.scheme != Cloud.SCHEME) return null
+        // Listed by a build that knows more services than this one.
+        return clouds.firstOrNull { it.id == uri.authority } ?: throw StorageException(Failure.NO_ACCESS)
+    }
+
+    suspend fun about(uri: Uri): About {
+        val cloud = cloud(uri) ?: return aboutNow(uri)
+        return cloud.about(uri).let { About(true, it.name, it.size, null) }
+    }
+
+    private fun aboutNow(uri: Uri): About {
         if (uri.scheme == ContentResolver.SCHEME_FILE) {
             val file = File(uri.path.orEmpty())
             return About(file.exists(), file.name, file.length(), null)
@@ -58,6 +72,7 @@ internal class Documents(private val context: Context, private val scope: Corout
 
     /** The providing app's name, when it is one we may see. */
     fun provider(uri: Uri): String? {
+        clouds.firstOrNull { uri.scheme == Cloud.SCHEME && it.id == uri.authority }?.let { return it.name }
         val authority = uri.authority?.takeIf { uri.scheme == ContentResolver.SCHEME_CONTENT } ?: return null
         val info = runCatching { context.packageManager.resolveContentProvider(authority, 0) }.getOrNull()
         return info?.applicationInfo?.loadLabel(context.packageManager)?.toString()
@@ -72,6 +87,7 @@ internal class Documents(private val context: Context, private val scope: Corout
     }
 
     suspend fun read(uri: Uri, signal: CancellationSignal? = null, limit: Int = MAX_FILE): ByteArray = onIo {
+        cloud(uri)?.let { return@onIo it.read(uri, signal, limit) }
         askForNewest(uri)
         readNow(uri, signal, limit)
     }
@@ -117,7 +133,7 @@ internal class Documents(private val context: Context, private val scope: Corout
         e.errno() == OsConstants.EACCES || e.errno() == OsConstants.EPERM -> Failure.NO_ACCESS
         else -> try {
             // A cloud provider that lists the file but cannot open it has no copy here.
-            if (about(uri).exists) Failure.OFFLINE else Failure.FILE_MISSING
+            if (aboutNow(uri).exists) Failure.OFFLINE else Failure.FILE_MISSING
         } catch (gone: StorageException) {
             gone.reason
         }
@@ -127,8 +143,12 @@ internal class Documents(private val context: Context, private val scope: Corout
      * Writes [bytes] and reads them back; returns only when the provider gives exactly these
      * bytes. Closing without an error proves nothing (the write may go through a pipe), and
      * some providers answer with the old version for a moment.
+     *
+     * [over] is the SHA-256 of the version just read. A service we reach ourselves replaces only
+     * that one and otherwise throws [ChangedMeanwhile]; other apps offer no such check.
      */
-    suspend fun replace(uri: Uri, bytes: ByteArray) = onIo {
+    suspend fun replace(uri: Uri, bytes: ByteArray, over: String) = onIo {
+        cloud(uri)?.let { return@onIo it.replace(uri, bytes, over) }
         val target = openForWriting(uri)
         try {
             writeTo(target, bytes)
@@ -149,10 +169,15 @@ internal class Documents(private val context: Context, private val scope: Corout
         throw StorageException(if (last == Failure.NO_ACCESS) last else Failure.WRITE_NOT_KEPT)
     }
 
+    /** The file is not listed any more. */
+    fun forget(uri: Uri) {
+        if (uri.scheme == Cloud.SCHEME) clouds.firstOrNull { it.id == uri.authority }?.forget(uri)
+    }
+
     /** For exports: a file that already holds something is never replaced. */
     suspend fun writeNew(uri: Uri, bytes: ByteArray) {
         if (read(uri).isNotEmpty()) throw StorageException(Failure.CONFLICT)
-        replace(uri, bytes)
+        replace(uri, bytes, sha256(ByteArray(0)))
     }
 
     private fun openForWriting(uri: Uri): ParcelFileDescriptor {
@@ -169,7 +194,7 @@ internal class Documents(private val context: Context, private val scope: Corout
         if (reason == Failure.NO_SPACE) throw StorageException(reason)
         // Readable but not writable is another message than gone.
         readable(uri)?.let { throw StorageException(it) }
-        val flags = about(uri).flags
+        val flags = aboutNow(uri).flags
         val saysWritable = flags != null && flags and Document.FLAG_SUPPORTS_WRITE != 0
         val denied = refused is SecurityException || reason == Failure.READ_ONLY
         throw StorageException(if (saysWritable && !denied) Failure.OFFLINE else Failure.READ_ONLY)

@@ -14,6 +14,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +29,8 @@ import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.core.Failure
 import app.keepasszero.core.SaveState
+import app.keepasszero.core.SignInState
+import app.keepasszero.pages.signIn
 
 /**
  * Whether the file holds what is on screen; always there while a database is open. "Saved" means
@@ -38,6 +42,17 @@ fun SaveLine(app: AppModel) {
     val state by session.saveState.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val pending = state as? SaveState.Pending
+    val context = LocalContext.current
+    val cloud = app.cloudOf(session.database)
+    if (cloud != null) {
+        val signIn by cloud.signIn.collectAsStateWithLifecycle()
+        LaunchedEffect(signIn) {
+            if (signIn is SignInState.Done && pending?.reason == Failure.SIGN_IN) {
+                cloud.signInSeen()
+                app.save()
+            }
+        }
+    }
     Surface(
         Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         color = if (pending != null) colors.errorContainer else colors.surfaceContainer,
@@ -58,6 +73,8 @@ fun SaveLine(app: AppModel) {
                     )
                     if (pending.reason == Failure.UPGRADE_NEEDED) {
                         TextButton({ app.asksUpgrade = true }) { Text(stringResource(R.string.upgrade)) }
+                    } else if (pending.reason == Failure.SIGN_IN && cloud != null) {
+                        TextButton({ app.signIn(context, cloud) }) { Text(stringResource(R.string.sign_in)) }
                     } else {
                         TextButton(app::save) { Text(stringResource(if (isRepair) R.string.save_repair else R.string.try_again)) }
                     }

@@ -20,6 +20,8 @@ android {
         versionCode = 1
         versionName = "1.0"
         // JNA brings more; without our core for them the app must not install there.
+        // From the owner's registration with Microsoft. Without it the app has no OneDrive of its own.
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${local.getProperty("kpz.oneDriveClientId").orEmpty()}\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -39,7 +41,10 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // The synthetic databases every platform tests with.
     sourceSets.getByName("androidTest").assets.directories.add("../../tests/fixtures")
     compileOptions {
@@ -76,6 +81,7 @@ androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(pa
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":cloud"))
     implementation(project(":fill"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
