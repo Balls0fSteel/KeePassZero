@@ -97,7 +97,8 @@ service. Forks need their own. No service needs a secret in the app; do not crea
 At first only the account that made the registration can sign in; anyone else reads that the app
 "has reached its user limit". **Enable additional users** allows 500. Dropbox reviews an app for
 production only from 50 users on, unless there is a strong reason for an early review, and from
-then on the approval must come within two weeks or nobody new can sign in. The review wants an icon.
+then on the approval must come within two weeks or nobody new can sign in. The review wants an icon;
+[icons and text](work/dropbox-approval.md) are ready.
 
 ### Registering with Google
 

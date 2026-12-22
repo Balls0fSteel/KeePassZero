@@ -2,6 +2,12 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_231647_1797977807 Dropbox application prepared
+
+- [Icons, texts and steps](docs/work/dropbox-approval.md) for Dropbox's production approval, checked against the
+  code. Not sent: Dropbox reviews from 50 linked users on.
+- The privacy page source says who is responsible for the data the app handles, as Dropbox's terms ask. Not published yet.
+
 ## 2026-12-22_231247_1797977567 Published 1.0 Beta 2
 
 - Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.2) with the
