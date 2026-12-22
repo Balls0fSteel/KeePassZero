@@ -7,7 +7,7 @@ layout: null
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Download KeePassZero</title>
-<meta name="description" content="Get KeePassZero 1.0 Beta 1 for Windows, build from source or find Apple beta information.">
+<meta name="description" content="Get KeePassZero 1.0 Beta 2 for Windows and Android, build from source or find Apple beta information.">
 <link rel="icon" type="image/png" href="img/favicon.png">
 <link rel="canonical" href="{{ '/' | absolute_url }}download.html">
 <link rel="stylesheet" href="css/style.css">
@@ -20,24 +20,24 @@ layout: null
 </div></header>
 
 <main id="main"><div class="wrap">
-<h1>Get KeePassZero 1.0 Beta 1</h1>
+<h1>Get KeePassZero 1.0 Beta 2</h1>
 <p class="lead">Start with a disposable database and keep a separate backup.
 <a href="{{ site.github.repository_url }}/blob/main/docs/BETA.md">What to test</a></p>
 
 <h2 id="windows">Windows</h2>
 <p id="portable">Choose the Windows executable for your PC. The second file, the proxy, is optional.
 For browser integration, keep the matching proxy next to the app with its original name.</p>
-<p>Newest release: <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.1">v1.0.0-beta.1</a> (pre-release).</p>
+<p>Newest release: <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.2">v1.0.0-beta.2</a> (pre-release).</p>
 <ul>
-<li>Most PCs (x64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-windows-1.0.0-beta.1-x64.exe">keepasszero-windows-1.0.0-beta.1-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-proxy-1.0.0-beta.1-x64.exe">keepasszero-proxy-1.0.0-beta.1-x64.exe</a></li>
-<li>ARM PCs (arm64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-windows-1.0.0-beta.1-arm64.exe">keepasszero-windows-1.0.0-beta.1-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/keepasszero-proxy-1.0.0-beta.1-arm64.exe">keepasszero-proxy-1.0.0-beta.1-arm64.exe</a></li>
-<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.1/SHA256SUMS">SHA256SUMS</a></li>
+<li>Most PCs (x64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-windows-1.0.0-beta.2-x64.exe">keepasszero-windows-1.0.0-beta.2-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-proxy-1.0.0-beta.2-x64.exe">keepasszero-proxy-1.0.0-beta.2-x64.exe</a></li>
+<li>ARM PCs (arm64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-windows-1.0.0-beta.2-arm64.exe">keepasszero-windows-1.0.0-beta.2-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-proxy-1.0.0-beta.2-arm64.exe">keepasszero-proxy-1.0.0-beta.2-arm64.exe</a></li>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/SHA256SUMS">SHA256SUMS</a></li>
 </ul>
 <p>Download updates here. The app does not check for them.
 The Microsoft Store edition is not available during this beta.</p>
 <h3 id="check">Check your download</h3>
 <p>In PowerShell, in the download folder:</p>
-<pre><code>Get-FileHash .\keepasszero-windows-1.0.0-beta.1-x64.exe -Algorithm SHA256</code></pre>
+<pre><code>Get-FileHash .\keepasszero-windows-1.0.0-beta.2-x64.exe -Algorithm SHA256</code></pre>
 <p>The long number it prints must match the line for that file in <code>SHA256SUMS</code>. If it does not, delete the
 file and download it again.</p>
 
@@ -46,10 +46,20 @@ file and download it again.</p>
 A checksum can detect a damaged download but cannot verify the publisher.
 If you are unsure of the file’s origin, do not run it.</p>
 
+<h2 id="android">Android</h2>
+<p>Two preview apps for Android 9 and later. Open the file on your phone; Android asks before it installs an app from a browser.</p>
+<ul>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-android-1.0.0-beta.2.apk">KeePassZero</a> can sign in to
+OneDrive, Dropbox and Google Drive, and opens files on the phone.</li>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.2/keepasszero-android-offline-1.0.0-beta.2.apk">KeePassZero Offline</a>
+is the same app without internet access. It opens files on the phone.</li>
+</ul>
+<p>Both can be installed together. The app does not check for updates, and the final version may have to be installed anew.</p>
+
 <h2 id="linux">Linux</h2>
-<p>Build the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.1/docs/LINUX.md">GTK 4 desktop app</a>
-or the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.1/docs/LINUX-TERMINAL.md">CLI and terminal editor</a>
-from the <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.1">beta source</a>.
+<p>Build the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.2/docs/LINUX.md">GTK 4 desktop app</a>
+or the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.2/docs/LINUX-TERMINAL.md">CLI and terminal editor</a>
+from the <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.2">beta source</a>.
 There are no official Linux binaries in this release.</p>
 
 <h2 id="mac">Mac and iPhone</h2>
