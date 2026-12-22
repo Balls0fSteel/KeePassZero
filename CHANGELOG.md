@@ -2,6 +2,12 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_221018_1797973818 Android: AutoFill no longer crashes on an empty hint
+
+- An app may describe a login field with a hint that is null. Android passes it on, and the AutofillService crashed
+  on it, twice on a real phone. Such hints are now ignored. The login app of the tests gives one too.
+- Both apps are installed side by side on the real phone and start.
+
 ## 2026-12-22_220431_1797973471 Internal TestFlight 1.0 (10)
 
 - Mac and iPhone 1.0 (10) from `bb59baf` are in internal beta testing. It fixes the Mac crash while searching; nothing

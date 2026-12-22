@@ -26,7 +26,8 @@ internal object ScreenReader {
                 important == View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
             excludedInside = inside,
             focused = node.isFocused,
-            hints = node.autofillHints?.toList().orEmpty(),
+            // An app may give a hint that is null.
+            hints = node.autofillHints.orEmpty().filterNotNull(),
             inputType = node.inputType,
             html = node.htmlInfo?.attributes.orEmpty()
                 .filter { it.first != null && it.second != null }

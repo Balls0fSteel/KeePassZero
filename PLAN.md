@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_220431_1797973471
+Updated: 2026-12-22_221018_1797973818
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows

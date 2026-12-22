@@ -18,6 +18,8 @@ class LoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.login)
+        // Some apps give a hint that is null. Android passes it on as it is.
+        findViewById<android.view.View>(R.id.user).setAutofillHints(null, "username")
         val fields = listOf(R.id.user, R.id.password, R.id.code).map { findViewById<EditText>(it) }
         val state = findViewById<TextView>(R.id.state)
         val watcher = object : TextWatcher {
