@@ -31,6 +31,7 @@ public struct EntryDetailView: View {
                     if let code = detail.oneTimeCode {
                         OneTimeCodeRow(
                             code: code, secondsLeft: detail.secondsLeft,
+                            period: detail.oneTimeCodePeriod ?? 30,
                             copy: { detail.copyOneTimeCode() })
                         Divider()
                     }
@@ -64,10 +65,11 @@ public struct EntryDetailView: View {
                     String(localized: "\(notice.label) copied.", bundle: .module)
                 ).post()
             }
-            // A new model per selected entry: the code timer runs only while it is shown.
-            .id(ObjectIdentifier(detail))
+            // A new model per selected entry and per reload: the code timer runs only while
+            // it is shown. Inside the `id`, so they run again for every model.
             .onAppear { detail.startOneTimeCodeUpdates() }
             .onDisappear { detail.stopOneTimeCodeUpdates() }
+            .id(detail.viewID)
         } else {
             ContentUnavailableView(
                 L("No Entry Selected"), systemImage: "key",
@@ -157,6 +159,8 @@ struct FieldRowView: View {
 struct OneTimeCodeRow: View {
     let code: String
     let secondsLeft: Int?
+    /// How long a code lasts: the full length of the gauge.
+    var period = 30
     let copy: () -> Void
 
     /// "123456" -> "123 456".
@@ -201,7 +205,7 @@ struct OneTimeCodeRow: View {
     @ViewBuilder private var countdown: some View {
         if let left = secondsLeft {
             HStack(spacing: 8) {
-                Gauge(value: Double(min(max(left, 0), 30)), in: 0...30) {
+                Gauge(value: Double(min(max(left, 0), period)), in: 0...Double(max(period, 1))) {
                     Text(L("Seconds left"))
                 }
                 .gaugeStyle(.accessoryLinearCapacity)

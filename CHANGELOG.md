@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_100301_1797930181 One-time-code countdown runs for every entry
+
+- The countdown and the shown code stood still for every entry but the first one opened,
+  and after a save reloaded the entry. The timer started outside the view's identity, so
+  a new entry never started it. This affects Mac and iPhone 1.0 (7). Copying was right:
+  it reads the code for the current time.
+- The gauge uses the code's own period instead of a fixed 30 seconds.
+- A window test switches between entries and reloads. It failed before the fix. Passed 244
+  KPZUI tests, and both apps build. Not in a TestFlight build yet.
+
 ## 2026-12-21_223745_1797889065 Internal TestFlight 1.0 (7)
 
 - Mac and iPhone 1.0 (7) are in internal beta testing with the passkey fix and the

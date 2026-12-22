@@ -51,6 +51,9 @@ public struct CopyNotice: Sendable, Equatable, Identifiable {
 @Observable
 public final class EntryDetailModel {
     public let entryID: String
+    /// Tells this model's view from the one before it. Not `ObjectIdentifier`: a new model
+    /// can get the address of the one just dropped.
+    let viewID = UUID()
     public var title: String
     public private(set) var fields: [FieldRow]
     /// Fields currently revealed.

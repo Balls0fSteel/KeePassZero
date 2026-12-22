@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_095816_1797929896
+Updated: 2026-12-22_100301_1797930181
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -27,7 +27,8 @@ before each release. Keep the website branch independent.
    Enable AutoFill and run the [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
    with synthetic copies. Session restore, the new search layout and one-time-code
    setup links (D32) are new since those. Build 7 adds the passkey fix and the layout
-   with details below. First check that a site accepts a new passkey. See [desktop sessions](docs/work/done/desktop-sessions.md).
+   with details below. First check that a site accepts a new passkey. Build 7 shows a stuck
+   one-time-code countdown after switching entries: fixed in the source, needs build 8. See [desktop sessions](docs/work/done/desktop-sessions.md).
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
