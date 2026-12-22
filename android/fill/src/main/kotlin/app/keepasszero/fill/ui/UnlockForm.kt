@@ -136,7 +136,7 @@ fun UnlockForm(
         request?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         OutlinedSecureTextField(
             state = password,
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            modifier = Modifier.fillMaxWidth().focusRequester(focus).concealed(password),
             enabled = !busy,
             label = { Text(stringResource(R.string.fill_password)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),

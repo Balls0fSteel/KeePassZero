@@ -226,6 +226,8 @@ class PasskeyTest {
         askToCreate()
         phone.unlockByHand("wrong")
         phone.see("The password or key file is wrong.")
+        phone.type("demopass")
+        phone.see("••••••••")
         phone.unlockByHand()
         phone.tapButton("Save passkey")
         phone.answer().json()

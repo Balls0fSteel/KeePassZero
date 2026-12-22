@@ -333,7 +333,7 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   goes to Google Play services by name, so no other app can receive it.
 - **Screen:** no screenshots or recents picture by default, no windows drawn over the pages that
   fill or unlock. The app's own fields are closed to autofill services and keyboards are asked
-  not to learn.
+  not to learn. Accessibility services get dots for a typed password until it is shown.
 - **Limits:** Kotlin strings cannot be wiped, so shown and typed values stay in memory until
   the runtime reuses it. Android hides the clipboard from apps in the background, so clearing
   it then can also remove something copied later elsewhere. A frozen process may be wiped late,

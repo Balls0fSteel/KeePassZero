@@ -100,6 +100,9 @@
     <string name="unusual_title">Unlock this database?</string>
     <string name="unusual_go_on">Unlock anyway</string>
     <string name="failure_bad_key_file">The key file cannot be read or is not valid. Choose it again.</string>
+    <string name="lent_file">%1$s only lets KeePassZero read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from %1$s works in full.</string>
+    <string name="lent_pick">Choose the file</string>
+    <string name="other_app">The other app</string>
     <string name="failure_no_access">KeePassZero may no longer use this file. Choose it again.</string>
     <string name="failure_file_missing">The file is not there. It may have been moved or deleted. Choose it again.</string>
     <string name="failure_offline">The app that holds this file cannot reach it now. Check the internet connection and try again.</string>

@@ -55,7 +55,12 @@ next unlock merges it back in.
 
 ## Known gaps
 
-- Not tried yet: a real phone, real cloud apps, a real fingerprint, TalkBack, Android 9 to 13.
+- Not tried yet: a real fingerprint, the passkey exchange with a computer, Google Drive and
+  other cloud apps than OneDrive, TalkBack, Android 9 to 13.
+- **On one Xiaomi phone (HyperOS 4, Android 17)** the switch that turns KeePassZero on for
+  passkeys moved when tapped through USB, but the system did not store it. A finger is untested.
+- OneDrive's app offers opening files but not creating them. Make a new database on the phone
+  and move it to OneDrive.
 - An app's own login form matches only entries with an `androidapp://` address.
 - Edits typed but not saved are lost when the database locks.
 - An older version put back on purpose at the provider is merged with the newer one again.
@@ -71,7 +76,22 @@ next unlock merges it back in.
   give it back after a wrong password.
 - JNA brings libraries for processors our core is not built for; the package leaves them out.
 
-Research on 2026-12-22, not yet checked on a phone:
+On a Xiaomi phone with HyperOS 4 (global) and Android 17, 2026-12-22:
+
+- Opening, editing and saving work in Downloads and through OneDrive. A save reached a computer
+  in seconds.
+- **A change on both sides at once:** OneDrive kept the computer's version under the name and put
+  the phone's into a copy ending in " 1", although the phone's write and read-back had
+  succeeded. The next unlock merged the phone's last version into the main file, and both
+  changes were there. The copy stays behind.
+- **Opened from the OneDrive app**, a file comes read-only and for that one time. The app now
+  uses the access from an earlier pick when name, provider and bytes are the same, and says on
+  the unlock page when it has none. The new build is not yet tried with OneDrive itself.
+- The system's file window often shows OneDrive's folder empty until it is pulled down. That
+  list is OneDrive's; the app never sees it.
+- Play services answers `FIDO:/` and `fido:/`. Other password managers may be turned on.
+
+Research on 2026-12-22, not all checked on a phone:
 
 - `compileSdk` 36 limits Compose, lifecycle and core to the versions in `libs.versions.toml`.
 - Hand the code over with `Intent(ACTION_VIEW, uri).setPackage("com.google.android.gms")`.

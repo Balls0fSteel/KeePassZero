@@ -3,11 +3,17 @@ package app.keepasszero.core
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.CancellationSignal
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +31,15 @@ internal class RecentDatabases(
     /** Set by [Core]: removes what belongs to a forgotten database. */
     var onForget: suspend (DatabaseRef) -> Unit = {}
 
+    /** Set by [Core]: whether changes wait that are not in the file. */
+    var hasUnsaved: suspend (DatabaseRef) -> Boolean = { true }
+
+    /** Tests set it: a test's own files are never lent. */
+    var canWrite: (Uri) -> Boolean = {
+        it.scheme != ContentResolver.SCHEME_CONTENT ||
+            context.checkCallingOrSelfUriPermission(it, WRITE) == PackageManager.PERMISSION_GRANTED
+    }
+
     override suspend fun add(uri: Uri): DatabaseRef = onIo {
         for (flags in listOf(READ or WRITE, READ)) {
             // A provider may grant only reading, or only until we are closed.
@@ -36,8 +51,49 @@ internal class RecentDatabases(
         val name = about.name?.takeIf { it.isNotBlank() } ?: old?.name
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "KDBX"
         val item = DatabaseRef(id, uri, name, documents.provider(uri), old?.keyFile, old?.lastOpened ?: 0)
+        val namesakes = _items.value.filter { it.id != id && it.name == name && it.provider == item.provider }
+        if (isLent(item)) {
+            val same = namesakes.firstOrNull { !isLent(it) && isSameFile(item, it, about.size) }
+            if (same != null) {
+                change { listOf(same) + it.filter { other -> other.id != same.id } }
+                return@onIo same
+            }
+        } else {
+            // Lent before it was picked: a second line for it would only confuse.
+            namesakes.filter { isLent(it) && !hasUnsaved(it) }.forEach { forget(it.id) }
+        }
         change { listOf(item) + it.filter { other -> other.id != id } }
         item
+    }
+
+    override fun isLent(database: DatabaseRef) = !canWrite(database.uri) && !isLasting(database.uri)
+
+    private fun isLasting(uri: Uri) = uri.scheme != ContentResolver.SCHEME_CONTENT ||
+        resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+
+    /** Names repeat in other folders, so only equal bytes count. */
+    private suspend fun isSameFile(lent: DatabaseRef, known: DatabaseRef, size: Long?): Boolean = coroutineScope {
+        val signal = CancellationSignal()
+        val timer = launch {
+            delay(COMPARE_MS)
+            signal.cancel()
+        }
+        try {
+            val knownSize = documents.about(known.uri).size
+            (size == null || knownSize == null || size == knownSize) &&
+                documents.read(lent.uri, signal).contentEquals(documents.read(known.uri, signal))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        } finally {
+            timer.cancel()
+        }
+    }
+
+    override fun lastUsed(): DatabaseRef? {
+        val last = _items.value.maxByOrNull { it.lastOpened }?.takeIf { it.lastOpened > 0 } ?: return null
+        return last.takeIf { isLasting(it.uri) }
     }
 
     override fun setKeyFile(id: String, keyFile: Uri?) {
@@ -112,6 +168,7 @@ internal class RecentDatabases(
     }.getOrDefault(emptyList())
 
     private companion object {
+        const val COMPARE_MS = 10_000L
         const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
         const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }

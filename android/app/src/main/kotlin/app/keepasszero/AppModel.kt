@@ -90,6 +90,19 @@ class AppModel(
         }
     }
 
+    private var isStarted = false
+
+    /**
+     * Straight to the database used last; Back leads to the list. Not when a file came along:
+     * the quick unlock prompt would come up for the wrong database first.
+     */
+    fun begin(withFile: Boolean) {
+        if (isStarted) return
+        isStarted = true
+        if (withFile || session != null || pages.size > 1) return
+        core.recents.lastUsed()?.let { pages += UnlockPage(this, it) }
+    }
+
     override fun onCleared() {
         pages.forEach { it.close() }
         pages.clear()

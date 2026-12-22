@@ -52,6 +52,7 @@ private class Parts(app: Application) {
         hardenProcess()
         copies.exporter = documents::writeNew
         recents.onForget = ::forget
+        recents.hasUnsaved = { copies.unsaved(it.id).isNotEmpty() }
         settings.onChange = { old, new ->
             if (old.rememberDatabases && !new.rememberDatabases) {
                 quickUnlock.disableAll()

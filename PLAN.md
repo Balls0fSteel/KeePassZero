@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_143900_1797946740
+Updated: 2026-12-22_154036_1797950436
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -47,9 +47,9 @@ with two independent clients and actual OneDrive-generated conflicts.
 Mac 1.0 remains separate.
 
 **Android preview.** The [app](docs/ANDROID.md) opens, edits and saves through the system
-picker, fills logins and keeps passkeys, also from a scanned code (D34). It is tested on
-emulators only. Next: the [phone checks](docs/ANDROID-MANUAL-TESTS.md), OneDrive and the
-passkey code first. [State and gaps](docs/work/android.md).
+picker, fills logins and keeps passkeys, also from a scanned code (D34). Saving through
+OneDrive works on a real phone. Next: the other [phone checks](docs/ANDROID-MANUAL-TESTS.md),
+the passkey code first. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**
 

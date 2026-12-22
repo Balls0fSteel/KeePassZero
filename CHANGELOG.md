@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_154036_1797950436 The Android app on a real phone
+
+- On a Xiaomi phone with Android 17: opening, editing and saving work in Downloads and through
+  OneDrive. When a computer and the phone saved at once, OneDrive split off a copy; the next
+  unlock on the phone merged its change into the main file and nothing was lost.
+- Typed master passwords were readable by accessibility services. They get dots now, until the
+  password is shown. Found on the phone; two tests now cover it.
+- The app starts with the database used last instead of the list.
+- A file opened from the OneDrive app is lent read-only, which only showed after an edit. The
+  app now uses the access from an earlier pick of the same file (name, provider and bytes must
+  match), and otherwise says on the unlock page that it cannot save and offers to pick it.
+- Open: turning on the passkey provider on that phone, the passkey exchange with a computer and
+  a real fingerprint. See the [state](docs/work/android.md#known-gaps).
+
 ## 2026-12-22_143900_1797946740 Windows checked on x64, and steadier dialog tests
 
 - The Windows changes since Beta 1 (browser pairing that failed now and then, refused edits

@@ -15,6 +15,16 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   cloud app puts an older file back, the last version this phone saved is merged into it at the
   next unlock. So entries also come back after you restore an older version on purpose: delete
   them in the app instead.
+- **Opening from the OneDrive app:** tap the database there and choose KeePassZero. OneDrive only
+  lends the file for reading. Choose the same file once with **Open database**; after that,
+  opening it from OneDrive can save too.
+- **OneDrive shows an empty folder** in the file window: pull the list down, or open the OneDrive
+  app for a moment first. The app starts with the database used last, so this is needed once.
+- **A second file ending in " 1" in OneDrive** means two devices saved at once. Unlock the database
+  on the phone again: its change is then merged into the main file. Look into both files before you
+  delete the copy.
+- **New databases:** OneDrive does not let other apps create files. Save the new database on the
+  phone, move it to OneDrive, and open it from there.
 - **If a save does not arrive**, the line at the bottom says so. The change is kept encrypted
   on the phone and tried again. Earlier versions are under **… → Backups**.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes

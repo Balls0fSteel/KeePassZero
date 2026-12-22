@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 30) {
             window.decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
-        if (savedInstanceState == null) receive(intent)
+        model.begin(withFile = savedInstanceState == null && receive(intent))
         setContent { Root(model) }
     }
 
@@ -67,16 +67,20 @@ class MainActivity : ComponentActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
-    /** A database from a file app, or a one-time-code link. */
-    private fun receive(intent: Intent) {
+    /** A database from a file app (then true), or a one-time-code link. */
+    private fun receive(intent: Intent): Boolean {
         val data = intent.data
         // The recent apps send the first intent again: that file or link was dealt with.
         val isRepeated = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
         setIntent(Intent(this, javaClass))
-        if (intent.action != Intent.ACTION_VIEW || data == null || isRepeated) return
+        if (intent.action != Intent.ACTION_VIEW || data == null || isRepeated) return false
         when (data.scheme?.lowercase()) {
             "otpauth" -> model.receiveLink(data.toString())
-            "content", "file" -> model.open(data)
+            "content", "file" -> {
+                model.open(data)
+                return true
+            }
         }
+        return false
     }
 }

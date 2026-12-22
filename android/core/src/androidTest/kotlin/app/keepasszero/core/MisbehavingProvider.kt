@@ -37,6 +37,7 @@ class FakeFile(val name: String, @Volatile var bytes: ByteArray) {
     @Volatile var offline = false
     @Volatile var diskFull = false
     @Volatile var nullColumns = false
+    @Volatile var shownAs = name
     @Volatile var flags: Int? = Document.FLAG_SUPPORTS_WRITE
     /** Reads wait this long. */
     @Volatile var slow = 0L
@@ -88,7 +89,7 @@ class MisbehavingProvider : ContentProvider() {
         val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE, Document.COLUMN_FLAGS)
         return MatrixCursor(columns).apply {
             if (file.nullColumns) addRow(arrayOf<Any?>(null, null, null))
-            else addRow(arrayOf<Any?>(file.name, file.bytes.size, file.flags))
+            else addRow(arrayOf<Any?>(file.shownAs, file.bytes.size, file.flags))
         }
     }
 

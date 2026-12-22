@@ -438,6 +438,45 @@ class SaveTest {
         assertEquals(UnlockOutcome.Failed(Failure.NO_ACCESS), outcome)
     }
 
+    /** Opened from a file app, which lends the file under another address and for reading only. */
+    @Test
+    fun aLentFileIsThePickedOneWhenItsBytesAreTheSame() = runBlocking {
+        val lent = MisbehavingProvider.put("lent-${System.nanoTime()}.kdbx", small)
+        // As the file app names both.
+        lent.shownAs = file.name
+        bench.recents.canWrite = { it != lent.uri }
+        val alone = bench.recents.add(lent.uri)
+        assertEquals(lent.uri, alone.uri)
+        assertTrue(bench.recents.isLent(alone))
+        assertEquals(null, bench.recents.lastUsed())
+
+        // Picked now: it takes the place of the lent one.
+        val picked = bench.recents.add(file.uri)
+        assertFalse(bench.recents.isLent(picked))
+        assertEquals(listOf(file.uri), bench.recents.items.value.map { it.uri })
+        assertEquals(file.uri, bench.recents.add(lent.uri).uri)
+        assertEquals(listOf(file.uri), bench.recents.items.value.map { it.uri })
+
+        // The same name in another folder is another database.
+        lent.bytes = changedElsewhere(small, "Elsewhere")
+        assertEquals(lent.uri, bench.recents.add(lent.uri).uri)
+        // And one that cannot be read now is not taken for it.
+        lent.bytes = small
+        file.offline = true
+        assertEquals(lent.uri, bench.recents.add(lent.uri).uri)
+    }
+
+    @Test
+    fun aLentFileWithWaitingChangesStaysListed() = runBlocking {
+        val lent = MisbehavingProvider.put("lent-${System.nanoTime()}.kdbx", small)
+        lent.shownAs = file.name
+        lent.refuseModes = setOf("w", "wt", "rw", "rwt")
+        bench.recents.canWrite = { it != lent.uri }
+        assertTrue(bench.open(lent.uri).add("New").save is SaveOutcome.Kept)
+        bench.recents.add(file.uri)
+        assertTrue(bench.recents.items.value.any { it.uri == lent.uri })
+    }
+
     @Test
     fun providerWithoutSpace() = runBlocking {
         val session = bench.open(file.uri)

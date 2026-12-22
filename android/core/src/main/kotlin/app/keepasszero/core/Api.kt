@@ -39,8 +39,19 @@ data class DatabaseRef(
 interface Recents {
     val items: StateFlow<List<DatabaseRef>>
 
-    /** Keeps read and write access to a picked file across restarts and puts it first. */
+    /**
+     * Keeps read and write access to a picked file across restarts and puts it first.
+     *
+     * A file app may only lend a file, for reading and for this once. When the same file was
+     * picked before, the answer is that one, which can be saved.
+     */
     suspend fun add(uri: Uri): DatabaseRef
+
+    /** Another app lent this file: it cannot be saved, and is out of reach after a restart. */
+    fun isLent(database: DatabaseRef): Boolean
+
+    /** The database unlocked last, unless another app lent its file for that one time only. */
+    fun lastUsed(): DatabaseRef?
 
     fun setKeyFile(id: String, keyFile: Uri?)
 

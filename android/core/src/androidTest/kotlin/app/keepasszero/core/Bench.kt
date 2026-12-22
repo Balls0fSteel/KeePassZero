@@ -29,6 +29,7 @@ internal class Bench(val folder: File = File(context.noBackupFilesDir, "test-${U
     val copies = CopyStore(File(folder, "copies")) { settings.current.value.backupCount }
         .also { it.exporter = documents::writeNew }
     val recents = RecentDatabases(context, File(folder, "recents.json"), documents, settings)
+        .also { it.hasUnsaved = { database -> copies.unsaved(database.id).isNotEmpty() } }
     val quick = KeystoreQuickUnlock(context, settings, KeystoreKeys(askUser = false), AlwaysYes)
     val costs = CostApprovals(context, settings)
     val watch = LockWatch(context, settings)

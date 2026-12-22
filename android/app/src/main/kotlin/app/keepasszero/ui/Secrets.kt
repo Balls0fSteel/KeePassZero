@@ -34,6 +34,7 @@ import app.keepasszero.R
 import app.keepasszero.ffi.StrengthEstimate
 import app.keepasszero.ffi.StrengthRating
 import app.keepasszero.ffi.estimateStrength
+import app.keepasszero.fill.ui.concealed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.nio.CharBuffer
@@ -61,7 +62,7 @@ fun MasterPasswordField(
 ) {
     var shown by remember { mutableStateOf(false) }
     OutlinedSecureTextField(
-        state, modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) }, isError = error != null,
+        state, modifier.fillMaxWidth().then(if (shown) Modifier else Modifier.concealed(state)), enabled = enabled, label = { Text(label) }, isError = error != null,
         supportingText = error?.let { { Text(it) } },
         textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = imeAction),
