@@ -19,10 +19,15 @@ private fun form(vararg fields: Pair<String, String>) =
  * OAuth 2.0 authorization code flow with PKCE for an app without a secret, in the browser. The
  * code that comes back is worthless to another app: only we have the verifier.
  */
-internal class MicrosoftSignIn(
-    private val http: Http, private val clientId: String, private val redirect: String,
-    private val base: String = "https://login.microsoftonline.com/common/oauth2/v2.0",
+internal class SignIn(
+    private val http: Http, private val clientId: String, private val redirect: String, private val rules: Rules,
 ) {
+    /** What differs between the services. [repeatsScope]: whether to name the rights again for a token. */
+    class Rules(
+        val page: String, val tokens: String, val scope: String, val repeatsScope: Boolean,
+        vararg val extra: Pair<String, String>,
+    )
+
     private class Question(val state: String, val verifier: String)
 
     private var question: Question? = null
@@ -33,11 +38,10 @@ internal class MicrosoftSignIn(
         val asked = Question(random(), random())
         question = asked
         val challenge = MessageDigest.getInstance("SHA-256").digest(asked.verifier.toByteArray(Charsets.US_ASCII))
-        return "$base/authorize?" + form(
+        return rules.page + "?" + form(
             "client_id" to clientId, "response_type" to "code", "redirect_uri" to redirect,
-            "response_mode" to "query", "scope" to SCOPE, "state" to asked.state,
-            "code_challenge" to base64(challenge), "code_challenge_method" to "S256",
-            "prompt" to "select_account",
+            "scope" to rules.scope, "state" to asked.state,
+            "code_challenge" to base64(challenge), "code_challenge_method" to "S256", *rules.extra,
         )
     }
 
@@ -56,16 +60,17 @@ internal class MicrosoftSignIn(
         if (code == null) throw StorageException(if (error == "access_denied") Failure.CANCELLED else Failure.SIGN_IN)
         return request(
             "client_id" to clientId, "grant_type" to "authorization_code", "code" to code,
-            "redirect_uri" to redirect, "code_verifier" to asked.verifier, "scope" to SCOPE,
+            "redirect_uri" to redirect, "code_verifier" to asked.verifier,
         )
     }
 
     fun refresh(token: String): Tokens =
-        request("client_id" to clientId, "grant_type" to "refresh_token", "refresh_token" to token, "scope" to SCOPE)
+        request("client_id" to clientId, "grant_type" to "refresh_token", "refresh_token" to token)
 
     private fun request(vararg fields: Pair<String, String>): Tokens {
         val headers = mapOf("Content-Type" to "application/x-www-form-urlencoded", "Accept" to "application/json")
-        val response = http.send(Request("POST", "$base/token", headers, form(*fields).toByteArray()), null)
+        val all = if (rules.repeatsScope) arrayOf(*fields, "scope" to rules.scope) else fields
+        val response = http.send(Request("POST", rules.tokens, headers, form(*all).toByteArray()), null)
         val json = runCatching { JSONObject(response.text) }.getOrNull()
         if (response.code != 200 || json == null) {
             // Only a clear no ends the sign-in; a service in trouble is like no connection.
@@ -79,7 +84,17 @@ internal class MicrosoftSignIn(
     private fun random() = base64(ByteArray(32).also(SecureRandom()::nextBytes))
     private fun base64(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
-    private companion object {
-        const val SCOPE = "https://graph.microsoft.com/Files.ReadWrite offline_access"
+    companion object {
+        private const val MICROSOFT = "https://login.microsoftonline.com/common/oauth2/v2.0"
+
+        val microsoft = Rules(
+            "$MICROSOFT/authorize", "$MICROSOFT/token", "https://graph.microsoft.com/Files.ReadWrite offline_access", true,
+            "response_mode" to "query", "prompt" to "select_account",
+        )
+        val dropbox = Rules(
+            "https://www.dropbox.com/oauth2/authorize", "https://api.dropboxapi.com/oauth2/token",
+            "account_info.read files.metadata.read files.content.read files.content.write", false,
+            "token_access_type" to "offline",
+        )
     }
 }

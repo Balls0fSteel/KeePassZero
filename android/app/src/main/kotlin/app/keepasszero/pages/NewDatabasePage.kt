@@ -104,7 +104,7 @@ class NewDatabasePage(app: AppModel) : Page(app) {
             Hint(stringResource(R.string.key_file_hint))
             problem?.let { Warning(it.text()) }
             Button(
-                { place("$title.kdbx") },
+                { place(title.replace(NOT_IN_NAMES, "-") + ".kdbx") },
                 Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp),
                 enabled = !working && same && (password.text.isNotEmpty() || keyFile != null),
             ) {
@@ -114,3 +114,6 @@ class NewDatabasePage(app: AppModel) : Page(app) {
         }
     }
 }
+
+/** What Windows, OneDrive or Dropbox refuse in a file name, or take for a folder. */
+private val NOT_IN_NAMES = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")

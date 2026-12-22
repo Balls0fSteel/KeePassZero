@@ -52,13 +52,17 @@ internal class KeystoreSealer(private val alias: String = "cloud-accounts") : Se
 
 /** Who is signed in, and the token that keeps it so. */
 internal class AccountStore(private val file: File, private val sealer: Sealer) {
-    class Kept(val account: CloudAccount, val refresh: String)
+    /** [root]: see [Person]. */
+    class Kept(val account: CloudAccount, val refresh: String, val root: String? = null)
 
     /** An unreadable file, say after a restored phone, means signing in again. */
     fun load(): List<Kept> = runCatching {
         val json = JSONArray(String(sealer.open(file.readBytes()), Charsets.UTF_8))
         (0 until json.length()).map { json.getJSONObject(it) }
-            .map { Kept(CloudAccount(it.getString("id"), it.getString("label")), it.getString("refresh")) }
+            .map {
+                val account = CloudAccount(it.getString("id"), it.getString("label"))
+                Kept(account, it.getString("refresh"), it.optString("root").ifEmpty { null })
+            }
     }.getOrDefault(emptyList())
 
     fun save(all: List<Kept>) {
@@ -68,7 +72,8 @@ internal class AccountStore(private val file: File, private val sealer: Sealer) 
         }
         val json = JSONArray()
         all.forEach {
-            json.put(JSONObject().put("id", it.account.id).put("label", it.account.label).put("refresh", it.refresh))
+            val about = JSONObject().put("id", it.account.id).put("label", it.account.label)
+            json.put(about.put("refresh", it.refresh).putOpt("root", it.root))
         }
         writeDurably(file, sealer.seal(json.toString().toByteArray()))
     }
@@ -104,5 +109,5 @@ internal class FileCache(private val folder: File) {
     }
 }
 
-internal fun DriveFile.seen(bytes: ByteArray) = FileCache.Seen(item.name, tag, bytes)
+internal fun RemoteFile.seen(bytes: ByteArray) = FileCache.Seen(item.name, tag, bytes)
 internal fun FileCache.Seen.item(id: String) = CloudItem(id, name, false, bytes.size.toLong(), null)

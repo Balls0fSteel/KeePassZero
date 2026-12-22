@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_162246_1797952966
+Updated: 2026-12-22_173040_1797957040
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -47,9 +47,10 @@ with two independent clients and actual OneDrive-generated conflicts.
 Mac 1.0 remains separate.
 
 **Android preview.** The [app](docs/ANDROID.md) opens, edits, saves, fills logins and keeps
-passkeys. OneDrive is built in (D35) and works with a real account. Next: a file someone else
-shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md), then Dropbox and Google Drive, and an
-offline version last. [State and gaps](docs/work/android.md).
+passkeys. OneDrive is built in (D35) and works with a real account. Dropbox (D36) is
+registered and its real sign-in works. Next: check saving there with a test file, a file someone
+else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md), then Google Drive, and an offline
+version last. [State and gaps](docs/work/android.md).
 
 **Questions for the owner:**
 

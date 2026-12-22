@@ -19,9 +19,10 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
-        // JNA brings more; without our core for them the app must not install there.
-        // From the owner's registration with Microsoft. Without it the app has no OneDrive of its own.
+        // From the owner's registrations with the services. One without it is not offered.
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${local.getProperty("kpz.oneDriveClientId").orEmpty()}\"")
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("kpz.dropboxAppKey").orEmpty()}\"")
+        // JNA brings more; without our core for them the app must not install there.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

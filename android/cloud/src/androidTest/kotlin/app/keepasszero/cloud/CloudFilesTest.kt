@@ -34,11 +34,16 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The app's own saving, merging and copies, on a simulated OneDrive. */
-@RunWith(AndroidJUnit4::class)
-class OneDriveTest {
-    private val drive get() = service
-    private val account get() = drive.accounts.value.single()
+/** The app's own saving, merging and copies, on each simulated service. */
+abstract class CloudFilesTest internal constructor(private val at: Place) {
+    /** A service of the app and what stands in for its server. */
+    internal class Place(val web: FakeWeb, val folder: File, val login: () -> SignIn, val build: (SignIn) -> WebCloud) {
+        val service = build(login())
+    }
+
+    internal val web get() = at.web
+    internal val drive get() = at.service
+    internal val account get() = drive.accounts.value.single()
 
     @Before
     fun signIn() = runBlocking {
@@ -55,27 +60,27 @@ class OneDriveTest {
         Core.recents.items.value.forEach { Core.recents.forget(it.id) }
     }
 
-    private suspend fun signInByHand() {
+    internal suspend fun signInByHand() {
         val page = drive.startSignIn()
         drive.answered(Uri.parse(web.approve(page.dataString!!)))
         assertTrue(drive.signIn.value is SignInState.Done)
         drive.signInSeen()
     }
 
-    private fun put(name: String = "db-${System.nanoTime()}.kdbx") = web.put(name, small)
-    private suspend fun address(node: FakeGraph.Node) =
+    internal fun put(name: String = "db-${System.nanoTime()}.kdbx") = web.put(name, small)
+    internal suspend fun address(node: FakeWeb.Node) =
         drive.address(account, drive.list(account, null).first { it.id == node.id })
 
-    private suspend fun open(uri: Uri): Session =
+    internal suspend fun open(uri: Uri): Session =
         (Core.sessions.unlock(Core.recents.add(uri), UnlockInput("demopass".toByteArray(), null)) as UnlockOutcome.Opened).session
 
-    private suspend fun Session.add(title: String) = edit { vault ->
+    internal suspend fun Session.add(title: String) = edit { vault ->
         val id = vault.apply(Command.AddEntry(vault.info().rootGroupId), now()).createdId!!
         listOf(Command.EditEntry(id, listOf(EntryEdit.SetField("Title", title, null))))
     }.save
 
     private fun vault(bytes: ByteArray) = Vault.open(bytes, Credentials("demopass".toByteArray(), null), null)
-    private fun titles(bytes: ByteArray) = vault(bytes).entries("", SearchOptions()).map { it.title }.toSet()
+    internal fun titles(bytes: ByteArray) = vault(bytes).entries("", SearchOptions()).map { it.title }.toSet()
     private fun elsewhere(bytes: ByteArray, title: String) = vault(bytes).run {
         val id = apply(Command.AddEntry(info().rootGroupId), now()).createdId!!
         apply(Command.EditEntry(id, listOf(EntryEdit.SetField("Title", title, null))), now())
@@ -86,7 +91,7 @@ class OneDriveTest {
     fun opensSavesAndIsListed() = runBlocking {
         val file = put()
         val session = open(address(file))
-        assertEquals("OneDrive", session.database.provider)
+        assertEquals(drive.name, session.database.provider)
         assertEquals(file.name, session.database.name)
         assertEquals(SaveOutcome.Saved(false), session.add("From phone"))
         assertTrue("From phone" in titles(file.bytes!!))
@@ -96,19 +101,7 @@ class OneDriveTest {
         assertTrue(drive.databases(account).any { it.id == file.id })
     }
 
-    /** The case where the OneDrive app makes a second file: here both changes end in the one file. */
-    @Test
-    fun opensAndSavesWhatSomeoneElseShares() = runBlocking {
-        val node = web.share("shared-${System.nanoTime()}.kdbx", small)
-        val session = open(drive.address(account, drive.databases(account).first { it.name == node.name }))
-        assertEquals(SaveOutcome.Saved(false), session.add("Into theirs"))
-        assertTrue("Into theirs" in titles(node.bytes!!))
-        Core.sessions.lock()
-        // The address in the list of databases still leads there.
-        open(Core.recents.items.value.first { it.name == node.name }.uri)
-        Unit
-    }
-
+    /** The case where the service's own app makes a second file: here both changes end in the one file. */
     @Test
     fun aChangeInTheLastMomentIsMergedAndNeverReplaced() = runBlocking {
         val file = put()
@@ -117,10 +110,10 @@ class OneDriveTest {
         assertEquals(SaveOutcome.Saved(true), session.add("Mine"))
         assertTrue(titles(file.bytes!!).containsAll(setOf("Before", "Mine")))
         // After our look at the file and before our upload begins.
-        val uploads = web.log.count { "createUploadSession" in it }
+        val uploads = web.uploads
         web.beforeUpload = { web.change(file.id, elsewhere(file.bytes!!, "Between")) }
         assertEquals(SaveOutcome.Saved(true), session.add("Mine too"))
-        assertEquals(uploads + 2, web.log.count { "createUploadSession" in it })
+        assertEquals(uploads + 2, web.uploads)
         assertTrue(titles(file.bytes!!).containsAll(setOf("Before", "Mine", "Between", "Mine too")))
         assertTrue(session.read { it.entries("", SearchOptions()).any { entry -> entry.title == "Between" } })
         assertEquals(1, web.nodes.values.count { it.name == file.name })
@@ -147,7 +140,7 @@ class OneDriveTest {
 
     /** The way back into the account may be in the database itself. */
     @Test
-    fun opensAlsoWhenOneDriveWantsANewSignIn() = runBlocking {
+    fun opensAlsoWhenTheServiceWantsANewSignIn() = runBlocking {
         val file = put()
         val uri = address(file)
         open(uri)
@@ -188,39 +181,115 @@ class OneDriveTest {
     fun forgettingLeavesNothingAndTokensAreSealed() = runBlocking {
         val uri = address(put())
         open(uri)
-        val files = File(folder, "files")
+        val files = File(at.folder, "files")
         assertNotEquals(0, files.list()!!.size)
-        val accounts = File(folder, "accounts").readBytes().toString(Charsets.ISO_8859_1)
+        val accounts = File(at.folder, "accounts").readBytes().toString(Charsets.ISO_8859_1)
         assertFalse("refresh" in accounts || "Test Person" in accounts)
         // A new process reads the same accounts.
-        val again = OneDrive(folder, KeystoreSealer("cloud-test"), web, login())
+        val again = at.build(at.login())
         assertEquals(drive.accounts.value, again.accounts.value)
         Core.sessions.lock()
         Core.recents.forget(Core.recents.items.value.single().id)
         assertEquals(0, files.list()!!.size)
         drive.signOut(account)
-        assertFalse(File(folder, "accounts").exists())
+        assertFalse(File(at.folder, "accounts").exists())
     }
 
     @Test
     fun anAnswerNobodyAskedForChangesNothing() = runBlocking {
         val before = drive.accounts.value
-        drive.answered(Uri.parse("msauth://app.test/x?code=the-code&state=made-up"))
+        drive.answered(Uri.parse("app.test://dropbox?code=the-code&state=made-up"))
         drive.answered(Uri.parse("msauth://app.test/x"))
         assertEquals(before, drive.accounts.value)
         assertEquals(SignInState.Idle, drive.signIn.value)
-        assertTrue(drive.startSignIn().dataString!!.startsWith("https://login.microsoftonline.com/"))
+        assertTrue(drive.startSignIn().dataString!!.startsWith("https://"))
         drive.signInSeen()
     }
 
-    private companion object {
+    internal companion object {
         val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
-        val folder = File(context.noBackupFilesDir, "test-onedrive").apply { deleteRecursively() }
-        val web = FakeGraph()
         val small = InstrumentationRegistry.getInstrumentation().context.assets
             .open("k40_aeskdf10_aes_pw.kdbx").use { it.readBytes() }
 
-        fun login() = MicrosoftSignIn(web, "client", "msauth://app.test/hash")
-        val service = OneDrive(folder, KeystoreSealer("cloud-test"), web, login()).also { Core.start(context, listOf<Cloud>(it)) }
+        private fun folder(name: String) = File(context.noBackupFilesDir, name).apply { deleteRecursively() }
+        private val sealer = KeystoreSealer("cloud-test")
+
+        val oneDrive = FakeGraph().let { web ->
+            val folder = folder("test-onedrive")
+            Place(web, folder, { SignIn(web, "client", "msauth://app.test/hash", SignIn.microsoft) }) {
+                Clouds.oneDrive(folder, sealer, web, it)
+            }
+        }
+        val dropbox = FakeDropbox().let { web ->
+            val folder = folder("test-dropbox")
+            Place(web, folder, { SignIn(web, "key", "app.test://dropbox", SignIn.dropbox) }) {
+                Clouds.dropbox(folder, sealer, web, it)
+            }
+        }
+
+        init {
+            // Once for the whole process, as in the app.
+            Core.start(context, listOf<Cloud>(oneDrive.service, dropbox.service))
+        }
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class OneDriveTest : CloudFilesTest(oneDrive) {
+    @Test
+    fun opensAndSavesWhatSomeoneElseShares() = runBlocking {
+        val node = (web as FakeGraph).share("shared-${System.nanoTime()}.kdbx", small)
+        val session = open(drive.address(account, drive.databases(account).first { it.name == node.name }))
+        assertEquals(SaveOutcome.Saved(false), session.add("Into theirs"))
+        assertTrue("Into theirs" in titles(node.bytes!!))
+        Core.sessions.lock()
+        // The address in the list of databases still leads there.
+        open(Core.recents.items.value.first { it.name == node.name }.uri)
+        Unit
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class DropboxTest : CloudFilesTest(dropbox) {
+    private val files get() = web as FakeDropbox
+
+    @Test
+    fun signingOutEndsTheAccessAtDropboxToo() = runBlocking {
+        files.revoked = false
+        drive.signOut(account)
+        assertTrue(files.revoked)
+        assertTrue(drive.accounts.value.isEmpty())
+        // Without a connection it is still forgotten here.
+        signInByHand()
+        web.offline = true
+        drive.signOut(account)
+        assertTrue(drive.accounts.value.isEmpty())
+    }
+
+    @Test
+    fun aTeamsSpaceIsOpenedAfterTheSignIn() = runBlocking {
+        drive.signOut(account)
+        try {
+            files.team = "77"
+            signInByHand()
+            val node = put()
+            assertEquals(SaveOutcome.Saved(false), open(address(node)).add("Team"))
+            assertTrue("Team" in titles(node.bytes!!))
+        } finally {
+            Core.sessions.lock()
+            files.team = null
+            drive.signOut(account)
+        }
+    }
+
+    @Test
+    fun aFileForReadingOnlyKeepsTheChangeHere() = runBlocking {
+        val node = put()
+        val session = open(address(node))
+        files.locked += node.id
+        assertEquals(SaveOutcome.Kept(Failure.READ_ONLY), session.add("Refused"))
+        files.locked.clear()
+        assertEquals(SaveOutcome.Saved(false), session.save())
+        assertTrue("Refused" in titles(node.bytes!!))
     }
 }

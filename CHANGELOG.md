@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_170241_1797955361 Android: Dropbox built in
+
+- The Android app can sign in to Dropbox as well (D36): list, open, save, create, merge a change
+  from another device, and open the last version seen without a connection.
+- OneDrive and Dropbox share their code for safe downloads, saves and waiting. The same tests of
+  the app's saving run against both simulated services.
+- Characters a file name cannot hold are replaced when a new database goes to a service.
+- The app is registered ([steps](docs/ANDROID.md#registering-with-dropbox)); Dropbox took the
+  redirect address with the app's own scheme, and the owner's first real sign-in worked. Saving
+  and simultaneous changes in a real Dropbox are not yet checked with a test file.
+- The owner also saved a passkey on the phone.
+
 ## 2026-12-22_155320_1797951200 Android: OneDrive built in
 
 - The Android app can sign in to OneDrive itself, list the databases there, open, save and

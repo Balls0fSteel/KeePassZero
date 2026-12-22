@@ -518,3 +518,19 @@ file behind.
   planned for the end is the app without it.
 - The registration's client ID is not secret, but names its owner. It stays in the untracked
   `android/local.properties`; a build without it has no OneDrive of its own.
+
+## D36 · Dropbox beside OneDrive on Android
+
+Follows D35 for a second service. Every service keeps the same promises: `Service` in `:cloud`
+holds what they share, and each adds only its own requests.
+
+- **Access to the whole Dropbox,** asked for as four separate rights (account name, and listing,
+  reading and writing files). An app folder cannot open a database that is already elsewhere.
+- **A save names the revision it replaces,** with `strict_conflict` and without `autorename`.
+  Otherwise Dropbox would write a second file, or bring back one that was deleted elsewhere.
+- **Files go by their ID,** so a database that is moved or renamed still opens.
+- **A team's space** opens too: the sign-in notes its number, which each request then names.
+- **Signing out** also ends the access at Dropbox when there is a connection.
+- **No Dropbox library.** Same reasons as in D35; no new dependency.
+- The browser comes back through an address with the app's own ID as its scheme. The app key
+  stays in the untracked `android/local.properties`, like the client ID.

@@ -81,6 +81,7 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
         PageFrame(stringResource(if (newName == null) R.string.places_open else R.string.places_new), app::back) { inner ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {
                 app.core.clouds.forEach { cloud -> item(cloud.id) { Service(context, cloud) } }
+                item { Hint(stringResource(R.string.sign_in_hint)) }
                 item {
                     Line(
                         stringResource(R.string.place_phone),
@@ -114,7 +115,6 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
                 stringResource(R.string.sign_in_to, cloud.name), Modifier.clickable { app.signIn(context, cloud) },
                 icon = if (accounts.isEmpty()) R.drawable.ic_server else R.drawable.ic_add,
             )
-            if (accounts.isEmpty()) Hint(stringResource(R.string.sign_in_hint))
             when (val now = state) {
                 SignInState.Running -> Hint(stringResource(R.string.signing_in))
                 is SignInState.Failed -> now.reason?.let { Warning(it.words().text()) }

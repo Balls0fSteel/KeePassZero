@@ -69,7 +69,9 @@ class ScreensTest {
         phone.device.waitForIdle()
         Thread.sleep(500)
         folder.mkdirs()
-        val picture = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val screen = InstrumentationRegistry.getInstrumentation().uiAutomation
+        // A busy emulator sometimes hands back no picture.
+        val picture = (1..5).firstNotNullOf { screen.takeScreenshot() ?: null.also { Thread.sleep(1000) } }
         File(folder, "$look-$name.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 

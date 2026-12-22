@@ -107,7 +107,7 @@
     <string name="sign_in">Sign in</string>
     <string name="sign_out">Sign out</string>
     <string name="sign_in_to">Sign in to %1$s</string>
-    <string name="sign_in_hint">Your browser opens Microsoft\u2019s page. KeePassZero never sees that password. It asks for access to your files, and uses only the database you choose.</string>
+    <string name="sign_in_hint">Your browser opens the service\u2019s own page. KeePassZero never sees that password. It asks for access to your files, and uses only the database you choose.</string>
     <string name="signing_in">Waiting for the browser…</string>
     <string name="places_open">Where is it?</string>
     <string name="places_new">Where should it go?</string>

@@ -18,7 +18,7 @@ import org.junit.Test
 
 class GraphTest {
     private val server = FakeGraph()
-    private val login = MicrosoftSignIn(server, "client", "msauth://app.test/hash%3D")
+    private val login = SignIn(server, "client", "msauth://app.test/hash%3D", SignIn.microsoft)
     private val waits = ArrayList<Long>()
     private var refreshed = 0
     private val tokens by lazy { answer(server.approve(login.start()))!! }
@@ -27,7 +27,7 @@ class GraphTest {
         if (token.isEmpty()) token = tokens.access
         if (fresh) { refreshed++; token = login.refresh(tokens.refresh!!).access }
         token
-    }, waits::add, FakeGraph.OWN)
+    }, FakeWeb.OWN, waits::add)
 
     private fun answer(url: String) = server.query(url).let { login.answer(it["state"], it["code"], it["error"]) }
 

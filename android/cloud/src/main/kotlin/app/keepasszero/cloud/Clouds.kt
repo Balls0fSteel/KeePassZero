@@ -17,20 +17,36 @@ import kotlinx.coroutines.launch
 
 /** The services this build can reach. One without the ID its maker registered is left out. */
 object Clouds {
-    internal var oneDrive: OneDrive? = null
+    internal var all: List<WebCloud> = emptyList()
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    fun start(context: Context, oneDriveClientId: String): List<Cloud> {
-        if (oneDriveClientId.isEmpty()) return emptyList()
+    fun start(context: Context, oneDriveClientId: String, dropboxAppKey: String): List<Cloud> {
         val http = SystemHttp()
-        val login = MicrosoftSignIn(http, oneDriveClientId, redirect(context))
-        val folder = File(context.noBackupFilesDir, "onedrive")
-        return listOf(OneDrive(folder, KeystoreSealer(), http, login).also { oneDrive = it })
+        val sealer by lazy { KeystoreSealer() }
+        fun folder(name: String) = File(context.noBackupFilesDir, name)
+        all = listOfNotNull(
+            oneDriveClientId.ifEmpty { null }?.let {
+                oneDrive(folder("onedrive"), sealer, http, SignIn(http, it, microsoftRedirect(context), SignIn.microsoft))
+            },
+            dropboxAppKey.ifEmpty { null }?.let {
+                dropbox(folder("dropbox"), sealer, http, SignIn(http, it, dropboxRedirect(context), SignIn.dropbox))
+            },
+        )
+        return all
     }
+
+    internal fun oneDrive(folder: File, sealer: Sealer, http: Http, login: SignIn) =
+        WebCloud("onedrive", "OneDrive", folder, sealer, login) { who, token -> Graph(http, token, who?.account?.id) }
+
+    internal fun dropbox(folder: File, sealer: Sealer, http: Http, login: SignIn) =
+        WebCloud("dropbox", "Dropbox", folder, sealer, login) { who, token -> Dropbox(http, token, who?.root) }
+
+    /** Registered word for word in Dropbox's App Console. */
+    fun dropboxRedirect(context: Context) = "${context.packageName}://dropbox"
 
     /** As Microsoft registers an Android app: its name and the SHA-1 of its signing certificate. */
     @SuppressLint("PackageManagerGetSignatures") // Our own, and only to name ourselves.
-    fun redirect(context: Context): String {
+    fun microsoftRedirect(context: Context): String {
         val packages = context.packageManager
         @Suppress("DEPRECATION")
         val certificate = packages.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
@@ -53,8 +69,8 @@ class RedirectActivity : Activity() {
     }
 
     private fun take(answer: Uri?) {
-        val service = Clouds.oneDrive
-        if (answer != null && answer.isHierarchical && service != null) Clouds.scope.launch { service.answered(answer) }
+        // Each looks only at the answer to its own question.
+        if (answer != null && answer.isHierarchical) Clouds.all.forEach { Clouds.scope.launch { it.answered(answer) } }
         packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
         finish()
     }

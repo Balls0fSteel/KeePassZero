@@ -9,12 +9,13 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 
 - **OneDrive:** tap **Open database**, then **Sign in to OneDrive**. The browser shows Microsoft's
   page. After that the app lists the databases it finds in your OneDrive, and your folders. New
-  databases can go there too. The app starts with the database used last. This needs a build
-  with a [Microsoft registration](#registering-with-microsoft).
+  databases can go there too. The app starts with the database used last.
+- **Dropbox:** the same way, with **Sign in to Dropbox**. Each service needs a build with its
+  [registration](#registering-with-the-services); one without it is not offered.
 - **Without a connection** the last version seen on this phone opens. Changes wait, encrypted, and
   are merged into the file at the next save or unlock with a connection.
 - **Other places:** **This phone or another app** opens the system's file window, which shows
-  Google Drive, Dropbox and others when their apps are installed. There "Saved" means the other
+  Google Drive and others when their apps are installed. There "Saved" means the other
   app has the file, not that it has uploaded it.
 - **Changes made elsewhere** are merged when you save, unlock or come back to the app. If the
   cloud app puts an older file back, the last version this phone saved is merged into it at the
@@ -59,10 +60,12 @@ tools/check-apk.sh target/android/app/outputs/apk/release/app-release-unsigned.a
 `kpz.storeFile`, `kpz.storePassword`, `kpz.keyAlias` and `kpz.keyPassword`. None of them belong
 in a tracked file. `android/fillclient` is a login app for the tests and is never shipped.
 
-## Registering with Microsoft
+## Registering with the services
 
-A build can reach OneDrive only with a client ID, which whoever publishes the app gets from
-Microsoft. Forks need their own.
+A build can reach a service only with an ID, which whoever publishes the app gets from that
+service. Forks need their own. Neither service needs a secret in the app; do not create one.
+
+### Registering with Microsoft
 
 1. Open <https://entra.microsoft.com>, then **App registrations → New registration**. Choose
    accounts in any organisation **and personal Microsoft accounts**. The name is shown to users.
@@ -70,4 +73,19 @@ Microsoft. Forks need their own.
    signature hash of the signing key. Each signing key needs its own entry:
    `apksigner verify --print-certs app.apk | sed -n 's/.*SHA-1 digest: //p' | xxd -r -p | base64`
 3. Put the **Application (client) ID** into `android/local.properties` as
-   `kpz.oneDriveClientId`. The app needs no client secret; do not create one.
+   `kpz.oneDriveClientId`.
+
+### Registering with Dropbox
+
+1. Open <https://www.dropbox.com/developers/apps>, then **Create app**: **Scoped access**, **Full
+   Dropbox**. The name must not contain "Dropbox".
+2. Under **Permissions** tick `account_info.read`, `files.metadata.read`, `files.content.read`
+   and `files.content.write`, and submit. This comes before the first sign-in.
+3. Under **Settings** add the redirect address `<application ID>://dropbox`, word for word, and
+   keep public clients (PKCE) allowed.
+4. Put the **App key** into `android/local.properties` as `kpz.dropboxAppKey`.
+
+At first only the account that made the registration can sign in; anyone else reads that the app
+"has reached its user limit". **Enable additional users** allows 500. Dropbox reviews an app for
+production only from 50 users on, unless there is a strong reason for an early review, and from
+then on the approval must come within two weeks or nobody new can sign in. The review wants an icon.

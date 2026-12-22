@@ -22,18 +22,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
-internal class OneDrive(
-    folder: File, sealer: Sealer, private val http: Http, private val login: MicrosoftSignIn,
-    private val clock: () -> Long = SystemClock::elapsedRealtime, private val pause: (Long) -> Unit = Thread::sleep,
+/** One service: who is signed in, the last versions seen, and the way to [Service] for each account. */
+internal class WebCloud(
+    override val id: String, override val name: String, folder: File, sealer: Sealer, private val login: SignIn,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+    /** Null for the account: it is only now being found out. */
+    private val connect: (AccountStore.Kept?, (Boolean) -> String) -> Service,
 ) : Cloud {
-    override val id = "onedrive"
-    override val name = "OneDrive"
 
     private class Access(val token: String, val until: Long)
 
     private val store = AccountStore(File(folder, "accounts"), sealer)
     private val cache = FileCache(File(folder, "files"))
-    private var kept = store.load()
+    @Volatile private var kept = store.load()
     private val access = HashMap<String, Access>()
     private val states = ConcurrentHashMap<Uri, CloudState>()
 
@@ -47,7 +48,7 @@ internal class OneDrive(
     override fun startSignIn(): Intent {
         _signIn.value = SignInState.Running
         return Intent(Intent.ACTION_VIEW, Uri.parse(login.start())).apply {
-            // A browser, also where another app opens Microsoft's addresses. With this extra
+            // A browser, also where the service's own app opens its addresses. With this extra
             // most show the page as a small tab over the app.
             selector = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).addCategory(Intent.CATEGORY_BROWSABLE)
             putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
@@ -64,11 +65,11 @@ internal class OneDrive(
         try {
             val tokens = login.answer(part("state"), part("code"), part("error")) ?: return@io
             val refresh = tokens.refresh ?: throw StorageException(Failure.SIGN_IN)
-            val (drive, label) = Graph(http, { tokens.access }, pause).drive()
-            val account = CloudAccount(drive, label)
+            val person = connect(null) { tokens.access }.person()
+            val account = CloudAccount(person.id, person.label)
             synchronized(this) {
-                access[drive] = Access(tokens.access, clock() + tokens.validMs - EARLY_MS)
-                keep(kept.filter { it.account.id != drive } + AccountStore.Kept(account, refresh))
+                access[person.id] = Access(tokens.access, clock() + tokens.validMs - EARLY_MS)
+                keep(kept.filter { it.account.id != person.id } + AccountStore.Kept(account, refresh, person.root))
             }
             _signIn.value = SignInState.Done(account)
         } catch (e: StorageException) {
@@ -79,10 +80,17 @@ internal class OneDrive(
     }
 
     override suspend fun signOut(account: CloudAccount) = io {
-        synchronized(this) {
-            access.remove(account.id)
-            keep(kept.filter { it.account.id != account.id })
+        val (gone, last) = synchronized(this) {
+            val gone = kept.firstOrNull { it.account.id == account.id }
+            val last = access.remove(account.id)?.takeIf { clock() < it.until }
+            keep(kept - setOfNotNull(gone))
+            gone to last
         }
+        // Forgotten here in any case; without a connection the service learns nothing of it.
+        if (gone != null) runCatching {
+            connect(gone) { fresh -> if (last != null && !fresh) last.token else login.refresh(gone.refresh).access }.signOut()
+        }
+        Unit
     }
 
     private fun keep(new: List<AccountStore.Kept>) {
@@ -99,27 +107,30 @@ internal class OneDrive(
         val tokens = login.refresh(known.refresh)
         access[account] = Access(tokens.access, clock() + tokens.validMs - EARLY_MS)
         tokens.refresh?.let { new ->
-            keep(kept.map { if (it === known) AccountStore.Kept(it.account, new) else it })
+            keep(kept.map { if (it === known) AccountStore.Kept(it.account, new, it.root) else it })
         }
         return tokens.access
     }
 
-    private fun graph(account: String) = Graph(http, { token(account, it) }, pause, account)
+    private fun service(account: String): Service {
+        val known = kept.firstOrNull { it.account.id == account } ?: throw StorageException(Failure.SIGN_IN)
+        return connect(known) { token(account, it) }
+    }
 
     // Files
 
     override suspend fun list(account: CloudAccount, folder: String?): List<CloudItem> = io {
-        graph(account.id).list(folder)
+        service(account.id).list(folder)
             .sortedWith(compareBy<CloudItem> { !it.isFolder }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
     }
 
     override suspend fun databases(account: CloudAccount): List<CloudItem> = io {
-        graph(account.id).search("kdbx").filter { !it.isFolder && it.name.endsWith(".kdbx", ignoreCase = true) }
+        service(account.id).databases().filter { !it.isFolder && it.name.endsWith(".kdbx", ignoreCase = true) }
             .sortedByDescending { it.changed ?: 0 }
     }
 
     override suspend fun create(account: CloudAccount, folder: String?, name: String): Uri =
-        io { address(account, graph(account.id).create(folder, name)) }
+        io { address(account, service(account.id).create(folder, name)) }
 
     override fun address(account: CloudAccount, item: CloudItem): Uri =
         Uri.Builder().scheme(Cloud.SCHEME).authority(id).appendPath(account.id).appendPath(item.id).build()
@@ -128,7 +139,7 @@ internal class OneDrive(
     private val Uri.file get() = pathSegments.getOrNull(1) ?: throw StorageException(Failure.FILE_MISSING)
 
     override suspend fun about(uri: Uri): CloudItem = io {
-        cache.load(uri.toString())?.item(uri.file) ?: graph(uri.account).about(uri.file).item
+        cache.load(uri.toString())?.item(uri.file) ?: service(uri.account).about(uri.file).item
     }
 
     override suspend fun read(uri: Uri, signal: CancellationSignal?, limit: Int): ByteArray {
@@ -146,14 +157,14 @@ internal class OneDrive(
     private fun newest(uri: Uri, limit: Int, cutter: Cutter): ByteArray {
         val seen = cache.load(uri.toString())
         try {
-            val graph = graph(uri.account)
-            val now = graph.about(uri.file)
+            val service = service(uri.account)
+            val now = service.about(uri.file)
             if (seen != null && seen.tag == now.tag && seen.bytes.size.toLong() == now.item.size) {
                 if (seen.name != now.item.name) cache.save(uri.toString(), now.seen(seen.bytes))
                 states[uri] = CloudState.FRESH
                 return seen.bytes
             }
-            val (file, bytes) = graph.download(uri.file, limit, now, cutter)
+            val (file, bytes) = service.download(uri.file, limit, now, cutter)
             cache.save(uri.toString(), file.seen(bytes))
             states[uri] = CloudState.FRESH
             return bytes
@@ -172,7 +183,7 @@ internal class OneDrive(
     override suspend fun replace(uri: Uri, bytes: ByteArray, over: String) = io {
         val seen = cache.load(uri.toString())
         if (seen == null || seen.hash != over) throw ChangedMeanwhile()
-        val now = graph(uri.account).replace(uri.file, bytes, seen.tag)
+        val now = service(uri.account).replace(uri.file, bytes, seen.tag)
         // Without this the next read only fetches it again.
         runCatching { cache.save(uri.toString(), now.seen(bytes)) }
         states[uri] = CloudState.FRESH
