@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_213156_1797971516 Mac: searching no longer crashes the app
+
+- 1.0 (9) could crash during a search ("Index out of range" while the entry table was updated). Its fix for the
+  search freeze caused this: switching the automatic row heights made AppKit forget all heights, so it measured
+  the old rows in the middle of SwiftUI's update. After a search that shortened the list, those rows were gone.
+- The switch and a new measurement now happen just before the list changes. The freeze stays fixed.
+- The table test now counts AppKit's questions about rows during an update. It fails with the old code. The crash
+  itself did not occur in the tests; the crash report and these questions show the cause.
+
 ## 2026-12-22_211557_1797970557 Google Drive checked with a real account and opened to everyone
 
 - On the real phone with test databases: signing in, making a database, saving, opening it again, and choosing,

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_211557_1797970557
+Updated: 2026-12-22_213156_1797971516
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -104,8 +104,8 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
   Fixed on 2026-12-22 for the next builds. Windows and Linux need a new beta for it.
 - **Passkeys from a QR code on iPhone** (D33) need the
   [device check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a real computer.
-- **Mac search freeze:** fixed on 2026-12-22, but 1.0 (8) and earlier still have it.
-  1.0 (9) needs a check with a large real database: unlock, then search.
+- **Mac search:** 1.0 (8) and earlier freeze, 1.0 (9) can crash. Both are fixed for the next
+  build, which needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Delete them after use and keep release archives in folders ending in `.noindex`.
 - Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.

@@ -7,24 +7,34 @@
 //
 // Automatic heights are off only while the table takes the new rows. Left off for good,
 // the rows trail behind the window when it is resized and the table can end up too wide.
+//
+// Switching them makes AppKit forget every height. If it measures again in the middle of
+// SwiftUI's update, it asks for the old rows when SwiftUI only has the new ones, and the app
+// crashes ("Index out of range") when the list got shorter. So the switch, and the measuring,
+// happen just before the list changes, while the table and the list still agree.
 
 #if os(macOS)
     import AppKit
     import SwiftUI
 
     extension View {
-        /// For a table whose rows all have the standard height of one line. `rows` is what
-        /// the table shows; a change of it is seen before the table takes the new rows.
-        func quickRowInsertion<Row>(_ rows: [Row]) -> some View {
-            background(QuickRowInsertion(rows: rows).accessibilityHidden(true))
+        /// For a table whose rows all have the standard height of one line. `rows` reads what
+        /// the table shows from an observable model of the main actor.
+        func quickRowInsertion<Row>(_ rows: @escaping @MainActor () -> [Row]) -> some View {
+            background(
+                QuickRowInsertion(shown: rows(), rows: rows).accessibilityHidden(true))
         }
     }
 
     private struct QuickRowInsertion<Row>: NSViewRepresentable {
-        let rows: [Row]
+        /// Makes SwiftUI update this view together with the table.
+        let shown: [Row]
+        let rows: @MainActor () -> [Row]
 
         func makeNSView(context: Context) -> TableProbe { TableProbe() }
-        func updateNSView(_ view: TableProbe, context: Context) { view.rowsWillChange() }
+        func updateNSView(_ view: TableProbe, context: Context) {
+            view.rowsChanged { _ = rows() }
+        }
     }
 
     /// An empty view behind the table, from which it finds the table.
@@ -32,19 +42,45 @@
         private weak var table: NSTableView?
         /// Counts the changes: only the last one turns the automatic heights on again.
         private var change = 0
+        private var isWatching = false
+        private var read: () -> Void = {}
 
-        func rowsWillChange() {
+        /// The list has changed; SwiftUI updates the table at the end of this update.
+        func rowsChanged(read: @escaping () -> Void) {
+            self.read = read
+            watch()
+            DispatchQueue.main.async { [weak self, change] in self?.restore(after: change) }
+        }
+
+        /// Calls `rowsWillChange` right before the next change of the list.
+        private func watch() {
+            guard !isWatching else { return }
+            isWatching = true
+            withObservationTracking(read) { [weak self] in
+                MainActor.assumeIsolated { self?.rowsWillChange() }
+            }
+        }
+
+        private func rowsWillChange() {
+            isWatching = false
+            change += 1
+            // In case SwiftUI finds nothing to update.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self, change] in
+                self?.watch()
+                self?.restore(after: change)
+            }
             guard let window else { return }
             if table?.window !== window { table = nearestTable() }
-            guard let table else { return }
-            change += 1
-            let change = change
+            // Already off: an update may be under way, and the heights are known.
+            guard let table, table.usesAutomaticRowHeights else { return }
             table.usesAutomaticRowHeights = false
-            // SwiftUI updates the table at the end of the update this runs in.
-            DispatchQueue.main.async { [weak self, weak table] in
-                guard self?.change ?? change == change else { return }
-                table?.usesAutomaticRowHeights = true
-            }
+            table.tile()
+        }
+
+        private func restore(after change: Int) {
+            guard change == self.change, let table, !table.usesAutomaticRowHeights else { return }
+            table.usesAutomaticRowHeights = true
+            table.tile()
         }
 
         /// The table in the smallest part of the window that holds one with this view.

@@ -22,7 +22,7 @@ public struct EntryTableView: View {
         ScrollViewReader { proxy in
             table
                 #if os(macOS)
-                    .quickRowInsertion(library.visibleEntries)
+                    .quickRowInsertion { library.visibleEntries }
                 #endif
                 .onAppear {
                     if let id = library.selectedEntryID { proxy.scrollTo(id) }
