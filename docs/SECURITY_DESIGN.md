@@ -317,14 +317,14 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
 
 ## Android (D34)
 
-- **Network (D35, D36):** only the `:cloud` module opens connections, only over HTTPS with the
-  system's certificate checks, and only to Dropbox, Microsoft's sign-in and Graph, and to the
+- **Network (D35-D37):** only the `:cloud` module opens connections, only over HTTPS with the
+  system's certificate checks, and only to Dropbox, Google's sign-in and Drive, Microsoft's sign-in and Graph, and to the
   file addresses Graph hands out. Those never get our token. An answer to a sign-in counts once, and
   only with the state value of the question that is open.
 - **Cloud accounts:** the lasting token is sealed with an AES-256-GCM key in the Android
   Keystore, outside every backup. The access token stays in memory. Whoever holds the lasting
   token reaches the user's files at that service, not the content of the database. Signing out removes
-  it from the phone and revokes it at Dropbox; for OneDrive, Microsoft's account page can.
+  it from the phone and revokes it at Dropbox and Google; for OneDrive, Microsoft's account page can.
 - **Permissions:** `tools/check-apk.sh` checks the finished package, because a library can add
   permissions.
 - **Files:** a database asks for its key derivation work before any of it is done; an unusual

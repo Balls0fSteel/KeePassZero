@@ -22,6 +22,7 @@ android {
         // From the owner's registrations with the services. One without it is not offered.
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"${local.getProperty("kpz.oneDriveClientId").orEmpty()}\"")
         buildConfigField("String", "DROPBOX_APP_KEY", "\"${local.getProperty("kpz.dropboxAppKey").orEmpty()}\"")
+        buildConfigField("String", "GOOGLE_CLIENT_ID", "\"${local.getProperty("kpz.googleClientId").orEmpty()}\"")
         // JNA brings more; without our core for them the app must not install there.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

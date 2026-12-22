@@ -22,7 +22,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="${applicationId}" android:host="dropbox" />
+                <!-- Dropbox comes back to "://dropbox", Google to ":/google", which has no host. -->
+                <data android:scheme="${applicationId}" />
             </intent-filter>
         </activity>
     </application>

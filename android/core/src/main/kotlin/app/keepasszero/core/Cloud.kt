@@ -19,7 +19,8 @@ enum class CloudState { FRESH, OFFLINE, SIGN_IN }
 sealed interface SignInState {
     data object Idle : SignInState
     data object Running : SignInState
-    data class Done(val account: CloudAccount) : SignInState
+    /** [picked]: the address of the file the user chose on the service's page, if any. */
+    data class Done(val account: CloudAccount, val picked: Uri? = null) : SignInState
     /** Null: the user turned back. */
     data class Failed(val reason: Failure?) : SignInState
 }
@@ -39,8 +40,17 @@ interface Cloud {
     val accounts: StateFlow<List<CloudAccount>>
     val signIn: StateFlow<SignInState>
 
-    /** Opens the service's own page in the browser; the app never sees the password. */
-    fun startSignIn(): Intent
+    /**
+     * The user chooses each file for the app on the service's own page, and the app sees no
+     * others: its top lists only those, without folders.
+     */
+    val picks: Boolean get() = false
+
+    /**
+     * Opens the service's own page in the browser; the app never sees the password. [picking]:
+     * to choose a file there as well, where the service [picks]. [account]: who is asked for.
+     */
+    fun startSignIn(picking: Boolean = false, account: CloudAccount? = null): Intent
 
     /** The screen has dealt with the last result. */
     fun signInSeen()

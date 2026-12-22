@@ -9,7 +9,7 @@ root of the independent `gh-pages` branch. English only for now.
 |---|---|
 | `site/index.html` | What KeePassZero is; beta status and platform availability |
 | `site/download.html` | Apple TestFlight, Linux source, the newest release's files, `Get-FileHash` check, SmartScreen note |
-| `site/privacy.html` | The app collects and sends nothing (D1); the site sets no cookies; GitHub hosts it. This is the Store listings' privacy policy URL |
+| `site/privacy.html` | The app collects and sends us nothing (D1), and what the Android app does with cloud storage (D35-D37); the site sets no cookies; GitHub hosts it. This is the Store listings' privacy policy URL |
 | `site/support.html` | Apple beta installation, safe troubleshooting, TestFlight feedback and GitHub Issues |
 | `site/donate.html` | Optional donations, separate from product support |
 | `site/404.html` | Not-found page (links are made root-relative at build time) |

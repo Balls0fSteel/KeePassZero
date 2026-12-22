@@ -12,10 +12,13 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   databases can go there too. The app starts with the database used last.
 - **Dropbox:** the same way, with **Sign in to Dropbox**. Each service needs a build with its
   [registration](#registering-with-the-services); one without it is not offered.
+- **Google Drive:** tap **Sign in to Google Drive** and choose the database on Google's page. The app sees only
+  the files you choose there and those it makes; **Choose a database in Google Drive** adds another. New databases
+  go to the top of your Drive.
 - **Without a connection** the last version seen on this phone opens. Changes wait, encrypted, and
   are merged into the file at the next save or unlock with a connection.
 - **Other places:** **This phone or another app** opens the system's file window, which shows
-  Google Drive and others when their apps are installed. There "Saved" means the other
+  others when their apps are installed. There "Saved" means the other
   app has the file, not that it has uploaded it.
 - **Changes made elsewhere** are merged when you save, unlock or come back to the app. If the
   cloud app puts an older file back, the last version this phone saved is merged into it at the
@@ -63,7 +66,7 @@ in a tracked file. `android/fillclient` is a login app for the tests and is neve
 ## Registering with the services
 
 A build can reach a service only with an ID, which whoever publishes the app gets from that
-service. Forks need their own. Neither service needs a secret in the app; do not create one.
+service. Forks need their own. No service needs a secret in the app; do not create one.
 
 ### Registering with Microsoft
 
@@ -89,3 +92,17 @@ At first only the account that made the registration can sign in; anyone else re
 "has reached its user limit". **Enable additional users** allows 500. Dropbox reviews an app for
 production only from 50 users on, unless there is a strong reason for an early review, and from
 then on the approval must come within two weeks or nobody new can sign in. The review wants an icon.
+
+### Registering with Google
+
+1. Open <https://console.cloud.google.com>, make a project, and turn on the **Google Drive API** and the
+   **Google Picker API** in it. No billing account is needed.
+2. Under **Google Auth Platform** give the app name, a support address (people who sign in may see it) and
+   **External** as the audience. Ask for no more than `drive.file`: anything wider needs a review by Google.
+3. Under **Clients** create one of the type **Android** with the application ID and the SHA-1 fingerprint of the
+   signing key (`apksigner verify --print-certs app.apk`). Under **Advanced settings** turn on **Custom URI
+   scheme**. Each signing key needs its own client.
+4. Put the **Client ID** into `android/local.properties` as `kpz.googleClientId`.
+
+While the status is **Testing**, only the listed test users can sign in, and each sign-in ends after seven days.
+**Publish app** under **Audience** opens it to everyone; it first wants a home page and a privacy policy under **Branding**.

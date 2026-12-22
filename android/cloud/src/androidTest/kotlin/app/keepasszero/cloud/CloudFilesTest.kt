@@ -184,7 +184,7 @@ abstract class CloudFilesTest internal constructor(private val at: Place) {
         val files = File(at.folder, "files")
         assertNotEquals(0, files.list()!!.size)
         val accounts = File(at.folder, "accounts").readBytes().toString(Charsets.ISO_8859_1)
-        assertFalse("refresh" in accounts || "Test Person" in accounts)
+        assertFalse("refresh" in accounts || "Test Person" in accounts || "example.com" in accounts)
         // A new process reads the same accounts.
         val again = at.build(at.login())
         assertEquals(drive.accounts.value, again.accounts.value)
@@ -227,9 +227,16 @@ abstract class CloudFilesTest internal constructor(private val at: Place) {
             }
         }
 
+        val googleDrive = FakeDrive().let { web ->
+            val folder = folder("test-googledrive")
+            Place(web, folder, { SignIn(web, "client", "app.test:/google", SignIn.google) }) {
+                Clouds.googleDrive(folder, sealer, web, it)
+            }
+        }
+
         init {
             // Once for the whole process, as in the app.
-            Core.start(context, listOf<Cloud>(oneDrive.service, dropbox.service))
+            Core.start(context, listOf<Cloud>(oneDrive.service, dropbox.service, googleDrive.service))
         }
     }
 }
@@ -291,5 +298,41 @@ class DropboxTest : CloudFilesTest(dropbox) {
         files.locked.clear()
         assertEquals(SaveOutcome.Saved(false), session.save())
         assertTrue("Refused" in titles(node.bytes!!))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class GoogleDriveTest : CloudFilesTest(googleDrive) {
+    private val files get() = web as FakeDrive
+
+    @Test
+    fun opensTheFileChosenOnGooglesPage() = runBlocking {
+        val node = put()
+        files.hidden += node.id
+        assertTrue(drive.list(account, null).none { it.id == node.id })
+        files.choice = node.id
+        val page = drive.startSignIn(true, account).dataString!!
+        drive.answered(Uri.parse(web.approve(page)))
+        assertEquals(account.label, files.asked["login_hint"])
+        val picked = (drive.signIn.value as SignInState.Done).picked!!
+        drive.signInSeen()
+        assertEquals(1, drive.accounts.value.size)
+        assertEquals(SaveOutcome.Saved(false), open(picked).add("Chosen"))
+        assertTrue("Chosen" in titles(node.bytes!!))
+        assertEquals(picked, address(node))
+        // Turning back on that page changes nothing.
+        val again = Uri.parse(web.approve(drive.startSignIn(true, account).dataString!!))
+        drive.answered(Uri.parse("app.test:/google?error=access_denied&state=" + Uri.encode(again.getQueryParameter("state"))))
+        assertEquals(SignInState.Failed(null), drive.signIn.value)
+        drive.signInSeen()
+        assertEquals(1, drive.accounts.value.size)
+    }
+
+    @Test
+    fun signingOutEndsTheAccessAtGoogleToo() = runBlocking {
+        files.revoked = false
+        drive.signOut(account)
+        assertTrue(files.revoked)
+        assertTrue(drive.accounts.value.isEmpty())
     }
 }

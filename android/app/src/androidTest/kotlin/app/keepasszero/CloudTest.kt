@@ -55,12 +55,16 @@ class CloudTest {
         var database: File? = null
         val made = ArrayList<String>()
 
-        override fun startSignIn(): Intent {
+        override var picks = false
+        var asked: Pair<Boolean, CloudAccount?>? = null
+
+        override fun startSignIn(picking: Boolean, account: CloudAccount?): Intent {
+            asked = picking to account
             signIn.value = SignInState.Running
             if (answers) {
-                val account = CloudAccount("1", "Test Person")
-                accounts.value = listOf(account)
-                signIn.value = SignInState.Done(account)
+                val person = CloudAccount("1", "Test Person")
+                accounts.value = listOf(person)
+                signIn.value = SignInState.Done(person, database?.takeIf { picking }?.let(Uri::fromFile))
             } else {
                 signIn.value = SignInState.Failed(Failure.OFFLINE)
             }
@@ -73,6 +77,7 @@ class CloudTest {
 
         override suspend fun list(account: CloudAccount, folder: String?): List<CloudItem> {
             failure?.let { throw StorageException(it) }
+            if (picks) return mine()
             return if (folder == null) listOf(this.folder, CloudItem("text", "Letter.txt", false, 5, null)) else mine()
         }
 
@@ -112,6 +117,24 @@ class CloudTest {
         unlock("pw")
         find(By.text("One"))
         Unit
+    }
+
+    @Test
+    fun opensWhatTheUserChoosesOnTheServicesPage() = with(phone) {
+        cloud.picks = true
+        val mine = create("Mine", "pw") { it.addEntry(it.info().rootGroupId, mapOf("Title" to "One")) }
+        start()
+        tap(R.string.open_database)
+        // Chose nothing at first: the way to the choice is still there, and so is what was chosen before.
+        tap(By.text(text(R.string.sign_in_to, "OneDrive")))
+        find(By.text(text(R.string.cloud_picked)))
+        find(By.text("Mine.kdbx"))
+        assertEquals(true to null, cloud.asked)
+        cloud.database = mine
+        tap(By.text(text(R.string.cloud_pick, "OneDrive")))
+        unlock("pw")
+        find(By.text("One"))
+        assertEquals(true to cloud.accounts.value.single(), cloud.asked)
     }
 
     @Test

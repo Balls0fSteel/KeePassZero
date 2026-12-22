@@ -58,10 +58,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** Opens the service's page in the browser. The answer comes to [Cloud.signIn]. */
-fun AppModel.signIn(context: Context, cloud: Cloud) {
+fun AppModel.signIn(context: Context, cloud: Cloud, picking: Boolean = false, account: CloudAccount? = null) {
     core.sessions.expectReturn()
     try {
-        context.startActivity(cloud.startSignIn())
+        context.startActivity(cloud.startSignIn(picking, account))
     } catch (_: ActivityNotFoundException) {
         cloud.signInSeen()
         problem = Words(R.string.no_browser)
@@ -101,7 +101,9 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
             val now = state
             if (now is SignInState.Done) {
                 cloud.signInSeen()
-                app.push(CloudPage(app, cloud, now.account, null, newName, onFile))
+                val picked = now.picked
+                if (picked != null && newName == null) onFile(picked)
+                else app.push(CloudPage(app, cloud, now.account, null, newName, onFile))
             }
         }
         androidx.compose.foundation.layout.Column {
@@ -112,7 +114,7 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
                 )
             }
             Line(
-                stringResource(R.string.sign_in_to, cloud.name), Modifier.clickable { app.signIn(context, cloud) },
+                stringResource(R.string.sign_in_to, cloud.name), Modifier.clickable { app.signIn(context, cloud, cloud.picks && newName == null) },
                 icon = if (accounts.isEmpty()) R.drawable.ic_server else R.drawable.ic_add,
             )
             when (val now = state) {
@@ -158,7 +160,7 @@ class CloudPage(
             try {
                 coroutineScope {
                     // The search is a help only: its failure must not hide the folders.
-                    if (folder == null && newName == null) launch {
+                    if (folder == null && newName == null && !cloud.picks) launch {
                         found = try {
                             cloud.databases(account)
                         } catch (_: StorageException) {
@@ -193,9 +195,16 @@ class CloudPage(
         val context = LocalContext.current
         val state by cloud.signIn.collectAsStateWithLifecycle()
         LaunchedEffect(state) {
-            if (state is SignInState.Done && problem == Failure.SIGN_IN) {
-                cloud.signInSeen()
-                load()
+            val now = state
+            if (now is SignInState.Done) {
+                val picked = now.picked
+                if (picked != null && newName == null) {
+                    cloud.signInSeen()
+                    onFile(picked)
+                } else if (problem == Failure.SIGN_IN || cloud.picks) {
+                    cloud.signInSeen()
+                    load()
+                }
             }
         }
         PageFrame(
@@ -229,13 +238,21 @@ class CloudPage(
                 if (working) item {
                     Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
                 }
+                if (cloud.picks && newName == null) item {
+                    Line(
+                        stringResource(R.string.cloud_pick, cloud.name),
+                        Modifier.clickable { app.signIn(context, cloud, true, account) },
+                        stringResource(R.string.cloud_pick_hint), R.drawable.ic_add,
+                    )
+                    (state as? SignInState.Failed)?.reason?.let { Warning(it.words().text()) }
+                }
                 if (found.isNotEmpty()) {
                     item { Section(stringResource(R.string.cloud_databases)) }
                     items(found, { "found-" + it.id }) { File(it, it.place) }
                 }
                 val new = files.filter { file -> found.none { it.id == file.id } }
                 if (new.isNotEmpty()) {
-                    item { Section(stringResource(R.string.cloud_files)) }
+                    item { Section(stringResource(if (cloud.picks) R.string.cloud_picked else R.string.cloud_files)) }
                     items(new, { it.id }) { File(it, null) }
                 }
                 if (folders.isNotEmpty()) {
@@ -248,7 +265,7 @@ class CloudPage(
                         )
                     }
                 }
-                if (items != null && folders.isEmpty() && files.isEmpty() && found.isEmpty()) {
+                if (items != null && folders.isEmpty() && files.isEmpty() && found.isEmpty() && !cloud.picks) {
                     item { Hint(stringResource(R.string.cloud_empty)) }
                 }
             }

@@ -534,3 +534,24 @@ holds what they share, and each adds only its own requests.
 - **No Dropbox library.** Same reasons as in D35; no new dependency.
 - The browser comes back through an address with the app's own ID as its scheme. The app key
   stays in the untracked `android/local.properties`, like the client ID.
+
+## D37 · Google Drive on Android, only the files the user chooses
+
+Follows D35 and D36 for a third service.
+
+- **Only `drive.file`.** The app reaches the files the user chooses for it on Google's page and those it made.
+  Access to the whole Drive is a restricted right: until Google has reviewed the app it warns every user and ends
+  at 100 of them. So there are no folders to browse, and the choosing happens in the browser.
+- **Google's picker without Google's library.** The picker is also an ordinary sign-in address
+  (`trigger_onepick`), documented for desktop and mobile apps. The documented way on Android is a Play services
+  library that is not open source (D17).
+- **Back to the app** goes through an address with the app's own ID, as with Dropbox. Google advises against that on
+  Android, because another app could claim the address too. What it would catch is worthless without the
+  verifier that never leaves our process (PKCE), and an answer counts once, with its state value only.
+- **A save names the version it replaces.** Version 3 of Drive's interface cannot do that. Version 2 describes files
+  with an `etag`, so the upload goes there with `If-Match`, right after a look that the content is still the one we know.
+  Google does not document the refusal, so it is to be checked on the real service.
+- **One name, one new database.** Drive would keep two files of one name; the app refuses among the files it sees.
+- **A file in the trash counts as missing.** Drive still answers for it, and a save would vanish with it.
+- **Signing out** also ends the access at Google when there is a connection.
+- The client ID stays in the untracked `android/local.properties`.

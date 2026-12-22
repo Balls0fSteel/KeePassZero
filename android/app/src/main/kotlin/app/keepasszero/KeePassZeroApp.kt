@@ -17,6 +17,9 @@ class KeePassZeroApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        core = Core.start(this, Clouds.start(this, BuildConfig.ONEDRIVE_CLIENT_ID, BuildConfig.DROPBOX_APP_KEY))
+        core = Core.start(
+            this,
+            Clouds.start(this, BuildConfig.ONEDRIVE_CLIENT_ID, BuildConfig.DROPBOX_APP_KEY, BuildConfig.GOOGLE_CLIENT_ID),
+        )
     }
 }

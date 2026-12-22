@@ -45,9 +45,11 @@ internal class WebCloud(
 
     // Signing in
 
-    override fun startSignIn(): Intent {
+    override val picks get() = login.canPick
+
+    override fun startSignIn(picking: Boolean, account: CloudAccount?): Intent {
         _signIn.value = SignInState.Running
-        return Intent(Intent.ACTION_VIEW, Uri.parse(login.start())).apply {
+        return Intent(Intent.ACTION_VIEW, Uri.parse(login.start(picking, account?.label?.takeIf { picks && '@' in it }))).apply {
             // A browser, also where the service's own app opens its addresses. With this extra
             // most show the page as a small tab over the app.
             selector = Intent(Intent.ACTION_VIEW, Uri.parse("https://")).addCategory(Intent.CATEGORY_BROWSABLE)
@@ -71,7 +73,8 @@ internal class WebCloud(
                 access[person.id] = Access(tokens.access, clock() + tokens.validMs - EARLY_MS)
                 keep(kept.filter { it.account.id != person.id } + AccountStore.Kept(account, refresh, person.root))
             }
-            _signIn.value = SignInState.Done(account)
+            val picked = part("picked_file_ids")?.substringBefore(',')?.ifEmpty { null }
+            _signIn.value = SignInState.Done(account, picked?.let { address(account, it) })
         } catch (e: StorageException) {
             _signIn.value = SignInState.Failed(e.reason.takeIf { it != Failure.CANCELLED })
         } catch (_: Exception) {
@@ -132,8 +135,10 @@ internal class WebCloud(
     override suspend fun create(account: CloudAccount, folder: String?, name: String): Uri =
         io { address(account, service(account.id).create(folder, name)) }
 
-    override fun address(account: CloudAccount, item: CloudItem): Uri =
-        Uri.Builder().scheme(Cloud.SCHEME).authority(id).appendPath(account.id).appendPath(item.id).build()
+    override fun address(account: CloudAccount, item: CloudItem) = address(account, item.id)
+
+    private fun address(account: CloudAccount, file: String): Uri =
+        Uri.Builder().scheme(Cloud.SCHEME).authority(id).appendPath(account.id).appendPath(file).build()
 
     private val Uri.account get() = pathSegments.getOrNull(0) ?: throw StorageException(Failure.FILE_MISSING)
     private val Uri.file get() = pathSegments.getOrNull(1) ?: throw StorageException(Failure.FILE_MISSING)

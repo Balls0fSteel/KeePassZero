@@ -18,7 +18,7 @@ internal class Person(val id: String, val label: String, val root: String? = nul
  * a new one. What a service does in its own way is abstract here.
  */
 internal abstract class Service(
-    protected val http: Http, private val token: (Boolean) -> String, private val pause: (Long) -> Unit,
+    protected val http: Http, protected val token: (Boolean) -> String, private val pause: (Long) -> Unit,
 ) {
     abstract fun person(): Person
     abstract fun list(folder: String?): List<CloudItem>

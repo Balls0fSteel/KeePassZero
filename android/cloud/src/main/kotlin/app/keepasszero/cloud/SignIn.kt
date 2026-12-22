@@ -22,26 +22,33 @@ private fun form(vararg fields: Pair<String, String>) =
 internal class SignIn(
     private val http: Http, private val clientId: String, private val redirect: String, private val rules: Rules,
 ) {
-    /** What differs between the services. [repeatsScope]: whether to name the rights again for a token. */
+    /**
+     * What differs between the services. [repeatsScope]: whether to name the rights again for a
+     * token. [picking]: instead of [extra], where the page can also let the user choose a file.
+     */
     class Rules(
         val page: String, val tokens: String, val scope: String, val repeatsScope: Boolean,
-        vararg val extra: Pair<String, String>,
+        vararg val extra: Pair<String, String>, val picking: List<Pair<String, String>>? = null,
     )
 
     private class Question(val state: String, val verifier: String)
 
     private var question: Question? = null
 
-    /** A new question replaces one that was never answered. */
+    val canPick get() = rules.picking != null
+
+    /** A new question replaces one that was never answered. [who]: the account to suggest. */
     @Synchronized
-    fun start(): String {
+    fun start(picking: Boolean = false, who: String? = null): String {
+        val extra = (if (picking) rules.picking else null) ?: rules.extra.toList()
         val asked = Question(random(), random())
         question = asked
         val challenge = MessageDigest.getInstance("SHA-256").digest(asked.verifier.toByteArray(Charsets.US_ASCII))
         return rules.page + "?" + form(
             "client_id" to clientId, "response_type" to "code", "redirect_uri" to redirect,
             "scope" to rules.scope, "state" to asked.state,
-            "code_challenge" to base64(challenge), "code_challenge_method" to "S256", *rules.extra,
+            "code_challenge" to base64(challenge), "code_challenge_method" to "S256", *extra.toTypedArray(),
+            *listOfNotNull(who?.let { "login_hint" to it }).toTypedArray(),
         )
     }
 
@@ -95,6 +102,13 @@ internal class SignIn(
             "https://www.dropbox.com/oauth2/authorize", "https://api.dropboxapi.com/oauth2/token",
             "account_info.read files.metadata.read files.content.read files.content.write", false,
             "token_access_type" to "offline",
+        )
+        /** Only this right goes together with choosing a file, and it reaches no other file. */
+        val google = Rules(
+            "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
+            "https://www.googleapis.com/auth/drive.file", false,
+            "access_type" to "offline", "prompt" to "select_account consent",
+            picking = listOf("access_type" to "offline", "prompt" to "consent", "trigger_onepick" to "true"),
         )
     }
 }

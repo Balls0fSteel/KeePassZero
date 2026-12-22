@@ -84,14 +84,19 @@ Read on 2026-12-22 in the providers' own documentation:
   ending `kdbx` and an upload to an `id:` address work on the real one too. Open there: a change
   from two devices at once, no connection, a team's space. A lasting token does not run out. 500 users at
   most until Dropbox approves the app, and it must be applied for once 50 have linked it.
-- **Google Drive:** `drive.file` with Google's own picker reaches an existing file without the
-  expensive review, but the way to it is a Play services library that is not open source (D17),
-  and no upload can name the version it replaces.
+- **Google Drive** is built in (D37) and tested on a simulation (`FakeDrive`) written from the
+  documentation. Google's sign-in page accepts the registration, the return address and the picker's
+  parameters. To check on the real one:
+  - Sign in, choose a file, open, save, make a new database, choose another file.
+  - **Does version 2 honour `If-Match`?** Its files carry an `etag`, but the documentation does not promise the
+    refusal. If it does not refuse, two saves in the same second could still replace one another; Drive keeps
+    the older version, and the app looks at the version right before each upload.
+  - The same for a file above 5 MB, which goes up in parts.
 
 ## Known gaps
 
-- Not tried yet: a real fingerprint, the passkey exchange with a computer, Google Drive and
-  other cloud apps than OneDrive, TalkBack, Android 9 to 13.
+- Not tried yet: a real fingerprint, the passkey exchange with a computer, a real Google
+  Drive, other cloud apps than OneDrive, TalkBack, Android 9 to 13.
 - **On one Xiaomi phone (HyperOS 4, Android 17)** the switch that turns KeePassZero on for
   passkeys moved when tapped through USB, but the system did not store it. A finger is untested.
 - OneDrive's app offers opening files but not creating them. Make a new database on the phone

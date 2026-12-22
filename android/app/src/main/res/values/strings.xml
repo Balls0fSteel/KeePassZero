@@ -116,6 +116,9 @@
     <string name="cloud_databases">Databases found</string>
     <string name="cloud_folders">Folders</string>
     <string name="cloud_files">Files</string>
+    <string name="cloud_pick">Choose a database in %1$s</string>
+    <string name="cloud_pick_hint">On the service\u2019s own page. KeePassZero sees only the files you choose there and the ones it makes.</string>
+    <string name="cloud_picked">Already chosen</string>
     <string name="cloud_empty">No databases or folders here.</string>
     <string name="cloud_here">Create it here</string>
     <string name="cloud_name_taken">A file of that name is already here. Go back and choose another name.</string>

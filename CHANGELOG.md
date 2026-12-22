@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_210021_1797969621 Android: Google Drive built in
+
+- The Android app can sign in to Google Drive as well (D37). The user chooses a database on Google's own
+  page, and the app sees only the chosen files and those it made. No Google library.
+- Saves name the version they replace through the older version 2 of Drive's interface; version 3 cannot.
+- Unit tests, lint and a release build pass; the cloud and app tests pass on Android 14 and 16 and with 16 KB pages.
+  All of that is against a simulated Drive (`FakeDrive`).
+- Registered at Google in testing status, with one test user. Google's page accepts the app and its return address.
+  A real sign-in, opening and saving, and whether the real Drive refuses an upload over a newer version, are not
+  checked yet.
+- The website's privacy page now describes the Android app's cloud storage. Not published yet; Google wants
+  that page before everyone can sign in.
+
 ## 2026-12-22_181025_1797959425 Internal TestFlight 1.0 (9)
 
 - Mac and iPhone 1.0 (9) are in internal beta testing: the Mac search freeze fix, files with

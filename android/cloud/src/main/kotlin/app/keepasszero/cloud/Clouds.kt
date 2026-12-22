@@ -20,7 +20,7 @@ object Clouds {
     internal var all: List<WebCloud> = emptyList()
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    fun start(context: Context, oneDriveClientId: String, dropboxAppKey: String): List<Cloud> {
+    fun start(context: Context, oneDriveClientId: String, dropboxAppKey: String, googleClientId: String): List<Cloud> {
         val http = SystemHttp()
         val sealer by lazy { KeystoreSealer() }
         fun folder(name: String) = File(context.noBackupFilesDir, name)
@@ -31,6 +31,9 @@ object Clouds {
             dropboxAppKey.ifEmpty { null }?.let {
                 dropbox(folder("dropbox"), sealer, http, SignIn(http, it, dropboxRedirect(context), SignIn.dropbox))
             },
+            googleClientId.ifEmpty { null }?.let {
+                googleDrive(folder("googledrive"), sealer, http, SignIn(http, it, googleRedirect(context), SignIn.google))
+            },
         )
         return all
     }
@@ -40,6 +43,12 @@ object Clouds {
 
     internal fun dropbox(folder: File, sealer: Sealer, http: Http, login: SignIn) =
         WebCloud("dropbox", "Dropbox", folder, sealer, login) { who, token -> Dropbox(http, token, who?.root) }
+
+    internal fun googleDrive(folder: File, sealer: Sealer, http: Http, login: SignIn) =
+        WebCloud("googledrive", "Google Drive", folder, sealer, login) { _, token -> Drive(http, token) }
+
+    /** Google knows an Android app by its ID and certificate. One slash only. */
+    fun googleRedirect(context: Context) = "${context.packageName}:/google"
 
     /** Registered word for word in Dropbox's App Console. */
     fun dropboxRedirect(context: Context) = "${context.packageName}://dropbox"
