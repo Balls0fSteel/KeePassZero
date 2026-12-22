@@ -2,7 +2,7 @@
 
 ## Install the internal beta
 
-- [ ] In TestFlight, check that KeePassZero **1.0 (8)** is the iPhone build.
+- [ ] In TestFlight, check that KeePassZero **1.0 (9)** is the iPhone build.
   Install it on iOS 26 or newer. Keep a separate verified copy of every
   database elsewhere. Uninstalling the app can remove all local recovery files.
 - [ ] Use **only disposable databases** until the tests below pass, especially
@@ -13,7 +13,7 @@ This version edits existing KDBX files one at a time. Files handles downloads
 and synchronization. A successful write means the file passed local checks.
 Check the desktop copy separately to confirm the provider has uploaded it.
 Create new databases on desktop. Phone AutoFill fills passwords and time-based
-codes. Passkeys and the QR scanner come with the build after 1.0 (8). Hardware keys
+codes. Passkeys and the QR scanner come with 1.0 (9). Hardware keys
 remain outside this version.
 
 <details>
@@ -151,7 +151,7 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Open a
   disposable account's setup link in Safari and scan a QR code with Camera. Unlock,
   add the code to an entry and check that the site accepts it.
-- [ ] Passkey from another device (after 1.0 (8), Bluetooth on for both). On a computer,
+- [ ] Passkey from another device (1.0 (9) or later, Bluetooth on for both). On a computer,
   open a passkey demo site such as webauthn.io, register, and choose to use a phone or
   tablet. In KeePassZero tap **Scan QR Code**, scan, continue, and choose KeePassZero.
   Unlock, save, and check that the site accepts it and the entry is in the database.

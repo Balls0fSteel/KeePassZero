@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_181025_1797959425 Internal TestFlight 1.0 (9)
+
+- Mac and iPhone 1.0 (9) are in internal beta testing: the Mac search freeze fix, files with
+  AES-KDF that other KeePass apps open again, and passkeys and the QR scanner on iPhone.
+- Package checks and Apple validation passed. Searching a large real database on the Mac, and
+  a passkey on a real iPhone, remain hand checks. No public submission.
+
 ## 2026-12-22_173502_1797957302 Dropbox checked with a real account
 
 - On the first real phone, with a test database: browsing folders, making a database, saving an
