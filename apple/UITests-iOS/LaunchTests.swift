@@ -18,6 +18,24 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 5))
     }
 
+    @MainActor
+    func testScanScreenOpensAndCloses() throws {
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .camera)
+        app.launch()
+        let scan = app.buttons["Scan QR Code"]
+        XCTAssertTrue(scan.waitForExistence(timeout: 10))
+        scan.tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        XCTAssertTrue(app.navigationBars["Scan QR Code"].waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(scan.waitForExistence(timeout: 5))
+    }
+
     /// A one-time-code setup link reaches the app and waits for a database.
     @MainActor
     func testSetupLinkWaitsForADatabase() throws {

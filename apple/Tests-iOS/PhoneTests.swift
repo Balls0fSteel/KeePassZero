@@ -38,6 +38,11 @@ final class PhoneTests: XCTestCase {
         let info = provider.infoDictionary?["NSExtension"] as? [String: Any]
         XCTAssertEqual(info?["NSExtensionPointIdentifier"] as? String,
                        "com.apple.authentication-services-credential-provider-ui")
+        // iOS offers the extension for passkeys, also for a scanned code of another device.
+        let attributes = info?["NSExtensionAttributes"] as? [String: Any]
+        let capabilities = attributes?["ASCredentialProviderExtensionCapabilities"] as? [String: Any]
+        XCTAssertEqual(capabilities?["ProvidesPasskeys"] as? Bool, true)
+        XCTAssertNotNil(app.infoDictionary?["NSCameraUsageDescription"])
     }
 
     func testFilesReopenLockAndQuickUnlock() async throws {
@@ -201,6 +206,65 @@ final class PhoneTests: XCTestCase {
             XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
             XCTAssertTrue(index.read().items.isEmpty)
             XCTAssertFalse(index.read().enabled)
+        }
+    }
+
+    func testAutoFillSavesAPasskeyAndSignsInWithIt() async throws {
+        try await exercise { phone, _, store in
+            let local = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".kdbx")
+            try FileManager.default.copyItem(at: fixture(fast), to: local)
+            defer { try? FileManager.default.removeItem(at: local) }
+            let original = try Data(contentsOf: local)
+            let index = PhoneAutoFillIndex(account: UUID().uuidString)
+            defer { index.clear() }
+            phone.open(local)
+            let recent = try XCTUnwrap(phone.app.recents.items.first)
+            phone.close()
+            XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
+            XCTAssertEqual(index.read().identities, false)
+            phone.app.settings.identityStoreEnabled = true
+            XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
+            XCTAssertEqual(index.read().identities, true)
+
+            let hash = Data(repeating: 7, count: 32)
+            var saved: Data?
+            let maker = AutoFillModel(index: index.read(), quickUnlock: store)
+            maker.onComplete = { result in
+                if case .passkeyRegistration(_, _, let answer, _) = result { saved = answer.credentialId }
+            }
+            maker.beginPasskeyRegistration(PasskeyRegistrationRequest(
+                relyingParty: "new.example", userName: "dave", userHandle: Data([1, 2, 3]),
+                clientDataHash: hash, supportedAlgorithms: [-7], excludedCredentials: []))
+            maker.unlockForm.password = "demopass"
+            await maker.unlock()
+            await maker.registerPasskey()
+            XCTAssertNil(maker.failure)
+            let credential = try XCTUnwrap(saved)
+            XCTAssertFalse(maker.isUnlocked)
+            let backups = try BackupStore.standard()
+            let key = recent.id.uuidString
+            defer { try? FileManager.default.removeItem(at: backups.root.appending(path: key)) }
+            let backup = try XCTUnwrap(backups.list(key: key).first)
+            XCTAssertEqual(try backups.restore(backup, key: key), original)
+
+            var signedIn = false
+            let user = AutoFillModel(index: index.read(), quickUnlock: store)
+            user.onComplete = { result in
+                if case .passkeyAssertion(_, _, let answer) = result { signedIn = answer.credentialId == credential }
+            }
+            user.beginPasskeyAssertion(PasskeyAssertionRequest(
+                relyingParty: "new.example", clientDataHash: hash, allowedCredentials: [credential]))
+            user.unlockForm.password = "demopass"
+            await user.unlock()
+            XCTAssertTrue(user.chooseFirst())
+            XCTAssertTrue(signedIn)
+
+            // The app reads the passkey's entry, too.
+            phone.open(recent)
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            XCTAssertEqual(session.library?.visibleEntries.contains { $0.userName == "dave" }, true)
+            phone.close()
         }
     }
 

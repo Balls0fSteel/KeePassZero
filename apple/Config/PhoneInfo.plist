@@ -34,6 +34,8 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the QR code another device shows for a passkey, or a one-time code setup code.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Use Face ID to unlock a database you have enabled for Quick Unlock.</string>
 	<key>UIFileSharingEnabled</key>

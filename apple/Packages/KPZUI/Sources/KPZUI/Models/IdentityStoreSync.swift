@@ -172,12 +172,7 @@ final class IdentityStoreSync {
         guard settings.identityStoreEnabled, settings.recentListEnabled,
             isInRecentList(database)
         else { return }
-        #if os(iOS)
-            // The phone provider currently advertises passwords and codes only.
-            parts[database] = identities.map(IdentityRecord.init).filter { $0.kind != .passkey }
-        #else
-            parts[database] = identities.map(IdentityRecord.init)
-        #endif
+        parts[database] = identities.map(IdentityRecord.init)
         persist()
         schedule(.replace)
     }
@@ -274,11 +269,18 @@ public enum ExtensionIdentityStore {
 
     /// Adds `record` when the settings allow it, now and when the system answers.
     public nonisolated static func add(_ record: PasskeyIdentityRecord, defaults: UserDefaults) {
-        guard mayAdd(defaults: defaults) else { return }
-        let identity = identity(record)
         nonisolated(unsafe) let defaults = defaults
+        add(record) { mayAdd(defaults: defaults) }
+    }
+
+    /// The same with the settings read by `allowed` (the iPhone keeps them elsewhere).
+    public nonisolated static func add(
+        _ record: PasskeyIdentityRecord, allowed: @escaping @Sendable () -> Bool
+    ) {
+        guard allowed() else { return }
+        let identity = identity(record)
         ASCredentialIdentityStore.shared.getState { state in
-            guard state.isEnabled, mayAdd(defaults: defaults) else { return }
+            guard state.isEnabled, allowed() else { return }
             ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }
         }
     }

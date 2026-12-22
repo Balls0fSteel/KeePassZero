@@ -13,7 +13,8 @@ This version edits existing KDBX files one at a time. Files handles downloads
 and synchronization. A successful write means the file passed local checks.
 Check the desktop copy separately to confirm the provider has uploaded it.
 Create new databases on desktop. Phone AutoFill fills passwords and time-based
-codes. Passkeys and hardware keys remain outside this build.
+codes. Passkeys and the QR scanner come with the build after 1.0 (8). Hardware keys
+remain outside this version.
 
 <details>
 <summary>Optional local development build</summary>
@@ -150,6 +151,14 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Open a
   disposable account's setup link in Safari and scan a QR code with Camera. Unlock,
   add the code to an entry and check that the site accepts it.
+- [ ] Passkey from another device (after 1.0 (8), Bluetooth on for both). On a computer,
+  open a passkey demo site such as webauthn.io, register, and choose to use a phone or
+  tablet. In KeePassZero tap **Scan QR Code**, scan, continue, and choose KeePassZero.
+  Unlock, save, and check that the site accepts it and the entry is in the database.
+  Turn on **Suggest matching logins**, unlock once, then sign in the same way.
+  Repeat the registration with the Camera app.
+- [ ] Register and use a passkey in Safari on the phone itself. Cancel once: the site must
+  report a failure and the database must stay as it was.
 - [ ] Switch away while the provider is unlocked. It must not return an old
   credential on resume. Test a larger synthetic vault. Record any extension
   termination or memory refusal and try again with Quick Unlock enabled.

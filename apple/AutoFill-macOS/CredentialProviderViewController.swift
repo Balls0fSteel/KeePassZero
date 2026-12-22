@@ -50,10 +50,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         requestParameters: ASPasskeyCredentialRequestParameters
     ) {
         model.beginPasskeyAssertion(
-            PasskeyAssertionRequest(
-                relyingParty: requestParameters.relyingPartyIdentifier,
-                clientDataHash: requestParameters.clientDataHash,
-                allowedCredentials: requestParameters.allowedCredentials))
+            PasskeyAssertionRequest(requestParameters))
     }
 
     // MARK: Requests for one known record
@@ -68,16 +65,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// the record's database is selected and, after the unlock, its entry filled.
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         let target = Self.recordID(of: credentialRequest)
-        if let request = credentialRequest as? ASPasskeyCredentialRequest,
-            let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity
-        {
-            // Only the passkey the system offered may answer.
-            model.beginPasskeyAssertion(
-                PasskeyAssertionRequest(
-                    relyingParty: identity.relyingPartyIdentifier,
-                    clientDataHash: request.clientDataHash,
-                    allowedCredentials: [identity.credentialID]),
-                target: target)
+        if let request = PasskeyAssertionRequest(credentialRequest) {
+            model.beginPasskeyAssertion(request, target: target)
             return
         }
         guard let mode = Self.mode(of: credentialRequest) else {
@@ -91,18 +80,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// A new passkey: the user picks a database and a group; it is made by the core, saved
     /// safely, and only then handed to the system.
     override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
-        guard let request = registrationRequest as? ASPasskeyCredentialRequest,
-            let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity
-        else {
+        guard let request = PasskeyRegistrationRequest(registrationRequest) else {
             cancel(.failed)
             return
         }
-        model.beginPasskeyRegistration(
-            PasskeyRegistrationRequest(
-                relyingParty: identity.relyingPartyIdentifier, userName: identity.userName,
-                userHandle: identity.userHandle, clientDataHash: request.clientDataHash,
-                supportedAlgorithms: request.supportedAlgorithms.map { Int($0.rawValue) },
-                excludedCredentials: (request.excludedCredentials ?? []).map(\.credentialID)))
+        model.beginPasskeyRegistration(request)
     }
 
     // MARK: Plumbing
@@ -130,17 +112,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         case .passkeyAssertion(let relyingParty, let clientDataHash, let assertion):
             extensionContext.completeAssertionRequest(
                 using: ASPasskeyAssertionCredential(
-                    userHandle: assertion.userHandle, relyingParty: relyingParty,
-                    signature: assertion.signature, clientDataHash: clientDataHash,
-                    authenticatorData: assertion.authenticatorData,
-                    credentialID: assertion.credentialId),
+                    relyingParty: relyingParty, clientDataHash: clientDataHash,
+                    assertion: assertion),
                 completionHandler: nil)
         case .passkeyRegistration(let relyingParty, let clientDataHash, let registration, let identity):
             extensionContext.completeRegistrationRequest(
                 using: ASPasskeyRegistrationCredential(
                     relyingParty: relyingParty, clientDataHash: clientDataHash,
-                    credentialID: registration.credentialId,
-                    attestationObject: registration.attestationObject),
+                    registration: registration),
                 completionHandler: nil)
             Self.addToIdentityStore(identity)
         }

@@ -73,7 +73,7 @@ final class PhoneModel {
             let previous = app.settings.onChange
             app.settings.onChange = { key in
                 previous?(key)
-                if [.recentListEnabled, .quickUnlockDays, .quickUnlockDatabases].contains(key) { publish() }
+                if [.recentListEnabled, .quickUnlockDays, .quickUnlockDatabases, .identityStoreEnabled].contains(key) { publish() }
             }
             publish()
         }
@@ -96,6 +96,20 @@ final class PhoneModel {
         guard !securing, !blocked, !mustFinishLock else { return }
         close()
         current = app.open(recent: recent)
+    }
+
+    /// A code from the scanner. iOS runs the passkey exchange with the other device and
+    /// calls the AutoFill extension; the app itself makes no connection (D1).
+    func handle(_ code: ScannedCode) {
+        switch code {
+        case .passkey(let url):
+            UIApplication.shared.open(url) { [weak self] opened in
+                guard !opened else { return }
+                self?.notice = "iOS did not accept this passkey code. Scan it with the Camera app instead."
+            }
+        case .codeSetup(let url):
+            _ = app.receiveCodeSetup(url)
+        }
     }
 
     func close() {

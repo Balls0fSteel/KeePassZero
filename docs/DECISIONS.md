@@ -446,3 +446,19 @@ code keeps its form, so the app that wrote it still reads the new one. The lefto
 other forms go, because another app would show codes of the old seed. Counter-based links
 are refused: no app here advances a counter yet, so the second code would be wrong.
 The checks on the link are in SECURITY_DESIGN.md.
+
+## D33 · Passkeys on iPhone, and the QR code of another device
+
+The iPhone AutoFill extension saves and uses passkeys, as the Mac one does. When another
+device offers to use a phone for a passkey, it shows a `FIDO:/` QR code. iOS runs that
+exchange (Bluetooth and Apple's or Google's relay) and asks which app keeps the passkey.
+KeePassZero is one of the choices, from the Camera app or from **Scan QR Code** in our app.
+
+Our scanner only reads the code and hands the link to iOS. The app never speaks the
+protocol itself and opens no connection, so D1 holds. The scanner passes on two exact
+forms, `FIDO:/` with digits and `otpauth`, and never opens another link from a code.
+
+The phone has no app group, so the backup of the file a new passkey replaces stays in the
+extension's own container. The app cannot list it. The save is verified as on the Mac.
+iOS offers a passkey at sign-in only when the app may tell it which ones exist
+("Suggest matching logins", off by default).

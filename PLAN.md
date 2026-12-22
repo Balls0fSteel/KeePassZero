@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_111730_1797934650
+Updated: 2026-12-22_113811_1797935891
 
 **1.0 Beta 1** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-1.md). The source and portable Windows
@@ -91,6 +91,10 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 
 ## Known problems
 
+- **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium.
+  Fixed on 2026-12-22 for the next builds. Windows and Linux need a new beta for it.
+- **Passkeys from a QR code on iPhone** (D33) need the
+  [device check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a real computer.
 - **Mac search freeze:** fixed on 2026-12-22, but 1.0 (8) and earlier still have it. The
   next TestFlight build needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open

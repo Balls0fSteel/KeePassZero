@@ -2,6 +2,21 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-22_113811_1797935891 Files other apps can open again, and passkeys on iPhone
+
+- KeePassium refused databases saved by KeePassZero ("Unsupported KDF"). AES-KDF has two
+  ids; KeePass and KeePassXC write one, and we wrote the other, also over a file's own id.
+  All platforms and Beta 1 are affected, for databases with AES-KDF. Argon2 databases
+  are not. No data is lost: KeePassZero and KeePassXC open these files, and the next save
+  in either writes the usual id. Our tests had only asked KeePassXC, which reads both.
+- The iPhone AutoFill extension saves and uses passkeys. **Scan QR Code** in the app reads
+  the code another device shows for a passkey and hands it to iOS; it also takes
+  one-time-code setup codes (D33).
+- Passed 620 Rust tests and the nine slow ones, 247 KPZUI, 15 KPZCore and 93 KPZPlatform
+  tests, and the phone tests on a simulator, where iOS showed its "save a passkey" sheet for
+  a code our app opened. The exchange with a real second device, and KeePassium opening a
+  repaired file, are hand checks. Not in a TestFlight build yet.
+
 ## 2026-12-22_111730_1797934650 The Mac search freeze is fixed
 
 - A search that made the entry list much longer could freeze the Mac app for 45 s. It

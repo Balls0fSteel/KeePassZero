@@ -16,6 +16,7 @@ struct PhoneRoot: View {
     @State private var phone = PhoneModel()
     @State private var recovering = false
     @State private var picking = false
+    @State private var scanning = false
     @State private var settings = false
     @State private var activity = ContinuousClock.now
     @State private var pendingQuickUnlock = false
@@ -82,6 +83,13 @@ struct PhoneRoot: View {
         }
         .onChange(of: phone.securing) { _, working in
             if !working && !phone.blocked && phone.notice == nil { offerIfReady() }
+        }
+        .sheet(isPresented: $scanning) {
+            PhoneScanner(suggestionsOn: phone.app.settings.identityStoreEnabled) { code in
+                scanning = false
+                phone.handle(code)
+            }
+            .privacyShield()
         }
         .sheet(isPresented: $settings) { PhoneSettings(phone: phone).privacyShield() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
@@ -175,6 +183,11 @@ struct PhoneRoot: View {
                 Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Saves keep encrypted backups on this iPhone.")
             }
             Section {
+                Button("Scan QR Code", systemImage: "qrcode.viewfinder") { scanning = true }
+            } footer: {
+                Text("Save a passkey that another device offers as a QR code, or set up a one-time code.")
+            }
+            Section {
                 Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
             }
             if phone.indexFailed {
@@ -197,7 +210,7 @@ struct PhoneRoot: View {
                 }
             }
             Section {
-                Label("Password AutoFill", systemImage: "key.viewfinder").font(.headline)
+                Label("Passwords and Passkeys", systemImage: "key.viewfinder").font(.headline)
                 Text("Open a database here, then enable KeePassZero in Settings → General → AutoFill & Passwords.")
                     .foregroundStyle(.secondary)
             }
@@ -233,7 +246,7 @@ private struct PhoneSettings: View {
                 }
                 Section("AutoFill") {
                     Toggle("Suggest matching logins", isOn: $settings.identityStoreEnabled)
-                    Text("When enabled, site names and usernames are shared with iOS for suggestions the next time you unlock. You can also choose KeePassZero manually.")
+                    Text("When enabled, site names, usernames and passkey IDs are shared with iOS for suggestions the next time you unlock. iOS needs this to offer your passkeys. You can also choose KeePassZero manually.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Privacy") {

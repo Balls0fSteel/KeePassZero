@@ -399,7 +399,9 @@ public final class AutoFillModel {
         self.init(settings: settings, databases: index.items, quickUnlockStore: quickUnlock,
                   quickUnlockClient: CoreQuickUnlockClient(),
                   files: SharedBookmarkFileAccess(bookmarks: BookmarkStore(), reader: FileReader(), owner: nil),
-                  now: { .now }, backupStore: { nil })
+                  now: { .now },
+                  // In the extension's own container: the phone has no app group.
+                  backupStore: { try? BackupStore.standard() })
     }
     #endif
 

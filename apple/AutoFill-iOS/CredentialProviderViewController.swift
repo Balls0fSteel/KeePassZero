@@ -34,6 +34,19 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         begin(.oneTimeCode, serviceIdentifiers)
     }
 
+    /// A passkey sign-in: the site's passkeys, then its passwords.
+    override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
+                                        requestParameters: ASPasskeyCredentialRequestParameters) {
+        present { $0.beginPasskeyAssertion(PasskeyAssertionRequest(requestParameters)) }
+    }
+
+    /// A new passkey, also for another device whose QR code this phone scanned. The system
+    /// gets it only after the database file holds it (safe save, D11).
+    override func prepareInterface(forPasskeyRegistration registrationRequest: any ASCredentialRequest) {
+        guard let request = PasskeyRegistrationRequest(registrationRequest) else { cancel(.failed); return }
+        present { $0.beginPasskeyRegistration(request) }
+    }
+
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
         cancel(.userInteractionRequired)
     }
@@ -41,7 +54,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareInterfaceToProvideCredential(for credentialRequest: any ASCredentialRequest) {
         let identity = credentialRequest.credentialIdentity
         let target = identity.recordIdentifier.flatMap(CredentialRecordID.init)
-        if let password = identity as? ASPasswordCredentialIdentity {
+        if let request = PasskeyAssertionRequest(credentialRequest) {
+            present { $0.beginPasskeyAssertion(request, target: target) }
+        } else if let password = identity as? ASPasswordCredentialIdentity {
             begin(.password, [password.serviceIdentifier], target: target)
         } else if let code = identity as? ASOneTimeCodeCredentialIdentity {
             begin(.oneTimeCode, [code.serviceIdentifier], target: target)
@@ -52,6 +67,14 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
     private func begin(_ mode: AutoFillMode, _ services: [ASCredentialServiceIdentifier],
                        target: CredentialRecordID? = nil) {
+        present {
+            $0.begin(mode: mode, services: services.map {
+                AutoFillService(identifier: $0.identifier, isURL: $0.type == .URL)
+            }, target: target)
+        }
+    }
+
+    private func present(_ start: (AutoFillModel) -> Void) {
         _ = hardenProcess()
         model?.lock()
         host?.willMove(toParent: nil)
@@ -60,7 +83,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let model = AutoFillModel(index: PhoneAutoFillIndex().read(), quickUnlock: SecureEnclaveQuickUnlockStore())
         self.model = model
         model.onCancel = { [weak self] in self?.cancel(.userCanceled) }
-        model.onFail = { [weak self] _ in self?.cancel(.failed) }
+        model.onFail = { [weak self] failure in
+            self?.cancel(failure == .excludedCredential ? .matchedExcludedCredential : .failed)
+        }
         model.onComplete = { [weak self] result in
             guard let self else { return }
             switch result {
@@ -70,13 +95,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             case .oneTimeCode(let code):
                 extensionContext.completeOneTimeCodeRequest(
                     using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
-            default:
-                cancel(.failed)
+            case .passkeyAssertion(let relyingParty, let clientDataHash, let assertion):
+                extensionContext.completeAssertionRequest(
+                    using: ASPasskeyAssertionCredential(
+                        relyingParty: relyingParty, clientDataHash: clientDataHash, assertion: assertion),
+                    completionHandler: nil)
+            case .passkeyRegistration(let relyingParty, let clientDataHash, let registration, let identity):
+                extensionContext.completeRegistrationRequest(
+                    using: ASPasskeyRegistrationCredential(
+                        relyingParty: relyingParty, clientDataHash: clientDataHash, registration: registration),
+                    completionHandler: nil)
+                ExtensionIdentityStore.add(identity) { PhoneAutoFillIndex.identitiesAllowed() }
             }
         }
-        model.begin(mode: mode, services: services.map {
-            AutoFillService(identifier: $0.identifier, isURL: $0.type == .URL)
-        }, target: target)
+        start(model)
         let child = UIHostingController(rootView: AutoFillView(model: model))
         host = child
         addChild(child)

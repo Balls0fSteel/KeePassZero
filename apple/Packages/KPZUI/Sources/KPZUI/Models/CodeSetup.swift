@@ -43,7 +43,7 @@ public enum CodeSetupProblem: Sendable, Equatable {
 
 extension AppModel {
     /// The scheme of setup links; the apps declare it in their Info.plist.
-    public static let codeSetupScheme = "otpauth"
+    public nonisolated static let codeSetupScheme = "otpauth"
     /// How long a link waits for a database to be unlocked and an entry to be chosen.
     static let codeSetupLifetime: Duration = .seconds(600)
 

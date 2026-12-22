@@ -4,8 +4,7 @@ import Security
 
 /// The app is the only writer. The provider reads a fresh, memory-only snapshot
 /// for every request. Both targets have the same first keychain access group.
-@MainActor
-public struct PhoneAutoFillIndex {
+public struct PhoneAutoFillIndex: Sendable {
     private let account: String
     public init(account: String = "current") { self.account = account }
 
@@ -19,7 +18,7 @@ public struct PhoneAutoFillIndex {
     /// Keep extension bookmarks and the expiry registry only. No database
     /// contents, identity cache, credentials or app-private bookmarks.
     @discardableResult
-    public func publish(_ recents: RecentDatabases, settings: AppSettings) -> Bool {
+    @MainActor public func publish(_ recents: RecentDatabases, settings: AppSettings) -> Bool {
         let items = recents.items.filter { $0.shared != nil }.map { item in
             RecentDatabase(id: item.id, displayName: item.displayName, bookmark: Data(),
                            lastOpened: item.lastOpened, shared: item.shared, sharedKeyFile: item.sharedKeyFile)
@@ -31,7 +30,8 @@ public struct PhoneAutoFillIndex {
             dates[item.id.uuidString] = settings.quickUnlockRecords[item.id]
         }
         let snapshot = Snapshot(items: enabled ? items : [], enabled: enabled,
-                                days: settings.quickUnlockDays, dates: dates)
+                                days: settings.quickUnlockDays, dates: dates,
+                                identities: settings.identityStoreEnabled)
         guard let data = try? PropertyListEncoder().encode(snapshot) else { clear(); return false }
         let attributes: [String: Any] = [
             kSecValueData as String: data,
@@ -56,6 +56,14 @@ public struct PhoneAutoFillIndex {
         public let enabled: Bool
         public let days: Int
         public let dates: [String: Double]
+        /// "Suggest matching logins" is on. Nil in an index an older version wrote.
+        public var identities: Bool?
+    }
+
+    /// Whether the extension may tell the system about a passkey it just saved.
+    public nonisolated static func identitiesAllowed() -> Bool {
+        let index = PhoneAutoFillIndex().read()
+        return index.enabled && index.identities == true
     }
 
     public func read() -> Snapshot {
