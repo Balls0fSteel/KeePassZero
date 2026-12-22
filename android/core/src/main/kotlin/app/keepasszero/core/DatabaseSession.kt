@@ -1,0 +1,333 @@
+package app.keepasszero.core
+
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.SaveOptions
+import app.keepasszero.ffi.Vault
+import app.keepasszero.ffi.VaultException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** What a session needs from the rest of the core. */
+internal class SessionParts(
+    val documents: Documents,
+    val copies: CopyStore,
+    val quickUnlock: KeystoreQuickUnlock,
+    val costs: CostApprovals,
+    /** Outlives every screen, so a save is never cut off by one closing. */
+    val scope: CoroutineScope,
+    /** Locks first when it is time to; called before the vault is used. */
+    val enforceLock: () -> Unit,
+)
+
+/**
+ * The open database. Everything that touches the file runs one at a time under [files], which
+ * also a later session of the same database waits for.
+ *
+ * A save (docs/work/android.md, "Safe saving through a provider"): encrypt, verify, keep an
+ * unsaved copy in private storage; look at the file, merging what changed and starting again;
+ * back up its bytes; write; read back; only then drop the unsaved copy.
+ */
+internal class DatabaseSession(
+    override val database: DatabaseRef,
+    opened: OpenedFile,
+    private val files: Mutex,
+    private val parts: SessionParts,
+    /** When the user last typed the credentials; quick unlock expires from here. */
+    val fullUnlockAt: Long,
+) : Session {
+    private val vault: Vault = opened.vault
+    private val id = database.id
+
+    private val _revision = MutableStateFlow(vault.revision().toLong())
+    override val revision: StateFlow<Long> = _revision.asStateFlow()
+    private val _saveState = MutableStateFlow(
+        opened.hold?.let { SaveState.Pending(it) } ?: SaveState.Clean,
+    )
+    override val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
+
+    @Volatile
+    override var allowUpgrade = false
+
+    // Guarded by [files].
+
+    /** Hash of the file as last read or written. */
+    private var base = opened.base
+
+    /** The encrypted copy of the vault at [revision], waiting for the file to take it. */
+    private class Own(val copy: Copy, val revision: Long)
+
+    private var own = opened.own?.let { Own(it, vault.revision().toLong()) }
+    private var absorbed = opened.absorbed
+
+    /** The revision the file holds; null when it must be written in any case. */
+    @Volatile
+    private var savedRevision: Long? =
+        if (opened.recovered) null else vault.revision().toLong()
+
+    /** The key, cipher or key derivation changed, which a merge does not see. */
+    private var headerChanged = opened.headerChanged
+
+    // Lock: changes that are only in memory hold the wiping back until they are encrypted.
+    private val gate = Any()
+    private var closed = false
+    private var unkept = 0
+
+    // Reading
+
+    override suspend fun <T> read(block: (Vault) -> T): T {
+        parts.enforceLock()
+        if (synchronized(gate) { closed }) throw VaultException.Locked()
+        return withContext(Dispatchers.Default) { block(vault) }
+    }
+
+    /**
+     * No call gets in any more, and the vault is wiped: now, or when a change that is only in
+     * memory has been encrypted, usually within a second. A write that runs goes on with the
+     * encrypted bytes.
+     */
+    fun close() = synchronized(gate) {
+        closed = true
+        if (unkept == 0) vault.lock()
+    }
+
+    private fun enter() = synchronized(gate) {
+        if (closed) throw VaultException.Locked()
+        unkept++
+    }
+
+    private fun leave() = synchronized(gate) {
+        unkept--
+        if (closed && unkept == 0) vault.lock()
+    }
+
+    /** Holds the wiping back until [kept] is called or the block ends. */
+    private inline fun <T> holdingLock(block: (kept: () -> Unit) -> T): T {
+        enter()
+        var held = true
+        val release = { if (held) { held = false; leave() } }
+        try {
+            return block(release)
+        } finally {
+            release()
+        }
+    }
+
+    private suspend fun <T> detached(block: suspend () -> T): T {
+        parts.enforceLock()
+        return parts.scope.async(Dispatchers.IO) { files.withLock { block() } }.await()
+    }
+
+    // Changing
+
+    override suspend fun edit(build: (Vault) -> List<Command>): EditOutcome =
+        change { vault.transact(now(), build) }
+
+    override suspend fun undo(): EditOutcome = change { vault.undo(); Applied(null, false) }
+
+    override suspend fun redo(): EditOutcome = change { vault.redo(); Applied(null, false) }
+
+    private suspend fun change(work: () -> Applied): EditOutcome = detached {
+        holdingLock { kept ->
+            val before = vault.revision().toLong()
+            val applied = try {
+                work()
+            } catch (refused: Throwable) {
+                rolledBack(before)
+                throw refused
+            }
+            if (applied.header) headerChanged = true
+            published()
+            EditOutcome(applied.createdId, saveNow(kept))
+        }
+    }
+
+    /** Undoing moves the revision on; the content is what it was at [before]. */
+    private fun rolledBack(before: Long) {
+        val after = vault.revision().toLong()
+        if (after == before) return
+        if (savedRevision == before) savedRevision = after
+        own?.let { if (it.revision == before) own = Own(it.copy, after) }
+        published()
+    }
+
+    private fun published() {
+        _revision.value = vault.revision().toLong()
+    }
+
+    override suspend fun save(): SaveOutcome = try {
+        detached { holdingLock { kept -> saveNow(kept) } }
+    } catch (e: VaultException) {
+        SaveOutcome.Kept(e.failure())
+    }
+
+    /** The first save of a new database; the caller holds [files]. */
+    suspend fun saveNew(): SaveOutcome = holdingLock { kept -> saveNow(kept) }
+
+    override suspend fun refresh(): Boolean = try {
+        detached {
+            val file = readFile()
+            when {
+                sha256(file) == base -> {
+                    // Something still waits, and the file can be read again: try now.
+                    if (savedRevision != vault.revision().toLong()) holdingLock { kept -> saveNow(kept) }
+                    false
+                }
+                isHalfWritten(file, parts.copies, id) -> {
+                    savedRevision = null
+                    _saveState.value = SaveState.Pending(Failure.DAMAGED)
+                    false
+                }
+                else -> holdingLock { kept ->
+                    val changed = mergeFile(file)
+                    // Writes when the file lacks something, else only says that all is well.
+                    saveNow(kept)
+                    changed
+                }
+            }
+        }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        if (e.reason() == Failure.CONFLICT || e.reason() == Failure.UNUSUAL_COST) {
+            // What we hold is nowhere in the file now, also when it had been saved.
+            savedRevision = null
+            _saveState.value = SaveState.Pending(e.reason())
+        }
+        false
+    } catch (_: OutOfMemoryError) {
+        false
+    }
+
+    // Saving, all under [files]
+
+    private suspend fun saveNow(kept: () -> Unit): SaveOutcome {
+        if (savedRevision == vault.revision().toLong()) {
+            _saveState.value = SaveState.Clean
+            return SaveOutcome.Saved(merged = false)
+        }
+        _saveState.value = SaveState.Saving
+        val outcome = try {
+            SaveOutcome.Saved(writeUntilHeld(kept))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            SaveOutcome.Kept(e.reason())
+        } catch (e: OutOfMemoryError) {
+            SaveOutcome.Kept(e.reason())
+        }
+        _saveState.value =
+            if (outcome is SaveOutcome.Kept) SaveState.Pending(outcome.reason) else SaveState.Clean
+        return outcome
+    }
+
+    /** Returns whether something from the file was merged in; throws when it is not saved. */
+    private suspend fun writeUntilHeld(kept: () -> Unit): Boolean {
+        var merged = false
+        repeat(ATTEMPTS) {
+            val copy = keepOwn()
+            kept()
+            val bytes = copy.bytes()
+            val material = parts.quickUnlock.materialToKeep(id, vault)
+            try {
+                val file = readFile()
+                val hash = sha256(file)
+                if (hash == sha256(bytes)) {
+                    base = hash
+                    saved(material)
+                    return merged
+                }
+                if (kdbxMajor(file) == 3 && !allowUpgrade) throw StorageException(Failure.UPGRADE_NEEDED)
+                val broken = hash != base && isHalfWritten(file, parts.copies, id)
+                if (hash != base && !broken) {
+                    merged = mergeFile(file) || merged
+                    if (savedRevision == vault.revision().toLong()) {
+                        own = null
+                        parts.copies.remove(id, copy)
+                        dropAbsorbed()
+                        refreshQuickUnlock(material = null)
+                        return merged
+                    }
+                    return@repeat
+                }
+                // Only a version that is backed up may be written over.
+                if (!broken && file.isNotEmpty()) parts.copies.backUp(id, file)
+                copy.attempted = true
+                parts.documents.replace(database.uri, bytes)
+                base = sha256(bytes)
+                saved(material)
+                return merged
+            } finally {
+                material?.fill(0)
+            }
+        }
+        // The file changed again and again while we merged.
+        throw StorageException(Failure.CONFLICT)
+    }
+
+    /** The vault as it is now, encrypted, checked and in private storage. */
+    private fun keepOwn(): Copy {
+        parts.copies.flushMemory(id)
+        val revision = vault.revision().toLong()
+        own?.let { if (it.revision == revision) return it.copy }
+        // Whether the user agreed to convert a KDBX 3.1 file is asked before the file is written.
+        val bytes = vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = true), null)
+        vault.verifySaved(bytes, null)
+        val copy = parts.copies.keepUnsaved(id, bytes, base)
+        own?.copy?.let {
+            // The file may hold a part of the older copy; it is needed to recognise that.
+            if (it.attempted) absorbed = absorbed + it else parts.copies.remove(id, it)
+        }
+        own = Own(copy, revision)
+        return copy
+    }
+
+    private fun saved(material: ByteArray?) {
+        val written = own ?: return
+        savedRevision = written.revision
+        headerChanged = false
+        own = null
+        parts.copies.saved(id, written.copy)
+        dropAbsorbed()
+        refreshQuickUnlock(material)
+    }
+
+    private fun dropAbsorbed() {
+        absorbed.forEach { parts.copies.remove(id, it) }
+        absorbed = emptyList()
+    }
+
+    /** Every save draws a new KDF seed (D18), so the stored transformed key is refreshed. */
+    private fun refreshQuickUnlock(material: ByteArray?) {
+        if (material != null) parts.quickUnlock.keep(id, material, fullUnlockAt)
+    }
+
+    private suspend fun readFile(): ByteArray =
+        if (base == EMPTY) parts.documents.read(database.uri) else parts.documents.readSettled(database.uri)
+
+    /** Merges another version of this database into the vault, or throws CONFLICT or UNUSUAL_COST. */
+    private fun mergeFile(file: ByteArray): Boolean {
+        val report = try {
+            parts.costs.check(id, file)
+            vault.reconcileFile(file, now())
+        } catch (e: VaultException) {
+            throw if (e is VaultException.Locked) e else StorageException(Failure.CONFLICT)
+        }
+        base = sha256(file)
+        published()
+        // The file holds everything: ours is saved. Otherwise ours must still be written, also
+        // when it had been saved before and the provider put another version in its place.
+        savedRevision = if (!report.needsWriteBack && !headerChanged) report.revision.toLong() else null
+        if (savedRevision != null) parts.copies.setCheckpoint(id, file)
+        return report.changed
+    }
+
+    private companion object {
+        const val ATTEMPTS = 4
+        val EMPTY = sha256(ByteArray(0))
+    }
+}

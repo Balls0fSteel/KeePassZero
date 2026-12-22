@@ -12,7 +12,10 @@ import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import kotlinx.coroutines.flow.StateFlow
 
-/** Everything the app keeps for its whole life. `Core.start(context)` in `Application.onCreate`. */
+/**
+ * Everything the app keeps for its whole life. [Core] implements it: call `Core.start(context)`
+ * in `Application.onCreate` (again is harmless), then use `Core.sessions` and the others.
+ */
 interface CoreServices {
     val settings: SettingsStore
     val recents: Recents
@@ -45,8 +48,14 @@ interface Recents {
     suspend fun forget(id: String)
 }
 
-/** Password bytes and key file for one unlock. The callee wipes [password]. */
-class UnlockInput(val password: ByteArray?, val keyFile: Uri?)
+/**
+ * Password bytes and key file for one unlock. The callee wipes [password].
+ *
+ * After [Failure.UNUSUAL_COST], and the user's yes, unlock again with [allowUnusualCost]. The
+ * yes is for the cost that was refused and is remembered for this database; any other unusual
+ * cost is asked about again, also when the flag is always set.
+ */
+class UnlockInput(val password: ByteArray?, val keyFile: Uri?, val allowUnusualCost: Boolean = false)
 
 sealed interface SessionState {
     data object None : SessionState
@@ -63,8 +72,10 @@ interface Sessions {
      */
     suspend fun unlock(database: DatabaseRef, input: UnlockInput): UnlockOutcome
 
-    /** With the material [QuickUnlock.unwrap] gave. */
-    suspend fun unlock(database: DatabaseRef, quick: ByteArray): UnlockOutcome
+    /** With the material [QuickUnlock.unwrap] gave, which is wiped. */
+    suspend fun unlock(
+        database: DatabaseRef, quick: ByteArray, allowUnusualCost: Boolean = false,
+    ): UnlockOutcome
 
     /** Creates a file the user picked with `ACTION_CREATE_DOCUMENT` and opens it. */
     suspend fun create(uri: Uri, name: String, input: UnlockInput): UnlockOutcome
@@ -76,6 +87,14 @@ interface Sessions {
 
     /** Any touch or key in our screens: restarts the idle timer. */
     fun userActive()
+
+    /**
+     * Call right before our own file picker, camera page or system prompt opens. The next
+     * single stay in the background may then last 120 seconds, or `lockAfterSeconds` when that
+     * is longer. Used up when we return, and lapses when we do not leave within 10 seconds.
+     * The screen going off still locks at once.
+     */
+    fun expectReturn()
 }
 
 sealed interface UnlockOutcome {
@@ -86,6 +105,12 @@ sealed interface UnlockOutcome {
 /** Why something did not work, for the screens to word. */
 enum class Failure {
     WRONG_CREDENTIALS, NOT_A_DATABASE, DAMAGED, UNSUPPORTED, TOO_LARGE, BAD_KEY_FILE,
+    /**
+     * The file, or a copy to merge, asks for far more key derivation work than any app sets.
+     * Nothing was run. Ask the user, then see [UnlockInput]. On a save: the file was changed
+     * to such a cost meanwhile; the next unlock asks.
+     */
+    UNUSUAL_COST,
     /** The access grant is gone or the provider refuses: pick the file again. */
     NO_ACCESS,
     FILE_MISSING, OFFLINE, READ_ONLY, NO_SPACE,
@@ -112,12 +137,31 @@ interface Session {
     suspend fun <T> read(block: (Vault) -> T): T
 
     /**
-     * Applies the commands as one step and saves. When a command is refused nothing changes
-     * and the exception comes out. When the save fails the change stays in memory and in an
-     * encrypted pending copy, and [SaveOutcome.Kept] says why.
-     * Returns the id the last creating command made.
+     * One transaction and one save. [build] returns the commands to apply. It may also apply
+     * commands itself, on the vault it is given, when the next one needs a new id:
+     *
+     *     edit { v -> val id = v.apply(Command.AddEntry(group), now()).createdId!!
+     *                 listOf(Command.EditEntry(id, fields)) }
+     *
+     * When [build] throws or a command is refused, everything is rolled back, nothing is saved
+     * and the exception comes out. (The core can take back 50 steps; keep an edit shorter.)
+     * `SetKdf`, `SetCipher`, `SetCompression` and `ChangeCredentials` cannot be undone, so they
+     * go in the returned list and only with their own kind: a mix is `InvalidArgument`.
+     *
+     * When the save fails the change stays in memory and in an encrypted pending copy, and
+     * [SaveOutcome.Kept] says why. The save goes on when the caller's coroutine is cancelled.
+     * [EditOutcome.createdId] is the id the last creating command made, wherever it ran.
      */
     suspend fun edit(build: (Vault) -> List<Command>): EditOutcome
+
+    /**
+     * Reverts the last edit and saves. Throws `VaultException.NotFound` when there is none;
+     * read `Vault.undoState()` for the buttons.
+     */
+    suspend fun undo(): EditOutcome
+
+    /** Repeats what was undone last and saves. */
+    suspend fun redo(): EditOutcome
 
     /** Tries again after [SaveState.Pending]. */
     suspend fun save(): SaveOutcome
@@ -125,6 +169,9 @@ interface Session {
     /** Looks at the file and merges what changed elsewhere. True when something did. */
     suspend fun refresh(): Boolean
 }
+
+/** The time commands take, in Unix seconds. */
+fun now(): Long = System.currentTimeMillis() / 1000
 
 data class EditOutcome(val createdId: String?, val save: SaveOutcome)
 
@@ -146,7 +193,11 @@ sealed interface SaveState {
  */
 interface QuickUnlock {
     fun isAvailable(): Boolean
+    /** The user turned it on for this database. */
     fun isEnabled(databaseId: String): Boolean
+
+    /** On, and the prompt can open the database now: not expired, the key is there. */
+    fun isReady(databaseId: String): Boolean
 
     /** Shows the system prompt. False when the user cancelled or it failed. */
     suspend fun enable(activity: Activity, session: Session): Boolean
@@ -174,9 +225,16 @@ interface SettingsStore {
     fun update(change: (Settings) -> Settings)
 }
 
-data class Backup(val id: String, val time: Long, val size: Long)
+/** [unsaved]: changes the file never received; kept until a save holds them. */
+data class Backup(val id: String, val time: Long, val size: Long, val unsaved: Boolean = false)
 
-/** Encrypted earlier versions of each file, in the app's private storage. */
+/** A file could not be read or written. */
+class StorageException(val reason: Failure) : Exception()
+
+/**
+ * Encrypted versions of each file, in the app's private storage, newest first. The newest is
+ * usually the file as it is now. Reading and exporting throw [StorageException].
+ */
 interface Backups {
     suspend fun list(databaseId: String): List<Backup>
     suspend fun read(databaseId: String, backup: Backup): ByteArray
@@ -186,7 +244,11 @@ interface Backups {
 }
 
 interface SecretClipboard {
-    /** Marked sensitive; cleared after the set time if it is still ours. */
+    /**
+     * Marked sensitive; cleared after the set time (0: never) if it is still ours. Android
+     * lets nobody look at the clipboard from the background, so there it is cleared without
+     * looking: a password left behind is worse than a later copy lost. Does not wipe [value].
+     */
     fun copy(value: ByteArray)
     fun clearIfOurs()
 }

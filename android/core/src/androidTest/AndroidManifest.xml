@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The test package itself reads and writes through it, like a cloud app's files. -->
+        <provider
+            android:name="app.keepasszero.core.MisbehavingProvider"
+            android:authorities="app.keepasszero.core.test.files"
+            android:exported="false" />
+        <activity android:name="app.keepasszero.core.EmptyActivity" android:exported="false" />
+        <activity android:name="app.keepasszero.core.OtherActivity" android:exported="false" />
+    </application>
+</manifest>
