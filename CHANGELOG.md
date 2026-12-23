@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-23_120251_1798023771 Published 1.0 Beta 3 and TestFlight 1.0 (11)
+
+- Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.3) with the Windows files
+  and both Android apps. Mac and iPhone 1.0 (11) from the same commit are in internal beta testing. See the
+  [checks](docs/work/done/beta-3.md). The live website still names Beta 2.
+- GitHub again had no free Mac machines for its two Mac jobs; the same checks passed locally.
+- With three emulators and other builds at once, one AutoFill test on Android 16 typed a password wrongly. It passed when run again
+  without the load.
+
 ## 2026-12-23_112345_1798021425 1.0 Beta 3 prepared
 
 - Version 1.0.0-beta.3 for all crates and both Android apps, and build 11 for Mac and iPhone. It brings changing and
