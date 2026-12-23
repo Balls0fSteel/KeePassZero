@@ -128,16 +128,19 @@ apple/
   Config/
     Base.xcconfig            tracked, no identifiers; ad-hoc signing by default
     Local.xcconfig.example   tracked template
-    Local.xcconfig           untracked: team, bundle prefix (D10)
+    Local.xcconfig           untracked: team, bundle prefix (D10), cloud service IDs (D39)
   App-macOS/                 app entry point, menus, window and tab management,
                              entitlements (sandbox, user-selected read-only, bookmarks)
   AutoFill-macOS/                  credential provider extension
-  App-iOS/                   later
+  App-iOS/                   the iPhone app
+  AutoFill-iOS/              its credential provider extension
   Packages/
     KPZCore/                 generated bindings + XCFramework + Swift conveniences
     KPZPlatform/             OS services (below)
     KPZUI/                   SwiftUI views (Views/) and models (Models/) shared by Mac
                              and iOS; depends on KPZCore and KPZPlatform
+    KPZCloud/                all network code: sign-in, OneDrive, Dropbox, Google Drive
+                             (D39); linked by the iPhone app and its extension only
 ```
 
 Almost all Swift code lives in the local packages so it builds and tests with
@@ -154,6 +157,8 @@ with strict concurrency.
 - **Hardware-key transports** for `kpz-hwkey` (D15).
 - **App group:** shared settings and database references for the extension, and the Unix
   socket the browser proxy connects to (D16).
+
+- **The seam to cloud services** (`CloudFiles`, `CloudAddress`, D39), without any network code.
 
 Minimum systems: macOS 26, iOS 26 (D9).
 

@@ -33,3 +33,9 @@ BUNDLE_ID_PREFIX = org.example.keepasszero
 // by spaces (tips and/or a support subscription). Leave empty for a build without a Support
 // section. These are fake examples; use your own IDs.
 // KPZ_SUPPORT_PRODUCTS = org.example.keepasszero.tip.small org.example.keepasszero.tip.large org.example.keepasszero.support.monthly
+
+// Cloud storage on the iPhone (D39): the IDs each service gave you for this app; see
+// "Cloud services" in docs/IPHONE-MANUAL-TESTS.md. A service left empty is not offered.
+// KPZ_ONEDRIVE_CLIENT_ID = 00000000-0000-0000-0000-000000000000
+// KPZ_DROPBOX_APP_KEY = exampleappkey
+// KPZ_GOOGLE_CLIENT_ID = 000000000000-example.apps.googleusercontent.com

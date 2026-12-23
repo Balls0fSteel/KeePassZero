@@ -17,7 +17,8 @@ The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
 See the [Mac test checklist](docs/MANUAL-TESTS.md).
 
 The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits existing KDBX files
-through Files, including providers such as OneDrive. It verifies saves, keeps
+through Files, including providers such as OneDrive. The next build can also sign in to OneDrive, Dropbox
+or Google Drive itself. It verifies saves, keeps
 encrypted backups and offers recovery, Face ID Quick Unlock and AutoFill for
 passwords and one-time codes. Use disposable files during device testing.
 
@@ -54,8 +55,8 @@ a keyboard editor in one static executable for each architecture. Use
 - Zero paywalls: every feature is in the one free app.
 - Zero accounts: nothing to sign up for.
 - Zero telemetry: the app does not report anything to anyone.
-- Zero network use by default: 1.0 opens no connections at all. Only the Android app can sign in
-  to your cloud storage, when you ask it to.
+- Zero network use by default: no connections at all, except that the Android and iPhone apps can sign in
+  to your cloud storage, when you ask them to.
 
 ## Roadmap
 

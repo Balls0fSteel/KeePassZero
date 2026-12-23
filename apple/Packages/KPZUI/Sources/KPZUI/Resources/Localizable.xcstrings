@@ -1253,6 +1253,15 @@
     "A YubiKey slot set up for challenge-response (HMAC-SHA1). With it on, a password is optional. Keep a backup key: if you lose the key, the database cannot be opened by anyone, including you.": {},
     "Touch ID is not used with a hardware key: the key is asked at every unlock.": {},
     "Changes are not saved.": {},
+    "The cloud service cannot be reached. Check the connection.": {},
+    "The cloud service wants you to sign in again.": {},
+    "The file is no longer in the cloud storage.": {},
+    "The cloud service does not let you change this file.": {},
+    "The cloud service does not let you use this file.": {},
+    "The cloud storage is full.": {},
+    "This file is too large.": {},
+    "The cloud service did not keep the file as it was sent.": {},
+    "The cloud service gave an unexpected answer.": {},
     "Changes are not saved: the hardware key did not answer.": {}
   }
 }

@@ -140,6 +140,10 @@ struct SaveFailureBanner: View {
             return Text(
                 verbatim: String(localized: "Changes are not saved.", bundle: .module) + " " + problem.message)
         }
+        if case .cloud(let problem) = failure {
+            return Text(
+                verbatim: String(localized: "Changes are not saved.", bundle: .module) + " " + problem.message)
+        }
         return Text(message(failure))
     }
 
@@ -162,6 +166,8 @@ struct SaveFailureBanner: View {
             L("This database must be saved in the newer format first.")
         case .hardwareKey:
             L("Changes are not saved: the hardware key did not answer.")
+        case .cloud:
+            L("Changes are not saved.")
         }
     }
 }

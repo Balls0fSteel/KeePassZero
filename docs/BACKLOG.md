@@ -46,6 +46,9 @@ If a provider still cannot be made reliable, talking to its service directly wou
 network use and needs a new decision against D1 (opt-in, off by default); do not add it
 without one.
 
+**Android and iPhone** now also reach OneDrive, Dropbox and Google Drive directly (D35-D37, D39). The item stays open for the Mac
+and for other providers.
+
 ### Smaller items
 
 - Favourites: which tag or convention other apps use (KDBX.md).
@@ -58,6 +61,7 @@ without one.
 ## After 1.0
 
 - **iPhone and iPad app** on the shared packages (first after 1.0).
+- **New databases on the iPhone,** on the phone or at a cloud service. Android can do both.
 - **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Auto-Type** and global hotkeys (needs Accessibility permission; check store rules).

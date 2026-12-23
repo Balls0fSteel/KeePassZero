@@ -13,13 +13,16 @@ struct PhoneApp: App {
 struct PhoneRoot: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
-    @State private var phone = PhoneModel()
+    @State private var phone: PhoneModel
+    @State private var browsing = false
     @State private var recovering = false
     @State private var picking = false
     @State private var scanning = false
     @State private var settings = false
     @State private var activity = ContinuousClock.now
     @State private var pendingQuickUnlock = false
+
+    init(phone: PhoneModel? = nil) { _phone = State(wrappedValue: phone ?? PhoneModel()) }
 
     var body: some View {
         NavigationStack {
@@ -44,6 +47,7 @@ struct PhoneRoot: View {
                                      remembered: phone.app.recents.contains(id: session.id))
                     } else {
                         ScrollView {
+                            PhoneCloudNotice(session: session, phone: phone).padding(.horizontal)
                             UnlockView(session: session)
                         }
                         .defaultScrollAnchor(.center, for: .alignment)
@@ -90,6 +94,16 @@ struct PhoneRoot: View {
                 phone.handle(code)
             }
             .privacyShield()
+        }
+        .sheet(isPresented: $browsing) {
+            if let cloud = phone.cloud {
+                PhoneCloudBrowser(cloud: cloud) { url, name in
+                    browsing = false
+                    phone.open(cloud: url, fileName: name)
+                    requestOffer()
+                }
+                .privacyShield()
+            }
         }
         .sheet(isPresented: $settings) { PhoneSettings(phone: phone).privacyShield() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
@@ -182,6 +196,13 @@ struct PhoneRoot: View {
             } footer: {
                 Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Saves keep encrypted backups on this iPhone.")
             }
+            if let cloud = phone.cloud {
+                Section {
+                    Button("Open from Cloud Storage", systemImage: "cloud") { browsing = true }
+                } footer: {
+                    Text("Sign in to \(cloud.serviceNames) here. KeePassZero then opens and saves there directly, without the service’s app.")
+                }
+            }
             Section {
                 Button("Scan QR Code", systemImage: "qrcode.viewfinder") { scanning = true }
             } footer: {
@@ -201,7 +222,14 @@ struct PhoneRoot: View {
                             phone.open(recent)
                             requestOffer()
                         } label: {
-                            Label(recent.displayName, systemImage: "lock.rectangle.stack")
+                            Label {
+                                Text(recent.displayName)
+                                if let service = PhoneCloud.service(of: recent) {
+                                    Text(service.name).font(.subheadline).foregroundStyle(Color.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: PhoneCloud.service(of: recent) == nil ? "lock.rectangle.stack" : "cloud")
+                            }
                         }
                         .swipeActions {
                             Button("Forget", role: .destructive) { phone.forget(recent) }

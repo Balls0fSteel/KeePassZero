@@ -315,6 +315,22 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   already under way still completes, so the file may hold a passkey the site never heard
   of. It is an ordinary entry the user can see and delete in the app; nothing marks it.
 
+## Cloud storage on the iPhone (D39)
+
+- **Network:** only the `KPZCloud` package opens connections, only over HTTPS with the system's certificate checks,
+  without cookies or a cache, and only to the hosts named under [Android](#android-d34). Addresses that carry their own
+  permission never get our token. The Mac app does not contain the package.
+- **Sign-in:** the system's window returns the answer to this app only. It counts once, and only with the state value
+  of the open question.
+- **Accounts:** the lasting tokens are one keychain item, readable only on this phone and while it is unlocked, shared by
+  the app and its extension. Access tokens stay in memory. A token reaches the files at the service, not
+  the content of a database. Signing out removes it here and ends it at Dropbox and Google; for OneDrive,
+  Microsoft's account page can.
+- **Last versions seen** stay as encrypted as they came, one set for the app and one for the extension, and out of the phone's
+  backup. The app deletes one when the database leaves the recent list, or on closing one that is not remembered. The
+  extension deletes its own when it next runs.
+- **Locking during a save** cuts the network off after 12 seconds and keeps the change in an encrypted recovery copy.
+
 ## Android (D34)
 
 - **Network (D35-D37):** only the `:cloud` module opens connections, only over HTTPS with the

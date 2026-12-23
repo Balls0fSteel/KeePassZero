@@ -180,6 +180,11 @@ public final class DatabaseSession: Identifiable {
         }
     }
 
+    /// The user signed in again (D39): the form no longer says that it is needed.
+    public func clearCloudFailure() {
+        if case .cloud = unlockForm.failure { unlockForm.show(nil) }
+    }
+
     /// Cancels a running unlock (the CancelToken). The form comes back without an error.
     public func cancelUnlock() {
         guard state == .unlocking else { return }

@@ -87,6 +87,8 @@ service. Forks need their own. No service needs a secret in the app; do not crea
 3. Put the **Application (client) ID** into `android/local.properties` as
    `kpz.oneDriveClientId`.
 
+The [iPhone app](IPHONE-MANUAL-TESTS.md#registering-the-iphone-app) uses the same registrations, with additions.
+
 ### Registering with Dropbox
 
 1. Open <https://www.dropbox.com/developers/apps>, then **Create app**: **Scoped access**, **Full

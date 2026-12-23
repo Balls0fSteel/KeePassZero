@@ -50,6 +50,29 @@ struct SharedBookmarkFileAccess: AutoFillFileAccess {
     }
 }
 
+/// Files at cloud services beside the shared bookmarks (D39).
+struct CloudAutoFillAccess: AutoFillFileAccess {
+    var base: any AutoFillFileAccess
+    var cloud: any CloudFiles
+
+    func read(_ reference: SharedFileReference) async throws -> FileSnapshot {
+        if let url = reference.cloud { return try await cloud.read(url) }
+        return try await base.read(reference)
+    }
+
+    func save(
+        _ data: Data, to reference: SharedFileReference, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void, backups: BackupPolicy?
+    ) async throws -> FileIdentity {
+        if let url = reference.cloud {
+            return try await cloud.save(
+                data, to: url, expected: expected, verify: verify, backups: backups)
+        }
+        return try await base.save(
+            data, to: reference, expected: expected, verify: verify, backups: backups)
+    }
+}
+
 /// A save failure, as the result of `AutoFillSaver.save`.
 extension SaveFailure: Error {}
 
@@ -107,6 +130,8 @@ enum AutoFillSaver {
                 return .failure(.fileMissing)
             } catch PlatformError.accessDenied {
                 return .failure(.readOnly)
+            } catch let problem as CloudProblem {
+                return .failure(.cloud(problem))
             } catch {
                 return .failure(.writeFailed)
             }

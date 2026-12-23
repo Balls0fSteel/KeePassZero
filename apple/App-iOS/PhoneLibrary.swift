@@ -23,6 +23,7 @@ struct PhoneLibrary: View {
 
     var body: some View {
         List {
+            PhoneCloudNotice(session: session, phone: phone)
             if let editor = session.editor {
                 PhoneSaveStatus(editor: editor, phone: phone)
             }

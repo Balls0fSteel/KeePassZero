@@ -47,7 +47,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
 4. **No secrets in logs, errors, panics, test output or crash reports.** That covers
    passwords, keys, field values, entry titles, user names, URLs and file paths of databases.
 5. **No network (D1).** Nothing in 1.0 opens a connection, except the Android app's `:cloud`
-   module to the cloud service the user signed in to (D35). Any other feature that needs one is
+   module and the iPhone app's `KPZCloud` package to the cloud service the user signed in to (D35, D39). Any other feature that needs one is
    opt-in, off by default, and needs a decision entry first.
 6. **Dependencies (D17):** few, permissive licences only, justified in the commit that adds
    them, listed in `THIRD-PARTY-NOTICES.md` (created with the first dependency).
@@ -77,7 +77,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   time, not correctness; tests skip opens whose header asks for an expensive KDF.
 - Apple: `nice -n 19 tools/build-xcframework.sh` (about a minute; `--mac-only` is
   quicker), then `nice -n 19 swift test` in each of `apple/Packages/KPZCore`,
-  `KPZPlatform` and `KPZUI`. The XCFramework and the generated bindings are not tracked.
+  `KPZPlatform`, `KPZCloud` and `KPZUI`. The XCFramework and the generated bindings are not tracked.
 - iPhone preview: use the full XCFramework, project `apple/KeePassZero-iOS.xcodeproj`
   and scheme `KeePassZero-iOS` on an arm64 simulator. See
   [device checks](docs/IPHONE-MANUAL-TESTS.md) for signing and scope.

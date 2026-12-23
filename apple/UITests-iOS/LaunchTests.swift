@@ -36,6 +36,30 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(scan.waitForExistence(timeout: 5))
     }
 
+    /// Only in a build with an ID for a cloud service, which may be a made-up one: the
+    /// system asks before it shows the service's page, and turning back is no error.
+    @MainActor
+    func testCloudSignInCanBeCancelled() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
+        let open = app.buttons["Open from Cloud Storage"]
+        try XCTSkipUnless(open.exists, "This build names no cloud service")
+        open.tap()
+        let signIn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sign In to'")).firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+        signIn.tap()
+        let ask = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10))
+        ask.buttons["Cancel"].tap()
+        XCTAssertTrue(ask.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+        XCTAssertTrue(signIn.isEnabled)
+        XCTAssertFalse(app.images["exclamationmark.triangle"].exists)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
+
     /// A one-time-code setup link reaches the app and waits for a database.
     @MainActor
     func testSetupLinkWaitsForADatabase() throws {

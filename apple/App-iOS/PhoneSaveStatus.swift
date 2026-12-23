@@ -63,6 +63,7 @@ struct PhoneSaveStatus: View {
         case .writeFailed: "Save failed. Check free space and provider access."
         case .needsUpgrade: "This database needs an upgrade before saving."
         case .hardwareKey: "The database needs a hardware key."
+        case .cloud(let problem): problem.message
         }
     }
 }

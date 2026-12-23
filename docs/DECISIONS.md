@@ -569,3 +569,27 @@ For people who want an app that cannot connect, and not only a promise that it d
 - **An app of its own:** its ID ends in `.offline` and its name is "KeePassZero Offline". Both can be installed at
   once; they share no settings or quick unlock.
 - **What it cannot promise:** a file chosen from another app's storage, such as a cloud app, is still moved by that app.
+
+## D39 · The iPhone app reaches cloud services itself
+
+Extends D35-D37 to the iPhone, with the same promises, and supersedes D1's "opens no network connection" for
+the iPhone app and its AutoFill extension. The reasons are those of D35: the way through Files depends on each
+service's own app. That way stays, beside this one.
+
+- **The same rules as on Android:** no connection before the user signs in, the same rights asked for, sign-in on
+  the service's page with PKCE, a save that names the version it replaces and counts only when the service describes our
+  bytes, a merge when the file changed, and the last version seen kept encrypted for when there is no connection.
+- **One package, `KPZCloud`,** holds all network code. The iPhone app and its extension link it. The Mac app does not and
+  stays without a network permission. `KPZPlatform` has only the types, and `KPZUI` sees a protocol.
+- **The system's sign-in window** (`ASWebAuthenticationSession`). It hands the answer to our app only, so no other
+  app can claim the address. No library of a service; no new dependency.
+- **AutoFill fetches the file itself.** iOS gives the extension no way to ask the app, and there is no app group on the
+  phone. The accounts are shared through the keychain; each side keeps its own last version. So the first fill from a
+  cloud database needs a connection.
+- **A lock waits at most 12 seconds for the network.** iOS stops an app in the background after about half a minute.
+  When the time is up, the change goes to the encrypted recovery copy, as when a file cannot be written.
+- **The address of a file** (`kpz-cloud://service/account/file`) stands where a bookmark otherwise does.
+- **The IDs** the services gave the app stay in the untracked `Local.xcconfig`. A service without one is not offered, and a
+  build with none has no trace of this on screen.
+- **Turned down for now:** a second iPhone app without internet access, as D38 has for Android. iOS has no permission
+  that would prove it.

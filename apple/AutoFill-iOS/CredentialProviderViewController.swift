@@ -1,4 +1,5 @@
 import AuthenticationServices
+import KPZCloud
 import KPZCore
 import KPZPlatform
 import KPZUI
@@ -80,7 +81,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         host?.willMove(toParent: nil)
         host?.view.removeFromSuperview()
         host?.removeFromParent()
-        let model = AutoFillModel(index: PhoneAutoFillIndex().read(), quickUnlock: SecureEnclaveQuickUnlockStore())
+        let index = PhoneAutoFillIndex().read()
+        // The copies this extension keeps are its own: those of forgotten databases go here.
+        let cloud = CloudStorage()
+        cloud?.keepOnly(index.items.compactMap { $0.shared?.cloud })
+        let model = AutoFillModel(index: index, quickUnlock: SecureEnclaveQuickUnlockStore(), cloud: cloud)
         self.model = model
         model.onCancel = { [weak self] in self?.cancel(.userCanceled) }
         model.onFail = { [weak self] failure in

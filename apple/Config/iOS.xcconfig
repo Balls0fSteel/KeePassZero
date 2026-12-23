@@ -1,6 +1,10 @@
 // Device signing uses the local team and reverse DNS prefix. Keep simulator
 // builds independent from the team's device and Mac signing settings.
 BUNDLE_ID_PREFIX = org.example.keepasszero
+// Cloud storage (D39): a service without an ID is left out of the app.
+KPZ_ONEDRIVE_CLIENT_ID =
+KPZ_DROPBOX_APP_KEY =
+KPZ_GOOGLE_CLIENT_ID =
 #include? "Local.xcconfig"
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_IDENTITY = Apple Development

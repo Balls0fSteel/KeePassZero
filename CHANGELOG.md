@@ -2,6 +2,20 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-23_131632_1798028192 The iPhone app opens OneDrive, Dropbox and Google Drive itself
+
+- **Open from Cloud Storage** on the home screen (D39): sign in, browse, or choose on Google's page, then open, edit and save there, with
+  the promises of the Android app. A save replaces only the version it knows, a newer one is merged, and the last version seen opens without a
+  connection, with a notice. AutoFill reads and saves those databases, too. A lock gives the network 12 seconds, then keeps the change
+  in the encrypted recovery copy.
+- All network code is in the new package `KPZCloud`. The Mac app does not contain it. No new dependency.
+- **Fixed: AutoFill's list on a real iPhone would have been empty.** References to databases were made only with an app group, which
+  the phone build does not have; the tests had one. They now run without it.
+- Not checked: real accounts. The iPhone app must first be [registered](docs/IPHONE-MANUAL-TESTS.md#registering-the-iphone-app) with each
+  service. Until a build has the IDs, it shows none of this. New databases still cannot be made on the iPhone.
+- The website's source says what changes for the iPhone; the live site is a separate step.
+- With three builds at once, one hardware-key test ran out of time. It passed in a full run without the load.
+
 ## 2026-12-23_120428_1798023868 Website shows Beta 3
 
 - The live pages name 1.0 Beta 3 and link its Windows and Android files (Pages commit `9d021f9`).

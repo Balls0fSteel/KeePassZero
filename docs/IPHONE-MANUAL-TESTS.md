@@ -9,8 +9,8 @@
   the two-device save, offline and recovery checks. Start with a local file,
   then OneDrive, then the other providers you use.
 
-This version edits existing KDBX files one at a time. Files handles downloads
-and synchronization. A successful write means the file passed local checks.
+This version edits existing KDBX files one at a time. For files chosen in
+Files, Files handles downloads and synchronization. A successful write means the file passed local checks.
 Check the desktop copy separately to confirm the provider has uploaded it.
 Create new databases on desktop. Phone AutoFill fills passwords and time-based
 codes. Passkeys and the QR scanner come with 1.0 (9). Hardware keys
@@ -124,6 +124,37 @@ on your Mac. Never enter real credentials in the test vault.
   file, a rename, removal of access and reselecting it from Files. Expect
   either the provider's available copy or a clear error without revealing
   an old session. Repeat with iCloud Drive, Google Drive and Dropbox as used.
+
+## Cloud services
+
+Not in 1.0 (11). A build offers only the services whose ID it holds; without any, the home screen has no
+**Open from Cloud Storage**. These checks need real accounts: the automatic tests use simulated services.
+
+### Registering the iPhone app
+
+`<bundle ID>` is the iPhone app's own, without `.autofill`. Use the registrations of the
+[Android app](ANDROID.md); each needs an addition. The IDs go in `apple/Config/Local.xcconfig`,
+see the example beside it.
+
+1. **OneDrive:** under **Authentication → Add a platform → iOS / macOS** enter the bundle ID. The page then shows
+   the redirect address `msauth.<bundle ID>://auth`. The ID is `KPZ_ONEDRIVE_CLIENT_ID`, the same as on Android.
+2. **Dropbox:** under **Settings** add the redirect address `<bundle ID>://dropbox`, word for word. The app key is
+   `KPZ_DROPBOX_APP_KEY`, the same as on Android.
+3. **Google:** under **Clients** create one of the type **iOS** with the bundle ID, in the same project. Its client ID is
+   `KPZ_GOOGLE_CLIENT_ID`, and its own, not Android's. Google documents its file chooser for mobile apps
+   without naming this client type, so check it first.
+
+### Checks, for each service
+
+- [ ] Sign in, turn back once, then sign in fully. Open a disposable database: from the list, from a folder, and in
+  Google Drive by choosing it on Google's page. Close the app fully and reopen it from the recent list.
+- [ ] Save an entry and see it on another device. Change different entries on both, then save on the phone: both stay.
+- [ ] Turn on Airplane Mode and open the database again. The app says that it shows the last version seen. Edit, lock,
+  unlock, merge the recovered change, go online and tap **Try Again**. The change arrives.
+- [ ] Lock right after a save on a slow connection. The change is in the file or in the recovery copy.
+- [ ] End the app's access on the service's account page. The app asks to sign in again and still opens the last version.
+- [ ] Fill a login from the cloud database with the app closed, first online, then in Airplane Mode. Save a passkey to it.
+- [ ] Sign out. After signing out of Google Drive here, check whether the Android app must sign in again, too.
 
 ## Face ID
 

@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-23_120428_1798023868
+Updated: 2026-12-23_131632_1798028192
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -53,6 +53,11 @@ else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
 Google Drive (D37) works with a real account and is open to everyone; branding is unverified.
 **Watch Dropbox:** at 50 linked users apply at once; approval must come within two weeks. [Icons and text](docs/work/dropbox-approval.md) are ready.
 **KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
+
+**iPhone cloud storage** (D39) is built: OneDrive, Dropbox and Google Drive, also in AutoFill. Tested against simulated services only.
+Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-iphone-app) with the three services, put the IDs in
+`Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
+the App Store privacy answers.
 
 **Questions for the owner:**
 

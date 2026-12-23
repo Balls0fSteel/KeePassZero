@@ -27,6 +27,8 @@ public enum SaveFailure: Sendable, Hashable {
     case needsUpgrade
     /// The hardware key could not answer the save (M7): see `HardwareKeyProblem`.
     case hardwareKey(HardwareKeyProblem)
+    /// The cloud service did not take the file (D39).
+    case cloud(CloudProblem)
 }
 
 /// Edits refused while the database is being saved for a lock, tab close or quit.
@@ -322,6 +324,41 @@ public final class DatabaseEditor {
     /// One save, run from the queue: merges a file changed elsewhere and writes again
     /// until the file holds this vault, or fails.
     private func runSave() async -> Bool {
+        guard savesOverNetwork else { return await writeFile() }
+        guard !outOfTime else { return fail(.cloud(.offline)) }
+        let task = Task { await writeFile() }
+        networkSave = task
+        defer { networkSave = nil }
+        return await task.value
+    }
+
+    /// The database is at a cloud service (D39).
+    public var savesOverNetwork: Bool { (try? location()).map(CloudAddress.isCloud) ?? false }
+
+    @ObservationIgnored private var networkSave: Task<Bool, Never>?
+    @ObservationIgnored private var outOfTime = false
+    /// How long a lock waits for the network. The system gives an app in the background about
+    /// half a minute, and the encrypted copy that is kept instead needs some of it.
+    @ObservationIgnored var networkTimeAtLock: Duration = .seconds(12)
+
+    /// Runs `body`; a save over the network that has not ended after `networkTimeAtLock` is
+    /// cut off then, and no other one starts.
+    private func limitingNetwork<T: Sendable>(_ body: () async -> T) async -> T {
+        guard savesOverNetwork else { return await body() }
+        let limit = networkTimeAtLock
+        let timer = Task { [weak self] in
+            do { try await Task.sleep(for: limit) } catch { return }
+            self?.outOfTime = true
+            self?.networkSave?.cancel()
+        }
+        defer {
+            timer.cancel()
+            outOfTime = false
+        }
+        return await body()
+    }
+
+    private func writeFile() async -> Bool {
         guard !recoveryOnly else { return fail(.writeFailed) }
         isSaving = true
         defer { isSaving = false }
@@ -383,6 +420,10 @@ public final class DatabaseEditor {
                 return fail(.fileMissing)
             } catch PlatformError.accessDenied {
                 return fail(services.files.writeAccess(url) == .readOnlyGrant ? .noWriteAccess : .readOnly)
+            } catch let problem as CloudProblem {
+                return fail(.cloud(problem))
+            } catch is CancellationError {
+                return fail(.cloud(.offline))
             } catch {
                 return fail(.writeFailed)
             }
@@ -433,7 +474,7 @@ public final class DatabaseEditor {
 
     /// Starts watching the file for writes by other apps and devices.
     func startWatching() {
-        guard watcher == nil, let url = try? location() else { return }
+        guard watcher == nil, let url = try? location(), url.isFileURL else { return }
         let watcher = FileChangeWatcher(url: url)
         self.watcher = watcher
         watcher.start()
@@ -447,6 +488,13 @@ public final class DatabaseEditor {
                 }
             }
         }
+    }
+
+    /// Asks for the newest version now, merges it in and saves what waits: a cloud service
+    /// does not tell us about changes (D39).
+    public func refresh() async {
+        await fileChangedElsewhere()
+        if isDirty { _ = await save() } else if case .cloud = lastFailure { lastFailure = nil }
     }
 
     /// Another app or device wrote the file: queued behind any save, the file is read
@@ -533,7 +581,7 @@ public final class DatabaseEditor {
         autoSaveTask?.cancel()
         browserGate.close()
         isClosing = true
-        let safe = await serialized { [weak self] () -> Bool in
+        let safe = await limitingNetwork { await serialized { [weak self] () -> Bool in
             guard let self else { return true }
             guard self.isDirty else {
                 self.safeRevision = self.savedRevision
@@ -547,7 +595,7 @@ public final class DatabaseEditor {
             guard await self.keepUnsaved() else { return false }
             self.safeRevision = revision
             return true
-        }
+        } }
         if !safe { resumeAfterRefusedLock() }
         return safe
     }
@@ -557,7 +605,7 @@ public final class DatabaseEditor {
     /// recovery file. Never publish an unfinished form to the provider.
     func keepDraft(_ draft: EntryEditorModel) async -> Bool {
         beginClosing()
-        let kept = await serialized { [weak self] in
+        let kept = await limitingNetwork { await serialized { [weak self] in
             guard let self, !self.discarded else { return false }
             self.isClosing = false
             let applied = draft.save()
@@ -565,7 +613,7 @@ public final class DatabaseEditor {
             guard applied else { return false }
             self.recoveryOnly = true
             return await self.keepUnsaved()
-        }
+        } }
         if !kept { resumeAfterRefusedLock() }
         return kept
     }

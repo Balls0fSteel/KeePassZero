@@ -1,3 +1,4 @@
+import KPZCloud
 import KPZCore
 import KPZPlatform
 import KPZUI
@@ -34,6 +35,8 @@ final class PhoneClipboard: ClipboardService {
 @MainActor @Observable
 final class PhoneModel {
     let app: AppModel
+    /// The cloud services of this build; nil when it names none (D39).
+    let cloud: PhoneCloud?
     private(set) var current: DatabaseSession?
     var draft: EntryEditorModel?
     private(set) var securing = false
@@ -55,13 +58,16 @@ final class PhoneModel {
     var indexFailed = false
 
     init(container: SharedContainer = .current(),
-         quick: any QuickUnlockStore = SecureEnclaveQuickUnlockStore()) {
+         quick: any QuickUnlockStore = SecureEnclaveQuickUnlockStore(),
+         cloud storage: CloudStorage? = CloudStorage()) {
         _ = hardenProcess()
         let defaults = container.defaults
         app = AppModel(settings: AppSettings(defaults: defaults),
                        recents: RecentDatabases(defaults: defaults),
                        clipboard: PhoneClipboard(), quickUnlock: quick,
-                       sharedContainer: container)
+                       sharedContainer: container, cloud: storage)
+        cloud = storage.map(PhoneCloud.init)
+        storage?.keepOnly(app.recents.items.compactMap { CloudAddress.url(fromBookmark: $0.bookmark) })
         app.refreshSharedBookmarks()
         if app.settings.backupCount < 1 { app.settings.backupCount = 10 }
         if defaults === UserDefaults.standard {
@@ -84,12 +90,21 @@ final class PhoneModel {
         else { badFile = true; return }
         let started = url.startAccessingSecurityScopedResource()
         defer { if started { url.stopAccessingSecurityScopedResource() } }
+        show { app.open(url: url) }
+    }
+
+    /// A database at a cloud service, by its address and file name.
+    func open(cloud url: URL, fileName: String) {
+        show { app.open(url: url, fileName: fileName) }
+    }
+
+    private func show(_ open: () -> DatabaseSession) {
         guard !securing, !blocked, !mustFinishLock else {
             notice = "Finish your current edit or lock the database before opening another file."
             return
         }
         close()
-        current = app.open(url: url)
+        current = open()
     }
 
     func open(_ recent: RecentDatabase) {
@@ -99,7 +114,7 @@ final class PhoneModel {
     }
 
     /// A code from the scanner. iOS runs the passkey exchange with the other device and
-    /// calls the AutoFill extension; the app itself makes no connection (D1).
+    /// calls the AutoFill extension; the app makes no connection for it.
     func handle(_ code: ScannedCode) {
         switch code {
         case .passkey(let url):
@@ -117,7 +132,13 @@ final class PhoneModel {
         if mustFinishLock { lock(closeAfter: true); return }
         draft?.discard()
         draft = nil
-        if let current { app.close(current) }
+        if let current {
+            app.close(current)
+            // Nothing stays of a database that is not remembered.
+            if let url = current.fileURL, CloudAddress.isCloud(url), !app.recents.contains(id: current.id) {
+                cloud?.storage.forget(url)
+            }
+        }
         current = nil
     }
 
@@ -133,6 +154,7 @@ final class PhoneModel {
         try? app.quickUnlock.remove(for: recent.id)
         app.settings.setQuickUnlockEnabled(false, for: recent.id)
         app.removeRecent(id: recent.id)
+        if let url = CloudAddress.url(fromBookmark: recent.bookmark) { cloud?.storage.forget(url) }
     }
 
     func finishForm() {

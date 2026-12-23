@@ -4,6 +4,12 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>KeePassZero AutoFill</string>
+	<key>KPZDropboxAppKey</key>
+	<string>$(KPZ_DROPBOX_APP_KEY)</string>
+	<key>KPZGoogleClientID</key>
+	<string>$(KPZ_GOOGLE_CLIENT_ID)</string>
+	<key>KPZOneDriveClientID</key>
+	<string>$(KPZ_ONEDRIVE_CLIENT_ID)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionAttributes</key>

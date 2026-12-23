@@ -27,13 +27,16 @@ public struct SharedFileReference: Codable, Sendable, Equatable {
     public var documentScoped: Data?
     /// Plain bookmark carrying the app's access; lasts until the Mac restarts.
     public var plain: Data?
+    /// Instead of both: the `CloudAddress` of a file the extension fetches itself (D39).
+    public var cloud: URL?
 
-    public init(documentScoped: Data? = nil, plain: Data? = nil) {
+    public init(documentScoped: Data? = nil, plain: Data? = nil, cloud: URL? = nil) {
         self.documentScoped = documentScoped
         self.plain = plain
+        self.cloud = cloud
     }
 
-    public var isEmpty: Bool { documentScoped == nil && plain == nil }
+    public var isEmpty: Bool { documentScoped == nil && plain == nil && cloud == nil }
 }
 
 /// Creates and resolves security-scoped bookmarks and opens access to them.

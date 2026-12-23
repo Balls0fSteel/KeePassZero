@@ -77,7 +77,7 @@ jobs:
         run: nice -n 19 tools/build-xcframework.sh --mac-only
       - name: Test Swift packages
         run: |
-          for package in KPZCore KPZPlatform KPZUI; do
+          for package in KPZCore KPZPlatform KPZCloud KPZUI; do
             nice -n 19 swift test --package-path "apple/Packages/$package"
           done
       # A plain build retains local object paths in its debug map. Check

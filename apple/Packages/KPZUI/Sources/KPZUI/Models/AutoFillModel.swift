@@ -132,6 +132,8 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cannotMerge):
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+        case .saveFailed(.cloud(let problem)):
+            problem.message + " " + String(localized: "The passkey was not saved.", bundle: .module)
         case .saveFailed(.writeFailed), .saveFailed(.hardwareKey):
             String(localized: "The passkey could not be saved. The database file is unchanged.", bundle: .module)
         }
@@ -393,12 +395,16 @@ public final class AutoFillModel {
     @ObservationIgnored private let backupStore: @Sendable () -> BackupStore?
 
     #if os(iOS)
-    public convenience init(index: PhoneAutoFillIndex.Snapshot, quickUnlock: any QuickUnlockStore) {
+    public convenience init(
+        index: PhoneAutoFillIndex.Snapshot, quickUnlock: any QuickUnlockStore,
+        cloud: (any CloudFiles)? = nil
+    ) {
+        let files = SharedBookmarkFileAccess(bookmarks: BookmarkStore(), reader: FileReader(), owner: nil)
         let settings = AppSettings(recentEnabled: index.enabled, unlockDays: index.days,
                                    unlockRecords: index.dates)
         self.init(settings: settings, databases: index.items, quickUnlockStore: quickUnlock,
                   quickUnlockClient: CoreQuickUnlockClient(),
-                  files: SharedBookmarkFileAccess(bookmarks: BookmarkStore(), reader: FileReader(), owner: nil),
+                  files: cloud.map { CloudAutoFillAccess(base: files, cloud: $0) } ?? files,
                   now: { .now },
                   // In the extension's own container: the phone has no app group.
                   backupStore: { try? BackupStore.standard() })

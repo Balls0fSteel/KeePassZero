@@ -69,7 +69,11 @@ struct PlatformFileAccess: DatabaseFileAccess {
     var sharedOwner: URL? = nil
 
     func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
-        guard let sharedOwner, let url = try? bookmarks.resolve(bookmark).url else { return nil }
+        #if os(macOS)
+            guard sharedOwner != nil else { return nil }
+        #endif
+        // The phone has no app group: its extension gets plain bookmarks through the keychain.
+        guard let url = try? bookmarks.resolve(bookmark).url else { return nil }
         return try? bookmarks.withAccess(to: url) {
             bookmarks.makeSharedReference(for: url, readWrite: readWrite, owner: sharedOwner)
         }
@@ -127,9 +131,67 @@ struct PlatformFileAccess: DatabaseFileAccess {
     }
 }
 
+/// Files at cloud services beside the ones of `base` (D39), told apart by their address.
+struct CloudFileAccess: DatabaseFileAccess {
+    var base: any DatabaseFileAccess
+    var cloud: any CloudFiles
+
+    func read(_ url: URL) async throws -> Data {
+        CloudAddress.isCloud(url) ? try await cloud.read(url).data : try await base.read(url)
+    }
+
+    func makeBookmark(for url: URL, readWrite: Bool) -> Data? {
+        CloudAddress.bookmark(for: url) ?? base.makeBookmark(for: url, readWrite: readWrite)
+    }
+
+    func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
+        if let url = CloudAddress.url(fromBookmark: bookmark) {
+            return ResolvedBookmark(url: url, isStale: false)
+        }
+        return try base.resolve(bookmark)
+    }
+
+    func readSnapshot(_ url: URL) async throws -> FileSnapshot {
+        CloudAddress.isCloud(url) ? try await cloud.read(url) : try await base.readSnapshot(url)
+    }
+
+    func save(
+        _ data: Data, to url: URL, expected: FileIdentity,
+        verify: @escaping @Sendable (Data) async throws -> Void,
+        backups: BackupPolicy?, watcher: FileChangeWatcher?
+    ) async throws -> FileIdentity {
+        guard CloudAddress.isCloud(url) else {
+            return try await base.save(
+                data, to: url, expected: expected, verify: verify, backups: backups,
+                watcher: watcher)
+        }
+        return try await cloud.save(
+            data, to: url, expected: expected, verify: verify, backups: backups)
+    }
+
+    func create(
+        _ data: Data, at url: URL, verify: @escaping @Sendable (Data) async throws -> Void
+    ) async throws -> FileIdentity {
+        guard !CloudAddress.isCloud(url) else { throw CloudProblem.unexpected }
+        return try await base.create(data, at: url, verify: verify)
+    }
+
+    func makeSharedReference(fromBookmark bookmark: Data, readWrite: Bool) -> SharedFileReference? {
+        if let url = CloudAddress.url(fromBookmark: bookmark) {
+            return SharedFileReference(cloud: url)
+        }
+        return base.makeSharedReference(fromBookmark: bookmark, readWrite: readWrite)
+    }
+
+    func writeAccess(_ url: URL) -> FileWriteAccess {
+        CloudAddress.isCloud(url) ? .writable : base.writeAccess(url)
+    }
+}
+
 /// True when two URLs name the same file: the same file-system object where the system can
 /// tell, else the same resolved path.
 func sameFile(_ a: URL, _ b: URL) -> Bool {
+    guard a.isFileURL, b.isFileURL else { return a == b }
     let pathA = a.standardizedFileURL.resolvingSymlinksInPath().path
     let pathB = b.standardizedFileURL.resolvingSymlinksInPath().path
     if pathA == pathB { return true }
@@ -210,6 +272,8 @@ public enum UnlockFailure: Sendable, Equatable {
     case needsHardwareKey
     /// The hardware key (M7): see `HardwareKeyProblem`.
     case hardwareKey(HardwareKeyProblem)
+    /// The cloud service (D39).
+    case cloud(CloudProblem)
     case other
 
     /// The text the unlock form shows.
@@ -236,6 +300,7 @@ public enum UnlockFailure: Sendable, Equatable {
         case .needsHardwareKey:
             String(localized: "This database needs its hardware key. Open it in KeePassZero.", bundle: .module)
         case .hardwareKey(let problem): problem.message
+        case .cloud(let problem): problem.message
         case .other: String(localized: "The database could not be opened.", bundle: .module)
         }
     }
@@ -263,8 +328,35 @@ public enum UnlockFailure: Sendable, Equatable {
             default: return .other
             }
         }
+        if let error = error as? CloudProblem { return .cloud(error) }
         if error is CancellationError { return nil }
         if (error as NSError).domain == NSCocoaErrorDomain { return .unreadable }
         return .other
+    }
+}
+
+extension CloudProblem {
+    /// What happened and what to do, for every place that shows it.
+    public var message: String {
+        switch self {
+        case .offline:
+            String(localized: "The cloud service cannot be reached. Check the connection.", bundle: .module)
+        case .signIn:
+            String(localized: "The cloud service wants you to sign in again.", bundle: .module)
+        case .fileMissing:
+            String(localized: "The file is no longer in the cloud storage.", bundle: .module)
+        case .readOnly:
+            String(localized: "The cloud service does not let you change this file.", bundle: .module)
+        case .noAccess:
+            String(localized: "The cloud service does not let you use this file.", bundle: .module)
+        case .noSpace:
+            String(localized: "The cloud storage is full.", bundle: .module)
+        case .tooLarge:
+            String(localized: "This file is too large.", bundle: .module)
+        case .notKept:
+            String(localized: "The cloud service did not keep the file as it was sent.", bundle: .module)
+        case .unexpected:
+            String(localized: "The cloud service gave an unexpected answer.", bundle: .module)
+        }
     }
 }

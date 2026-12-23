@@ -63,7 +63,7 @@ public final class AppModel {
         settings: AppSettings, recents: RecentDatabases, clipboard: any ClipboardService,
         quickUnlock: any QuickUnlockStore, bookmarks: BookmarkStore = BookmarkStore(),
         fileReader: FileReader = FileReader(), defaults: UserDefaults = .standard,
-        sharedContainer: SharedContainer? = nil
+        sharedContainer: SharedContainer? = nil, cloud: (any CloudFiles)? = nil
     ) {
         #if os(iOS)
         // The phone shares file references via the app's keychain access group.
@@ -71,13 +71,14 @@ public final class AppModel {
         #else
         let shares = sharedContainer?.isShared == true
         #endif
+        let files = PlatformFileAccess(
+            bookmarks: bookmarks, reader: fileReader,
+            sharedOwner: sharedContainer?.bookmarkOwnerFile())
         self.init(
             settings: settings, recents: recents, clipboard: clipboard, quickUnlock: quickUnlock,
             bookmarks: bookmarks, fileReader: fileReader,
             quickUnlockClient: CoreQuickUnlockClient(),
-            files: PlatformFileAccess(
-                bookmarks: bookmarks, reader: fileReader,
-                sharedOwner: sharedContainer?.bookmarkOwnerFile()),
+            files: cloud.map { CloudFileAccess(base: files, cloud: $0) } ?? files,
             defaults: defaults, now: { .now }, sharedContainer: sharedContainer)
         sharesWithExtension = shares
     }
@@ -163,9 +164,10 @@ public final class AppModel {
 
     /// Opens the database at `url` (picked by the user) in a new session, locked, or
     /// returns the session that already shows it (UX.md: opening it again selects its tab).
-    /// Makes a bookmark and records the file in the recent list when that is on.
+    /// Makes a bookmark and records the file in the recent list when that is on. `fileName`:
+    /// for a cloud address, which does not hold it.
     @discardableResult
-    public func open(url: URL) -> DatabaseSession {
+    public func open(url: URL, fileName: String? = nil) -> DatabaseSession {
         // Choosing an open database again renews its access: a bookmark from the read-only
         // M4 build becomes read-write (for the app and for AutoFill).
         if let open = sessions.first(where: { $0.refers(to: url) }) {
@@ -183,8 +185,11 @@ public final class AppModel {
             open.grantWriteAccess(to: url)
             return open
         }
+        let name = fileName ?? (CloudAddress.isCloud(url) ? known?.displayName ?? "" : url.lastPathComponent)
         let session = DatabaseSession(
-            id: known?.id ?? UUID(), displayName: url.deletingPathExtension().lastPathComponent,
+            id: known?.id ?? UUID(),
+            displayName: fileName == nil && CloudAddress.isCloud(url)
+                ? name : (name as NSString).deletingPathExtension,
             fileURL: url, bookmark: bookmark, keyFileBookmark: known?.keyFileBookmark,
             services: services)
         add(session)
