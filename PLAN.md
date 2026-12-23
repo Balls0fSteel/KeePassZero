@@ -4,10 +4,10 @@
 
 ## Now
 
-Updated: 2026-12-23_004542_1797983142
+Updated: 2026-12-23_112345_1798021425
 
-**1.0 Beta 2** — [Public testing guide](docs/BETA.md) and
-[publication checks](docs/work/done/beta-2.md). The source, portable Windows
+**1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
+[publication checks](docs/work/done/beta-3.md). The source, portable Windows
 binaries and both Android apps are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
@@ -54,9 +54,6 @@ Google Drive (D37) works with a real account and is open to everyone; branding i
 **Watch Dropbox:** at 50 linked users apply at once; approval must come within two weeks. [Icons and text](docs/work/dropbox-approval.md) are ready.
 **KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
 
-**New since Beta 2, not released:** [changing and removing codes and passkeys](docs/UX.md#codes-and-passkeys-in-the-entry-editor)
-in the editors. Hand checks are in each platform's checklist.
-
 **Questions for the owner:**
 
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
@@ -65,7 +62,7 @@ in the editors. Hand checks are in each platform's checklist.
    contact plan. Keep [GitHub Pages](docs/WEBSITE.md) separate from the app
    source. Decide whether to enable optional
    [support purchases](docs/work/support-purchase.md).
-0c. **Android:** the final app ID (Beta 2 keeps the preview one) and whether to publish on Google Play,
+0c. **Android:** the final app ID (the betas keep the preview one) and whether to publish on Google Play,
    which needs a developer account. A verified publisher at
    Microsoft, without which work and school accounts cannot sign in to OneDrive.
 1. **Common-password list:** the strength estimate uses a hand-written list of about 700.

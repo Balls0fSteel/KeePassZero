@@ -1,6 +1,6 @@
-# KeePassZero 1.0 Beta 2
+# KeePassZero 1.0 Beta 3
 
-[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.2)
+[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.3)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -22,10 +22,17 @@ a cloud provider has finished uploading your changes.
   have separate version numbers. Independent Apple distribution continues
   through TestFlight. The GitHub release includes Apple source only.
 
+## New in Beta 3
+
+Edit an entry to change or remove its one-time code, or to remove its passkey. On Windows, use **Code, passkey…**.
+Please test this with disposable entries: compare a changed code with another authenticator, then check that the
+entry's history still has the earlier version. Before you remove a code or passkey from a real entry, make sure that
+you can sign in another way.
+
 ## Coming from Beta 1
 
 Beta 1 wrote databases with the AES-KDF key derivation in a form that KeePassium refuses. No data is lost.
-Open and save such a file once with Beta 2 to repair it. Databases with Argon2, the default for new ones, are not affected.
+Open and save such a file once with Beta 2 or later to repair it. Databases with Argon2, the default for new ones, are not affected.
 
 ## Check the Windows download
 
@@ -33,7 +40,7 @@ Download SHA256SUMS from the same release. In PowerShell, run the following
 in the download folder, substituting the exact filename you downloaded.
 
 ```powershell
-Get-FileHash .\keepasszero-windows-1.0.0-beta.2-x64.exe -Algorithm SHA256
+Get-FileHash .\keepasszero-windows-1.0.0-beta.3-x64.exe -Algorithm SHA256
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. Repeat for

@@ -2,6 +2,11 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-23_112345_1798021425 1.0 Beta 3 prepared
+
+- Version 1.0.0-beta.3 for all crates and both Android apps, and build 11 for Mac and iPhone. It brings changing and
+  removing one-time codes and passkeys. The website source names Beta 3; the live site is a separate step.
+
 ## 2026-12-23_004542_1797983142 One-time codes and passkeys can be changed and removed
 
 - **Mac, iPhone, Android:** the entry editor adds, changes and removes the one-time code: by key, link or, on the
