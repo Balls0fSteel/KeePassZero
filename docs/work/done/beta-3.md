@@ -7,7 +7,7 @@ and iPhone from the same commit. Steps as for [Beta 2](beta-2.md).
 - [x] Rust, Android, Windows and Apple checks pass on the release commit.
 - [x] TestFlight build 11 is in the internal group.
 - [x] Publish and compare the downloads.
-- [ ] Refresh the website (needs the owner's word).
+- [x] Refresh the website.
 
 ## Results
 
@@ -21,4 +21,5 @@ and iPhone from the same commit. Steps as for [Beta 2](beta-2.md).
 - Windows: 272 client tests passed on a logged-in desktop on the feature commit `71bc5b6`. Only version numbers and documents
   changed after it.
 - Hosted: Linux, Windows, Android, interop, fuzzing and policy checks passed. **The two Mac jobs never started**, as for Beta 2.
-- Still open: the hand checks of the new editing on real devices, and the website.
+- Pages commit `9d021f9` is live. Checked all six pages and their links.
+- Still open: the hand checks of the new editing on real devices.

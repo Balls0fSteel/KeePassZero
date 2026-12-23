@@ -2,6 +2,10 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-23_120428_1798023868 Website shows Beta 3
+
+- The live pages name 1.0 Beta 3 and link its Windows and Android files (Pages commit `9d021f9`).
+
 ## 2026-12-23_120251_1798023771 Published 1.0 Beta 3 and TestFlight 1.0 (11)
 
 - Published the [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.3) with the Windows files
