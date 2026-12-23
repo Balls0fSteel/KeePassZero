@@ -18,6 +18,8 @@ struct PhoneLibrary: View {
     @State private var quickEnabled = false
     @State private var showingEntry = false
     @State private var restored = false
+    /// What the entry form does with a scanned one-time code; set while its scanner is open.
+    @State private var codeScan: CodeScan?
 
     var body: some View {
         List {
@@ -41,7 +43,8 @@ struct PhoneLibrary: View {
                     showingEntry = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: row.hasOneTimeCode ? "clock.badge.checkmark" : "key.fill")
+                        Image(systemName: row.hasPasskey ? "person.badge.key.fill"
+                              : row.hasOneTimeCode ? "clock.badge.checkmark" : "key.fill")
                             .foregroundStyle(.tint).frame(width: 26)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.title.isEmpty ? "Untitled" : row.title).font(.headline)
@@ -93,6 +96,15 @@ struct PhoneLibrary: View {
                     }
                     .navigationTitle(draft.isNew ? "New Entry" : "Edit Entry")
                     .navigationBarTitleDisplayMode(.inline)
+                }
+                .environment(\.scanOneTimeCode) { codeScan = CodeScan(done: $0) }
+                .sheet(item: $codeScan) { scan in
+                    PhoneScanner(purpose: .oneTimeCode) { code in
+                        codeScan = nil
+                        activity = .now
+                        if case .codeSetup(let url) = code { scan.done(url.absoluteString) }
+                    }
+                    .privacyShield()
                 }
                 .interactiveDismissDisabled()
                 .simultaneousGesture(activityGesture)
@@ -246,11 +258,17 @@ struct PhoneLibrary: View {
         case .group(let id): return title(in: library.groups, id: id) ?? "Groups"
         case .tag(let name): return name
         case .smart(.oneTimeCodes): return "One-Time Codes"
+        case .smart(.passkeys): return "Passkeys"
         case .smart(.expiring): return "Expiring"
         case .smart(.recycleBin): return "Recycle Bin"
         default: return "All Entries"
         }
     }
+}
+
+private struct CodeScan: Identifiable {
+    let id = UUID()
+    let done: @MainActor (String) -> Void
 }
 
 /// Keeps the setup model for as long as the sheet is open.

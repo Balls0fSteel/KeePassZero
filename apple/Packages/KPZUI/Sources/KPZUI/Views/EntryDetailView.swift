@@ -34,6 +34,16 @@ public struct EntryDetailView: View {
                             period: detail.oneTimeCodePeriod ?? 30,
                             copy: { detail.copyOneTimeCode() })
                         Divider()
+                    } else if detail.hasOneTimeCode {
+                        Label(L("The one-time code cannot be read. Edit the entry to replace or remove it."),
+                              systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 10)
+                        Divider()
+                    }
+                    if let passkey = detail.passkey {
+                        PasskeyRow(passkey: passkey)
+                        Divider()
                     }
                     let shownTags = tags.isEmpty ? detail.tags : tags
                     if !shownTags.isEmpty {
@@ -164,9 +174,9 @@ struct OneTimeCodeRow: View {
     let copy: () -> Void
 
     /// "123456" -> "123 456".
-    private var grouped: String {
-        guard code.count == 6 else { return code }
-        return code.prefix(3) + " " + code.suffix(3)
+    static func grouped(_ code: String) -> String {
+        guard code.count == 6 || code.count == 8 else { return code }
+        return code.prefix(code.count / 2) + " " + code.suffix(code.count / 2)
     }
 
     var body: some View {
@@ -196,7 +206,7 @@ struct OneTimeCodeRow: View {
     }
 
     private var digits: some View {
-        Text(grouped)
+        Text(Self.grouped(code))
             .font(.system(.title3, design: .monospaced))
             .fixedSize()
             .textSelection(.disabled)

@@ -2,6 +2,22 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-23_004542_1797983142 One-time codes and passkeys can be changed and removed
+
+- **Mac, iPhone, Android:** the entry editor adds, changes and removes the one-time code: by key, link or, on the
+  phones, QR code, with kind, algorithm and period, and the current code to compare before saving on the Mac and
+  iPhone. It also shows the passkey's site and account and can remove the passkey. Android could set up a code before,
+  not change its settings.
+- **Mac, iPhone:** a **Passkeys** list, and the entry's details and history show codes and passkeys by name.
+- **Windows:** **Set up code…** is now **Code, passkey…**. For an entry that has one, it opens a list to replace or
+  remove the code or remove the passkey, and asks before it removes.
+- **Core:** three new entry edits. Setting a code clears the other apps' fields for it, so that one code is left.
+  Removing takes out all fields of a code or passkey. Either is one undo step, and the entry's history keeps
+  the earlier version. A code that cannot be read stays as it is until it is replaced or removed.
+- Not here on purpose: typing or exporting a passkey's private key.
+- **Windows tests:** each test has its own settings now. On a 16-core server, tests that ran side by side pushed each
+  other's files off the short recent list, and up to three failed, also without this change.
+
 ## 2026-12-22_231947_1797977987 Privacy page published
 
 - The website's privacy page now says who is responsible for the data the app handles (Pages commit `ed6b362`).

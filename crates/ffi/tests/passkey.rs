@@ -309,3 +309,37 @@ fn no_private_key_in_any_record_and_debug_redacts() {
         }
     }
 }
+
+#[test]
+fn removing_a_passkey_takes_every_field_of_it_and_nothing_else() {
+    let v = new_vault();
+    let id = create(&v, Some(root(&v)), None).unwrap();
+    let edit = |changes| {
+        v.apply(
+            Command::EditEntry {
+                entry_id: id.clone(),
+                changes,
+            },
+            NOW,
+        )
+        .unwrap()
+    };
+    let set = |name: &str, value: &str| EntryEdit::SetField {
+        name: name.into(),
+        value: SecretString::new(value.into()),
+        protect: None,
+    };
+    edit(vec![set("KPEX_PASSKEY_FROM_ANOTHER_APP", "1"), set("PIN", "2")]);
+    edit(vec![EntryEdit::RemovePasskey]);
+    let entry = v.entry(id.clone()).unwrap();
+    assert!(!entry.has_passkey);
+    assert!(entry.fields.iter().all(|f| !f.name.starts_with("KPEX_PASSKEY_")));
+    assert!(entry.fields.iter().any(|f| f.name == "PIN"));
+    assert_eq!(entry.title.as_deref(), Some(RP));
+    assert!(v.passkeys(RP.into()).unwrap().is_empty());
+    // The entry can take a new one, and undo brings the old one back.
+    v.undo().unwrap();
+    assert_eq!(v.passkeys(RP.into()).unwrap().len(), 1);
+    v.redo().unwrap();
+    create(&v, None, Some(id.clone())).unwrap();
+}

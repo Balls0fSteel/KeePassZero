@@ -6,8 +6,14 @@ import VisionKit
 /// Reads the QR code another device shows to save or use a passkey on this phone, or a
 /// one-time-code setup code. The picture never leaves the camera view.
 struct PhoneScanner: View {
-    /// Passkeys are offered at sign-in only when the app may tell iOS about them.
-    let suggestionsOn: Bool
+    enum Purpose: Equatable {
+        /// Passkeys are offered at sign-in only when the app may tell iOS about them.
+        case anyCode(suggestionsOn: Bool)
+        /// For the entry being edited: a passkey code has no place there.
+        case oneTimeCode
+    }
+
+    let purpose: Purpose
     let onCode: (ScannedCode) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var unknown = false
@@ -18,7 +24,7 @@ struct PhoneScanner: View {
             VStack(spacing: 0) {
                 if asked, DataScannerViewController.isSupported, DataScannerViewController.isAvailable {
                     CodeCamera { text in
-                        if let code = ScannedCode(text) { onCode(code) } else { unknown = true }
+                        if let code = accepted(text) { onCode(code) } else { unknown = true }
                     }
                     .ignoresSafeArea(edges: .horizontal)
                     .accessibilityLabel("Camera")
@@ -37,11 +43,17 @@ struct PhoneScanner: View {
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     if unknown {
-                        Label("This is not a passkey or one-time code QR code.", systemImage: "exclamationmark.triangle.fill")
+                        Label(purpose == .oneTimeCode ? "This is not a one-time code QR code."
+                              : "This is not a passkey or one-time code QR code.",
+                              systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.red)
                     }
-                    Text("On the other device, choose to use a phone or tablet for the passkey, then scan its code. iOS asks where to keep the passkey: choose KeePassZero.")
-                    if !suggestionsOn {
+                    if purpose == .oneTimeCode {
+                        Text("Scan the QR code the site shows when you turn on two-factor sign-in.")
+                    } else {
+                        Text("On the other device, choose to use a phone or tablet for the passkey, then scan its code. iOS asks where to keep the passkey: choose KeePassZero.")
+                    }
+                    if purpose == .anyCode(suggestionsOn: false) {
                         Text("To be offered your passkeys when you sign in, turn on Suggest matching logins in Settings.")
                     }
                 }
@@ -59,6 +71,14 @@ struct PhoneScanner: View {
             _ = await AVCaptureDevice.requestAccess(for: .video)
             asked = true
         }
+    }
+}
+
+extension PhoneScanner {
+    private func accepted(_ text: String) -> ScannedCode? {
+        let code = ScannedCode(text)
+        if purpose == .oneTimeCode, case .passkey = code { return nil }
+        return code
     }
 }
 

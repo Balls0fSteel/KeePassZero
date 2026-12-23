@@ -41,6 +41,7 @@ use crate::records::{
     SearchOptions, TagInfo, UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 use crate::records::{CipherKind, CompressionKind};
+use crate::tools::OneTimeCodeSettings;
 use crate::undo::History;
 
 /// A hardware-key database's session: the device, and how many base parts (password, key
@@ -1077,6 +1078,22 @@ impl Vault {
         })
     }
 
+    /// The one-time-code settings of entry `id`, its key included, for an editor; `nil` when
+    /// it has none. `InvalidArgument` when they are unreadable, `Unsupported` for a kind the
+    /// apps do not set up (counter-based): both can still be replaced or removed.
+    pub fn one_time_code_settings(&self, id: String) -> Result<Option<OneTimeCodeSettings>, VaultError> {
+        let id = uuid(&id)?;
+        self.with(|s| {
+            if s.vault.entry(&id).is_none() {
+                return Err(VaultError::NotFound);
+            }
+            s.vault
+                .otp_settings(&id)?
+                .map(|o| OneTimeCodeSettings::of(&o))
+                .transpose()
+        })
+    }
+
     /// Entries whose URLs match `url`, best match first.
     pub fn match_url(&self, url: String, options: MatchOptions) -> Result<Vec<UrlMatch>, VaultError> {
         self.with(|s| {
@@ -1495,8 +1512,11 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
             let id = uuid(&entry_id)?;
             let changes = changes
                 .into_iter()
-                .map(|c: EntryEdit| c.into_change(|name| v.should_protect(&id, name)))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|c: EntryEdit| c.into_changes(v, &id))
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .collect();
             v.edit_entry(&id, changes, now)?;
         }
         Command::MoveEntry {

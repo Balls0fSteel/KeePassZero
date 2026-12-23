@@ -66,9 +66,11 @@ displayed in the window.
   KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
   history and cloud sync, but other clipboard tools may still capture it.
 - An entry with a one-time code shows the code and the seconds left. An entry with a passkey
-  says so; to sign in with it, use the Mac or iPhone app.
-- **Set up code…** adds a one-time code. Paste the setup link or type the key the website shows
+  says so; to sign in with it, use the Mac, iPhone or Android app.
+- **Code, passkey…** adds a one-time code. Paste the setup link or type the key the website shows
   (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
+  For an entry that has a code or a passkey, it first asks whether to replace or remove it. Before
+  you remove one, make sure that you can still sign in to the website.
 - **Lock** (Ctrl+L, or Escape) locks the window. It also locks when it is minimized (a
   setting), when the Windows session locks, disconnects or suspends, and after minutes
   without input (a setting).

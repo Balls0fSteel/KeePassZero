@@ -243,6 +243,17 @@
     <string name="passkey_kept">Stays as it is when you save.</string>
     <string name="code_set">Set up</string>
     <string name="code_new">New code, stored when you save</string>
+    <string name="passkey_remove">Remove passkey</string>
+    <string name="passkey_removed">Removed when you save. Make sure that you can sign in another way, and remove it in your account on the website too.</string>
+    <string name="passkey_keep">Keep</string>
+    <string name="apply">Apply</string>
+    <string name="code_change">Change one-time code</string>
+    <string name="code_key">Setup key</string>
+    <string name="code_digits">Digits</string>
+    <string name="code_steam">Steam</string>
+    <string name="code_algorithm">Algorithm</string>
+    <string name="code_period">New code every … seconds</string>
+    <string name="code_period_range">1 to 3600 seconds</string>
     <string name="code_remove">Remove one-time code</string>
     <string name="code_type">Type a key</string>
     <string name="code_link_or_key">Setup key or link</string>

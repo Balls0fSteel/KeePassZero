@@ -29,6 +29,8 @@ What the emulators cover is in [android.md](work/android.md).
   the site accepts it, and signing in the same way works.
 - [ ] The same code with the wrong things off: Bluetooth, then KeePassZero as a provider.
   The scanner names the cause and opens the right page.
+- [ ] Edit an entry: scan a code, change it, save, remove it. Remove a disposable passkey. The
+  phone no longer offers it, and the entry's history still has it.
 - [ ] Fill a user name, password and one-time code in a browser and in an app, with the
   database locked and unlocked. Save a new login from a browser.
 

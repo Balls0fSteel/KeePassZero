@@ -69,6 +69,8 @@ public final class EntryDetailModel {
     public private(set) var expires: Date?
     /// True when the entry has one-time-code settings.
     public private(set) var hasOneTimeCode: Bool = false
+    /// The entry's passkey, if it has one.
+    public private(set) var passkey: PasskeySummary?
     /// The current one-time code, when the entry has one.
     public private(set) var oneTimeCode: String?
     /// Seconds until the code changes.
@@ -87,11 +89,12 @@ public final class EntryDetailModel {
 
     /// A detail over fixed rows (previews, snapshots). Reveal only toggles; copies do
     /// nothing.
-    public init(entryID: String, title: String, fields: [FieldRow] = [], tags: [String] = []) {
+    public init(entryID: String, title: String, fields: [FieldRow] = [], tags: [String] = [], passkey: PasskeySummary? = nil) {
         self.entryID = entryID
         self.title = title
         self.fields = fields
         self.tags = tags
+        self.passkey = passkey
         self.vault = nil
         self.services = nil
     }
@@ -110,7 +113,8 @@ public final class EntryDetailModel {
         self.created = detail.created.map(Date.init(unixSeconds:))
         self.modified = detail.modified.map(Date.init(unixSeconds:))
         self.expires = detail.expiresAt.map(Date.init(unixSeconds:))
-        self.hasOneTimeCode = hasOneTimeCodeField(detail.fields.map(\.name))
+        self.hasOneTimeCode = detail.hasOtp
+        self.passkey = PasskeySummary(detail)
         if hasOneTimeCode { refreshOneTimeCode() }
     }
 
@@ -123,8 +127,9 @@ public final class EntryDetailModel {
 
     /// Rows for the detail column: user name, password, URL, then custom fields in file
     /// order, then notes. The title is the header, not a row; one-time-code settings show as
-    /// the code. Empty fields are left out.
-    static func rows(_ fields: [FieldInfo], includeTitle: Bool = false) -> [FieldRow] {
+    /// the code and a passkey as one line. Empty fields are left out. The history has neither
+    /// header nor code: there the title, the code's key and the passkey are rows too.
+    static func rows(_ fields: [FieldInfo], history: Bool = false) -> [FieldRow] {
         func row(_ field: FieldInfo, label: String) -> FieldRow {
             let concealed = field.protected || field.sensitive
             return FieldRow(
@@ -133,17 +138,29 @@ public final class EntryDetailModel {
         }
         let byName = Dictionary(fields.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [FieldRow] = []
-        if includeTitle, let title = byName["Title"], title.hasValue {
+        if history, let title = byName["Title"], title.hasValue {
             out.append(row(title, label: String(localized: "Title", bundle: .module)))
         }
         for (key, label) in standardLabels {
             if let field = byName[key], field.hasValue { out.append(row(field, label: label)) }
         }
+        if history {
+            for field in fields where hasOneTimeCodeField([field.name]) && field.hasValue {
+                out.append(row(field, label: String(localized: "One-Time Code", bundle: .module)))
+            }
+            let passkey = [
+                (PasskeySummary.site, String(localized: "Passkey", bundle: .module)),
+                (PasskeySummary.user, String(localized: "Passkey User Name", bundle: .module)),
+                (PasskeySummary.credential, String(localized: "Passkey ID", bundle: .module)),
+            ]
+            for (key, label) in passkey {
+                if let field = byName[key], field.hasValue { out.append(row(field, label: label)) }
+            }
+        }
         let standard: Set<String> = ["Title", "UserName", "Password", "URL", "Notes"]
         for field in fields
         where !standard.contains(field.name) && field.hasValue
-            && !hasOneTimeCodeField([field.name]) && field.name != "TOTP Settings"
-            && !field.name.hasPrefix("TimeOtp-") && !field.name.hasPrefix("HmacOtp-")
+            && !ManagedField.isCode(field.name) && !ManagedField.isPasskey(field.name)
         {
             out.append(row(field, label: field.name))
         }
@@ -287,6 +304,7 @@ public final class EntryDetailModel {
         modified = nil
         expires = nil
         hasOneTimeCode = false
+        passkey = nil
         oneTimeCode = nil
         secondsLeft = nil
         oneTimeCodePeriod = nil

@@ -983,6 +983,45 @@ pub fn parse_setup_link(uri: &str) -> Result<OtpSettings, OtpError> {
     Ok(settings)
 }
 
+/// The shortest setup key taken without a link: 80 bits, the least that sites hand out. A
+/// shorter text is more likely a code or a password pasted by mistake.
+const MIN_BARE_KEY: usize = 16;
+
+/// Read what a person typed or pasted to set up a code: an `otpauth://` link (as
+/// [`parse_setup_link`]), or the base32 key sites show beside the QR code. Groups, dashes
+/// and lower case are fine in a key.
+pub fn parse_setup_text(text: &str) -> Result<OtpSettings, OtpError> {
+    let text = text.trim();
+    if let Some((scheme, _)) = text.split_once(':') {
+        if scheme.eq_ignore_ascii_case("otpauth-migration") {
+            return Err(OtpError::Unsupported("an export of several codes"));
+        }
+        return parse_setup_link(text);
+    }
+    if text.len() > MAX_SETUP_LINK {
+        return Err(OtpError::Malformed("key too long"));
+    }
+    let mut key = Zeroizing::new(String::with_capacity(text.len()));
+    key.extend(text.chars().filter(|c| !c.is_whitespace() && *c != '-'));
+    if key.trim_end_matches('=').len() < MIN_BARE_KEY {
+        return Err(OtpError::Malformed("key too short"));
+    }
+    Ok(OtpSettings {
+        secret: decode_base32(&key).ok_or(OtpError::Malformed("bad secret"))?,
+        algorithm: Algorithm::Sha1,
+        encoder: Encoder::Digits(6),
+        kind: OtpKind::Totp { period: 30 },
+        issuer: None,
+        account: None,
+        convention: Convention::OtpAuthUri,
+    })
+}
+
+/// The secret as the base32 key people type into an app.
+pub fn key_text(settings: &OtpSettings) -> SecretString {
+    SecretString::new(std::mem::take(&mut *encode_base32(settings.secret.as_bytes())))
+}
+
 /// Any field of any one-time-code convention, settings included.
 fn is_otp_field(name: &str) -> bool {
     name == F_OTP
@@ -995,7 +1034,7 @@ fn is_otp_field(name: &str) -> bool {
 /// The changes that make `settings` the only one-time code of `entry`. An entry that has a
 /// code keeps its convention (so the app that wrote it still reads the new one); what is
 /// left of the old code in any other field goes, or another app would show stale codes.
-fn setup_changes(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
+pub fn setup_changes(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
     let mut settings = settings.clone();
     if let Ok(Some(current)) = settings_of(entry) {
         settings.convention = current.convention;
@@ -1016,6 +1055,18 @@ fn setup_changes(entry: &Entry, settings: &OtpSettings) -> Vec<EntryChange> {
         .collect();
     changes.extend(stale.into_iter().map(EntryChange::RemoveField));
     changes
+}
+
+/// The changes that take the one-time code out of `entry`, whatever convention holds it and
+/// also when it is unreadable. Empty when there is none.
+pub fn removal_changes(entry: &Entry) -> Vec<EntryChange> {
+    entry
+        .fields
+        .iter()
+        .map(|f| f.name())
+        .filter(|name| is_otp_field(name))
+        .map(|name| EntryChange::RemoveField(name.to_owned()))
+        .collect()
 }
 
 /// Where a setup link's code goes.

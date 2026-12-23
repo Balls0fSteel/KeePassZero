@@ -533,6 +533,18 @@ fn is_url_field(name: &str) -> bool {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// The changes that take the passkey out of `entry`: every field of the convention, also
+/// ones only another app writes. Empty when there is none.
+pub fn removal_changes(entry: &Entry) -> Vec<EntryChange> {
+    entry
+        .fields
+        .iter()
+        .map(|f| f.name())
+        .filter(|name| name.starts_with("KPEX_PASSKEY_"))
+        .map(|name| EntryChange::RemoveField(name.to_owned()))
+        .collect()
+}
+
 /// Where to create a passkey.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasskeyTarget {

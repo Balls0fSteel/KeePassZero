@@ -101,6 +101,12 @@ KeePassZero. Unlock a database if none is open, pick the entry you sign in with 
 **New Entry**) and choose **Add Code**. The entry shows the code the site asks for
 next. A link that is not used within ten minutes is dropped.
 
+**Changing or removing codes and passkeys.** Edit the entry. Under **One-Time Code**, paste
+the setup key or link, change the settings or choose **Remove One-Time Code**. Under
+**Passkey**, choose **Remove Passkey**. First make sure that you can sign in another way: the
+website does not know that you removed it here. The entry's history keeps the earlier version.
+**Passkeys** in the sidebar lists every entry that has one.
+
 ## Browser extensions (KeePassXC-Browser)
 
 Needs a team-signed build (the proxy and the app meet in the app group's folder) and

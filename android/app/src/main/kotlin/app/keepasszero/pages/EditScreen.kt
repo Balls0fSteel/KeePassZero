@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
@@ -16,6 +19,9 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -39,6 +45,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.keepasszero.R
+import app.keepasszero.ffi.OneTimeCodeAlgorithm
+import app.keepasszero.ffi.OneTimeCodeSettings
 import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.EntryIcon
 import app.keepasszero.ui.FormFrame
@@ -113,7 +121,15 @@ private fun Form(page: EditPage, draft: EntryDraft) {
     }
     CodePart(page, draft)
     if (page.hasPasskey) {
-        Line(stringResource(R.string.passkey), subtitle = stringResource(R.string.passkey_kept), icon = R.drawable.ic_passkey)
+        val removing = !draft.keepsPasskey
+        Line(
+            stringResource(R.string.passkey), icon = R.drawable.ic_passkey,
+            subtitle = stringResource(if (removing) R.string.passkey_removed else R.string.passkey_kept),
+            trailing = {
+                if (removing) TextButton({ page.update { it.copy(keepsPasskey = true) } }) { Text(stringResource(R.string.passkey_keep)) }
+                else IconAction(R.drawable.ic_close, stringResource(R.string.passkey_remove)) { page.update { it.copy(keepsPasskey = false) } }
+            },
+        )
     }
     CustomFields(page, draft)
     Files(page, draft)
@@ -159,19 +175,27 @@ private fun SecretField(
 @Composable
 private fun CodePart(page: EditPage, draft: EntryDraft) {
     var types by remember { mutableStateOf(false) }
+    var changing by remember { mutableStateOf<OneTimeCodeSettings?>(null) }
     val hasCode = draft.codeLink != null || draft.codeFields.isNotEmpty()
     Section(stringResource(R.string.one_time_code))
     if (hasCode) {
         Line(
             stringResource(if (draft.codeLink != null) R.string.code_new else R.string.code_set),
             icon = R.drawable.ic_clock,
-            trailing = { IconAction(R.drawable.ic_close, stringResource(R.string.code_remove), onClick = page::removeCode) },
+            trailing = {
+                Row {
+                    val code = remember(draft.codeLink, draft.codeFields) { page.code() }
+                    if (code != null) IconAction(R.drawable.ic_edit, stringResource(R.string.code_change)) { changing = code }
+                    IconAction(R.drawable.ic_close, stringResource(R.string.code_remove), onClick = page::removeCode)
+                }
+            },
         )
     }
     Row(Modifier.padding(horizontal = 8.dp)) {
         TextButton({ page.app.scan(page::addCode) }) { Text(stringResource(R.string.scan_code)) }
         TextButton({ types = true }) { Text(stringResource(R.string.code_type)) }
     }
+    changing?.let { code -> CodeDialog(code, { changing = null }, page::changeCode) }
     if (types) {
         NameDialog(
             stringResource(R.string.code_type), stringResource(R.string.add), { types = false },
@@ -179,6 +203,57 @@ private fun CodePart(page: EditPage, draft: EntryDraft) {
         )
     }
 }
+
+/** The key and the options of a code: most sites use the first of each. */
+@Composable
+private fun CodeDialog(code: OneTimeCodeSettings, onDismiss: () -> Unit, onDone: (OneTimeCodeSettings, String) -> Unit) {
+    var key by remember { mutableStateOf(code.key) }
+    var changed by remember { mutableStateOf(code) }
+    var period by remember { mutableStateOf(code.period.toString()) }
+    val seconds = period.toUIntOrNull()?.takeIf { it in 1u..3600u }
+    val kinds = listOf(6u to false, 7u to false, 8u to false, 5u to true)
+        .let { if (code.digits to code.steam in it) it else it + (code.digits to code.steam) }
+    AlertDialog(
+        onDismiss,
+        title = { Text(stringResource(R.string.code_change)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                SecretField(key, stringResource(R.string.code_key)) { key = it }
+                Text(stringResource(R.string.code_digits), Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Choices(kinds, changed.digits to changed.steam, { (digits, steam) ->
+                    if (steam) stringResource(R.string.code_steam) else digits.toString()
+                }) { (digits, steam) -> changed = changed.copy(digits = digits, steam = steam) }
+                Text(stringResource(R.string.code_algorithm), Modifier.padding(top = 12.dp, bottom = 4.dp))
+                Choices(OneTimeCodeAlgorithm.entries, changed.algorithm, { "SHA-" + it.name.removePrefix("SHA") }) {
+                    changed = changed.copy(algorithm = it)
+                }
+                OutlinedTextField(
+                    period, { period = it.take(4) }, Modifier.fillMaxWidth().padding(top = 12.dp),
+                    label = { Text(stringResource(R.string.code_period)) }, singleLine = true, isError = seconds == null,
+                    supportingText = if (seconds == null) ({ Text(stringResource(R.string.code_period_range)) }) else null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({
+                onDismiss()
+                onDone(changed.copy(period = seconds ?: code.period), key.trim())
+            }, enabled = seconds != null && key.isNotBlank()) { Text(stringResource(R.string.apply)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun <T> Choices(all: List<T>, chosen: T, name: @Composable (T) -> String, onPick: (T) -> Unit) =
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        all.forEachIndexed { index, one ->
+            SegmentedButton(one == chosen, { onPick(one) }, SegmentedButtonDefaults.itemShape(index, all.size), icon = {}) {
+                Text(name(one), maxLines = 1)
+            }
+        }
+    }
 
 @Composable
 private fun CustomFields(page: EditPage, draft: EntryDraft) {

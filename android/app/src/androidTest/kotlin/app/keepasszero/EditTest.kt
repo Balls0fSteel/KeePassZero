@@ -151,6 +151,56 @@ class EditTest {
     }
 
     @Test
+    fun aPasskeyIsRemovedOnlyAfterSaving() = with(phone) {
+        val file = simple { vault, root ->
+            vault.apply(Command.CreatePasskey(root, null, "example.com", "ann@example.com", byteArrayOf(1, 2, 3)), AT)
+        }
+        fun passkeys() = inFile(file, "pw") { it.passkeys("example.com").size }
+        open(file, "pw")
+        tap(By.res("entry"))
+        press(R.string.edit)
+        find(By.res("edit_title"))
+        scrollAndTap(By.desc(text(R.string.passkey_remove)))
+        find(By.text(text(R.string.passkey_removed)))
+        assertEquals(1, passkeys())
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        waitSaved()
+        assertEquals(0, passkeys())
+    }
+
+    @Test
+    fun aCodeIsChangedAndThenRemoved() = with(phone) {
+        val file = simple { vault, root ->
+            val mail = vault.addEntry(root, mapOf("Title" to "Mail"))
+            vault.apply(Command.SetUpOneTimeCode(null, mail, "otpauth://totp/Mail:ann?secret=GEZDGNBVGY3TQOJQ&issuer=Mail"), AT)
+        }
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        find(By.res("edit_title"))
+        scrollAndTap(By.desc(text(R.string.code_change)))
+        tap(By.text("8"))
+        find(field(R.string.code_period)).text = "60"
+        tap(R.string.apply)
+        find(By.text(text(R.string.code_new)))
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        waitSaved()
+        inFile(file, "pw") {
+            val code = it.oneTimeCodeSettings(it.titled("Mail").id)!!
+            assertEquals(listOf("GEZDGNBVGY3TQOJQ", 8u, 60u, "Mail"), listOf(code.key, code.digits, code.period, code.issuer))
+        }
+        press(R.string.edit)
+        find(By.res("edit_title"))
+        scrollAndTap(By.desc(text(R.string.code_remove)))
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        waitSaved()
+        inFile(file, "pw") { assertFalse(it.titled("Mail").hasOtp) }
+    }
+
+    @Test
     fun aFileThatCannotBeWrittenKeepsTheChangeAndTryAgainSavesIt() = with(phone) {
         val file = simple()
         val before = file.readBytes()

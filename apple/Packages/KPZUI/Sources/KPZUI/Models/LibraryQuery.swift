@@ -11,8 +11,7 @@ struct LibrarySnapshot: Sendable {
     var rows: [EntryRow]
     var recycleBinID: String?
 
-    /// Reads groups and every entry (recycle bin included). One-time codes are detected by
-    /// field name (no code is computed). Stops with `VaultError.Cancelled` once `cancel` is
+    /// Reads groups and every entry (recycle bin included). Stops with `VaultError.Cancelled` once `cancel` is
     /// cancelled or the vault is locked.
     static func load(from vault: Vault, cancel: CancelToken? = nil) throws -> LibrarySnapshot {
         let info = try vault.info()
@@ -25,12 +24,7 @@ struct LibrarySnapshot: Sendable {
         rows.reserveCapacity(summaries.count)
         for summary in summaries {
             if cancel?.isCancelled() == true || vault.isLocked() { throw VaultError.Cancelled }
-            // TODO(core filter): use a has-one-time-code flag once EntrySummary has one.
-            let fieldNames = (try? vault.entry(id: summary.id).fields.map(\.name)) ?? []
-            rows.append(
-                EntryRow(
-                    summary: summary, groupName: groupNames[summary.groupId] ?? "",
-                    hasOneTimeCode: hasOneTimeCodeField(fieldNames)))
+            rows.append(EntryRow(summary: summary, groupName: groupNames[summary.groupId] ?? ""))
         }
         return LibrarySnapshot(
             groups: groupTree(groupInfos, rootID: info.rootGroupId),
@@ -65,12 +59,12 @@ func groupTree(_ groups: [GroupInfo], rootID: String) -> [GroupNode] {
 }
 
 extension EntryRow {
-    init(summary: EntrySummary, groupName: String, hasOneTimeCode: Bool) {
+    init(summary: EntrySummary, groupName: String) {
         self.init(
             id: summary.id, title: summary.title ?? "", userName: summary.userName ?? "",
             url: summary.url ?? "", modified: summary.modified.map(Date.init(unixSeconds:)),
             expires: summary.expiresAt.map(Date.init(unixSeconds:)), tags: summary.tags,
-            hasOneTimeCode: hasOneTimeCode, groupID: summary.groupId, groupName: groupName,
+            hasOneTimeCode: summary.hasOtp, hasPasskey: summary.hasPasskey, groupID: summary.groupId, groupName: groupName,
             inRecycleBin: summary.inRecycleBin)
     }
 }
@@ -87,6 +81,8 @@ enum LibraryFilter {
             return all.filter { !$0.inRecycleBin }
         case .smart(.oneTimeCodes):
             return all.filter { !$0.inRecycleBin && $0.hasOneTimeCode }
+        case .smart(.passkeys):
+            return all.filter { !$0.inRecycleBin && $0.hasPasskey }
         case .smart(.expiring):
             let limit = now.addingTimeInterval(expiringWindow)
             return all.filter { row in

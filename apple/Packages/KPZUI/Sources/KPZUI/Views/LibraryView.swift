@@ -314,6 +314,7 @@ extension SmartList {
         switch self {
         case .allEntries: L("All Entries")
         case .oneTimeCodes: L("One-Time Codes")
+        case .passkeys: L("Passkeys")
         case .expiring: L("Expiring")
         case .recycleBin: L("Recycle Bin")
         }
@@ -323,6 +324,7 @@ extension SmartList {
         switch self {
         case .allEntries: "tray.full"
         case .oneTimeCodes: "timer"
+        case .passkeys: "person.badge.key"
         case .expiring: "calendar.badge.exclamationmark"
         case .recycleBin: "trash"
         }

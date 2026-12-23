@@ -85,7 +85,7 @@ struct PhoneRoot: View {
             if !working && !phone.blocked && phone.notice == nil { offerIfReady() }
         }
         .sheet(isPresented: $scanning) {
-            PhoneScanner(suggestionsOn: phone.app.settings.identityStoreEnabled) { code in
+            PhoneScanner(purpose: .anyCode(suggestionsOn: phone.app.settings.identityStoreEnabled)) { code in
                 scanning = false
                 phone.handle(code)
             }

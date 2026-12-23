@@ -1,7 +1,7 @@
 //! Inputs: credentials and the edit commands `Vault.apply` takes. `Debug` never shows a
 //! value, name or key.
 
-use kpz_core::{EntryChange, FieldValue, GroupChange, Timestamp};
+use kpz_core::{EntryChange, FieldValue, GroupChange, Timestamp, Uuid, otp, passkey};
 use kpz_kdbx::CompositeKey;
 use kpz_kdbx::crypto::kdf::{Argon2Kind, Kdf};
 use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
@@ -94,6 +94,15 @@ pub enum EntryEdit {
         foreground: Option<String>,
         background: Option<String>,
     },
+    /// Make the code of this `otpauth://` link the entry's only one-time code, in the
+    /// convention the entry already uses. Get the link from `oneTimeCodeLink`.
+    SetOneTimeCode {
+        uri: SecretString,
+    },
+    /// Remove the one-time code, in whatever fields it is kept.
+    RemoveOneTimeCode,
+    /// Remove the passkey. It cannot be made again: the site has to accept a new one.
+    RemovePasskey,
 }
 
 impl std::fmt::Debug for EntryEdit {
@@ -107,20 +116,34 @@ impl std::fmt::Debug for EntryEdit {
             EntryEdit::SetExpiry { .. } => "SetExpiry(..)",
             EntryEdit::SetIcon { .. } => "SetIcon(..)",
             EntryEdit::SetColors { .. } => "SetColors(..)",
+            EntryEdit::SetOneTimeCode { .. } => "SetOneTimeCode(<redacted>)",
+            EntryEdit::RemoveOneTimeCode => "RemoveOneTimeCode",
+            EntryEdit::RemovePasskey => "RemovePasskey",
         })
     }
 }
 
 impl EntryEdit {
-    /// The core change; `protect` answers `should_protect` for a field name.
-    pub(crate) fn into_change(self, protect: impl Fn(&str) -> bool) -> Result<EntryChange, VaultError> {
-        Ok(match self {
+    /// The core changes for entry `id` as it is in `vault`.
+    pub(crate) fn into_changes(
+        self,
+        vault: &kpz_core::Vault,
+        id: &Uuid,
+    ) -> Result<Vec<EntryChange>, VaultError> {
+        let entry = || vault.entry(id).ok_or(VaultError::NotFound);
+        Ok(vec![match self {
+            EntryEdit::SetOneTimeCode { uri } => {
+                let settings = otp::parse_setup_link(uri.as_str())?;
+                return Ok(otp::setup_changes(entry()?, &settings));
+            }
+            EntryEdit::RemoveOneTimeCode => return Ok(otp::removal_changes(entry()?)),
+            EntryEdit::RemovePasskey => return Ok(passkey::removal_changes(entry()?)),
             EntryEdit::SetField {
                 name,
                 value,
                 protect: choice,
             } => {
-                let value = if choice.unwrap_or_else(|| protect(&name)) {
+                let value = if choice.unwrap_or_else(|| vault.should_protect(id, &name)) {
                     FieldValue::Protected(value)
                 } else {
                     FieldValue::Plain(Text::from(value.as_str()))
@@ -156,7 +179,7 @@ impl EntryEdit {
                 foreground,
                 background,
             },
-        })
+        }])
     }
 }
 

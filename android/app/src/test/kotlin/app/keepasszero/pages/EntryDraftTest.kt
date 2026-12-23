@@ -39,10 +39,16 @@ class EntryDraftTest {
     }
 
     @Test
-    fun removingTheCodeRemovesEveryFieldOfIt() = assertEquals(
-        listOf(EntryEdit.RemoveField("TOTP Seed"), EntryEdit.RemoveField("TOTP Settings")),
-        old.copy(codeFields = emptyList()).changes(old),
-    )
+    fun aCodeIsRemovedOrReplacedAsOneThing() {
+        assertEquals(listOf(EntryEdit.RemoveOneTimeCode), old.copy(codeFields = emptyList()).changes(old))
+        val link = "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ"
+        for (fields in listOf(old.codeFields, emptyList())) {
+            assertEquals(listOf(EntryEdit.SetOneTimeCode(link)), old.copy(codeFields = fields, codeLink = link).changes(old))
+        }
+    }
+
+    @Test
+    fun aPasskeyGoesOnlyWhenAsked() = assertEquals(listOf(EntryEdit.RemovePasskey), old.copy(keepsPasskey = false).changes(old))
 
     @Test
     fun filesExpiryAndIcon() {

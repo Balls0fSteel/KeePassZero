@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-22_231647_1797977807
+Updated: 2026-12-23_004542_1797983142
 
 **1.0 Beta 2** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-2.md). The source, portable Windows
@@ -53,6 +53,9 @@ else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
 Google Drive (D37) works with a real account and is open to everyone; branding is unverified.
 **Watch Dropbox:** at 50 linked users apply at once; approval must come within two weeks. [Icons and text](docs/work/dropbox-approval.md) are ready.
 **KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
+
+**New since Beta 2, not released:** [changing and removing codes and passkeys](docs/UX.md#codes-and-passkeys-in-the-entry-editor)
+in the editors. Hand checks are in each platform's checklist.
 
 **Questions for the owner:**
 

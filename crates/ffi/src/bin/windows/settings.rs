@@ -765,17 +765,31 @@ pub fn take_startup_note() -> Option<&'static str> {
 }
 
 // The process-wide settings. Every window reads the same values.
+#[cfg(not(test))]
 static STATE: Mutex<Option<Store>> = Mutex::new(None);
+// Each test has its own: tests that run side by side would push each other's files off the
+// short recent list, and with it the remembered key slot.
+#[cfg(test)]
+thread_local!(static STATE: std::cell::RefCell<Option<Store>> = const { std::cell::RefCell::new(None) });
+
+#[cfg(not(test))]
+fn with_state<R>(f: impl FnOnce(&mut Option<Store>) -> R) -> R {
+    f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+#[cfg(test)]
+fn with_state<R>(f: impl FnOnce(&mut Option<Store>) -> R) -> R {
+    STATE.with_borrow_mut(f)
+}
 
 fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
-    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    f(guard.get_or_insert_with(Store::memory))
+    with_state(|state| f(state.get_or_insert_with(Store::memory)))
 }
 
 /// Read the settings file once at start. Without it, settings stay in memory.
 pub fn init(path: Option<PathBuf>) {
     let store = path.map_or_else(Store::memory, Store::load);
-    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
+    with_state(|state| *state = Some(store));
 }
 
 pub fn current() -> Settings {

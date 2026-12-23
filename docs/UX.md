@@ -56,6 +56,17 @@ toolbar, where it can cross a column divider: it sits above the detail pane, or 
 the table at the right when the detail is below. After unlocking a recent database,
 restore expanded folders, the group or smart list and any still-visible entry.
 
+## Codes and passkeys in the entry editor
+
+- **One-time code:** add, change or remove it. The key field takes a Base32 key or a whole
+  `otpauth://` link and fills in the rest; kind, algorithm and period can be set by hand. The
+  current code shows before saving, to compare it with the site. The key is concealed until
+  revealed. iPhone and Android can also scan the QR code from here.
+- A code the app cannot read is kept as it is until it is replaced or removed.
+- **Passkey:** the site and account, and Remove. Its key is never shown, typed or changed here.
+- A removal happens on Save, says what to do at the website first, and stays in the history.
+  Windows has no such form: a button opens a list and asks before it removes.
+
 ## Unlock form
 
 - Password field (focused), optional key file (the choice can be remembered per database as

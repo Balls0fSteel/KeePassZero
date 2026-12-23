@@ -48,6 +48,28 @@ private func demoEditor() -> EntryEditorModel {
 }
 
 @MainActor
+@Test func oneTimeCodeAndPasskeySnapshots() throws {
+    var code = OneTimeCodeDraft()
+    code.enter("otpauth://totp/Demo:demo?secret=JBSWY3DPEHPK3PXP&issuer=Demo")
+    let passkey = PasskeySummary(site: "bank.example.test", userName: "demo-user")
+    let size = CGSize(width: 540, height: 1100)
+    let set = EntryEditorModel(entryID: "e2", draft: EntryDraft(title: "Demo Bank", code: code, passkey: passkey))
+    try snapEditor(EntryEditorView(model: set), "EntryEditor-code", size: size)
+    set.enterOneTimeCode("123456")
+    set.draft.passkey = nil
+    try snapEditor(EntryEditorView(model: set), "EntryEditor-code-wrong", size: size)
+    let removed = EntryEditorModel(entryID: "e2", draft: EntryDraft(title: "Demo Bank", code: .unreadable))
+    try snapEditor(EntryEditorView(model: removed), "EntryEditor-code-unreadable", size: size)
+    removed.draft.code = nil
+    try snapEditor(EntryEditorView(model: removed), "EntryEditor-code-removed", size: size)
+    let detail = EntryDetailModel(
+        entryID: "e2", title: "Demo Bank",
+        fields: [FieldRow(id: "UserName", label: "User Name", value: "demo-user", isConcealed: false)],
+        passkey: passkey)
+    try snapEditor(EntryDetailView(detail: detail), "Detail-passkey", size: CGSize(width: 420, height: 300))
+}
+
+@MainActor
 @Test func historySnapshots() throws {
     let day = Date(unixSeconds: 1_765_000_000)
     let fields: [UInt32: [FieldRow]] = [

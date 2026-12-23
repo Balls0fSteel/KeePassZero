@@ -33,6 +33,8 @@ public struct EntryEditorView: View {
     public var body: some View {
         Form {
             mainSection
+            OneTimeCodeSection(model: model)
+            PasskeySection(model: model)
             Section { notesEditor } header: { Text(L("Notes")) }
             Section { tagsAndExpiry } header: { Text(L("Tags and Expiry")) }
             customFieldsSection
@@ -438,6 +440,7 @@ struct CustomFieldEditorRow: View {
         case .emptyName: L("Give the field a name.")
         case .duplicateName: L("Another field has this name.")
         case .reservedName: L("This name belongs to a standard field.")
+        case .managedName: L("This name is used for one-time codes or passkeys.")
         }
     }
 }

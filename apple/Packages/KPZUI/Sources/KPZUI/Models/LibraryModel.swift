@@ -16,6 +16,7 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
     public var expires: Date?
     public var tags: [String]
     public var hasOneTimeCode: Bool
+    public var hasPasskey: Bool
     /// The group the entry is in.
     public var groupID: String
     /// That group's name (the Group column).
@@ -26,7 +27,7 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
     public init(
         id: String, title: String, userName: String = "", url: String = "",
         modified: Date? = nil, expires: Date? = nil, tags: [String] = [],
-        hasOneTimeCode: Bool = false, groupID: String = "", groupName: String = "",
+        hasOneTimeCode: Bool = false, hasPasskey: Bool = false, groupID: String = "", groupName: String = "",
         inRecycleBin: Bool = false
     ) {
         self.id = id
@@ -37,6 +38,7 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
         self.expires = expires
         self.tags = tags
         self.hasOneTimeCode = hasOneTimeCode
+        self.hasPasskey = hasPasskey
         self.groupID = groupID
         self.groupName = groupName
         self.inRecycleBin = inRecycleBin
@@ -60,7 +62,7 @@ public struct GroupNode: Identifiable, Sendable, Equatable, Hashable {
 
 /// The fixed lists below the group tree.
 public enum SmartList: String, CaseIterable, Sendable, Hashable {
-    case allEntries, oneTimeCodes, expiring, recycleBin
+    case allEntries, oneTimeCodes, passkeys, expiring, recycleBin
 }
 
 /// What is selected in the sidebar.

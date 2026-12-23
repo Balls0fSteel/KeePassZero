@@ -340,9 +340,11 @@ the result. Leave real databases out of the test folder.
   Check long names and that warnings and action buttons remain visible.
 - [ ] Make the window as small as it goes, unlocked, editing and locked: every button
   and box is visible and readable. Repeat at 150 percent scaling.
-- [ ] With **Set up code…** paste a synthetic `otpauth://totp/` link into an entry, then into a
+- [ ] With **Code, passkey…** paste a synthetic `otpauth://totp/` link into an entry, then into a
   new entry. The code matches another authenticator, counts down for each entry you select and
   is copied with Ctrl+T.
+- [ ] **Code, passkey…** on an entry with both: remove the code, then the passkey. Each asks
+  first, the other one stays, and the history still shows the earlier version.
 - [ ] On a Polish or German keyboard type AltGr characters in every box: they appear and
   nothing locks, saves or closes.
 - [ ] Start an edit, then sign out of Windows without saving. After signing in, the draft is

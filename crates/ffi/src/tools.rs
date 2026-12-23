@@ -2,10 +2,13 @@
 //! process hardening.
 
 use kpz_core::generator::{self, CharsetProfile as CoreCharset, PassphraseProfile as CorePassphrase};
+use kpz_core::otp::{self, Algorithm, Convention, Encoder, OtpKind, OtpSettings};
 use kpz_core::strength;
 use kpz_kdbx::secret::{SecretBytes, SecretString};
 
+use crate::command::timestamp;
 use crate::error::VaultError;
+use crate::records::OtpCode;
 
 /// A character-based password.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -118,6 +121,113 @@ pub fn one_time_code_setup(uri: SecretString) -> Result<OneTimeCodeSetup, VaultE
     Ok(OneTimeCodeSetup {
         issuer: settings.issuer,
         account: settings.account,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OneTimeCodeAlgorithm {
+    Sha1,
+    Sha256,
+    Sha512,
+}
+
+/// A time-based one-time code as an editor shows it. Holds the key: a revealed secret.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OneTimeCodeSettings {
+    /// The setup key in base32, as sites show it beside the QR code.
+    pub key: SecretString,
+    pub issuer: Option<String>,
+    pub account: Option<String>,
+    pub algorithm: OneTimeCodeAlgorithm,
+    /// 6 to 10 (with `steam` 1 to 10, normally 5).
+    pub digits: u32,
+    /// Seconds a code lasts, 1 to 3600.
+    pub period: u32,
+    /// Steam Guard: letters and digits of Steam's own alphabet.
+    pub steam: bool,
+}
+
+impl std::fmt::Debug for OneTimeCodeSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OneTimeCodeSettings").finish_non_exhaustive()
+    }
+}
+
+impl OneTimeCodeSettings {
+    pub(crate) fn of(s: &OtpSettings) -> Result<Self, VaultError> {
+        let OtpKind::Totp { period } = s.kind else {
+            return Err(VaultError::Unsupported);
+        };
+        let (digits, steam) = match s.encoder {
+            Encoder::Digits(n) => (n, false),
+            Encoder::Steam => (5, true),
+            Encoder::SteamLen(n) => (n, true),
+        };
+        Ok(OneTimeCodeSettings {
+            key: otp::key_text(s),
+            issuer: s.issuer.clone(),
+            account: s.account.clone(),
+            algorithm: match s.algorithm {
+                Algorithm::Sha1 => OneTimeCodeAlgorithm::Sha1,
+                Algorithm::Sha256 => OneTimeCodeAlgorithm::Sha256,
+                Algorithm::Sha512 => OneTimeCodeAlgorithm::Sha512,
+            },
+            digits: digits.into(),
+            period,
+            steam,
+        })
+    }
+
+    /// The core settings, checked by the same reader as a link from outside.
+    fn checked(&self) -> Result<(OtpSettings, SecretString), VaultError> {
+        let digits = u8::try_from(self.digits).map_err(|_| VaultError::InvalidArgument)?;
+        let link = otp::to_uri(&OtpSettings {
+            secret: otp::decode_base32(self.key.as_str()).ok_or(VaultError::InvalidArgument)?,
+            algorithm: match self.algorithm {
+                OneTimeCodeAlgorithm::Sha1 => Algorithm::Sha1,
+                OneTimeCodeAlgorithm::Sha256 => Algorithm::Sha256,
+                OneTimeCodeAlgorithm::Sha512 => Algorithm::Sha512,
+            },
+            encoder: match (self.steam, digits) {
+                (true, 5) => Encoder::Steam,
+                (true, n) => Encoder::SteamLen(n),
+                (false, n) => Encoder::Digits(n),
+            },
+            kind: OtpKind::Totp { period: self.period },
+            issuer: self.issuer.clone(),
+            account: self.account.clone(),
+            convention: Convention::OtpAuthUri,
+        });
+        Ok((otp::parse_setup_link(link.as_str())?, link))
+    }
+}
+
+/// Read what a person typed or scanned to set up a code: an `otpauth://` link or the setup
+/// key sites show beside the QR code (spaces, dashes and lower case are fine).
+/// `InvalidArgument` when it is neither, `Unsupported` for a kind of code we do not make
+/// and for an export of several codes.
+#[uniffi::export]
+pub fn read_one_time_code(text: SecretString) -> Result<OneTimeCodeSettings, VaultError> {
+    OneTimeCodeSettings::of(&otp::parse_setup_text(text.as_str())?)
+}
+
+/// The `otpauth://` link of `settings`, for `EntryEdit.setOneTimeCode`. Refuses a bad key
+/// (`InvalidArgument`) and lengths or periods out of range (`Unsupported`).
+#[uniffi::export]
+pub fn one_time_code_link(settings: OneTimeCodeSettings) -> Result<SecretString, VaultError> {
+    settings.checked().map(|(_, link)| link)
+}
+
+/// The code `settings` gives at a time, to compare with another device before storing it.
+/// Refuses what `oneTimeCodeLink` refuses.
+#[uniffi::export]
+pub fn one_time_code_preview(settings: OneTimeCodeSettings, now_unix: i64) -> Result<OtpCode, VaultError> {
+    let (settings, _) = settings.checked()?;
+    let code = otp::code(&settings, timestamp(now_unix)?)?;
+    Ok(OtpCode {
+        code: code.code.as_str().to_owned(),
+        period: code.period,
+        remaining: code.remaining,
     })
 }
 

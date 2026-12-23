@@ -96,8 +96,10 @@ const HW_KEYS: usize = 148;
 const HW_SLOT: usize = 149;
 const HW_REFRESH: usize = 150;
 const HW_CANCEL: usize = 151;
-/// Set up a one-time code from a link or a key.
+/// Set up, replace or remove a one-time code, or remove a passkey.
 const CODE_SETUP: usize = 152;
+/// The title of the list that button opens for an entry with a code or a passkey.
+const CODE_CHOICE: &str = "One-time code and passkey";
 /// The smallest client area the layout is made for, at 96 dpi. A laptop at 1920 x 1080 and
 /// 150% has a work area of 1280 x 672, and the window with its frame and menu must fit it.
 const MIN_CLIENT: (i32, i32) = (764, 600);
@@ -815,7 +817,7 @@ impl Window {
                 user: button!(USER, "Copy username   Ctrl+B"),
                 password: button!(PASSWORD, "Copy password   Ctrl+C"),
                 code: button!(CODE, "Copy code   Ctrl+T"),
-                code_setup: button!(CODE_SETUP, "Set up code…"),
+                code_setup: button!(CODE_SETUP, "Code, passkey…"),
                 code_line: label!(""),
                 new_entry: button!(NEW, "New entry"),
                 edit: button!(EDIT, "Edit entry"),
@@ -1206,7 +1208,7 @@ impl Window {
             place(self.export, b, row(4), w - b - 22, tall);
             place(self.user, b, row(2), w - b - 22, tall);
             place(self.password, b, row(1), w - b - 22, tall);
-            let wide = (w - b - 30) * 58 / 100;
+            let wide = (w - b - 30) * 54 / 100;
             place(self.code, b, row(0), wide, tall);
             place(self.code_setup, b + wide + 8, row(0), w - b - 30 - wide, tall);
             let cancel_room = if writing && self.key_in_use() { 200 } else { 0 };
@@ -2379,6 +2381,62 @@ impl Window {
         if self.code_line.input().as_deref() != Some(&*text) {
             self.code_line.set(&text);
         }
+    }
+
+    /// What the selected entry has, and what to do with it: straight to setting up a code when
+    /// it has neither a code nor a passkey.
+    fn code_command(&mut self) -> saving::Result<()> {
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|r| !r.in_recycle_bin && (r.has_otp || r.has_passkey))
+            .cloned();
+        let Some(row) = row else {
+            return self.set_up_code();
+        };
+        let mut items = vec![
+            if row.has_otp {
+                "Replace the one-time code, or set up a new entry"
+            } else {
+                "Set up a one-time code"
+            }
+            .to_owned(),
+        ];
+        if row.has_otp {
+            items.push("Remove the one-time code".to_owned());
+        }
+        if row.has_passkey {
+            items.push("Remove the passkey".to_owned());
+        }
+        let Some(at) = dialog::choose(self.root, CODE_CHOICE, "What do you want to do?", items) else {
+            return Ok(());
+        };
+        let (what, question, title, done) = match (at, row.has_otp) {
+            (0, _) => return self.set_up_code(),
+            (1, true) => (
+                EntryEdit::RemoveOneTimeCode,
+                "Remove the one-time code from this entry? If the website still asks for codes, turn them off there first. The code stays in the entry's history.",
+                w!("Remove one-time code"),
+                "One-time code removed.",
+            ),
+            _ => (
+                EntryEdit::RemovePasskey,
+                "Remove the passkey from this entry? Make sure that you can sign in another way, and remove it in your account on the website too. The passkey stays in the entry's history.",
+                w!("Remove passkey"),
+                "Passkey removed.",
+            ),
+        };
+        if !self.confirm(question, title) {
+            return Ok(());
+        }
+        let info = self
+            .vault
+            .as_ref()
+            .ok_or(saving::FAILED)?
+            .info()
+            .map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        self.save_structure(Change::Remove { id: row.id, what }, done, info.needs_upgrade)
     }
 
     /// Set up a one-time code from a pasted link or key: ask, check, choose where it goes,
@@ -3868,7 +3926,7 @@ impl Window {
                     }
                 }
                 CODE_SETUP if !self.recovering => {
-                    if let Err(message) = self.set_up_code() {
+                    if let Err(message) = self.code_command() {
                         self.status.set(message);
                     }
                 }
@@ -5526,6 +5584,7 @@ mod tests {
     #[test]
     fn native_a_code_is_set_up_and_counts_down_for_every_entry_shown()
     -> Result<(), Box<dyn std::error::Error>> {
+        let _one = CODE_LIST.lock().unwrap_or_else(|e| e.into_inner());
         const LINK: &str = "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP&issuer=Example";
         let dir = scratch()?;
         let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "codes.kdbx")?;
@@ -5549,10 +5608,11 @@ mod tests {
         assert!(status_has(&window, "One-time code stored."));
         assert_eq!(window.rows.len(), count);
         assert!(window.rows.iter().any(|r| r.id == first && r.has_otp));
-        // Into a new entry named after the link.
+        // Into a new entry named after the link. The entry has a code now, so a list comes first.
+        let list = choose_code_action(0, None);
         let driver = answer_setup(LINK.into(), Some(1));
         window.command(CODE_SETUP);
-        assert!(driver.join().unwrap_or(false));
+        assert!(list.join().unwrap_or(false) && driver.join().unwrap_or(false));
         wait(&mut window)?;
         assert_eq!(window.rows.len(), count + 1);
         // The line runs for each entry with a code, not only for the first one shown.
@@ -5577,6 +5637,86 @@ mod tests {
         assert_eq!(shown(&window), "");
         window.lock();
         assert_eq!(shown(&window), "");
+        Ok(())
+    }
+
+    /// The tests that open the list below take turns: a dialog is found by its title.
+    static CODE_LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Pick line `at` of the list for an entry with a code or a passkey, then answer the
+    /// question `title` with yes (`None`: no question follows).
+    fn choose_code_action(at: usize, title: Option<&'static str>) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || {
+            let find = |title: &str| crate::dialog::wait_open(title).unwrap_or(null_mut());
+            let list = find(CODE_CHOICE);
+            if list.is_null() {
+                return false;
+            }
+            // SAFETY: messages to dialogs of this process.
+            unsafe {
+                SendMessageW(GetDlgItem(list, 1002), LB_SETCURSEL, at, 0);
+                PostMessageW(list, WM_COMMAND, IDOK as usize, 0);
+                if let Some(title) = title {
+                    let question = find(title);
+                    if question.is_null() {
+                        return false;
+                    }
+                    PostMessageW(question, WM_COMMAND, IDYES as usize, 0);
+                }
+            }
+            true
+        })
+    }
+
+    #[test]
+    fn native_a_code_and_a_passkey_are_removed() -> Result<(), Box<dyn std::error::Error>> {
+        let _one = CODE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "remove.kdbx")?;
+        wait(&mut window)?;
+        let id = window.rows.get(window.entries.index()).ok_or("row")?.id.clone();
+        let vault = window.vault.clone().ok_or("vault")?;
+        let now = 1_800_000_000;
+        vault.apply(
+            kpz_ffi::Command::CreatePasskey {
+                group_id: None,
+                entry_id: Some(id.clone()),
+                rp_id: "example.org".into(),
+                user_name: "demo".into(),
+                user_handle: vec![1, 2, 3],
+            },
+            now,
+        )?;
+        vault.apply(
+            kpz_ffi::Command::SetUpOneTimeCode {
+                group_id: None,
+                entry_id: Some(id.clone()),
+                uri: SecretString::new("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP".into()),
+            },
+            now,
+        )?;
+        window.refresh();
+        let has = |w: &Window| {
+            w.rows
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| (r.has_otp, r.has_passkey))
+        };
+        assert_eq!(has(&window), Some((true, true)));
+        for (at, title, after, said) in [
+            (1, "Remove one-time code", (false, true), "One-time code removed."),
+            (1, "Remove passkey", (false, false), "Passkey removed."),
+        ] {
+            let at_row = window.rows.iter().position(|r| r.id == id).ok_or("row")?;
+            window.entries.message(LB_SETCURSEL, at_row, 0);
+            window.command(ENTRY);
+            let driver = choose_code_action(at, Some(title));
+            window.command(CODE_SETUP);
+            assert!(driver.join().unwrap_or(false));
+            wait(&mut window)?;
+            assert!(status_has(&window, said));
+            assert_eq!(has(&window), Some(after));
+        }
         Ok(())
     }
 

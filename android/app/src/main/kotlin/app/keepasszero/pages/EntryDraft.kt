@@ -38,8 +38,10 @@ data class EntryDraft(
     val files: List<FileDraft> = emptyList(),
     /** Names of the fields that hold a one-time code; emptied to remove it. */
     val codeFields: List<String> = emptyList(),
-    /** The link of a new one-time code. */
+    /** The link of a new or changed one-time code. */
     val codeLink: String? = null,
+    /** The entry keeps its passkey; false removes it. */
+    val keepsPasskey: Boolean = true,
 ) {
     val tagList: List<String> get() = tags.split(',', ';').map(String::trim).filter(String::isNotEmpty)
 
@@ -72,7 +74,10 @@ data class EntryDraft(
                 add(EntryEdit.SetField(it.name, it.value, it.isProtected))
             }
         }
-        old.codeFields.filter { it !in codeFields }.forEach { add(EntryEdit.RemoveField(it)) }
+        // Storing a code clears what the old one leaves behind.
+        if (codeLink != null) add(EntryEdit.SetOneTimeCode(codeLink))
+        else if (old.codeFields.any { it !in codeFields }) add(EntryEdit.RemoveOneTimeCode)
+        if (old.keepsPasskey && !keepsPasskey) add(EntryEdit.RemovePasskey)
 
         val kept = files.map { it.name }.toSet()
         old.files.filter { it.name !in kept }.forEach { add(EntryEdit.RemoveAttachment(it.name)) }
@@ -82,6 +87,8 @@ data class EntryDraft(
         if (expiresAt != old.expiresAt) add(EntryEdit.SetExpiry(expiresAt))
         if (iconId != old.iconId || customIconId != old.customIconId) add(EntryEdit.SetIcon(iconId.toUInt(), customIconId))
     }
+
+    fun changesCode(old: EntryDraft) = codeLink != null || codeFields != old.codeFields
 
     /** The names the user could find changed underneath the form. */
     fun touched(old: EntryDraft): Set<String> = changes(old).mapNotNull {

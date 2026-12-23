@@ -151,6 +151,8 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Open a
   disposable account's setup link in Safari and scan a QR code with Camera. Unlock,
   add the code to an entry and check that the site accepts it.
+- [ ] Edit an entry and tap **Scan QR Code** under **One-Time Code**. The rest of the draft
+  is still there after the scan and after a cancelled scan. Save, then remove the code.
 - [ ] Passkey from another device (1.0 (9) or later, Bluetooth on for both). On a computer,
   open a passkey demo site such as webauthn.io, register, and choose to use a phone or
   tablet. In KeePassZero tap **Scan QR Code**, scan, continue, and choose KeePassZero.

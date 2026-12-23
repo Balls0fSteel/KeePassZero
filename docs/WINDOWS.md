@@ -153,7 +153,9 @@ attachments and drag and drop remain open.
 
 ## One-time codes and passkeys
 
-**Set up code…** takes the setup link of a website (`otpauth://totp/...`) or its
+**Code, passkey…** opens the code setup, or first a list when the selected entry already has
+a code or a passkey: replace the code, remove it, or remove the passkey. Removing asks first,
+and the entry's history keeps what was removed. The setup takes the setup link of a website (`otpauth://totp/...`) or its
 Base32 key, typed or pasted, and stores it in the selected entry or in a new entry named
 after the link. It asks before it replaces an entry's earlier code, which stays in the history.
 Counter-based codes and the export links of Google Authenticator are refused in words.
@@ -161,7 +163,7 @@ The window does not scan QR codes: most sites also show the key as text. The det
 pane shows the current code of whichever entry is selected and counts down.
 
 An entry with a passkey says so in the details pane. This app cannot sign in with it;
-the Mac and iPhone apps can. Editing the entry leaves the passkey as it is (tested).
+the Mac, iPhone and Android apps can. Editing the entry leaves the passkey as it is (tested).
 
 ## Small windows, scaling and the keyboard
 

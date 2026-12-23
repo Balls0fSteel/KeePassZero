@@ -45,6 +45,9 @@ screenshots of personal data and actual databases out of reports.
 - [ ] **One-time codes.** Narrow the detail pane. Check that the entire code
   stays on one line, the countdown moves below it and Copy still works through
   a rollover. Expand the pane again.
+- [ ] **Changing codes and passkeys.** In the editor add a code by key and by link. The
+  current code matches another authenticator before and after saving. Change it, remove it,
+  and undo. Remove a disposable passkey: AutoFill no longer offers it, and the history has it.
 - [ ] **Attachments.** Add and export a small file. Select it again alongside
   another file. Expect a duplicate warning, no partial addition and the original
   intact. Cancel the picker and check that nothing changed.

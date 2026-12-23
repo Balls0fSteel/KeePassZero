@@ -145,6 +145,11 @@ pub enum Change {
         entry: Option<String>,
         uri: SecretString,
     },
+    /// Take the one-time code or the passkey out of an entry.
+    Remove {
+        id: String,
+        what: EntryEdit,
+    },
 }
 
 impl Change {
@@ -217,6 +222,10 @@ impl Change {
                 group_id: group,
                 entry_id: entry,
                 uri,
+            },
+            Change::Remove { id, what } => Command::EditEntry {
+                entry_id: id,
+                changes: vec![what],
             },
         })
     }

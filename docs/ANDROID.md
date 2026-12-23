@@ -37,6 +37,9 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   without use. Turn on **quick unlock** to open with a fingerprint or face for a few days.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
   to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there.
+- **One-time codes and passkeys of an entry:** edit the entry to add a code by QR code, key or
+  link, to change it, or to remove the code or the passkey. Make sure that you can still sign
+  in before you remove one. The entry's history keeps the earlier version.
 - **A passkey for another device:** choose "Use a phone or tablet" on the computer, then
   **Scan QR code** here. Bluetooth must be on. The phone's own camera often shows the code
   only as text. Google Play services does the exchange with the computer, and Android asks

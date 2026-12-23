@@ -14,15 +14,16 @@ import app.keepasszero.core.Session
 import app.keepasszero.core.now
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.CustomIconInfo
+import app.keepasszero.ffi.OneTimeCodeSettings
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
-import app.keepasszero.ffi.oneTimeCodeSetup
+import app.keepasszero.ffi.oneTimeCodeLink
+import app.keepasszero.ffi.readOneTimeCode
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.fileName
 import app.keepasszero.ui.readFile
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.net.URLEncoder
 
 /** The form for a new entry ([entryId] null) or an existing one. Lost on a lock, never written half done. */
 class EditPage(app: AppModel, session: Session, val entryId: String?, private val groupId: String) : VaultPage(app, session) {
@@ -30,6 +31,8 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
     var draft by mutableStateOf<EntryDraft?>(null)
     var hasPasskey by mutableStateOf(false)
         private set
+    /** The code the entry has, for changing it; null when it has none that can be shown. */
+    private var storedCode: OneTimeCodeSettings? = null
     var customIcons by mutableStateOf<List<CustomIconInfo>>(emptyList())
         private set
     var working by mutableStateOf(false)
@@ -56,13 +59,24 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
         super.close()
         original = EntryDraft()
         draft = null
+        storedCode = null
     }
 
     private fun load(vault: Vault): EntryDraft {
         customIcons = vault.customIcons().filter { it.size > 0u }
         if (entryId == null) return EntryDraft(userName = vault.databaseSettings().defaultUserName)
         hasPasskey = vault.entry(entryId).hasPasskey
+        storedCode = codeOf(vault, entryId)
         return read(vault, entryId)
+    }
+
+    /** Null as well for a code of a kind we do not make, or a broken one. */
+    private fun codeOf(vault: Vault, id: String) = try {
+        vault.oneTimeCodeSettings(id)
+    } catch (_: VaultException.InvalidArgument) {
+        null
+    } catch (_: VaultException.Unsupported) {
+        null
     }
 
     private fun read(vault: Vault, id: String): EntryDraft {
@@ -123,14 +137,27 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
     }
 
     /** Takes an `otpauth` link or the bare setup key many sites show as text. */
-    fun addCode(text: String) {
-        val key = text.filterNot { it.isWhitespace() || it == '-' }
-        val link = if (text.trim().startsWith("otpauth:", ignoreCase = true)) text.trim() else {
-            val label = URLEncoder.encode(draft?.title.orEmpty().ifEmpty { "KeePassZero" }, "UTF-8").replace("+", "%20")
-            "otpauth://totp/$label?secret=" + URLEncoder.encode(key.uppercase(), "UTF-8")
-        }
+    fun addCode(text: String) = storeCode {
+        val code = readOneTimeCode(text)
+        // Another app shows this name for the code.
+        if (code.issuer == null && code.account == null) code.copy(account = draft?.title.orEmpty().ifEmpty { "KeePassZero" }) else code
+    }
+
+    /** The one-time code as the form has it, or null when there is none to show. */
+    fun code(): OneTimeCodeSettings? {
+        val draft = draft ?: return null
+        return draft.codeLink?.let(::readOneTimeCode) ?: storedCode.takeIf { draft.codeFields.isNotEmpty() }
+    }
+
+    /** Stores [code] with a key as typed; the key it came with stays valid however short. */
+    fun changeCode(code: OneTimeCodeSettings, key: String) {
+        if (key == code.key && code == code()) return
+        storeCode { if (key == code.key) code else code.copy(key = readOneTimeCode(key).key) }
+    }
+
+    private fun storeCode(code: () -> OneTimeCodeSettings) {
         try {
-            oneTimeCodeSetup(link)
+            val link = oneTimeCodeLink(code())
             update { it.copy(codeLink = link) }
         } catch (_: VaultException.Unsupported) {
             app.problem = Words(R.string.link_unsupported)
@@ -150,7 +177,6 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
         working = true
         // A new entry starts empty; the user name filled in for it is a change too.
         val changes = new.changes(if (entryId == null) EntryDraft() else original)
-        val link = new.codeLink
         var created: String? = null
         var isStale = false
         scope.launch {
@@ -159,13 +185,11 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
                 if (entryId != null) {
                     // A merge may have changed the entry since the form opened. Never write over that unseen.
                     val current = read(vault, entryId)
-                    isStale = new.touched(original).any { current.value(it) != original.value(it) }
+                    isStale = new.touched(original).any { current.value(it) != original.value(it) } ||
+                        (new.changesCode(original) && codeOf(vault, entryId) != storedCode)
                     if (isStale) throw ChangedElsewhere()
                 }
-                buildList {
-                    if (changes.isNotEmpty()) add(Command.EditEntry(id, changes))
-                    if (link != null) add(Command.SetUpOneTimeCode(null, id, link))
-                }
+                if (changes.isEmpty()) emptyList() else listOf(Command.EditEntry(id, changes))
             }
             working = false
             if (done) {

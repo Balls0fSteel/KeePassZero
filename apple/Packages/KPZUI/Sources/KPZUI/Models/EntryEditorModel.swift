@@ -63,12 +63,17 @@ public struct EntryDraft: Sendable, Equatable {
     public var customIconID: String?
     public var fields: [CustomFieldDraft] = []
     public var attachments: [AttachmentDraft] = []
+    /// The one-time code; nil for none.
+    public var code: OneTimeCodeDraft?
+    /// The passkey; nil for none. It can be removed here, not changed.
+    public var passkey: PasskeySummary?
 
     public init(
         title: String = "", userName: String = "", password: String = "", url: String = "",
         notes: String = "", tagsText: String = "", expires: Date? = nil, iconID: Int = 0,
         customIconID: String? = nil, fields: [CustomFieldDraft] = [],
-        attachments: [AttachmentDraft] = []
+        attachments: [AttachmentDraft] = [], code: OneTimeCodeDraft? = nil,
+        passkey: PasskeySummary? = nil
     ) {
         self.title = title
         self.userName = userName
@@ -81,6 +86,8 @@ public struct EntryDraft: Sendable, Equatable {
         self.customIconID = customIconID
         self.fields = fields
         self.attachments = attachments
+        self.code = code
+        self.passkey = passkey
     }
 
     /// The tags as a list: split at commas and semicolons, trimmed, empty ones left out.
@@ -103,6 +110,8 @@ public enum FieldProblem: Sendable, Equatable {
     case duplicateName
     /// Title, UserName, Password, URL and Notes are the standard fields.
     case reservedName
+    /// A name KeePass apps use for one-time codes or passkeys.
+    case managedName
 }
 
 /// Draft of one entry in the editor.
@@ -190,7 +199,12 @@ public final class EntryEditorModel {
             if let value = field.value { return value }
             return try vault.revealString(id: id, field: field.name)
         }
+        draft.code = try OneTimeCodeDraft.load(entry, vault: vault)
+        draft.passkey = PasskeySummary(entry)
         for field in entry.fields {
+            // Shown and changed as one thing, not field by field.
+            if draft.code != nil, ManagedField.isCode(field.name) { continue }
+            if draft.passkey != nil, ManagedField.isPasskey(field.name) { continue }
             switch field.name {
             case "Title": draft.title = try value(field)
             case "UserName": draft.userName = try value(field)
@@ -226,14 +240,22 @@ public final class EntryEditorModel {
         guard let field = draft.fields.first(where: { $0.id == id }) else { return nil }
         if field.name.isEmpty { return .emptyName }
         if Self.standardNames.contains(field.name) { return .reservedName }
+        // A leftover of a code or passkey, already in the entry, may stay as it is.
+        if ManagedField.isCode(field.name) || ManagedField.isPasskey(field.name),
+            !original.fields.contains(where: { $0.name == field.name })
+        {
+            return .managedName
+        }
         if draft.fields.contains(where: { $0.id != id && $0.name == field.name }) {
             return .duplicateName
         }
         return nil
     }
 
-    /// No field has a problem.
-    public var isValid: Bool { draft.fields.allSatisfy { problem(for: $0.id) == nil } }
+    /// Neither a field nor the one-time code has a problem.
+    public var isValid: Bool {
+        draft.code?.problem == nil && draft.fields.allSatisfy { problem(for: $0.id) == nil }
+    }
 
     public private(set) var importingFiles = false
     public var canSave: Bool { !isClosed && !importingFiles && isValid }
@@ -286,6 +308,28 @@ public final class EntryEditorModel {
         }
         return false
     }
+
+    // MARK: One-time code and passkey
+
+    /// Starts a new code, in place of one the entry may have.
+    public func addOneTimeCode() { draft.code = OneTimeCodeDraft(replaces: original.code != nil) }
+
+    /// Takes a typed, pasted or scanned setup key or link.
+    public func enterOneTimeCode(_ text: String) {
+        guard !isClosed else { return }
+        var code = draft.code.flatMap { $0.isUnreadable ? nil : $0 } ?? OneTimeCodeDraft(replaces: original.code != nil)
+        code.enter(text)
+        draft.code = code
+    }
+
+    /// Saving takes the entry's code away.
+    public var removesOneTimeCode: Bool { original.code != nil && draft.code == nil }
+
+    /// The entry had a passkey when the editor opened.
+    public var hadPasskey: Bool { original.passkey != nil }
+
+    /// Takes back removing the passkey.
+    public func keepPasskey() { draft.passkey = original.passkey }
 
     // MARK: Attachments
 
@@ -412,6 +456,9 @@ public final class EntryEditorModel {
             }
             out.append(.setField(name: field.name, value: field.value, protect: field.isProtected))
         }
+
+        if let edit = OneTimeCodeDraft.edit(from: original.code, to: draft.code) { out.append(edit) }
+        if original.passkey != nil, draft.passkey == nil { out.append(.removePasskey) }
 
         let kept = Set(draft.attachments.map(\.name))
         for item in original.attachments where !kept.contains(item.name) {

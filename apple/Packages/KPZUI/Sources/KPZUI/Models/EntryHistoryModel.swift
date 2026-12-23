@@ -101,10 +101,10 @@ public final class EntryHistoryModel: Identifiable {
         guard let vault = editor?.vault,
             let comparison = try? vault.compareHistory(id: entryID, index: index)
         else { return }
-        let current = EntryDetailModel.rows(comparison.current.fields, includeTitle: true)
+        let current = EntryDetailModel.rows(comparison.current.fields, history: true)
         let byName = Dictionary(current.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let changed = Set(comparison.changedFields)
-        var previous = EntryDetailModel.rows(comparison.previous.fields, includeTitle: true)
+        var previous = EntryDetailModel.rows(comparison.previous.fields, history: true)
         let oldNames = Set(previous.map(\.id))
         addedFields = current.filter { !oldNames.contains($0.id) }
         for i in previous.indices {
