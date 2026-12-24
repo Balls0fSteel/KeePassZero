@@ -70,11 +70,17 @@ pub trait HardwareKey: Send + Sync {
 }
 
 /// The device as `kpz_hwkey` sees it.
-pub(crate) struct Device(pub(crate) Arc<dyn HardwareKey>);
+///
+/// The flag says that the device was seen to be the right one. Any error clears it: the
+/// device may have been unplugged, and another one may answer next.
+pub(crate) struct Device(pub(crate) Arc<dyn HardwareKey>, pub(crate) Arc<AtomicBool>);
 
 impl ChallengeResponse for Device {
     fn respond(&self, challenge: &[u8]) -> Result<Response, HwKeyError> {
-        let mut bytes = self.0.respond(challenge.to_vec())?;
+        let mut bytes = self
+            .0
+            .respond(challenge.to_vec())
+            .inspect_err(|_| self.1.store(false, Ordering::SeqCst))?;
         let response = Response::from_bytes(&bytes);
         wipe(&mut bytes);
         response
@@ -90,7 +96,9 @@ impl ChallengeResponse for Device {
 ///
 /// Reports are exactly 8 bytes (7 data bytes and a flag byte) without any report ID: if
 /// the platform's API needs a leading ID byte (Windows: a 0 byte), adding and removing it
-/// is the platform's job. Calls may block briefly. A vanished device is `NoDevice`.
+/// is the platform's job. Calls may block briefly. A vanished device is `NoDevice`, also when
+/// a key is attached again by then: only the next call may use that one. The vault then asks
+/// once more and checks that it is the same key.
 /// Implementations must not keep or log reports (they carry challenge and response).
 #[uniffi::export(with_foreign)]
 pub trait HidReports: Send + Sync {

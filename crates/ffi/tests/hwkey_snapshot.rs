@@ -131,14 +131,17 @@ fn titles(v: &Vault) -> usize {
 }
 
 /// A device whose slot secret can be exchanged: another key plugged into the same port.
-struct Swappable(std::sync::Mutex<SoftwareKey>);
+struct Swappable(std::sync::Mutex<Option<SoftwareKey>>);
 
 impl Swappable {
     fn new(secret: &[u8]) -> Arc<Self> {
-        Arc::new(Swappable(std::sync::Mutex::new(SoftwareKey::new(secret))))
+        Arc::new(Swappable(std::sync::Mutex::new(Some(SoftwareKey::new(secret)))))
     }
     fn swap_to(&self, secret: &[u8]) {
-        *self.0.lock().unwrap() = SoftwareKey::new(secret);
+        *self.0.lock().unwrap() = Some(SoftwareKey::new(secret));
+    }
+    fn unplug(&self) {
+        *self.0.lock().unwrap() = None;
     }
 }
 
@@ -148,6 +151,8 @@ impl HardwareKey for Swappable {
             .0
             .lock()
             .unwrap()
+            .as_ref()
+            .ok_or(HardwareKeyError::NoDevice)?
             .respond(&challenge)
             .map_err(|_| HardwareKeyError::Failed)?;
         Ok(r.as_bytes().to_vec())
@@ -291,6 +296,39 @@ fn a_mismatching_device_is_refused_on_a_snapshot_like_on_the_source() {
     );
     swap.swap_to(SECRET);
     assert_eq!(titles(&open(&save(&snap).unwrap(), "pw", &dev).unwrap()), 1);
+}
+
+/// A desktop save asks through a snapshot and drops it when it fails. The error must still
+/// count for the next try, else that one re-keys the file to the other device.
+#[test]
+fn a_device_swapped_after_a_save_is_refused_on_every_try() {
+    let bytes = save(&new_vault(&Fake::new(SECRET))).unwrap();
+    let swap = Swappable::new(SECRET);
+    let d: Arc<dyn HardwareKey> = swap.clone();
+    let v = Vault::open_with_hardware_key(bytes, password("pw"), d.clone(), None).unwrap();
+    let saved = v.edit_snapshot().unwrap();
+    save(&saved).unwrap();
+    let theirs = save(&saved.edit_snapshot().unwrap()).unwrap();
+
+    // Whatever call meets the unplugged device: a save, a merge, a key change.
+    let save_once = |v: &Vault| v.save(SaveOptions::default(), None).map(|_| ());
+    type Call<'a> = &'a dyn Fn(&Vault) -> Result<(), VaultError>;
+    let calls: [Call; 3] = [
+        &|v| save_once(v),
+        &|v| v.merged_for_save(&theirs, NOW).map(|_| ()),
+        &|v| v.change_credentials_with_hardware_key(password("new"), Some(d.clone()), NOW),
+    ];
+    for call in calls {
+        save_once(&saved.edit_snapshot().unwrap()).unwrap();
+        swap.unplug();
+        assert!(call(&saved.edit_snapshot().unwrap()).is_err());
+        swap.swap_to(b"another-slot-secret");
+        for _ in 0..2 {
+            let tried = save_once(&saved.edit_snapshot().unwrap());
+            assert_eq!(tried, Err(VaultError::HardwareKeyMismatch));
+        }
+        swap.swap_to(SECRET);
+    }
 }
 
 #[test]

@@ -452,8 +452,11 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   and response and, before the first save of the session and after any device error, asks the
   device that challenge again. A different answer is `VaultError.hardwareKeyMismatch` and
   nothing is written. A database created in the session takes its proof from its first save.
-  Limit: a device swapped between two saves with no error in between is not noticed until the
-  next session or error; a touch-required key asks one extra touch before the first save.
+  The error counts for the session and all its save snapshots, whichever of them met it, so a
+  refused save is refused again on the next try. Limit: a device swapped between two saves
+  with no error in between is not noticed until the next session or error. The transports keep
+  the device open, so that taking it out is such an error; they must report it even when a key
+  is attached again. A touch-required key asks one extra touch before the first save.
 - **Locking with unsaved edits (R1).** The encrypted recovery copy of unsaved edits must not
   need the key: `save` with `renew_kdf_seed: false` on a hardware-key session reuses the
   transformed key and stored composite of the current KDF (the seed of the file as read or of

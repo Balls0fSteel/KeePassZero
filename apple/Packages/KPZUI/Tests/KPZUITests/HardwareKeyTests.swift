@@ -390,7 +390,7 @@ private final class ScriptedReports: HIDFeatureReports {
         #expect(throws: expected) { _ = try adapter.getFeature() }
         #expect(flag.value == denied)
     }
-    #expect(opened.withLock { $0 } == 4)  // once per adapter, at the first report
+    #expect(opened.withLock { $0 } == 8)  // again after each error: the key may be back
 
     // A failing open maps the same way and sets the flag.
     let flag = DeniedFlag()

@@ -207,12 +207,19 @@ final class HIDReportsAdapter: HidReports {
 
     func setFeature(report: Data) throws {
         let reports = try current()
-        do { try reports.setFeature([UInt8](report)) } catch { throw map(error) }
+        do { try reports.setFeature([UInt8](report)) } catch { throw failed(error) }
     }
 
     func getFeature() throws -> Data {
         let reports = try current()
-        do { return Data(try reports.getFeature()) } catch { throw map(error) }
+        do { return Data(try reports.getFeature()) } catch { throw failed(error) }
+    }
+
+    /// A session is of no use after an error: the key may have been taken out. The next
+    /// report opens a new one, and the vault then checks that it is the same key.
+    private func failed(_ error: any Error) -> HardwareKeyError {
+        close()
+        return map(error)
     }
 
     /// Closes the underlying HID session; a later report opens a new one.
@@ -340,7 +347,9 @@ public final class HardwareKeyService {
         let hid = hid
         let adapter = HIDReportsAdapter(denied: denied) {
             let attached = hid.attachedKeys()
-            let chosen = keyID.map { id in attached.first { $0.id == id } } ?? attached.first
+            // A key that was taken out and put back has another ID.
+            let same = attached.first { $0.id == keyID }
+            let chosen = same ?? (keyID == nil || attached.count == 1 ? attached.first : nil)
             guard let chosen else { throw HIDKeyError.noDevice }
             return try hid.open(chosen)
         }

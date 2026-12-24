@@ -22,6 +22,8 @@
 //! Key material (composite key, transformed keys) lives in a page locked in RAM where the
 //! system allows ([`crate::locked`]).
 
+use kpz_hwkey::HwKeyError;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use kpz_kdbx::crypto::kdf::Kdf;
@@ -57,8 +59,10 @@ struct HwState {
     /// different or non-deterministic device cannot silently re-key the file. `None` for a
     /// database created in this session until its first save.
     proof: Option<Arc<kpz_hwkey::OpenProof>>,
-    /// The proof has been checked (or just made) and no device error happened since.
-    proof_checked: bool,
+    /// The proof has been checked (or just made) and no device error happened since. Shared
+    /// with the snapshots, because a desktop save asks through one and then drops it: after
+    /// an error there, the next save (from this vault again) has to check too.
+    proof_checked: Arc<AtomicBool>,
 }
 
 /// The hashed password and key-file parts of `credentials`, in composition order.
@@ -153,7 +157,7 @@ impl State {
             device,
             parts: parts.len().min(2),
             composite_fp,
-            proof_checked: false,
+            proof_checked: Arc::default(),
             proof,
         });
     }
@@ -193,7 +197,7 @@ impl State {
             parts: h.parts,
             composite_fp: h.composite_fp,
             proof: h.proof.clone(),
-            proof_checked: h.proof_checked,
+            proof_checked: h.proof_checked.clone(),
         });
     }
 
@@ -495,19 +499,27 @@ impl Vault {
     #[allow(clippy::type_complexity)]
     fn key_for(&self, bytes: &[u8]) -> Result<(CompositeKey, Vec<([u8; 32], Key32)>, u64), VaultError> {
         let (hw, composite, cached, epoch) = self.with(|s| {
-            let hw =
-                s.hw.as_ref()
-                    .map(|h| (h.device.clone(), s.hw_base(), h.composite_fp));
+            let hw = s.hw.as_ref().map(|h| {
+                (
+                    h.device.clone(),
+                    h.proof_checked.clone(),
+                    s.hw_base(),
+                    h.composite_fp,
+                )
+            });
             Ok((hw, s.composite(), s.cached(), s.key_epoch))
         })?;
         let key = match hw {
             None => composite,
-            Some((device, base, fp)) => {
+            Some((device, checked, base, fp)) => {
                 let header = kpz_kdbx::read_header(bytes)?;
                 if Some(header.kdf.fingerprint()) == fp {
                     composite
                 } else {
-                    kpz_hwkey::unlock_key_for_header(&base, &header, &Device(device))
+                    let device = Device(device, checked);
+                    let ask = || kpz_hwkey::unlock_key_for_header(&base, &header, &device);
+                    ask()
+                        .or_else(|e| if e == HwKeyError::NoDevice { ask() } else { Err(e) })
                         .map_err(|e| self.stopped(e.into()))?
                 }
             }
@@ -537,11 +549,19 @@ impl Vault {
         options: &SaveOptions,
         token: &kpz_kdbx::CancelToken,
     ) -> Result<Vec<u8>, VaultError> {
+        // The first ask after the key was taken out and put back fails, because its connection
+        // is gone. So a missing key is asked for once more, now with the check of the proof.
+        let mut again = true;
         for _ in 0..SAVE_ATTEMPTS {
-            let (base, device, kdf, epoch, to_check, reuse) = self.with(|s| {
+            let (base, device, checked, kdf, epoch, to_check, reuse) = self.with(|s| {
                 s.vault.check_savable(options.allow_upgrade)?;
                 let hw = s.hw.as_ref().ok_or(VaultError::Internal)?;
-                let to_check = if hw.proof_checked { None } else { hw.proof.clone() };
+                let checked = hw.proof_checked.clone();
+                let to_check = if checked.load(Ordering::SeqCst) {
+                    None
+                } else {
+                    hw.proof.clone()
+                };
                 let mut kdf = s.vault.header().kdf.clone();
                 // The header holds the base settings; the seed that is current is the one
                 // of the last save or read (`composite_fp`). Settings edited since (another
@@ -568,7 +588,15 @@ impl Vault {
                     kdf = same;
                     key
                 });
-                Ok((s.hw_base(), hw.device.clone(), kdf, s.key_epoch, to_check, reuse))
+                Ok((
+                    s.hw_base(),
+                    hw.device.clone(),
+                    checked,
+                    kdf,
+                    s.key_epoch,
+                    to_check,
+                    reuse,
+                ))
             })?;
             if let Some(key) = reuse {
                 kdf.check()?;
@@ -593,32 +621,22 @@ impl Vault {
             // Before the first save of the session, and after any device error: the device
             // must repeat its open-time answer, else a save would re-key the file (outside
             // the lock: a touch may be awaited).
-            let device = Device(device);
+            let device = Device(device, checked.clone());
             if let Some(proof) = to_check {
                 if let Err(e) = proof.check(&device) {
+                    if e == HwKeyError::NoDevice && std::mem::take(&mut again) {
+                        continue;
+                    }
                     return Err(self.stopped(e.into()));
                 }
-                self.with_mut(|s| {
-                    if let Some(h) = &mut s.hw {
-                        h.proof_checked = true;
-                    }
-                    Ok(())
-                })?;
+                checked.store(true, Ordering::SeqCst);
             }
             // Outside the lock: the device may wait for a touch, and the KDF runs.
             let keys =
                 match kpz_hwkey::prepare_save(&base, &kdf, options.renew_kdf_seed, &device, Some(token)) {
                     Ok(k) => k,
-                    Err(e) => {
-                        // Whatever went wrong with the device, ask the proof again next time.
-                        let _ = self.with_mut(|s| {
-                            if let Some(h) = &mut s.hw {
-                                h.proof_checked = false;
-                            }
-                            Ok(())
-                        });
-                        return Err(self.stopped(e.into()));
-                    }
+                    Err(HwKeyError::NoDevice) if std::mem::take(&mut again) => continue,
+                    Err(e) => return Err(self.stopped(e.into())),
                 };
             drop(base);
             let saved = self.with_mut(|s| {
@@ -636,7 +654,7 @@ impl Vault {
                         // A database created in this session: this save's answer is the proof.
                         h.proof = Some(Arc::new(keys.proof));
                     }
-                    h.proof_checked = true;
+                    h.proof_checked.store(true, Ordering::SeqCst);
                 }
                 Ok(Some(bytes))
             })?;
@@ -854,7 +872,8 @@ impl Vault {
         drop(credentials);
         let base = base_key(&parts);
         let header = kpz_kdbx::read_header(&bytes)?;
-        let (key, proof) = kpz_hwkey::unlock_key_with_proof(&base, &header, &Device(device.clone()))?;
+        let (key, proof) =
+            kpz_hwkey::unlock_key_with_proof(&base, &header, &Device(device.clone(), Arc::default()))?;
         drop(base);
         let cancel = cancel.as_deref().map(|c| &c.0);
         let opened = kpz_core::Vault::open_with_cache(&bytes, &key, &[], cancel)?;
@@ -939,11 +958,18 @@ impl Vault {
             });
         };
         let base = base_key(&parts);
+        let mut again = true;
         for _ in 0..SAVE_ATTEMPTS {
             let (header, epoch) = self.with(|s| Ok((s.vault.header().clone(), s.key_epoch)))?;
+            // An error of this device also makes the present one prove itself again: they can
+            // be one.
+            let checked = self.with(|s| Ok(s.hw.as_ref().map(|h| h.proof_checked.clone())))?;
             // Outside the lock: the device may wait for a touch.
-            let (_, proof) = kpz_hwkey::unlock_key_with_proof(&base, &header, &Device(device.clone()))
-                .map_err(|e| self.stopped(e.into()))?;
+            let asked = Device(device.clone(), checked.unwrap_or_default());
+            let (_, proof) = match kpz_hwkey::unlock_key_with_proof(&base, &header, &asked) {
+                Err(HwKeyError::NoDevice) if std::mem::take(&mut again) => continue,
+                answer => answer.map_err(|e| self.stopped(e.into()))?,
+            };
             let proof = Arc::new(proof);
             let done = self.with_mut(|s| {
                 if s.key_epoch != epoch {
@@ -956,7 +982,7 @@ impl Vault {
                 s.set_hw(device.clone(), &parts, None, Some(proof.clone()));
                 if let Some(h) = &mut s.hw {
                     // Just answered: the first save need not repeat the open-time check.
-                    h.proof_checked = true;
+                    h.proof_checked.store(true, Ordering::SeqCst);
                 }
                 s.history.clear();
                 s.revision = s.revision.saturating_add(1);

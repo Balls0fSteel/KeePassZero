@@ -213,16 +213,17 @@ impl Reopening {
         self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// A handle after `stale` failed with `NoDevice`: the one another caller already made,
-    /// else a new one.
-    fn fresh(&self, stale: &Arc<dyn HidReports>) -> Result<Arc<dyn HidReports>, HardwareKeyError> {
+    /// After `stale` failed with `NoDevice`: a new handle for the next call, unless another
+    /// caller made it. This call still fails, so that the vault checks which key it is now;
+    /// the path does not tell.
+    fn renew(&self, stale: &Arc<dyn HidReports>) -> HardwareKeyError {
         let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
-        if !Arc::ptr_eq(&current, stale) {
-            return Ok(current.clone());
+        if Arc::ptr_eq(&current, stale)
+            && let Ok(fresh) = (self.reopen)()
+        {
+            *current = fresh;
         }
-        let fresh = (self.reopen)()?;
-        *current = fresh.clone();
-        Ok(fresh)
+        HardwareKeyError::NoDevice
     }
 }
 
@@ -231,7 +232,7 @@ impl HidReports for Reopening {
         let report = zeroize::Zeroizing::new(report);
         let handle = self.handle();
         match handle.set_feature(report.to_vec()) {
-            Err(HardwareKeyError::NoDevice) => self.fresh(&handle)?.set_feature(report.to_vec()),
+            Err(HardwareKeyError::NoDevice) => Err(self.renew(&handle)),
             other => other,
         }
     }
@@ -239,7 +240,7 @@ impl HidReports for Reopening {
     fn get_feature(&self) -> Result<Vec<u8>, HardwareKeyError> {
         let handle = self.handle();
         match handle.get_feature() {
-            Err(HardwareKeyError::NoDevice) => self.fresh(&handle)?.get_feature(),
+            Err(HardwareKeyError::NoDevice) => Err(self.renew(&handle)),
             other => other,
         }
     }
@@ -1024,8 +1025,10 @@ mod tests {
         let key = Key::open(&OneBus(reopening.clone()), "any", 2)
             .map_err(|e| e.to_owned())
             .unwrap();
-        // The first exchange goes through the dead handle, reopens once and answers.
-        let response = kpz_ffi::HardwareKey::respond(key.device.as_ref(), vec![7u8; 32]);
+        // The first exchange goes through the dead handle and says so; the next one answers.
+        let ask = || kpz_ffi::HardwareKey::respond(key.device.as_ref(), vec![7u8; 32]);
+        assert_eq!(ask(), Err(HardwareKeyError::NoDevice));
+        let response = ask();
         assert_eq!(response.map(|r| r.len()), Ok(20));
         assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 1);
         // The dead handle was tried once; later exchanges do not reopen again.
