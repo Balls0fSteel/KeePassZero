@@ -437,6 +437,7 @@ public final class DatabaseEditor {
                     },
                     backups: policy, watcher: watcher)
                 identity = newIdentity
+                try? vault.fileWritten()
                 savedRevision = revision
                 hasUnsavedChanges = currentRevision != savedRevision
                 lastFailure = nil
@@ -707,6 +708,7 @@ public final class DatabaseEditor {
             let vault = self.vault
             let now = self.services.now()
             let pending = self.keptChanges
+            var otherKey: [BackupItem] = []
             for item in pending.reversed() {
                 do {
                     let data = try store.restore(item, key: key)
@@ -715,21 +717,22 @@ public final class DatabaseEditor {
                     }
                     if report.changed { self.lastMerge = report }
                 } catch VaultError.WrongKey {
-                    self.changed()
-                    _ = self.fail(.keptWithOtherKey)
-                    return
+                    otherKey.append(item)  // stays; the others may still open
                 } catch {
                     self.changed()
                     _ = self.fail(.cannotMerge)
                     return
                 }
             }
-            self.localEdits += 1  // merged-in edits are this side's: they must be written
-            self.changed()
-            if await self.runSave() {
-                for item in pending { try? store.remove(item, key: key) }
+            let merged = pending.filter { !otherKey.contains($0) }
+            if !merged.isEmpty {
+                self.localEdits += 1  // merged-in edits are this side's: they must be written
+                self.changed()
+                guard await self.runSave() else { return }
+                for item in merged { try? store.remove(item, key: key) }
                 self.findKeptChanges()
             }
+            if !otherKey.isEmpty { _ = self.fail(.keptWithOtherKey) }
         }
     }
 

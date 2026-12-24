@@ -461,8 +461,9 @@ fn onepassword_items_with_their_login_in_sections_can_be_filled() {
 #[test]
 fn unknown_csv_columns_that_sound_secret_are_protected() {
     let v = imported(
-        b"name,password,cvc,Card Number,pin,shipping,Recovery code\n\
-          Card,p,123,4111,9999,home,abc,extra\n",
+        b"name,password,cvc,Card Number,pin,shipping,Recovery code,custom_fields\n\
+          Card,p,123,4111,9999,home,abc,[x],extra\n\
+          Other,p,,,,,,[],\n",
     );
     let e = v.entry(&id(&v, "Card")).unwrap();
     for (name, value, protected) in [
@@ -471,11 +472,18 @@ fn unknown_csv_columns_that_sound_secret_are_protected() {
         ("pin", "9999", true),
         ("shipping", "home", false),
         ("Recovery code", "abc", true),
-        ("Column 8", "extra", true),
+        ("custom_fields", "[x]", true),
+        ("Column 9", "extra", true),
     ] {
         assert_eq!(get(&v, "Card", name).as_deref(), Some(value), "{name}");
         assert_eq!(e.field(name).unwrap().is_protected(), protected, "{name}");
     }
+    assert!(
+        v.entry(&id(&v, "Other"))
+            .unwrap()
+            .field("custom_fields")
+            .is_none()
+    );
 }
 
 #[test]

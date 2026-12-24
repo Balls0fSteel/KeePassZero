@@ -71,6 +71,20 @@ private func fill(_ model: ChangeMasterKeyModel, _ password: String) {
     await again.mergeKeptChanges()
     #expect(again.lastFailure == .keptWithOtherKey)
     #expect(again.keptChanges.count == 1, "the kept copy stays")
+
+    // It does not stand in the way of a copy that this key opens.
+    let group = try #require(try again.vault.groups().first).id
+    _ = try again.apply(.addGroup(parentId: group, name: "Kept"))
+    try FileManager.default.removeItem(at: url)
+    #expect(await session.lockSavingFirst())
+    try original.write(to: url)
+    await session.unlock(password: fastPassword, keyFile: nil)
+    let third = try #require(session.editor)
+    #expect(third.keptChanges.count == 2)
+    await third.mergeKeptChanges()
+    #expect(try third.vault.groups().contains { $0.name == "Kept" })
+    #expect(third.lastFailure == .keptWithOtherKey)
+    #expect(third.keptChanges.count == 1)
     session.lock()
 }
 
@@ -109,6 +123,13 @@ private func fill(_ model: ChangeMasterKeyModel, _ password: String) {
     session.unlockForm.password = "demo-c"
     await session.unlock()
     #expect(session.state == .unlocked)
+
+    // Nothing was remembered, so a key file is not remembered unasked.
+    model = ChangeMasterKeyModel(editor: session.editor)
+    fill(model, "demo-d")
+    model.form.keyFileURL = first
+    #expect(await model.apply())
+    #expect(session.keyFileBookmark == nil)
     session.lock()
 }
 

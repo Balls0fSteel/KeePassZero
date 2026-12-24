@@ -40,8 +40,8 @@ pub(crate) enum Slot {
     /// composite key without the device's response.
     BaseA = 3,
     BaseB = 4,
-    /// The composite key from before a credential change, until a save with the new one is
-    /// verified: the file on disk still opens with it.
+    /// The composite key from before a credential change, until the file is replaced
+    /// (`Vault::file_written`): the file on disk still opens with it.
     Old = 5,
 }
 

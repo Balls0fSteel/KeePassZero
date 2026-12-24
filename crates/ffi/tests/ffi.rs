@@ -425,15 +425,24 @@ fn a_waiting_key_change_merges_a_file_with_the_old_key() {
     let report = mine.reconcile_file(their_bytes.clone(), NOW).unwrap();
     assert_eq!(report.entries_added, 1);
 
+    // Good bytes are not a replaced file: another version may come first, more than once,
+    // and the key may change again.
+    let saved = mine.save(SaveOptions::default(), None).unwrap();
+    mine.verify_saved(saved, None).unwrap();
+    mine.reconcile_file(their_bytes.clone(), NOW).unwrap();
+    change("third new");
+    mine.reconcile_file(their_bytes.clone(), NOW).unwrap();
+
     // Once the new key is in the file, the old one is forgotten.
     let saved = mine.save(SaveOptions::default(), None).unwrap();
     mine.verify_saved(saved.clone(), None).unwrap();
+    mine.file_written().unwrap();
     assert_eq!(
         mine.reconcile_file(their_bytes, NOW).unwrap_err(),
         VaultError::WrongKey
     );
     assert!(!mine.reconcile_file(saved.clone(), NOW).unwrap().changed);
-    Vault::open(saved, password("second new"), None).unwrap();
+    Vault::open(saved, password("third new"), None).unwrap();
 }
 
 #[test]

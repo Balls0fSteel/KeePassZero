@@ -313,6 +313,16 @@ class SaveTest {
         assertTrue(waiting().isEmpty())
     }
 
+    @Test
+    fun newCredentialsMergeAVersionWithTheOldOnes() = runBlocking {
+        val session = bench.open(file.uri)
+        file.bytes = changedElsewhere(file.bytes, "Theirs")
+        val change = session.edit { listOf(Command.ChangeCredentials(Credentials("newpass".toByteArray(), null))) }
+        assertEquals(SaveOutcome.Saved(merged = true), change.save)
+        assertTrue("Theirs" in titles(file.bytes, "newpass"))
+        assertTrue(waiting().isEmpty())
+    }
+
     // Changed elsewhere
 
     @Test

@@ -623,7 +623,7 @@ public final class DatabaseSession: Identifiable {
                 // A changed key (added, replaced, removed) is what the next unlock needs.
                 self.services.settings.setHardwareKeySlot(self.activeDevice?.slot, for: self.id)
                 // So is a changed key file; the old one would refuse the right password.
-                self.updateKeyFileBookmark(keyFile: self.editor?.newKeyFile, remember: true)
+                self.updateKeyFileBookmark(keyFile: self.editor?.newKeyFile, remember: self.keyFileBookmark != nil)
             }
             self.storeQuickUnlockMaterial(vault)
             Task { await self.refreshIdentities() }

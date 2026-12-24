@@ -293,6 +293,7 @@ internal class DatabaseSession(
 
     private fun saved(material: ByteArray?) {
         val written = own ?: return
+        vault.fileWritten()
         savedRevision = written.revision
         headerChanged = false
         own = null

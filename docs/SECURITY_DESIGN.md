@@ -64,8 +64,8 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   its own (16 KiB, aligned), locked with `mlock` where the system allows (a failure is
   ignored) and wiped before it is unlocked on drop (`crates/ffi/src/locked.rs`, the only
   crate with `unsafe`). Short-lived copies made during an open or save are wiped but not
-  locked. After a change of the master key, the previous composite key stays in that page until a
-  save with the new one is verified: the file on disk still opens with it, and a copy changed elsewhere must merge.
+  locked. After a change of the master key, the previous composite key stays in that page until the
+  file is replaced with a verified save under the new one: the file on disk still opens with it, and a copy changed elsewhere must merge.
 - Across the FFI, snapshots carry no secret values (D7); URLs in snapshots lose the
   password part of their user info. A revealed secret, a generated password and the
   text passed to the strength estimate cross as bytes (Swift `Data`) and are held as

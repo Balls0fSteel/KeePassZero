@@ -97,6 +97,10 @@ pub(crate) struct State {
     pending_kdf: Option<Kdf>,
     /// The `Old` key is set (never for a database that had a hardware key).
     has_old_key: bool,
+    /// The composite key opens the file on disk, not only bytes that were verified.
+    key_in_file: bool,
+    /// The key epoch of the bytes `verify_saved` accepted last.
+    verified_epoch: Option<u64>,
     /// The composite key is known to give the `File` key. Not after a quick unlock that
     /// skipped the KDF: the first save then checks it before it writes anything.
     composite_checked: bool,
@@ -123,6 +127,8 @@ impl State {
             file_kdf: None,
             pending_kdf: None,
             has_old_key: false,
+            key_in_file: false,
+            verified_epoch: None,
             composite_checked: true,
             key_epoch: 0,
             revision: 0,
@@ -156,8 +162,9 @@ impl State {
     /// until a save is verified. The caller has checked everything that can fail.
     fn adopt_key(&mut self, key: &CompositeKey, now: kpz_core::Timestamp) {
         self.vault.credentials_changed(now);
-        // A second change before a save keeps the first old key: that one opens the file.
-        if self.file_kdf.is_some() && self.hw.is_none() {
+        // A second change before the file is replaced keeps the first old key: that one
+        // opens the file.
+        if std::mem::take(&mut self.key_in_file) && self.hw.is_none() {
             let old = self.keys.get(Slot::Composite);
             self.keys.set(Slot::Old, &old);
             self.has_old_key = true;
@@ -205,6 +212,7 @@ impl State {
         s.keys.set(Slot::File, opened.key.transformed());
         s.file_kdf = Some(opened.key.kdf().clone());
         s.composite_checked = opened.kdf_ran;
+        s.key_in_file = true;
         s
     }
 
@@ -1413,8 +1421,7 @@ impl Vault {
             s.file_kdf = Some(opened.key.kdf().clone());
             s.pending_kdf = None;
             s.keys.clear(Slot::Pending);
-            s.keys.clear(Slot::Old);
-            s.has_old_key = false;
+            s.verified_epoch = Some(s.key_epoch);
             if opened.kdf_ran {
                 s.composite_checked = true;
             }
@@ -1443,6 +1450,21 @@ impl Vault {
     /// A file watcher may only reconcile copies of this same database.
     pub fn reconcile_file(&self, bytes: Vec<u8>, now_unix: i64) -> Result<MergeReport, VaultError> {
         self.merge_copy(bytes, None, now_unix, None, true)
+    }
+
+    /// The app replaced the file with the bytes `verify_saved` accepted last. Not for a copy
+    /// kept beside it. Until then a changed master key is not in the file, and merging a copy
+    /// with the old key still works.
+    pub fn file_written(&self) -> Result<(), VaultError> {
+        self.with_mut(|s| {
+            // Changed once more meanwhile: the file has neither the old nor the current key.
+            if s.verified_epoch == Some(s.key_epoch) {
+                s.keys.clear(Slot::Old);
+                s.has_old_key = false;
+                s.key_in_file = true;
+            }
+            Ok(())
+        })
     }
 
     /// The current revision: 0 after open or create, one more per change.

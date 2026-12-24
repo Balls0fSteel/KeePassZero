@@ -33,9 +33,9 @@ private final class FakeCloud: CloudFiles {
     ) async throws -> FileIdentity {
         if inside.withLock({ $0.hangs }) { try await Task.sleep(for: .seconds(60)) }
         if let problem = inside.withLock({ $0.problem }) { throw problem }
+        try await verify(data)  // first, as the real one does
         let now = Self.snapshot(self.data)
         guard now.identity.contentDigest == expected.contentDigest else { throw PlatformError.fileChanged(now) }
-        try await verify(data)
         inside.withLock {
             $0.data = data
             $0.saves += 1
@@ -123,6 +123,25 @@ private func fixture() throws -> Data { try Data(contentsOf: fixtureURL(fastFixt
         #expect(await editor.save())
         let all = try titles(cloud.data)
         #expect(all.contains("From Elsewhere") && all.contains("From Here"))
+        session.lock()
+    }
+
+    @Test func aNewMasterKeyMergesAVersionWithTheOldOne() async throws {
+        let cloud = FakeCloud(try fixture())
+        let (_, session, _) = try await open(cloud)
+        let editor = try #require(session.editor)
+        let other = try Vault.open(bytes: cloud.data, credentials: .password(fastPassword), cancel: nil)
+        try add("From Elsewhere", to: other)
+        let theirs = try other.save(options: SaveOptions(allowUpgrade: true, renewKdfSeed: true), cancel: nil)
+        other.lock()
+        cloud.inside.withLock { $0.data = theirs }
+        let model = ChangeMasterKeyModel(editor: editor)
+        model.form.password = "demo-new-key"
+        model.form.confirmation = "demo-new-key"
+        #expect(await model.apply())
+        let now = try Vault.open(bytes: cloud.data, credentials: .password("demo-new-key"), cancel: nil)
+        #expect(try now.entries(query: "", options: SearchOptions()).contains { $0.title == "From Elsewhere" })
+        now.lock()
         session.lock()
     }
 

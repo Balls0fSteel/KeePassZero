@@ -234,6 +234,8 @@ fn sounds_secret(name: &str) -> bool {
         "cardnumber",
         "cvc",
         "cvv",
+        // Several fields in one cell, hidden ones among them.
+        "customfields",
     ]
     .iter()
     .any(|w| joined.contains(w))
@@ -321,6 +323,8 @@ pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
                     }
                 }
                 Column::Ignored => {}
+                // An empty list in JSON.
+                Column::Custom if v == "[]" => {}
                 Column::Custom => {
                     let named = names.get(i).map(|n| n.as_str().trim()).filter(|n| !n.is_empty());
                     match named {
