@@ -35,7 +35,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - **New Database…** makes one with a password, a key file or both. It can write a
   passphrase and the key file for you, and protect it with a [hardware key](#hardware-key).
   A KeePass database cannot be the key file of a new master key, because every save changes it.
-- **New Window** in the main menu opens another database beside this one.
+- **New Window** in the main menu opens another database beside this one. One database opens in one window only.
+- Minimizing a window does not lock it. Use **Ctrl+L**, or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
   The preview limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
@@ -81,6 +82,7 @@ An entry's menu also has:
 - **One-Time Code…**: paste a setup link or key, compare the new code with the website, then save.
 - **Attachments…**: add, save and remove files. A saved copy is not encrypted, but only your user can read it.
 - **History…**: see what changed since a version, show or copy its password, restore or delete it.
+  In the recycle bin and in a recovery copy it is for reading only.
 
 The main menu has:
 

@@ -113,7 +113,12 @@ fn entries(lib: &Rc<Library>) -> gtk::ListView {
             context_menu(&row, move || {
                 let (item, lib) = (item_weak.upgrade()?, weak.upgrade()?);
                 lib.selection.set_selected(item.position());
-                (!lib.recovery).then(|| entry_menu(lib.row()?.in_recycle_bin, true).into())?
+                let row = lib.row()?;
+                Some(if lib.recovery {
+                    sections(&[copy_menu(), menu(&[("History…", "history")])])
+                } else {
+                    entry_menu(row.in_recycle_bin, true)
+                })
             });
             item.set_child(Some(&row));
         }
@@ -158,14 +163,18 @@ fn sections(parts: &[gio::Menu]) -> gio::Menu {
     all
 }
 
-fn entry_menu(in_bin: bool, all: bool) -> gio::Menu {
-    let copy = menu(&[
+fn copy_menu() -> gio::Menu {
+    menu(&[
         ("Copy Username", "copy-user"),
         ("Copy Password", "copy-password"),
         ("Copy One-Time Code", "copy-code"),
         ("Copy Website", "copy-url"),
         ("Open Website", "open-url"),
-    ]);
+    ])
+}
+
+fn entry_menu(in_bin: bool, all: bool) -> gio::Menu {
+    let copy = copy_menu();
     let edit = if in_bin {
         menu(&[("Restore to…", "move"), ("Delete for Good…", "delete")])
     } else {
@@ -181,7 +190,7 @@ fn entry_menu(in_bin: bool, all: bool) -> gio::Menu {
         ("History…", "history"),
     ]);
     if in_bin {
-        sections(&[copy, edit])
+        sections(&[copy, menu(&[("History…", "history")]), edit])
     } else if all {
         sections(&[
             copy,
@@ -751,7 +760,7 @@ impl Library {
             ("favorite", live),
             ("otp", live),
             ("attachments", live),
-            ("history", live),
+            ("history", row.is_some()),
             ("copy-user", row.is_some_and(|r| r.user_name.is_some())),
             ("copy-password", row.is_some_and(|r| r.has_password)),
             ("copy-code", row.is_some_and(|r| r.has_otp)),

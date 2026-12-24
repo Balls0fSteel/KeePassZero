@@ -170,6 +170,7 @@ impl Desktop {
                     lib.status.set_text("Could not copy");
                 }
             }
+            ("history", Some(_), Some(id)) => self.history(&id),
             // The rest changes the database or shows windows that can.
             (_, Some(_), id) => {
                 let Some(lib) = self.editable() else { return };
@@ -192,7 +193,6 @@ impl Desktop {
                     ("delete", Some(id)) => self.delete_entry(&lib, id),
                     ("otp", Some(id)) => self.one_time_code(&id),
                     ("attachments", Some(id)) => self.attachments(&id),
-                    ("history", Some(id)) => self.history(&id),
                     _ => {}
                 }
             }

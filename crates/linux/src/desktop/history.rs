@@ -227,6 +227,10 @@ impl Desktop {
         let close = gtk::Button::with_label("Close");
         let restore = gtk::Button::with_label("Restore…");
         restore.add_css_class("suggested-action");
+        // To look at only: a recovery copy, or an entry in the recycle bin.
+        let live = !lib.recovery && lib.reader.vault.entry(id.into()).is_ok_and(|e| !e.in_recycle_bin);
+        delete.set_sensitive(live);
+        restore.set_sensitive(live);
         page.append(&footer(&[&delete], &[&close, &restore]));
         let win = self.dialog("Entry History", (560, 560), &page);
         let state = Rc::new(History {
@@ -364,6 +368,21 @@ pub(super) mod tests {
         assert!(
             !win.is_visible() && find::<gtk::Label>(list.upcast_ref(), &|l| !l.text().is_empty()).is_none()
         );
+        // In the recycle bin the versions can be read, not changed.
+        let path = ui.path.borrow().clone().ok_or("no path")?;
+        ui.unlock(path.clone(), SecretBytes::new(b"demopass".to_vec()));
+        until(|| ui.library.borrow().is_some());
+        ui.change(Change::Delete(id.clone()));
+        until(|| !ui.busy.get());
+        ui.history(&id);
+        let win = top(&ui)?;
+        let restore = find::<gtk::Button>(win.upcast_ref(), &|b| b.label().is_some_and(|l| l == "Restore…"));
+        assert!(restore.is_some_and(|b| !b.is_sensitive()) && show(&win)?.is_sensitive());
+        // A second window does not open the same database again.
+        let second = Desktop::with_root(app, Some(path.clone()), ui.root.clone(), None);
+        second.unlock(path, SecretBytes::new(b"demopass".to_vec()));
+        assert!(second.pending.borrow().is_none() && second.library.borrow().is_none());
+        second.window.upgrade().ok_or("no window")?.close();
         ui.window.upgrade().ok_or("no window")?.close();
         Ok(())
     }

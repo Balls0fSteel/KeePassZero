@@ -4,7 +4,7 @@ use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
 use kpz_ffi::desktop::cost;
 use kpz_ffi::{CancelToken, SecretBytes, YubiKeyOtp};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -533,8 +533,26 @@ impl Desktop {
         }
     }
 
+    /// Another window that has this database unlocked.
+    fn other_window(self: &Rc<Self>, path: &Path) -> Option<gtk::ApplicationWindow> {
+        let path = path.canonicalize().ok()?;
+        browser::windows()
+            .iter()
+            .filter(|ui| !Rc::ptr_eq(ui, self))
+            .find(|ui| {
+                let lib = ui.library.borrow();
+                lib.as_ref().is_some_and(|l| l.reader.source.path == path)
+            })
+            .and_then(|ui| ui.window.upgrade())
+    }
+
     fn unlock(self: &Rc<Self>, path: PathBuf, password: SecretBytes) {
         if self.pending.borrow().is_some() || self.library.borrow().is_some() {
+            return;
+        }
+        if let Some(win) = self.other_window(&path) {
+            win.present();
+            self.show_form("That database is already open in another window. Showing that window.");
             return;
         }
         let token = Arc::new(CancelToken::new());
