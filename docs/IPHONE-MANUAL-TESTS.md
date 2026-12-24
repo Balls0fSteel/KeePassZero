@@ -125,6 +125,8 @@ on your Mac. Never enter real credentials in the test vault.
   **Unsaved changes** copy from the home screen even if the original won't
   open. Confirm it contains your edit. Restore a known good original before
   attempting a merge. Failed merges must retain the recovery copy.
+- [ ] With recovered changes waiting, change the master key, then choose **Merge Recovered Changes**. Expect a message that
+  they need another master key. **Discard Recovered Changes…** asks first, then removes the message and the copy.
 - [ ] With Remember databases off or after forgetting a file, check **Recover
   a Backup** by date, size and short identifier. Recovery files can outlive
   their recent-list entry. A newly selected file may have a different ID.

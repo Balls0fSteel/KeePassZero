@@ -1485,7 +1485,7 @@
     "Add to Favorites": {},
     "Favorites": {},
     "Filled in for new entries.": {},
-    "The kept changes need the newer master key: it was changed before they were saved. Choose Recover a Backup, save a copy and open it with that key.": {},
+    "Some kept changes are encrypted with another master key, an older or a newer one. Choose Recover a Backup, save a copy and open it with the key you used then.": {},
     "The settings are changed, but the file could not be saved yet.": {},
     "The master key is changed, but the file could not be saved yet. Until it is, the file opens with the old key.": {},
     "Save in the newer format?": {},

@@ -161,7 +161,7 @@ struct SaveFailureBanner: View {
         case .cannotMerge:
             L("Could not merge safely. Keep both copies and review them before replacing either one.")
         case .keptWithOtherKey:
-            L("The kept changes need the newer master key: it was changed before they were saved. Choose Recover a Backup, save a copy and open it with that key.")
+            L("Some kept changes are encrypted with another master key, an older or a newer one. Choose Recover a Backup, save a copy and open it with the key you used then.")
         case .writeFailed:
             L("Changes could not be saved. The file on disk is unchanged.")
         case .needsUpgrade:
@@ -287,7 +287,7 @@ public struct SaveStateButton: View {
 
     private var helpText: LocalizedStringResource {
         if editor.isSaving { return L("Saving…") }
-        if editor.lastFailure != nil { return L("The last save failed. See the message above the entries.") }
+        if let failure = editor.lastFailure, failure != .keptWithOtherKey { return L("The last save failed. See the message above the entries.") }
         if editor.hasUnsavedChanges { return L("Changes not saved yet") }
         return L("Saved to the file. If you use a sync service, check its app for upload status.")
     }

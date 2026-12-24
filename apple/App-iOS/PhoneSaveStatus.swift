@@ -6,6 +6,7 @@ struct PhoneSaveStatus: View {
     let phone: PhoneModel
     @State private var upgrade = false
     @State private var merging = false
+    @State private var discard = false
 
     @ViewBuilder var body: some View {
         if editor.isSaving || merging {
@@ -35,6 +36,7 @@ struct PhoneSaveStatus: View {
                             merging = false
                         }
                     }
+                    Button("Discard Recovered Changes…", role: .destructive) { discard = true }
                 }
                 if editor.lastMerge != nil {
                     Button("Changes merged · Dismiss") { editor.dismissMergeNotice() }
@@ -51,6 +53,15 @@ struct PhoneSaveStatus: View {
             } message: {
                 Text("Older readers may no longer open this file. The previous version will be backed up.")
             }
+            .background {  // One view cannot show two of these.
+                Color.clear.confirmationDialog(
+                    "Discard the recovered changes?", isPresented: $discard, titleVisibility: .visible
+                ) {
+                    Button("Discard Changes", role: .destructive) { editor.discardKeptChanges() }
+                } message: {
+                    Text("They were never written to the database file. This cannot be undone.")
+                }
+            }
         }
     }
 
@@ -60,7 +71,7 @@ struct PhoneSaveStatus: View {
         case .fileMissing: "The original file is unavailable. Check its location in Files."
         case .otherCredentials: "The other copy uses different credentials. Keep both versions."
         case .cannotMerge: "The copies could not be merged safely. Keep both versions."
-        case .keptWithOtherKey: "The kept changes need the newer master key: it was changed before they were saved. Use Recover a Backup, save a copy and open it with that key."
+        case .keptWithOtherKey: "Some kept changes are encrypted with another master key, an older or a newer one. Use Recover a Backup, save a copy and open it with the key you used then."
         case .writeFailed: "Save failed. Check free space and provider access."
         case .needsUpgrade: "This database needs an upgrade before saving."
         case .hardwareKey: "The database needs a hardware key."

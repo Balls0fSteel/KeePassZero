@@ -85,6 +85,8 @@ private func fill(_ model: ChangeMasterKeyModel, _ password: String) {
     #expect(try third.vault.groups().contains { $0.name == "Kept" })
     #expect(third.lastFailure == .keptWithOtherKey)
     #expect(third.keptChanges.count == 1)
+    third.discardKeptChanges()
+    #expect(third.keptChanges.isEmpty && third.lastFailure == nil)
     session.lock()
 }
 

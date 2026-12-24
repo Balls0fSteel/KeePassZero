@@ -21,8 +21,8 @@ public enum SaveFailure: Sendable, Hashable {
     case otherCredentials
     /// The file on disk is not a database this key opens (damaged, or another file).
     case cannotMerge
-    /// Changes kept at a lock are encrypted with another master key than the file: the key
-    /// was changed, and the file could not be saved after that.
+    /// Changes kept at a lock are encrypted with another master key than the file, which was
+    /// changed before or after them.
     case keptWithOtherKey
     /// Writing, reading back or verifying failed; the original is untouched.
     case writeFailed
@@ -742,6 +742,7 @@ public final class DatabaseEditor {
         let key = Self.unsavedKey(backupKey)
         for item in keptChanges { try? store.remove(item, key: key) }
         findKeptChanges()
+        if lastFailure == .keptWithOtherKey { lastFailure = nil }
     }
 
     /// Stops watching and saving. The session locks the vault.
