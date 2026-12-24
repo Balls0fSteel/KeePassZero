@@ -280,6 +280,7 @@ extension SmartList {
     fileprivate var title: LocalizedStringResource {
         switch self {
         case .allEntries: L("All Entries")
+        case .favorites: L("Favorites")
         case .oneTimeCodes: L("One-Time Codes")
         case .passkeys: L("Passkeys")
         case .expiring: L("Expiring")
@@ -290,6 +291,7 @@ extension SmartList {
     fileprivate var symbol: String {
         switch self {
         case .allEntries: "tray.full"
+        case .favorites: "star"
         case .oneTimeCodes: "timer"
         case .passkeys: "person.badge.key"
         case .expiring: "calendar.badge.exclamationmark"

@@ -223,3 +223,30 @@ private func write(_ text: String, beside url: URL, as name: String = "export.cs
     #expect(await waitFor { GroupNode.parent(of: inner, in: actions.library.groups) == root ? true : nil } == true)
     #expect(!actions.ui.actionFailed)
 }
+
+@MainActor
+@Test func favoritesAreATagThatLeavesTheOtherTagsAlone() async throws {
+    let t = TestApp()
+    let (session, actions, url) = try await opened(t)
+    defer {
+        session.lock()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+    let editor = try #require(actions.editor)
+    let library = actions.library
+    let id = try #require(library.entriesInUse.first).id
+    try editor.apply(.editEntry(entryId: id, changes: [.setTags(tags: "bank;Shared")]))
+    #expect(!actions.isFavorite(id))
+    #expect(actions.toggleFavorite(id))
+    #expect(Set(try editor.vault.entry(id: id).tags) == ["bank", "Shared", "Favorite"])
+    library.selection = .smart(.favorites)
+    #expect(await waitFor { library.visibleEntries.map(\.id) == [id] ? true : nil } == true)
+    #expect(actions.toggleFavorite(id))
+    #expect(Set(try editor.vault.entry(id: id).tags) == ["bank", "Shared"])
+    #expect(await waitFor { library.visibleEntries.isEmpty ? true : nil } == true)
+    // Other spellings count and go away together.
+    try editor.apply(.editEntry(entryId: id, changes: [.setTags(tags: "favourite;Favorites")]))
+    #expect(actions.isFavorite(id))
+    #expect(actions.toggleFavorite(id))
+    #expect(try editor.vault.entry(id: id).tags.isEmpty)
+}

@@ -75,6 +75,10 @@ struct PhoneLibrary: View {
                         }
                         .lineLimit(1)
                         Spacer()
+                        if row.isFavorite {
+                            Image(systemName: "star.fill").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityLabel("Favorite")
+                        }
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                     .padding(.vertical, 4)
@@ -301,6 +305,11 @@ struct PhoneLibrary: View {
     private var entryMenu: some View {
         Menu {
             if let id = library.selectedEntryID, let editor = session.editor {
+                let favorite = actions(entryUI)?.isFavorite(id) == true
+                Button(favorite ? "Remove from Favorites" : "Add to Favorites",
+                       systemImage: favorite ? "star.slash" : "star") {
+                    if actions(entryUI)?.toggleFavorite(id) == true { phone.save() }
+                }
                 Button("Duplicate", systemImage: "plus.square.on.square") {
                     if actions(entryUI)?.duplicateEntry(id) != nil { phone.save() }
                 }
@@ -413,6 +422,7 @@ struct PhoneLibrary: View {
         switch library.selection {
         case .group(let id): return title(in: library.groups, id: id) ?? "Groups"
         case .tag(let name): return name
+        case .smart(.favorites): return "Favorites"
         case .smart(.oneTimeCodes): return "One-Time Codes"
         case .smart(.passkeys): return "Passkeys"
         case .smart(.expiring): return "Expiring"

@@ -45,6 +45,18 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
     }
 }
 
+extension EntryRow {
+    /// The tag that marks a favorite: KDBX has no field for one. Imports set the same tag.
+    static let favoriteTag = "Favorite"
+
+    /// The usual spellings other apps and people write.
+    static func isFavoriteTag(_ tag: String) -> Bool {
+        ["favorite", "favorites", "favourite", "favourites"].contains(tag.lowercased())
+    }
+
+    public var isFavorite: Bool { tags.contains(where: Self.isFavoriteTag) }
+}
+
 /// A group in the sidebar tree.
 public struct GroupNode: Identifiable, Sendable, Equatable, Hashable {
     /// Group UUID as the core gives it.
@@ -62,7 +74,7 @@ public struct GroupNode: Identifiable, Sendable, Equatable, Hashable {
 
 /// The fixed lists below the group tree.
 public enum SmartList: String, CaseIterable, Sendable, Hashable {
-    case allEntries, oneTimeCodes, passkeys, expiring, recycleBin
+    case allEntries, favorites, oneTimeCodes, passkeys, expiring, recycleBin
 }
 
 /// What is selected in the sidebar.

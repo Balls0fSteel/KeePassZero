@@ -38,6 +38,11 @@ public struct EntryTableView: View {
             TableColumn(L("Title"), value: \.title) { row in
                 HStack(spacing: 6) {
                     Text(row.title)
+                    if row.isFavorite {
+                        Image(systemName: "star.fill")
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text(L("Favorite")))
+                    }
                     if row.hasOneTimeCode {
                         Image(systemName: "timer")
                             .foregroundStyle(.secondary)
@@ -69,6 +74,9 @@ public struct EntryTableView: View {
                 Button(editLabel) {
                     library.selectedEntryID = id
                     library.editingEntryID = id
+                }
+                Button(actions.isFavorite(id) ? L("Remove from Favorites") : L("Add to Favorites")) {
+                    actions.toggleFavorite(id)
                 }
                 Button(L("Duplicate")) { actions.duplicateEntry(id) }
                 Button(L("Move to…")) { actions.ui.moving = .entry(id) }

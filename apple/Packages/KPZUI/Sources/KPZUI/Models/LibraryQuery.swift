@@ -79,6 +79,8 @@ enum LibraryFilter {
         switch item {
         case nil, .smart(.allEntries):
             return all.filter { !$0.inRecycleBin }
+        case .smart(.favorites):
+            return all.filter { !$0.inRecycleBin && $0.isFavorite }
         case .smart(.oneTimeCodes):
             return all.filter { !$0.inRecycleBin && $0.hasOneTimeCode }
         case .smart(.passkeys):

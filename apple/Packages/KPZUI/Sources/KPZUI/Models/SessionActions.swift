@@ -177,6 +177,20 @@ public struct SessionActions {
         return copy
     }
 
+    public func isFavorite(_ id: String) -> Bool {
+        (try? editor?.vault.entry(id: id).tags.contains(where: EntryRow.isFavoriteTag)) ?? false
+    }
+
+    /// Adds the favorite tag, or takes every spelling of it away; other tags stay.
+    @discardableResult
+    public func toggleFavorite(_ id: String) -> Bool {
+        guard canEdit, let entry = try? editor?.vault.entry(id: id) else { return false }
+        var tags = entry.tags.filter { !EntryRow.isFavoriteTag($0) }
+        if tags.count == entry.tags.count { tags.append(EntryRow.favoriteTag) }
+        let text = tags.isEmpty ? nil : tags.joined(separator: ";")
+        return run(.editEntry(entryId: id, changes: [.setTags(tags: text)])) != nil
+    }
+
     @discardableResult
     public func moveEntry(_ id: String, to group: String) -> Bool {
         guard canEdit else { return false }

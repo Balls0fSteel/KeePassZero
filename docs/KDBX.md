@@ -171,7 +171,7 @@ Rows marked **verified** were checked black-box against `keepassxc-cli` 2.8.0
 | Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
 | Password checks | An entry with `QualityCheck` set to `False` (KDBX 4.1) is left out of the health report, as is one with the older custom-data item `KnownBad`. Leaving an entry out writes `QualityCheck`. |
 | Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
-| Favourites | KDBX has none. Use a tag, and check what other apps use first. |
+| Favourites | KDBX has none. The tag `Favorite` marks one, also in imports; `Favorites`, `Favourite` and `Favourites` in any case count too. Not checked yet against another app's favourites. |
 | References and placeholders | **Verified** for `{REF:U@T:..}` / `{REF:P@T:..}` (M3): KeePassXC resolves references we store. `{REF:...}` with every letter of KeePass's help page and the entry, URL-part, group and database placeholders are resolved for display, copy and AutoFill, and stored unresolved. Environment variables, commands, date/time and auto-type key codes are never resolved. Search looks at stored, unresolved text. |
 
 ## Passkeys

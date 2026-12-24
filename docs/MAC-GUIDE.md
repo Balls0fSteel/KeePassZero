@@ -31,6 +31,10 @@ Double-click an entry or select it and press Return or Command-E. Its editor
 opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
 
+Control-click an entry for **Add to Favorites**, **Duplicate**, **Move to…** and **Delete**. Favorites have a
+list of their own in the sidebar. A favorite is an entry with the tag `Favorite`, so other KeePass apps show it
+as a tag. Control-click a group to rename, move or delete it.
+
 **Save** or Command-Return applies that draft to the database. Command-S also
 writes the database to disk. Closing a changed editor with Command-W lets you
 save, discard or go back. **Save before leaving your Mac.** An automatic lock

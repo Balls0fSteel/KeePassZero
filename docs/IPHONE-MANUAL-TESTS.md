@@ -95,6 +95,7 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Open an entry, then **… → Move to…**. The present group is marked and cannot be chosen. Move it, then Undo.
 - [ ] **… → Duplicate** opens the copy. **… → Delete** goes back to the list; the entry is in the recycle bin. There, Delete
   asks first, and so does **Empty Recycle Bin…**.
+- [ ] **… → Add to Favorites**: the entry has a star and is in the **Favorites** list. Take it out again; its other tags stay.
 - [ ] In the group list hold a group: rename it, move it into another group, delete it. The top group can only be renamed.
 - [ ] Change an entry twice, then **… → Earlier Versions**. Open one, show its password, go back: it is hidden again. Restore it.
 - [ ] **… → Database Settings**: change the name and a limit, save, reopen and check them.
