@@ -874,6 +874,8 @@ impl Revision {
         if current.identity.sha256 != identity.sha256 {
             return Err(Failure::Stored(CONFLICT));
         }
+        // The file has the vault's key now; an older one is of no more use.
+        let _ = vault.file_written();
         if !report.checkpoint_failed {
             report.checkpoint_failed = !sync::remember(
                 &policy.dir,
