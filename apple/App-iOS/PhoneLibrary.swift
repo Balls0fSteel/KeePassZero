@@ -26,11 +26,22 @@ struct PhoneLibrary: View {
     @State private var warnExport = false
     @State private var exporting: ExportedFile?
     @State private var history: EntryHistoryModel?
+    @AppStorage("phoneListOrder") private var order = ListOrder.title
     @State private var sheet: PhoneSheet?
     /// What the list, the entry page and the groups sheet each ask or move.
     @State private var listUI = SessionUIState()
     @State private var entryUI = SessionUIState()
     @State private var groupsUI = SessionUIState()
+
+    private enum ListOrder: String {
+        case title, modified
+        var comparators: [KeyPathComparator<EntryRow>] {
+            switch self {
+            case .title: [KeyPathComparator(\.title)]
+            case .modified: [KeyPathComparator(\.modified, order: .reverse), KeyPathComparator(\.title)]
+            }
+        }
+    }
 
     private enum PhoneSheet: String, Identifiable {
         case settings, masterKey
@@ -244,6 +255,13 @@ struct PhoneLibrary: View {
                         Button("Export as CSV…", systemImage: "square.and.arrow.up") { warnExport = true }
                             .disabled(!canEdit)
                     }
+                    Picker(selection: $order) {
+                        Text("Title").tag(ListOrder.title)
+                        Text("Last Changed").tag(ListOrder.modified)
+                    } label: {
+                        Label("Sort By", systemImage: "arrow.up.arrow.down")
+                    }
+                    .pickerStyle(.menu)
                     Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
                     Divider()
                     Toggle(biometricTitle, isOn: Binding(get: { quickEnabled }, set: setQuick))
@@ -258,6 +276,7 @@ struct PhoneLibrary: View {
                 }
             }
         }
+        .onChange(of: order, initial: true) { library.sortOrder = order.comparators }
         .onAppear {
             quickEnabled = session.isQuickUnlockEnabled
             if !restored {

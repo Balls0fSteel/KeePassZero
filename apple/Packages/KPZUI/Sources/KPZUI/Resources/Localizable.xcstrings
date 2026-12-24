@@ -434,7 +434,6 @@
     "Fair": {},
     "Field Name": {},
     "Field Value": {},
-    "Filled in for new entries by apps that use it.": {},
     "Find Next": {},
     "Find Previous": {},
     "Find…": {},
@@ -1484,6 +1483,7 @@
     "Favorite": {},
     "Remove from Favorites": {},
     "Add to Favorites": {},
-    "Favorites": {}
+    "Favorites": {},
+    "Filled in for new entries.": {}
   }
 }

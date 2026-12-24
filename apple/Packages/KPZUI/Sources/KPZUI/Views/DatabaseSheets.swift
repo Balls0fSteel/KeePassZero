@@ -25,7 +25,7 @@ public struct DatabaseSettingsView: View {
                     TextField(text: $model.descriptionText, axis: .vertical) { Text(L("Description")) }
                         .lineLimit(2...4)
                     TextField(text: $model.defaultUserName) { Text(L("Default user name")) }
-                        .help(Text(L("Filled in for new entries by apps that use it.")))
+                        .help(Text(L("Filled in for new entries.")))
                 }
                 Section(L("Recycle Bin and History")) {
                     Toggle(isOn: $model.recycleBinEnabled) { Text(L("Move deleted items to the recycle bin")) }

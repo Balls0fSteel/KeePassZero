@@ -175,7 +175,9 @@ public final class EntryEditorModel {
 
     /// Cancel never creates a blank entry, even with auto-save enabled.
     public convenience init(editor: DatabaseEditor, newIn group: String) {
-        self.init(entryID: "", draft: EntryDraft())
+        var draft = EntryDraft()
+        draft.userName = (try? editor.vault.databaseSettings().defaultUserName) ?? ""
+        self.init(entryID: "", draft: draft)
         self.editor = editor
         destination = group
     }
@@ -438,7 +440,11 @@ public final class EntryEditorModel {
             ("Title", \.title), ("UserName", \.userName), ("Password", \.password),
             ("URL", \.url), ("Notes", \.notes),
         ]
-        for (name, path) in standard where draft[keyPath: path] != original[keyPath: path] {
+        for (name, path) in standard
+        where draft[keyPath: path] != original[keyPath: path]
+            // A new entry has nothing yet, not even the default user name.
+            || (isNew && !draft[keyPath: path].isEmpty)
+        {
             // nil: the vault keeps the field's protection (or the database's default).
             out.append(.setField(name: name, value: draft[keyPath: path], protect: nil))
         }
@@ -492,7 +498,7 @@ public final class EntryEditorModel {
         guard canSave else { return false }
         let edits = changes()
         if let destination, let editor {
-            guard !edits.isEmpty else { return false }
+            guard isDirty, !edits.isEmpty else { return false }
             do {
                 guard let id = try editor.apply(.addEntry(groupId: destination)).createdId
                 else { failed = true; return false }

@@ -250,3 +250,30 @@ private func write(_ text: String, beside url: URL, as name: String = "export.cs
     #expect(actions.toggleFavorite(id))
     #expect(try editor.vault.entry(id: id).tags.isEmpty)
 }
+
+@MainActor
+@Test func aNewEntryStartsWithTheDefaultUserName() async throws {
+    let t = TestApp()
+    let (session, actions, url) = try await opened(t)
+    defer {
+        session.lock()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+    let editor = try #require(actions.editor)
+    let root = try #require(actions.rootGroupID)
+    let form = try DatabaseSettingsModel(editor: editor)
+    form.defaultUserName = "robin"
+    try editor.apply(.setDatabaseSettings(settings: form.databaseSettings))
+    // The Mac's new entry.
+    let id = try #require(actions.newEntry())
+    #expect(try editor.vault.entry(id: id).userName == "robin")
+    // The phone's draft: untouched it is nothing to save.
+    let draft = EntryEditorModel(editor: editor, newIn: root)
+    #expect(draft.draft.userName == "robin")
+    #expect(!draft.isDirty)
+    #expect(!draft.save())
+    draft.draft.title = "Library"
+    #expect(draft.save())
+    let made = try #require(draft.createdID)
+    #expect(try editor.vault.entry(id: made).userName == "robin")
+}
