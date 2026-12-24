@@ -87,7 +87,7 @@ impl MergeReport {
 
 // ------------------------------------------------------------------ small helpers
 
-fn tv(t: Option<&Time>) -> Option<Timestamp> {
+pub(crate) fn tv(t: Option<&Time>) -> Option<Timestamp> {
     t.and_then(Time::value)
 }
 
@@ -95,12 +95,12 @@ fn lmt(t: Option<&Times>) -> Option<Timestamp> {
     tv(t.and_then(|t| t.last_modification_time.as_ref()))
 }
 
-fn loc(t: Option<&Times>) -> Option<Timestamp> {
+pub(crate) fn loc(t: Option<&Times>) -> Option<Timestamp> {
     tv(t.and_then(|t| t.location_changed.as_ref()))
 }
 
 /// Last change of any kind: modification or move.
-fn touched(t: Option<&Times>) -> Option<Timestamp> {
+pub(crate) fn touched(t: Option<&Times>) -> Option<Timestamp> {
     lmt(t).max(loc(t))
 }
 
@@ -203,7 +203,7 @@ impl Index {
 }
 
 /// Latest parsed deletion time per UUID.
-fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
+pub(crate) fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
     let mut out: HashMap<Uuid, Timestamp> = HashMap::new();
     for d in v.deleted_objects() {
         if let (Some(id), Some(t)) = (d.uuid, tv(d.deletion_time.as_ref())) {
@@ -274,7 +274,7 @@ fn by_name(e: &Entry) -> Vec<&crate::model::Attachment> {
 }
 
 /// Same `LastModificationTime` and same content (attachment bytes included).
-fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
+pub(crate) fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
     lmt(a.times.as_ref()) == lmt(b.times.as_ref())
         && a.attachments.len() == b.attachments.len()
         && by_name(a)
@@ -285,7 +285,7 @@ fn same_version(va: &Vault, a: &Entry, vb: &Vault, b: &Entry) -> bool {
 }
 
 /// A group's own properties as an element (children and location left out).
-fn group_shell(g: &mut Group) -> Element {
+pub(crate) fn group_shell(g: &mut Group) -> Element {
     let entries = std::mem::take(&mut g.entries);
     let groups = std::mem::take(&mut g.groups);
     let mut c = g.clone();

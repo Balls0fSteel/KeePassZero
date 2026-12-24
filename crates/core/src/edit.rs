@@ -454,7 +454,8 @@ impl Vault {
             return Ok(());
         }
         let mut e = self.take_entry(entry)?;
-        e.times.get_or_insert_with(Times::default).location_changed = Some(Time::kdbx4(now));
+        let t = e.times.get_or_insert_with(Times::default);
+        t.location_changed = Some(crate::tree::next(t.location_changed.as_ref(), now));
         e.previous_parent_group = Some(from);
         self.group_mut(to)?.entries.push(e);
         Ok(())
@@ -474,7 +475,8 @@ impl Vault {
             return Err(EditError::TooDeep);
         }
         let mut g = self.take_group(group)?;
-        g.times.get_or_insert_with(Times::default).location_changed = Some(Time::kdbx4(now));
+        let t = g.times.get_or_insert_with(Times::default);
+        t.location_changed = Some(crate::tree::next(t.location_changed.as_ref(), now));
         g.previous_parent_group = Some(from);
         self.group_mut(to)?.groups.push(g);
         Ok(())
@@ -491,9 +493,8 @@ impl Vault {
             return Ok(Deletion::MovedToRecycleBin);
         }
         let e = self.take_entry(entry)?;
-        let mut ids = Vec::new();
-        ids.extend(e.uuid);
-        self.record_deleted(ids, now);
+        let last = crate::merge::touched(e.times.as_ref());
+        self.record_deleted(e.uuid.into_iter().collect(), last.max(Some(now)).unwrap_or(now));
         Ok(Deletion::Removed)
     }
 
@@ -513,7 +514,7 @@ impl Vault {
         let g = self.take_group(group)?;
         let mut ids = Vec::new();
         collect_ids(&g, &mut ids);
-        self.record_deleted(ids, now);
+        self.record_deleted(ids, last_change(&g).max(now));
         if holds_bin {
             let m = self.meta_mut();
             m.recycle_bin_uuid = Some(Uuid::NIL);
@@ -535,7 +536,12 @@ impl Vault {
         for c in &groups {
             collect_ids(c, &mut ids);
         }
-        self.record_deleted(ids, now);
+        let last = entries
+            .iter()
+            .filter_map(|e| crate::merge::touched(e.times.as_ref()))
+            .chain(groups.iter().map(last_change))
+            .fold(now, Timestamp::max);
+        self.record_deleted(ids, last);
         Ok(())
     }
 
@@ -682,6 +688,19 @@ enum Resolved {
 }
 
 /// UUIDs of a group and of every group and current entry inside it, entries first.
+/// The latest change of the group or anything in it. Its deletion must not look older, also
+/// when another device's clock is ahead.
+pub(crate) fn last_change(g: &Group) -> Timestamp {
+    let own = crate::merge::touched(g.times.as_ref()).unwrap_or(Timestamp(0));
+    let entries = g
+        .entries
+        .iter()
+        .filter_map(|e| crate::merge::touched(e.times.as_ref()));
+    entries
+        .chain(g.groups.iter().map(last_change))
+        .fold(own, Timestamp::max)
+}
+
 fn collect_ids(g: &Group, out: &mut Vec<Uuid>) {
     out.extend(g.entries.iter().filter_map(|e| e.uuid));
     for c in &g.groups {

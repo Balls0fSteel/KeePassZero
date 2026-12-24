@@ -32,6 +32,7 @@ mod edit;
 mod fingerprint;
 mod history;
 mod merge;
+mod rewind;
 mod save;
 mod tree;
 
@@ -39,6 +40,8 @@ mod tree;
 mod edit_tests;
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod rewind_tests;
 #[cfg(test)]
 mod save_tests;
 #[cfg(test)]

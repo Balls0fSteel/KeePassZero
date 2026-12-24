@@ -3,7 +3,8 @@
 //! A snapshot is a clone of the `kpz_core::Vault` taken before an undoable command ran. It
 //! shares the vault's session key, so every value in it stays sealed as it was; nothing
 //! is opened to take or restore one. Undo and redo exchange content only
-//! (`kpz_core::Vault::swap_content`): the outer header (KDF, cipher, compression) and the
+//! (`kpz_core::Vault::restore_content`, which gives what differs new times, so that a merge
+//! with another device keeps the undo): the outer header (KDF, cipher, compression) and the
 //! key bookkeeping of the FFI vault are never rolled back. That is why commands that
 //! change them are not undoable and clear both stacks.
 //!

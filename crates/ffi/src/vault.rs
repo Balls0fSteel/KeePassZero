@@ -1273,7 +1273,7 @@ impl Vault {
     pub fn undo(&self) -> Result<u64, VaultError> {
         self.with_mut(|s| {
             let mut step = s.history.pop_undo().ok_or(VaultError::NotFound)?;
-            if !s.vault.swap_content(step.vault_mut()) {
+            if !s.vault.restore_content(step.vault_mut()) {
                 s.history.clear();
                 return Err(VaultError::Internal);
             }
@@ -1288,7 +1288,7 @@ impl Vault {
     pub fn redo(&self) -> Result<u64, VaultError> {
         self.with_mut(|s| {
             let mut step = s.history.pop_redo().ok_or(VaultError::NotFound)?;
-            if !s.vault.swap_content(step.vault_mut()) {
+            if !s.vault.restore_content(step.vault_mut()) {
                 s.history.clear();
                 return Err(VaultError::Internal);
             }

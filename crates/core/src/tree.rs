@@ -192,6 +192,15 @@ impl Attachment {
     }
 }
 
+/// The time of a change made `now` to something last changed at `last`. Another device's
+/// clock may be ahead of ours: the later change must still have the later time.
+pub(crate) fn next(last: Option<&Time>, now: Timestamp) -> Time {
+    match last.and_then(Time::value) {
+        Some(last) if last > now => Time::kdbx4(Timestamp(last.0.saturating_add(1))),
+        _ => Time::kdbx4(now),
+    }
+}
+
 impl Entry {
     /// Copy the entry as it is now (without its own history) to the end of its history.
     pub(crate) fn push_history(&mut self) {
@@ -206,7 +215,7 @@ impl Entry {
     /// Set the modification and access times to `now`.
     pub(crate) fn touch(&mut self, now: Timestamp) {
         let t = self.times.get_or_insert_with(Times::default);
-        t.last_modification_time = Some(Time::kdbx4(now));
+        t.last_modification_time = Some(next(t.last_modification_time.as_ref(), now));
         t.last_access_time = Some(Time::kdbx4(now));
     }
 
@@ -227,7 +236,7 @@ impl Group {
     /// Set the modification and access times to `now`.
     pub(crate) fn touch(&mut self, now: Timestamp) {
         let t = self.times.get_or_insert_with(Times::default);
-        t.last_modification_time = Some(Time::kdbx4(now));
+        t.last_modification_time = Some(next(t.last_modification_time.as_ref(), now));
         t.last_access_time = Some(Time::kdbx4(now));
     }
 }
