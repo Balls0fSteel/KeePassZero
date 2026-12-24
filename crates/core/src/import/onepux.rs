@@ -82,8 +82,23 @@ fn record(item: &Value, left_out: &mut LeftOut) -> Record {
             let Some(value) = f.get("value").and_then(Value::as_object) else {
                 continue;
             };
+            // Servers, databases and the like have no login fields: their login is here.
+            let is = |name: &str| {
+                [text(f, "id"), title]
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(name))
+            };
+            let role = if is("username") {
+                Role::User
+            } else if is("password") {
+                Role::Password
+            } else if is("url") {
+                Role::Url
+            } else {
+                Role::Other
+            };
             for (kind, v) in value {
-                field(&mut r, title, kind, v, left_out);
+                field(&mut r, title, &role, kind, v, left_out);
             }
         }
     }
@@ -93,7 +108,15 @@ fn record(item: &Value, left_out: &mut LeftOut) -> Record {
     r
 }
 
-fn field(r: &mut Record, title: &str, kind: &str, v: &Value, left_out: &mut LeftOut) {
+/// What a section's field is for an entry.
+enum Role {
+    User,
+    Password,
+    Url,
+    Other,
+}
+
+fn field(r: &mut Record, title: &str, role: &Role, kind: &str, v: &Value, left_out: &mut LeftOut) {
     let plain = match v {
         Value::Null => return,
         Value::String(s) => secret(s),
@@ -135,7 +158,23 @@ fn field(r: &mut Record, title: &str, kind: &str, v: &Value, left_out: &mut Left
         r.code = Some(plain);
         return;
     }
-    let hidden = matches!(kind, "concealed" | "totp" | "creditCardNumber" | "sshKey");
+    match role {
+        Role::User if r.user.is_empty() => {
+            r.user = plain;
+            return;
+        }
+        Role::Password if r.password.is_empty() => {
+            r.password = plain;
+            return;
+        }
+        Role::Url if r.url.is_empty() => {
+            r.add_url(plain.as_str());
+            return;
+        }
+        _ => {}
+    }
+    let hidden = matches!(role, Role::Password)
+        || matches!(kind, "concealed" | "totp" | "creditCardNumber" | "sshKey");
     r.add_custom(title, plain, hidden);
 }
 

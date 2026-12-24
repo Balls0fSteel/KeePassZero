@@ -432,3 +432,67 @@ fn characters_a_file_cannot_hold_do_not_block_saving() {
         1
     );
 }
+
+#[test]
+fn onepassword_items_with_their_login_in_sections_can_be_filled() {
+    let json = r#"{"accounts": [{"vaults": [{"attrs": {"name": "P"}, "items": [
+      {"overview": {"title": "Server"}, "details": {"sections": [{"fields": [
+        {"id": "url", "title": "URL", "value": {"string": "https://s.example"}},
+        {"id": "username", "title": "username", "value": {"string": "admin"}},
+        {"id": "password", "title": "password", "value": {"concealed": "first"}}]},
+       {"title": "Console", "fields": [
+        {"id": "x1", "title": "username", "value": {"string": "root"}},
+        {"id": "x2", "title": "Password", "value": {"string": "second"}}]}]}}]}]}]}"#;
+    let v = imported(&zip("export.data", json.as_bytes(), true));
+    for (name, value) in [
+        ("URL", "https://s.example"),
+        ("UserName", "admin"),
+        ("Password", "first"),
+        ("username (2)", "root"),
+        ("Password (2)", "second"),
+    ] {
+        assert_eq!(get(&v, "Server", name).as_deref(), Some(value), "{name}");
+    }
+    let e = v.entry(&id(&v, "Server")).unwrap();
+    assert!(e.field("Password (2)").unwrap().is_protected());
+    assert!(!e.field("username (2)").unwrap().is_protected());
+}
+
+#[test]
+fn unknown_csv_columns_that_sound_secret_are_protected() {
+    let v = imported(
+        b"name,password,cvc,Card Number,pin,shipping,Recovery code\n\
+          Card,p,123,4111,9999,home,abc,extra\n",
+    );
+    let e = v.entry(&id(&v, "Card")).unwrap();
+    for (name, value, protected) in [
+        ("cvc", "123", true),
+        ("Card Number", "4111", true),
+        ("pin", "9999", true),
+        ("shipping", "home", false),
+        ("Recovery code", "abc", true),
+        ("Column 8", "extra", true),
+    ] {
+        assert_eq!(get(&v, "Card", name).as_deref(), Some(value), "{name}");
+        assert_eq!(e.field(name).unwrap().is_protected(), protected, "{name}");
+    }
+}
+
+#[test]
+fn csv_with_several_addresses_folder_rows_and_a_separator_hint() {
+    let v = imported(
+        b"\r\nsep=;\r\nname;url;additional_urls;username;password;type\r\n\
+          Work;;;;;folder\r\n\
+          Two;\"https://a.example, https://b.example\";\"[\"\"https://c.example\"\"]\";u;p;password\r\n\
+          Comma;https://a.example/x,y;;u;p;password\r\n",
+    );
+    assert_eq!(v.entries(false).len(), 2);
+    for (title, name, value) in [
+        ("Two", "URL", "https://a.example"),
+        ("Two", "KP2A_URL", "https://b.example"),
+        ("Two", "KP2A_URL_1", "https://c.example"),
+        ("Comma", "URL", "https://a.example/x,y"),
+    ] {
+        assert_eq!(get(&v, title, name).as_deref(), Some(value), "{title} {name}");
+    }
+}

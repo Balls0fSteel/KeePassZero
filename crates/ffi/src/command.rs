@@ -275,6 +275,11 @@ pub enum Command {
     AddEntry {
         group_id: String,
     },
+    /// `AddEntry` for a person who fills it in next: it starts with the database's default
+    /// user name.
+    NewEntry {
+        group_id: String,
+    },
     EditEntry {
         entry_id: String,
         changes: Vec<EntryEdit>,
@@ -416,7 +421,7 @@ impl Command {
             Command::EditGroup { .. } => CommandKind::EditGroup,
             Command::MoveGroup { .. } => CommandKind::MoveGroup,
             Command::DeleteGroup { .. } => CommandKind::DeleteGroup,
-            Command::AddEntry { .. } => CommandKind::AddEntry,
+            Command::AddEntry { .. } | Command::NewEntry { .. } => CommandKind::AddEntry,
             Command::EditEntry { .. } => CommandKind::EditEntry,
             Command::MoveEntry { .. } => CommandKind::MoveEntry,
             Command::DeleteEntry { .. } => CommandKind::DeleteEntry,

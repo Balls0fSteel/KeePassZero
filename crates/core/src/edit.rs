@@ -213,6 +213,26 @@ impl Vault {
         Ok(id)
     }
 
+    /// `add_entry` for a person who fills it in next: with the database's default user name.
+    pub fn new_entry(&mut self, group: &Uuid, now: Timestamp) -> Result<Uuid, EditError> {
+        let user = self.database_settings().default_user_name;
+        let protected = self.protects("UserName");
+        let key = self.key.clone();
+        let id = self.add_entry(group, now)?;
+        if !user.is_empty()
+            && let Some(e) = self.group_mut(group)?.entries.iter_mut().find(|e| e.id() == id)
+            && let Some(f) = e.fields.iter_mut().find(|f| f.key == "UserName")
+        {
+            let value = if protected {
+                FieldValue::Protected(SecretString::new(user))
+            } else {
+                FieldValue::Plain(Text::from(user.as_str()))
+            };
+            f.set(value, &key);
+        }
+        Ok(id)
+    }
+
     /// An entry with a new UUID and the five standard fields, empty; in no group yet.
     pub(crate) fn blank_entry(&self, now: Timestamp) -> Result<Entry, EditError> {
         let id = Uuid::random()?;

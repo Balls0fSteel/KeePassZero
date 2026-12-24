@@ -53,6 +53,8 @@ enum Column {
     Modified,
     /// Lines of `name: value` (Bitwarden).
     Fields,
+    /// The kind of item; some programs write their folders as rows too (NordPass).
+    Kind,
     /// Of no use outside the program that wrote it.
     Ignored,
     Custom,
@@ -72,7 +74,7 @@ fn column(header: &str) -> Column {
         "url" | "website" | "websiteurl" | "websiteaddress" | "site" | "link" | "address" | "webaddress" => {
             Column::Url
         }
-        "loginuri" | "urls" => Column::Urls,
+        "loginuri" | "urls" | "additionalurls" => Column::Urls,
         "notes" | "note" | "extra" | "comment" | "comments" => Column::Notes,
         "totp" | "otp" | "otpauth" | "logintotp" | "otpsecret" | "otpurl" | "totpsecret" | "2fa" => {
             Column::Code
@@ -91,8 +93,10 @@ fn column(header: &str) -> Column {
         | "lastmodificationtime"
         | "updatedat" => Column::Modified,
         "fields" => Column::Fields,
-        "guid" | "formactionorigin" | "timelastused" | "reprompt" | "type" | "icon" | "matchurl"
-        | "rffieldsv2" => Column::Ignored,
+        "type" => Column::Kind,
+        "guid" | "formactionorigin" | "timelastused" | "reprompt" | "icon" | "matchurl" | "rffieldsv2" => {
+            Column::Ignored
+        }
         _ => Column::Custom,
     }
 }
@@ -199,19 +203,63 @@ fn yes(text: &str) -> bool {
     matches!(text.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
 }
 
-/// Bitwarden joins addresses with commas. A comma may also be part of one address, so split
-/// only where every part starts like an address.
-fn split_urls(text: &str) -> Vec<&str> {
+/// Several addresses in one cell: joined with commas, or as a JSON list. A comma may also be
+/// part of one address, so split only where every part starts like an address.
+fn split_urls(text: &str) -> Vec<String> {
+    if text.trim_start().starts_with('[')
+        && let Ok(list) = serde_json::from_str(text)
+    {
+        return list;
+    }
     let parts: Vec<&str> = text.split(',').collect();
     if parts.iter().all(|p| p.contains("://")) {
-        parts
+        parts.into_iter().map(str::to_owned).collect()
     } else {
-        vec![text]
+        vec![text.to_owned()]
+    }
+}
+
+/// The name of an unknown column tells that its values are better hidden.
+fn sounds_secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let joined: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
+    [
+        "password",
+        "passwd",
+        "passphrase",
+        "passcode",
+        "secret",
+        "private",
+        "token",
+        "cardnumber",
+        "cvc",
+        "cvv",
+    ]
+    .iter()
+    .any(|w| joined.contains(w))
+        || name
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| matches!(w, "pin" | "puk" | "key" | "ssn" | "csc" | "code" | "pwd" | "pass"))
+}
+
+/// The text without empty lines and the `sep=;` line spreadsheets put before the header.
+fn from_header(text: &str) -> &str {
+    let text = text.trim_start_matches(['\r', '\n']);
+    let line = text.lines().next().unwrap_or("");
+    let is_hint = line
+        .trim_matches('"')
+        .get(..4)
+        .is_some_and(|s| s.eq_ignore_ascii_case("sep="))
+        && line.trim_matches('"').chars().count() == 5;
+    if is_hint {
+        text[line.len()..].trim_start_matches(['\r', '\n'])
+    } else {
+        text
     }
 }
 
 pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
-    // Notes before the header line are not a thing any of these programs write.
+    let text = from_header(text);
     let (delimiter, columns, names) = header(text).ok_or(ImportError::NotRecognized)?;
     let is = |i: usize, s: &str| names.get(i).is_some_and(|n| n.as_str() == s);
     // KeePass's "CSV (1.x)" escapes with backslashes; its header is always this one.
@@ -220,6 +268,7 @@ pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
     for row in rows(text, delimiter, slash, usize::MAX)?.into_iter().skip(1) {
         let mut r = Record::default();
         let mut vault = None;
+        let mut is_folder = false;
         for (i, value) in row.into_iter().enumerate() {
             if value.is_empty() {
                 continue;
@@ -243,8 +292,8 @@ pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
                 Column::Password => r.password = value,
                 // LastPass marks secure notes with this address.
                 Column::Url if v == "http://sn" => {}
-                Column::Url => r.add_url(v),
-                Column::Urls => split_urls(v).into_iter().for_each(|u| r.add_url(u)),
+                Column::Url | Column::Urls => split_urls(v).iter().for_each(|u| r.add_url(u)),
+                Column::Kind => is_folder = v.trim().eq_ignore_ascii_case("folder"),
                 Column::Notes => r.notes = value,
                 Column::Code => r.code = Some(value),
                 Column::Folder => r.folders = split_folders(v, &['/']),
@@ -275,14 +324,19 @@ pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
                 Column::Custom => {
                     let named = names.get(i).map(|n| n.as_str().trim()).filter(|n| !n.is_empty());
                     match named {
-                        Some(n) => r.add_custom(n, value, false),
-                        None => r.add_custom(&format!("Column {}", i + 1), value, false),
+                        Some(n) => r.add_custom(n, value, sounds_secret(n)),
+                        // Nobody knows what a cell beyond the header holds.
+                        None => r.add_custom(&format!("Column {}", i + 1), value, true),
                     }
                 }
             }
         }
         if let Some(v) = vault.filter(|v| !v.is_empty()) {
             r.folders.insert(0, v);
+        }
+        let has_content = !r.user.is_empty() || !r.password.is_empty() || !r.url.is_empty();
+        if is_folder && !has_content && r.notes.is_empty() && r.custom.is_empty() {
+            continue;
         }
         records.push(r);
     }

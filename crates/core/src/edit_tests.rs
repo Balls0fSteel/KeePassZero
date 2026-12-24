@@ -1025,3 +1025,28 @@ fn reveal_after_the_source_vault_is_gone() {
     drop(v);
     assert_eq!(f.reveal().as_str(), "SENTINEL-x");
 }
+
+#[test]
+fn a_new_entry_starts_with_the_default_user_name() {
+    let mut v = Vault::create(
+        NewDatabase {
+            name: "T".into(),
+            cipher: Cipher::ChaCha20,
+            kdf: Kdf::new_aes(10).unwrap(),
+            compression: Compression::None,
+        },
+        at(0),
+    )
+    .unwrap();
+    let root = v.root().id();
+    let bare = v.new_entry(&root, at(1)).unwrap();
+    assert!(field_eq(&v, &bare, "UserName", ""));
+    let mut s = v.database_settings();
+    s.default_user_name = "robin".into();
+    v.set_database_settings(&s, at(2)).unwrap();
+    let id = v.new_entry(&root, at(3)).unwrap();
+    assert!(field_eq(&v, &id, "UserName", "robin"));
+    assert!(entry(&v, &id).history().is_empty());
+    let plain = v.add_entry(&root, at(4)).unwrap();
+    assert!(field_eq(&v, &plain, "UserName", ""));
+}

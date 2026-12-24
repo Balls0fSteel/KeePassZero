@@ -1528,6 +1528,9 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
         Command::AddEntry { group_id } => {
             created = Some(v.add_entry(&uuid(&group_id)?, now)?);
         }
+        Command::NewEntry { group_id } => {
+            created = Some(v.new_entry(&uuid(&group_id)?, now)?);
+        }
         Command::EditEntry { entry_id, changes } => {
             let id = uuid(&entry_id)?;
             let changes = changes
