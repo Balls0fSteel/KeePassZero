@@ -1,6 +1,11 @@
 //! Win32 shell, one top-level window per database, all on one UI thread.
 //! Window callbacks enqueue actions (tagged with their window) only, so a
 //! nested message pump never borrows a session or aliases a Rust reference.
+#[path = "health.rs"]
+mod health;
+#[path = "transfer.rs"]
+mod transfer;
+
 use super::{
     attachments,
     browser_ui::{self, Next, Snap},
@@ -12,7 +17,10 @@ use super::{
     settings,
     watch::Watch,
 };
-use kpz_ffi::{AttachmentInfo, EntryEdit, EntrySummary, GroupInfo, SecretBytes, SecretString, Vault};
+use kpz_ffi::{
+    AttachmentInfo, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary, SecretBytes,
+    SecretString, Vault,
+};
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -98,6 +106,10 @@ const HW_REFRESH: usize = 150;
 const HW_CANCEL: usize = 151;
 /// Set up, replace or remove a one-time code, or remove a passkey.
 const CODE_SETUP: usize = 152;
+/// The password health list, and the import and export of other programs' files.
+const HEALTH: usize = 153;
+const IMPORT: usize = 154;
+const EXPORT_CSV: usize = 155;
 /// The title of the list that button opens for an entry with a code or a passkey.
 const CODE_CHOICE: &str = "One-time code and passkey";
 /// The smallest client area the layout is made for, at 96 dpi. A laptop at 1920 x 1080 and
@@ -200,6 +212,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | HW_CHECK
                         | HW_REFRESH
                         | HW_CANCEL
+                        | HEALTH
+                        | IMPORT
+                        | EXPORT_CSV
                 ))
             {
                 send(hwnd, Action::Command(id));
@@ -298,6 +313,11 @@ fn fit_to_screen(window: HWND) {
         let y = rect.top.min(work.bottom - height).max(work.top);
         MoveWindow(window, x, y, width, height, 0);
     }
+}
+
+/// Unix seconds now.
+fn unix_now() -> i64 {
+    i64::try_from(hello::now()).unwrap_or(0)
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -494,6 +514,12 @@ struct Window {
     writing: Option<mpsc::Receiver<saving::Outcome>>,
     /// A plaintext attachment copy being written off the UI thread.
     copying: Option<mpsc::Receiver<Result<(), &'static str>>>,
+    /// The password health check that runs, and the line its list starts on.
+    checking: Option<(mpsc::Receiver<Option<HealthReport>>, usize)>,
+    /// Show the health list again, on this line, once the save that runs has succeeded.
+    recheck: Option<usize>,
+    /// Another program's export being read off the UI thread.
+    importing: Option<mpsc::Receiver<ImportRead>>,
     watch: Option<Watch>,
     emergency: Option<Vec<u8>>,
     closing: bool,
@@ -537,6 +563,9 @@ struct Window {
     clipboard: Clipboard,
     last: Instant,
 }
+
+/// A recognized export and what importing it would do.
+type ImportRead = Result<(Arc<ImportFile>, ImportSummary), &'static str>;
 
 /// What `sync_change` keeps while it waits for the gate.
 struct RetrySync {
@@ -682,6 +711,9 @@ impl Window {
                     (NEW_DB, w!("&New database…\tCtrl+Shift+D")),
                     (NEW_WINDOW, w!("New &window\tCtrl+Shift+N")),
                     (RECENT_CLEAR, w!("&Clear recent list")),
+                    (HEALTH, w!("Password &health…")),
+                    (IMPORT, w!("I&mport…")),
+                    (EXPORT_CSV, w!("&Export as CSV…")),
                     (SETTINGS, w!("&Settings…\tCtrl+,")),
                     (BROWSER, w!("&Browser integration…")),
                     (CLOSE_WINDOW, w!("Close w&indow")),
@@ -889,6 +921,9 @@ impl Window {
                 recovering: false,
                 writing: None,
                 copying: None,
+                checking: None,
+                recheck: None,
+                importing: None,
                 watch: None,
                 emergency: None,
                 closing: false,
@@ -1000,6 +1035,17 @@ impl Window {
         self.new_db.show(!unlocked && !busy && !emergency);
         self.database.show(browsing && !self.recovering);
         self.database.enable(!writing);
+        for id in [HEALTH, IMPORT, EXPORT_CSV] {
+            let on = browsing && !writing && !self.recovering;
+            // SAFETY: the menu of this window, or none.
+            unsafe {
+                EnableMenuItem(
+                    GetMenu(self.root),
+                    id as u32,
+                    if on { MF_ENABLED } else { MF_GRAYED },
+                )
+            };
+        }
         self.new_entry.show(browsing && !self.recovering);
         self.edit.show(browsing && !self.recovering);
         self.merge.show(browsing && !self.recovering);
@@ -1788,6 +1834,9 @@ impl Window {
 
     fn finish_lock(&mut self) {
         self.locking = false;
+        self.checking = None;
+        self.recheck = None;
+        self.importing = None;
         self.weak_kdf = None;
         self.clear_editor();
         self.watch = None;
@@ -1952,6 +2001,7 @@ impl Window {
             self.rewatch(retry.revision);
         }
         self.show_code();
+        self.poll_jobs();
         self.poll_browser();
         self.poll_hello();
         let Some(result) = self.pending.as_ref().and_then(Pending::poll) else {
@@ -2806,6 +2856,12 @@ impl Window {
                 let (to, _) = targets.into_iter().nth(at).ok_or(saving::FAILED)?;
                 (Change::MoveGroup { id: group.id, to }, "Group moved.", None)
             }
+            4 => {
+                self.command(HEALTH);
+                return Ok(());
+            }
+            5 => return self.import_command(),
+            6 => return self.export_csv_command(),
             _ => return Ok(()),
         };
         self.upgrade_consent(&info)?;
@@ -2891,6 +2947,248 @@ impl Window {
             folder: self.backups.clone().ok_or(saving::FAILED)?,
         })?;
         self.structural = Some(done);
+        Ok(())
+    }
+
+    /// Whether the window shows an unlocked database that can be changed now.
+    fn ready(&self) -> bool {
+        self.vault.is_some()
+            && !self.locking
+            && !self.recovering
+            && self.writing.is_none()
+            && self.pending.is_none()
+            && self.editing.is_none()
+    }
+
+    /// Work out the health report on a worker; `poll_jobs` shows it, starting on line `at`.
+    fn start_health(&mut self, at: usize) {
+        let Some(vault) = self.vault.clone() else { return };
+        let (tx, rx) = mpsc::channel();
+        let started = std::thread::Builder::new().spawn(move || {
+            let _ = tx.send(vault.health(unix_now(), health::SOON_DAYS).ok());
+        });
+        self.checking = started.is_ok().then_some((rx, at));
+        if self.checking.is_none() {
+            self.status.set("Cannot check the passwords.");
+        }
+    }
+
+    /// File > Import: choose an export and read it on a worker. Nothing changes yet.
+    fn import_command(&mut self) -> saving::Result<()> {
+        if self.importing.is_some() {
+            return Err("Another file is still being read.");
+        }
+        if self.path.as_deref().is_some_and(saving::read_only) {
+            return Err(
+                "This database file is read-only. Clear Read-only in the file's Properties to import into it.",
+            );
+        }
+        if self.backups.is_none() {
+            return Err("Backup storage is unavailable. Cannot save changes.");
+        }
+        let Some(file) = transfer::pick(self.root, None) else {
+            return Ok(());
+        };
+        self.start_import(file)
+    }
+
+    fn start_import(&mut self, file: PathBuf) -> saving::Result<()> {
+        // The file dialog ran a nested message loop: re-check before going on.
+        if !self.ready() {
+            return Ok(());
+        }
+        self.last = Instant::now();
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = tx.send(transfer::read(&file, &vault, unix_now()));
+            })
+            .map_err(|_| saving::FAILED)?;
+        self.importing = Some(rx);
+        self.status.set("Reading the file…");
+        Ok(())
+    }
+
+    /// Show what a finished worker found: the health list or the import summary.
+    fn poll_jobs(&mut self) {
+        if self.checking.is_none() && self.importing.is_none() {
+            return;
+        }
+        if self.editing.is_some() {
+            // An edit began meanwhile: do not put a dialog over it later.
+            self.checking = None;
+            if self.importing.take().is_some() {
+                self.status
+                    .set("Import stopped: an edit is open. Choose Import again afterwards.");
+            }
+            return;
+        }
+        if !self.ready() {
+            return;
+        }
+        if let Some((rx, at)) = &self.checking {
+            let at = *at;
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => {}
+                Ok(Some(report)) => {
+                    self.checking = None;
+                    self.show_health(&report, at);
+                    return;
+                }
+                _ => {
+                    self.checking = None;
+                    self.status.set("Cannot check the passwords. Try again.");
+                }
+            }
+        }
+        if let Some(rx) = &self.importing {
+            let result = match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Disconnected) => Err(saving::FAILED),
+            };
+            self.importing = None;
+            if let Err(message) = result.and_then(|(file, summary)| self.finish_import(file, &summary)) {
+                self.status.set(message);
+            }
+        }
+    }
+
+    /// The summary, the consent for an older file, then one save with all entries in it.
+    fn finish_import(&mut self, file: Arc<ImportFile>, summary: &ImportSummary) -> saving::Result<()> {
+        let go = transfer::ask(self.root, summary);
+        self.last = Instant::now();
+        if !go {
+            return Err("Nothing was imported. The exported file is not encrypted: delete it.");
+        }
+        let info = self
+            .vault
+            .as_ref()
+            .ok_or(saving::FAILED)?
+            .info()
+            .map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        self.save_structure(
+            Change::Import {
+                file,
+                group: transfer::GROUP.into(),
+            },
+            transfer::DONE,
+            info.needs_upgrade,
+        )
+    }
+
+    fn show_health(&mut self, report: &HealthReport, at: usize) {
+        let writable = self.backups.is_some() && !self.path.as_deref().is_some_and(saving::read_only);
+        let answer = health::show(self.root, report, at, writable);
+        self.last = Instant::now();
+        self.status.set(&health::checked_text(report.checked));
+        if !self.ready() {
+            return;
+        }
+        match answer {
+            None => {}
+            Some(health::Answer::Go(id)) => self.go_to_entry(&id),
+            Some(health::Answer::SetChecked { id, checked, at }) => {
+                if let Err(message) = self.set_checked(id, checked) {
+                    self.status.set(message);
+                } else if self.writing.is_some() {
+                    self.recheck = Some(at);
+                }
+            }
+        }
+    }
+
+    /// Leave an entry out of the password checks, or take it back: an ordinary edit.
+    fn set_checked(&mut self, id: String, checked: bool) -> saving::Result<()> {
+        let info = self
+            .vault
+            .as_ref()
+            .ok_or(saving::FAILED)?
+            .info()
+            .map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        self.save_attachment_edit(
+            id,
+            EntryEdit::SetPasswordChecked { checked },
+            if checked {
+                "This password is checked again."
+            } else {
+                "This password is not checked any more."
+            },
+            info.needs_upgrade,
+        )
+    }
+
+    /// Show an entry in its group, with the search cleared.
+    fn go_to_entry(&mut self, id: &str) {
+        self.find.set("");
+        // The search box reported that change; a later refresh for it would move the selection.
+        QUEUE.with_borrow_mut(|q| {
+            q.retain(|e| e.window != self.root || !matches!(e.action, Action::Command(FIND)))
+        });
+        self.groups.message(LB_SETCURSEL, 0, 0);
+        self.refresh();
+        let group = self.rows.iter().find(|r| r.id == id).map(|r| r.group_id.clone());
+        let Some(group) = group else {
+            self.status.set("That entry is no longer here.");
+            return;
+        };
+        if let Some(i) = self.folders.iter().position(|g| g.id == group) {
+            self.groups.message(LB_SETCURSEL, i + 1, 0);
+            self.refresh();
+        }
+        if let Some(i) = self.rows.iter().position(|r| r.id == id) {
+            self.entries.message(LB_SETCURSEL, i, 0);
+            self.detail();
+        }
+        self.entries.focus();
+    }
+
+    /// File > Export as CSV: warn, ask for a new name, write on a worker.
+    fn export_csv_command(&mut self) -> saving::Result<()> {
+        if self.copying.is_some() {
+            return Err("Another copy is still being written.");
+        }
+        if !transfer::confirm_export(self.root) {
+            return Ok(());
+        }
+        let name = self
+            .path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .map_or("export".into(), |s| s.to_string_lossy().into_owned());
+        let Some(destination) = transfer::pick(self.root, Some(&format!("{name}.csv"))) else {
+            return Ok(());
+        };
+        self.start_export(destination)
+    }
+
+    fn start_export(&mut self, destination: PathBuf) -> saving::Result<()> {
+        // The dialogs ran a nested message loop: re-check before going on.
+        if !self.ready() {
+            return Ok(());
+        }
+        self.last = Instant::now();
+        let vault = self.vault.clone().ok_or(saving::FAILED)?;
+        let protected = attachments::Protected {
+            files: self.path.iter().chain(self.key_path.iter()).cloned().collect(),
+            folder: self.backups.clone(),
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                // The text is wiped when it is dropped, whatever happens to the file.
+                let result = vault
+                    .export_csv()
+                    .map_err(|_| "Cannot export the passwords. Nothing was written.")
+                    .and_then(|csv| transfer::write_new(&destination, csv.as_bytes(), &protected));
+                let _ = tx.send(result);
+            })
+            .map_err(|_| saving::FAILED)?;
+        self.copying = Some(rx);
+        self.status.set("Writing the export…");
         Ok(())
     }
 
@@ -3554,6 +3852,7 @@ impl Window {
         let browser = std::mem::take(&mut self.browser_flush);
         let drafting = std::mem::take(&mut self.drafting);
         let structural = self.structural.take();
+        let recheck = self.recheck.take();
         let rekey = self.rekey.take();
         let hw_after = self.hw_after.take();
         self.pending_key = None;
@@ -3706,6 +4005,9 @@ impl Window {
                 match self.weak_kdf.take() {
                     Some(warning) => self.status.set(&format!("{text} {warning}")),
                     None => self.status.set(text),
+                }
+                if let Some(at) = recheck {
+                    self.start_health(at);
                 }
             }
             Err(Failure::Resume) => {
@@ -3932,6 +4234,24 @@ impl Window {
                 }
                 DATABASE if !self.recovering => {
                     if let Err(message) = self.database_command() {
+                        self.status.set(message);
+                    }
+                }
+                HEALTH if !self.recovering => {
+                    if self.checking.is_none() {
+                        self.start_health(0);
+                        if self.checking.is_some() {
+                            self.status.set("Checking the passwords…");
+                        }
+                    }
+                }
+                IMPORT if !self.recovering => {
+                    if let Err(message) = self.import_command() {
+                        self.status.set(message);
+                    }
+                }
+                EXPORT_CSV if !self.recovering => {
+                    if let Err(message) = self.export_csv_command() {
                         self.status.set(message);
                     }
                 }
@@ -5553,6 +5873,125 @@ mod tests {
     }
 
     // ---- one-time codes, keyboard, layout, long lists, shutdown
+
+    /// Tick until no job, save or copy runs.
+    fn settle(window: &mut Window) -> Result<(), &'static str> {
+        let start = Instant::now();
+        while window.checking.is_some()
+            || window.importing.is_some()
+            || window.copying.is_some()
+            || window.writing.is_some()
+        {
+            if start.elapsed() > Duration::from_secs(60) {
+                return Err("worker timeout");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            window.tick();
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_import_health_and_export_work_on_the_open_database() -> Result<(), Box<dyn std::error::Error>> {
+        let _turn = health::tests::turn();
+        const CSV: &str = "name,url,username,password,totp\n\
+            Zeta mail,https://mail.example,demo,password1,JBSWY3DPEHPK3PXP\n\
+            Zeta shop,https://shop.example,demo,password1,\n\
+            Zeta bank,https://bank.example,demo,vK7#qLz9!mWx2$RtB4,\n";
+        let status = |w: &Window| w.status.input().map(|t| t.to_string()).unwrap_or_default();
+        let on = |w: &Window, id: usize| {
+            // SAFETY: a query of this window's menu.
+            unsafe { GetMenuState(GetMenu(w.root), id as u32, MF_BYCOMMAND) & MF_GRAYED == 0 }
+        };
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "jobs.kdbx")?;
+        for id in [HEALTH, IMPORT, EXPORT_CSV] {
+            assert!(!on(&window, id), "off while it unlocks");
+        }
+        wait(&mut window)?;
+        for id in [HEALTH, IMPORT, EXPORT_CSV] {
+            assert!(on(&window, id), "on while browsing");
+        }
+        let before = window.rows.len();
+        let csv = dir.0.join("export.csv");
+        std::fs::write(&csv, CSV)?;
+        // Cancel changes nothing.
+        let driver = transfer::tests::press(IDCANCEL);
+        window.start_import(csv.clone())?;
+        settle(&mut window)?;
+        assert_eq!(driver.join().ok().flatten(), Some(true));
+        assert!(status(&window).starts_with("Nothing was imported.") && window.rows.len() == before);
+        // Import saves everything at once and says to delete the file.
+        let driver = transfer::tests::press(IDOK);
+        window.start_import(csv.clone())?;
+        settle(&mut window)?;
+        assert_eq!(driver.join().ok().flatten(), Some(true));
+        assert!(status(&window).starts_with(transfer::DONE), "{}", status(&window));
+        assert_eq!(window.rows.len(), before + 3);
+        assert_eq!(window.folders.iter().filter(|g| g.name == "Imported").count(), 1);
+        // Again: every entry is already here, so Import is off.
+        let driver = transfer::tests::press(IDCANCEL);
+        window.start_import(csv.clone())?;
+        settle(&mut window)?;
+        assert_eq!(driver.join().ok().flatten(), Some(false));
+        // Health: the list leads to an entry, whatever was searched for.
+        let vault = window.vault.clone().ok_or("session")?;
+        let lines = health::rows(&vault.health(unix_now(), health::SOON_DAYS)?);
+        let at = lines.iter().position(|r| r.title == "Zeta shop").ok_or("line")?;
+        window.find.set("nothing like this");
+        window.refresh();
+        assert!(window.rows.is_empty());
+        let driver = health::tests::press(at, health::tests::GO);
+        window.command(HEALTH);
+        settle(&mut window)?;
+        assert!(driver.join().unwrap_or(false));
+        let row = window.rows.get(window.entries.index()).ok_or("selection")?;
+        assert_eq!(row.title.as_deref(), Some("Zeta shop"));
+        assert_eq!(window.selected_group().map(|g| g.name.as_str()), Some("Imported"));
+        // Leave it out: saved like an edit, and the list comes back without it.
+        let id = row.id.clone();
+        let driver = std::thread::spawn(move || {
+            let first = health::tests::press(at, health::tests::LEAVE_OUT).join();
+            // The first dialog has to be gone before the next one is looked for.
+            std::thread::sleep(Duration::from_millis(300));
+            let second = health::tests::press(0, IDCANCEL as u16).join();
+            first.unwrap_or(false) && second.unwrap_or(false)
+        });
+        window.command(HEALTH);
+        settle(&mut window)?;
+        assert!(driver.join().unwrap_or(false));
+        window.lock();
+        window.pass.set("demopass");
+        window.command(UNLOCK);
+        wait(&mut window)?;
+        let vault = window.vault.clone().ok_or("session")?;
+        let report = vault.health(unix_now(), health::SOON_DAYS)?;
+        assert!(report.excluded.iter().any(|e| e.id == id));
+        assert!(report.items.iter().all(|i| i.entry.id != id));
+        // Export: a new file with every entry, and never over another file.
+        let out = dir.0.join("out.csv");
+        window.start_export(out.clone())?;
+        settle(&mut window)?;
+        assert!(status(&window).contains("not encrypted"), "{}", status(&window));
+        let text = std::fs::read_to_string(&out)?;
+        assert!(text.contains("Zeta bank") && text.contains("password1"));
+        window.start_export(csv.clone())?;
+        settle(&mut window)?;
+        assert!(status(&window).contains("already exists"));
+        assert_eq!(std::fs::read_to_string(&csv)?, CSV);
+        // A lock drops a job that runs, and the commands are off.
+        window.start_import(csv)?;
+        window.start_health(0);
+        window.lock();
+        assert!(window.importing.is_none() && window.checking.is_none());
+        window.command(HEALTH);
+        window.command(IMPORT);
+        window.command(EXPORT_CSV);
+        assert!(window.checking.is_none() && window.importing.is_none() && window.copying.is_none());
+        assert!(!on(&window, HEALTH) && !on(&window, IMPORT) && !on(&window, EXPORT_CSV));
+        assert_locked(&window);
+        Ok(())
+    }
 
     /// Type `text` into the prompt `title` and press OK, then pick line `at` of the list that
     /// follows (`None`: no list follows).

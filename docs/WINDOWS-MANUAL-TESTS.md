@@ -403,6 +403,32 @@ the result. Leave real databases out of the test folder.
   150 percent scaling: every box is announced with its label, the message line
   is readable, Tab order follows the screen and Esc cancels.
 
+## Password health, import and export
+
+Use a disposable database and a made-up export, such as a CSV file with the columns
+`name,url,username,password` and two entries that share the password `password1`.
+
+- [ ] File > Import… offers `.csv`, `.json` and `.1pux`. Choose the CSV file: the summary counts
+  match the file, and Cancel changes nothing. Import again and choose Import: the group "Imported"
+  holds the entries, and the status line says to delete the file. Reopen in another KeePass app.
+- [ ] Import the same file again: the summary says that every entry is already here, and Import is off.
+- [ ] Change the database on another device or in another program, then import before the change
+  is picked up: both the change and the import are there, each once.
+- [ ] Choose a text file and an encrypted Bitwarden export: each is refused in words, and nothing changes.
+- [ ] File > Password health… lists the shared passwords next to each other with one set number, and
+  the weak ones with a reason. Drag the window larger: the list grows. Use only the keyboard: arrows,
+  Tab, Enter (Go to entry), Alt+D (Don't check this password), Escape.
+- [ ] With Narrator, the list is announced as "Passwords to look at" and each line reads its title,
+  user name and problem.
+- [ ] Don't check this password: the list comes back with the entry under "Not checked", also after
+  a lock and unlock. Check this password again undoes it.
+- [ ] Press Win+L while the health list, the import summary, the export warning and each file dialog
+  is open: the dialog closes and the window is locked.
+- [ ] File > Export as CSV… warns first, and Enter on the warning cancels. Export under a new name
+  and open the file in a text editor. Export to the same name again: refused, the file is unchanged.
+- [ ] While locked, while editing, and in a copy opened with Recover…, the three commands are grey.
+- [ ] At 150% scaling, no text or button in these dialogs is cut off.
+
 ## Settings, recent files and several windows
 
 Use two disposable synthetic databases.

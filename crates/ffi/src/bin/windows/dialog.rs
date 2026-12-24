@@ -41,14 +41,31 @@ impl Template {
         self.0.push((v >> 16) as u16);
     }
     pub(super) fn item(&mut self, class: u16, style: u32, id: u16, rect: [i16; 4], text: &str) {
+        self.control(&[0xFFFF, class], style, id, rect, text);
+    }
+    /// A control of a named window class, such as a list view.
+    pub(super) fn item_of(&mut self, class: &str, style: u32, id: u16, rect: [i16; 4], text: &str) {
+        self.control(&wide(class), style, id, rect, text);
+    }
+    fn control(&mut self, class: &[u16], style: u32, id: u16, rect: [i16; 4], text: &str) {
         self.align();
         self.dword(style | WS_CHILD | WS_VISIBLE);
         self.dword(0);
         self.0.extend(rect.map(|v| v as u16));
         self.0.push(id);
-        self.0.extend([0xFFFF, class]);
+        self.0.extend(class);
         self.0.extend(wide(text));
         self.0.push(0);
+    }
+    /// A frame the user can drag to make the dialog larger.
+    pub(super) fn resizable(mut self) -> Self {
+        if let [low, high, extended, ..] = self.0.as_mut_slice() {
+            *low &= !(DS_MODALFRAME as u16);
+            *high |= (WS_THICKFRAME >> 16) as u16;
+            // Without this the caption shows a blank program icon, unlike the other dialogs.
+            *extended |= WS_EX_DLGMODALFRAME as u16;
+        }
+        self
     }
     /// The template as 32-bit words, which Windows requires.
     pub(super) fn aligned(&self) -> Vec<u32> {

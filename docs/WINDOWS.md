@@ -227,9 +227,9 @@ database is open it is locked first; the form is refused while an edit is in
 progress. The new file then opens unlocked, with the same checkpoint and
 monitoring as an unlock.
 
-**Database…** (browsing, top right) offers four actions. Each saves at once
-through the verified, merging write, with backups and the consent before
-upgrading a 3.1 file.
+**Database…** (browsing, top right) offers seven actions. Those that
+change the database save at once through the verified, merging write, with backups
+and the consent before upgrading a 3.1 file.
 
 - **Change master key…** takes a new password twice and a key file choice, as
   above. Blank password with no key file is refused. The previous version stays
@@ -253,6 +253,8 @@ upgrading a 3.1 file.
   everything below it, its present parent and the recycle bin. Groups cannot
   move into or out of the recycle bin (deleting is the way in). The root
   cannot move.
+- **Password health…**, **Import…** and **Export as CSV…** are also in the File menu;
+  the [guide](WINDOWS-GUIDE.md#password-health-import-and-export) describes them.
 
 **Merge on save.** The merge keeps the disk copy's header, so a key, key
 derivation or cipher change would be lost if the file changed on disk first.

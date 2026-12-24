@@ -7,8 +7,8 @@ use super::{
 pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
 use kpz_ffi::{
-    CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, HardwareKey, KdfSettings, SaveOptions,
-    SecretString, Vault, VaultError, YubiKeyOtp,
+    CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, HardwareKey, ImportFile, KdfSettings,
+    SaveOptions, SecretString, Vault, VaultError, YubiKeyOtp,
 };
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, OpenOptions};
@@ -150,7 +150,18 @@ pub enum Change {
         id: String,
         what: EntryEdit,
     },
+    /// Add the entries of another program's export in a new top-level group, without those
+    /// already here. The new entries have ids of their own from the moment they are applied to
+    /// the private snapshot, so a merge with a changed file adds them once and drops none; it
+    /// is never applied a second time.
+    Import {
+        file: Arc<ImportFile>,
+        group: String,
+    },
 }
+
+/// Nothing in the export is new.
+pub const NOTHING_NEW: &str = "Every entry in that file is already here. Nothing was imported.";
 
 impl Change {
     /// The commands to apply, in order.
@@ -201,8 +212,8 @@ impl Change {
                 to_parent_id: to,
             },
             Change::Key(KeyChange(credentials)) => Command::ChangeCredentials { credentials },
-            // A vault call of its own, made by `Write::commit_at`.
-            Change::HwKey(_) => return None,
+            // Vault calls of their own, made by `Write::commit_at`.
+            Change::HwKey(_) | Change::Import { .. } => return None,
             // `commands` splits this one up before it gets here.
             Change::Settings(SettingsChange { settings, .. }) => Command::SetDatabaseSettings { settings },
             Change::AddGroup { parent, name } => Command::AddGroup {
@@ -456,6 +467,16 @@ impl Write {
                     reapply: Vec::new(),
                     reapply_key: Some(change),
                 });
+                String::new()
+            }
+            Target::Structure(Change::Import { file, group }) => {
+                let done = vault
+                    .import_entries(&file, None, group, true, now)
+                    .map_err(|_| "Cannot import that file. Nothing was changed.")?;
+                if done.created_id.is_none() {
+                    return Err(NOTHING_NEW.into());
+                }
+                applied += 1;
                 String::new()
             }
             Target::Structure(change) => {
@@ -975,6 +996,61 @@ mod tests {
         assert!(matches!(result, Err(Failure::Stored(READ_ONLY))));
         assert!(fs::read(&path)? == before);
         d.count("pending-", 1);
+        Ok(())
+    }
+
+    #[test]
+    fn an_import_is_one_edit_that_a_changed_file_neither_loses_nor_doubles() -> Test {
+        const CSV: &[u8] = b"name,url,username,password\n\
+            Import one,https://one.example,u,first-pass\nImport two,https://two.example,u,second-pass\n";
+        let import = |d: &Scratch, base: &Opened| -> std::result::Result<Write, Box<dyn std::error::Error>> {
+            let mut write = d.write(base)?;
+            write.target = Target::Structure(Change::Import {
+                file: ImportFile::read(SecretBytes::new(CSV.to_vec()))?,
+                group: "Imported".into(),
+            });
+            write.changes = Vec::new();
+            Ok(write)
+        };
+        // The new group, and how many imported entries there are.
+        let count = |vault: &Vault| -> std::result::Result<(usize, usize), VaultError> {
+            Ok((
+                vault.groups()?.iter().filter(|g| g.name == "Imported").count(),
+                vault
+                    .entries("Import".into(), kpz_ffi::SearchOptions::default())?
+                    .iter()
+                    .filter(|e| e.title.as_deref().is_some_and(|t| t.starts_with("Import ")))
+                    .count(),
+            ))
+        };
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        // Another program adds an entry after this session read the file.
+        let other = d.write(&base)?.commit(base.vault.edit_snapshot()?)?;
+        let merged = import(&d, &base)?.commit(base.vault.edit_snapshot()?)?;
+        assert!(merged.merged && !merged.draft_kept);
+        let disk = open(&path, false)?;
+        assert_eq!(count(&disk.vault)?, (1, 2));
+        disk.vault.entry(other.selected)?;
+        d.none("pending-");
+        // The visible vault was never touched, and reconciling again adds nothing.
+        assert_eq!(count(&base.vault)?, (0, 0));
+        let again = revision(&d, &merged).reconcile(merged.opened.vault.edit_snapshot()?)?;
+        assert_eq!(count(&again.opened.vault)?, (1, 2));
+        // The same file again: refused, and nothing is written.
+        let before = fs::read(&path)?;
+        let refused = import(&d, &again.opened)?.commit(again.opened.vault.edit_snapshot()?);
+        assert!(matches!(refused, Err(Failure::Unstaged(NOTHING_NEW))));
+        assert!(fs::read(&path)? == before);
+        // A file that is gone: the import is in the recovery copy, not lost.
+        let snapshot = base.vault.edit_snapshot()?;
+        let write = import(&d, &base)?;
+        fs::remove_file(&path)?;
+        assert!(matches!(write.commit(snapshot), Err(Failure::Stored(_))));
+        let pending = d.copies("pending-").pop().ok_or(FAILED)?;
+        assert_eq!(count(&open(&pending, false)?.vault)?, (1, 2));
         Ok(())
     }
 

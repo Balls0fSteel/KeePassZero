@@ -14,11 +14,14 @@ use kpz_ffi::{
 use super::form::{self, Answers, Item};
 
 /// The actions behind the Database button, in list order.
-pub const ACTIONS: [&str; 4] = [
+pub const ACTIONS: [&str; 7] = [
     "Change master key…",
     "Database settings…",
     "Empty the recycle bin…",
     "Move the selected group…",
+    "Password health…",
+    "Import…",
+    "Export as CSV…",
 ];
 
 pub const TEXT_LIMIT: usize = 256;

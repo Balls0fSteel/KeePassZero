@@ -100,7 +100,7 @@ fn rating_name(rating: StrengthRating) -> &'static str {
     }
 }
 
-fn weakness_name(w: Weakness) -> &'static str {
+pub(super) fn weakness_name(w: Weakness) -> &'static str {
     match w {
         Weakness::Short => "short",
         Weakness::CommonPassword => "a common password",

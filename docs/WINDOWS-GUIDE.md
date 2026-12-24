@@ -106,7 +106,8 @@ open and the line at the bottom says why.
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
   the default answer is Cancel.
 - **Database…** (top right) has **Change master key…**, **Database settings…**, **Empty the
-  recycle bin…** and **Move the selected group…**.
+  recycle bin…**, **Move the selected group…**, and the three commands of the
+  [next section](#password-health-import-and-export).
 
 **New database…** (Ctrl+Shift+D, also on the unlock screen) asks for a new `.kdbx` file
 name, a database name, the master password twice, and a key file: **None**, **Use an
@@ -123,6 +124,29 @@ stays in the backups and still opens with the old key.
 
 Opening a KDBX 3.1 file works. The first change asks before upgrading it to 4.1, and
 declining leaves the file untouched. Keep a copy in the old format if another app needs it.
+
+## Password health, import and export
+
+These are in the **File** menu and behind **Database…**. They are off while the database is
+locked, being saved or edited, and in a recovered copy.
+
+**Password health…** lists reused passwords (entries with the same set number share one), weak
+passwords with the reason, passwords that have expired or expire within 30 days, and entries that
+are not checked. **Go to entry** (Enter, or a double-click) shows the entry. **Don't check this
+password** leaves an entry out, for example a PIN that has to be short, and **Check this password
+again** takes it back. That choice is saved in the database, so other KeePass apps can respect
+it. The check runs on this PC and nothing is sent.
+
+**Import…** reads an export of a browser or another password manager: a CSV file, Bitwarden JSON
+or 1Password 1PUX, up to 64 MiB. A summary comes first: how many entries there are, how many are
+already here and are skipped, and what does not come along. **Import** puts the new ones in a new
+group, "Imported", with the folders of the file below it, and saves at once. The exported file
+is not encrypted, so delete it afterwards.
+
+**Export as CSV…** writes all entries outside the recycle bin to a new file, for a move to
+another program. The file is **not encrypted**: anyone who gets it can read all your passwords.
+Custom fields, attachments, passkeys and the history are not in it. An existing file is never
+replaced. Delete the export when you are done.
 
 ## Saving, merging and Recover
 
