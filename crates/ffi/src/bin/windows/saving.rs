@@ -252,6 +252,9 @@ impl Change {
                     ..Default::default()
                 })
             }
+            Change::RenameGroup { id, name } => {
+                Some(Rebase::redo(before, Redo::RenameGroup(id.clone(), name.clone()))?)
+            }
             Change::DeleteHistory { id, index } => {
                 Some(Rebase::redo(before, Redo::DeleteHistory(id.clone(), *index))?)
             }
@@ -853,7 +856,9 @@ impl Revision {
                 let disk =
                     kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;
                 super::cost::check(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
-                let mut redone = false;
+                // The entry to compare with the draft afterwards, if any.
+                let mut compare = (!selected.is_empty()).then(|| selected.clone());
+                let mut taken = false;
                 let (combined, mut needs_write) = if let Mode::Resume(expected) = mode {
                     if disk.identity != *expected {
                         return Err(Failure::Resume);
@@ -890,13 +895,21 @@ impl Revision {
                         }),
                     ) = mode
                     {
-                        redone = redo.apply(before, &combined, now).is_ok();
-                        changed = true;
-                        if !redone && matches!(redo, Redo::Edit(..)) {
-                            // The entry is gone or has a later change. The merge rules decide,
-                            // and the encrypted draft stays when they are against the edit.
+                        let binned = |v: &Vault| {
+                            let entry = redo.entry().and_then(|id| v.entry(id.into()).ok());
+                            entry.is_some_and(|e| e.in_recycle_bin)
+                        };
+                        if redo.apply(before, &combined, now).is_ok() {
+                            changed = true;
+                            compare = None;
+                            // Edited, but deleted elsewhere: the draft shows it was here.
+                            taken = binned(&combined) && !binned(before);
+                        } else if redo.merges_whole() {
+                            // The merge rules decide, and the encrypted draft stays when they
+                            // are against the edit.
                             (combined, changed) = merge(&vault)?;
-                        } else if !redone {
+                            compare = redo.entry().map(str::to_owned);
+                        } else {
                             return Err(Failure::Stored(CONFLICT));
                         }
                     }
@@ -949,7 +962,7 @@ impl Revision {
                     );
                     needs_write |= report.changed();
                 }
-                draft_kept = !redone && !selected.is_empty() && !same_fields(&vault, &combined, &selected);
+                draft_kept = taken || compare.is_some_and(|id| !same_fields(&vault, &combined, &id));
                 vault = combined;
                 merged = true;
                 if !matches!(mode, Mode::Save(..)) && !needs_write {
@@ -2350,6 +2363,38 @@ mod tests {
         let now = open(&path, false)?.vault.database_settings()?;
         assert!(now.history_max_items == 3 && now.description == "elsewhere");
         d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
+    fn a_code_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let remote = base.opened.vault.edit_snapshot()?;
+        remote.apply(
+            Command::EditEntry {
+                entry_id: id.clone(),
+                changes: vec![set("Notes", "remote", None)],
+            },
+            start + 5,
+        )?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
+        let mut job = d.write(&base.opened)?;
+        job.target = Target::Structure(Change::OneTimeCode {
+            group: None,
+            entry: Some(id),
+            uri: SecretString::new("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ".into()),
+        });
+        job.changes = Vec::new();
+        let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(result.merged && result.draft_kept && !d.copies("pending-").is_empty());
         Ok(())
     }
 

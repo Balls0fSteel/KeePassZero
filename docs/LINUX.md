@@ -34,6 +34,7 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   copies have no saved position. The terminal client has its own interface.
 - **New Database…** makes one with a password, a key file or both. It can write a
   passphrase and the key file for you, and protect it with a [hardware key](#hardware-key).
+  A KeePass database cannot be the key file of a new master key, because every save changes it.
 - **New Window** in the main menu opens another database beside this one.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.

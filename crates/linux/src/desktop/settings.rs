@@ -24,6 +24,7 @@ pub const THEMES: [(&str, &str); 3] = [
 
 pub struct Settings {
     file: Option<PathBuf>,
+    unsaved: bool,
     /// The file as it was read, with keys of other versions.
     rest: Map<String, Value>,
     /// Minutes without input before locking; `None`: never.
@@ -33,7 +34,7 @@ pub struct Settings {
     pub theme: &'static str,
     pub remember: bool,
     pub recent: Vec<PathBuf>,
-    /// Browser integration. Change it with `set_browser`.
+    /// Browser integration.
     pub browser: bool,
     /// Databases last unlocked with a hardware key, newest first: the digest of the path and
     /// the slot. Like the recent files, kept only while those are remembered.
@@ -75,6 +76,7 @@ impl Settings {
                 .get("remember_recent")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            unsaved: false,
             recent: Vec::new(),
             keys: Vec::new(),
             browser: rest.get("browser").and_then(Value::as_bool).unwrap_or(false),
@@ -104,20 +106,25 @@ impl Settings {
         s
     }
 
-    /// Whether the choices will be there at the next start.
-    pub fn save(&mut self) -> bool {
-        // Browser integration also stands in the browsers' folders. A process that was open
-        // before it changed must not put the old value back.
-        let now = self.file.as_deref().and_then(read);
-        if let Some(on) = now.and_then(|m| m.get("browser")?.as_bool()) {
-            self.browser = on;
+    /// Take over what other windows and processes saved.
+    pub fn refresh(&mut self) {
+        // What could not be saved counts until the end.
+        if !self.unsaved
+            && let Some(file) = &self.file
+            && read(file).is_some()
+        {
+            *self = Self::load(Some(file.clone()));
         }
-        self.store()
     }
 
-    pub fn set_browser(&mut self, on: bool) -> bool {
-        self.browser = on;
-        self.store()
+    /// Change something in the file as it is now, so that a window opened earlier does not put
+    /// its old values back. Whether the choice will be there at the next start.
+    pub fn change(&mut self, change: impl FnOnce(&mut Self)) -> bool {
+        self.refresh();
+        change(self);
+        let saved = self.store();
+        self.unsaved = !saved;
+        saved
     }
 
     fn store(&mut self) -> bool {
@@ -156,22 +163,26 @@ impl Settings {
         let Ok(digest) = kpz_store::path_digest(path) else {
             return;
         };
+        self.refresh();
         if !self.remember || self.keys.iter().find(|k| k.0 == digest).map(|k| k.1) == slot {
             return;
         }
-        self.keys.retain(|k| k.0 != digest);
-        self.keys.splice(0..0, slot.map(|s| (digest, s)));
-        self.keys.truncate(KEYS_MAX);
-        self.save();
+        self.change(|s| {
+            s.keys.retain(|k| k.0 != digest);
+            s.keys.splice(0..0, slot.map(|slot| (digest, slot)));
+            s.keys.truncate(KEYS_MAX);
+        });
     }
 
     /// Put a database at the top of the recent files.
     pub fn opened(&mut self, path: &Path) {
+        self.refresh();
         if self.remember {
-            self.recent.retain(|p| p != path);
-            self.recent.insert(0, path.into());
-            self.recent.truncate(RECENT_MAX);
-            self.save();
+            self.change(|s| {
+                s.recent.retain(|p| p != path);
+                s.recent.insert(0, path.into());
+                s.recent.truncate(RECENT_MAX);
+            });
         }
     }
 }
@@ -213,9 +224,11 @@ mod tests {
         let load = || Settings::load(Some(file.clone()));
         let mut s = load();
         assert!(s.idle == Some(5) && s.clipboard == 30 && s.sort == "title" && s.remember);
-        s.idle = None;
-        s.clipboard = 60;
-        s.sort = "changed";
+        assert!(s.change(|s| {
+            s.idle = None;
+            s.clipboard = 60;
+            s.sort = "changed";
+        }));
         for i in 0..12 {
             s.opened(Path::new(&format!("/a/{i}.kdbx")));
         }
@@ -224,25 +237,26 @@ mod tests {
         assert!(s.idle.is_none() && s.clipboard == 60 && s.sort == "changed");
         assert!(s.recent.len() == RECENT_MAX && s.recent.first().is_some_and(|p| p.ends_with("5.kdbx")));
         // Turning the list off forgets it, and unknown keys stay.
-        s.rest.insert("later".into(), json!(1));
-        s.remember = false;
-        assert!(s.save());
+        assert!(s.change(|s| {
+            s.rest.insert("later".into(), json!(1));
+            s.remember = false;
+        }));
         let mut s = load();
         assert!(s.recent.is_empty() && !s.remember && s.rest.contains_key("later"));
-        s.remember = true;
+        s.change(|s| s.remember = true);
         s.set_key_slot(&dir, Some(1));
         assert!(load().key_slot(&dir) == Some(1) && load().key_slot(&file).is_none());
         s.set_key_slot(&dir, None);
         assert!(load().keys.is_empty());
         s.set_key_slot(&dir, Some(2));
-        s.remember = false;
-        assert!(s.save() && load().keys.is_empty());
-        // Another process turned browser integration on after this one read the file.
-        assert!(!s.browser && load().set_browser(true));
-        assert!(s.save() && s.browser && load().browser);
+        assert!(s.change(|s| s.remember = false) && load().keys.is_empty());
+        // Another window changed something after this one read the file.
+        assert!(!s.browser && load().change(|s| s.browser = true) && load().change(|s| s.idle = Some(1)));
+        assert!(s.change(|s| s.sort = "title") && s.browser && s.idle == Some(1));
+        assert!(load().browser && load().idle == Some(1) && load().sort == "title");
         std::fs::write(&file, br#"{"version":2,"clipboard_seconds":9999}"#)?;
         let mut s = load();
-        assert!(s.clipboard == 30 && !s.save());
+        assert!(s.clipboard == 30 && !s.change(|_| {}));
         assert!(std::fs::read(&file)?.starts_with(br#"{"version":2"#));
         std::fs::write(&file, b"not json")?;
         assert!(load().idle == Some(5));

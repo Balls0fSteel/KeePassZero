@@ -118,8 +118,7 @@ impl Desktop {
             action.set_state(value);
             {
                 let mut settings = ui.settings.borrow_mut();
-                settings.sort = id;
-                settings.save();
+                settings.change(|s| s.sort = id);
             }
             let lib = ui.library.borrow().clone();
             if let Some(lib) = lib {
@@ -463,17 +462,23 @@ impl Desktop {
             Rc::new(move || {
                 let Some(ui) = ui.upgrade() else { return };
                 let kept = {
-                    let mut s = ui.settings.borrow_mut();
-                    s.idle = idle.1.get(idle.0.selected() as usize).copied();
-                    if let Some(n) = clip.1.get(clip.0.selected() as usize) {
-                        s.clipboard = *n;
-                    }
-                    if let Some(t) = settings::THEMES.get(theme.selected() as usize) {
-                        s.theme = t.0;
-                    }
-                    s.remember = remember.is_active();
-                    s.save()
+                    ui.settings.borrow_mut().change(|s| {
+                        s.idle = idle.1.get(idle.0.selected() as usize).copied();
+                        if let Some(n) = clip.1.get(clip.0.selected() as usize) {
+                            s.clipboard = *n;
+                        }
+                        if let Some(t) = settings::THEMES.get(theme.selected() as usize) {
+                            s.theme = t.0;
+                        }
+                        s.remember = remember.is_active();
+                    })
                 };
+                for other in browser::windows() {
+                    if !Rc::ptr_eq(&other, &ui) {
+                        other.settings.borrow_mut().refresh();
+                        other.apply_theme();
+                    }
+                }
                 saved.set_text(if kept {
                     ""
                 } else {

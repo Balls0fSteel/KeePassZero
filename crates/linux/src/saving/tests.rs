@@ -815,3 +815,83 @@ fn a_deleted_version_and_changed_settings_survive_a_merge() -> Result<()> {
     assert!(now.description == "theirs");
     Ok(())
 }
+
+#[test]
+fn both_sides_change_the_same_entry_or_group() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let id = first(&r)?;
+    let fields = |changes| Change::Fields(Target::Entry(id.clone()), changes);
+    let detail = |r: &Reader| r.vault.entry(id.clone()).map_err(|_| FAILED);
+    let tags = |t: &str| EntryEdit::SetTags { tags: Some(t.into()) };
+    let gone = || EntryEdit::RemoveField { name: "Extra".into() };
+    r = commit(s.write(&r, fields(vec![set("Extra", "x"), tags("base")]))?)?.reader;
+
+    // Both remove the same field, and each adds a tag.
+    let theirs = vec![gone(), set("Password", "rotated"), tags("base;theirs")];
+    elsewhere(&s, &r, fields(theirs))?;
+    r = commit(s.write(&r, fields(vec![gone(), tags("base;ours")]))?)?.reader;
+    let password = r.vault.reveal(id.clone(), "Password".into()).map(Zeroizing::new);
+    assert!(password.is_ok_and(|p| *p == b"rotated"));
+    assert!(detail(&r)?.tags == ["base", "theirs", "ours"]);
+
+    // An entry in the recycle bin can still be edited beside another writer.
+    r = commit(s.write(&r, Change::Delete(id.clone()))?)?.reader;
+    let root = r.vault.info().map_err(|_| FAILED)?.root_group_id;
+    elsewhere(
+        &s,
+        &r,
+        Change::Fields(Target::New(root.clone()), vec![set("Title", "other")]),
+    )?;
+    r = commit(s.write(&r, fields(vec![set("Notes", "binned")]))?)?.reader;
+    assert!(detail(&r)?.in_recycle_bin && detail(&r)?.notes.as_deref() == Some("binned"));
+
+    // Deleted for good elsewhere, then edited here: the later edit brings it back.
+    r = commit(s.write(
+        &r,
+        Change::MoveEntry {
+            id: id.clone(),
+            to: root.clone(),
+        },
+    )?)?
+    .reader;
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    for _ in 0..2 {
+        Change::Delete(id.clone()).apply(&remote, now()?)?;
+    }
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    r = commit(s.write(&r, fields(vec![set("Title", "kept")]))?)?.reader;
+    assert!(detail(&r)?.title.as_deref() == Some("kept"));
+
+    // Binned elsewhere: not reported as saved, and the edit waits in Recover.
+    let before = count(&s.root);
+    elsewhere(&s, &r, Change::Delete(id.clone()))?;
+    let lost = s.write(&r, fields(vec![set("Title", "lost")]))?.commit();
+    assert!(matches!(lost, Err(Failure::Lock(_))) && count(&s.root) == before + 1);
+    Ok(())
+}
+
+#[test]
+fn a_renamed_group_keeps_notes_changed_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let root = r.vault.info().map_err(|_| FAILED)?.root_group_id;
+    let r = commit(s.write(&r, Change::Group(Target::NewGroup(root), "one".into()))?)?.reader;
+    let group = |r: &Reader, name: &str| r.vault.groups().ok()?.into_iter().find(|g| g.name == name);
+    let id = group(&r, "one").ok_or(FAILED)?.id;
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let notes = Command::EditGroup {
+        group_id: id.clone(),
+        changes: vec![kpz_ffi::GroupEdit::SetNotes {
+            notes: "theirs".into(),
+        }],
+    };
+    remote.apply(notes, now()?).map_err(|_| FAILED)?;
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    let r = commit(s.write(&r, Change::Group(Target::Group(id), "two".into()))?)?.reader;
+    assert!(group(&r, "two").is_some_and(|g| g.notes.as_deref() == Some("theirs")));
+    Ok(())
+}

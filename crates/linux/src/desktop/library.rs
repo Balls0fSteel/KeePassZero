@@ -37,6 +37,8 @@ pub(super) struct Library {
     rows: RefCell<Vec<EntrySummary>>,
     titles: gtk::StringList,
     selection: gtk::SingleSelection,
+    /// The search the list shows.
+    filtered: RefCell<Zeroizing<String>>,
     detail: gtk::Box,
     pub(super) status: gtk::Label,
     count: gtk::Label,
@@ -305,6 +307,7 @@ impl Library {
             places,
             rows: RefCell::default(),
             selection: gtk::SingleSelection::new(Some(titles.clone())),
+            filtered: RefCell::default(),
             titles,
             detail: gtk::Box::new(gtk::Orientation::Vertical, 18),
             status: label("", "dim-label"),
@@ -426,8 +429,12 @@ impl Library {
             }
         });
         let weak = Rc::downgrade(self);
-        self.search.connect_search_changed(move |_| {
-            if let Some(lib) = weak.upgrade() {
+        self.search.connect_search_changed(move |search| {
+            // GTK sends this a moment after the text was set. The list may show it already, and
+            // filtering again would move the selection to the first entry.
+            if let Some(lib) = weak.upgrade()
+                && lib.filtered.borrow().as_str() != search.text().trim()
+            {
                 lib.filter();
             }
         });
@@ -608,6 +615,7 @@ impl Library {
     pub(super) fn filter(self: &Rc<Self>) {
         let query = self.search.text().trim().to_owned();
         let searching = !query.is_empty();
+        *self.filtered.borrow_mut() = Zeroizing::new(query.clone());
         let mut rows = self
             .reader
             .vault
@@ -1680,6 +1688,11 @@ mod tests {
         many.search.set_text(&away);
         many.filter();
         assert!(rows().iter().any(|e| e.group_id != home));
+        // GTK reports the text a moment later: that must not select the first hit again.
+        many.select_none();
+        let start = Instant::now();
+        until(|| start.elapsed() > Duration::from_millis(600));
+        assert!(many.row().is_none());
         many.search.set_text("");
         many.filter();
         assert!(rows().len() == within(&home));

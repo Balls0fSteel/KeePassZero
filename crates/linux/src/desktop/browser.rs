@@ -148,7 +148,7 @@ fn places() -> Places {
     HUB.with_borrow_mut(|h| h.places.get_or_insert_with(Places::of_user).clone())
 }
 
-fn windows() -> Vec<Rc<Desktop>> {
+pub(super) fn windows() -> Vec<Rc<Desktop>> {
     HUB.with_borrow_mut(|h| {
         h.windows.retain(|w| w.strong_count() > 0);
         h.windows.iter().filter_map(std::rc::Weak::upgrade).collect()
@@ -591,7 +591,7 @@ impl Desktop {
         } else if !places.remove() {
             message = NOT_REMOVED;
         }
-        if !self.settings.borrow_mut().set_browser(on) {
+        if !self.settings.borrow_mut().change(|s| s.browser = on) {
             message = "Could not save the preferences. They count until you quit.";
         }
         for ui in windows() {

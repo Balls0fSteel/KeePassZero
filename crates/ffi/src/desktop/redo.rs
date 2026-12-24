@@ -8,16 +8,43 @@ use zeroize::Zeroizing;
 /// One of these changes, to keep until a merge needs it.
 pub enum Redo {
     Edit(String, Vec<EntryEdit>),
+    RenameGroup(String, String),
     Settings(DatabaseSettings),
     DeleteHistory(String, u32),
 }
 
 impl Redo {
+    /// Make the change on `merged`, the vault from `before` it merged with the file. An error
+    /// leaves `merged` as it was. Where [`Redo::merges_whole`] says so, merging the changed
+    /// vault itself can still work then.
     pub fn apply(&self, before: &Vault, merged: &Vault, now: i64) -> Result<(), VaultError> {
         match self {
-            Self::Edit(id, changes) => edit(merged, id, changes.clone(), now),
+            Self::Edit(id, changes) => edit(before, merged, id, changes.clone(), now),
+            Self::RenameGroup(group_id, name) => merged
+                .apply(
+                    Command::RenameGroup {
+                        group_id: group_id.clone(),
+                        name: name.clone(),
+                    },
+                    now,
+                )
+                .map(|_| ()),
             Self::Settings(wanted) => settings(before, merged, wanted, now),
             Self::DeleteHistory(id, index) => delete_history(before, merged, id, *index, now),
+        }
+    }
+
+    /// The entry or group is gone from the file, or the file has a later change of it: the
+    /// merge rules decide between the two sides.
+    pub fn merges_whole(&self) -> bool {
+        matches!(self, Self::Edit(..) | Self::RenameGroup(..))
+    }
+
+    /// The entry whose content must show in the file for the change to be saved.
+    pub fn entry(&self) -> Option<&str> {
+        match self {
+            Self::Edit(id, _) => Some(id),
+            _ => None,
         }
     }
 }
@@ -25,10 +52,36 @@ impl Redo {
 /// The edits of one entry. What another program changed in other fields stays; where both
 /// changed the same field, this one is current and the other is in the history. A change in
 /// the file at the same second or later is a conflict: the file wins those.
-pub fn edit(merged: &Vault, id: &str, changes: Vec<EntryEdit>, now: i64) -> Result<(), VaultError> {
+fn edit(
+    before: &Vault,
+    merged: &Vault,
+    id: &str,
+    mut changes: Vec<EntryEdit>,
+    now: i64,
+) -> Result<(), VaultError> {
     let entry = merged.entry(id.into())?;
-    if entry.in_recycle_bin || entry.modified.is_some_and(|t| t >= now) {
+    let old = before.entry(id.into())?;
+    let changed = entry.modified != old.modified || !super::same_fields(before, merged, id);
+    if changed && entry.modified.is_some_and(|t| t >= now) {
         return Err(VaultError::MergeConflict);
+    }
+    // The other side may have removed the same field or file already.
+    changes.retain(|change| match change {
+        EntryEdit::RemoveField { name } => entry.fields.iter().any(|f| f.name == *name),
+        EntryEdit::RemoveAttachment { name } => entry.attachments.iter().any(|a| a.name == *name),
+        EntryEdit::RemoveOneTimeCode => entry.has_otp,
+        EntryEdit::RemovePasskey => entry.has_passkey,
+        _ => true,
+    });
+    for change in &mut changes {
+        if let EntryEdit::SetTags { tags } = change
+            && entry.tags != old.tags
+        {
+            *tags = merge_tags(&old.tags, &entry.tags, tags.as_deref().unwrap_or_default());
+        }
+    }
+    if changes.is_empty() {
+        return Ok(());
     }
     merged.apply(
         Command::EditEntry {
@@ -40,13 +93,25 @@ pub fn edit(merged: &Vault, id: &str, changes: Vec<EntryEdit>, now: i64) -> Resu
     Ok(())
 }
 
+/// The tags of the file with those added and without those removed here.
+fn merge_tags(old: &[String], theirs: &[String], wanted: &str) -> Option<String> {
+    let wanted = super::fields::parse_tags(wanted);
+    let has = |list: &[String], tag: &str| list.iter().any(|t| t.to_lowercase() == tag.to_lowercase());
+    let mut tags: Vec<String> = theirs
+        .iter()
+        .filter(|t| has(&wanted, t) || !has(old, t))
+        .cloned()
+        .collect();
+    for tag in wanted {
+        if !has(&tags, &tag) && !has(old, &tag) {
+            tags.push(tag);
+        }
+    }
+    (!tags.is_empty()).then(|| tags.join(";"))
+}
+
 /// The settings that differ between `before` and `wanted`. The others stay as they are.
-pub fn settings(
-    before: &Vault,
-    merged: &Vault,
-    wanted: &DatabaseSettings,
-    now: i64,
-) -> Result<(), VaultError> {
+fn settings(before: &Vault, merged: &Vault, wanted: &DatabaseSettings, now: i64) -> Result<(), VaultError> {
     let old = before.database_settings()?;
     let mut new = merged.database_settings()?;
     macro_rules! carry {
@@ -62,13 +127,7 @@ pub fn settings(
 }
 
 /// Delete version `index` of the entry in `before`, wherever the merged file keeps it.
-pub fn delete_history(
-    before: &Vault,
-    merged: &Vault,
-    id: &str,
-    index: u32,
-    now: i64,
-) -> Result<(), VaultError> {
+fn delete_history(before: &Vault, merged: &Vault, id: &str, index: u32, now: i64) -> Result<(), VaultError> {
     let versions = before.entry_history(id.into())?;
     let gone = versions
         .iter()
@@ -122,4 +181,19 @@ fn same_version(
             };
             matches!((read(one, i), read(other, j)), (Ok(x), Ok(y)) if *x == *y)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_added_and_removed_on_both_sides_come_together() {
+        let list = |t: &str| super::super::fields::parse_tags(t);
+        let merge = |old: &str, theirs: &str, ours: &str| merge_tags(&list(old), &list(theirs), ours);
+        assert_eq!(merge("a;b", "a;b;c", "a;d").as_deref(), Some("a;c;d"));
+        assert_eq!(merge("a;b", "b", "A;b;d").as_deref(), Some("b;d"));
+        assert_eq!(merge("a", "", ""), None);
+        assert_eq!(merge("a", "a;X", "a;x").as_deref(), Some("a;X"));
+    }
 }

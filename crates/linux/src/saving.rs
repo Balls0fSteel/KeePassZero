@@ -2,7 +2,7 @@
 //! before touching the destination, including when a second writer has won.
 use crate::reader::Reader;
 use kpz_ffi::desktop::{
-    DB_LIMIT, FAILED, cost, dbsettings::SettingsChange, fields, redo, same_fields, stage, transfer,
+    DB_LIMIT, FAILED, cost, dbsettings::SettingsChange, fields, redo::Redo, same_fields, stage, transfer,
 };
 use kpz_ffi::{
     Command, Credentials, EntryEdit, HardwareKey, ImportFile, MergeReport, SaveOptions, Vault, VaultError,
@@ -119,13 +119,10 @@ pub enum Change {
 /// What a merge with a changed file has to do again: the merged file keeps its own key and
 /// header, and a merge takes an entry from one side whole. All but `Revoke` merge the vault
 /// from before the change.
-enum Redo {
+enum Again {
+    Change(Redo),
     /// The settings that changed, key derivation and cipher.
-    Settings(SettingsChange),
-    /// Edits of an entry that was there, so that what changed in its other fields stays.
-    Edit(String, Vec<EntryEdit>),
-    /// The version goes from the merged history too.
-    DeleteHistory(String, u32),
+    Settings(Redo, Vec<Command>),
     /// Only the vault from before the change has the key of the file.
     Key(Credentials, Hardware),
     Favorite(String, bool),
@@ -151,18 +148,24 @@ fn set_favorite(vault: &Vault, id: &str, on: bool, now: i64) -> Result<bool> {
 }
 
 impl Change {
-    fn redo(&self) -> Option<Redo> {
-        match self {
-            Self::Favorite { id, on } => Some(Redo::Favorite(id.clone(), *on)),
-            Self::Key(credentials, hardware) => Some(Redo::Key(credentials.clone(), hardware.clone())),
-            Self::Browser { revoke: Some(name) } => Some(Redo::Revoke(name.clone())),
-            Self::Settings(change) => Some(Redo::Settings(change.clone())),
+    fn again(&self) -> Option<Again> {
+        Some(match self {
+            Self::Favorite { id, on } => Again::Favorite(id.clone(), *on),
+            Self::Key(credentials, hardware) => Again::Key(credentials.clone(), hardware.clone()),
+            Self::Browser { revoke: Some(name) } => Again::Revoke(name.clone()),
+            Self::Settings(change) => Again::Settings(
+                Redo::Settings(change.settings.clone()),
+                protection_commands(change),
+            ),
             Self::Fields(Target::Entry(id), changes) | Self::Edit(id, changes) => {
-                Some(Redo::Edit(id.clone(), changes.clone()))
+                Again::Change(Redo::Edit(id.clone(), changes.clone()))
             }
-            Self::DeleteHistory { id, index } => Some(Redo::DeleteHistory(id.clone(), *index)),
-            _ => None,
-        }
+            Self::Group(Target::Group(id), name) => {
+                Again::Change(Redo::RenameGroup(id.clone(), name.clone()))
+            }
+            Self::DeleteHistory { id, index } => Again::Change(Redo::DeleteHistory(id.clone(), *index)),
+            _ => return None,
+        })
     }
 
     /// Returns the entry to select.
@@ -450,7 +453,7 @@ impl Write {
             Change::Redo => Some("The file changed elsewhere. Nothing was redone."),
             _ => None,
         };
-        let again = match self.change.redo() {
+        let again = match self.change.again() {
             Some(redo) => Some((vault.edit_snapshot().map_err(|_| ENCRYPT)?, redo)),
             None => None,
         };
@@ -489,41 +492,57 @@ impl Write {
                 }
                 let disk = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| CONFLICT)?;
                 cost::check(&disk.bytes).map_err(|_| CONFLICT)?;
-                let local = match &again {
-                    None | Some((_, Redo::Revoke(_))) => &vault,
-                    Some((before, _)) => before,
+                let merge = |local: &Vault| local.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT);
+                let mut check = content.then(|| selected.clone()).flatten();
+                let merged = match &again {
+                    None | Some((_, Again::Revoke(_))) => merge(&vault)?.0,
+                    Some((before, _)) => merge(before)?.0,
                 };
-                let (merged, _) = local.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT)?;
-                match again {
-                    Some((before, Redo::Settings(change))) => {
-                        redo::settings(&before, &merged, &change.settings, now).map_err(|_| CONFLICT)?;
-                        for command in protection_commands(&change) {
-                            merged.apply(command, now).map_err(|_| CONFLICT)?;
+                let merged = match again {
+                    None => merged,
+                    Some((before, Again::Change(redo))) => {
+                        // Here even when nothing of it was left to do.
+                        let binned = |v: &Vault| {
+                            let entry = redo.entry().and_then(|id| v.entry(id.into()).ok());
+                            entry.is_some_and(|e| e.in_recycle_bin)
+                        };
+                        match redo.apply(&before, &merged, now) {
+                            Ok(()) if binned(&merged) && !binned(&before) => {
+                                return Err(CONFLICT.into());
+                            }
+                            Ok(()) => merged,
+                            Err(_) if redo.merges_whole() => {
+                                check = redo.entry().map(str::to_owned);
+                                merge(&vault)?.0
+                            }
+                            Err(_) => return Err(CONFLICT.into()),
                         }
                     }
-                    Some((_, Redo::Edit(id, changes))) => {
-                        redo::edit(&merged, &id, changes, now).map_err(|_| CONFLICT)?;
+                    Some((before, Again::Settings(redo, protection))) => {
+                        redo.apply(&before, &merged, now).map_err(|_| CONFLICT)?;
+                        for command in protection {
+                            merged.apply(command, now).map_err(|_| CONFLICT)?;
+                        }
+                        merged
                     }
-                    Some((before, Redo::DeleteHistory(id, index))) => {
-                        redo::delete_history(&before, &merged, &id, index, now).map_err(|_| CONFLICT)?;
-                    }
-                    Some((_, Redo::Key(credentials, hardware))) => {
+                    Some((_, Again::Key(credentials, hardware))) => {
                         set_key(&merged, credentials, hardware, now).map_err(|_| CONFLICT)?;
+                        merged
                     }
-                    Some((_, Redo::Favorite(id, on))) => {
+                    Some((_, Again::Favorite(id, on))) => {
                         set_favorite(&merged, &id, on, now).map_err(|_| CONFLICT)?;
+                        merged
                     }
-                    Some((_, Redo::Revoke(name))) => {
+                    Some((_, Again::Revoke(name))) => {
                         merged
                             .revoke_browser_association(name, now)
                             .map_err(|_| CONFLICT)?;
+                        merged
                     }
-                    None => {}
-                }
+                };
                 // Never claim a successful edit if a later entry or deletion won.
                 // Keep both versions for a deliberate comparison in that case.
-                if content
-                    && let Some(id) = &selected
+                if let Some(id) = &check
                     && (!same_fields(&vault, &merged, id)
                         || !merged
                             .entries(String::new(), Default::default())
