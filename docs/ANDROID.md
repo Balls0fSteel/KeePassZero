@@ -40,6 +40,11 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **One-time codes and passkeys of an entry:** edit the entry to add a code by QR code, key or
   link, to change it, or to remove the code or the passkey. Make sure that you can still sign
   in before you remove one. The entry's history keeps the earlier version.
+- **Favorites** have a list of their own. **… → Add to favorites** on an entry gives it the tag `Favorite`, which
+  other KeePass apps show as a tag. **… → Sort by last change** in a list applies to all lists.
+- **Password health, import and export** are in the **…** menu of an open database. The check for reused, weak
+  and expired passwords runs on the phone. **Import…** reads CSV, Bitwarden JSON and 1Password 1PUX files, and
+  **Export as CSV…** writes a file that is not encrypted.
 - **A passkey for another device:** choose "Use a phone or tablet" on the computer, then
   **Scan QR code** here. Bluetooth must be on. The phone's own camera often shows the code
   only as text. Google Play services does the exchange with the computer, and Android asks

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.keepasszero.R
 import app.keepasszero.ffi.Command
@@ -17,9 +18,13 @@ import app.keepasszero.ui.GroupPicker
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.MenuLine
 import app.keepasszero.ui.NameDialog
+import app.keepasszero.ui.rememberNewFile
+import app.keepasszero.ui.rememberOpenFile
 import kotlinx.coroutines.launch
 
-private enum class Asking { NEW_GROUP, RENAME, MOVE, DELETE, EMPTY_BIN }
+private const val EXPORT_NAME = "KeePassZero export.csv"
+
+private enum class Asking { NEW_GROUP, RENAME, MOVE, DELETE, EMPTY_BIN, EXPORT }
 
 /** Everything about the group shown and the database. */
 @Composable
@@ -29,6 +34,10 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
     var open by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<Asking?>(null) }
     val inBin = group != null && (group.isRecycleBin || group.inRecycleBin)
+    val context = LocalContext.current
+    // Every file: providers name neither a 1Password export nor many CSV files rightly.
+    val pickImport = rememberOpenFile(app) { app.pushFrom(page, ImportPage(app, page.session, context.applicationContext, it)) }
+    val pickExport = rememberNewFile(app) { page.export(context.applicationContext, it) }
     val owned = group != null && page.place is Place.Group && !group.isRecycleBin
 
     @Composable
@@ -52,8 +61,15 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
                 }
             }
             HorizontalDivider()
+            Item(if (listing.newestFirst) R.string.sort_by_name else R.string.sort_by_change, R.drawable.ic_list) {
+                app.core.settings.update { it.copy(newestFirst = !listing.newestFirst) }
+            }
             Item(R.string.undo, R.drawable.ic_undo, listing.undo.canUndo) { page.revise(redo = false) }
             Item(R.string.redo, R.drawable.ic_redo, listing.undo.canRedo) { page.revise(redo = true) }
+            HorizontalDivider()
+            Item(R.string.health, R.drawable.ic_done) { app.pushFrom(page, HealthPage(app, page.session)) }
+            Item(R.string.import_file, R.drawable.ic_archive, remember { !app.core.recents.isLent(page.session.database) }) { pickImport() }
+            Item(R.string.export_csv, R.drawable.ic_open) { asking = Asking.EXPORT }
             HorizontalDivider()
             QuickUnlockItem(page) { open = false }
             Item(R.string.scan_code, R.drawable.ic_scan) { app.scan() }
@@ -88,6 +104,10 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
             stringResource(R.string.empty_bin), stringResource(R.string.empty_bin_text),
             stringResource(R.string.empty_bin_confirm), done, dangerous = true,
         ) { page.run { listOf(Command.EmptyRecycleBin) } }
+        Asking.EXPORT -> ConfirmDialog(
+            stringResource(R.string.export_title), stringResource(R.string.export_text),
+            stringResource(R.string.export_confirm), done, dangerous = true,
+        ) { pickExport(EXPORT_NAME) }
     }
 }
 

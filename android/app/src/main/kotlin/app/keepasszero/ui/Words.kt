@@ -9,8 +9,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.keepasszero.R
 import app.keepasszero.core.Failure
+import app.keepasszero.ffi.ImportException
+import app.keepasszero.ffi.ImportFormat
 import app.keepasszero.ffi.KdfWeakness
 import app.keepasszero.ffi.StrengthRating
+import app.keepasszero.ffi.Weakness
 import java.text.DateFormat
 import java.util.Date
 
@@ -56,6 +59,37 @@ fun StrengthRating.words(): Int = when (this) {
     StrengthRating.FAIR -> R.string.strength_fair
     StrengthRating.STRONG -> R.string.strength_strong
     StrengthRating.VERY_STRONG -> R.string.strength_very_strong
+}
+
+/** Why a password is easy to guess. */
+@StringRes
+fun Weakness.words(): Int = when (this) {
+    Weakness.SHORT -> R.string.weak_short
+    Weakness.COMMON_PASSWORD -> R.string.weak_common
+    Weakness.DICTIONARY_WORD -> R.string.weak_word
+    Weakness.REPEATS -> R.string.weak_repeats
+    Weakness.SEQUENCE -> R.string.weak_sequence
+    Weakness.KEYBOARD_WALK -> R.string.weak_keyboard
+    Weakness.DATE -> R.string.weak_date
+    Weakness.FEW_CHARACTER_CLASSES -> R.string.weak_few_kinds
+}
+
+/** Why a file cannot be imported, and what to do. */
+fun ImportException.words(): Words = Words(
+    when (this) {
+        is ImportException.NotRecognized -> R.string.import_not_recognized
+        is ImportException.Encrypted -> R.string.import_encrypted
+        is ImportException.Damaged -> R.string.import_damaged
+        is ImportException.TooLarge -> R.string.import_too_large
+        is ImportException.Empty -> R.string.import_empty
+    }
+)
+
+@StringRes
+fun ImportFormat.words(): Int = when (this) {
+    ImportFormat.CSV -> R.string.import_format_csv
+    ImportFormat.BITWARDEN_JSON -> R.string.import_format_bitwarden
+    ImportFormat.ONE_PASSWORD1PUX -> R.string.import_format_1password
 }
 
 @StringRes

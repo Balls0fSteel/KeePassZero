@@ -1,11 +1,13 @@
 package app.keepasszero
 
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import app.keepasszero.core.Core
 import app.keepasszero.core.SaveState
 import app.keepasszero.ffi.CipherKind
 import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.ffi.KdfSettings
 import app.keepasszero.ffi.SearchOptions
 import org.junit.After
@@ -101,6 +103,60 @@ class EditTest {
         tap(R.string.discard)
         find(By.text("ann"))
         inFile(file, "pw") { assertEquals("ann", it.titled("Mail").userName) }
+    }
+
+    @Test
+    fun aFavoriteHasItsListAndKeepsTheOtherTags() = with(phone) {
+        val file = simple { v, root ->
+            v.addEntry(root, mapOf("Title" to "Mail"), EntryEdit.SetTags("work"))
+            v.addEntry(root, mapOf("Title" to "Attic"))
+        }
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.more)
+        tap(R.string.favorite_add)
+        find(By.text("work, Favorite"))
+        waitSaved()
+        inFile(file, "pw") { assertEquals(listOf("work", "Favorite"), it.titled("Mail").tags) }
+        press(R.string.back)
+        tap(R.string.favorites)
+        find(By.res("entry").hasDescendant(By.text("Mail")))
+        assertFalse(has(By.res("entry").hasDescendant(By.text("Attic")), 1_000))
+        openEntry("Mail")
+        press(R.string.more)
+        tap(R.string.favorite_remove)
+        assertTrue(gone(By.text("work, Favorite")))
+        waitSaved()
+        inFile(file, "pw") { assertEquals(listOf("work"), it.titled("Mail").tags) }
+        press(R.string.back)
+        find(By.text(text(R.string.empty_list)))
+        Unit
+    }
+
+    @Test
+    fun theListIsSortedByNameOrByTheLastChange() = with(phone) {
+        val file = simple { v, root ->
+            v.addEntry(root, mapOf("Title" to "Attic"))
+            val id = v.apply(Command.AddEntry(root), AT + 60).createdId!!
+            v.apply(Command.EditEntry(id, listOf(EntryEdit.SetField("Title", "Zoo", null))), AT + 60)
+        }
+        fun top(first: String, second: String) {
+            find(By.res("entry").hasDescendant(By.text(first)))
+            val (a, b) = listOf(first, second).map { find(By.res("entry").hasDescendant(By.text(it))).visibleBounds.top }
+            assertTrue("$first is above $second", a < b)
+        }
+        open(file, "pw")
+        top("Attic", "Zoo")
+        press(R.string.more)
+        tap(R.string.sort_by_change)
+        device.waitForIdle()
+        Thread.sleep(500)
+        top("Zoo", "Attic")
+        press(R.string.more)
+        tap(R.string.sort_by_name)
+        device.waitForIdle()
+        Thread.sleep(500)
+        top("Attic", "Zoo")
     }
 
     @Test
@@ -315,6 +371,48 @@ class EditTest {
         waitSaved()
         inFile(file, "better one") { it.titled("Mail") }
         assertNull(runCatching { inFile(file, "pw") { } }.getOrNull())
+    }
+
+    @Test
+    fun aNewPasswordThatIsNotInTheFileYetSaysSo() = with(phone) {
+        val file = simple()
+        val before = file.readBytes()
+        open(file, "pw")
+        file.delete()
+        press(R.string.more)
+        tap(R.string.database_settings)
+        scrollAndTap(By.text(text(R.string.change_key)))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        tap(button(R.string.change_key))
+        find(By.text(text(R.string.key_changed_waiting)), Phone.LONG)
+        tap(R.string.ok)
+        file.writeBytes(before)
+        press(R.string.back)
+        tap(R.string.try_again)
+        waitSaved()
+        inFile(file, "better one") { it.titled("Mail") }
+        Unit
+    }
+
+    @Test
+    fun anOldFormatIsAskedAboutBeforeTheKeyChanges() = with(phone) {
+        val old = InstrumentationRegistry.getInstrumentation().context.assets.open("k3_aeskdf6000_salsa20_pw.kdbx").use { it.readBytes() }
+        val file = file("Old.kdbx").apply { writeBytes(old) }
+        open(file, "demopass")
+        press(R.string.more)
+        tap(R.string.database_settings)
+        scrollAndTap(By.text(text(R.string.change_key)))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        tap(button(R.string.change_key))
+        tap(R.string.not_now)
+        assertArrayEquals(old, file.readBytes())
+        tap(button(R.string.change_key))
+        tap(R.string.upgrade)
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        inFile(file, "better one") { assertFalse(it.info().needsUpgrade) }
+        Unit
     }
 
     @Test

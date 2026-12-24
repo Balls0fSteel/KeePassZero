@@ -293,7 +293,11 @@ internal class DatabaseSession(
 
     private fun saved(material: ByteArray?) {
         val written = own ?: return
-        vault.fileWritten()
+        // Locked meanwhile: there is no key left to forget.
+        try {
+            vault.fileWritten()
+        } catch (_: VaultException) {
+        }
         savedRevision = written.revision
         headerChanged = false
         own = null

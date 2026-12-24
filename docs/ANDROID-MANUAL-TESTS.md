@@ -20,6 +20,12 @@ What the emulators cover is in [android.md](work/android.md).
 - [ ] Remove the app from the recent apps right after tapping Save. The change is there after
   the next unlock.
 
+- [ ] Export made-up entries from a browser as CSV and import them with **… → Import…**, once from the phone's
+  storage and once from a cloud app. The summary is right, and a second import has nothing to add.
+- [ ] **… → Export as CSV…** to the phone's storage and to a cloud app. The file opens in a spreadsheet. Delete it.
+- [ ] Add an entry to the favorites, sort by the last change, and lock. Both are there after the unlock.
+- [ ] **… → Password health** names the entries that you expect.
+
 ## Passkeys and filling
 
 - [ ] On the phone, create a passkey for a test account on `webauthn.io` in Chrome, choose

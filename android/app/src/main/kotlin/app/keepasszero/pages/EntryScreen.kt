@@ -252,6 +252,11 @@ private fun EntryMenu(page: EntryPage, loaded: EntryPage.Loaded) {
                 open = false
                 doing = Doing.MOVE
             }
+            val favorite = loaded.entry.tags.any(::isFavoriteTag)
+            if (!inBin) MenuLine(stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add), R.drawable.ic_star) {
+                open = false
+                page.setFavorite(!favorite)
+            }
             if (!inBin) MenuLine(stringResource(R.string.duplicate), R.drawable.ic_copy) {
                 open = false
                 page.duplicate()

@@ -158,6 +158,12 @@
     <string name="search_entries">Search entries</string>
     <string name="clear_search">Clear search</string>
     <string name="all_entries">All entries</string>
+    <string name="favorites">Favorites</string>
+    <string name="favorite">Favorite</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <string name="sort_by_name">Sort by name</string>
+    <string name="sort_by_change">Sort by last change</string>
     <string name="one_time_codes">One-time codes</string>
     <string name="passkeys">Passkeys</string>
     <string name="expiring">Expiring</string>
@@ -327,6 +333,8 @@
     <string name="new_master_password">New master password</string>
     <string name="change_key_text">The new password and key file replace the old ones. Backups on this phone still open with the old ones.</string>
     <string name="key_changed">Master password changed.</string>
+    <string name="key_changed_waiting">The master password is changed, but the file could not be saved yet. Until it is, the file still opens with the old password, also on other devices. On this phone, the new password opens your changes.</string>
+    <string name="key_changed_waiting_quick">The master password is changed, but the file could not be saved yet. Until it is, the file still opens with the old password, also on other devices. On this phone, the new password opens your changes.\n\nQuick unlock is off for this database.</string>
     <string name="key_changed_quick">Master password changed. Quick unlock is off for this database; turn it on again in the menu.</string>
     <string name="kdf">Key derivation</string>
     <string name="kdf_argon2id">Argon2id (recommended)</string>
@@ -350,6 +358,89 @@
     <string name="backups_hint">Before each save the file is kept here as it was, encrypted with the master password it had. Tap a backup to save a copy, then open that copy.</string>
     <string name="backup_unsaved">%1$s, with changes the file does not have</string>
     <string name="no_backups">No backups yet.</string>
+
+    <!-- Password health -->
+    <string name="health">Password health</string>
+    <string name="health_local">The check runs on this device. Nothing is sent.</string>
+    <string name="health_checking">Checking…</string>
+    <string name="health_none">No problems found</string>
+    <plurals name="health_checked">
+        <item quantity="one">%1$d password checked</item>
+        <item quantity="other">%1$d passwords checked</item>
+    </plurals>
+    <string name="health_reused">Reused passwords</string>
+    <plurals name="health_shared">
+        <item quantity="one">%1$d entry with this password</item>
+        <item quantity="other">%1$d entries share a password</item>
+    </plurals>
+    <string name="health_weak">Weak passwords</string>
+    <string name="health_soon">Expires soon</string>
+    <string name="health_not_checked">Not checked</string>
+    <string name="health_leave_out">Don\u2019t check this password</string>
+    <string name="health_take_back">Check this password again</string>
+    <string name="weak_short">Short</string>
+    <string name="weak_common">Common password</string>
+    <string name="weak_word">Everyday word</string>
+    <string name="weak_repeats">Repeats itself</string>
+    <string name="weak_sequence">Sequence, such as 1234</string>
+    <string name="weak_keyboard">Keyboard pattern</string>
+    <string name="weak_date">Contains a date</string>
+    <string name="weak_few_kinds">Few kinds of characters</string>
+    <string name="weak_other">Easy to guess</string>
+
+    <!-- Import and export -->
+    <string name="import_file">Import…</string>
+    <string name="import_title">Import</string>
+    <string name="import_reading">Reading the file…</string>
+    <string name="import_format_csv">CSV file</string>
+    <string name="import_format_bitwarden">Bitwarden JSON</string>
+    <string name="import_format_1password">1Password 1PUX</string>
+    <plurals name="import_entries">
+        <item quantity="one">%1$d entry in this file</item>
+        <item quantity="other">%1$d entries in this file</item>
+    </plurals>
+    <plurals name="import_here">
+        <item quantity="one">%1$d is already here and is skipped</item>
+        <item quantity="other">%1$d are already here and are skipped</item>
+    </plurals>
+    <string name="import_all_here">Every entry is already here. There is nothing to import.</string>
+    <plurals name="import_codes">
+        <item quantity="one">%1$d one-time code</item>
+        <item quantity="other">%1$d one-time codes</item>
+    </plurals>
+    <string name="import_left_out">Not imported</string>
+    <plurals name="import_passkeys">
+        <item quantity="one">%1$d passkey</item>
+        <item quantity="other">%1$d passkeys</item>
+    </plurals>
+    <plurals name="import_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <plurals name="import_old_passwords">
+        <item quantity="one">%1$d old password</item>
+        <item quantity="other">%1$d old passwords</item>
+    </plurals>
+    <string name="import_where">The entries go into a new group, \u201cImported\u201d, with the folders of the file below it. You can undo the import.</string>
+    <string name="import_group">Imported</string>
+    <plurals name="import_done">
+        <item quantity="one">%1$d entry imported</item>
+        <item quantity="other">%1$d entries imported</item>
+    </plurals>
+    <string name="import_delete_file">The exported file is not encrypted. Delete it now, also from the recycle bin or cloud folder it may be in.</string>
+    <string name="import_not_recognized">This file is not recognized. In the other app, export as CSV, Bitwarden JSON or 1Password 1PUX.</string>
+    <string name="import_encrypted">This export is encrypted. Export it again without a password.</string>
+    <string name="import_damaged">This file is damaged or incomplete. Export it again.</string>
+    <string name="import_too_large">This file is too large to import.</string>
+    <string name="import_empty">There is nothing to import in this file.</string>
+    <string name="import_unreadable">The file could not be read. Try again, or copy it to this phone first.</string>
+    <string name="export_csv">Export as CSV…</string>
+    <string name="export_title">Export without encryption?</string>
+    <string name="export_text">The file is not encrypted. Anyone who gets it can read all your passwords.\n\nCustom fields, attachments, passkeys and earlier versions are not in it.</string>
+    <string name="export_confirm">Export</string>
+    <string name="export_done">Exported. The file is not encrypted: delete it when you no longer need it.</string>
+    <string name="export_failed">The export could not be saved. Try another place.</string>
+    <string name="done">Done</string>
 
     <!-- Settings -->
     <string name="locking">Locking</string>

@@ -2,6 +2,7 @@ package app.keepasszero.core
 
 import app.keepasszero.ffi.ApplyResult
 import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.ImportFile
 import app.keepasszero.ffi.KdfSettings
 import app.keepasszero.ffi.UniffiWithHandle
 import app.keepasszero.ffi.Vault
@@ -34,6 +35,18 @@ private class RecordingVault(vault: Vault) : Vault(UniffiWithHandle, vault.uniff
         val result = super.apply(command, nowUnix)
         steps++
         result.createdId?.let { createdId = it }
+        return result
+    }
+
+    override fun importEntries(
+        file: ImportFile, parentId: String?, groupName: String, skipExisting: Boolean, nowUnix: Long,
+    ): ApplyResult {
+        val result = super.importEntries(file, parentId, groupName, skipExisting, nowUnix)
+        // Without a new group nothing was new: no change and no undo step.
+        result.createdId?.let {
+            steps++
+            createdId = it
+        }
         return result
     }
 }

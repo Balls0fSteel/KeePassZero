@@ -93,10 +93,11 @@ class ScreensTest {
         vault.apply(Command.SetUpOneTimeCode(null, mail, "otpauth://totp/Example:robin?secret=GEZDGNBVGY3TQOJQ&issuer=Example"), AT)
         vault.apply(Command.EditEntry(mail, listOf(EntryEdit.SetField("Password", "another horse 43 staple", null))), AT + 86_400)
         entry(root, "City Library", "20451", "library.example.org", 22, EntryEdit.SetExpiry(AT))
-        entry(root, "Example Bank", "robin", "https://bank.example.com", 37)
+        entry(root, "Example Bank", "robin", "https://bank.example.com", 37, EntryEdit.SetTags("Favorite"))
         vault.apply(Command.CreatePasskey(null, entry(root, "Example Shop", "robin@example.com", "https://shop.example.com", 1), "shop.example.com", "robin@example.com", byteArrayOf(1)), AT)
-        entry(home, "Wireless network", "", "", 12)
-        entry(home, "Router", "admin", "http://192.0.2.1", 3)
+        entry(home, "Wireless network", "", "", 12, EntryEdit.SetPasswordChecked(false))
+        val router = entry(home, "Router", "admin", "http://192.0.2.1", 3)
+        vault.apply(Command.EditEntry(router, listOf(EntryEdit.SetField("Password", "qwerty12", null))), AT)
         entry(work, "Issue tracker", "robin.example", "https://issues.example.com", 61)
         vault.apply(Command.DeleteEntry(entry(work, "Old server", "root", "", 3)), AT)
     }
@@ -208,6 +209,23 @@ class ScreensTest {
         find(By.text(text(R.string.settings)))
         press(R.string.back)
         find(By.res("entries"))
+        menu(R.string.health)
+        find(By.res("health:reused"))
+        shot(look, "29-health")
+        scrollTo(By.res("health:off"))
+        shot(look, "30-health-below")
+        press(R.string.back)
+        find(By.res("entries"))
+        choosing(file("export.json").apply { writeText(EXPORT) }) { menu(R.string.import_file) }
+        find(By.res("import"))
+        shot(look, "31-import")
+        press(R.string.cancel)
+        find(By.res("entries"))
+        menu(R.string.export_csv)
+        find(By.text(text(R.string.export_title)))
+        shot(look, "32-export")
+        tap(R.string.cancel)
+        find(By.res("entries"))
         send(Uri.parse("otpauth://totp/Example%20Bank:robin?secret=GEZDGNBVGY3TQOJQ&issuer=Example%20Bank"))
         find(By.res("choice"))
         shot(look, "26-code-link")
@@ -225,6 +243,18 @@ class ScreensTest {
         press(R.string.back)
         find(By.text(text(R.string.recent_databases)))
         shot(look, "28-home")
+    }
+
+    private companion object {
+        val EXPORT = """
+            {"encrypted": false, "folders": [], "items": [
+              {"type": 1, "name": "Example Forum", "login": {"username": "robin", "password": "correct horse 44", "totp": "GEZDGNBVGY3TQOJQ",
+                "uris": [{"uri": "https://forum.example.com"}]}, "passwordHistory": [{"password": "older one", "lastUsedDate": "2025-01-01T00:00:00Z"}]},
+              {"type": 1, "name": "Example Cinema", "login": {"username": "robin", "password": "correct horse 45", "uris": null}},
+              {"type": 1, "name": "Example Station", "login": {"username": "robin", "password": "correct horse 46", "uris": null,
+                "fido2Credentials": [{"credentialId": "1", "rpId": "station.example.com"}]}}
+            ]}
+        """.trimIndent()
     }
 
     private fun scrollMenu(item: Int) = phone.scrollAndTap(By.text(phone.text(item)))

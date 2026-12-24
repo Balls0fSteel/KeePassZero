@@ -98,6 +98,7 @@ private fun title(page: BrowsePage): String = when (val place = page.place) {
     Place.Root -> page.session.database.name
     is Place.Group -> page.listing?.group?.name.orEmpty()
     Place.All -> stringResource(R.string.all_entries)
+    Place.Favorites -> stringResource(R.string.favorites)
     Place.Codes -> stringResource(R.string.one_time_codes)
     Place.Passkeys -> stringResource(R.string.passkeys)
     Place.Expiring -> stringResource(R.string.expiring)
@@ -135,6 +136,7 @@ private fun Lists(page: BrowsePage, listing: Listing) = Row(
         leadingIcon = { Glyph(icon, Modifier.size(18.dp)) },
     )
     Chip(stringResource(R.string.all_entries), R.drawable.ic_list, Place.All)
+    Chip(stringResource(R.string.favorites), R.drawable.ic_star, Place.Favorites)
     Chip(stringResource(R.string.one_time_codes), R.drawable.ic_clock, Place.Codes)
     Chip(stringResource(R.string.passkeys), R.drawable.ic_passkey, Place.Passkeys)
     Chip(stringResource(R.string.expiring), R.drawable.ic_warning, Place.Expiring)
@@ -164,6 +166,7 @@ private fun GroupLine(group: GroupInfo, onClick: () -> Unit) = Line(
 private fun EntryLine(page: BrowsePage, entry: EntrySummary) {
     val expired = entry.expiresAt?.let { it <= now() } == true
     val marks = listOfNotNull(
+        (R.drawable.ic_star to stringResource(R.string.favorite)).takeIf { entry.isFavorite },
         (R.drawable.ic_clock to stringResource(R.string.has_code)).takeIf { entry.hasOtp },
         (R.drawable.ic_passkey to stringResource(R.string.has_passkey)).takeIf { entry.hasPasskey },
         (R.drawable.ic_warning to stringResource(R.string.expired)).takeIf { expired },

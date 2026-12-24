@@ -25,6 +25,7 @@ import app.keepasszero.VaultPage
 import app.keepasszero.core.Session
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.Credentials
+import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.Hint
 import app.keepasszero.ui.KeyFileLine
@@ -37,7 +38,12 @@ import app.keepasszero.ui.utf8
 import app.keepasszero.ui.wipe
 import app.keepasszero.ui.words
 import app.keepasszero.core.Failure
+import app.keepasszero.core.SaveState
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** A new master password, a new key file, or both. */
 class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
@@ -52,9 +58,21 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
         repeat.wipe()
     }
 
+    private var asksUpgrade by mutableStateOf(false)
+
+    /** Whoever changes the key must learn whether the file has it; [SAVE_WAIT_MS] at most. */
+    override val interceptsBack get() = changing
+    private var changing by mutableStateOf(false)
+
     private fun save(context: Context) {
         working = true
         scope.launch {
+            // Asked first: refused later, the key would be changed here and not in the file.
+            if (!session.allowUpgrade && read { it.info().needsUpgrade } == true) {
+                asksUpgrade = true
+                working = false
+                return@launch
+            }
             val file: Uri? = keyFile
             val key = file?.let { readFile(context, it, MAX_KEY_FILE) }
             if (file != null && key == null) {
@@ -63,19 +81,30 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
                 return@launch
             }
             val typed = password.text.takeIf { it.isNotEmpty() }?.let(::utf8)
-            val done = app.change { listOf(Command.ChangeCredentials(Credentials(typed, key))) }
-            typed?.fill(0)
-            key?.fill(0)
-            working = false
+            changing = true
+            val hadQuick = app.core.quickUnlock.isEnabled(session.database.id)
+            // A lock closes this page, but a change that has begun goes on: so must what follows it.
+            val done = withContext(NonCancellable) {
+                val done = app.change { listOf(Command.ChangeCredentials(Credentials(typed, key))) }
+                typed?.fill(0)
+                key?.fill(0)
+                if (done) {
+                    app.core.recents.setKeyFile(session.database.id, file)
+                    // Its stored material opens the old key only.
+                    app.core.quickUnlock.disable(session.database.id)
+                }
+                done
+            }
             if (!done) {
+                changing = false
+                working = false
                 app.problem = Words(R.string.change_refused)
                 return@launch
             }
-            app.core.recents.setKeyFile(session.database.id, file)
-            // Its stored material opens the old key only.
-            val hadQuick = app.core.quickUnlock.isEnabled(session.database.id)
-            app.core.quickUnlock.disable(session.database.id)
-            app.note = Words(if (hadQuick) R.string.key_changed_quick else R.string.key_changed)
+            // The new key counts elsewhere only once the file has it. Some providers never answer.
+            val saved = withTimeoutOrNull(SAVE_WAIT_MS) { session.saveState.first { it != SaveState.Saving } }
+            if (saved == SaveState.Clean) app.note = Words(if (hadQuick) R.string.key_changed_quick else R.string.key_changed)
+            else app.problem = Words(if (hadQuick) R.string.key_changed_waiting_quick else R.string.key_changed_waiting)
             app.remove(this@ChangeKeyPage)
         }
     }
@@ -83,6 +112,15 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     @Composable
     override fun Content() {
         val context = LocalContext.current
+        if (asksUpgrade) {
+            ConfirmDialog(
+                stringResource(R.string.upgrade_title), stringResource(R.string.upgrade_text), stringResource(R.string.upgrade),
+                { asksUpgrade = false }, dismiss = stringResource(R.string.not_now),
+            ) {
+                session.allowUpgrade = true
+                save(context)
+            }
+        }
         val same = password.text.contentEquals(repeat.text)
         FormFrame(stringResource(R.string.change_key), app::back) {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -107,5 +145,6 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
 
     private companion object {
         const val MAX_KEY_FILE = 1024 * 1024
+        const val SAVE_WAIT_MS = 30_000L
     }
 }

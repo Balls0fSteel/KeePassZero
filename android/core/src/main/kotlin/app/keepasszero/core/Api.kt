@@ -234,6 +234,8 @@ data class Settings(
     val quickUnlockDays: Int = 7,
     val blockScreenshots: Boolean = true,
     val backupCount: Int = 10,
+    /** Entry lists show the latest change first, not the titles in order. */
+    val newestFirst: Boolean = false,
 )
 
 interface SettingsStore {

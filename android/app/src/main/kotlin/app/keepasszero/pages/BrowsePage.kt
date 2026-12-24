@@ -1,5 +1,7 @@
 package app.keepasszero.pages
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,8 +22,11 @@ import app.keepasszero.ffi.UndoState
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import app.keepasszero.ui.Words
+import app.keepasszero.ui.writeFile
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** What a list page lists. */
@@ -30,6 +35,7 @@ sealed interface Place {
     data object Root : Place
     data class Group(val id: String) : Place
     data object All : Place
+    data object Favorites : Place
     data object Codes : Place
     data object Passkeys : Place
     data object Expiring : Place
@@ -47,6 +53,7 @@ class Listing(
     val tags: List<TagInfo>,
     val undo: UndoState,
     val isEmptyDatabase: Boolean,
+    val newestFirst: Boolean,
 )
 
 class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(app, session) {
@@ -71,11 +78,12 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
 
     init {
         scope.launch {
-            combine(session.revision, snapshotFlow { query.trim() }, ::Pair).collectLatest { (_, text) ->
-                val new = read { load(it, text) }
+            val order = app.core.settings.current.map { it.newestFirst }.distinctUntilChanged()
+            combine(session.revision, snapshotFlow { query.trim() }, order, ::Triple).collectLatest { (_, text, newestFirst) ->
+                val new = read { load(it, text, newestFirst) }
                 // Null: locked, or this group is gone, also when another copy was merged in.
                 if (new == null) return@collectLatest app.remove(this@BrowsePage)
-                val moved = listing?.let { it.query != text } ?: false
+                val moved = listing?.let { it.query != text || it.newestFirst != newestFirst } ?: false
                 listing = new
                 if (moved) list.requestScrollToItem(0)
             }
@@ -83,7 +91,7 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
         scope.launch { snapshotFlow { query }.collectLatest { if (it.isNotEmpty()) app.core.sessions.userActive() } }
     }
 
-    private fun load(vault: Vault, text: String): Listing {
+    private fun load(vault: Vault, text: String, newestFirst: Boolean): Listing {
         val tree = vault.groups()
         val info = vault.info()
         val group = when (place) {
@@ -103,18 +111,21 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
             place == Place.Expiring -> SearchOptions(expiresBeforeUnix = now() + EXPIRING_SECONDS)
             else -> SearchOptions()
         }
-        val entries = vault.entries(text, options)
+        var entries = vault.entries(text, options)
+        // The core finds one spelling of a tag at a time.
+        if (place == Place.Favorites && text.isEmpty()) entries = entries.filter { it.isFavorite }
         return Listing(
             query = text,
             group = group,
             groups = if (group == null || text.isNotEmpty()) emptyList()
             else tree.filter { it.parentId == group.id }.sortedBy { it.isRecycleBin },
             // The file's order means little on a phone.
-            entries = entries.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title.orEmpty() }),
+            entries = entries.inOrder(newestFirst),
             tree = tree,
-            tags = if (place == Place.Root) vault.tags() else emptyList(),
+            tags = if (place == Place.Root) vault.tags().filterNot { isFavoriteTag(it.name) } else emptyList(),
             undo = vault.undoState(),
             isEmptyDatabase = info.entryCount == 0uL,
+            newestFirst = newestFirst,
         )
     }
 
@@ -161,6 +172,20 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
         scope.launch {
             val done = if (redo) app.redo() else app.undo()
             if (!done) app.problem = Words(R.string.change_refused)
+        }
+    }
+
+    /** All entries as CSV, not encrypted: the user has read the warning. */
+    fun export(context: Context, to: Uri) {
+        scope.launch {
+            var csv: ByteArray? = null
+            // Wiped on a lock in the middle as well.
+            val written = try {
+                read { vault -> vault.exportCsv().also { csv = it } }?.let { writeFile(context, to, it) } == true
+            } finally {
+                csv?.fill(0)
+            }
+            if (written) app.note = Words(R.string.export_done) else app.problem = Words(R.string.export_failed)
         }
     }
 

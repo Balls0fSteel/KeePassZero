@@ -134,6 +134,8 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
 
     fun move(to: String) = run { listOf(Command.MoveEntry(id, to)) }
 
+    fun setFavorite(on: Boolean) = run { vault -> listOf(Command.EditEntry(id, listOf(favoriteEdit(vault.entry(id).tags, on)))) }
+
     fun duplicate() {
         var copy: String? = null
         scope.launch {

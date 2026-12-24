@@ -3,8 +3,11 @@
 
 package app.keepasszero
 
+import android.app.Activity
+import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -196,6 +199,20 @@ class Phone {
         fill(vault)
         writeBytes(vault.save(SaveOptions(), null))
         vault.lock()
+    }
+
+    /** The system's file window, which opens during [action], answers with [file] at once. */
+    fun choosing(file: File, action: () -> Unit) {
+        val answer = Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        val picker = instrumentation.addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply { addDataType("*/*") }, answer, true)
+        try {
+            action()
+            val end = System.currentTimeMillis() + WAIT
+            while (picker.hits == 0 && System.currentTimeMillis() < end) Thread.sleep(50)
+            check(picker.hits == 1) { "no file window" }
+        } finally {
+            instrumentation.removeMonitor(picker)
+        }
     }
 
     companion object {

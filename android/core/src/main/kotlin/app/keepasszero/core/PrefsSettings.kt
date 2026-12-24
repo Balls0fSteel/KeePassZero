@@ -23,6 +23,7 @@ internal class PrefsSettings(context: Context) : SettingsStore {
             prefs.getInt("quickUnlockDays", d.quickUnlockDays),
             prefs.getBoolean("blockScreenshots", d.blockScreenshots),
             prefs.getInt("backupCount", d.backupCount),
+            prefs.getBoolean("newestFirst", d.newestFirst),
         )
     }
 
@@ -38,6 +39,7 @@ internal class PrefsSettings(context: Context) : SettingsStore {
                 .putInt("quickUnlockDays", new.quickUnlockDays)
                 .putBoolean("blockScreenshots", new.blockScreenshots)
                 .putInt("backupCount", new.backupCount)
+                .putBoolean("newestFirst", new.newestFirst)
                 .apply()
             _current.value = new
             old to new
