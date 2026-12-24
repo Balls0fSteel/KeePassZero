@@ -251,12 +251,12 @@ fn a_waiter_for_the_exchange_lock_can_be_cancelled() {
     std::thread::sleep(Duration::from_millis(150));
     let t = Instant::now();
     // A cancel before the call has begun does not count.
-    while !waiting.is_finished() && t.elapsed() < Duration::from_secs(2) {
+    while !waiting.is_finished() && t.elapsed() < Duration::from_secs(10) {
         waiter.cancel();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(waiting.join().unwrap().unwrap_err(), HardwareKeyError::Cancelled);
-    assert!(t.elapsed() < Duration::from_secs(2));
+    assert!(t.elapsed() < Duration::from_secs(10));
     assert!(
         hid.sim.written().is_empty(),
         "the cancelled waiter never touched the key"

@@ -101,6 +101,8 @@ public final class DatabaseEditor {
     public private(set) var hasUnsavedChanges = false
     public private(set) var isSaving = false
     public private(set) var lastFailure: SaveFailure?
+    /// The failed save that `.keptWithOtherKey` covers.
+    private var failureBefore: SaveFailure?
     public private(set) var lastSaved: Date?
     /// What the last merge from the file brought in (a banner); nil when nothing.
     public private(set) var lastMerge: MergeReport?
@@ -732,7 +734,10 @@ public final class DatabaseEditor {
                 for item in merged { try? store.remove(item, key: key) }
                 self.findKeptChanges()
             }
-            if !otherKey.isEmpty { _ = self.fail(.keptWithOtherKey) }
+            if !otherKey.isEmpty {
+                if self.lastFailure != .keptWithOtherKey { self.failureBefore = self.lastFailure }
+                _ = self.fail(.keptWithOtherKey)
+            }
         }
     }
 
@@ -742,7 +747,7 @@ public final class DatabaseEditor {
         let key = Self.unsavedKey(backupKey)
         for item in keptChanges { try? store.remove(item, key: key) }
         findKeptChanges()
-        if lastFailure == .keptWithOtherKey { lastFailure = nil }
+        if lastFailure == .keptWithOtherKey { lastFailure = hasUnsavedChanges ? failureBefore : nil }
     }
 
     /// Stops watching and saving. The session locks the vault.
