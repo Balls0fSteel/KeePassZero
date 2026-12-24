@@ -612,7 +612,7 @@ People who come from other password managers expect these, so they are in every 
 
 ## D41 · The Linux app: same rules, own transports
 
-Extends D15 and D24 to Linux. The GTK app does what the Windows app does, with the same words.
+Extends D15 and D24 to Linux. The GTK app follows the Windows app, with the same words. What it still lacks is in the [backlog](BACKLOG.md).
 
 - **Shared rules live in `kpz_ffi::desktop`.** What a form accepts, what a list shows and what a browser may do is written once for
   Windows and Linux, and used by the terminal app where it fits. Each app keeps only its windows and system calls.

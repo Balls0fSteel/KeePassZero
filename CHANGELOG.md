@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-24_133429_1798115669 Key files on Android, and what Linux still lacks
+
+After one more review of the entry below.
+
+- **Fixed (Android): Change master password could start without the key file,** or with a wrong one: after a failed try with another file, or with
+  "Remember this key file" off. A new password alone then dropped the key file. The page now starts from the file the database was opened with,
+  and asks when the app cannot know it, after a fingerprint. The remembered file changes only after an unlock that worked.
+- Android: the result of a merge shows also after leaving the page, and a full disk while a file is written is an error.
+- **Linux:** earlier versions can be read in a recovery copy and in the recycle bin. A database that is open in another window is not
+  opened a second time; that window comes forward.
+- **Correction:** the entry below names too few differences. Linux also has no lock when a window is minimized and does not reopen the last
+  databases at start; smaller ones are in the [backlog](docs/BACKLOG.md).
+
 ## 2026-12-24_121449_1798110889 The Linux app catches up, and all apps get closer to each other
 
 The Linux app could open, edit and save. It now does what the Windows app does, with a few exceptions named below. None of it uses the network.

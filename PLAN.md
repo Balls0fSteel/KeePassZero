@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-24_124752_1798112872
+Updated: 2026-12-24_133429_1798115669
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -107,8 +107,6 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
   same entry, and a swapped YubiKey can take over a database; a control character in pasted text makes every later save fail, and
   a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that
   already holds such characters may refuse to save.
-- **Android:** with "Remember this key file" off, Change master password starts without the key file. Changing only the password then
-  drops it; the page shows "None".
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium.

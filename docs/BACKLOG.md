@@ -66,6 +66,11 @@ and for other providers.
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock, choosing
   between several YubiKeys, signing in with passkeys.
+- **Linux GTK app, missing against Windows:** locking when the window is minimized (not every Wayland desktop tells an app),
+  reopening the last databases at start, a time of day for expiry, a new entry from a one-time code link, any number of
+  minutes or seconds in the preferences, a count of waiting copies on Recover.
+- **Linux and Windows, missing against the Mac:** choosing an entry's icon, how many backups to keep, searching protected fields.
+- **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
   entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux and the terminal make their own edit again on the
   merged file, so nothing is taken back there. On the Mac, iPhone and Android this can happen when the file changed after the app last
