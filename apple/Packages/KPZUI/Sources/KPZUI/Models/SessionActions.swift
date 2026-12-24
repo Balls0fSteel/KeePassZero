@@ -34,6 +34,13 @@ public enum PendingConfirmation: Equatable, Identifiable, Sendable {
     }
 }
 
+/// An entry or a group waiting for its new group ("Move to…").
+public enum MovingItem: Identifiable, Hashable, Sendable {
+    case entry(String)
+    case group(String)
+    public var id: Self { self }
+}
+
 /// Per-tab view state the menus also reach: the open sheet, the group being renamed, a
 /// pending confirmation, a failed action.
 @MainActor
@@ -43,6 +50,8 @@ public final class SessionUIState {
     /// The group whose name is being edited in the sidebar.
     public var renamingGroupID: String?
     public var confirmation: PendingConfirmation?
+    /// What the "Move to…" sheet moves.
+    public var moving: MovingItem?
     /// An action the core refused (shown as a short alert; no details, rule 4).
     public var actionFailed = false
     /// The export could not be written.
@@ -198,6 +207,30 @@ public struct SessionActions {
         return true
     }
 
+    /// The group an entry or a group is in now.
+    func parentID(of item: MovingItem) -> String? {
+        switch item {
+        case .entry(let id): try? editor?.vault.entry(id: id).groupId
+        case .group(let id): GroupNode.parent(of: id, in: library.groups)
+        }
+    }
+
+    /// `item` can go into `group`: not where it is already, and a group not into itself.
+    public func canMove(_ item: MovingItem, to group: String) -> Bool {
+        guard canEdit, parentID(of: item) != group else { return false }
+        if case .group(let id) = item { return canMoveGroup(id, to: group) }
+        return true
+    }
+
+    @discardableResult
+    public func move(_ item: MovingItem, to group: String) -> Bool {
+        guard canMove(item, to: group) else { return false }
+        switch item {
+        case .entry(let id): return moveEntry(id, to: group)
+        case .group(let id): return moveGroup(id, to: group)
+        }
+    }
+
     // MARK: Recycle bin
 
     /// The database has a recycle bin group (it may be empty).
@@ -292,6 +325,16 @@ extension GroupNode {
         for node in tree {
             if node.id == id { return node }
             if let found = find(id, in: node.children ?? []) { return found }
+        }
+        return nil
+    }
+
+    /// The id of the group that holds the group `id`.
+    static func parent(of id: String, in tree: [GroupNode]) -> String? {
+        for node in tree {
+            let children = node.children ?? []
+            if children.contains(where: { $0.id == id }) { return node.id }
+            if let found = parent(of: id, in: children) { return found }
         }
         return nil
     }

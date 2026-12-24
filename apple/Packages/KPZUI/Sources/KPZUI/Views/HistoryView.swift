@@ -9,6 +9,8 @@ public struct HistoryView: View {
     var done: () -> Void
 
     @State private var confirmDelete = false
+    /// The iPhone shows one version as a page.
+    @State private var showingVersion = false
 
     public init(model: EntryHistoryModel, done: @escaping () -> Void = {}) {
         self.model = model
@@ -16,11 +18,94 @@ public struct HistoryView: View {
     }
 
     public var body: some View {
+        #if os(macOS)
+            columns
+        #else
+            pages
+        #endif
+    }
+
+    private var noVersions: some View {
+        ContentUnavailableView(
+            L("No Earlier Versions"), systemImage: "clock.arrow.circlepath",
+            description: Text(L("Each saved edit keeps the previous version here.")))
+    }
+
+    #if !os(macOS)
+        private var pages: some View {
+            NavigationStack {
+                Group {
+                    if model.versions.isEmpty { noVersions } else { versionPageList }
+                }
+                .navigationTitle(Text(L("Earlier Versions")))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button(L("Done"), action: done) }
+                .navigationDestination(isPresented: $showingVersion) {
+                    versionDetail
+                        .navigationTitle(Text(L("Selected version")))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .safeAreaInset(edge: .bottom) { versionBar }
+                        .onDisappear { for field in model.revealed { model.hide(field) } }
+                        .confirmationDialog(
+                            Text(L("Delete this version?")), isPresented: $confirmDelete,
+                            titleVisibility: .visible
+                        ) {
+                            Button(L("Delete Version"), role: .destructive) {
+                                if model.deleteSelected() { showingVersion = false }
+                            }
+                        } message: {
+                            Text(L("The version is removed from the history. Undo can bring it back."))
+                        }
+                }
+            }
+        }
+
+        private var versionPageList: some View {
+            List(model.versions) { version in
+                Button {
+                    model.selection = version.id
+                    showingVersion = true
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let modified = version.modified {
+                                Text(modified, format: .dateTime.year().month().day().hour().minute())
+                            }
+                            Text(version.title.isEmpty ? String(localized: "Untitled", bundle: .module) : version.title)
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        private var versionBar: some View {
+            VStack(spacing: 8) {
+                if model.failed {
+                    Label(L("The history could not be changed."), systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.red).font(.callout)
+                }
+                HStack {
+                    Button(L("Delete Version…"), role: .destructive) { confirmDelete = true }
+                    Spacer()
+                    Button(L("Restore This Version")) { if model.restoreSelected() { done() } }
+                        .fontWeight(.semibold)
+                }
+            }
+            .padding()
+            .background(.bar)
+        }
+    #endif
+
+    private var columns: some View {
         VStack(spacing: 0) {
             if model.versions.isEmpty {
-                ContentUnavailableView(
-                    L("No Earlier Versions"), systemImage: "clock.arrow.circlepath",
-                    description: Text(L("Each saved edit keeps the previous version here.")))
+                noVersions
             } else {
                 HStack(spacing: 0) {
                     versionList

@@ -25,6 +25,17 @@ struct PhoneLibrary: View {
     @State private var importing: ImportModel?
     @State private var warnExport = false
     @State private var exporting: ExportedFile?
+    @State private var history: EntryHistoryModel?
+    @State private var sheet: PhoneSheet?
+    /// What the list, the entry page and the groups sheet each ask or move.
+    @State private var listUI = SessionUIState()
+    @State private var entryUI = SessionUIState()
+    @State private var groupsUI = SessionUIState()
+
+    private enum PhoneSheet: String, Identifiable {
+        case settings, masterKey
+        var id: Self { self }
+    }
 
     var body: some View {
         List {
@@ -39,6 +50,11 @@ struct PhoneLibrary: View {
                     Text(library.visibleEntries.count, format: .number).foregroundStyle(.secondary)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
                 }
+            }
+            if library.selection == .smart(.recycleBin), !library.visibleEntries.isEmpty {
+                Button("Empty Recycle Bin…", systemImage: "trash", role: .destructive) {
+                    actions(listUI)?.requestEmptyRecycleBin()
+                }.disabled(!canEdit)
             }
             if library.visibleEntries.isEmpty {
                 ContentUnavailableView("No Entries", systemImage: "magnifyingglass")
@@ -67,6 +83,7 @@ struct PhoneLibrary: View {
                 .buttonStyle(.plain)
             }
         }
+        .sessionConfirmations(actions(listUI), ui: listUI)
         .searchable(text: $library.searchText, prompt: "Search entries")
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -85,6 +102,19 @@ struct PhoneLibrary: View {
                 .toolbar { lock }
                 .navigationDestination(isPresented: $showingHealthEntry) { entryPage }
                 .simultaneousGesture(activityGesture)
+            }
+        }
+        .sheet(item: $sheet) { sheet in
+            if let editor = session.editor {
+                Group {
+                    switch sheet {
+                    case .settings: DatabaseSettingsSheet(editor: editor)
+                    case .masterKey: ChangeMasterKeySheet(editor: editor)
+                    }
+                }
+                .interactiveDismissDisabled()
+                .simultaneousGesture(activityGesture)
+                .privacyShield()
             }
         }
         .sheet(isPresented: presented($importing)) {
@@ -165,7 +195,9 @@ struct PhoneLibrary: View {
         }
         .sheet(isPresented: $groups) {
             NavigationStack {
-                SidebarView(library: library)
+                SidebarView(library: library, actions: canEdit ? actions(groupsUI) : nil)
+                    .sessionConfirmations(actions(groupsUI), ui: groupsUI)
+                    .sheet(item: $groupsUI.moving) { move($0, groupsUI) }
                     .navigationTitle("Groups")
                     .onChange(of: library.selection) {
                         library.searchText = ""
@@ -194,6 +226,11 @@ struct PhoneLibrary: View {
                     }
                     Divider()
                     if let editor = session.editor {
+                        Button("Database Settings", systemImage: "slider.horizontal.3") { sheet = .settings }
+                            .disabled(!canEdit)
+                        Button("Change Master Key", systemImage: "key.horizontal") { sheet = .masterKey }
+                            .disabled(!canEdit)
+                        Divider()
                         Button("Password Health", systemImage: "checkmark.shield") {
                             health = HealthModel(editor: editor)
                         }.disabled(!canEdit)
@@ -236,7 +273,20 @@ struct PhoneLibrary: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 Button("Edit") { editEntry() }.disabled(!canEdit)
+                entryMenu
                 lock
+            }
+            .sessionConfirmations(actions(entryUI), ui: entryUI)
+            .sheet(item: $entryUI.moving) { move($0, entryUI) }
+            .sheet(item: $history, onDismiss: { phone.save() }) { model in
+                HistoryView(model: model) { history = nil }
+                    .onDisappear { model.discard() }
+                    .simultaneousGesture(activityGesture)
+                    .privacyShield()
+            }
+            // Deleted: there is nothing left to show.
+            .onChange(of: library.selectedEntryID) { _, id in
+                if id == nil { showingEntry = false; showingHealthEntry = false }
             }
             .safeAreaInset(edge: .bottom) {
                 if let editor = session.editor {
@@ -246,6 +296,41 @@ struct PhoneLibrary: View {
             }
             .onDisappear { library.detail?.concealAll() }
             .simultaneousGesture(activityGesture)
+    }
+
+    private var entryMenu: some View {
+        Menu {
+            if let id = library.selectedEntryID, let editor = session.editor {
+                Button("Duplicate", systemImage: "plus.square.on.square") {
+                    if actions(entryUI)?.duplicateEntry(id) != nil { phone.save() }
+                }
+                Button("Move to…", systemImage: "folder") { entryUI.moving = .entry(id) }
+                Button("Earlier Versions", systemImage: "clock.arrow.circlepath") {
+                    history = EntryHistoryModel(editor: editor, entryID: id)
+                }
+                Divider()
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    actions(entryUI)?.deleteSelectedEntry()
+                    phone.save()
+                }
+            }
+        } label: {
+            Label("Entry Options", systemImage: "ellipsis.circle")
+        }
+        .disabled(!canEdit)
+    }
+
+    /// The shared editing actions; what they ask shows on the screen that owns `ui`.
+    private func actions(_ ui: SessionUIState) -> SessionActions? {
+        session.editor.map { SessionActions(library: library, editor: $0, ui: ui) }
+    }
+
+    @ViewBuilder private func move(_ item: MovingItem, _ ui: SessionUIState) -> some View {
+        if let actions = actions(ui) {
+            MoveView(actions: actions, item: item) { phone.save() }
+                .simultaneousGesture(activityGesture)
+                .privacyShield()
+        }
     }
 
     private func presented<Model>(_ model: Binding<Model?>) -> Binding<Bool> {

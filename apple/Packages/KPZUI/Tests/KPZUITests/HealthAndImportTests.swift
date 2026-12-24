@@ -195,3 +195,31 @@ private func write(_ text: String, beside url: URL, as name: String = "export.cs
     #expect(copy != first.id)
     #expect(await waitFor { actions.library.selectedEntryID == copy ? true : nil } == true)
 }
+
+@MainActor
+@Test func moveToOffersOnlyPlacesThatWork() async throws {
+    let t = TestApp()
+    let (session, actions, url) = try await opened(t)
+    defer {
+        session.lock()
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+    }
+    let editor = try #require(actions.editor)
+    let root = try #require(actions.rootGroupID)
+    let outer = try #require(try editor.apply(.addGroup(parentId: root, name: "Work")).createdId)
+    let inner = try #require(try editor.apply(.addGroup(parentId: outer, name: "Projects")).createdId)
+    #expect(await waitFor { GroupNode.find(inner, in: actions.library.groups) } != nil)
+    let entry = try #require(actions.library.entriesInUse.first)
+    #expect(!actions.canMove(.entry(entry.id), to: entry.groupID))
+    #expect(!actions.canMove(.group(outer), to: inner))
+    #expect(!actions.canMove(.group(outer), to: root))
+    #expect(!actions.canMove(.group(root), to: outer))
+    try Snapshot.write(
+        MoveView(actions: actions, item: .group(inner)), name: "Move-to",
+        size: CGSize(width: 380, height: 440), mode: .hostingView)
+    #expect(actions.move(.entry(entry.id), to: inner))
+    #expect(try editor.vault.entry(id: entry.id).groupId == inner)
+    #expect(actions.move(.group(inner), to: root))
+    #expect(await waitFor { GroupNode.parent(of: inner, in: actions.library.groups) == root ? true : nil } == true)
+    #expect(!actions.ui.actionFailed)
+}

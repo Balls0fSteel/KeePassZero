@@ -71,6 +71,7 @@ public struct EntryTableView: View {
                     library.editingEntryID = id
                 }
                 Button(L("Duplicate")) { actions.duplicateEntry(id) }
+                Button(L("Move to…")) { actions.ui.moving = .entry(id) }
                 Button(L("Delete")) {
                     library.selectedEntryID = id
                     actions.deleteSelectedEntry()

@@ -75,21 +75,8 @@ public struct LibraryView: View {
                 }
             }
         }
-        .alert(
-            confirmationTitle, isPresented: confirmationShown, presenting: ui.confirmation
-        ) { pending in
-            Button(role: .destructive) {
-                actions?.confirm(pending)
-            } label: {
-                Text(Self.confirmButton(pending))
-            }
-            Button(L("Cancel"), role: .cancel) { ui.confirmation = nil }
-        } message: { pending in
-            Text(Self.confirmMessage(pending))
-        }
-        .alert(Text(L("The change could not be made.")), isPresented: $ui.actionFailed) {
-            Button(L("OK")) {}
-        }
+        .sessionConfirmations(actions, ui: ui)
+        .moveSheet(actions, ui: ui)
         .alert(Text(CSVExportWarning.failure), isPresented: $ui.exportFailed) {
             Button(L("OK")) {}
         }
@@ -187,45 +174,6 @@ public struct LibraryView: View {
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(.quaternary, in: Capsule())
     }
-
-    private var confirmationShown: Binding<Bool> {
-        Binding(
-            get: { ui.confirmation != nil },
-            set: { if !$0 { ui.confirmation = nil } })
-    }
-
-    private var confirmationTitle: Text {
-        switch ui.confirmation {
-        case .deleteGroup(_, let name, _): Text(L("Delete the group “\(name)”?"))
-        case .emptyRecycleBin: Text(L("Empty the recycle bin?"))
-        case .deleteEntry(_, let title): Text(L("Delete “\(title)” for good?"))
-        case .exportCSV: Text(CSVExportWarning.title)
-        case nil: Text(verbatim: "")
-        }
-    }
-
-    static func confirmButton(_ pending: PendingConfirmation) -> LocalizedStringResource {
-        switch pending {
-        case .deleteGroup: L("Delete Group")
-        case .emptyRecycleBin: L("Empty Recycle Bin")
-        case .deleteEntry: L("Delete Entry")
-        case .exportCSV: CSVExportWarning.button
-        }
-    }
-
-    static func confirmMessage(_ pending: PendingConfirmation) -> LocalizedStringResource {
-        switch pending {
-        case .deleteGroup(_, _, let permanent):
-            permanent
-                ? L("The group and everything in it are removed. This database has no recycle bin; Undo can still bring them back until the database locks.")
-                : L("The group and everything in it move to the recycle bin.")
-        case .emptyRecycleBin:
-            L("Everything in the recycle bin is removed. Undo can still bring it back until the database locks.")
-        case .deleteEntry:
-            L("The entry is removed, not moved to a recycle bin. Undo can still bring it back until the database locks.")
-        case .exportCSV: CSVExportWarning.message
-        }
-    }
 }
 
 /// The menu items that place the entry details: View menu and Database Options.
@@ -278,13 +226,15 @@ struct DetailPositionPicker: View {
 #endif
 
 /// The Database Settings sheet, its model made once when the sheet opens.
-struct DatabaseSettingsSheet: View {
+public struct DatabaseSettingsSheet: View {
     let editor: DatabaseEditor
     @State private var model: DatabaseSettingsModel?
     @State private var failed = false
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    public init(editor: DatabaseEditor) { self.editor = editor }
+
+    public var body: some View {
         Group {
             if let model {
                 DatabaseSettingsView(model: model)
@@ -307,14 +257,14 @@ struct DatabaseSettingsSheet: View {
 }
 
 /// The Change Master Key sheet with one model for as long as it is shown.
-private struct ChangeMasterKeySheet: View {
+public struct ChangeMasterKeySheet: View {
     @State private var model: ChangeMasterKeyModel
 
-    init(editor: DatabaseEditor) {
+    public init(editor: DatabaseEditor) {
         _model = State(initialValue: ChangeMasterKeyModel(editor: editor))
     }
 
-    var body: some View { ChangeMasterKeyView(model: model) }
+    public var body: some View { ChangeMasterKeyView(model: model) }
 }
 
 /// The import sheet with one model for as long as it is shown.
@@ -471,6 +421,7 @@ struct GroupRow: View {
         }
         .contextMenu {
             if let actions {
+                #if os(macOS)
                 Button(L("New Group")) {
                     actions.library.selection = .group(group.id)
                     actions.newGroup()
@@ -480,7 +431,10 @@ struct GroupRow: View {
                     actions.newEntry()
                 }
                 Divider()
+                #endif
                 Button(L("Rename")) { actions.ui.renamingGroupID = group.id }
+                Button(L("Move to…")) { actions.ui.moving = .group(group.id) }
+                    .disabled(!actions.canDeleteGroup(group.id))
                 Button(L("Delete…")) { actions.requestDeleteGroup(group.id) }
                     .disabled(!actions.canDeleteGroup(group.id))
             }
@@ -489,6 +443,7 @@ struct GroupRow: View {
             if let actions {
                 Button(L("Rename")) { actions.ui.renamingGroupID = group.id }
                 if actions.canDeleteGroup(group.id) {
+                    Button(L("Move to…")) { actions.ui.moving = .group(group.id) }
                     Button(L("Delete…")) { actions.requestDeleteGroup(group.id) }
                 }
             }

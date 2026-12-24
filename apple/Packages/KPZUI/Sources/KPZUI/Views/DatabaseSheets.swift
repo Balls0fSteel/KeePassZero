@@ -118,7 +118,9 @@ public struct DatabaseSettingsView: View {
         } message: {
             Text(verbatim: model.kdfWeakness?.warning ?? "")
         }
-        .frame(minWidth: 460, idealWidth: 500, minHeight: 560)
+        #if os(macOS)
+            .frame(minWidth: 460, idealWidth: 500, minHeight: 560)
+        #endif
         .accessibilityLabel(Text(L("Database Settings")))
     }
 
@@ -199,6 +201,7 @@ public struct ChangeMasterKeyView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
+                #if os(macOS)  // The iPhone app has no way to a hardware key.
                 Section {
                     Toggle(L("Protect with a hardware key"), isOn: Binding(get: { model.hardwareKey.isOn }, set: { model.hardwareKey.isOn = $0 }))
                         .disabled(model.isApplying)
@@ -219,6 +222,7 @@ public struct ChangeMasterKeyView: View {
                         .font(.callout)
                         .foregroundStyle(model.removalLeavesNothing ? Color.red : Color.secondary)
                 }
+                #endif
             }
             .formStyle(.grouped)
             if model.showsTouchPrompt {
@@ -254,7 +258,9 @@ public struct ChangeMasterKeyView: View {
             Text(L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you."))
         }
         .onDisappear { model.close() }
-        .frame(minWidth: 440, minHeight: 440)
+        #if os(macOS)
+            .frame(minWidth: 440, minHeight: 440)
+        #endif
         .accessibilityLabel(Text(L("Change Master Key")))
     }
 

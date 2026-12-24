@@ -12,7 +12,9 @@ Windows apps and in `kpz`, with tests, and the guides describe it.
 - [x] Mac
 - [x] iPhone, and new databases on the iPhone
 - [ ] Android
-- [ ] Windows
+- [x] Windows
+- [x] iPhone: move entries and groups, rename and delete groups, duplicate, earlier versions, empty the
+  recycle bin, database settings, change the master key (Mac: **Move to…**, also by keyboard)
 
 ## What the apps show (same words everywhere)
 

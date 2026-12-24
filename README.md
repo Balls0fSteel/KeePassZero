@@ -16,9 +16,9 @@ from source. Mac and iPhone builds remain invitation-only through TestFlight.
 The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
 See the [Mac test checklist](docs/MANUAL-TESTS.md).
 
-The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits existing KDBX files
-through Files, including providers such as OneDrive. The next build can also sign in to OneDrive, Dropbox
-or Google Drive itself. It verifies saves, keeps
+The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits KDBX files
+through Files, including providers such as OneDrive. The next build also creates databases and can sign in
+to OneDrive, Dropbox or Google Drive itself. It verifies saves, keeps
 encrypted backups and offers recovery, Face ID Quick Unlock and AutoFill for
 passwords and one-time codes. Use disposable files during device testing.
 

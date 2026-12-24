@@ -12,7 +12,7 @@
 This version edits existing KDBX files one at a time. For files chosen in
 Files, Files handles downloads and synchronization. A successful write means the file passed local checks.
 Check the desktop copy separately to confirm the provider has uploaded it.
-Create new databases on desktop. Phone AutoFill fills passwords and time-based
+New databases can be made on the phone (after 1.0 (11)). Phone AutoFill fills passwords and time-based
 codes. Passkeys and the QR scanner come with 1.0 (9). Hardware keys
 remain outside this version.
 
@@ -89,6 +89,17 @@ on your Mac. Never enter real credentials in the test vault.
   an entry out and take it back.
 - [ ] **… → Export as CSV…**: read the warning, cancel, then export a throwaway database to On My iPhone and delete the file.
   Lock the phone while the picker is open: on return the database is locked and the picker is gone.
+
+## Moving, earlier versions and database settings
+
+- [ ] Open an entry, then **… → Move to…**. The present group is marked and cannot be chosen. Move it, then Undo.
+- [ ] **… → Duplicate** opens the copy. **… → Delete** goes back to the list; the entry is in the recycle bin. There, Delete
+  asks first, and so does **Empty Recycle Bin…**.
+- [ ] In the group list hold a group: rename it, move it into another group, delete it. The top group can only be renamed.
+- [ ] Change an entry twice, then **… → Earlier Versions**. Open one, show its password, go back: it is hidden again. Restore it.
+- [ ] **… → Database Settings**: change the name and a limit, save, reopen and check them.
+- [ ] **… → Change Master Key** on a throwaway database with Face ID on. Afterwards the old password must fail, the new one
+  must work, and Face ID must ask for the new password first. Check AutoFill and a desktop app with the new password.
 
 ## Backups and recovery
 

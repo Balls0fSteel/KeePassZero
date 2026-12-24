@@ -113,6 +113,59 @@ final class PhoneExchangeTests: XCTestCase {
         }
     }
 
+    func testMasterKeyGroupsAndHistory() async throws {
+        try await exercise { phone, folder in
+            let source = try XCTUnwrap(
+                Bundle(for: Self.self).url(forResource: "k40_aeskdf10_aes_pw", withExtension: "kdbx"))
+            let place = folder.appending(path: "Family.kdbx")
+            try FileManager.default.copyItem(at: source, to: place)
+            phone.open(place)
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            let editor = try XCTUnwrap(session.editor)
+            let library = try XCTUnwrap(session.library)
+            let actions = SessionActions(library: library, editor: editor, ui: SessionUIState())
+            let root = try XCTUnwrap(actions.rootGroupID)
+            let made = try editor.apply(.addGroup(parentId: root, name: "Travel")).createdId
+            let group = try XCTUnwrap(made)
+            let entry = try XCTUnwrap(library.visibleEntries.first).id
+            try editor.apply(.editEntry(entryId: entry, changes: [
+                .setField(name: "UserName", value: "changed", protect: false),
+            ]))
+            for _ in 0..<100 where GroupNode.find(group, in: library.groups) == nil {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            try await show("groups", NavigationStack {
+                SidebarView(library: library, actions: actions).navigationTitle("Groups")
+            })
+            try await show("move", MoveView(actions: actions, item: .entry(entry)))
+            XCTAssertTrue(actions.move(.entry(entry), to: group))
+            library.reveal(entry: entry)
+            let history = try XCTUnwrap(EntryHistoryModel(editor: editor, entryID: entry))
+            XCTAssertFalse(history.versions.isEmpty)
+            try await show("history", HistoryView(model: history))
+            history.discard()
+            try await show("settings", DatabaseSettingsSheet(editor: editor))
+            try await show("master-key", ChangeMasterKeySheet(editor: editor))
+            try await show("library", PhoneRoot(phone: phone))
+
+            let change = ChangeMasterKeyModel(editor: editor)
+            change.form.password = "another-demo-pass"
+            change.form.confirmation = "another-demo-pass"
+            XCTAssertTrue(change.isComplete)
+            editor.allowUpgrade = true
+            let applied = await change.apply()
+            XCTAssertTrue(applied)
+            phone.lock()
+            for _ in 0..<100 where phone.securing { try await Task.sleep(for: .milliseconds(50)) }
+            await session.unlock(password: "demopass", keyFile: nil)
+            XCTAssertNil(session.library)
+            await session.unlock(password: "another-demo-pass", keyFile: nil)
+            let reopened = try XCTUnwrap(session.editor)
+            XCTAssertEqual(try reopened.vault.entry(id: entry).groupId, group)
+        }
+    }
+
     func testAnExportIsClearedAndNamesAreSafe() async throws {
         let file = try PhoneExport.place(named: "Passwords", extension: "csv")
         try Data("demo".utf8).write(to: file, options: [.completeFileProtection, .withoutOverwriting])

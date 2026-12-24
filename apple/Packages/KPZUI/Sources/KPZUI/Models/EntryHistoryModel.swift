@@ -53,7 +53,7 @@ public final class EntryHistoryModel: Identifiable {
     @ObservationIgnored private var previewFields: [UInt32: [FieldRow]] = [:]
 
     /// The history of entry `entryID`; nil when it cannot be read.
-    init?(editor: DatabaseEditor, entryID: String) {
+    public init?(editor: DatabaseEditor, entryID: String) {
         self.entryID = entryID
         self.editor = editor
         guard reload() else { return nil }
