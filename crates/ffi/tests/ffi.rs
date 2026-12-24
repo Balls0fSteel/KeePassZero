@@ -300,6 +300,21 @@ fn change_credentials_and_settings() {
         .unwrap_err(),
         VaultError::NoCredentials
     );
+    // A database changes with every save, so it cannot be a key file.
+    let database = Credentials {
+        password: None,
+        key_file: Some(SecretBytes::new(v.save(SaveOptions::default(), None).unwrap())),
+    };
+    assert_eq!(
+        v.apply(
+            Command::ChangeCredentials {
+                credentials: database
+            },
+            NOW
+        )
+        .unwrap_err(),
+        VaultError::InvalidKeyFile
+    );
     v.apply(
         Command::ChangeCredentials {
             credentials: password("new password"),

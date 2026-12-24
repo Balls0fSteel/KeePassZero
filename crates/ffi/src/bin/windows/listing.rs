@@ -59,8 +59,23 @@ impl Place {
         }
     }
 
-    pub fn options(&self, now: i64) -> SearchOptions {
+    /// Whether this is the recycle bin or a group in it.
+    pub fn in_bin(&self, folders: &[GroupInfo]) -> bool {
+        matches!(self, Place::Group(id)
+            if folders.iter().any(|g| g.id == *id && (g.is_recycle_bin || g.in_recycle_bin)))
+    }
+
+    /// What to list. A search looks everywhere, or in the whole recycle bin while a place in it
+    /// is chosen; without one a group shows its own entries.
+    pub fn options(&self, now: i64, searching: bool, folders: &[GroupInfo]) -> SearchOptions {
         let mut options = SearchOptions::default();
+        if searching {
+            if self.in_bin(folders) {
+                options.group_id = folders.iter().find(|g| g.is_recycle_bin).map(|g| g.id.clone());
+                options.include_subgroups = true;
+            }
+            return options;
+        }
         match self {
             // Favorites are picked from the result: the tag has several spellings.
             Place::All | Place::Favorites => {}
@@ -69,10 +84,7 @@ impl Place {
             Place::Expiring => {
                 options.expires_before_unix = Some(now.saturating_add(i64::from(SOON_DAYS) * 86_400));
             }
-            Place::Group(id) => {
-                options.group_id = Some(id.clone());
-                options.include_subgroups = true;
-            }
+            Place::Group(id) => options.group_id = Some(id.clone()),
             Place::Tag(tag) => options.tag = Some(tag.clone()),
         }
         options
@@ -160,6 +172,7 @@ pub fn entry_text(row: &EntrySummary) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::indexing_slicing)]
 mod tests {
     use super::*;
 
@@ -216,11 +229,39 @@ mod tests {
         assert_eq!(Place::at(9, &folders, &tags), Place::All);
         assert_eq!(Place::at(usize::MAX, &folders, &tags), Place::All);
         assert_eq!(Place::Tag("gone".into()).line(&folders, &tags), None);
-        assert!(Place::Codes.options(0).has_otp && Place::Passkeys.options(0).has_passkey);
-        assert_eq!(
-            Place::Expiring.options(1).expires_before_unix,
-            Some(1 + 30 * 86_400)
-        );
+        let of = |place: Place| place.options(1, false, &folders);
+        assert!(of(Place::Codes).has_otp && of(Place::Passkeys).has_passkey);
+        assert_eq!(of(Place::Expiring).expires_before_unix, Some(1 + 30 * 86_400));
+    }
+
+    #[test]
+    fn a_search_looks_everywhere_or_in_the_whole_recycle_bin() {
+        let mut folders = [group("g"), group("bin"), group("old")];
+        folders[1].is_recycle_bin = true;
+        folders[2].in_recycle_bin = true;
+        let of = |place: &Place, searching| {
+            let o = place.options(1, searching, &folders);
+            (o.group_id, o.include_subgroups)
+        };
+        let place = |id: &str| Place::Group(id.into());
+        assert_eq!(of(&place("g"), false), (Some("g".into()), false));
+        assert_eq!(of(&place("old"), false), (Some("old".into()), false));
+        for id in ["bin", "old"] {
+            assert_eq!(of(&place(id), true), (Some("bin".into()), true));
+        }
+        for place in [
+            Place::All,
+            Place::Favorites,
+            Place::Codes,
+            Place::Passkeys,
+            Place::Expiring,
+            place("g"),
+            Place::Tag("t".into()),
+        ] {
+            let o = place.options(1, true, &folders);
+            assert!(o.group_id.is_none() && o.tag.is_none() && o.expires_before_unix.is_none());
+            assert!(!o.has_otp && !o.has_passkey && !o.include_recycle_bin);
+        }
     }
 
     #[test]

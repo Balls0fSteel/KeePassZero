@@ -12,9 +12,10 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
 1. Choose **Open database…** (Ctrl+O) and select a KDBX file.
 2. Enter the master password, add a key file if required, and choose **Unlock**
    or press Enter in the password field. A blank password with a key file means
-   key-file-only access. Cancel stops waiting for an unlock.
-3. Choose a group on the left. The entry list includes its subgroups. Use
-   Ctrl+F to search. Select an entry to see its [details](#details-and-the-entry-list).
+   key-file-only access. Cancel stops waiting for an unlock. A file that asks for unusually
+   much memory or work is [asked about first](#boundaries).
+3. Choose a group on the left. The entry list shows its own entries, without its subgroups. Use
+   Ctrl+F to search the whole database. Select an entry to see its [details](#details-and-the-entry-list).
 4. Use the copy buttons or the **Edit** menu for a username (Ctrl+B), password (Ctrl+C),
    one-time code (Ctrl+T) or website (Ctrl+U). An entry with a code shows it with the seconds left. Inside a
    text box Ctrl+C copies the selected text as usual. A password
@@ -121,13 +122,19 @@ broken to the width of the list. Times here are in the time zone of the PC, to t
   clipboard only through the copy commands and their rules.
 - **Copy value** (Enter, Ctrl+C or a double-click in the list) copies all of the chosen value.
 - **Open website** (Ctrl+Shift+U) hands the address to Windows (`ShellExecuteW`) for the default
-  browser. Only a complete `http://` or `https://` address opens, without spaces, quotes or
-  other characters that could end the argument on a command line (`details.rs`). The button is
-  grey for anything else. **Copy website** (Ctrl+U) copies any address.
+  browser. Only an `http://` or `https://` address opens, without spaces, quotes or
+  other characters that could end the argument on a command line (`details.rs`). An address without
+  a scheme (`example.com`) opens as `https://`. The button is grey for anything else. **Copy website** (Ctrl+U) copies any address.
 
 The list on the left starts with **All entries**, **Favorites**, **One-time codes**,
 **Passkeys** and **Expired or expiring** (within 30 days, as in Password health). The groups
-follow, then the tags. Entries in the recycle bin show only when it, or a group in it, is chosen.
+follow, then the tags. A group shows only its own entries. Entries in the recycle bin show only
+when it, or a group in it, is chosen.
+
+With text in **Search** the list shows what matches in the whole database outside the recycle bin,
+whatever line is chosen on the left. With the recycle bin or a group in it chosen, the search covers
+the whole recycle bin instead. The status line says which. Clearing the text goes back to the chosen
+line.
 
 The **View** menu sorts the entries by title, username, website or last change (newest first) and
 turns the order around. It is kept in `settings.json` (`entry_sort`, `entry_sort_reversed`).
@@ -164,6 +171,11 @@ add a digit). It shows a fresh candidate and updates it with every change;
 password box, so it is saved with the entry like a typed password. Cancel
 changes nothing. The choices last until the window closes and are never written
 to disk. The generator and the strength estimate are the core's.
+
+File > **Password generator…** (Ctrl+G outside the editor) opens the same dialog by itself, also
+while no database is open. **Copy** replaces **Use** and leaves the dialog open. The copy goes
+through the clipboard rules of every other copy: it clears after the set time, on lock and when the
+window closes. Ctrl+C in the candidate box copies the whole candidate the same way.
 
 Under the password box a line rates what is typed (very weak to very strong,
 estimated bits, the first weakness). It never shows the password. An empty
@@ -234,12 +246,15 @@ other protected value is read for the list. Choose a version, then:
 
 - **Compare with the current entry** lists field names as changed, added or
   removed since that version, plus tags and attachments. It never shows values.
+- **Show or copy its password** opens a dialog with the version's password as dots. **Show
+  password** shows it for 30 seconds, and **Copy** uses the clipboard rules of every other copy.
+  A lock, a suspend or the idle time closes the dialog.
 - **Restore this version** asks first. The version becomes the current entry
   and the present one goes to history. It saves at once like any edit.
 - **Delete this version** asks first and saves at once.
 
 Restore and delete are off for entries in the recycle bin and for recovered
-copies; compare still works. Restore and delete carry no field edit, so a merge
+copies; compare and the password still work. Restore and delete carry no field edit, so a merge
 with a changed file follows the core merge rules and keeps no separate draft.
 When a merge keeps another version of an edited entry and its custom fields, tags,
 attachments or standard fields differ from what was saved, the edit stays in
@@ -277,8 +292,8 @@ and the consent before upgrading a 3.1 file.
   entry in MiB; blank is no limit), plus the key derivation function
   (Argon2id, Argon2d or AES-KDF with its numbers) and the cipher (AES-256,
   ChaCha20 or Twofish). Boxes left alone keep the stored values exactly. The
-  form refuses numbers the preview would not open again: Argon2 memory 8 to
-  512 MiB, iterations 1 to 1000, parallelism 1 to 64, memory times iterations at
+  form refuses numbers that would make the app [ask](#boundaries) at every unlock: Argon2 memory 8 to
+  1024 MiB, iterations 1 to 1000, parallelism 1 to 64, memory times iterations at
   most 16 GiB, AES-KDF 10000 to 200 million rounds. The core offers no time
   estimate, so the form only says that bigger numbers slow every unlock. When
   you change the function also change the numbers: the boxes keep the old ones.
@@ -683,8 +698,12 @@ file of that database.
 
 ## Boundaries
 
-Databases are limited to 512 MiB and key files to 16 MiB. The preview refuses
-unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
+Databases are limited to 512 MiB and key files to 16 MiB. An unlock that needs more than 1 GiB of
+Argon2 memory, more than 16 GiB of memory times iterations or more than 200 million AES-KDF rounds
+is asked about first, because a hostile file can ask for them before its password is checked
+(`desktop/cost.rs`). The default answer is No. A yes holds for exactly that cost until the program
+ends, and the same unlock then runs again: the typed password is kept in memory for that and wiped
+on No, Cancel, lock and close (Windows Hello asks for its gesture again). Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 

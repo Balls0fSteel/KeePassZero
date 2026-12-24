@@ -149,10 +149,7 @@ fn merge(
     if data.identity.sha256 == disk.sha256 {
         return Ok(false);
     }
-    let cost = crate::kdf_cost_slice(&data.bytes).map_err(|_| ())?;
-    if cost.unusual || cost.memory_bytes > DB_LIMIT {
-        return Err(());
-    }
+    super::cost::check(&data.bytes).map_err(|_| ())?;
     if kpz_kdbx::read_header(&data.bytes).map_err(|_| ())?.version.major != 4 {
         return Err(());
     }

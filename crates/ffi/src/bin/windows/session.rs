@@ -41,16 +41,6 @@ pub struct Opened {
     pub identity: kpz_store::FileIdentity,
 }
 
-pub fn check_cost(bytes: &[u8]) -> Result<()> {
-    let cost = kpz_ffi::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
-    if cost.unusual || cost.memory_bytes > 512 << 20 {
-        return Err(
-            "Unlocking this database needs more memory or time than the Windows preview allows (512 MiB).",
-        );
-    }
-    Ok(())
-}
-
 /// What an unlock that used a hardware key says when it fails.
 pub fn unlock_error(error: &VaultError) -> &'static str {
     if let Some(text) = super::hwkey::describe(error) {
@@ -73,7 +63,7 @@ fn unlock(
 ) -> Result<Opened> {
     let kpz_store::Loaded { bytes, identity } =
         kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
-    check_cost(&bytes)?;
+    super::cost::check(&bytes)?;
     let key_file = key.as_deref().map(|p| read(p, KEY_LIMIT)).transpose()?;
     if token.is_cancelled() {
         return Err("Cancelled.");
@@ -164,6 +154,21 @@ pub fn expired(last: Instant, now: Instant, limit: Duration) -> bool {
     now.saturating_duration_since(last) >= limit
 }
 
+/// The question about an unusual cost is one for the whole program: its tests take turns.
+#[cfg(test)]
+pub static COST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The fast fixture with `rounds` rounds of AES-KDF in its header (it had 10). Its password
+/// cannot open it any more.
+#[cfg(test)]
+pub fn with_rounds(file: &[u8], rounds: u64) -> Option<Vec<u8>> {
+    let old = kpz_ffi::kdf_cost_slice(file).ok()?.rounds.to_le_bytes();
+    let at = file.windows(8).position(|w| w == old)?;
+    let mut file = file.to_vec();
+    file.splice(at..at + 8, rounds.to_le_bytes());
+    Some(file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,7 +198,7 @@ mod tests {
             !search(
                 &vault,
                 String::new(),
-                super::super::listing::Place::Group(first.group_id.clone()).options(0)
+                super::super::listing::Place::Group(first.group_id.clone()).options(0, false, &[])
             )?
             .is_empty()
         );

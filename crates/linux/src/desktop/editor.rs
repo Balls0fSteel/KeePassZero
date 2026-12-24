@@ -1,6 +1,6 @@
 use super::*;
 use crate::saving::{Change, Write};
-use kpz_ffi::desktop::{FIELDS, fields, passgen as strength};
+use kpz_ffi::desktop::{FIELDS, fields, groups, passgen as strength};
 use kpz_ffi::{EntryDetail, EntryEdit, FieldInfo, SecretString, Vault};
 use passgen::{inner, message, show_button};
 use zeroize::Zeroizing;
@@ -732,6 +732,21 @@ impl Editor {
         })
     }
 
+    /// What the question before a deletion says about where the entry goes.
+    fn delete_text(&self, ui: &Desktop) -> String {
+        const LOSE: &str = "Unsaved field changes will be discarded.";
+        let fate = ui.library.borrow().as_ref().and_then(|lib| {
+            let Target::Entry(id) = &self.target else {
+                return None;
+            };
+            let entry = lib.reader.vault.entry(id.clone()).ok()?;
+            let bin = lib.reader.vault.info().ok()?.recycle_bin_enabled;
+            groups::confirm_text("entry", groups::entry_removal(entry.in_recycle_bin, bin))
+        });
+        let fate = fate.unwrap_or_else(|| "The entry goes to the recycle bin.".into());
+        format!("{LOSE} {fate}")
+    }
+
     fn submit(self: &Rc<Self>, ui: &Rc<Desktop>, delete: bool) {
         if self.stale.get() {
             self.status
@@ -976,10 +991,11 @@ impl Desktop {
         });
         let get = resolve.clone();
         remove.connect_clicked(move |_| {
-            let Some((_, e)) = get() else { return };
+            let Some((ui, e)) = get() else { return };
+            let detail = e.delete_text(&ui);
             let dialog = gtk::AlertDialog::builder()
                 .message("Delete this entry?")
-                .detail("Unsaved field changes will be discarded. Deletion is permanent if the recycle bin is disabled.")
+                .detail(detail)
                 .buttons(["Cancel", "Delete"])
                 .cancel_button(0)
                 .default_button(0)
@@ -987,7 +1003,9 @@ impl Desktop {
                 .build();
             let get = get.clone();
             dialog.choose(Some(&e.win), gio::Cancellable::NONE, move |choice| {
-                if matches!(choice, Ok(1)) && let Some((ui, e)) = get() {
+                if matches!(choice, Ok(1))
+                    && let Some((ui, e)) = get()
+                {
                     e.submit(&ui, true);
                 }
             });

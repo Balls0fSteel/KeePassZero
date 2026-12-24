@@ -434,7 +434,7 @@ pub(crate) fn read_key(
     bytes: &[u8],
 ) -> Result<CompositeKey, String> {
     #[cfg(all(feature = "tui", target_os = "linux"))]
-    if kpz_ffi::kdf_cost_slice(bytes).is_ok_and(|c| c.unusual || c.memory_bytes > DB_LIMIT) {
+    if kpz_ffi::kdf_cost_slice(bytes).is_ok_and(|c| c.unusual) {
         return Err("key derivation exceeds the terminal limits".into());
     }
     match hw {

@@ -2,11 +2,16 @@
 //! password comes from the core's generator and the choices from `passgen`.
 //! Only the UI thread calls it, and the callback reads thread-local state.
 use super::{
+    clipboard::Clipboard,
     dialog::{Template, wide},
     passgen::{self, Settings},
+    session,
 };
 use kpz_ffi::{estimate_strength, generate_password, profile_entropy};
-use std::{cell::RefCell, ptr::null_mut};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::null_mut,
+};
 use windows_sys::Win32::{
     Foundation::*,
     System::LibraryLoader::GetModuleHandleW,
@@ -43,8 +48,47 @@ struct State {
     candidate: Option<Zeroizing<String>>,
     result: Option<Zeroizing<String>>,
     ready: bool,
+    /// Opened by itself: the button copies, and the dialog stays open.
+    copies: bool,
+    owner: HWND,
+    clipboard: Clipboard,
 }
-thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    /// The window procedure of the candidate box before `candidate_box` replaced it.
+    static BOX: Cell<WNDPROC> = const { Cell::new(None) };
+}
+
+/// The candidate box. Its own Copy would leave the password on the clipboard for good, so
+/// Ctrl+C and its menu copy as the program does.
+unsafe extern "system" fn candidate_box(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    const CTRL_C: usize = 3;
+    if msg == WM_COPY || (msg == WM_CHAR && wp == CTRL_C) {
+        // SAFETY: the box and its dialog belong to this thread.
+        copy(unsafe { GetParent(hwnd) });
+        return 0;
+    }
+    // SAFETY: the procedure this box was made with.
+    unsafe { CallWindowProcW(BOX.get(), hwnd, msg, wp, lp) }
+}
+
+/// Copy the candidate through the window's clipboard, which clears it again.
+fn copy(hwnd: HWND) {
+    let text = STATE.with_borrow_mut(|state| {
+        let s = state.as_mut()?;
+        let done = s.clipboard.copy_generated(s.owner, s.candidate.as_ref()?);
+        Some(match done {
+            Some(()) => format!(
+                "Copied. Clears in {} seconds or on lock.",
+                session::clipboard().as_secs()
+            ),
+            None => "Cannot copy this password.".to_owned(),
+        })
+    });
+    if let Some(text) = text {
+        set_text(hwnd, INFO, &text);
+    }
+}
 
 fn text(hwnd: HWND, id: u16) -> String {
     // SAFETY: a synchronous read of a control of this dialog.
@@ -197,6 +241,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     }
                     let candidate = GetDlgItem(hwnd, CANDIDATE as i32);
                     SendMessageW(candidate, EM_SETLIMITTEXT, 4096, 0);
+                    let old = SetWindowLongPtrW(candidate, GWLP_WNDPROC, candidate_box as *const () as isize);
+                    // SAFETY: the value is the window procedure that Windows gave this box.
+                    BOX.set(std::mem::transmute::<isize, WNDPROC>(old));
                     SendMessageW(GetDlgItem(hwnd, NUMBER as i32), EM_SETSEL, 0, -1);
                     SetFocus(GetDlgItem(hwnd, NUMBER as i32));
                 }
@@ -214,6 +261,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 // SAFETY: the same window procedure, on the same thread, for the Cancel path.
                 return unsafe { procedure(hwnd, WM_COMMAND, IDCANCEL as usize, 0) };
             }
+            // The window's own timer waits behind this dialog.
+            STATE.with(|cell| {
+                if let Ok(mut state) = cell.try_borrow_mut()
+                    && let Some(s) = state.as_mut()
+                {
+                    s.clipboard.clear(s.owner, false);
+                }
+            });
             0
         }
         WM_COMMAND => {
@@ -251,6 +306,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     generate(hwnd, s, ok);
                 });
                 1
+            } else if id as i32 == IDOK
+                && notice == BN_CLICKED
+                && STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.copies))
+            {
+                copy(hwnd);
+                1
             } else if id as i32 == IDOK && notice == BN_CLICKED {
                 STATE.with_borrow_mut(|state| {
                     if let Some(s) = state {
@@ -275,11 +336,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
     }
 }
 
-fn template() -> Template {
+fn template(copies: bool) -> Template {
     let check_box = |t: &mut Template, id: u16, rect: [i16; 4], label: &str| {
         t.item(0x0080, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, id, rect, label);
     };
-    Template::build("Generate password", [250, 190], |t| {
+    let (title, take, close) = if copies {
+        (TITLE, "Copy", "Close")
+    } else {
+        ("Generate password", "Use", "Cancel")
+    };
+    Template::build(title, [250, 190], |t| {
         t.item(
             0x0080,
             BS_AUTORADIOBUTTON as u32 | WS_GROUP | WS_TABSTOP,
@@ -338,31 +404,55 @@ fn template() -> Template {
             BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
             IDOK as u16,
             [134, 168, 50, 14],
-            "Use",
+            take,
         );
         t.item(
             0x0080,
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             IDCANCEL as u16,
             [190, 168, 50, 14],
-            "Cancel",
+            close,
         );
         17
     })
 }
 
-/// Show the dialog. `settings` keeps the last choices for the session. Returns
-/// the chosen password, or `None` on Cancel.
-pub fn generate_password_dialog(owner: HWND, settings: &mut Settings) -> Option<Zeroizing<String>> {
+/// The title of the generator when it is opened by itself.
+pub const TITLE: &str = "Password generator";
+
+/// Show the dialog for a password box. `settings` keeps the last choices for the session.
+/// Returns the chosen password, or `None` on Cancel.
+pub fn generate_password_dialog(
+    owner: HWND,
+    settings: &mut Settings,
+    clipboard: &mut Clipboard,
+) -> Option<Zeroizing<String>> {
+    run(owner, settings, clipboard, false)
+}
+
+/// Show the generator by itself: its button copies the password.
+pub fn generator(owner: HWND, settings: &mut Settings, clipboard: &mut Clipboard) {
+    run(owner, settings, clipboard, true);
+}
+
+fn run(
+    owner: HWND,
+    settings: &mut Settings,
+    clipboard: &mut Clipboard,
+    copies: bool,
+) -> Option<Zeroizing<String>> {
     STATE.with_borrow_mut(|s| {
         *s = Some(State {
             settings: settings.clone(),
             candidate: None,
             result: None,
             ready: false,
+            copies,
+            owner,
+            clipboard: std::mem::take(clipboard),
         });
     });
-    let aligned = template().aligned();
+    let aligned = template(copies).aligned();
     // SAFETY: the template outlives the call; the procedure only reads thread-local state.
     let answer = unsafe {
         DialogBoxIndirectParamW(
@@ -375,6 +465,7 @@ pub fn generate_password_dialog(owner: HWND, settings: &mut Settings) -> Option<
     };
     let state = STATE.with_borrow_mut(Option::take)?;
     *settings = state.settings;
+    *clipboard = state.clipboard;
     if answer == 1 { state.result } else { None }
 }
 
@@ -416,7 +507,7 @@ mod tests {
             click(CAPITALIZE);
             PostMessageW(dialog, WM_COMMAND, IDOK as usize, 0);
         });
-        let chosen = generate_password_dialog(null_mut(), &mut settings);
+        let chosen = generate_password_dialog(null_mut(), &mut settings, &mut Clipboard::default());
         assert!(driver.join().unwrap_or(false));
         let chosen = chosen.map(|c| c.to_string()).unwrap_or_default();
         assert_eq!(chosen.split('-').count(), 5, "five words");
@@ -446,7 +537,7 @@ mod tests {
             assert!(IsWindowEnabled(ok) == 0);
             PostMessageW(dialog, WM_COMMAND, IDCANCEL as usize, 0);
         });
-        assert!(generate_password_dialog(null_mut(), &mut settings).is_none());
+        assert!(generate_password_dialog(null_mut(), &mut settings, &mut Clipboard::default()).is_none());
         assert!(driver.join().unwrap_or(false));
         assert!(!settings.passphrase);
     }

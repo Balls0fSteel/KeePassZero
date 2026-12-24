@@ -220,6 +220,7 @@ fn main_menu(recovery: bool) -> gio::Menu {
     ]);
     view.append_submenu(Some("Sort By"), &sort);
     let file = menu(&[
+        ("New Window", "new-window"),
         ("New Database…", "new-database"),
         ("Open…", "open"),
         ("Recover…", "recover"),
@@ -538,8 +539,7 @@ impl Library {
             return;
         };
         // Do not silently substitute the first account for a missing selection.
-        self.selection.set_can_unselect(true);
-        self.selection.unselect_all();
+        self.select_none();
         let found = match place {
             "all" => self.go(&Place::All),
             "favorites" => self.go(&Place::Favorites),
@@ -551,29 +551,37 @@ impl Library {
         if !found {
             return;
         }
-        self.selection.unselect_all();
+        self.select_none();
         self.select(entry);
     }
 
     pub(super) fn restore_selection(self: &Rc<Self>, old: &Library) {
+        let entry = old.row();
         if !self.go(&old.place()) {
             self.go(&Place::All);
         }
         self.search.set_text(&old.search.text());
         self.filter();
-        if let Some(entry) = old.row() {
-            self.select(&entry.id);
+        // The first entry is not a stand-in for one that is gone: the next Delete would hit it.
+        if !entry.is_some_and(|entry| self.select(&entry.id)) {
+            self.select_none();
         }
     }
 
-    fn options(&self) -> SearchOptions {
-        let group = |id: String| SearchOptions {
-            group_id: Some(id),
-            include_subgroups: true,
-            ..Default::default()
-        };
+    /// What to list. A search looks everywhere, or in the recycle bin while that is shown;
+    /// without one a group shows its own entries.
+    fn options(&self, searching: bool) -> SearchOptions {
         let all = SearchOptions::default();
         match self.place() {
+            Place::Bin(id) => SearchOptions {
+                group_id: Some(match self.reader.all.iter().find(|g| g.is_recycle_bin) {
+                    Some(bin) if searching => bin.id.clone(),
+                    _ => id,
+                }),
+                include_subgroups: searching,
+                ..all
+            },
+            _ if searching => all,
             // Favorites are picked from the result: the tag has several spellings.
             Place::All | Place::Favorites => all,
             Place::Codes => SearchOptions { has_otp: true, ..all },
@@ -589,18 +597,23 @@ impl Library {
                 tag: Some(tag),
                 ..all
             },
-            Place::Group(id) | Place::Bin(id) => group(id),
+            Place::Group(id) => SearchOptions {
+                group_id: Some(id),
+                include_subgroups: false,
+                ..all
+            },
         }
     }
 
     pub(super) fn filter(self: &Rc<Self>) {
         let query = self.search.text().trim().to_owned();
+        let searching = !query.is_empty();
         let mut rows = self
             .reader
             .vault
-            .entries(query, self.options())
+            .entries(query, self.options(searching))
             .unwrap_or_default();
-        if self.place() == Place::Favorites {
+        if !searching && self.place() == Place::Favorites {
             rows.retain(|e| fields::is_favorite(&e.tags));
         }
         let title = |e: &EntrySummary| e.title.as_deref().unwrap_or_default().to_lowercase();
@@ -643,6 +656,13 @@ impl Library {
         self.titles.splice(0, self.titles.n_items(), &strings);
         self.selection.set_selected(0);
         self.details();
+    }
+
+    fn select_none(&self) {
+        // GTK ignores a request for no selection while it selects by itself.
+        self.selection.set_autoselect(false);
+        self.selection.set_can_unselect(true);
+        self.selection.set_selected(gtk::INVALID_LIST_POSITION);
     }
 
     pub(super) fn select(&self, id: &str) -> bool {
@@ -1639,6 +1659,35 @@ mod tests {
         until(|| ui.pending.borrow().is_none());
         let returned = ui.library.borrow().clone().ok_or("group resume failed")?;
         assert!(returned.place() == group);
+        // A group shows its own entries, a search looks everywhere, and leaving the search
+        // shows the group again.
+        ui.path.replace(Some(fixture("k3_aeskdf6000_salsa20_pw.kdbx")));
+        ui.lock();
+        submit("demopass")?;
+        until(|| ui.pending.borrow().is_none());
+        let many = ui.library.borrow().clone().ok_or("unlock failed")?;
+        let (entries, rows) = (&many.reader.entries, || many.rows.borrow().clone());
+        let within = |id: &str| entries.iter().filter(|e| e.group_id == id).count();
+        let home = entries.first().ok_or("no entry")?.group_id.clone();
+        assert!(many.go(&Place::Group(home.clone())));
+        many.filter();
+        assert!(rows().len() == within(&home) && rows().len() < entries.len());
+        let away = entries
+            .iter()
+            .filter(|e| e.group_id != home)
+            .find_map(|e| e.title.clone().filter(|t| !t.is_empty()))
+            .ok_or("no other entry")?;
+        many.search.set_text(&away);
+        many.filter();
+        assert!(rows().iter().any(|e| e.group_id != home));
+        many.search.set_text("");
+        many.filter();
+        assert!(rows().len() == within(&home));
+        // Without its entry the next window selects nothing, not the first one.
+        many.select_none();
+        assert!(many.row().is_none());
+        many.restore_selection(&many.clone());
+        assert!(many.row().is_none());
         ui.path
             .replace(Some(fixture("k3_aeskdf100_keyfile_arbitrary.kdbx")));
         ui.key.replace(Some(fixture("keyfile_arbitrary128.key")));

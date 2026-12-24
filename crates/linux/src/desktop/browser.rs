@@ -73,9 +73,13 @@ impl Link {
         true
     }
 
-    /// The save failed and this vault stays open.
-    pub(super) fn release(&self) {
-        self.failed.set(self.covered.take());
+    /// The save failed and this vault stays open. `browser`: it was the save of what the
+    /// browser changed, which waits for the next change then.
+    pub(super) fn release(&self, browser: bool) {
+        let covered = self.covered.take();
+        if browser {
+            self.failed.set(covered);
+        }
         self.gate.resume();
     }
 
@@ -102,6 +106,11 @@ impl Link {
 
     fn dirty(&self, vault: &Vault) -> bool {
         rules::dirty(vault.revision().ok(), self.covered.get().or(self.clean))
+    }
+
+    /// Whether the browser changed something that no finished save holds.
+    pub(super) fn unsaved(&self, vault: &Vault) -> bool {
+        rules::dirty(vault.revision().ok(), self.clean)
     }
 
     /// Whether to save now what the browser changed.
@@ -290,7 +299,7 @@ impl Desktop {
         // Nobody can be asked for a touch any more.
         let keyed = saving::keyed(vault);
         let job = gio::spawn_blocking(move || match write {
-            Some(write) if keyed => write.draft().map_or(saving::LOST, |()| saving::DRAFT),
+            Some(write) if keyed => write.draft().map_or(saving::LOST, |_| saving::DRAFT),
             write => match write.map(Write::commit) {
                 Some(Ok(saved)) => saved.message,
                 Some(Err(Failure::Lock(text))) => text,

@@ -64,10 +64,29 @@ fn publish(format: u32, words: &[u16]) -> bool {
     }
 }
 
+/// What was copied last, and whether it may stay while no database is open.
 #[derive(Default)]
-pub struct Clipboard(Option<(u32, Instant)>);
+pub struct Clipboard(Option<(u32, Instant)>, bool);
 
 impl Clipboard {
+    /// Copy a generated password. It belongs to no database, so it stays without one until its
+    /// time is up, a lock or the end of the window.
+    pub fn copy_generated(&mut self, owner: HWND, value: &str) -> Option<()> {
+        self.copy(owner, value)?;
+        self.1 = true;
+        Some(())
+    }
+
+    /// Whether what was copied has to go once no database is open.
+    pub fn needs_database(&self) -> bool {
+        !self.1
+    }
+
+    #[cfg(test)]
+    pub fn holds(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn copy(&mut self, owner: HWND, value: &str) -> Option<()> {
         if value.is_empty() || value.contains('\0') {
             return None;
@@ -96,6 +115,7 @@ impl Clipboard {
                 return None;
             }
             self.0 = Some((GetClipboardSequenceNumber(), Instant::now()));
+            self.1 = false;
         }
         Some(())
     }

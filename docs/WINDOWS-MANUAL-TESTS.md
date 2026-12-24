@@ -113,6 +113,10 @@ Run on x64 and on ARM64.
   character class show a message and disable **Use**. **Use** fills the
   masked box. Cancel leaves it as it was. Reopen the dialog in the same run:
   the last choices are back. After restarting they are the defaults.
+- [ ] **Generator by itself.** Press Ctrl+G with no database open, and again with one open (also
+  File > Password generator). **Copy** says when the clipboard clears and the dialog stays open. Paste
+  in Notepad, wait for the time in Settings and paste again: nothing comes. Select part of the
+  candidate and press Ctrl+C: the whole candidate is copied, and it clears too. Lock Windows with the dialog open: it closes.
 - [ ] **Strength line.** Type `password`, a short word, then a long random
   one. The line moves from very weak to strong and never shows the text. An
   empty box on an existing entry says the current password stays.
@@ -160,6 +164,9 @@ Run on x64 and on ARM64.
   no password. An entry with no versions says so.
 - [ ] **Compare.** Pick a version and **Compare**: changed, added and removed
   fields and tags are named and no value appears. Cancel returns to the list.
+- [ ] **Password of a version.** Change a password twice, pick the older version and **Show or copy its
+  password**: dots first, then the old password for 30 seconds, also a long one on several lines.
+  **Copy** pastes it, and it clears. Lock Windows with it on screen: the dialog closes.
 - [ ] **Restore.** Answer No, then Yes. The entry holds the old values, the
   old current version is in the history (KeePassXC) and the status says
   restored. Lock right after and reopen: the file is as saved.
@@ -411,8 +418,15 @@ the result. Leave real databases out of the test folder.
 - [ ] A shown value goes after 30 seconds, when another entry is chosen, when the window is
   minimized (also with **Lock when the window is minimized** off) and on lock.
 - [ ] Choose any line of the notes and Copy value: all of the notes arrive in Notepad.
-- [ ] Open website opens the default browser at the address. It is grey for `file:///C:/`,
-  `example.com` and an entry without an address.
+- [ ] Open website opens the default browser at the address. `example.com` opens
+  as `https://example.com`. It is grey for `file:///C:/`, `mailto:` and an entry without an address.
+- [ ] Choose a group with a subgroup: only its own entries show. Search for an entry of another group:
+  it is found, and the status line says the whole database was searched. Clear the box: the group is
+  back. Choose the recycle bin and search: only what is in it is found.
+- [ ] Set 1100 MiB of Argon2 memory in another KeePass app, then unlock the file here. A question
+  names the memory, with No as the default. After No nothing opens. After Yes it opens without typing the
+  password again, and a second unlock does not ask. Repeat with a hardware key, Windows Hello and
+  **Recover…**.
 - [ ] Edit an entry, tick **Expires**, choose a date in the calendar with the mouse and then with
   the keyboard (F4, arrows). Escape closes only the calendar. After saving, Details says **Expires**
   or **Expired**, and another KeePass app shows the same time. Untick it: the date is gone.

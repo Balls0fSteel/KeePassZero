@@ -451,14 +451,21 @@ pub fn quick_unlock(
     token: std::sync::Arc<kpz_ffi::CancelToken>,
     armed: &std::sync::Mutex<Option<Armed>>,
 ) -> Result<super::session::Opened, &'static str> {
-    use super::session::{DB_LIMIT, Opened, check_cost};
+    use super::{
+        cost,
+        session::{DB_LIMIT, Opened},
+    };
     use kpz_ffi::{SecretBytes, UnlockPath, Vault, VaultError};
     let (material, session) = store.unlock(db, owner, now(), signer, p).map_err(Fail::message)?;
     let kpz_store::Loaded { bytes, identity } =
         kpz_store::load_bounded(db, DB_LIMIT).map_err(|_| Fail::Failed.message())?;
     let fast = kpz_ffi::quick_unlock_skips_kdf(bytes.clone(), SecretBytes::new(material.to_vec()));
-    if !fast {
-        check_cost(&bytes)?;
+    if fast {
+        // The key derivation of this very file ran for an earlier unlock, so its cost was
+        // agreed to then. Later saves and merges run it again.
+        cost::agree(&bytes);
+    } else {
+        cost::check(&bytes)?;
     }
     let vault = Vault::open_with_quick_unlock(bytes, SecretBytes::new(material.to_vec()), Some(token))
         .map_err(|e| {
@@ -1487,6 +1494,33 @@ mod tests {
         );
         assert!(slot.lock().map_err(|_| "lock")?.is_some());
         assert!(s.file().exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_unusual_cost_is_asked_about_before_the_kdf_runs() -> Test {
+        use std::sync::{Arc, Mutex};
+        let _one = super::super::session::COST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let s = setup()?;
+        let db = copy_of("k40_aeskdf10_aes_pw.kdbx", &s.db)?;
+        let m = full_material(&db)?;
+        s.store
+            .arm(&db, m.as_bytes(), 0, now(), &s.signer, &FakeProtector)?;
+        let costly = super::super::session::with_rounds(&fs::read(&db)?, 300_000_007).ok_or("rounds")?;
+        fs::write(&db, costly)?;
+        let result = quick_unlock(
+            &db,
+            0,
+            &s.store,
+            &s.signer,
+            &FakeProtector,
+            Arc::new(kpz_ffi::CancelToken::new()),
+            &Mutex::new(None),
+        );
+        assert_eq!(result.err(), Some(super::super::cost::ASK));
+        assert!(s.file().exists(), "the file is kept for the next try");
         Ok(())
     }
 

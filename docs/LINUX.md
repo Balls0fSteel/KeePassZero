@@ -33,15 +33,18 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   per-database state file named `view`. The search starts empty. Recovery
   copies have no saved position. The terminal client has its own interface.
 - **New Database…** makes one with a password, a key file or both. It can write a
-  passphrase and the key file for you. To protect it with a YubiKey, choose
-  **Change Master Key…** afterwards.
+  passphrase and the key file for you, and protect it with a [hardware key](#hardware-key).
+- **New Window** in the main menu opens another database beside this one.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
-  The preview limits databases to 512 MiB and key files to 16 MiB. It refuses
-  unusual derivation costs and memory requests above 512 MiB.
-- The side bar lists all entries, favorites, one-time codes, groups, tags, entries that
-  expire soon and the recycle bin. A group shows its direct entries. **Ctrl+F** searches
-  the current list by title, username, website, notes and tags, ignoring case.
+  The preview limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
+  that needs more than 1 GiB of memory or unusually much work: a file from someone else may be
+  made to freeze your computer. The answer holds for that cost until you quit.
+- The side bar lists all entries, favorites, one-time codes, passkeys, groups, tags, entries that
+  expire soon and the recycle bin. A group shows its own entries, not those of its subgroups.
+  **Ctrl+F** searches the whole database outside the recycle bin, whatever is chosen on the left:
+  titles, usernames, websites, notes, tags and custom fields that are not protected. Choose the
+  recycle bin first to search in it.
   **Sort By** in the main menu orders every list.
 - Use the copy button beside a field, or the shortcuts. **Ctrl+?** lists them all. Passwords
   and protected fields stay masked until you show them. Time-based codes
@@ -69,8 +72,8 @@ selected group. The menus beside an entry and below the groups move, duplicate, 
 The editor holds the standard fields, tags, expiry and custom fields. Passwords and other protected
 fields start blank. Leave these untouched to keep their values, type a replacement or explicitly
 select **Clear existing value**. **Generate…** makes a password or passphrase and shows its
-strength. **Ctrl+G** opens the generator alone. Deleting an entry needs confirmation and
-uses the database's recycle-bin setting. Deletion can be permanent.
+strength. **Ctrl+G** opens the generator alone. **Delete** moves an entry to the
+recycle bin at once, and **Undo** brings it back. The app asks first when the deletion is for good.
 
 An entry's menu also has:
 
@@ -99,7 +102,8 @@ When the editor reports weak derivation settings, saving retains them.
   atomic replacement. The app verifies the installed bytes before retiring
   the pending copy.
 - If an outside writer changed the database, the editor tries one compatible
-  entry merge against the authenticated file. If the submitted fields would
+  entry merge against the authenticated file. Your edits are made again on what the file
+  holds now, so other fields changed elsewhere stay. If the submitted fields would
   be lost, the file is incompatible, a structural change conflicts or another
   race occurs, compare the pending copy and the current file. A simultaneous
   save can also leave a pending copy. Avoid concurrent writes. A writer that

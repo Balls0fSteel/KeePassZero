@@ -1,12 +1,12 @@
 //! Automatic reconciliation is tied to an authenticated reader. Only the
 //! ciphertext checkpoint survives closing it. No credential cache or daemon.
 use crate::hwkey;
-use crate::reader::{Reader, check_cost};
+use crate::reader::Reader;
 use crate::saving::{self, Result, Source, now};
 use kpz_ffi::{
     CancelToken, SecretBytes, Vault, YubiKeyOtp,
     desktop::{
-        DB_LIMIT, stage,
+        DB_LIMIT, cost, stage,
         sync::{self, Copies, Watch},
     },
 };
@@ -167,7 +167,7 @@ impl Refresh {
         let mut disk = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| FAILED)?;
         let changed = disk.identity.sha256 != source.identity.sha256;
         let (vault, missing) = if changed {
-            check_cost(&disk.bytes).map_err(|_| FAILED)?;
+            cost::check(&disk.bytes).map_err(|_| FAILED)?;
             vault
                 .merged_for_save(&disk.bytes, now)
                 .map_err(|e| hwkey::describe(&e).unwrap_or(FAILED))?

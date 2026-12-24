@@ -414,20 +414,29 @@ impl App {
 
     /// Save a change, after a question when there is something to ask: what is destructive,
     /// and the conversion of a KDBX 3.1 file.
-    fn propose<'a>(&mut self, change: Change, lines: impl IntoIterator<Item = &'a str>) {
-        let Some(info) = self.reader.as_ref().and_then(|r| r.vault.info().ok()) else {
-            return;
-        };
-        let mut lines: Vec<&str> = lines.into_iter().collect();
-        if info.needs_upgrade {
-            if lines.is_empty() {
-                lines.push("Save and upgrade?");
-            }
+    /// What a question says when the save also upgrades the file.
+    fn upgrade_lines(&self) -> Vec<&'static str> {
+        let info = self.reader.as_ref().and_then(|r| r.vault.info().ok());
+        let mut lines = Vec::new();
+        if let Some(info) = info.filter(|i| i.needs_upgrade) {
             lines.push("Upgrade original to KDBX 4.1");
             if info.missing_header_hash {
                 lines.push("Missing header hash");
             }
         }
+        lines
+    }
+
+    fn propose<'a>(&mut self, change: Change, lines: impl IntoIterator<Item = &'a str>) {
+        if self.reader.is_none() {
+            return;
+        }
+        let mut lines: Vec<&str> = lines.into_iter().collect();
+        let upgrade = self.upgrade_lines();
+        if lines.is_empty() && !upgrade.is_empty() {
+            lines.push("Save and upgrade?");
+        }
+        lines.extend(upgrade);
         if lines.is_empty() {
             self.commit(change);
         } else {
@@ -656,6 +665,9 @@ impl App {
                 if active {
                     self.saved(saved);
                 } else {
+                    if let (Some(key), Some(path)) = (self.login.get_mut(1), self.new_key.take()) {
+                        *key = Input::from(&path);
+                    }
                     self.message = saved.message.into();
                 }
             }
@@ -748,7 +760,9 @@ impl App {
                 .and_then(|change| self.request(change));
             if let Some(write) = write {
                 self.message = "Locking. Keeping an encrypted draft...".into();
-                self.job = Some(std::thread::spawn(move || Outcome::Draft(write.draft())));
+                self.job = Some(std::thread::spawn(move || {
+                    Outcome::Draft(write.draft().map(|_| ()))
+                }));
             } else {
                 self.message = saving::LOST.into();
                 self.failed = true;
@@ -759,7 +773,7 @@ impl App {
         self.sheet = None;
         self.list = None;
         self.question = None;
-        self.new_key = None;
+        // A key change that is still being saved decides which key file comes next.
         self.reader = None;
         self.query.clear();
         self.destination.clear();

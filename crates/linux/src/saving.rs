@@ -1,7 +1,9 @@
 //! An editor only submits a private vault. Encrypt and verify a recovery copy
 //! before touching the destination, including when a second writer has won.
-use crate::reader::{Reader, check_cost};
-use kpz_ffi::desktop::{DB_LIMIT, FAILED, dbsettings::SettingsChange, fields, same_fields, stage, transfer};
+use crate::reader::Reader;
+use kpz_ffi::desktop::{
+    DB_LIMIT, FAILED, cost, dbsettings::SettingsChange, fields, redo, same_fields, stage, transfer,
+};
 use kpz_ffi::{
     Command, Credentials, EntryEdit, HardwareKey, ImportFile, MergeReport, SaveOptions, Vault, VaultError,
     YubiKeyOtp,
@@ -115,13 +117,17 @@ pub enum Change {
 }
 
 /// What a merge with a changed file has to do again: the merged file keeps its own key and
-/// header, and a merge takes an entry from one side whole.
+/// header, and a merge takes an entry from one side whole. All but `Revoke` merge the vault
+/// from before the change.
 enum Redo {
-    /// Key derivation and cipher.
-    Protection(Vec<Command>),
-    /// Merge the vault from before the change: only its key opens the file.
+    /// The settings that changed, key derivation and cipher.
+    Settings(SettingsChange),
+    /// Edits of an entry that was there, so that what changed in its other fields stays.
+    Edit(String, Vec<EntryEdit>),
+    /// The version goes from the merged history too.
+    DeleteHistory(String, u32),
+    /// Only the vault from before the change has the key of the file.
     Key(Credentials, Hardware),
-    /// Merge the vault from before the change, so that the entry keeps what changed in the file.
     Favorite(String, bool),
     /// The merged file still holds the pairing.
     Revoke(String),
@@ -150,9 +156,11 @@ impl Change {
             Self::Favorite { id, on } => Some(Redo::Favorite(id.clone(), *on)),
             Self::Key(credentials, hardware) => Some(Redo::Key(credentials.clone(), hardware.clone())),
             Self::Browser { revoke: Some(name) } => Some(Redo::Revoke(name.clone())),
-            Self::Settings(change) if change.kdf.is_some() || change.cipher.is_some() => {
-                Some(Redo::Protection(protection_commands(change)))
+            Self::Settings(change) => Some(Redo::Settings(change.clone())),
+            Self::Fields(Target::Entry(id), changes) | Self::Edit(id, changes) => {
+                Some(Redo::Edit(id.clone(), changes.clone()))
             }
+            Self::DeleteHistory { id, index } => Some(Redo::DeleteHistory(id.clone(), *index)),
             _ => None,
         }
     }
@@ -243,7 +251,7 @@ impl Change {
                 }
             }
             Self::MergeFile(bytes, came) => {
-                check_cost(&bytes).map_err(
+                cost::check(&bytes).map_err(
                     |_| "This file asks for unusually much memory or work to unlock, or is no KeePass database. Nothing was merged.",
                 )?;
                 let report = vault.reconcile_file(bytes, now).map_err(|e| match e {
@@ -413,12 +421,11 @@ impl Write {
 
     /// Called only on a worker. A draft can be converted without upgrading
     /// the user's file. The draft itself is never a replacement candidate.
-    pub fn draft(self) -> Result<()> {
+    pub fn draft(self) -> Result<PathBuf> {
         let folder = self.prepare()?;
         self.change.apply(&self.snapshot, now()?)?;
         let data = encrypt_copy(&self.snapshot)?;
-        stage(&folder, &data, &self.snapshot)?;
-        Ok(())
+        stage(&folder, &data, &self.snapshot)
     }
 
     pub fn commit(self) -> std::result::Result<Saved, Failure> {
@@ -436,7 +443,7 @@ impl Write {
         // merge keeps what the core's rules say, except those it would drop: they are redone.
         let content = matches!(
             self.change,
-            Change::Fields(..) | Change::Edit(..) | Change::NewCode { .. } | Change::RestoreHistory { .. }
+            Change::Fields(Target::New(_), _) | Change::NewCode { .. } | Change::RestoreHistory { .. }
         );
         let step = match self.change {
             Change::Undo => Some("The file changed elsewhere. Nothing was undone."),
@@ -481,17 +488,24 @@ impl Write {
                     return Err(KEPT.into());
                 }
                 let disk = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| CONFLICT)?;
-                check_cost(&disk.bytes).map_err(|_| CONFLICT)?;
+                cost::check(&disk.bytes).map_err(|_| CONFLICT)?;
                 let local = match &again {
-                    Some((before, Redo::Key(..) | Redo::Favorite(..))) => before,
-                    _ => &vault,
+                    None | Some((_, Redo::Revoke(_))) => &vault,
+                    Some((before, _)) => before,
                 };
                 let (merged, _) = local.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT)?;
                 match again {
-                    Some((_, Redo::Protection(commands))) => {
-                        for command in commands {
+                    Some((before, Redo::Settings(change))) => {
+                        redo::settings(&before, &merged, &change.settings, now).map_err(|_| CONFLICT)?;
+                        for command in protection_commands(&change) {
                             merged.apply(command, now).map_err(|_| CONFLICT)?;
                         }
+                    }
+                    Some((_, Redo::Edit(id, changes))) => {
+                        redo::edit(&merged, &id, changes, now).map_err(|_| CONFLICT)?;
+                    }
+                    Some((before, Redo::DeleteHistory(id, index))) => {
+                        redo::delete_history(&before, &merged, &id, index, now).map_err(|_| CONFLICT)?;
                     }
                     Some((_, Redo::Key(credentials, hardware))) => {
                         set_key(&merged, credentials, hardware, now).map_err(|_| CONFLICT)?;

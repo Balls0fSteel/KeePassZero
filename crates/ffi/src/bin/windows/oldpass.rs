@@ -1,0 +1,192 @@
+//! The password of an earlier version of an entry: dots until the user asks to see it, and Copy
+//! through the window's clipboard, which clears it again. The text on screen is a plain label, so
+//! nothing can be selected and copied around that. Only the UI thread calls it, and the callback
+//! reads thread-local state.
+use super::{
+    clipboard::Clipboard,
+    details::DOTS,
+    dialog::{Template, wide},
+    session,
+};
+use std::{
+    cell::RefCell,
+    ptr::null_mut,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
+};
+use zeroize::Zeroizing;
+
+pub const TITLE: &str = "Password of this version";
+const VALUE: u16 = 1201;
+const NOTE: u16 = 1202;
+const SHOW: u16 = 1203;
+/// Label styles: break long lines as a text box does, and take `&` as it is.
+const SS_EDITCONTROL: u32 = 0x2000;
+const SS_NOPREFIX: u32 = 0x80;
+
+struct State {
+    password: Zeroizing<String>,
+    /// Since when the password is on screen.
+    shown: Option<Instant>,
+    /// How long it stays there.
+    limit: Duration,
+    owner: HWND,
+    clipboard: Clipboard,
+}
+thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
+
+fn set_text(hwnd: HWND, id: u16, value: &str) {
+    let text = Zeroizing::new(wide(value));
+    // SAFETY: the control belongs to this dialog; the text outlives the call.
+    unsafe {
+        SetWindowTextW(GetDlgItem(hwnd, id as i32), text.as_ptr());
+    }
+}
+
+/// Show the password, or dots again.
+fn show(hwnd: HWND, s: &mut State, on: bool) {
+    s.shown = on.then(Instant::now);
+    set_text(hwnd, VALUE, if on { &s.password } else { DOTS });
+    set_text(hwnd, SHOW, if on { "Hide password" } else { "Show password" });
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -> isize {
+    match msg {
+        WM_INITDIALOG => {
+            set_text(hwnd, VALUE, DOTS);
+            // SAFETY: the control belongs to this dialog.
+            unsafe { SetFocus(GetDlgItem(hwnd, SHOW as i32)) };
+            super::modal::arm(hwnd);
+            0 // focus was set above
+        }
+        WM_TIMER => {
+            // A lock, suspend or the idle time is waiting behind this dialog.
+            if super::modal::on_timer(hwnd, wp) {
+                // SAFETY: the same window procedure, on the same thread, for the Close path.
+                return unsafe { procedure(hwnd, WM_COMMAND, IDCANCEL as usize, 0) };
+            }
+            STATE.with_borrow_mut(|state| {
+                let Some(s) = state else { return };
+                // The window's own timer waits behind this dialog.
+                s.clipboard.clear(s.owner, false);
+                // SAFETY: a query of a window of this thread, or of none.
+                let minimized = unsafe { IsIconic(s.owner) } != 0;
+                if s.shown
+                    .is_some_and(|at| minimized || session::expired(at, Instant::now(), s.limit))
+                {
+                    show(hwnd, s, false);
+                }
+            });
+            0
+        }
+        WM_COMMAND => {
+            super::modal::touch();
+            let id = (wp & 0xffff) as i32;
+            if id == SHOW as i32 {
+                STATE.with_borrow_mut(|state| {
+                    if let Some(s) = state {
+                        show(hwnd, s, s.shown.is_none());
+                    }
+                });
+                1
+            } else if id == IDOK {
+                let copied = STATE.with_borrow_mut(|state| {
+                    let s = state.as_mut()?;
+                    s.clipboard.copy(s.owner, &s.password)
+                });
+                set_text(
+                    hwnd,
+                    NOTE,
+                    &match copied {
+                        Some(()) => format!(
+                            "Copied. Clears in {} seconds or on lock.",
+                            session::clipboard().as_secs()
+                        ),
+                        None => "Cannot copy this value.".to_owned(),
+                    },
+                );
+                1
+            } else if id == IDCANCEL {
+                set_text(hwnd, VALUE, "");
+                // SAFETY: closes this dialog.
+                unsafe { EndDialog(hwnd, 0) };
+                1
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Show the dialog until it is closed. A shown password is hidden again after `limit`.
+pub fn run(owner: HWND, password: Zeroizing<String>, limit: Duration, clipboard: &mut Clipboard) {
+    STATE.with_borrow_mut(|s| {
+        *s = Some(State {
+            password,
+            shown: None,
+            limit,
+            owner,
+            clipboard: std::mem::take(clipboard),
+        });
+    });
+    let aligned = Template::build(TITLE, [250, 112], |t| {
+        t.item(0x0082, SS_EDITCONTROL | SS_NOPREFIX, VALUE, [7, 7, 236, 56], DOTS);
+        t.item(0x0082, 0, NOTE, [7, 70, 236, 10], "");
+        for (id, x, width, text, style) in [
+            (SHOW, 7, 70, "Show password", BS_PUSHBUTTON),
+            (IDOK as u16, 134, 50, "Copy", BS_DEFPUSHBUTTON),
+            (IDCANCEL as u16, 190, 53, "Close", BS_PUSHBUTTON),
+        ] {
+            t.item(0x0080, style as u32 | WS_TABSTOP, id, [x, 91, width, 14], text);
+        }
+        5
+    })
+    .aligned();
+    // SAFETY: the template outlives the call; the procedure only reads thread-local state.
+    unsafe {
+        DialogBoxIndirectParamW(
+            GetModuleHandleW(null_mut()),
+            aligned.as_ptr().cast(),
+            owner,
+            Some(procedure),
+            0,
+        );
+    }
+    if let Some(state) = STATE.with_borrow_mut(Option::take) {
+        *clipboard = state.clipboard;
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn press(dialog: HWND, id: i32) {
+        // SAFETY: a message to a dialog of this process.
+        unsafe { SendMessageW(dialog, WM_COMMAND, id as usize, 0) };
+    }
+
+    pub const REVEAL: i32 = SHOW as i32;
+
+    /// What the dialog shows, and the line under it.
+    pub fn texts(dialog: HWND) -> [String; 2] {
+        [VALUE, NOTE].map(|id| {
+            let mut buffer = [0u16; 256];
+            // SAFETY: reads a control of a dialog of this process into a buffer of that size.
+            let got = unsafe {
+                SendMessageW(
+                    GetDlgItem(dialog, id as i32),
+                    WM_GETTEXT,
+                    buffer.len(),
+                    buffer.as_mut_ptr() as isize,
+                )
+            };
+            String::from_utf16_lossy(buffer.get(..got.max(0) as usize).unwrap_or(&[]))
+        })
+    }
+}

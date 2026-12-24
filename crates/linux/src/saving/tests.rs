@@ -717,3 +717,101 @@ fn another_copy_merges_in_the_same_save_or_not_at_all() -> Result<()> {
     assert!(bytes(&s.db)? == before && copies(&s.root)?.iter().all(|c| !c.pending));
     Ok(())
 }
+
+/// Another program changes the file with `theirs` while `r` is open.
+fn elsewhere(s: &Scratch, r: &Reader, theirs: Change) -> Result<()> {
+    // KeePass times count in seconds, and at a tie the file wins.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    theirs.apply(&remote, now()?)?;
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    Ok(())
+}
+
+#[test]
+fn an_edit_keeps_what_changed_in_other_fields_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let id = first(&r)?;
+    let entry = || Target::Entry(id.clone());
+    let read_field = |r: &Reader, field: &str| {
+        r.vault
+            .reveal(id.clone(), field.into())
+            .map(Zeroizing::new)
+            .map_err(|_| FAILED)
+    };
+    let attach = EntryEdit::SetAttachment {
+        name: "a.txt".into(),
+        data: SecretBytes::new(b"data".to_vec()),
+        protected: false,
+    };
+    for (new, ours) in [
+        ("rotated", Change::Fields(entry(), vec![set("Notes", "ours")])),
+        ("rotated again", Change::Edit(id.clone(), vec![attach])),
+    ] {
+        elsewhere(&s, &r, Change::Fields(entry(), vec![set("Password", new)]))?;
+        r = commit(s.write(&r, ours)?)?.reader;
+        assert!(*read_field(&r, "Password")? == new.as_bytes());
+        assert!(*read_field(&read(&s.db)?, "Password")? == new.as_bytes());
+    }
+    assert!(*read_field(&r, "Notes")? == b"ours");
+    let detail = |r: &Reader| r.vault.entry(id.clone()).map_err(|_| FAILED);
+    assert!(detail(&r)?.attachments.iter().any(|a| a.name == "a.txt"));
+
+    // The same field on both sides: ours is current, theirs is in the history.
+    elsewhere(&s, &r, Change::Fields(entry(), vec![set("Password", "theirs")]))?;
+    r = commit(s.write(&r, Change::Fields(entry(), vec![set("Password", "ours")]))?)?.reader;
+    assert!(*read_field(&r, "Password")? == b"ours");
+    let versions = r.vault.entry_history(id.clone()).map_err(|_| FAILED)?;
+    assert!(versions.iter().any(|v| {
+        r.vault
+            .reveal_history(id.clone(), v.index, "Password".into())
+            .is_ok_and(|p| p == b"theirs")
+    }));
+    Ok(())
+}
+
+#[test]
+fn a_deleted_version_and_changed_settings_survive_a_merge() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let id = first(&r)?;
+    let count = |r: &Reader| {
+        r.vault
+            .entry_history(id.clone())
+            .map(|v| v.len())
+            .map_err(|_| FAILED)
+    };
+    let title = |t| Change::Fields(Target::Entry(id.clone()), vec![set("Title", t)]);
+    r = commit(s.write(&r, title("one"))?)?.reader;
+    let before = count(&r)?;
+    assert!(before > 0);
+    // The other side adds a version of its own, so the places in the list differ.
+    elsewhere(&s, &r, title("two"))?;
+    let drop = Change::DeleteHistory {
+        id: id.clone(),
+        index: 0,
+    };
+    r = commit(s.write(&r, drop)?)?.reader;
+    assert!(count(&r)? == before && count(&read(&s.db)?)? == before);
+
+    let settings = |r: &Reader| r.vault.database_settings().map_err(|_| FAILED);
+    let only = |settings| {
+        Change::Settings(SettingsChange {
+            settings,
+            kdf: None,
+            cipher: None,
+        })
+    };
+    let (mut theirs, mut ours) = (settings(&r)?, settings(&r)?);
+    theirs.description = "theirs".into();
+    theirs.history_max_size = 1 << 20;
+    ours.history_max_items = 3;
+    elsewhere(&s, &r, only(theirs))?;
+    commit(s.write(&r, only(ours))?)?;
+    let now = settings(&read(&s.db)?)?;
+    assert!(now.history_max_items == 3 && now.history_max_size == 1 << 20);
+    assert!(now.description == "theirs");
+    Ok(())
+}

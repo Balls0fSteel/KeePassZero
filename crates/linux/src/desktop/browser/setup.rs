@@ -114,10 +114,16 @@ impl Places {
     /// Write our manifest. The caller asked first if another program's is there.
     pub fn register(&self, browser: Browser) -> io::Result<()> {
         let file = self.manifest(browser);
-        if matches!(self.registration(browser), Registration::Other(_)) {
+        let theirs = matches!(self.registration(browser), Registration::Other(_));
+        if theirs {
             fs::rename(&file, kept(&file))?;
         }
-        write(&file, manifest_json(browser, &self.proxy).as_bytes(), 0o600)
+        let done = write(&file, manifest_json(browser, &self.proxy).as_bytes(), 0o600);
+        if done.is_err() && theirs {
+            // `write` leaves no half-written file, so the old one can go back.
+            let _ = fs::rename(kept(&file), &file);
+        }
+        done
     }
 
     /// Remove what is ours. `false`: something could not be removed.
@@ -128,8 +134,9 @@ impl Places {
             .map(|folder| Self::manifest_in(Browser::Firefox, &folder));
         let others = Browser::ALL.into_iter().filter(|b| !b.is_firefox());
         for file in others.map(|b| self.manifest(b)).chain(firefox) {
-            if self.registered(&file) == Registration::Ours {
-                let theirs = kept(&file);
+            let theirs = kept(&file);
+            let orphan = theirs.is_file() && !file.exists();
+            if orphan || self.registered(&file) == Registration::Ours {
                 done &= if theirs.is_file() {
                     fs::rename(theirs, &file).is_ok()
                 } else {

@@ -1,8 +1,8 @@
 //! Database settings, key derivation and cipher, emptying the recycle bin and
 //! moving a group. The rules and parsing have no Win32 in them, so they run in
 //! tests without a desktop. Every change here is saved by the same verified, merging write as
-//! an entry edit. The preview refuses key derivation costs it would not open
-//! again (`session::check_cost`), so the form refuses them first.
+//! an entry edit. The apps ask before they open a file with an unusual key
+//! derivation cost (`cost::check`), so the form does not make one.
 use crate::{
     CipherKind, DatabaseSettings, GroupInfo, KdfSettings, KdfWeakness, UNUSUAL_AES_ROUNDS,
     UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, VaultInfo, kdf_settings_weakness,
@@ -11,7 +11,7 @@ use crate::{
 pub const TEXT_LIMIT: usize = 256;
 pub const DESCRIPTION_LIMIT: usize = 4096;
 /// Largest Argon2 memory the preview creates or opens.
-pub const ARGON_MEMORY_MAX_MIB: u64 = 512;
+pub const ARGON_MEMORY_MAX_MIB: u64 = 1024;
 pub const ARGON_MEMORY_MIN_MIB: u64 = 8;
 pub const ARGON_ITERATIONS_MAX: u64 = 1000;
 pub const ARGON_LANES_MAX: u32 = 64;
@@ -113,8 +113,8 @@ fn cipher_at(index: usize) -> Option<CipherKind> {
         .copied()
 }
 
-/// Whether the preview opens a database with this derivation (the same limits as
-/// `session::check_cost`: nothing unusual, Argon2 memory up to 512 MiB).
+/// Whether the preview opens a database with this derivation without
+/// asking first (`cost::check`: nothing unusual, Argon2 memory up to 1 GiB).
 pub fn kdf_within_limits(kdf: &KdfSettings) -> Result<(), &'static str> {
     match *kdf {
         KdfSettings::AesKdf { rounds } => {
@@ -133,7 +133,7 @@ pub fn kdf_within_limits(kdf: &KdfSettings) -> Result<(), &'static str> {
             parallelism,
         } => {
             if memory > ARGON_MEMORY_MAX_MIB * MIB || memory > UNUSUAL_ARGON2_MEMORY {
-                return Err("Argon2 memory above 512 MiB is not supported in this version.");
+                return Err("Argon2 memory above 1024 MiB is not supported in this version.");
             }
             if memory.saturating_mul(iterations) > UNUSUAL_ARGON2_WORK {
                 return Err("Memory times iterations is too large for this version.");
@@ -333,7 +333,7 @@ pub fn weak_gate(
 /// The line about the key derivation settings the database has now: what the form says
 /// about the floor, and a warning when the file is already below it (never a question).
 pub fn kdf_note(current: &KdfSettings) -> String {
-    let base = "Key derivation: higher numbers slow every unlock, for you and for an attacker. Change the numbers when you change the algorithm. Limits: Argon2 8 to 512 MiB, AES-KDF at least 10000 rounds. Below 32 MiB, 2 iterations (Argon2) or 100,000 rounds (AES-KDF) you are warned.";
+    let base = "Key derivation: higher numbers slow every unlock, for you and for an attacker. Change the numbers when you change the algorithm. Limits: Argon2 8 to 1024 MiB, AES-KDF at least 10000 rounds. Below 32 MiB, 2 iterations (Argon2) or 100,000 rounds (AES-KDF) you are warned.";
     match kdf_settings_weakness(*current) {
         Some(weakness) => format!(
             "{base} This database is already below that: {} It stays as it is unless you change it.",
@@ -580,7 +580,7 @@ mod tests {
         );
         for bad in [
             parse_kdf(0, "7", "2", "2"),
-            parse_kdf(0, "513", "2", "2"),
+            parse_kdf(0, "1025", "2", "2"),
             parse_kdf(0, "64", "0", "2"),
             parse_kdf(0, "64", "1001", "2"),
             parse_kdf(0, "64", "2", "0"),

@@ -4,6 +4,7 @@ use super::{
     session::{DB_LIMIT, Opened},
     sync,
 };
+use kpz_ffi::desktop::redo::Redo;
 pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
 use kpz_ffi::{
@@ -92,8 +93,21 @@ pub struct Rebase {
     reapply_key: Option<HwKeyChange>,
     /// Set or clear the favorite tag again (entry, on), on the tags the disk copy has.
     reapply_favorite: Option<(String, bool)>,
+    /// An edit of an entry, the settings that changed or a deleted version, made again on the
+    /// merged copy, so that nothing changed elsewhere is taken back and nothing is lost.
+    redo: Option<Redo>,
     /// The change cannot be made on another copy: if the file changed, write nothing and say this.
     refuse: Option<&'static str>,
+}
+
+impl Rebase {
+    fn redo(before: &Vault, redo: Redo) -> Result<Self> {
+        Ok(Self {
+            merge_from: Some(before.edit_snapshot().map_err(|_| FAILED)?),
+            redo: Some(redo),
+            ..Self::default()
+        })
+    }
 }
 
 /// One group or placement command. Deletion follows the core's recycle bin rule.
@@ -224,14 +238,31 @@ impl Change {
                 }],
                 ..Default::default()
             }),
-            Change::Settings(SettingsChange { kdf, cipher, .. }) if kdf.is_some() || cipher.is_some() => {
+            Change::Settings(SettingsChange {
+                kdf,
+                cipher,
+                settings,
+            }) => {
                 let mut reapply: Vec<Command> = kdf.iter().map(|kdf| Command::SetKdf { kdf: *kdf }).collect();
                 reapply.extend(cipher.iter().map(|cipher| Command::SetCipher { cipher: *cipher }));
                 Some(Rebase {
-                    merge_from: None,
+                    merge_from: Some(before.edit_snapshot().map_err(|_| FAILED)?),
                     reapply,
+                    redo: Some(Redo::Settings(settings.clone())),
                     ..Default::default()
                 })
+            }
+            Change::DeleteHistory { id, index } => {
+                Some(Rebase::redo(before, Redo::DeleteHistory(id.clone(), *index))?)
+            }
+            Change::OneTimeCode {
+                entry: Some(id), uri, ..
+            } => {
+                let edit = EntryEdit::SetOneTimeCode { uri: uri.clone() };
+                Some(Rebase::redo(before, Redo::Edit(id.clone(), vec![edit]))?)
+            }
+            Change::Remove { id, what } => {
+                Some(Rebase::redo(before, Redo::Edit(id.clone(), vec![what.clone()]))?)
             }
             _ => None,
         })
@@ -588,7 +619,13 @@ impl Write {
                     }
                 }
             }
-            Target::Existing(id) => id,
+            Target::Existing(id) => {
+                rebase = Some(Rebase::redo(
+                    &vault,
+                    Redo::Edit(id.clone(), self.changes.clone()),
+                )?);
+                id
+            }
         };
         if !structure {
             let edit = vault.apply(
@@ -815,7 +852,8 @@ impl Revision {
                 drop(bytes);
                 let disk =
                     kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;
-                super::session::check_cost(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
+                super::cost::check(&disk.bytes).map_err(|_| Failure::Stored(CONFLICT))?;
+                let mut redone = false;
                 let (combined, mut needs_write) = if let Mode::Resume(expected) = mode {
                     if disk.identity != *expected {
                         return Err(Failure::Resume);
@@ -831,14 +869,37 @@ impl Revision {
                     // The disk copy is merged into the private snapshot. A hardware-key
                     // vault asks its key here only if the file's KDF seed differs from the
                     // one the stored key answers (a touch, ended by Cancel, a lock or close).
-                    let (combined, mut changed) = source.merged_for_save(&disk.bytes, now).map_err(|e| {
-                        match super::hwkey::describe(&e) {
-                            // The key could not be used: nothing was changed, stay open.
-                            Some(text) if matches!(mode, Mode::Update(_)) => Failure::Device(text),
-                            // An edit is staged in Recover; the visible vault is untouched.
-                            _ => Failure::Stored(CONFLICT),
+                    let merge = |source: &Vault| {
+                        source.merged_for_save(&disk.bytes, now).map_err(|e| {
+                            match super::hwkey::describe(&e) {
+                                // The key could not be used: nothing was changed, stay open.
+                                Some(text) if matches!(mode, Mode::Update(_)) => Failure::Device(text),
+                                // An edit is staged in Recover; the visible vault is untouched.
+                                _ => Failure::Stored(CONFLICT),
+                            }
+                        })
+                    };
+                    let (mut combined, mut changed) = merge(source)?;
+                    if let Mode::Save(
+                        _,
+                        _,
+                        Some(Rebase {
+                            redo: Some(redo),
+                            merge_from: Some(before),
+                            ..
+                        }),
+                    ) = mode
+                    {
+                        redone = redo.apply(before, &combined, now).is_ok();
+                        changed = true;
+                        if !redone && matches!(redo, Redo::Edit(..)) {
+                            // The entry is gone or has a later change. The merge rules decide,
+                            // and the encrypted draft stays when they are against the edit.
+                            (combined, changed) = merge(&vault)?;
+                        } else if !redone {
+                            return Err(Failure::Stored(CONFLICT));
                         }
-                    })?;
+                    }
                     // The disk copy keeps its own header and key: redo the change of key, KDF or cipher.
                     if let Mode::Save(
                         _,
@@ -888,7 +949,7 @@ impl Revision {
                     );
                     needs_write |= report.changed();
                 }
-                draft_kept = !selected.is_empty() && !same_fields(&vault, &combined, &selected);
+                draft_kept = !redone && !selected.is_empty() && !same_fields(&vault, &combined, &selected);
                 vault = combined;
                 merged = true;
                 if !matches!(mode, Mode::Save(..)) && !needs_write {
@@ -2222,6 +2283,77 @@ mod tests {
     }
 
     #[test]
+    fn a_change_keeps_what_changed_elsewhere_in_the_same_place() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        // Elsewhere the entry gets a new password and the database a description.
+        let elsewhere = |from: &Opened, time| -> Test {
+            let remote = from.vault.edit_snapshot()?;
+            let changes = vec![set("Password", "rotated", Some(true))];
+            remote.apply(
+                Command::EditEntry {
+                    entry_id: id.clone(),
+                    changes,
+                },
+                time,
+            )?;
+            let mut settings = remote.database_settings()?;
+            settings.description = "elsewhere".into();
+            remote.apply(Command::SetDatabaseSettings { settings }, time)?;
+            fs::write(&path, encrypt(&remote, false, false)?)?;
+            Ok(())
+        };
+        let password = |v: &Vault| v.reveal(id.clone(), "Password".into());
+        let count = |v: &Vault| v.entry_history(id.clone()).map(|h| h.len());
+
+        elsewhere(&base.opened, start + 1)?;
+        let mut job = d.write(&base.opened)?;
+        job.target = Target::Existing(id.clone());
+        job.changes = vec![set("Notes", "here", None)];
+        let saved = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
+        assert!(saved.merged && !saved.draft_kept);
+        let disk = open(&path, false)?;
+        assert!(password(&disk.vault)? == b"rotated");
+        assert!(disk.vault.entry(id.clone())?.notes.as_deref() == Some("here"));
+
+        // A deleted version stays deleted, a changed limit stays changed.
+        let change = |from: &Opened, change, time| -> Outcome {
+            let mut job = d.write(from)?;
+            job.target = Target::Structure(change);
+            job.changes = Vec::new();
+            job.commit_at(from.vault.edit_snapshot().map_err(|_| FAILED)?, time)
+        };
+        let before = count(&saved.opened.vault)?;
+        elsewhere(&saved.opened, start + 3)?;
+        let gone = Change::DeleteHistory {
+            id: id.clone(),
+            index: 0,
+        };
+        let saved = change(&saved.opened, gone, start + 4)?;
+        assert!(saved.merged && count(&open(&path, false)?.vault)? == before);
+        let mut settings = saved.opened.vault.database_settings()?;
+        settings.history_max_items = 3;
+        elsewhere(&saved.opened, start + 5)?;
+        let limits = Change::Settings(SettingsChange {
+            settings,
+            kdf: None,
+            cipher: None,
+        });
+        change(&saved.opened, limits, start + 6)?;
+        let now = open(&path, false)?.vault.database_settings()?;
+        assert!(now.history_max_items == 3 && now.description == "elsewhere");
+        d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
     fn attachment_lost_to_a_newer_entry_keeps_a_draft() -> Test {
         let d = Scratch::new()?;
         let path = d.0.join("test.kdbx");
@@ -2678,7 +2810,7 @@ mod tests {
         let info = disk.vault.info()?;
         assert!(info.kdf == kdf && info.cipher == CipherKind::ChaCha20);
         // The preview's own opening checks accept what the sheet wrote.
-        assert!(super::super::session::check_cost(&fs::read(&path)?).is_ok());
+        assert!(super::super::cost::check(&fs::read(&path)?).is_ok());
         assert!(!d.copies("kpz-backup-").is_empty());
         // Settings only (no new KDF or cipher) leave the header as it was.
         let mut again = settings.clone();

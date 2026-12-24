@@ -402,13 +402,12 @@ impl App {
             Kind::Key => {
                 let r = self.reader.as_ref().ok_or("")?;
                 let request = sheet.key("New password", Some(&r.source.path))?;
-                self.ask(
-                    [
-                        "Change the master key?",
-                        "Backups and Recover copies made until now still open with the old one.",
-                    ],
-                    Then::Key(request),
-                );
+                let mut lines = vec![
+                    "Change the master key?",
+                    "Backups and Recover copies made until now still open with the old one.",
+                ];
+                lines.extend(self.upgrade_lines());
+                self.ask(lines, Then::Key(request));
             }
             Kind::Settings { .. } => return self.change_settings(sheet),
             Kind::Import => {

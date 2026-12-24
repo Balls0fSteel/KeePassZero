@@ -1,6 +1,7 @@
 use crate::hwkey;
 use crate::reader::Reader;
 use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+use kpz_ffi::desktop::cost;
 use kpz_ffi::{CancelToken, SecretBytes, YubiKeyOtp};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -551,6 +552,7 @@ impl Desktop {
             .upgrade()
             .and_then(|w| w.application())
             .map(|a| a.hold());
+        let again = (path.clone(), password.clone());
         let job = gio::spawn_blocking(move || {
             Reader::open_live_keyed(&path, key.as_deref(), password, device, cancel, &root)
         });
@@ -584,6 +586,14 @@ impl Desktop {
                         }
                         ui.library.replace(Some(lib));
                     }
+                }
+                Err(cost::ASK) => {
+                    ui.show_form(cost::ASK);
+                    let question = cost::question().unwrap_or_default();
+                    ui.ask(cost::ASK, &question.clone(), "Unlock Anyway", move |ui| {
+                        cost::allow(&question);
+                        ui.unlock(again.0, again.1);
+                    });
                 }
                 Err(message) => ui.show_form(message),
             }

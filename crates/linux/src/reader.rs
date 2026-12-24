@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::saving::Source;
-use kpz_ffi::desktop::DB_LIMIT;
+use kpz_ffi::desktop::{DB_LIMIT, cost};
 const KEY_LIMIT: u64 = 16 << 20;
 const READ_ERROR: &str = "Cannot read the database. Check access, size and offline availability.";
 const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
@@ -51,14 +51,6 @@ fn read_key(path: &Path) -> Result<SecretBytes, &'static str> {
     Ok(bytes)
 }
 
-pub fn check_cost(bytes: &[u8]) -> Result<(), &'static str> {
-    let cost = kpz_ffi::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
-    if cost.unusual || cost.memory_bytes > 512 << 20 {
-        return Err("Key derivation exceeds this preview’s limits.");
-    }
-    Ok(())
-}
-
 impl Reader {
     /// Runs on a worker. No path, library error or database value crosses the error boundary.
     pub fn open(
@@ -86,7 +78,7 @@ impl Reader {
         let path = path.canonicalize().map_err(|_| READ_ERROR)?;
         let digest = kpz_store::path_digest(&path).map_err(|_| READ_ERROR)?;
         let loaded = kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
-        check_cost(&loaded.bytes)?;
+        cost::check(&loaded.bytes)?;
         let key_file = key.map(read_key).transpose()?;
         let password = (!password.is_empty() || (key_file.is_none() && device.is_none())).then_some(password);
         let credentials = Credentials { password, key_file };
@@ -171,6 +163,32 @@ pub(crate) mod tests {
             SecretBytes::new(password.to_vec()),
             Arc::new(CancelToken::new()),
         )
+    }
+
+    /// A database whose header asks for more AES-KDF rounds than any program sets.
+    #[cfg(feature = "linux-ui")]
+    pub fn costly() -> Result<Vec<u8>, &'static str> {
+        const E: &str = "no fixture";
+        for file in std::fs::read_dir(fixture("")).map_err(|_| E)?.flatten() {
+            let Ok(mut bytes) = std::fs::read(file.path()) else {
+                continue;
+            };
+            let Ok(cost) = kpz_ffi::kdf_cost_slice(&bytes) else {
+                continue;
+            };
+            let rounds = cost.rounds.to_le_bytes();
+            if cost.memory_bytes == 0
+                && cost.rounds > 1000
+                && let Some(at) = bytes.windows(8).position(|w| w == rounds)
+            {
+                bytes.splice(at..at + 8, 300_000_000u64.to_le_bytes());
+                // KDBX 4 also checks a hash of its header.
+                if kpz_ffi::kdf_cost_slice(&bytes).is_ok_and(|c| c.unusual) {
+                    return Ok(bytes);
+                }
+            }
+        }
+        Err(E)
     }
 
     #[test]

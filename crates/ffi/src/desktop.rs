@@ -2,6 +2,7 @@
 pub mod attachments;
 pub mod browser_gate;
 pub mod browser_manifest;
+pub mod cost;
 pub mod dbsettings;
 pub mod fields;
 pub mod groups;
@@ -10,6 +11,7 @@ pub mod history;
 pub mod keys;
 pub mod otpsetup;
 pub mod passgen;
+pub mod redo;
 pub mod sync;
 pub mod transfer;
 use crate::Vault;

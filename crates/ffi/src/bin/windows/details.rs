@@ -78,9 +78,22 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
 }
 
 /// The address to open: only a plain http or https one, without the characters that could end
-/// the argument it becomes on the browser's command line.
-pub fn web_address(text: &str) -> Option<&str> {
+/// the argument it becomes on the browser's command line. One without a scheme gets https.
+pub fn web_address(text: &str) -> Option<String> {
     let text = text.trim();
+    let text = if text.contains("://") {
+        text.to_owned()
+    } else {
+        // `javascript:` and `mailto:` are schemes too: only a port may follow the host.
+        let host = text.split(['/', '?', '#']).next()?;
+        let after = host.rfind(']').map_or(host, |i| host.get(i + 1..).unwrap_or(""));
+        if let Some((_, port)) = after.split_once(':')
+            && port.parse::<u16>().is_err()
+        {
+            return None;
+        }
+        format!("https://{text}")
+    };
     let (scheme, rest) = text.split_once("://")?;
     let web = scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https");
     let host = rest
@@ -210,13 +223,27 @@ mod tests {
             " HTTP://example.com/a?b=c&d#e ",
             "https://[::1]:8443/",
         ] {
-            assert_eq!(web_address(good), Some(good.trim()));
+            assert_eq!(web_address(good).as_deref(), Some(good.trim()));
+        }
+        for bare in [
+            "example.com",
+            " example.com/a?b=c:d ",
+            "localhost:8443/a",
+            "[::1]:8443/",
+            "[::1]",
+        ] {
+            assert_eq!(web_address(bare), Some(format!("https://{}", bare.trim())));
         }
         for bad in [
             "",
-            "example.com",
             "file:///C:/a.exe",
+            "ftp://example.com",
             "javascript:alert(1)",
+            "mailto:a@example.com",
+            "C:/a.exe",
+            "//example.com",
+            "example.com:port",
+            "example.com\" -x",
             "https://",
             "https:///a",
             "cmd://https://a",

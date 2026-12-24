@@ -80,6 +80,14 @@ pub fn folder_ok(path: &Path) -> bool {
     }
 }
 
+/// Whether the file starts like a KeePass database (KDB or KDBX).
+fn is_database(path: &Path) -> bool {
+    let mut start = [0; 4];
+    File::open(path)
+        .and_then(|mut file| file.read_exact(&mut start))
+        .is_ok_and(|()| start == [0x03, 0xD9, 0xA2, 0x9A])
+}
+
 /// Check the password pair and the key file choice. `avoid` is a path a new key file must not use.
 /// `hardware`: a hardware key protects the database too, so the password and key file may
 /// both be left out (the key alone is then the whole protection).
@@ -94,6 +102,9 @@ pub fn check_key(f: &KeyFields, avoid: Option<&Path>, hardware: bool) -> Result<
             let meta = std::fs::metadata(&path).map_err(|_| "Cannot find that key file.")?;
             if !meta.is_file() || meta.len() == 0 || meta.len() > KEY_LIMIT {
                 return Err("The key file must be a file of 1 byte to 16 MiB.".into());
+            }
+            if is_database(&path) {
+                return Err("This is a KeePass database, which changes with every save. Choose a file that never changes.".into());
             }
             KeyChoice::Existing(path)
         }

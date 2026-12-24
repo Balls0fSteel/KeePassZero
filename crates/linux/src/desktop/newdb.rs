@@ -2,7 +2,7 @@
 use super::*;
 use crate::saving::{Change, Hardware};
 use kpz_ffi::desktop::{keys, passgen};
-use kpz_ffi::{NewVaultSettings, SaveOptions, Vault};
+use kpz_ffi::{NewVaultSettings, SaveOptions, Vault, YubiKeyOtp};
 use kpz_store::StoreError;
 use std::path::Path;
 use zeroize::Zeroizing;
@@ -266,6 +266,25 @@ impl Plan {
         }
     }
 
+    /// Put the choice into a form. The result reads it.
+    fn choose(form: &gtk::Box, current: Option<u8>) -> impl Fn() -> Option<Self> + 'static {
+        let plans = Self::list(current);
+        let names: Vec<_> = plans.iter().map(|p| p.name).collect();
+        let choice = gtk::DropDown::from_strings(&names);
+        named(form, "Hardware key", &choice);
+        let about = note("");
+        form.append(&about);
+        let (text, list) = (about.downgrade(), plans.clone());
+        let update = move |choice: &gtk::DropDown| {
+            if let (Some(text), Some(plan)) = (text.upgrade(), list.get(choice.selected() as usize)) {
+                say(&text, plan.note());
+            }
+        };
+        update(&choice);
+        choice.connect_selected_notify(update);
+        move || plans.get(choice.selected() as usize).cloned()
+    }
+
     fn note(&self) -> &'static str {
         match (self.slot, self.keep) {
             (None, _) => "",
@@ -296,9 +315,16 @@ struct Request {
     path: PathBuf,
     name: String,
     key: keys::KeyRequest,
+    device: Option<Arc<YubiKeyOtp>>,
 }
 
-fn check_new(path: &str, name: &str, root: &Path, form: &KeyForm) -> Result<Request, String> {
+fn check_new(
+    path: &str,
+    name: &str,
+    root: &Path,
+    form: &KeyForm,
+    device: Option<Arc<YubiKeyOtp>>,
+) -> Result<Request, String> {
     let path = keys::nonempty_path(path).ok_or("Choose the new database file.")?;
     if !path.is_absolute() {
         return Err(FULL_PATH.into());
@@ -316,8 +342,13 @@ fn check_new(path: &str, name: &str, root: &Path, form: &KeyForm) -> Result<Requ
         return Err("Choose another folder. That one holds recovery copies.".into());
     }
     let name = keys::clean_name(name, &path)?;
-    let key = form.check(Some(&path), false)?;
-    Ok(Request { path, name, key })
+    let key = form.check(Some(&path), device.is_some())?;
+    Ok(Request {
+        path,
+        name,
+        key,
+        device,
+    })
 }
 
 /// Runs on a worker. The file is read back and opened before it gets its name, and it never
@@ -333,11 +364,14 @@ fn create(request: Request, token: &Arc<CancelToken>) -> Result<(), (bool, &'sta
         compression: None,
     };
     let now = saving::now().map_err(|_| fail(WRITE_FAILED))?;
-    let vault = Vault::create(settings, credentials, now)
-        .map_err(|_| fail("Cannot create a database with these credentials."))?;
+    let vault = match request.device {
+        None => Vault::create(settings, credentials, now),
+        Some(device) => Vault::create_with_hardware_key(settings, credentials, device, now),
+    }
+    .map_err(|_| fail("Cannot create a database with these credentials."))?;
     let bytes = vault
         .save(SaveOptions::default(), Some(token.clone()))
-        .map_err(|_| fail("Cannot encrypt the new database."))?;
+        .map_err(|e| fail(hwkey::describe(&e).unwrap_or("Cannot encrypt the new database.")))?;
     kpz_store::save_new(&request.path, &bytes, |readback| {
         vault.verify_saved(readback.to_vec(), Some(token.clone())).is_ok()
     })
@@ -475,7 +509,8 @@ impl Desktop {
         let name = input(&form, "Database name", "");
         name.set_placeholder_text(Some("Blank: the file name"));
         let keys = KeyForm::new(self, &form, "Master password", None);
-        let sheet = self.sheet("New Database", (520, 700), &form, "Create");
+        let hardware = Plan::choose(&form, None);
+        let sheet = self.sheet("New Database", (520, 760), &form, "Create");
         choose.grab_focus();
 
         let (ui, weak) = (Rc::downgrade(self), path.downgrade());
@@ -500,17 +535,27 @@ impl Desktop {
         let status = sheet.status.clone();
         sheet.on_ok(self, move |ui, win| {
             say(&status, "");
-            let request = match check_new(&path.text(), &name.text(), &ui.root, &keys) {
+            let Some((device, slot)) = hardware().and_then(|plan| plan.key()) else {
+                return say(&status, INTERRUPTED);
+            };
+            let device = match device {
+                Hardware::None => None,
+                Hardware::Keep(device) | Hardware::New(device) => Some(device),
+            };
+            let request = match check_new(&path.text(), &name.text(), &ui.root, &keys, device) {
                 Ok(request) => request,
                 Err(text) => return say(&status, &text),
             };
             let (keys, status, weak) = (keys.clone(), status.clone(), win.downgrade());
-            let question = no_password(&request.key, false);
+            let busy = status.clone();
+            let question = no_password(&request.key, slot.is_some());
             ui.accept_key(win, question, move |ui| {
                 let Some(win) = weak.upgrade() else { return };
                 let (path, key) = (request.path.clone(), request.key.key.path());
                 let done = move |ui: &Rc<Self>, result| match result {
                     Some(Ok(())) => {
+                        ui.settings.borrow_mut().set_key_slot(&path, slot);
+                        ui.slot.replace(Some((path.clone(), slot)));
                         ui.path.replace(Some(path));
                         ui.key.replace(key);
                         ui.lock();
@@ -524,6 +569,9 @@ impl Desktop {
                     }
                     None => say(&status, INTERRUPTED),
                 };
+                if slot.is_some() {
+                    say(&busy, hwkey::TOUCH);
+                }
                 ui.work(
                     &win,
                     move |token| create(request, token),
@@ -556,29 +604,13 @@ impl Desktop {
             .borrow()
             .as_ref()
             .is_some_and(|l| saving::keyed(&l.reader.vault));
-        let plans = Plan::list(keyed.then_some(slot.unwrap_or(2)));
-        let names: Vec<_> = plans.iter().map(|p| p.name).collect();
-        let hardware = gtk::DropDown::from_strings(&names);
-        named(&form, "Hardware key", &hardware);
-        let about = note("");
-        form.append(&about);
-        let (text, list) = (about.downgrade(), plans.clone());
-        let update = move |choice: &gtk::DropDown| {
-            if let (Some(text), Some(plan)) = (text.upgrade(), list.get(choice.selected() as usize)) {
-                say(&text, plan.note());
-            }
-        };
-        update(&hardware);
-        hardware.connect_selected_notify(update);
+        let hardware = Plan::choose(&form, keyed.then_some(slot.unwrap_or(2)));
         let sheet = self.sheet("Change Master Key", (520, 680), &form, "Change");
         keys.password.grab_focus();
         let status = sheet.status.clone();
         sheet.on_ok(self, move |ui, win| {
             say(&status, "");
-            let Some(plan) = plans.get(hardware.selected() as usize).cloned() else {
-                return;
-            };
-            let Some((device, slot)) = plan.key() else {
+            let Some((device, slot)) = hardware().and_then(|plan| plan.key()) else {
                 return say(&status, INTERRUPTED);
             };
             let request = match keys.check(None, slot.is_some()) {
@@ -801,6 +833,48 @@ pub(super) mod tests {
         click(&win, "Change")?;
         until(|| ui.dialogs.borrow().is_empty());
         assert!(opens(&path, None, b"no key file") && ui.key.borrow().is_none());
+
+        // A database that needs a hardware key from the start.
+        let plug = crate::hwkey::fake::Plug::new(false);
+        hwkey::TEST.set(Some(plug.clone()));
+        ui.new_database();
+        let win = front(&ui)?;
+        let keyed = folder.join("Keyed.kdbx");
+        entry(&win, "Database file")?.set_text(&keyed.to_string_lossy());
+        all::<gtk::DropDown>(&win)
+            .pop()
+            .ok_or("no hardware choice")?
+            .set_selected(1);
+        click(&win, "Create")?;
+        answer("Use Only the Hardware Key")?;
+        until(|| ui.dialogs.borrow().is_empty());
+        assert!(!opens(&keyed, None, b"") && ui.slot(&keyed) == Some(2));
+        ui.unlock(keyed, SecretBytes::new(Vec::new()));
+        until(|| ui.pending.borrow().is_none());
+        assert!(ui.library.borrow().is_some());
+        ui.lock();
+        hwkey::TEST.set(None);
+
+        // An unusual cost is asked about, and Yes goes on without asking for the password.
+        let costly = folder.join("Costly.kdbx");
+        std::fs::write(&costly, crate::reader::tests::costly()?).map_err(|_| "no file")?;
+        ui.unlock(costly, SecretBytes::new(b"any".to_vec()));
+        until(|| ui.pending.borrow().is_none());
+        assert!(ui.library.borrow().is_none());
+        answer("Unlock Anyway")?;
+        until(|| ui.pending.borrow().is_some());
+        ui.lock();
+        until(|| ui.pending.borrow().is_none());
+        ui.path.replace(Some(path.clone()));
+
+        // The key of a database cannot be a database: its next save would change the key.
+        let fields = keys::KeyFields {
+            password: "",
+            repeat: "",
+            mode: 1,
+            key_path: &path.to_string_lossy(),
+        };
+        assert!(keys::check_key(&fields, None, false).is_err());
 
         // Locking stops a creation and wipes the form.
         ui.new_database();

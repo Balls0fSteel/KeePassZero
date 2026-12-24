@@ -8,6 +8,7 @@ use kpz_ffi::desktop::{dbsettings, fields, groups};
 const ACTIONS: &[(&str, &str, &str)] = &[
     ("open", "<Control>o", "Open a database"),
     ("new-database", "<Control><Shift>d", "New database"),
+    ("new-window", "", ""),
     ("recover", "<Control>r", "Recover a database"),
     ("lock", "<Control>l", "Lock"),
     ("find", "<Control>f", "Search"),
@@ -49,7 +50,8 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("shortcuts", "<Control>question", "Keyboard shortcuts"),
 ];
 /// What works without an open database.
-const ALWAYS: [&str; 8] = [
+const ALWAYS: [&str; 9] = [
+    "new-window",
     "open",
     "new-database",
     "recover",
@@ -141,6 +143,11 @@ impl Desktop {
             ("open", ..) => self.choose(None),
             ("recover", ..) => self.recover(),
             ("new-database", ..) => self.new_database(),
+            ("new-window", ..) => {
+                if let Some(app) = self.window.upgrade().and_then(|w| w.application()) {
+                    Self::launch(&app, None);
+                }
+            }
             ("preferences", ..) => self.preferences(),
             ("shortcuts", ..) => self.shortcuts(),
             ("browser", ..) => self.browser(),

@@ -10,10 +10,10 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
-    dbsettings, details, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances,
+    cost, dbsettings, details, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances,
     listing::{self, Place, Sort},
     localtime::{self, DateBox, Minute},
-    modal, newdb, otpsetup, passgen,
+    modal, newdb, oldpass, otpsetup, passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
@@ -129,6 +129,8 @@ const REDO: usize = 164;
 const SORT: usize = 165;
 const SORT_LAST: usize = 168;
 const SORT_REVERSED: usize = 169;
+/// The password generator by itself.
+const GENERATOR: usize = 170;
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
 /// The groups follow the ready-made lists on the left, the tags follow the groups.
@@ -258,6 +260,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | MOVE_ENTRY
                         | DELETE_ENTRY
                         | GENERATE
+                        | GENERATOR
                         | ADD_ATTACH
                         | SAVE_ATTACH
                         | REMOVE_ATTACH
@@ -486,6 +489,15 @@ impl Drop for Quiet {
     }
 }
 
+/// What an unlock was started with, kept until its result: after a yes to the question about an
+/// unusual cost the same unlock runs again.
+struct Attempt {
+    path: PathBuf,
+    key: Option<PathBuf>,
+    password: Option<SecretBytes>,
+    hardware: Option<hwkey::Key>,
+}
+
 /// A protected value the user asked to see.
 struct Shown {
     entry: String,
@@ -636,6 +648,8 @@ struct Window {
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
     pending: Option<Pending>,
+    /// The unlock in flight, unless it is one with Windows Hello.
+    attempt: Option<Attempt>,
     /// Windows Hello (D23): a usable file exists for the chosen database.
     hello_offer: bool,
     /// Set while a Hello unlock runs; its worker leaves the session secret here.
@@ -819,6 +833,7 @@ impl Window {
                     (DUPLICATE, w!("D&uplicate entry")),
                     (FAVORITE, w!("Add to &favorites")),
                     (HEALTH, w!("Password &health…")),
+                    (GENERATOR, w!("Password &generator…\tCtrl+G")),
                     (IMPORT, w!("I&mport…")),
                     (EXPORT_CSV, w!("&Export as CSV…")),
                     (SETTINGS, w!("&Settings…\tCtrl+,")),
@@ -1080,6 +1095,7 @@ impl Window {
                 path: None,
                 key_path: None,
                 pending: None,
+                attempt: None,
                 hello_offer: false,
                 hello_slot: None,
                 hello_session: None,
@@ -1508,6 +1524,7 @@ impl Window {
             return false;
         }
         self.recovering = recovering;
+        self.attempt = None;
         self.wipe_pass();
         self.file
             .set(&path.file_name().unwrap_or_default().to_string_lossy());
@@ -2027,6 +2044,7 @@ impl Window {
         self.identity = None;
         self.title.set("KeePassZero");
         self.pending = None;
+        self.attempt = None;
         self.retry_sync = None;
         self.hello_slot = None;
         self.hello_session = None;
@@ -2107,15 +2125,30 @@ impl Window {
         } else {
             Some(SecretBytes::new(std::mem::take(&mut *input).into_bytes()))
         };
+        self.unlock_with(Attempt {
+            path,
+            key: self.key_path.clone(),
+            password,
+            hardware,
+        });
+    }
+
+    fn unlock_with(&mut self, attempt: Attempt) {
         self.hello_slot = None;
-        let started = match &hardware {
-            Some(key) => Pending::start_with_key(path, self.key_path.clone(), password, key.device.clone()),
-            None => Pending::start(path, self.key_path.clone(), password),
+        let (path, key, password) = (
+            attempt.path.clone(),
+            attempt.key.clone(),
+            attempt.password.clone(),
+        );
+        let started = match &attempt.hardware {
+            Some(hardware) => Pending::start_with_key(path, key, password, hardware.device.clone()),
+            None => Pending::start(path, key, password),
         };
         match started {
             Ok(worker) => {
                 self.pending = Some(worker);
-                self.pending_key = hardware;
+                self.pending_key = attempt.hardware.clone();
+                self.attempt = Some(attempt);
                 self.status.set(if self.pending_key.is_some() {
                     "Unlocking… Touch your key if it blinks."
                 } else {
@@ -2126,6 +2159,24 @@ impl Window {
             }
             Err(e) => self.status.set(e),
         }
+    }
+
+    /// Ask about the unusual cost that stopped an unlock. The default answer is No.
+    fn accept_cost(&mut self) -> bool {
+        // Another window may have been told yes about the same cost: then try again.
+        let Some(question) = cost::question() else {
+            return true;
+        };
+        let yes = self.confirm(&format!("{}\n\n{question}", cost::ASK), w!("Unusual unlock cost"));
+        self.last = Instant::now();
+        // Closed by a lock that waits behind the question, or answered just before it.
+        if !yes || modal::lock_requested() {
+            return false;
+        }
+        // Another window may have asked for its own file meanwhile. The yes is not about that
+        // one: this unlock then asks again.
+        cost::allow(&question);
+        true
     }
 
     fn tick(&mut self) {
@@ -2156,7 +2207,8 @@ impl Window {
                 return;
             }
         }
-        self.clipboard.clear(self.root, self.vault.is_none());
+        self.clipboard
+            .clear(self.root, self.vault.is_none() && self.clipboard.needs_database());
         if (self.vault.is_some()
             || self.pending.is_some()
             || unsafe { GetWindowTextLengthW(self.pass.0) } > 0)
@@ -2203,12 +2255,22 @@ impl Window {
         self.pending = None;
         let quick = self.hello_slot.take();
         let used_key = self.pending_key.take();
+        let attempt = self.attempt.take();
         match result {
             Err(e) => {
                 self.status.set(e);
                 self.refresh_hello();
                 self.layout();
                 self.pass.focus();
+                if e == cost::ASK {
+                    if !self.accept_cost() {
+                        self.status.set("The database was not unlocked.");
+                    } else if let Some(attempt) = attempt {
+                        self.unlock_with(attempt);
+                    } else if quick.is_some() {
+                        self.start_hello();
+                    }
+                }
             }
             Ok(opened) => {
                 self.weak_kdf = opened
@@ -2527,7 +2589,8 @@ impl Window {
     fn refresh(&mut self) {
         let Some(v) = &self.vault else { return };
         let place = self.place();
-        let query = self.find.input();
+        let query = self.find.input().map(|q| Zeroizing::new(q.trim().to_owned()));
+        let searching = query.as_ref().is_some_and(|q| !q.is_empty());
         // Drawing once at the end keeps a long list from being painted line by line.
         let _quiet = Quiet::new(self.entries);
         self.entries.reset();
@@ -2537,9 +2600,13 @@ impl Window {
             self.status.set("Cannot read the search text.");
             return;
         };
-        match session::search(v, query.to_string(), place.options(unix_now())) {
+        match session::search(
+            v,
+            query.to_string(),
+            place.options(unix_now(), searching, &self.folders),
+        ) {
             Ok(mut rows) => {
-                if place == Place::Favorites {
+                if place == Place::Favorites && !searching {
                     rows.retain(|r| !r.in_recycle_bin && fields::is_favorite(&r.tags));
                 }
                 let settings = settings::current();
@@ -2562,8 +2629,14 @@ impl Window {
                 }
                 self.entries.first();
                 self.status.set(&format!(
-                    "{} entries     •     {}",
+                    "{} {}{}     •     {}",
                     self.rows.len(),
+                    if self.rows.len() == 1 { "entry" } else { "entries" },
+                    match (searching, place.in_bin(&self.folders)) {
+                        (false, _) => "",
+                        (true, false) => " found in the whole database",
+                        (true, true) => " found in the recycle bin",
+                    },
                     match settings::current().idle_minutes {
                         Some(1) => "Locks after 1 minute of inactivity".to_owned(),
                         Some(n) => format!("Locks after {n} minutes of inactivity"),
@@ -2861,11 +2934,11 @@ impl Window {
         let opened = site
             .as_deref()
             .and_then(|s| details::web_address(s))
-            .is_some_and(|address| open_in_browser(self.root, address));
+            .is_some_and(|address| open_in_browser(self.root, &address));
         self.status.set(if opened {
             "Opened in your browser."
         } else {
-            "Cannot open this website. Only addresses that start with http:// or https:// open."
+            "Cannot open this website. Only web addresses (http or https) open."
         });
     }
 
@@ -3774,7 +3847,7 @@ impl Window {
         if self.editing.is_none() || self.writing.is_some() {
             return;
         }
-        let chosen = genbox::generate_password_dialog(self.root, &mut self.generator);
+        let chosen = genbox::generate_password_dialog(self.root, &mut self.generator, &mut self.clipboard);
         self.last = Instant::now();
         // The dialog ran a nested message loop: the edit may have ended.
         if self.editing.is_none() {
@@ -3787,6 +3860,16 @@ impl Window {
             self.update_strength();
             self.status.set("Password generated. Save to keep it.");
         }
+    }
+
+    /// File > Password generator: also without a database, and over a form for its password box.
+    fn open_generator(&mut self) {
+        if self.editing.is_some() {
+            self.generate_password();
+            return;
+        }
+        genbox::generator(self.root, &mut self.generator, &mut self.clipboard);
+        self.last = Instant::now();
     }
 
     /// The row and the attachment chosen in the details pane.
@@ -4082,6 +4165,10 @@ impl Window {
             .cloned()
             .ok_or("Select an entry first.")?;
         loop {
+            // A lock or the idle time closed the last dialog: do not open the next one.
+            if modal::must_close() {
+                return Ok(());
+            }
             let versions = history::newest_first(
                 vault
                     .entry_history(row.id.clone())
@@ -4105,12 +4192,22 @@ impl Window {
             };
             let version = versions.get(picked).ok_or("Select a version first.")?;
             let (index, at) = (version.index, version.entry.modified);
+            let password = version
+                .entry
+                .fields
+                .iter()
+                .any(|f| f.name == "Password" && f.has_value);
             if self.vault.is_none() || self.editing.is_some() || self.writing.is_some() {
                 return Ok(());
             }
             let writable = !self.recovering && !row.in_recycle_bin;
             let actions = vec![
                 "Compare with the current entry".to_owned(),
+                if password {
+                    "Show or copy its password".to_owned()
+                } else {
+                    "Show or copy its password (it has none)".to_owned()
+                },
                 if writable {
                     "Restore this version".to_owned()
                 } else {
@@ -4147,12 +4244,26 @@ impl Window {
                 );
                 continue;
             }
+            if action == 1 {
+                if !password {
+                    return Err("This version has no password.");
+                }
+                let bytes = vault
+                    .reveal_history(row.id.clone(), index, "Password".into())
+                    .map(Zeroizing::new)
+                    .map_err(|_| "Cannot read this version.")?;
+                let text = std::str::from_utf8(&bytes).map_err(|_| "Cannot read this version.")?;
+                let text = Zeroizing::new(text.to_owned());
+                oldpass::run(self.root, text, REVEAL, &mut self.clipboard);
+                self.last = Instant::now();
+                continue;
+            }
             if !writable {
                 return Err("Restore and delete are not available for this entry.");
             }
             let info = vault.info().map_err(|_| saving::FAILED)?;
             self.upgrade_consent(&info)?;
-            let (change, done, ask) = if action == 1 {
+            let (change, done, ask) = if action == 2 {
                 (
                     Change::RestoreHistory {
                         id: row.id.clone(),
@@ -4803,6 +4914,10 @@ impl Window {
                 browser_ui::integrate(self.root);
                 return;
             }
+            GENERATOR => {
+                self.open_generator();
+                return;
+            }
             STORE_GUIDE if edition::packaged() => {
                 self.show_store_guide();
                 return;
@@ -5028,7 +5143,7 @@ impl Window {
                 VK_Y if browsing && msg.hwnd != self.find.0 => self.command(REDO),
                 VK_L => self.lock(),
                 VK_S if self.editing.is_some() => self.command(SAVE),
-                VK_G if self.editing.is_some() => self.command(GENERATE),
+                VK_G => self.command(GENERATOR),
                 VK_N if down(VK_SHIFT) => self.command(NEW_WINDOW),
                 VK_N if self.vault.is_some() => self.command(NEW),
                 VK_E if self.vault.is_some() => self.command(EDIT),
@@ -5527,7 +5642,12 @@ mod tests {
         )?;
         w.command(OPEN_SITE);
         assert_eq!(OPENED.take(), ["https://example.com/a"]);
-        for address in ["file:///C:/Windows/notepad.exe", "example.com"] {
+        // One without a scheme opens as https.
+        add_entry(&mut w, &[("Title", "D", false), ("URL", "example.com/b", false)])?;
+        assert!(item(&w, OPEN_SITE).0 && enabled(w.open_site));
+        w.command(OPEN_SITE);
+        assert_eq!(OPENED.take(), ["https://example.com/b"]);
+        for address in ["file:///C:/Windows/notepad.exe", "mailto:a@example.com"] {
             add_entry(&mut w, &[("Title", "C", false), ("URL", address, false)])?;
             assert!(!item(&w, OPEN_SITE).0 && !enabled(w.open_site) && item(&w, COPY_SITE).0);
             w.command(OPEN_SITE);
@@ -5722,6 +5842,283 @@ mod tests {
         wait(&mut w)?;
         assert!(status(&w).starts_with("Entry restored."), "{}", status(&w));
         assert!(!w.vault.as_ref().ok_or("vault")?.entry(id)?.in_recycle_bin);
+        Ok(())
+    }
+
+    /// Wait for the dialog `title`, then run `act` on it from another thread.
+    fn drive(title: &'static str, act: impl FnOnce(HWND) + Send + 'static) -> std::thread::JoinHandle<bool> {
+        std::thread::spawn(move || dialog::wait_open(title).map(act).is_some())
+    }
+
+    #[test]
+    fn native_an_unusual_unlock_cost_is_asked_about_and_the_password_kept_only_for_a_yes()
+    -> Result<(), Failed> {
+        const TITLE: &str = "Unusual unlock cost";
+        let _one = session::COST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = scratch()?;
+        let path = dir.0.join("cost.kdbx");
+        let plain = std::fs::read(fixture("k40_aeskdf10_aes_pw.kdbx"))?;
+        let costly = |rounds| session::with_rounds(&plain, rounds).ok_or("rounds");
+        let press = |button: i32| {
+            move |dialog: HWND| {
+                // SAFETY: a message to a dialog of this process.
+                unsafe { PostMessageW(dialog, WM_COMMAND, button as usize, 0) };
+            }
+        };
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        w.backups = Some(dir.0.join("backups"));
+        let unlock = |w: &mut Window| {
+            w.pass.set("demopass");
+            w.command(UNLOCK);
+            assert!(w.attempt.is_some());
+        };
+        // No: nothing is unlocked and nothing is kept.
+        std::fs::write(&path, costly(300_000_011)?)?;
+        w.choose_path(path.clone(), false);
+        unlock(&mut w);
+        let driver = drive(TITLE, press(IDNO));
+        wait(&mut w)?;
+        assert!(driver.join().unwrap_or(false));
+        assert!(w.vault.is_none() && w.attempt.is_none());
+        assert_eq!(status(&w), "The database was not unlocked.");
+        // Yes: the same unlock runs again with the password typed before, also for a recovery
+        // copy. The file is made cheap meanwhile, so that it opens.
+        for (rounds, recovering) in [(300_000_011, false), (300_000_012, true)] {
+            std::fs::write(&path, costly(rounds)?)?;
+            w.choose_path(path.clone(), recovering);
+            unlock(&mut w);
+            let (file, bytes, yes) = (path.clone(), plain.clone(), press(IDYES));
+            let driver = drive(TITLE, move |dialog| {
+                if std::fs::write(file, bytes).is_ok() {
+                    yes(dialog);
+                }
+            });
+            wait(&mut w)?;
+            assert!(driver.join().unwrap_or(false));
+            assert!(w.vault.is_some() && w.attempt.is_none());
+            w.lock();
+            assert_locked(&w);
+        }
+        // Yes, then Cancel while the key derivation runs.
+        std::fs::write(&path, costly(300_000_013)?)?;
+        w.choose_path(path.clone(), false);
+        unlock(&mut w);
+        let driver = drive(TITLE, press(IDYES));
+        while !driver.is_finished() {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(driver.join().unwrap_or(false));
+        assert!(w.pending.is_some() && w.attempt.is_some());
+        w.command(CANCEL);
+        assert!(w.pending.is_none() && w.attempt.is_none());
+        // A session lock answers No.
+        std::fs::write(&path, costly(300_000_014)?)?;
+        unlock(&mut w);
+        let driver = lock_session_when_open(TITLE, w.root as isize);
+        wait(&mut w)?;
+        assert!(driver.join().unwrap_or(false));
+        assert!(w.vault.is_none() && w.attempt.is_none());
+        modal::clear();
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_search_covers_the_database_and_a_group_shows_its_own_entries() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "search.kdbx")?;
+        wait(&mut w)?;
+        let top = add_entry(&mut w, &[("Title", "Findme top", false)])?;
+        let gone = add_entry(&mut w, &[("Title", "Findme gone", false)])?;
+        let root = w.folders.first().ok_or("root")?.id.clone();
+        let vault = w.vault.clone().ok_or("vault")?;
+        for command in [
+            kpz_ffi::Command::AddGroup {
+                parent_id: root,
+                name: "Below".into(),
+            },
+            kpz_ffi::Command::DeleteEntry { entry_id: gone },
+        ] {
+            vault.apply(command, unix_now())?;
+        }
+        assert!(w.reload_groups());
+        let titles = |w: &Window| {
+            let mut titles: Vec<_> = w.rows.iter().filter_map(|r| r.title.clone()).collect();
+            titles.sort();
+            titles
+        };
+        let choose = |w: &mut Window, place: &Place| -> Result<(), Failed> {
+            let line = place.line(&w.folders, &w.tag_lines).ok_or("line")?;
+            w.groups.message(LB_SETCURSEL, line, 0);
+            w.command(GROUP);
+            Ok(())
+        };
+        let search = |w: &mut Window, text: &str| {
+            w.find.set(text);
+            w.command(FIND);
+        };
+        let group = |w: &Window, of: &dyn Fn(&GroupInfo) -> bool| {
+            w.folders
+                .iter()
+                .find(|g| of(g))
+                .map(|g| Place::Group(g.id.clone()))
+                .ok_or("group")
+        };
+        let below = group(&w, &|g| g.name == "Below")?;
+        let bin = group(&w, &|g| g.is_recycle_bin)?;
+        // Only its own entries, and the search finds what is elsewhere.
+        let root = group(&w, &|g| g.depth == 0)?;
+        choose(&mut w, &root)?;
+        assert!(w.rows.iter().any(|r| r.id == top));
+        for place in [Place::All, Place::Favorites, Place::Codes, below] {
+            choose(&mut w, &place)?;
+            let before = titles(&w);
+            assert!(place == Place::All || before.is_empty());
+            search(&mut w, " findme ");
+            assert_eq!(titles(&w), ["Findme top"]);
+            assert!(status(&w).starts_with("1 entry found in the whole database"));
+            search(&mut w, "");
+            assert_eq!(titles(&w), before);
+            assert!(w.place() == place && !status(&w).contains("found"));
+        }
+        choose(&mut w, &bin)?;
+        assert_eq!(titles(&w), ["Findme gone"]);
+        search(&mut w, "findme");
+        assert_eq!(titles(&w), ["Findme gone"]);
+        assert!(status(&w).contains("found in the recycle bin"));
+        w.lock();
+        Ok(())
+    }
+
+    #[test]
+    fn native_the_password_of_an_earlier_version_is_shown_and_copied_and_goes_on_lock() -> Result<(), Failed>
+    {
+        use oldpass::tests::{REVEAL, press, texts};
+        /// Choose line `at` in the history list whose first line contains `first`.
+        fn choose(first: &str, at: usize) -> bool {
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(30) {
+                let Some(dialog) = dialog::wait_open("Entry history") else {
+                    return false;
+                };
+                let mut line = [0u16; 512];
+                // SAFETY: messages to a dialog of this process; the buffer holds these lines.
+                unsafe {
+                    let list = GetDlgItem(dialog, 1002);
+                    let got = SendMessageW(list, LB_GETTEXT, 0, line.as_mut_ptr() as isize);
+                    let text = String::from_utf16_lossy(line.get(..got.max(0) as usize).unwrap_or(&[]));
+                    if text.contains(first) {
+                        SendMessageW(list, LB_SETCURSEL, at, 0);
+                        return PostMessageW(dialog, WM_COMMAND, IDOK as usize, 0) != 0;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        }
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "oldpass.kdbx")?;
+        wait(&mut w)?;
+        add_entry(
+            &mut w,
+            &[("Title", "Old", false), ("Password", "made-up & first", true)],
+        )?;
+        // History is kept per second.
+        std::thread::sleep(Duration::from_millis(1100));
+        w.command(EDIT);
+        type_field(&w, 3, "made-up second")?;
+        w.command(SAVE);
+        wait(&mut w)?;
+        let root = w.root as isize;
+        let driver = std::thread::spawn(move || {
+            if !choose("Old", 0) || !choose("Compare", 1) {
+                return false;
+            }
+            let Some(dialog) = dialog::wait_open(oldpass::TITLE) else {
+                return false;
+            };
+            let hidden = texts(dialog);
+            press(dialog, REVEAL);
+            let shown = texts(dialog);
+            press(dialog, REVEAL);
+            let again = texts(dialog);
+            press(dialog, IDOK);
+            let copied = texts(dialog);
+            press(dialog, REVEAL);
+            // The session lock closes the dialog and the ones before it.
+            // SAFETY: a sent message to a window of this process.
+            unsafe { SendMessageW(root as HWND, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0) };
+            let [value, _] = shown;
+            hidden == [details::DOTS, ""]
+                && value == "made-up & first"
+                && again == hidden
+                && copied.iter().any(|t| t.starts_with("Copied. Clears in"))
+        });
+        w.command(HISTORY);
+        assert!(driver.join().unwrap_or(false));
+        assert!(w.clipboard.holds() && w.clipboard.needs_database());
+        let mut windows = vec![w];
+        assert!(step(&mut windows));
+        let mut w = windows.pop().ok_or("window")?;
+        assert_locked(&w);
+        assert!(!w.clipboard.holds());
+        // A shown password goes by itself after its time.
+        let driver = drive(oldpass::TITLE, |dialog| {
+            press(dialog, REVEAL);
+            let start = Instant::now();
+            while texts(dialog) != [details::DOTS, ""] && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(texts(dialog) == [details::DOTS, ""]);
+            press(dialog, IDCANCEL);
+        });
+        let text = Zeroizing::new("made-up".to_owned());
+        oldpass::run(w.root, text, Duration::ZERO, &mut w.clipboard);
+        assert!(driver.join().unwrap_or(false));
+        Ok(())
+    }
+
+    #[test]
+    fn native_the_generator_opens_without_a_database_and_copies() -> Result<(), Failed> {
+        /// Press Copy (or copy from the box) and close; whether the dialog said so.
+        fn copy(dialog: HWND, from_box: bool) {
+            let mut line = [0u16; 128];
+            // SAFETY: messages to a dialog of this process; the buffer holds the line.
+            let said = unsafe {
+                if from_box {
+                    SendMessageW(GetDlgItem(dialog, 1114), WM_COPY, 0, 0);
+                } else {
+                    SendMessageW(dialog, WM_COMMAND, IDOK as usize, 0);
+                }
+                let info = GetDlgItem(dialog, 1115);
+                let got = SendMessageW(info, WM_GETTEXT, line.len(), line.as_mut_ptr() as isize);
+                String::from_utf16_lossy(line.get(..got.max(0) as usize).unwrap_or(&[]))
+            };
+            // SAFETY: as above.
+            unsafe { PostMessageW(dialog, WM_COMMAND, IDCANCEL as usize, 0) };
+            assert!(said.starts_with("Copied. Clears in"));
+        }
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        assert!(item(&w, GENERATOR).0);
+        for from_box in [false, true] {
+            let driver = drive(genbox::TITLE, move |dialog| copy(dialog, from_box));
+            w.command(GENERATOR);
+            assert!(driver.join().unwrap_or(false));
+            // It stays although no database is open, and a lock takes it.
+            w.tick();
+            assert!(w.clipboard.holds());
+            w.command(LOCK);
+            assert!(!w.clipboard.holds());
+        }
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "generator.kdbx")?;
+        wait(&mut w)?;
+        let driver = lock_session_when_open(genbox::TITLE, w.root as isize);
+        w.command(GENERATOR);
+        assert!(driver.join().unwrap_or(false));
+        let mut windows = vec![w];
+        assert!(step(&mut windows));
+        assert_locked(windows.first().ok_or("window")?);
         Ok(())
     }
 

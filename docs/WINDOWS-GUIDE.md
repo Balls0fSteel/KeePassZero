@@ -44,6 +44,9 @@ To reopen the files themselves at launch, choose **At start** in Settings.
    choose **Add key file…**. A blank password with a key file means key-file-only access.
 3. Choose **Unlock**, or press Enter in the password box. **Cancel** stops waiting.
 
+If a database asks for unusually much memory or work to unlock, KeePassZero asks before it goes on.
+Choose **Yes** only if you know the file. The answer holds until you quit the program.
+
 Keep a safe copy of any key file somewhere else: without it the database cannot be opened.
 **Clear recent list** (also in the File menu) empties the recent list. The list shows where
 your databases are stored, so you can switch it off in Settings.
@@ -57,10 +60,12 @@ program. Locking the Windows session, disconnecting or suspending locks every wi
 
 Choose a line under **Groups**. **All entries** shows everything, and **Favorites**, **One-time
 codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
-groups follow (a group includes its subgroups), then your tags. The **View** menu sorts the
+groups follow (a group shows its own entries, not those of its subgroups), then your tags. The **View** menu sorts the
 **Entries** list by title, username, website or last change, and **Reverse order** turns it
 around; the choice is remembered. Type under **Search** (Ctrl+F) to find entries by title, user name,
-website, tags, custom field names and the values of unprotected fields. **Details** lists what
+website, tags, custom field names and the values of unprotected fields. A search covers the whole
+database except the recycle bin, whatever line is chosen; to search the recycle bin, choose it first.
+Clear the text to go back to the chosen line. **Details** lists what
 the selected entry holds: username, password, website, custom fields, notes, tags, expiry
 date, group, and when it was created and changed.
 
@@ -70,7 +75,8 @@ date, group, and when it was created and changed.
 - **Copy value** copies the line you chose in **Details**, all of it even if it takes several
   lines. A double-click, Enter or Ctrl+C in that list does the same.
 - **Open website** (Ctrl+Shift+U) opens the address in your browser. It works for addresses that
-  start with `http://` or `https://`. Edit > **Copy website** (Ctrl+U) copies it.
+  start with `http://` or `https://`, and for ones without either, such as `example.com`, which open
+  with `https://`. Edit > **Copy website** (Ctrl+U) copies it.
 
 - **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy code** (Ctrl+T) put the
   value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
@@ -101,6 +107,8 @@ open and the line at the bottom says why.
   characters. **Passphrase** has a word count (1 to 64), a separator, Capitalize words and
   Add a digit. A fresh candidate and its strength show at once; **Generate again** makes
   another and **Use** puts it in the password box (save the entry to keep it).
+  File > **Password generator…** (Ctrl+G outside the editor) opens it by itself, also while no database is
+  open; there **Copy** puts the password on the clipboard, which is cleared as after any copy.
 - **Tags** are separated by commas or semicolons. **Custom fields** have **Add…**,
   **Edit…**, **Remove** and **Protect on/off**. A protected value shows as "protected" and
   can only be replaced: leave a replacement blank to keep it. One-time-code and passkey
@@ -114,7 +122,8 @@ open and the line at the bottom says why.
   of your choice; the app warns first that the copy is not encrypted) and **Remove** (asks
   first). They save at once.
 - **History…** lists an entry's earlier versions, newest first. **Compare with the current
-  entry** lists which fields changed without showing values. **Restore this version** and
+  entry** lists which fields changed without showing values. **Show or copy its password** shows the
+  password that version had, hidden until you choose **Show password**. **Restore this version** and
   **Delete this version** ask first and save at once.
 - **New group**, **Rename group** (F2) and **Delete group** are under the group list;
   **Move entry to…** and **Delete entry** are below the entry buttons. Deleting sends items

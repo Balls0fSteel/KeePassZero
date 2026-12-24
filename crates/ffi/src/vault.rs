@@ -77,6 +77,17 @@ fn base_parts(credentials: &Credentials) -> Result<Vec<Key32>, VaultError> {
     Ok(parts)
 }
 
+/// Refuse a KeePass database as the key file of a database. Every save changes it, and the
+/// open one would replace itself by the save that takes it as its key: nothing opens it then.
+/// Unlocking with one still works.
+fn new_key_file(credentials: &Credentials) -> Result<(), VaultError> {
+    let start = credentials.key_file.as_ref().and_then(|k| k.as_bytes().get(..4));
+    if start == Some(&[0x03, 0xD9, 0xA2, 0x9A]) {
+        return Err(VaultError::InvalidKeyFile);
+    }
+    Ok(())
+}
+
 fn base_key(parts: &[Key32]) -> CompositeKey {
     parts
         .iter()
@@ -894,6 +905,7 @@ impl Vault {
         now_unix: i64,
     ) -> Result<Arc<Self>, VaultError> {
         let now = timestamp(now_unix)?;
+        new_key_file(&credentials)?;
         let parts = base_parts(&credentials)?;
         drop(credentials);
         let vault = new_core_vault(settings, now)?;
@@ -939,6 +951,7 @@ impl Vault {
         now_unix: i64,
     ) -> Result<(), VaultError> {
         let now = timestamp(now_unix)?;
+        new_key_file(&credentials)?;
         let parts = base_parts(&credentials)?;
         drop(credentials);
         let Some(device) = device else {
@@ -1003,6 +1016,7 @@ impl Vault {
         now_unix: i64,
     ) -> Result<Arc<Self>, VaultError> {
         let now = timestamp(now_unix)?;
+        new_key_file(&credentials)?;
         let key = credentials.into_key()?;
         if key.is_empty() {
             return Err(VaultError::NoCredentials);
@@ -1668,6 +1682,7 @@ fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<
                 // Changing the parts of a hardware-key database is not supported yet.
                 return Err(VaultError::Unsupported);
             }
+            new_key_file(&credentials)?;
             let key = credentials.into_key()?;
             if key.is_empty() {
                 return Err(VaultError::NoCredentials);

@@ -3,7 +3,7 @@
 
 // The rules shared with the Linux client.
 #[cfg(any(windows, test))]
-use kpz_ffi::desktop::{attachments, fields, groups, history, otpsetup, passgen};
+use kpz_ffi::desktop::{attachments, cost, fields, groups, history, otpsetup, passgen};
 
 #[cfg(windows)]
 #[path = "windows/browser.rs"]
@@ -56,6 +56,9 @@ mod modal;
 #[cfg(any(windows, test))]
 #[path = "windows/newdb.rs"]
 mod newdb;
+#[cfg(windows)]
+#[path = "windows/oldpass.rs"]
+mod oldpass;
 #[cfg(any(windows, test))]
 #[path = "windows/retry.rs"]
 mod retry;

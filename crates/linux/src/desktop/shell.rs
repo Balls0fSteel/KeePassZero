@@ -311,9 +311,27 @@ impl Desktop {
             .upgrade()
             .and_then(|w| w.application())
             .map(|a| a.hold());
+        let browser = matches!(write.change, Change::Browser { revoke: None });
+        // What the browser changed goes with this save. If the change is refused after a lock,
+        // a copy in Recover is all that is left of it.
+        let vault = &lib.reader.vault;
+        let rescue = (!browser && lib.link.unsaved(vault))
+            .then(|| vault.edit_snapshot().ok())
+            .flatten()
+            .map(|snapshot| Write {
+                root: write.root.clone(),
+                source: write.source.clone(),
+                snapshot,
+                change: Change::Browser { revoke: None },
+                upgrade: false,
+            });
         let job = gio::spawn_blocking(move || {
             let mut kept = None;
-            (write.commit_or_keep(&mut kept), kept)
+            let result = write.commit_or_keep(&mut kept);
+            if let (Err(Failure::Retry(_)), None, Some(rescue)) = (&result, &kept, rescue) {
+                kept = rescue.draft().ok();
+            }
+            (result, kept)
         });
         let weak = Rc::downgrade(self);
         let source = Rc::downgrade(lib);
@@ -376,7 +394,7 @@ impl Desktop {
                     ui.show_form(message);
                 }
                 Err(Failure::Retry(message)) => {
-                    old.link.release();
+                    old.link.release(browser);
                     if [SAVING, hwkey::TOUCH].contains(&old.status.text().as_str()) {
                         old.status.set_text("");
                     }
