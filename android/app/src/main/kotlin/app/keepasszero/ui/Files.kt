@@ -15,7 +15,10 @@ import androidx.compose.runtime.Composable
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.FileOutputStream
+import java.io.IOException
 
 /** Lets the user pick any file; the result comes to [onPicked]. */
 @Composable
@@ -117,13 +120,47 @@ suspend fun writeFile(context: Context, uri: Uri, bytes: ByteArray): Boolean = w
     try {
         val out = context.contentResolver.openOutputStream(uri, "wt") ?: return@withContext false
         begun = true
-        out.use { it.write(bytes) }
+        out.use {
+            it.write(bytes)
+            try {
+                (it as? FileOutputStream)?.fd?.sync()
+            } catch (_: IOException) {
+                // A pipe to another app cannot be synced.
+            }
+        }
         true
     } catch (_: Exception) {
         if (begun) removePart(context, uri)
         false
     }
 }
+
+enum class NewFile { SAVED, NOT_EMPTY, FAILED }
+
+/**
+ * For a secret that must not get lost: [NewFile.SAVED] only when the file gives the same bytes
+ * back. A file that already holds something is never replaced, whatever the user chose.
+ */
+suspend fun writeNewFile(context: Context, uri: Uri, bytes: ByteArray): NewFile {
+    when (readBounded(context, uri, 0)) {
+        is FileRead.Bytes -> Unit
+        FileRead.TooLarge -> return NewFile.NOT_EMPTY
+        FileRead.Failed -> return NewFile.FAILED
+    }
+    if (!writeFile(context, uri, bytes)) return NewFile.FAILED
+    // Some providers answer with the old version for a moment.
+    for (pause in READ_BACK_PAUSES) {
+        delay(pause)
+        val back = readFile(context, uri, bytes.size) ?: continue
+        val same = back.contentEquals(bytes)
+        back.fill(0)
+        if (same) return NewFile.SAVED
+    }
+    withContext(Dispatchers.IO) { removePart(context, uri) }
+    return NewFile.FAILED
+}
+
+private val READ_BACK_PAUSES = longArrayOf(0, 100, 200, 400, 800, 1500)
 
 /** Half a file is of no use, and may hold passwords. Emptied when it cannot be deleted. */
 private fun removePart(context: Context, uri: Uri) {

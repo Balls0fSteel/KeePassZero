@@ -1,6 +1,8 @@
 package app.keepasszero.core
 
+import android.net.Uri
 import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.MergeReport
 import app.keepasszero.ffi.SaveOptions
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
@@ -202,6 +204,27 @@ internal class DatabaseSession(
         false
     } catch (_: OutOfMemoryError) {
         false
+    }
+
+    override suspend fun merge(from: Uri): MergeReport = try {
+        parts.enforceLock()
+        val file = parts.documents.read(from)
+        detached {
+            holdingLock { kept ->
+                parts.costs.check(id, file, asks = false)
+                val report = vault.reconcileFile(file, now())
+                if (report.changed) {
+                    published()
+                    saveNow(kept)
+                }
+                report
+            }
+        }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        throw StorageException(e.reason())
+    } catch (e: OutOfMemoryError) {
+        throw StorageException(e.reason())
     }
 
     // Saving, all under [files]

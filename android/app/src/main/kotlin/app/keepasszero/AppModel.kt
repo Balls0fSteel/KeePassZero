@@ -3,6 +3,7 @@
 package app.keepasszero
 
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,7 @@ import app.keepasszero.core.SaveState
 import app.keepasszero.core.Session
 import app.keepasszero.core.SessionState
 import app.keepasszero.core.StorageException
+import app.keepasszero.core.failure
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
@@ -197,7 +199,7 @@ class AppModel(
             pages.filterIsInstance<EntryPage>().lastOrNull()?.id,
         )
         val lost = pages.any { it is EditPage && it.isDirty }
-        show(listOf(HomePage(this), UnlockPage(this, closed.database)))
+        show(listOf(HomePage(this), UnlockPage(this, asListed(closed.database))))
         if (lost) problem = Words(R.string.edit_lost)
     }
 
@@ -210,6 +212,9 @@ class AppModel(
         val on = session ?: return
         viewModelScope.launch { if (on.refresh()) note = Words(R.string.merged) }
     }
+
+    /** Its key file may have changed since the database was opened. */
+    fun asListed(database: DatabaseRef): DatabaseRef = core.recents.items.value.firstOrNull { it.id == database.id } ?: database
 
     /** The service a database is on, when we reach it ourselves. */
     fun cloudOf(database: DatabaseRef): Cloud? =
@@ -252,6 +257,17 @@ class AppModel(
         leave()
     }
 
+    /** Copies a secret, says so, and wipes [value]. */
+    fun copy(value: ByteArray, label: String) {
+        core.clipboard.copy(value)
+        value.fill(0)
+        // Android 13 and later show the copy themselves.
+        if (Build.VERSION.SDK_INT < 33) {
+            val seconds = core.settings.current.value.clipboardSeconds
+            note = if (seconds > 0) Words(R.string.copied_clears, listOf(label, seconds)) else Words(R.string.copied, label)
+        }
+    }
+
     // Changes
 
     /**
@@ -259,12 +275,20 @@ class AppModel(
      * on, also without the activity, and its result shows in the save line. False: refused, and
      * nothing changed.
      */
-    suspend fun change(build: (Vault) -> List<Command>): Boolean {
+    suspend fun change(build: (Vault) -> List<Command>): Boolean = change({}, build)
+
+    /** [onRefused] hears why, when the core said it. */
+    suspend fun change(onRefused: (Failure) -> Unit, build: (Vault) -> List<Command>): Boolean {
         val started = CompletableDeferred<Unit>()
         return step(started) { on ->
-            on.edit { vault ->
-                started.complete(Unit)
-                build(vault)
+            try {
+                on.edit { vault ->
+                    started.complete(Unit)
+                    build(vault)
+                }
+            } catch (e: VaultException) {
+                onRefused(e.failure())
+                throw e
             }
         }
     }

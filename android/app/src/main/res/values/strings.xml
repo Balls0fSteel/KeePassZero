@@ -67,6 +67,14 @@
     <string name="key_file_remove">Remove key file</string>
     <string name="key_file_remember">Remember this key file</string>
     <string name="key_file_hint">Optional. With a key file you need both the password and that exact file to open the database.</string>
+    <string name="key_file_new">Create a new key file</string>
+    <string name="key_file_new_hint">A random file that is needed to open the database.</string>
+    <string name="key_file_new_title">Create a new key file?</string>
+    <string name="key_file_new_text">Without this file the database cannot be opened, not even with the password. Nobody can make the file again.\n\nKeep a copy of it apart from the database, for example on a USB stick.</string>
+    <string name="key_file_saving">Saving and checking the file…</string>
+    <string name="key_file_made">The new key file is saved and checked. Without this file the database cannot be opened. Keep a copy of it apart from the database.</string>
+    <string name="key_file_refused">This key file cannot be read or cannot be used. A database is no key file, because every save changes it. Choose another file.</string>
+    <string name="key_file_not_made">The key file could not be saved and checked, so it is not used. Try another place.</string>
     <string name="choose_place">Choose where to save</string>
     <string name="new_database_hint">The database is encrypted with ChaCha20 and Argon2id.</string>
     <plurals name="strength_line">
@@ -305,6 +313,8 @@
     <string name="capitals">Start words with capitals</string>
     <string name="add_digit">Add a digit</string>
     <string name="use_password">Use this password</string>
+    <string name="password_generator">Password generator</string>
+    <string name="copy_password">Copy password</string>
 
     <!-- One-time-code links -->
     <string name="set_up_code">Set up code</string>
@@ -441,6 +451,18 @@
     <string name="export_done">Exported. The file is not encrypted: delete it when you no longer need it.</string>
     <string name="export_failed">The export could not be saved. Try another place.</string>
     <string name="done">Done</string>
+
+    <!-- Merging another copy -->
+    <string name="merge_file">Merge another file…</string>
+    <string name="merge_title">Merge another file?</string>
+    <string name="merge_text">Choose another copy of this database with the same master key. What is new or changed there comes in here, also what was deleted there. The other file stays as it is.\n\nThis cannot be undone, but the file as it is now stays in Backups.</string>
+    <string name="merge_choose">Choose the file</string>
+    <string name="merge_done">Merged. Entries added: %1$d, changed: %2$d, moved: %3$d, deleted: %4$d.</string>
+    <string name="merge_no_entries">Merged. The entries are the same; groups, settings or earlier versions were added.</string>
+    <string name="merge_nothing">Everything in that file is already here.</string>
+    <string name="merge_other_key">This file needs the same master key as the open database, and has another one. Nothing was merged. Open the file by itself, give it the same master key, and try again.</string>
+    <string name="merge_refused">This file is not a copy of the open database, or its changes do not fit together with the ones here. Nothing was merged.</string>
+    <string name="merge_unusual_cost">This file asks for unusually much memory or work to unlock. Nothing was merged.</string>
 
     <!-- Settings -->
     <string name="locking">Locking</string>

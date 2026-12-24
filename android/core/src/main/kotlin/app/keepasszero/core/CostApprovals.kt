@@ -12,14 +12,17 @@ internal class CostApprovals(context: Context, private val settings: SettingsSto
     private val approved = mutableMapOf<String, Set<String>>()
     private val asked = mutableMapOf<String, String>()
 
-    /** Reads the header only. Throws UNUSUAL_COST when the user has to be asked first. */
+    /**
+     * Reads the header only. Throws UNUSUAL_COST when the user has to be asked first; [asks] is
+     * false where nobody asks, so that a later yes is not taken for this cost.
+     */
     @Synchronized
-    fun check(id: String, bytes: ByteArray) {
+    fun check(id: String, bytes: ByteArray, asks: Boolean = true) {
         val cost = kdfCost(bytes)
         if (!cost.unusual) return
         val key = "${cost.family}:${cost.rounds}:${cost.memoryBytes}:${cost.lanes}"
         if (key in approved[id].orEmpty() || key in prefs.getStringSet(id, null).orEmpty()) return
-        asked[id] = key
+        if (asks) asked[id] = key
         throw StorageException(Failure.UNUSUAL_COST)
     }
 

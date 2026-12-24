@@ -8,6 +8,7 @@ package app.keepasszero.core
 import android.app.Activity
 import android.net.Uri
 import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.MergeReport
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import kotlinx.coroutines.flow.StateFlow
@@ -184,6 +185,14 @@ interface Session {
 
     /** Looks at the file and merges what changed elsewhere. True when something did. */
     suspend fun refresh(): Boolean
+
+    /**
+     * Merges another copy of this database, which is only read, and saves when something came
+     * in; [saveState] tells how that went. It must open with this database's key. Cannot be
+     * undone. Throws [StorageException], and then nothing changed: WRONG_CREDENTIALS for
+     * another key, CONFLICT for another database or changes that do not fit together.
+     */
+    suspend fun merge(from: Uri): MergeReport
 }
 
 /** The time commands take, in Unix seconds. */

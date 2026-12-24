@@ -11,9 +11,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.R
+import app.keepasszero.core.Failure
+import app.keepasszero.core.SaveState
 import app.keepasszero.ffi.Command
 import app.keepasszero.ui.ConfirmDialog
+import app.keepasszero.ui.GeneratorSheet
 import app.keepasszero.ui.GroupPicker
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.MenuLine
@@ -24,7 +28,7 @@ import kotlinx.coroutines.launch
 
 private const val EXPORT_NAME = "KeePassZero export.csv"
 
-private enum class Asking { NEW_GROUP, RENAME, MOVE, DELETE, EMPTY_BIN, EXPORT }
+private enum class Asking { NEW_GROUP, RENAME, MOVE, DELETE, EMPTY_BIN, GENERATOR, MERGE, EXPORT }
 
 /** Everything about the group shown and the database. */
 @Composable
@@ -38,6 +42,11 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
     // Every file: providers name neither a 1Password export nor many CSV files rightly.
     val pickImport = rememberOpenFile(app) { app.pushFrom(page, ImportPage(app, page.session, context.applicationContext, it)) }
     val pickExport = rememberNewFile(app) { page.export(context.applicationContext, it) }
+    val pickMerge = rememberOpenFile(app, page::merge)
+    val writable = remember { !app.core.recents.isLent(page.session.database) }
+    val state by page.session.saveState.collectAsStateWithLifecycle()
+    // What is shown is not what the file holds; that comes first.
+    val recovering = (state as? SaveState.Pending)?.reason.let { it == Failure.DAMAGED || it == Failure.CONFLICT }
     val owned = group != null && page.place is Place.Group && !group.isRecycleBin
 
     @Composable
@@ -67,8 +76,10 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
             Item(R.string.undo, R.drawable.ic_undo, listing.undo.canUndo) { page.revise(redo = false) }
             Item(R.string.redo, R.drawable.ic_redo, listing.undo.canRedo) { page.revise(redo = true) }
             HorizontalDivider()
+            Item(R.string.password_generator, R.drawable.ic_dice) { asking = Asking.GENERATOR }
             Item(R.string.health, R.drawable.ic_done) { app.pushFrom(page, HealthPage(app, page.session)) }
-            Item(R.string.import_file, R.drawable.ic_archive, remember { !app.core.recents.isLent(page.session.database) }) { pickImport() }
+            Item(R.string.import_file, R.drawable.ic_archive, writable) { pickImport() }
+            Item(R.string.merge_file, R.drawable.ic_refresh, writable && !page.refreshing && !recovering) { asking = Asking.MERGE }
             Item(R.string.export_csv, R.drawable.ic_open) { asking = Asking.EXPORT }
             HorizontalDivider()
             QuickUnlockItem(page) { open = false }
@@ -104,6 +115,12 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
             stringResource(R.string.empty_bin), stringResource(R.string.empty_bin_text),
             stringResource(R.string.empty_bin_confirm), done, dangerous = true,
         ) { page.run { listOf(Command.EmptyRecycleBin) } }
+        Asking.GENERATOR -> stringResource(R.string.password).let { label ->
+            GeneratorSheet(done, R.string.copy_password) { app.copy(it.encodeToByteArray(), label) }
+        }
+        Asking.MERGE -> ConfirmDialog(
+            stringResource(R.string.merge_title), stringResource(R.string.merge_text), stringResource(R.string.merge_choose), done,
+        ) { pickMerge() }
         Asking.EXPORT -> ConfirmDialog(
             stringResource(R.string.export_title), stringResource(R.string.export_text),
             stringResource(R.string.export_confirm), done, dangerous = true,

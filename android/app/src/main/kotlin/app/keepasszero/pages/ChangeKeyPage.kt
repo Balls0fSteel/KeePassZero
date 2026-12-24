@@ -28,15 +28,14 @@ import app.keepasszero.ffi.Credentials
 import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.Hint
-import app.keepasszero.ui.KeyFileLine
+import app.keepasszero.ui.KeyFileChoice
+import app.keepasszero.ui.KeyFileForm
 import app.keepasszero.ui.MasterPasswordField
 import app.keepasszero.ui.StrengthLine
 import app.keepasszero.ui.Words
-import app.keepasszero.ui.keepAccess
 import app.keepasszero.ui.readFile
 import app.keepasszero.ui.utf8
 import app.keepasszero.ui.wipe
-import app.keepasszero.ui.words
 import app.keepasszero.core.Failure
 import app.keepasszero.core.SaveState
 import kotlinx.coroutines.NonCancellable
@@ -49,7 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     private val password = TextFieldState()
     private val repeat = TextFieldState()
-    private var keyFile by mutableStateOf(session.database.keyFile)
+    private val keyFile = KeyFileChoice(app, scope, app.asListed(session.database).keyFile)
     private var working by mutableStateOf(false)
 
     override fun close() {
@@ -73,19 +72,20 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
                 working = false
                 return@launch
             }
-            val file: Uri? = keyFile
+            val file: Uri? = keyFile.file
             val key = file?.let { readFile(context, it, MAX_KEY_FILE) }
             if (file != null && key == null) {
-                app.problem = Failure.BAD_KEY_FILE.words()
+                app.problem = Words(R.string.key_file_refused)
                 working = false
                 return@launch
             }
             val typed = password.text.takeIf { it.isNotEmpty() }?.let(::utf8)
             changing = true
             val hadQuick = app.core.quickUnlock.isEnabled(session.database.id)
+            var refused: Failure? = null
             // A lock closes this page, but a change that has begun goes on: so must what follows it.
             val done = withContext(NonCancellable) {
-                val done = app.change { listOf(Command.ChangeCredentials(Credentials(typed, key))) }
+                val done = app.change({ refused = it }) { listOf(Command.ChangeCredentials(Credentials(typed, key))) }
                 typed?.fill(0)
                 key?.fill(0)
                 if (done) {
@@ -98,7 +98,7 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
             if (!done) {
                 changing = false
                 working = false
-                app.problem = Words(R.string.change_refused)
+                app.problem = Words(if (refused == Failure.BAD_KEY_FILE) R.string.key_file_refused else R.string.change_refused)
                 return@launch
             }
             // The new key counts elsewhere only once the file has it. Some providers never answer.
@@ -131,14 +131,11 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
                     error = if (!same && repeat.text.isNotEmpty()) stringResource(R.string.passwords_differ) else null,
                 )
             }
-            KeyFileLine(app, keyFile, !working) {
-                if (it != null) keepAccess(context, it)
-                keyFile = it
-            }
+            KeyFileForm(app, keyFile, session.database.name.substringBeforeLast('.') + ".keyx", !working)
             Hint(stringResource(R.string.change_key_text))
             Button(
                 { save(context) }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp),
-                enabled = !working && same && (password.text.isNotEmpty() || keyFile != null),
+                enabled = !working && !keyFile.working && same && (password.text.isNotEmpty() || keyFile.file != null),
             ) { if (working) CircularProgressIndicator() else Text(stringResource(R.string.change_key)) }
         }
     }

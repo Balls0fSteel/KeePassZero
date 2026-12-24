@@ -29,8 +29,9 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **OneDrive through its own app** also works, with limits. Its folder may look empty in the file
   window until you pull the list down. A database tapped in the OneDrive app is lent for reading
   only, unless you chose the same file once in the file window. And when two devices save at
-  once it makes a second file ending in " 1": unlock on the phone again to merge, and look into
-  both files before you delete one. Signing in to OneDrive in KeePassZero has none of these.
+  once it makes a second file ending in " 1": unlock on the phone again to merge, bring in
+  the second file with **… → Merge another file…**, and look into both files before you delete one.
+  Signing in to OneDrive in KeePassZero has none of these.
 - **If a save does not arrive**, the line at the bottom says so. The change is kept encrypted
   on the phone and tried again. Earlier versions are under **… → Backups**.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
@@ -45,6 +46,15 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **Password health, import and export** are in the **…** menu of an open database. The check for reused, weak
   and expired passwords runs on the phone. **Import…** reads CSV, Bitwarden JSON and 1Password 1PUX files, and
   **Export as CSV…** writes a file that is not encrypted.
+- **A key file:** **Create a new key file**, for a new database or under **Database settings → Change master
+  password**, asks where to save the file, reads it back, and only then uses it. It never replaces a file.
+  Without that file the database cannot be opened, so keep a copy of it apart from the database.
+  A KeePass database is refused as a key file, because every save changes it.
+- **Values that refer to another entry** (`{REF:…}`) are shown and copied resolved. The edit page has the text as stored.
+- **… → Password generator** makes a password and copies it without an entry. The copy is cleared like any other.
+- **… → Merge another file…** brings in another copy of the open database, such as one a cloud app made. The copy
+  must have the same master key and is only read. This cannot be undone, but **Backups** keeps the file as it was.
+  Another database, even with the same password, is refused.
 - **A passkey for another device:** choose "Use a phone or tablet" on the computer, then
   **Scan QR code** here. Bluetooth must be on. The phone's own camera often shows the code
   only as text. Google Play services does the exchange with the computer, and Android asks

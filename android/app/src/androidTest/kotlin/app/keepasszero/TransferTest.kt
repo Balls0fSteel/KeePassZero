@@ -94,6 +94,28 @@ class TransferTest {
     }
 
     @Test
+    fun expiringListsTheNextThirtyDays() = with(phone) {
+        val now = System.currentTimeMillis() / 1000
+        open(create { vault, root ->
+            vault.login(root, "Ticket", STRONG, EntryEdit.SetExpiry(now + 25 * 86_400))
+            vault.login(root, "Permit", STRONG, EntryEdit.SetExpiry(now + 40 * 86_400))
+        }, "pw")
+        find(By.text(text(R.string.favorites)))
+        repeat(4) {
+            if (!has(By.text(text(R.string.expiring)), 500)) {
+                val chip = find(By.text(text(R.string.one_time_codes))).visibleCenter
+                device.swipe(chip.x, chip.y, 50, chip.y, 30)
+            }
+        }
+        // The row still glides after the swipe.
+        device.waitForIdle()
+        Thread.sleep(500)
+        tap(R.string.expiring)
+        find(By.res("entry").hasDescendant(By.text("Ticket")))
+        assertTrue(gone(By.res("entry").hasDescendant(By.text("Permit"))))
+    }
+
+    @Test
     fun healthWithoutProblemsSaysSo() = with(phone) {
         open(create { vault, root -> vault.login(root, "Mail", STRONG) }, "pw")
         menu(R.string.health)
@@ -179,6 +201,86 @@ class TransferTest {
         assertNull(device.findObject(By.res("import_page")))
         inFile(file, "pw") { assertEquals(1, it.entries("", SearchOptions()).size) }
     }
+
+    @Test
+    fun anotherCopyIsMergedAfterAQuestion() = with(phone) {
+        val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
+        val copy = file("Copy.kdbx")
+        inFile(file, "pw") {
+            it.addEntry(it.info().rootGroupId, mapOf("Title" to "From the laptop"))
+            copy.writeBytes(it.save(app.keepasszero.ffi.SaveOptions(), null))
+        }
+        val theirs = copy.readBytes()
+        open(file, "pw")
+        menu(R.string.merge_file)
+        find(By.text(text(R.string.merge_text)))
+        tap(R.string.cancel)
+        fun merge(from: java.io.File) {
+            menu(R.string.merge_file)
+            choosing(from) { tap(R.string.merge_choose) }
+        }
+        merge(copy)
+        find(By.text(text(R.string.merge_done, 1, 0, 0, 0)), Phone.LONG)
+        find(By.res("entry").hasDescendant(By.text("From the laptop")))
+        waitSaved()
+        inFile(file, "pw") { it.titled("From the laptop") }
+        assertTrue(theirs.contentEquals(copy.readBytes()))
+
+        merge(copy)
+        find(By.text(text(R.string.merge_nothing)), Phone.LONG)
+
+        val before = file.readBytes()
+        merge(phone.create("Other key", "another") { })
+        find(By.text(text(R.string.merge_other_key)), Phone.LONG)
+        tap(R.string.ok)
+        merge(phone.create("Other database", "pw") { })
+        find(By.text(text(R.string.merge_refused)), Phone.LONG)
+        tap(R.string.ok)
+        assertTrue(before.contentEquals(file.readBytes()))
+    }
+
+    @Test
+    fun aRecoveredDatabaseIsNotMerged() = with(phone) {
+        val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
+        open(file, "pw")
+        press(R.string.lock)
+        file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
+        find(field(R.string.master_password))
+        unlock("pw")
+        find(By.text(text(R.string.save_repairs)), Phone.LONG)
+        press(R.string.more)
+        scrollTo(By.text(text(R.string.merge_file)))
+        assertFalse(find(By.clickable(true).hasDescendant(By.text(text(R.string.merge_file)))).isEnabled)
+    }
+
+    /** The clipboard of the app in front can be read, so this sees what another app would get. */
+    @Test
+    fun theGeneratorCopiesWithoutAnEntry() = with(phone) {
+        val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
+        val before = file.readBytes()
+        app.keepasszero.core.Core.settings.update { it.copy(clipboardSeconds = 5) }
+        open(file, "pw")
+        menu(R.string.password_generator)
+        val made = find(By.res("generated")).text
+        scrollAndTap(By.text(text(R.string.copy_password)))
+        find(By.res("entries"))
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        val clip = clipboard.primaryClip
+        assertTrue(clip?.getItemAt(0)?.text?.toString() == made)
+        assertTrue(clip!!.description.extras.getBoolean("android.content.extra.IS_SENSITIVE"))
+        Thread.sleep(7_000)
+        assertFalse(clipboard.hasPrimaryClip())
+        assertTrue(before.contentEquals(file.readBytes()))
+
+        menu(R.string.password_generator)
+        find(By.res("generated"))
+        instrumentationLock()
+        assertTrue(gone(By.res("generated")))
+        assertTrue(isLocked)
+    }
+
+    private fun instrumentationLock() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+        .runOnMainSync { app.keepasszero.core.Core.sessions.lock() }
 
     /** Through the system's own file windows, out and in again. */
     @Test

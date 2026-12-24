@@ -1,16 +1,26 @@
 package app.keepasszero.ui
 
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.keepasszero.AppModel
 import app.keepasszero.R
+import app.keepasszero.ffi.VaultException
+import app.keepasszero.ffi.newKeyFile
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Picks, shows and removes a key file. */
@@ -32,4 +42,72 @@ fun KeyFileLine(app: AppModel, chosen: Uri?, enabled: Boolean = true, onChange: 
             }
         },
     )
+}
+
+/** The key file of a form that sets the master key: one the user has, or a new one. */
+class KeyFileChoice(private val app: AppModel, private val scope: CoroutineScope, first: Uri? = null) {
+    var file by mutableStateOf(first)
+        private set
+
+    /** Made here, so the user must hear what it means. */
+    var isNew by mutableStateOf(false)
+        private set
+    var working by mutableStateOf(false)
+        private set
+
+    fun choose(context: Context, uri: Uri?) {
+        if (uri != null) keepAccess(context, uri)
+        file = uri
+        isNew = false
+    }
+
+    /** The new key counts only once its file was read back; until then the choice stays as it was. */
+    fun make(context: Context, to: Uri) {
+        if (working) return
+        working = true
+        scope.launch {
+            // Never cut off half way, also when a lock closes the page: then the file is of no use, but whole.
+            val made = withContext(NonCancellable) {
+                try {
+                    val key = newKeyFile()
+                    try {
+                        writeNewFile(context, to, key)
+                    } finally {
+                        key.fill(0)
+                    }
+                } catch (_: VaultException) {
+                    NewFile.FAILED
+                }
+            }
+            ensureActive()
+            working = false
+            when (made) {
+                NewFile.SAVED -> {
+                    choose(context, to)
+                    isNew = true
+                }
+                NewFile.NOT_EMPTY -> app.problem = Words(R.string.file_not_empty)
+                NewFile.FAILED -> app.problem = Words(R.string.key_file_not_made)
+            }
+        }
+    }
+}
+
+/** [newName] is what a new key file is called unless the user names it. */
+@Composable
+fun KeyFileForm(app: AppModel, choice: KeyFileChoice, newName: String, enabled: Boolean) {
+    val context = LocalContext.current
+    var asks by remember { mutableStateOf(false) }
+    val place = rememberNewFile(app) { choice.make(context.applicationContext, it) }
+    val free = enabled && !choice.working
+    KeyFileLine(app, choice.file, free) { choice.choose(context, it) }
+    if (choice.isNew) Warning(stringResource(R.string.key_file_made))
+    else Line(
+        stringResource(R.string.key_file_new), Modifier.clickable(free) { asks = true },
+        stringResource(if (choice.working) R.string.key_file_saving else R.string.key_file_new_hint), icon = R.drawable.ic_add,
+    )
+    if (asks) ConfirmDialog(
+        stringResource(R.string.key_file_new_title), stringResource(R.string.key_file_new_text),
+        stringResource(R.string.choose_place), { asks = false },
+    ) { place(newName) }
 }

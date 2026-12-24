@@ -23,6 +23,12 @@ What the emulators cover is in [android.md](work/android.md).
 - [ ] Export made-up entries from a browser as CSV and import them with **… → Import…**, once from the phone's
   storage and once from a cloud app. The summary is right, and a second import has nothing to add.
 - [ ] **… → Export as CSV…** to the phone's storage and to a cloud app. The file opens in a spreadsheet. Delete it.
+- [ ] Make a disposable database with **Create a new key file**, the key file once on the phone's storage and once in
+  a cloud app. Restart the phone: the database opens without choosing the key file again. It also opens on a
+  computer with a copy of that file, and not without it.
+- [ ] Change the master key of a disposable database to a new key file. Cancel the file window once: nothing changed.
+- [ ] Copy a disposable database, change one entry in each, and use **… → Merge another file…**. Both changes are there.
+- [ ] **… → Password generator**: copy a password and paste it in another app. It is gone after the set time.
 - [ ] Add an entry to the favorites, sort by the last change, and lock. Both are there after the unlock.
 - [ ] **… → Password health** names the entries that you expect.
 

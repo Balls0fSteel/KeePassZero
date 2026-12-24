@@ -89,6 +89,32 @@ class EditTest {
     }
 
     @Test
+    fun aReferenceIsShownResolvedAndEditedAsItIs() = with(phone) {
+        var stored = ""
+        val file = simple { v, root ->
+            val mail = v.addEntry(root, mapOf("Title" to "Mail", "Password" to "the shared one"))
+            stored = "{REF:P@I:${mail.replace("-", "").uppercase()}}"
+            v.addEntry(root, mapOf("Title" to "Shop", "Password" to stored), EntryEdit.SetField("Second PIN", stored, true))
+        }
+        open(file, "pw")
+        openEntry("Shop")
+        press(By.desc(text(R.string.show_field, text(R.string.password))))
+        find(By.text("the shared one"))
+        press(By.desc(text(R.string.hide_field, text(R.string.password))))
+        assertTrue(gone(By.text("the shared one")))
+        press(By.desc(text(R.string.show_field, "Second PIN")))
+        find(By.text("the shared one"))
+        assertFalse(has(By.textStartsWith("{REF"), 300))
+        press(R.string.edit)
+        find(By.res("edit_title"))
+        press(By.desc(text(R.string.show_field, text(R.string.password))))
+        find(By.text(stored))
+        Unit
+    }
+
+    private fun press(what: androidx.test.uiautomator.BySelector) = phone.scrollAndTap(what)
+
+    @Test
     fun leavingAnEditAsksFirst() = with(phone) {
         val file = simple()
         open(file, "pw")

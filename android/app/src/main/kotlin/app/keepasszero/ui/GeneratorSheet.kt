@@ -1,6 +1,7 @@
 package app.keepasszero.ui
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,10 +94,10 @@ private data class Recipe(
     }
 }
 
-/** Makes a password; [onUse] gets it only when the user takes it. */
+/** Makes a password; [onUse] gets it only when the user takes it with the button that says [use]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
+fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_password, onUse: (String) -> Unit) {
     val context = LocalContext.current
     var recipe by remember { mutableStateOf(Recipe.stored(context)) }
     var round by remember { mutableIntStateOf(0) }
@@ -166,7 +167,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
                     onDismiss()
                 },
                 Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp), enabled = made.isNotEmpty(),
-            ) { Text(stringResource(R.string.use_password)) }
+            ) { Text(stringResource(use)) }
         }
     }
 }

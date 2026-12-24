@@ -353,6 +353,71 @@ class SaveTest {
     }
 
     @Test
+    fun anotherCopyIsMergedInAndSaved() = runBlocking {
+        val session = bench.open(file.uri)
+        session.add("Mine")
+        val theirs = changedElsewhere(small, "Theirs")
+        val copy = MisbehavingProvider.put("copy-${System.nanoTime()}.kdbx", theirs)
+        val report = session.merge(copy.uri)
+        assertEquals(1uL, report.entriesAdded)
+        assertEquals(SaveState.Clean, session.saveState.value)
+        assertTrue(titles(file.bytes).containsAll(listOf("Mine", "Theirs")))
+        assertTrue(waiting().isEmpty())
+        // The other file is only read, and a second time brings nothing, so nothing is written.
+        assertEquals(0, copy.writes)
+        val writes = file.writes
+        assertFalse(session.merge(copy.uri).changed)
+        assertEquals(writes, file.writes)
+    }
+
+    @Test
+    fun aMergeThatCannotBeSavedIsKept() = runBlocking {
+        val session = bench.open(file.uri)
+        val copy = MisbehavingProvider.put("copy-${System.nanoTime()}.kdbx", changedElsewhere(small, "Theirs"))
+        file.refuseModes = setOf("wt", "rwt", "rw")
+        assertTrue(session.merge(copy.uri).changed)
+        assertTrue(session.saveState.value is SaveState.Pending)
+        assertEquals(1, waiting().size)
+        file.refuseModes = emptySet()
+        assertEquals(saved, session.save())
+        assertTrue("Theirs" in titles(file.bytes))
+    }
+
+    @Test
+    fun whatIsNoCopyIsNotMerged() = runBlocking {
+        val session = bench.open(file.uri)
+        val revision = session.revision.value
+        val otherKey = Bench.vault(small).run {
+            apply(Command.ChangeCredentials(Credentials("other".toByteArray(), null)), now())
+            save(SaveOptions(true, true), null)
+        }
+        val cases = listOf(
+            otherKey to Failure.WRONG_CREDENTIALS,
+            fixture("k40_argon2d_aes_pw_recyclebin.kdbx") to Failure.CONFLICT,
+            "only text".toByteArray() to Failure.NOT_A_DATABASE,
+        )
+        for ((bytes, reason) in cases) {
+            val copy = MisbehavingProvider.put("copy-${System.nanoTime()}.kdbx", bytes)
+            try {
+                session.merge(copy.uri)
+                fail("merged: $reason")
+            } catch (e: StorageException) {
+                assertEquals(reason, e.reason)
+            }
+        }
+        assertEquals(revision, session.revision.value)
+        assertEquals(SaveState.Clean, session.saveState.value)
+        assertEquals(0, file.writes)
+        bench.sessions.lock()
+        try {
+            session.merge(file.uri)
+            fail("merged when locked")
+        } catch (e: StorageException) {
+            assertEquals(Failure.LOCKED, e.reason)
+        }
+    }
+
+    @Test
     fun refreshFinishesWhatWaited() = runBlocking {
         val session = bench.open(file.uri)
         file.offline = true

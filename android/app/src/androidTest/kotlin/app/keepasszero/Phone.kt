@@ -202,9 +202,17 @@ class Phone {
     }
 
     /** The system's file window, which opens during [action], answers with [file] at once. */
-    fun choosing(file: File, action: () -> Unit) {
-        val answer = Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
-        val picker = instrumentation.addMonitor(IntentFilter(Intent.ACTION_OPEN_DOCUMENT).apply { addDataType("*/*") }, answer, true)
+    fun choosing(file: File, action: () -> Unit) = answering(Intent.ACTION_OPEN_DOCUMENT, "*/*", file, action)
+
+    /** The same for the window that makes a new file. Null: the user cancels there. */
+    fun placing(file: File?, action: () -> Unit) =
+        answering(Intent.ACTION_CREATE_DOCUMENT, "application/octet-stream", file, action)
+
+    private fun answering(window: String, type: String, file: File?, action: () -> Unit) {
+        val answer =
+            if (file == null) Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            else Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        val picker = instrumentation.addMonitor(IntentFilter(window).apply { addDataType(type) }, answer, true)
         try {
             action()
             val end = System.currentTimeMillis() + WAIT

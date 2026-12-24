@@ -11,7 +11,9 @@ import androidx.compose.runtime.snapshotFlow
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.VaultPage
+import app.keepasszero.core.Failure
 import app.keepasszero.core.Session
+import app.keepasszero.core.StorageException
 import app.keepasszero.core.now
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.EntrySummary
@@ -22,6 +24,8 @@ import app.keepasszero.ffi.UndoState
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import app.keepasszero.ui.Words
+import app.keepasszero.ui.mergeWords
+import app.keepasszero.ui.words
 import app.keepasszero.ui.writeFile
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -140,6 +144,21 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
         }
     }
 
+    /** Another copy of this database, which stays as it is. */
+    fun merge(from: Uri) {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            try {
+                app.note = session.merge(from).words()
+            } catch (e: StorageException) {
+                if (e.reason != Failure.LOCKED) app.problem = e.reason.mergeWords()
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
     fun open(entry: EntrySummary) = app.pushFrom(this, EntryPage(app, session, entry.id))
 
     fun go(to: Place) = app.pushFrom(this, BrowsePage(app, session, to))
@@ -193,6 +212,6 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
     override fun Content() = BrowseScreen(this)
 
     private companion object {
-        const val EXPIRING_SECONDS = 14 * 86_400L
+        const val EXPIRING_SECONDS = 30 * 86_400L
     }
 }

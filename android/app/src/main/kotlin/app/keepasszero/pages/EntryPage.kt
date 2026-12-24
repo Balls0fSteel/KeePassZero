@@ -2,7 +2,6 @@ package app.keepasszero.pages
 
 import android.content.Context
 import android.net.Uri
-import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -77,10 +76,11 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
         code = null
     }
 
+    /** References resolved, as in a copy; the edit page has the stored text. */
     fun reveal(field: String) {
         if (shown.remove(field) != null) return
         scope.launch {
-            read { it.reveal(id, field) }?.let {
+            read { it.resolve(id, field) }?.let {
                 shown[field] = it.decodeToString()
                 it.fill(0)
             }
@@ -95,13 +95,7 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
     private fun copy(label: String, value: (Vault) -> ByteArray) {
         scope.launch {
             val bytes = read(value) ?: return@launch
-            app.core.clipboard.copy(bytes)
-            bytes.fill(0)
-            // Android 13 and later show the copy themselves.
-            if (Build.VERSION.SDK_INT < 33) {
-                val seconds = app.core.settings.current.value.clipboardSeconds
-                app.note = if (seconds > 0) Words(R.string.copied_clears, listOf(label, seconds)) else Words(R.string.copied, label)
-            }
+            app.copy(bytes, label)
         }
     }
 

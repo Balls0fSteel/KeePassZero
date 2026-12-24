@@ -12,6 +12,7 @@ import app.keepasszero.core.Failure
 import app.keepasszero.ffi.ImportException
 import app.keepasszero.ffi.ImportFormat
 import app.keepasszero.ffi.KdfWeakness
+import app.keepasszero.ffi.MergeReport
 import app.keepasszero.ffi.StrengthRating
 import app.keepasszero.ffi.Weakness
 import java.text.DateFormat
@@ -51,6 +52,24 @@ fun Failure.words(): Words = Words(
         Failure.INTERNAL -> R.string.failure_internal
     }
 )
+
+/** Why another file was not merged in. */
+fun Failure.mergeWords(): Words = when (this) {
+    Failure.WRONG_CREDENTIALS -> Words(R.string.merge_other_key)
+    Failure.CONFLICT -> Words(R.string.merge_refused)
+    Failure.UNUSUAL_COST -> Words(R.string.merge_unusual_cost)
+    else -> words()
+}
+
+/** What came in with another file. */
+fun MergeReport.words(): Words {
+    val counts = listOf(entriesAdded, entriesUpdated, entriesMoved, entriesDeleted)
+    return when {
+        !changed -> Words(R.string.merge_nothing)
+        counts.all { it == 0uL } -> Words(R.string.merge_no_entries)
+        else -> Words(R.string.merge_done, counts.map { it.toLong() })
+    }
+}
 
 @StringRes
 fun StrengthRating.words(): Int = when (this) {
