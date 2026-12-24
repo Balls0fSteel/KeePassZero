@@ -31,9 +31,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use super::browser_gate::{Gate, NOT_OPENED};
 use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
+use kpz_ffi::desktop::browser_gate::{Gate, NOT_OPENED};
 use kpz_ffi::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,

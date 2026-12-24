@@ -14,13 +14,22 @@ required-features = ["linux-ui"]
 
 [features]
 session = ["dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
-linux-ui = ["session", "dep:gtk4"]
+linux-ui = ["session", "dep:gtk4", "dep:kpz-browser", "dep:serde_json"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.10.3", features = ["v4_10"], optional = true }
+kpz-browser = { workspace = true, optional = true }
 kpz-ffi = { path = "../ffi", features = ["desktop-edit"], optional = true }
+serde_json = { workspace = true, optional = true }
 kpz-store = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# An independent client of the browser protocol
+base64.workspace = true
+crypto_box.workspace = true
+# The simulated YubiKey
+kpz-hwkey = { workspace = true, features = ["simulator"] }
 
 [lints]
 workspace = true

@@ -4090,7 +4090,11 @@ impl Window {
             if versions.is_empty() {
                 return Err("This entry has no earlier versions.");
             }
-            let items = versions.iter().map(|v| history::row_text(&v.entry)).collect();
+            let when = |at: Option<i64>| at.map_or_else(|| history::time_text(None), localtime::text);
+            let items = versions
+                .iter()
+                .map(|v| history::row_text(&v.entry, &when(v.entry.modified)))
+                .collect();
             let Some(picked) = dialog::choose(
                 self.root,
                 "Entry history",
@@ -4155,7 +4159,7 @@ impl Window {
                         index,
                     },
                     "Version restored.",
-                    history::confirm_restore(at),
+                    history::confirm_restore(&when(at)),
                 )
             } else {
                 (
@@ -4164,7 +4168,7 @@ impl Window {
                         index,
                     },
                     "Version deleted.",
-                    history::confirm_delete(at),
+                    history::confirm_delete(&when(at)),
                 )
             };
             if !self.confirm(&ask, w!("Entry history")) {
@@ -7717,8 +7721,8 @@ mod tests {
     // ---- browser support (M8)
 
     use crate::browser::ServerConfig;
-    use crate::browser_gate;
     use crate::browser_ui::{Answer, Ask, Hub, Link, TEST_ANSWER, fake};
+    use kpz_ffi::desktop::browser_gate;
     use kpz_ffi::{Command, Credentials, MatchOptions, SaveOptions};
 
     fn test_pipe(tag: &str) -> String {

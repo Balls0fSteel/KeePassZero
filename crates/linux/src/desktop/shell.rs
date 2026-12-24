@@ -1,0 +1,409 @@
+//! What every window and action shares: saving a change, modal dialogs, questions and file
+//! dialogs. Locking closes all of them and wipes what they show.
+use super::*;
+use crate::saving::{Change, Failure, Write};
+use kpz_ffi::desktop::same_fields;
+
+pub(super) type Outcome = std::result::Result<(), &'static str>;
+
+/// Empty every text a window shows, so that nothing stays in its widgets.
+pub(super) fn wipe(widget: &gtk::Widget) {
+    if let Some(text) = widget.downcast_ref::<gtk::Label>() {
+        text.set_text("");
+        return;
+    }
+    if let Some(view) = widget.downcast_ref::<gtk::TextView>() {
+        view.buffer().set_text("");
+        return;
+    }
+    if let Some(edit) = widget.dynamic_cast_ref::<gtk::Editable>() {
+        edit.set_text("");
+        return;
+    }
+    let mut next = widget.first_child();
+    while let Some(child) = next {
+        next = child.next_sibling();
+        wipe(&child);
+    }
+}
+
+fn close(win: &gtk::Window) {
+    gtk::prelude::GtkWindowExt::set_focus(win, None::<&gtk::Widget>);
+    if let Some(child) = win.child() {
+        wipe(&child);
+    }
+    win.destroy();
+}
+
+const SAVING: &str = "Encrypting and verifying…";
+
+pub(super) fn saving_text(vault: &kpz_ffi::Vault, change: Option<&Change>) -> &'static str {
+    let asks = matches!(
+        change,
+        Some(Change::Key(
+            _,
+            saving::Hardware::New(_) | saving::Hardware::Keep(_)
+        ))
+    );
+    if asks || saving::keyed(vault) {
+        hwkey::TOUCH
+    } else {
+        SAVING
+    }
+}
+
+impl Desktop {
+    /// The unlocked database, unless a save is running or it is a recovery copy.
+    pub(super) fn editable(self: &Rc<Self>) -> Option<Rc<Library>> {
+        let lib = self.library.borrow().clone()?;
+        if lib.recovery {
+            lib.status.set_text("Recovery copies are read-only.");
+            return None;
+        }
+        if self.busy.get() {
+            lib.status.set_text("Wait for the other save to finish.");
+            return None;
+        }
+        Some(lib)
+    }
+
+    pub(super) fn say(&self, text: &str) {
+        if let Some(lib) = self.library.borrow().as_ref() {
+            lib.status.set_text(text);
+        }
+    }
+
+    /// A modal window over the main one (or over the newest dialog). It closes on Escape and
+    /// on lock, which also wipes every text in it. Close it with `close_dialog`.
+    pub(super) fn dialog(
+        self: &Rc<Self>,
+        title: &str,
+        (width, height): (i32, i32),
+        child: &impl IsA<gtk::Widget>,
+    ) -> gtk::Window {
+        let win = gtk::Window::builder()
+            .title(title)
+            .modal(true)
+            .default_width(width)
+            .default_height(height)
+            .child(child)
+            .build();
+        if let Some(main) = self.window.upgrade() {
+            win.set_application(main.application().as_ref());
+            let over = self.dialogs.borrow().last().cloned();
+            win.set_transient_for(Some(&over.unwrap_or_else(|| main.upcast())));
+        }
+        self.track_activity(&win);
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) else {
+                return glib::Propagation::Proceed;
+            };
+            if key == gdk::Key::l && state.contains(gdk::ModifierType::CONTROL_MASK) {
+                ui.lock();
+            } else if key == gdk::Key::Escape && win.is_sensitive() {
+                ui.close_dialog(&win);
+            } else {
+                return glib::Propagation::Proceed;
+            }
+            glib::Propagation::Stop
+        });
+        win.add_controller(keys);
+        let ui = Rc::downgrade(self);
+        win.connect_close_request(move |win| {
+            // A dialog that is saving is insensitive and stays until the result is known.
+            if win.is_sensitive()
+                && let Some(ui) = ui.upgrade()
+            {
+                ui.close_dialog(win);
+            }
+            glib::Propagation::Stop
+        });
+        self.dialogs.borrow_mut().push(win.clone());
+        win.present();
+        win
+    }
+
+    pub(super) fn close_dialog(&self, win: &gtk::Window) {
+        self.dialogs.borrow_mut().retain(|w| w != win);
+        close(win);
+    }
+
+    /// Part of locking: dialogs, questions and file choosers of the session go away.
+    pub(super) fn close_dialogs(&self) {
+        self.asking.replace(gio::Cancellable::new()).cancel();
+        loop {
+            let last = self.dialogs.borrow_mut().pop();
+            let Some(win) = last else { break };
+            close(&win);
+        }
+    }
+
+    /// The window a question or file dialog belongs to.
+    pub(super) fn front(&self) -> Option<gtk::Window> {
+        let last = self.dialogs.borrow().last().cloned();
+        last.or_else(|| self.window.upgrade().map(|w| w.upcast()))
+    }
+
+    /// Ask before `then` runs. Cancel is the default; locking takes the question away.
+    pub(super) fn ask(
+        self: &Rc<Self>,
+        message: &str,
+        detail: &str,
+        button: &str,
+        then: impl FnOnce(&Rc<Self>) + 'static,
+    ) {
+        let dialog = gtk::AlertDialog::builder()
+            .message(message)
+            .detail(detail.replace("\r\n", "\n"))
+            .buttons(["Cancel", button])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let weak = Rc::downgrade(self);
+        let asking = self.asking.borrow().clone();
+        let guard = asking.clone();
+        dialog.choose(self.front().as_ref(), Some(&asking), move |choice| {
+            if matches!(choice, Ok(1))
+                && !guard.is_cancelled()
+                && let Some(ui) = weak.upgrade()
+            {
+                then(&ui);
+            }
+        });
+    }
+
+    /// Let the user pick a local file to read, or with `name` a new file to write. Nothing
+    /// happens when the choice is cancelled or the app locks meanwhile.
+    pub(super) fn pick(
+        self: &Rc<Self>,
+        title: &str,
+        name: Option<&str>,
+        suffix: Option<(&str, &str)>,
+        then: impl FnOnce(&Rc<Self>, PathBuf) + 'static,
+    ) {
+        let dialog = gtk::FileDialog::builder().title(title).modal(true).build();
+        if let Some((kind, suffix)) = suffix {
+            let filter = gtk::FileFilter::new();
+            filter.add_suffix(suffix);
+            filter.set_name(Some(kind));
+            let all = gtk::FileFilter::new();
+            all.add_pattern("*");
+            all.set_name(Some("All files"));
+            let filters = gio::ListStore::new::<gtk::FileFilter>();
+            filters.append(&filter);
+            filters.append(&all);
+            dialog.set_filters(Some(&filters));
+            dialog.set_default_filter(Some(&filter));
+        }
+        let weak = Rc::downgrade(self);
+        let asking = self.asking.borrow().clone();
+        let guard = asking.clone();
+        let done = move |result: std::result::Result<gio::File, glib::Error>| {
+            let (Ok(file), Some(ui)) = (result, weak.upgrade()) else {
+                return;
+            };
+            if guard.is_cancelled() {
+                return;
+            }
+            match file.path() {
+                Some(path) => then(&ui, path),
+                None => ui.say("Choose a local file."),
+            }
+        };
+        let front = self.front();
+        if let Some(name) = name {
+            dialog.set_initial_name(Some(name));
+            dialog.save(front.as_ref(), Some(&asking), done);
+        } else {
+            dialog.open(front.as_ref(), Some(&asking), done);
+        }
+    }
+
+    /// Save one change from the menu or a dialog: encrypted, verified, backed up, merged with
+    /// a file that changed. `done` runs when the new state is shown, or with the reason why
+    /// nothing was saved. It does not run when the app locks. `false`: nothing was started.
+    pub(super) fn commit(
+        self: &Rc<Self>,
+        change: Change,
+        done: impl FnOnce(&Rc<Self>, Outcome) + 'static,
+    ) -> bool {
+        let Some(lib) = self.editable() else {
+            return false;
+        };
+        let Ok(info) = lib.reader.vault.info() else {
+            return false;
+        };
+        if !info.needs_upgrade {
+            return self.start(&lib, change, false, done);
+        }
+        let mut detail = "This database uses the old KDBX 3.1 format. Saving upgrades it to KDBX 4.1. A backup of the old file is kept.".to_owned();
+        if info.missing_header_hash {
+            detail.push_str(" The old header could not be authenticated.");
+        }
+        self.ask("Upgrade this database?", &detail, "Upgrade and Save", move |ui| {
+            if let Some(lib) = ui.editable() {
+                ui.start(&lib, change, true, done);
+            }
+        });
+        true
+    }
+
+    /// `commit` with the outcome in the status line, for actions without a dialog.
+    pub(super) fn change(self: &Rc<Self>, change: Change) {
+        self.commit(change, |ui, outcome| {
+            if let Err(text) = outcome {
+                ui.say(text);
+            }
+        });
+    }
+
+    fn start(
+        self: &Rc<Self>,
+        lib: &Rc<Library>,
+        change: Change,
+        upgrade: bool,
+        done: impl FnOnce(&Rc<Self>, Outcome) + 'static,
+    ) -> bool {
+        if !lib.link.hold(&lib.reader.vault) {
+            self.say("Wait for the browser request to finish.");
+            return false;
+        }
+        let Ok(snapshot) = lib.reader.vault.edit_snapshot() else {
+            self.lock();
+            self.show_form(saving::ENCRYPT);
+            return false;
+        };
+        let text = saving_text(&lib.reader.vault, Some(&change));
+        let write = Write {
+            root: self.root.clone(),
+            source: lib.reader.source.clone(),
+            snapshot,
+            change,
+            upgrade,
+        };
+        lib.status.set_text(text);
+        self.run_write(lib, write, done);
+        true
+    }
+
+    /// Run a save off the main thread and show its result.
+    pub(super) fn run_write(
+        self: &Rc<Self>,
+        lib: &Rc<Library>,
+        write: Write,
+        done: impl FnOnce(&Rc<Self>, Outcome) + 'static,
+    ) {
+        self.busy.set(true);
+        if !matches!(write.change, Change::Key(..)) {
+            // Left over from a key change that was called off.
+            self.next_key.take();
+        }
+        let front = self.dialogs.borrow().last().cloned();
+        if let Some(win) = &front {
+            win.set_sensitive(false);
+        }
+        let guard = self
+            .window
+            .upgrade()
+            .and_then(|w| w.application())
+            .map(|a| a.hold());
+        let job = gio::spawn_blocking(move || {
+            let mut kept = None;
+            (write.commit_or_keep(&mut kept), kept)
+        });
+        let weak = Rc::downgrade(self);
+        let source = Rc::downgrade(lib);
+        let path = lib.reader.source.requested.clone();
+        glib::spawn_future_local(async move {
+            let (result, kept) = job.await.unwrap_or((Err(Failure::Lock(saving::KEPT)), None));
+            drop(guard);
+            let Some(ui) = weak.upgrade() else { return };
+            ui.busy.set(false);
+            let key = ui.next_key.take().filter(|_| result.is_ok());
+            if let Some(key) = key
+                && ui.path.borrow().as_ref() == Some(&path)
+            {
+                let (key, slot) = key;
+                ui.key.replace(key);
+                ui.slot.replace(Some((path.clone(), slot)));
+                ui.settings.borrow_mut().set_key_slot(&path, slot);
+                if ui.library.borrow().is_none() && ui.pending.borrow().is_none() {
+                    ui.show_form("");
+                }
+            }
+            // Lock, close or switching files always wins over a late result.
+            if ui.library.borrow().is_none() {
+                ui.notify_locked(match &result {
+                    Ok(saved) => saved.message,
+                    Err(Failure::Lock(text)) => text,
+                    Err(Failure::Retry(_)) if kept.is_some() => saving::DRAFT,
+                    Err(Failure::Retry(_)) => saving::LOST,
+                });
+                return;
+            }
+            let (Some(old), Some(win)) = (source.upgrade(), ui.window.upgrade()) else {
+                return;
+            };
+            if !ui.library.borrow().as_ref().is_some_and(|l| Rc::ptr_eq(l, &old)) {
+                return;
+            }
+            if let Some(copy) = kept {
+                // The change is still here to be tried again.
+                let _ = std::fs::remove_file(copy);
+            }
+            if let Some(win) = &front {
+                win.set_sensitive(true);
+            }
+            match result {
+                Ok(saved) => {
+                    ui.mark_stale(&old, &saved.reader);
+                    old.clear();
+                    let new = Library::show(&ui, &win, saved.reader, false);
+                    new.restore_selection(&old);
+                    if let Some(id) = saved.selected {
+                        new.reveal_entry(&id);
+                    }
+                    new.status.set_text(saved.message);
+                    ui.library.replace(Some(new));
+                    done(&ui, Ok(()));
+                }
+                Err(Failure::Lock(message)) => {
+                    ui.lock();
+                    ui.show_form(message);
+                }
+                Err(Failure::Retry(message)) => {
+                    old.link.release();
+                    if [SAVING, hwkey::TOUCH].contains(&old.status.text().as_str()) {
+                        old.status.set_text("");
+                    }
+                    done(&ui, Err(message));
+                }
+            }
+        });
+    }
+
+    /// Editors whose entry or group is not the one they were opened on any more.
+    fn mark_stale(&self, old: &Library, saved: &Reader) {
+        for other in self.editors.borrow().iter().filter(|e| !e.saving.get()) {
+            let same = match &other.target {
+                Target::Entry(id) => {
+                    same_fields(&old.reader.vault, &saved.vault, id) && saved.vault.entry(id.clone()).is_ok()
+                }
+                Target::Group(id) => {
+                    old.reader.groups.iter().find(|g| &g.id == id).map(|g| &g.name)
+                        == saved.groups.iter().find(|g| &g.id == id).map(|g| &g.name)
+                }
+                Target::New(id) | Target::NewGroup(id) => saved.groups.iter().any(|g| &g.id == id),
+            };
+            if !same && !other.stale.replace(true) {
+                // Even a remote deletion must leave a base for this draft.
+                other.prior.replace(old.reader.vault.edit_snapshot().ok());
+                other.status.set_text("Changed elsewhere. Close to keep a draft.");
+            }
+        }
+    }
+}

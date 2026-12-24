@@ -269,6 +269,9 @@ pub fn save_copy(destination: &Path, bytes: &[u8]) -> Result<(), &'static str> {
         options.write(true).create_new(true);
         #[cfg(windows)]
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        // The copy is not encrypted: only the user may read it.
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         let mut file = options.open(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
@@ -357,6 +360,11 @@ mod tests {
         save_copy(&dest, b"first")?;
         save_copy(&dest, b"second")?;
         assert_eq!(fs::read(&dest)?, b"second");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&dest)?.permissions()) & 0o777,
+            0o600
+        );
         let names: Vec<_> = fs::read_dir(&d.0)?.flatten().collect();
         assert_eq!(names.len(), 1);
         // An impossible destination fails and keeps nothing behind.

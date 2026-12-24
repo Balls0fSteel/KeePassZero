@@ -1431,9 +1431,14 @@ dependencies = [
 name = "kpz-linux"
 version = "1.0.0-beta.3"
 dependencies = [
+ "base64 0.23.1",
+ "crypto_box",
  "gtk4",
+ "kpz-browser",
  "kpz-ffi",
+ "kpz-hwkey",
  "kpz-store",
+ "serde_json",
  "zeroize",
 ]
 

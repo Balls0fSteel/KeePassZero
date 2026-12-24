@@ -1,0 +1,552 @@
+//! Every command of the window: its name, its shortcut and what it does. Menus, buttons and
+//! shortcuts all go through these. `Library::actions` says which can do something now.
+use super::*;
+use crate::saving::Change;
+use kpz_ffi::desktop::{dbsettings, fields, groups};
+
+/// Name, shortcut and the words of the shortcuts window.
+const ACTIONS: &[(&str, &str, &str)] = &[
+    ("open", "<Control>o", "Open a database"),
+    ("new-database", "<Control><Shift>d", "New database"),
+    ("recover", "<Control>r", "Recover a database"),
+    ("lock", "<Control>l", "Lock"),
+    ("find", "<Control>f", "Search"),
+    ("new", "<Control>n", "New entry"),
+    ("edit", "<Control>e", "Edit the entry"),
+    ("duplicate", "<Control>d", "Duplicate the entry"),
+    ("move", "<Control>m", "Move the entry, or restore it"),
+    ("delete", "<Control>Delete", "Delete the entry"),
+    ("favorite", "<Control><Shift>f", "Favorite on or off"),
+    ("copy-user", "<Control>b", "Copy the username"),
+    ("copy-password", "<Control><Shift>c", "Copy the password"),
+    ("copy-code", "<Control>t", "Copy the one-time code"),
+    ("copy-url", "", ""),
+    ("open-url", "<Control>u", "Open the website"),
+    ("otp", "", ""),
+    ("attachments", "", ""),
+    ("history", "<Control>h", "History of the entry"),
+    ("group", "<Control><Shift>n", "New group"),
+    ("rename", "F2", "Rename the group"),
+    ("move-group", "", ""),
+    ("delete-group", "", ""),
+    ("empty-bin", "", ""),
+    ("undo", "<Control>z", "Undo the last saved change"),
+    ("redo", "<Control><Shift>z", "Redo"),
+    ("generator", "<Control>g", "Password generator"),
+    ("health", "", ""),
+    ("import", "", ""),
+    ("export-csv", "", ""),
+    ("merge", "", ""),
+    ("database", "", ""),
+    ("master-key", "", ""),
+    (
+        "export",
+        "<Control><Shift>s",
+        "Save a copy of a recovered database",
+    ),
+    ("browser", "", ""),
+    ("preferences", "<Control>comma", "Preferences"),
+    ("shortcuts", "<Control>question", "Keyboard shortcuts"),
+];
+/// What works without an open database.
+const ALWAYS: [&str; 8] = [
+    "open",
+    "new-database",
+    "recover",
+    "lock",
+    "generator",
+    "browser",
+    "preferences",
+    "shortcuts",
+];
+
+pub(super) fn set_enabled(win: &gtk::ApplicationWindow, name: &str, on: bool) {
+    if let Some(action) = win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+        action.set_enabled(on);
+    }
+}
+
+pub(super) fn lock_actions(win: &gtk::ApplicationWindow) {
+    for (name, ..) in ACTIONS {
+        set_enabled(win, name, ALWAYS.contains(name));
+    }
+    set_enabled(win, "sort", false);
+}
+
+/// What a `color-scheme` value says: 1 is dark, 2 is light, 0 leaves it open. `Read` wraps it
+/// in one variant more than the signal does.
+fn prefers_dark(value: &glib::Variant) -> Option<bool> {
+    if value.is_type(glib::VariantTy::VARIANT) {
+        return prefers_dark(&value.child_value(0));
+    }
+    match value.get::<u32>()? {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
+    }
+}
+
+impl Desktop {
+    pub(super) fn install_actions(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
+        for &(name, shortcut, _) in ACTIONS {
+            let action = gio::SimpleAction::new(name, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.act(name);
+                }
+            });
+            win.add_action(&action);
+            if !shortcut.is_empty() {
+                app.set_accels_for_action(&format!("win.{name}"), &[shortcut]);
+            }
+        }
+        let sort = self.settings.borrow().sort;
+        let action =
+            gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &sort.to_variant());
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |action, value| {
+            let (Some(ui), Some(value)) = (weak.upgrade(), value) else {
+                return;
+            };
+            let chosen = value.str().unwrap_or_default();
+            let Some((id, _)) = settings::SORTS.iter().find(|s| s.0 == chosen) else {
+                return;
+            };
+            action.set_state(value);
+            {
+                let mut settings = ui.settings.borrow_mut();
+                settings.sort = id;
+                settings.save();
+            }
+            let lib = ui.library.borrow().clone();
+            if let Some(lib) = lib {
+                let entry = lib.row();
+                lib.filter();
+                if let Some(entry) = entry {
+                    lib.select(&entry.id);
+                }
+            }
+        });
+        win.add_action(&action);
+        self.apply_theme();
+        self.follow_system_theme();
+    }
+
+    pub(super) fn act(self: &Rc<Self>, name: &str) {
+        let lib = self.library.borrow().clone();
+        let id = lib.as_ref().and_then(|l| l.row()).map(|r| r.id);
+        match (name, lib, id) {
+            ("lock", ..) => self.lock(),
+            ("open", ..) => self.choose(None),
+            ("recover", ..) => self.recover(),
+            ("new-database", ..) => self.new_database(),
+            ("preferences", ..) => self.preferences(),
+            ("shortcuts", ..) => self.shortcuts(),
+            ("browser", ..) => self.browser(),
+            ("generator", ..) => self.generator(),
+            ("export", ..) => self.export(),
+            ("health", Some(_), _) => self.health(),
+            ("export-csv", Some(_), _) => self.export_passwords(),
+            ("new" | "edit" | "group" | "rename", Some(_), _) => self.edit(name),
+            ("find", Some(lib), _) => {
+                lib.search.grab_focus();
+            }
+            ("open-url", Some(lib), Some(_)) => lib.open_url(),
+            ("copy-user" | "copy-password" | "copy-code" | "copy-url", Some(lib), Some(_)) => {
+                let done = match name {
+                    "copy-user" => lib.copy_field("UserName"),
+                    "copy-password" => lib.copy_field("Password"),
+                    "copy-url" => lib.copy_field("URL"),
+                    _ => lib.copy_code(),
+                };
+                if !done {
+                    lib.status.set_text("Could not copy");
+                }
+            }
+            // The rest changes the database or shows windows that can.
+            (_, Some(_), id) => {
+                let Some(lib) = self.editable() else { return };
+                match (name, id) {
+                    ("undo", _) => self.change(Change::Undo),
+                    ("redo", _) => self.change(Change::Redo),
+                    ("import", _) => self.import(),
+                    ("merge", _) => self.merge_file(),
+                    ("database", _) => self.database_settings(),
+                    ("master-key", _) => self.change_key(),
+                    ("move-group", _) => self.move_group(&lib),
+                    ("delete-group", _) => self.delete_group(&lib),
+                    ("empty-bin", _) => self.empty_bin(&lib),
+                    ("duplicate", Some(id)) => self.change(Change::Duplicate(id)),
+                    ("favorite", Some(id)) => {
+                        let on = !lib.row().is_some_and(|r| fields::is_favorite(&r.tags));
+                        self.change(Change::Favorite { id, on });
+                    }
+                    ("move", Some(id)) => self.move_entry(&lib, id),
+                    ("delete", Some(id)) => self.delete_entry(&lib, id),
+                    ("otp", Some(id)) => self.one_time_code(&id),
+                    ("attachments", Some(id)) => self.attachments(&id),
+                    ("history", Some(id)) => self.history(&id),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn delete_entry(self: &Rc<Self>, lib: &Library, id: String) {
+        let (Some(row), Ok(info)) = (lib.row(), lib.reader.vault.info()) else {
+            return;
+        };
+        let removal = groups::entry_removal(row.in_recycle_bin, info.recycle_bin_enabled);
+        let text = groups::confirm_text("entry", removal);
+        self.delete(text, "Delete this entry?", Change::Delete(id));
+    }
+
+    /// Into the recycle bin at once (Undo and Restore bring it back), for good after a question.
+    fn delete(self: &Rc<Self>, text: Option<String>, question: &str, change: Change) {
+        match text {
+            None => self.change(change),
+            Some(text) => self.ask(question, &text, "Delete", |ui| ui.change(change)),
+        }
+    }
+
+    fn delete_group(self: &Rc<Self>, lib: &Library) {
+        let (Some(group), Ok(info)) = (lib.group(), lib.reader.vault.info()) else {
+            return;
+        };
+        match groups::group_removal(&lib.reader.all, &group.id, info.recycle_bin_enabled) {
+            Err(text) => self.say(text),
+            Ok(removal) => {
+                let what = "group and everything in it";
+                let text = groups::confirm_text(what, removal);
+                self.delete(text, "Delete this group?", Change::DeleteGroup(group.id.clone()));
+            }
+        }
+    }
+
+    fn empty_bin(self: &Rc<Self>, lib: &Library) {
+        let Ok(info) = lib.reader.vault.info() else { return };
+        match dbsettings::bin_items(&info, &lib.reader.all) {
+            Err(text) => self.say(text),
+            Ok(items) => self.ask(
+                "Empty the recycle bin?",
+                &dbsettings::empty_bin_text(items),
+                "Delete",
+                |ui| ui.change(Change::EmptyRecycleBin),
+            ),
+        }
+    }
+
+    fn move_entry(self: &Rc<Self>, lib: &Library, id: String) {
+        let Some(row) = lib.row() else { return };
+        let title = if row.in_recycle_bin {
+            "Restore to"
+        } else {
+            "Move to"
+        };
+        let targets = groups::move_targets(&lib.reader.all, &row.group_id);
+        self.pick_group(title, targets, move |ui, to| {
+            ui.change(Change::MoveEntry { id: id.clone(), to });
+        });
+    }
+
+    fn move_group(self: &Rc<Self>, lib: &Library) {
+        match dbsettings::can_move_group(lib.group()) {
+            Err(text) => self.say(text),
+            Ok(group) => {
+                let id = group.id.clone();
+                let targets = dbsettings::move_group_targets(&lib.reader.all, &id);
+                self.pick_group("Move Group to", targets, move |ui, to| {
+                    ui.change(Change::MoveGroup { id: id.clone(), to });
+                });
+            }
+        }
+    }
+
+    fn pick_group(
+        self: &Rc<Self>,
+        title: &str,
+        targets: Vec<(String, String)>,
+        then: impl Fn(&Rc<Self>, String) + 'static,
+    ) {
+        if targets.is_empty() {
+            self.say("There is no other group.");
+            return;
+        }
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let list = gtk::ListBox::new();
+        list.add_css_class("sidebar");
+        for (_, name) in &targets {
+            let text = label(name, "body");
+            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            pad(&text, 9);
+            list.append(&text);
+        }
+        list.select_row(list.row_at_index(0).as_ref());
+        page.append(&scroll(&list));
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        pad(&bar, 12);
+        bar.set_halign(gtk::Align::End);
+        let cancel = gtk::Button::with_label("Cancel");
+        let ok = gtk::Button::with_label(if title.starts_with("Restore") {
+            "Restore"
+        } else {
+            "Move"
+        });
+        ok.add_css_class("suggested-action");
+        bar.append(&cancel);
+        bar.append(&ok);
+        page.append(&bar);
+        let win = self.dialog(title, (380, 440), &page);
+        let button = ok.downgrade();
+        list.connect_row_activated(move |_, _| {
+            if let Some(b) = button.upgrade() {
+                b.emit_clicked();
+            }
+        });
+        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
+        cancel.connect_clicked(move |_| {
+            if let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) {
+                ui.close_dialog(&win);
+            }
+        });
+        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
+        ok.connect_clicked(move |_| {
+            let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) else {
+                return;
+            };
+            let target = list
+                .selected_row()
+                .and_then(|r| targets.get(usize::try_from(r.index()).ok()?));
+            if let Some((id, _)) = target {
+                ui.close_dialog(&win);
+                then(&ui, id.clone());
+            }
+        });
+    }
+
+    pub(super) fn apply_theme(&self) {
+        let Some(settings) = gtk::Settings::default() else {
+            return;
+        };
+        match self.settings.borrow().theme {
+            "dark" => settings.set_gtk_application_prefer_dark_theme(true),
+            "light" => settings.set_gtk_application_prefer_dark_theme(false),
+            _ => match self.system_dark.get() {
+                Some(dark) => settings.set_gtk_application_prefer_dark_theme(dark),
+                None => settings.reset_property("gtk-application-prefer-dark-theme"),
+            },
+        }
+    }
+
+    /// Follow the dark setting of the desktop. GTK alone does not see it; the desktop portal
+    /// tells it, now and when it changes. Without a portal the theme stays as GTK has it.
+    pub(super) fn follow_system_theme(self: &Rc<Self>) {
+        const SPACE: &str = "org.freedesktop.appearance";
+        const KEY: &str = "color-scheme";
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let portal = gio::DBusProxy::for_bus_future(
+                gio::BusType::Session,
+                gio::DBusProxyFlags::DO_NOT_AUTO_START_AT_CONSTRUCTION,
+                None,
+                "org.freedesktop.portal.Desktop",
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings",
+            )
+            .await;
+            let Ok(portal) = portal else { return };
+            let now = portal
+                .call_future(
+                    "Read",
+                    Some(&(SPACE, KEY).to_variant()),
+                    gio::DBusCallFlags::NONE,
+                    2_000,
+                )
+                .await;
+            let Some(ui) = weak.upgrade() else { return };
+            if let Ok(value) = now {
+                ui.system_theme(&value.child_value(0));
+            }
+            let changed = Rc::downgrade(&ui);
+            portal.connect_local("g-signal", false, move |values| {
+                let name = values.get(2)?.get::<String>().ok()?;
+                let args = values.get(3)?.get::<glib::Variant>().ok()?;
+                if name == "SettingChanged"
+                    && args.n_children() == 3
+                    && args.child_value(0).str() == Some(SPACE)
+                    && args.child_value(1).str() == Some(KEY)
+                {
+                    changed.upgrade()?.system_theme(&args.child_value(2));
+                }
+                None
+            });
+            ui.portal.replace(Some(portal));
+        });
+    }
+
+    fn system_theme(&self, value: &glib::Variant) {
+        self.system_dark.set(prefers_dark(value));
+        self.apply_theme();
+    }
+
+    pub(super) fn preferences(self: &Rc<Self>) {
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        pad(&form, 20);
+        let saved = label("", "error");
+        let drop_down = |title: &str, names: Vec<String>, at: usize| {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let text = label(title, "body");
+            text.set_hexpand(true);
+            line.append(&text);
+            let names: Vec<_> = names.iter().map(String::as_str).collect();
+            let list = gtk::DropDown::from_strings(&names);
+            list.set_selected(at as u32);
+            line.append(&list);
+            form.append(&line);
+            list
+        };
+        let (idle, clip, theme, remember) = {
+            let s = self.settings.borrow();
+            let idle = s.idle;
+            let mut minutes = settings::IDLE.to_vec();
+            minutes.extend(idle.filter(|n| !settings::IDLE.contains(n)));
+            minutes.sort_unstable();
+            let mut seconds = settings::CLIPBOARD.to_vec();
+            if !seconds.contains(&s.clipboard) {
+                seconds.push(s.clipboard);
+                seconds.sort_unstable();
+            }
+            let mut names: Vec<_> = minutes
+                .iter()
+                .map(|n| format!("{n} minute{}", if *n == 1 { "" } else { "s" }))
+                .collect();
+            names.push("Never".into());
+            let at = idle.map_or(minutes.len(), |n| {
+                minutes.iter().position(|m| *m == n).unwrap_or(0)
+            });
+            let a = drop_down("Lock when not used for", names, at);
+            let b = drop_down(
+                "Clear the clipboard after",
+                seconds.iter().map(|n| format!("{n} seconds")).collect(),
+                seconds.iter().position(|n| *n == s.clipboard).unwrap_or(0),
+            );
+            let c = drop_down(
+                "Appearance",
+                settings::THEMES.iter().map(|t| t.1.to_owned()).collect(),
+                settings::THEMES.iter().position(|t| t.0 == s.theme).unwrap_or(0),
+            );
+            let d = gtk::CheckButton::with_label("Remember recent files");
+            d.set_active(s.remember);
+            form.append(&d);
+            ((a, minutes), (b, seconds), c, d)
+        };
+        let note = label(
+            "The app always locks with the screen, on sleep and when you switch users.",
+            "dim-label",
+        );
+        note.set_wrap(true);
+        note.set_max_width_chars(44);
+        form.append(&note);
+        form.append(&saved);
+        let update = {
+            let ui = Rc::downgrade(self);
+            let (idle, clip, theme, remember) = (idle.clone(), clip.clone(), theme.clone(), remember.clone());
+            Rc::new(move || {
+                let Some(ui) = ui.upgrade() else { return };
+                let kept = {
+                    let mut s = ui.settings.borrow_mut();
+                    s.idle = idle.1.get(idle.0.selected() as usize).copied();
+                    if let Some(n) = clip.1.get(clip.0.selected() as usize) {
+                        s.clipboard = *n;
+                    }
+                    if let Some(t) = settings::THEMES.get(theme.selected() as usize) {
+                        s.theme = t.0;
+                    }
+                    s.remember = remember.is_active();
+                    s.save()
+                };
+                saved.set_text(if kept {
+                    ""
+                } else {
+                    "Could not save the preferences. They count until you quit."
+                });
+                ui.apply_theme();
+                if ui.library.borrow().is_none() && ui.pending.borrow().is_none() {
+                    ui.show_form("");
+                }
+            })
+        };
+        for list in [&idle.0, &clip.0, &theme] {
+            let update = update.clone();
+            list.connect_selected_notify(move |_| update());
+        }
+        remember.connect_toggled(move |_| update());
+        self.dialog("Preferences", (460, 280), &form);
+    }
+
+    fn shortcuts(self: &Rc<Self>) {
+        let grid = gtk::Grid::builder().column_spacing(24).row_spacing(8).build();
+        pad(&grid, 20);
+        let shown = ACTIONS.iter().filter(|a| !a.1.is_empty());
+        for (row, (_, keys, text)) in shown.enumerate() {
+            let name = gtk::accelerator_parse(*keys)
+                .map(|(key, mods)| gtk::accelerator_get_label(key, mods).to_string())
+                .unwrap_or_default();
+            grid.attach(&label(&name, "heading"), 0, row as i32, 1, 1);
+            grid.attach(&label(text, "body"), 1, row as i32, 1, 1);
+        }
+        self.dialog("Keyboard Shortcuts", (460, 560), &scroll(&grid));
+    }
+
+    /// The databases opened last, below the unlock form.
+    pub(super) fn recent_files(self: &Rc<Self>, card: &gtk::Box) {
+        let current = self.path.borrow().clone();
+        let recent: Vec<_> = self
+            .settings
+            .borrow()
+            .recent
+            .iter()
+            .filter(|p| Some(*p) != current.as_ref())
+            .take(5)
+            .cloned()
+            .collect();
+        if recent.is_empty() {
+            return;
+        }
+        card.append(&label("RECENT FILES", "eyebrow"));
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        for path in recent {
+            let text = label(&basename(&path), "body");
+            text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+            text.set_max_width_chars(34);
+            let button = gtk::Button::builder().child(&text).has_frame(false).build();
+            button.set_tooltip_text(path.to_str());
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(ui) = weak.upgrade() {
+                    ui.open(path.clone());
+                }
+            });
+            list.append(&button);
+        }
+        card.append(&list);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_color_scheme_is_read_through_its_wrappers() {
+        for (value, dark) in [(0u32, None), (1, Some(true)), (2, Some(false)), (9, None)] {
+            let plain = value.to_variant();
+            let once = glib::Variant::from_variant(&plain);
+            assert_eq!(prefers_dark(&plain), dark);
+            assert_eq!(prefers_dark(&glib::Variant::from_variant(&once)), dark);
+        }
+        assert_eq!(prefers_dark(&"dark".to_variant()), None);
+    }
+}

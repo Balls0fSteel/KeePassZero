@@ -1,4 +1,7 @@
-use kpz_ffi::{CancelToken, Credentials, EntrySummary, GroupInfo, SecretBytes, Vault};
+use crate::hwkey;
+use kpz_ffi::{
+    CancelToken, Credentials, EntrySummary, GroupInfo, SecretBytes, Vault, VaultError, YubiKeyOtp,
+};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -9,13 +12,17 @@ const KEY_LIMIT: u64 = 16 << 20;
 const READ_ERROR: &str = "Cannot read the database. Check access, size and offline availability.";
 const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
 const UNLOCK_ERROR: &str = "Cannot unlock. Check your password, key file and database.";
+const KEYED_ERROR: &str = "Cannot unlock. Check your password, key file, hardware key and its slot.";
 
 pub struct Reader {
     pub(crate) watch: Option<kpz_ffi::desktop::sync::Watch>,
     pub notice: Option<&'static str>,
     pub source: Source,
     pub vault: Arc<Vault>,
+    /// Without the recycle bin.
     pub groups: Vec<GroupInfo>,
+    /// Every group, the recycle bin and what is in it too.
+    pub all: Vec<GroupInfo>,
     pub entries: Vec<EntrySummary>,
 }
 
@@ -60,6 +67,18 @@ impl Reader {
         password: SecretBytes,
         token: Arc<CancelToken>,
     ) -> Result<Self, &'static str> {
+        Self::open_keyed(path, key, password, None, token)
+    }
+
+    /// `open`, for a database that also needs this hardware key. The wait for a touch ends
+    /// with the key's own `cancel`.
+    pub fn open_keyed(
+        path: &Path,
+        key: Option<&Path>,
+        password: SecretBytes,
+        device: Option<Arc<YubiKeyOtp>>,
+        token: Arc<CancelToken>,
+    ) -> Result<Self, &'static str> {
         if token.is_cancelled() || !path.is_file() {
             return Err(READ_ERROR);
         }
@@ -69,13 +88,19 @@ impl Reader {
         let loaded = kpz_store::load_bounded(&path, DB_LIMIT).map_err(|_| READ_ERROR)?;
         check_cost(&loaded.bytes)?;
         let key_file = key.map(read_key).transpose()?;
-        let password = (!password.is_empty() || key_file.is_none()).then_some(password);
-        let vault = Vault::open(
-            loaded.bytes,
-            Credentials { password, key_file },
-            Some(token.clone()),
-        )
-        .map_err(|_| UNLOCK_ERROR)?;
+        let password = (!password.is_empty() || (key_file.is_none() && device.is_none())).then_some(password);
+        let credentials = Credentials { password, key_file };
+        let vault = match device {
+            None => Vault::open(loaded.bytes, credentials, Some(token.clone())).map_err(|_| UNLOCK_ERROR)?,
+            Some(device) => {
+                Vault::open_with_hardware_key(loaded.bytes, credentials, device, Some(token.clone()))
+                    .map_err(|e| match e {
+                        VaultError::Unsupported => "A KDBX 3.1 database cannot use a hardware key.",
+                        VaultError::WrongKey => KEYED_ERROR,
+                        _ => hwkey::describe(&e).unwrap_or(UNLOCK_ERROR),
+                    })?
+            }
+        };
         if token.is_cancelled() {
             return Err(UNLOCK_ERROR);
         }
@@ -97,9 +122,11 @@ impl Reader {
             source,
             vault,
             groups: Vec::new(),
+            all: Vec::new(),
             entries: Vec::new(),
         };
-        reader.groups = reader.vault.groups().map_err(|_| UNLOCK_ERROR)?;
+        reader.all = reader.vault.groups().map_err(|_| UNLOCK_ERROR)?;
+        reader.groups = reader.all.clone();
         reader.groups.retain(|g| !g.in_recycle_bin && !g.is_recycle_bin);
         reader.entries = reader
             .vault

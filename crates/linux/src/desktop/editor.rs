@@ -1,9 +1,38 @@
 use super::*;
-use crate::saving::{Change, Failure, Write};
-use kpz_ffi::{
-    EntryEdit, SecretString,
-    desktop::{FIELDS, same_fields},
-};
+use crate::saving::{Change, Write};
+use kpz_ffi::desktop::{FIELDS, fields, passgen as strength};
+use kpz_ffi::{EntryDetail, EntryEdit, FieldInfo, SecretString, Vault};
+use passgen::{inner, message, show_button};
+use zeroize::Zeroizing;
+
+/// What still fits a single-line box, which cuts longer texts.
+const LINE_LIMIT: usize = 60000;
+
+fn needs_lines(text: &str) -> bool {
+    text.len() > LINE_LIMIT || text.contains(['\n', '\r'])
+}
+
+fn all_text(buffer: &gtk::TextBuffer) -> String {
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), true)
+        .to_string()
+}
+
+/// A box for several lines.
+fn lines(text: &str) -> (gtk::ScrolledWindow, gtk::TextBuffer) {
+    let view = gtk::TextView::new();
+    view.set_wrap_mode(gtk::WrapMode::WordChar);
+    view.set_accepts_tab(false);
+    view.set_left_margin(8);
+    view.set_right_margin(8);
+    view.set_top_margin(6);
+    let buffer = view.buffer();
+    buffer.set_enable_undo(false);
+    buffer.set_text(text);
+    let pane = scroll(&view);
+    pane.set_min_content_height(100);
+    (pane, buffer)
+}
 
 enum Input {
     Plain(gtk::Entry),
@@ -15,12 +44,19 @@ struct Field {
     name: &'static str,
     original: String,
     input: Input,
+    generate: Option<gtk::Button>,
 }
 
 impl Field {
     fn new(form: &gtk::Box, name: &'static str, original: String, secret: bool, existing: bool) -> Self {
-        let caption = label(if name == "UserName" { "Username" } else { name }, "heading");
+        let title = match name {
+            "UserName" => "Username",
+            "URL" => "Website",
+            name => name,
+        };
+        let caption = label(title, "heading");
         form.append(&caption);
+        let mut generate = None;
         let input = if secret {
             let entry = gtk::PasswordEntry::new();
             entry.set_placeholder_text(Some(if existing {
@@ -28,7 +64,16 @@ impl Field {
             } else {
                 "Enter a value"
             }));
-            form.append(&entry);
+            entry.set_hexpand(true);
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            line.append(&entry);
+            line.append(&show_button(&entry, "the value"));
+            if name == "Password" {
+                let button = gtk::Button::with_label("Generate…");
+                line.append(&button);
+                generate = Some(button);
+            }
+            form.append(&line);
             let clear = gtk::CheckButton::with_label("Clear existing value");
             clear.set_visible(existing);
             let weak = entry.downgrade();
@@ -37,16 +82,13 @@ impl Field {
                     e.set_sensitive(!c.is_active());
                 }
             });
+            if name == "Password" {
+                form.append(&rate(&entry, &clear, existing));
+            }
             form.append(&clear);
             Input::Secret(entry, clear)
-        } else if name == "Notes" || original.len() > 60000 || original.contains(['\n', '\r']) {
-            let view = gtk::TextView::new();
-            view.set_wrap_mode(gtk::WrapMode::WordChar);
-            let buffer = view.buffer();
-            buffer.set_enable_undo(false);
-            buffer.set_text(&original);
-            let pane = scroll(&view);
-            pane.set_min_content_height(100);
+        } else if name == "Notes" || needs_lines(&original) {
+            let (pane, buffer) = lines(&original);
             form.append(&pane);
             Input::Notes(buffer)
         } else {
@@ -60,6 +102,7 @@ impl Field {
             name,
             original,
             input,
+            generate,
         }
     }
 
@@ -72,9 +115,7 @@ impl Field {
                 }
                 return (!entry.text().is_empty()).then(|| entry.text().to_string());
             }
-            Input::Notes(buffer) => buffer
-                .text(&buffer.start_iter(), &buffer.end_iter(), true)
-                .to_string(),
+            Input::Notes(buffer) => all_text(buffer),
         };
         (value != self.original).then_some(value)
     }
@@ -88,27 +129,491 @@ impl Field {
     }
 }
 
+/// The line under the password box: how strong what is typed is.
+fn rate(entry: &gtk::PasswordEntry, clear: &gtk::CheckButton, existing: bool) -> gtk::Label {
+    let text = message("dim-label");
+    let show = {
+        let (entry, clear, text) = (entry.downgrade(), clear.downgrade(), text.downgrade());
+        move || {
+            let (Some(entry), Some(clear), Some(text)) = (entry.upgrade(), clear.upgrade(), text.upgrade())
+            else {
+                return;
+            };
+            let typed = entry.text();
+            text.set_text(&if clear.is_active() {
+                "Saving removes the password.".to_owned()
+            } else if typed.is_empty() {
+                strength::empty_text(existing).to_owned()
+            } else {
+                strength::strength_text(&kpz_ffi::estimate_strength(SecretBytes::new(
+                    typed.as_bytes().to_vec(),
+                )))
+            });
+        }
+    };
+    show();
+    let again = show.clone();
+    entry.connect_changed(move |_| again());
+    clear.connect_toggled(move |_| show());
+    text
+}
+
+/// The local calendar day of a time.
+fn day(at: &glib::DateTime) -> String {
+    format!("{:04}-{:02}-{:02}", at.year(), at.month(), at.day_of_month())
+}
+
+/// The last second of a typed day, in local time.
+fn end_of(text: &str) -> Option<glib::DateTime> {
+    let mut parts = text.trim().split('-').map(|p| {
+        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse::<i32>().ok())
+            .flatten()
+    });
+    let date = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() || date.0 < 1000 {
+        return None;
+    }
+    glib::DateTime::from_local(date.0, date.1, date.2, 23, 59, 59.).ok()
+}
+
+struct Expiry {
+    on: gtk::CheckButton,
+    date: gtk::Entry,
+    /// The stored time and the day shown for it. An untouched day keeps the time.
+    stored: Option<(i64, String)>,
+    /// A stored time that no calendar shows stays as it is.
+    fixed: bool,
+}
+
+impl Expiry {
+    fn new(form: &gtk::Box, stored: Option<i64>) -> Self {
+        form.append(&label("Expiry", "heading"));
+        let shown = stored.and_then(|t| Some((t, day(&glib::DateTime::from_unix_local(t).ok()?))));
+        let fixed = stored.is_some() && shown.is_none();
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let on = gtk::CheckButton::with_label("Expires on");
+        on.set_active(stored.is_some());
+        let date = gtk::Entry::builder()
+            .placeholder_text("YYYY-MM-DD")
+            .width_chars(11)
+            .max_width_chars(11)
+            .build();
+        date.set_enable_undo(false);
+        if let Some((_, text)) = &shown {
+            date.set_text(text);
+        }
+        date.set_sensitive(on.is_active());
+        let weak = date.downgrade();
+        on.connect_toggled(move |on| {
+            let Some(date) = weak.upgrade() else { return };
+            date.set_sensitive(on.is_active());
+            if on.is_active()
+                && date.text().is_empty()
+                && let Ok(year) = glib::DateTime::now_local().and_then(|now| now.add_years(1))
+            {
+                date.set_text(&day(&year));
+            }
+        });
+        let calendar = gtk::Calendar::new();
+        let choose = {
+            let (on, date) = (on.downgrade(), date.downgrade());
+            move |at: &glib::DateTime| {
+                if let (Some(on), Some(date)) = (on.upgrade(), date.upgrade()) {
+                    date.set_text(&day(at));
+                    on.set_active(true);
+                }
+            }
+        };
+        let popover = gtk::Popover::builder().child(&calendar).build();
+        let (pick, text, shows) = (choose.clone(), date.downgrade(), popover.downgrade());
+        calendar.connect_day_selected(move |calendar| {
+            // Opening the calendar moves it to the typed day, which is no choice.
+            if shows.upgrade().is_some_and(|p| p.is_visible()) {
+                pick(&calendar.date());
+            }
+        });
+        let weak = calendar.downgrade();
+        let button = gtk::MenuButton::builder()
+            .icon_name("x-office-calendar-symbolic")
+            .popover(&popover)
+            .build();
+        button.set_tooltip_text(Some("Choose a day"));
+        button.set_create_popup_func(move |_| {
+            if let (Some(calendar), Some(date)) = (weak.upgrade(), text.upgrade())
+                && let Some(at) = end_of(&date.text())
+            {
+                calendar.select_day(&at);
+            }
+        });
+        line.append(&on);
+        line.append(&date);
+        line.append(&button);
+        form.append(&line);
+        let quick = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        for (title, days) in [("In 30 Days", 30), ("In 90 Days", 90), ("In 1 Year", 0)] {
+            let b = gtk::Button::with_label(title);
+            let choose = choose.clone();
+            b.connect_clicked(move |_| {
+                let at = glib::DateTime::now_local().and_then(|now| {
+                    if days == 0 {
+                        now.add_years(1)
+                    } else {
+                        now.add_days(days)
+                    }
+                });
+                if let Ok(at) = at {
+                    choose(&at);
+                }
+            });
+            quick.append(&b);
+        }
+        form.append(&quick);
+        if fixed {
+            line.set_sensitive(false);
+            quick.set_sensitive(false);
+            let note = message("dim-label");
+            note.set_text("The stored date cannot be shown here. It stays as it is.");
+            form.append(&note);
+        }
+        Self {
+            on,
+            date,
+            stored: shown,
+            fixed,
+        }
+    }
+
+    fn edit(&self) -> std::result::Result<Option<EntryEdit>, &'static str> {
+        let text = self.date.text();
+        let expires_at = match (&self.stored, self.on.is_active()) {
+            _ if self.fixed => return Ok(None),
+            (None, false) => return Ok(None),
+            (Some((_, shown)), true) if shown == text.trim() => return Ok(None),
+            (_, false) => None,
+            (_, true) => Some(
+                end_of(&text)
+                    .ok_or("Enter the expiry date as YYYY-MM-DD.")?
+                    .to_unix(),
+            ),
+        };
+        Ok(Some(EntryEdit::SetExpiry { expires_at }))
+    }
+}
+
+/// One custom field in the form.
+struct Row {
+    /// The stored field this row started as.
+    from: Option<String>,
+    /// The stored value is a secret and shows only on request.
+    hidden: bool,
+    frame: gtk::Box,
+    name: gtk::Entry,
+    protect: gtk::CheckButton,
+    remove: gtk::Button,
+    line: gtk::PasswordEntry,
+    show: gtk::ToggleButton,
+    /// Instead of `line` for a value of several lines.
+    pane: gtk::ScrolledWindow,
+    buffer: gtk::TextBuffer,
+    /// The secret value once it was shown.
+    loaded: RefCell<Option<Zeroizing<String>>>,
+}
+
+impl Row {
+    fn new(field: Option<fields::Custom>) -> Rc<Self> {
+        let hidden = field.as_ref().is_some_and(|f| f.value.is_none());
+        let protected = field.as_ref().is_some_and(|f| f.protected);
+        let frame = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        frame.set_margin_bottom(8);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let name = gtk::Entry::builder()
+            .placeholder_text("Field name")
+            .hexpand(true)
+            .build();
+        name.set_enable_undo(false);
+        let protect = gtk::CheckButton::with_label("Protected");
+        protect.set_active(protected);
+        protect.set_tooltip_text(Some("Hide the value like a password"));
+        let remove = gtk::Button::from_icon_name("user-trash-symbolic");
+        remove.set_tooltip_text(Some("Remove field"));
+        top.append(&name);
+        top.append(&protect);
+        top.append(&remove);
+        frame.append(&top);
+        let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let line = gtk::PasswordEntry::new();
+        line.set_hexpand(true);
+        line.set_placeholder_text(Some(if hidden {
+            "Leave blank to keep the current value"
+        } else {
+            "Value"
+        }));
+        let show = show_button(&line, "the field");
+        let (pane, buffer) = lines("");
+        pane.set_visible(false);
+        pane.set_hexpand(true);
+        bottom.append(&line);
+        bottom.append(&pane);
+        bottom.append(&show);
+        frame.append(&bottom);
+        let row = Rc::new(Self {
+            from: field.as_ref().and_then(|f| f.from.clone()),
+            hidden,
+            frame,
+            name,
+            protect,
+            remove,
+            line,
+            show,
+            pane,
+            buffer,
+            loaded: RefCell::default(),
+        });
+        row.set_visible_text(!hidden && !protected);
+        if let Some(field) = &field {
+            row.name.set_text(&field.name);
+            if let Some(value) = &field.value {
+                row.set(value);
+            }
+        }
+        row
+    }
+
+    fn set_visible_text(&self, on: bool) {
+        if let Some(text) = inner(&self.line) {
+            text.set_visibility(on);
+        }
+    }
+
+    fn set(&self, value: &str) {
+        let several = needs_lines(value);
+        if several {
+            self.buffer.set_text(value);
+            self.line.set_text("");
+        } else {
+            self.line.set_text(value);
+        }
+        self.pane.set_visible(several);
+        self.line.set_visible(!several);
+        self.show.set_visible(!several);
+    }
+
+    fn typed(&self) -> Zeroizing<String> {
+        Zeroizing::new(if self.pane.get_visible() {
+            all_text(&self.buffer)
+        } else {
+            self.line.text().to_string()
+        })
+    }
+
+    /// `true` while the stored secret was neither shown nor replaced.
+    fn kept(&self) -> bool {
+        self.hidden && self.loaded.borrow().is_none() && self.typed().is_empty()
+    }
+
+    /// `None`: the stored secret stays as it is.
+    fn value(&self) -> Option<Zeroizing<String>> {
+        let typed = self.typed();
+        let same = self.loaded.borrow().as_ref() == Some(&typed);
+        (!self.kept() && !same).then_some(typed)
+    }
+
+    /// Put the stored secret in the box, to look at it or change it.
+    fn load(&self, vault: &Vault, id: &str) -> bool {
+        if !self.kept() {
+            return true;
+        }
+        let Some(value) = self.from.as_ref().and_then(|name| reveal(vault, id, name)) else {
+            return false;
+        };
+        self.set(&value);
+        self.loaded.replace(Some(value));
+        true
+    }
+
+    fn wipe(&self) {
+        shell::wipe(self.frame.upcast_ref());
+        self.loaded.take();
+    }
+}
+
+fn reveal(vault: &Vault, id: &str, name: &str) -> Option<Zeroizing<String>> {
+    let bytes = Zeroizing::new(vault.reveal(id.into(), name.into()).ok()?);
+    std::str::from_utf8(&bytes)
+        .ok()
+        .map(|s| Zeroizing::new(s.to_owned()))
+}
+
+/// The parts of the form that only entries have.
+struct Extra {
+    tags: gtk::Entry,
+    stored_tags: Vec<String>,
+    /// The tags as the box showed them at first.
+    shown_tags: String,
+    /// Holds the rarely used parts. A closed expander keeps it out of the window.
+    more: gtk::Box,
+    expiry: Expiry,
+    list: gtk::Box,
+    add: gtk::Button,
+    rows: RefCell<Vec<Rc<Row>>>,
+    stored: Vec<FieldInfo>,
+}
+
+impl Extra {
+    fn new(form: &gtk::Box, entry: Option<&EntryDetail>) -> Self {
+        form.append(&label("Tags", "heading"));
+        let stored_tags = entry.map(|e| e.tags.clone()).unwrap_or_default();
+        let tags = gtk::Entry::builder()
+            .placeholder_text("Separate tags with commas")
+            .build();
+        tags.set_enable_undo(false);
+        tags.set_text(&fields::tags_text(&stored_tags));
+        form.append(&tags);
+        let more = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        more.set_margin_top(8);
+        let expires = entry.and_then(|e| e.expires_at);
+        let expiry = Expiry::new(&more, expires);
+        more.append(&label("Custom fields", "heading"));
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        more.append(&list);
+        let add = gtk::Button::with_label("Add Field");
+        add.set_halign(gtk::Align::Start);
+        more.append(&add);
+        let stored = entry.map(|e| e.fields.clone()).unwrap_or_default();
+        let custom = fields::Custom::list(&stored);
+        let expander = gtk::Expander::builder()
+            .label("Expiry and custom fields")
+            .child(&more)
+            .expanded(expires.is_some() || !custom.is_empty())
+            .build();
+        form.append(&expander);
+        let rows: Vec<_> = custom.into_iter().map(|f| Row::new(Some(f))).collect();
+        for row in &rows {
+            list.append(&row.frame);
+        }
+        Self {
+            shown_tags: tags.text().to_string(),
+            tags,
+            stored_tags,
+            more,
+            expiry,
+            list,
+            add,
+            rows: RefCell::new(rows),
+            stored,
+        }
+    }
+
+    /// The edits, and the first thing that is wrong. What is wrong is left out, but a custom
+    /// field keeps its value under another name, so that a draft has everything typed.
+    fn edits(&self, vault: &Vault, id: Option<&str>) -> (Vec<EntryEdit>, Option<&'static str>) {
+        let mut problem = None;
+        let mut edits = Vec::new();
+        match self.custom(vault, id, &mut problem) {
+            Ok(list) => edits.extend(list),
+            Err(text) => problem = problem.or(Some(text)),
+        }
+        let tags = self.tags.text();
+        let tags = if tags == self.shown_tags {
+            Ok(None)
+        } else {
+            fields::tag_edit(&self.stored_tags, &tags)
+        };
+        for edit in [tags, self.expiry.edit()] {
+            match edit {
+                Ok(edit) => edits.extend(edit),
+                Err(text) => problem = problem.or(Some(text)),
+            }
+        }
+        (edits, problem)
+    }
+
+    fn custom(
+        &self,
+        vault: &Vault,
+        id: Option<&str>,
+        problem: &mut Option<&'static str>,
+    ) -> std::result::Result<Vec<EntryEdit>, &'static str> {
+        let rows = self.rows.borrow();
+        let typed: Vec<_> = rows.iter().map(|r| r.name.text().to_string()).collect();
+        let mut current: Vec<fields::Custom> = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let Some(raw) = typed.get(i) else { continue };
+            let mut value = row.value();
+            let empty = value.as_ref().is_some_and(|v| v.is_empty());
+            if row.from.is_none() && empty && raw.trim().is_empty() {
+                continue;
+            }
+            let others: Vec<_> = (typed.iter().enumerate())
+                .filter(|(n, _)| *n != i)
+                .map(|(_, name)| name.trim())
+                .collect();
+            let mut protected = row.protect.is_active();
+            // A name from another app stays, whatever we would say about it.
+            let name = if row.from.as_ref() == Some(raw) {
+                Ok(raw.clone())
+            } else {
+                fields::clean_name(raw, &others)
+            };
+            let mut name = name.unwrap_or_else(|text| {
+                problem.get_or_insert(text);
+                let base = row.from.clone().unwrap_or_else(|| "Unnamed field".into());
+                let taken = |n: &String| typed.contains(n) || current.iter().any(|c| &c.name == n);
+                (1..)
+                    .map(|n| {
+                        if n == 1 {
+                            base.clone()
+                        } else {
+                            format!("{base} {n}")
+                        }
+                    })
+                    .find(|n| !taken(n))
+                    .unwrap_or_default()
+            });
+            let stored = self.stored.iter().find(|f| Some(&f.name) == row.from.as_ref());
+            if let Some(stored) = stored
+                && value.is_none()
+                && (name != stored.name || protected != stored.protected)
+            {
+                // The value moves with the new name or protection.
+                value = id.and_then(|id| reveal(vault, id, &stored.name));
+                if value.is_none() {
+                    problem.get_or_insert("Cannot read a protected field to change it.");
+                    (name, protected) = (stored.name.clone(), stored.protected);
+                }
+            }
+            current.push(fields::Custom {
+                name,
+                value,
+                protected,
+                from: row.from.clone(),
+            });
+        }
+        fields::custom_edits(&self.stored, &current)
+    }
+}
+
 pub(super) struct Editor {
     pub(super) win: gtk::Window,
-    target: Target,
+    pub(super) target: Target,
     fields: Vec<Field>,
+    extra: Option<Extra>,
     upgrade: Option<gtk::CheckButton>,
-    status: gtk::Label,
-    saving: Cell<bool>,
-    stale: Cell<bool>,
-    prior: RefCell<Option<Arc<kpz_ffi::Vault>>>,
+    pub(super) status: gtk::Label,
+    pub(super) saving: Cell<bool>,
+    pub(super) stale: Cell<bool>,
+    pub(super) prior: RefCell<Option<Arc<kpz_ffi::Vault>>>,
 }
 
 impl Editor {
-    fn change(&self) -> Option<Change> {
+    /// What to save, and what is wrong with the rest. `lib` is the open database.
+    fn change(&self, lib: &Library) -> (Option<Change>, Option<&'static str>) {
         if matches!(self.target, Target::Group(_) | Target::NewGroup(_)) {
-            return self
-                .fields
-                .first()?
-                .change()
-                .map(|s| Change::Group(self.target.clone(), s));
+            let name = self.fields.first().and_then(Field::change);
+            return (name.map(|s| Change::Group(self.target.clone(), s)), None);
         }
-        let changes: Vec<_> = self
+        let mut changes: Vec<_> = self
             .fields
             .iter()
             .filter_map(|f| {
@@ -119,13 +624,93 @@ impl Editor {
                 })
             })
             .collect();
-        (!changes.is_empty()).then(|| Change::Fields(self.target.clone(), changes))
+        let mut problem = None;
+        if let Some(extra) = &self.extra {
+            // An entry that changed elsewhere has its draft based on the earlier state.
+            let prior = self.prior.borrow();
+            let vault = prior.as_ref().unwrap_or(&lib.reader.vault);
+            let (edits, text) = extra.edits(vault, self.entry_id());
+            changes.extend(edits);
+            problem = text;
+        }
+        let change = (!changes.is_empty()).then(|| Change::Fields(self.target.clone(), changes));
+        (change, problem)
+    }
+
+    fn entry_id(&self) -> Option<&str> {
+        match &self.target {
+            Target::Entry(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Show the stored secret of a custom field.
+    fn load(&self, ui: &Desktop, row: &Row) {
+        let lib = ui.library.borrow().clone();
+        let prior = self.prior.borrow();
+        let vault = prior.as_ref().or(lib.as_ref().map(|l| &l.reader.vault));
+        if let (Some(vault), Some(id)) = (vault, self.entry_id())
+            && !row.load(vault, id)
+        {
+            self.status.set_text("Cannot read this field.");
+        }
+    }
+
+    /// Put a generated password in the password box.
+    fn take_password(&self, password: &str) {
+        let field = self.fields.iter().find(|f| f.generate.is_some());
+        if let Some(Input::Secret(entry, clear)) = field.map(|f| &f.input) {
+            clear.set_active(false);
+            entry.set_text(password);
+            entry.grab_focus();
+            self.status.set_text("Password generated. Save to keep it.");
+        }
+    }
+
+    /// Make the controls of a custom field work.
+    fn connect_row(self: &Rc<Self>, ui: &Rc<Desktop>, row: &Rc<Row>) {
+        let weak = (Rc::downgrade(ui), Rc::downgrade(self), Rc::downgrade(row));
+        let get = move || Some((weak.0.upgrade()?, weak.1.upgrade()?, weak.2.upgrade()?));
+        let parts = get.clone();
+        row.show.connect_active_notify(move |show| {
+            if show.is_active()
+                && let Some((ui, editor, row)) = parts()
+            {
+                editor.load(&ui, &row);
+            }
+        });
+        let parts = get.clone();
+        row.protect.connect_toggled(move |protect| {
+            if let Some((ui, editor, row)) = parts() {
+                if !protect.is_active() {
+                    editor.load(&ui, &row);
+                }
+                row.set_visible_text(!protect.is_active());
+            }
+        });
+        row.remove.connect_clicked(move |_| {
+            if let Some((_, editor, row)) = get()
+                && let Some(extra) = &editor.extra
+            {
+                extra.rows.borrow_mut().retain(|r| !Rc::ptr_eq(r, &row));
+                extra.add.grab_focus();
+                extra.list.remove(&row.frame);
+                row.wipe();
+            }
+        });
     }
 
     fn close(&self) {
         gtk::prelude::GtkWindowExt::set_focus(&self.win, None::<&gtk::Widget>);
         for f in &self.fields {
             f.wipe();
+        }
+        if let Some(extra) = &self.extra {
+            extra.tags.set_text("");
+            shell::wipe(extra.more.upcast_ref());
+            for row in extra.rows.take() {
+                row.wipe();
+            }
         }
         self.win.destroy();
     }
@@ -161,93 +746,43 @@ impl Editor {
             self.status.set_text("Confirm the format upgrade first.");
             return;
         }
+        let Some(lib) = ui.library.borrow().clone() else {
+            return;
+        };
         let change = if delete {
             let Target::Entry(id) = &self.target else { return };
             Change::Delete(id.clone())
         } else {
-            let Some(change) = self.change() else {
+            let (change, problem) = self.change(&lib);
+            if let Some(text) = problem {
+                self.status.set_text(text);
+                return;
+            }
+            let Some(change) = change else {
                 self.status.set_text("Nothing changed.");
                 return;
             };
             change
         };
-        let Some(lib) = ui.library.borrow().clone() else {
+        if !lib.link.hold(&lib.reader.vault) {
+            self.status.set_text("Wait for the browser request to finish.");
             return;
-        };
+        }
         let Ok(write) = self.request(&lib, ui.root.clone(), change) else {
             ui.lock();
             ui.show_form(saving::ENCRYPT);
             return;
         };
-        ui.busy.set(true);
         self.saving.set(true);
-        self.status.set_text("Encrypting and verifying…");
+        self.status.set_text(shell::saving_text(&lib.reader.vault, None));
         gtk::prelude::GtkWindowExt::set_focus(&self.win, None::<&gtk::Widget>);
         self.win.set_sensitive(false);
-        let guard = self.win.application().map(|a| a.hold());
-        let job = gio::spawn_blocking(move || write.commit());
-        let weak = Rc::downgrade(ui);
-        let source = Rc::downgrade(&lib);
         let editor = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            let result = job.await.unwrap_or(Err(Failure::Lock(saving::KEPT)));
-            drop(guard);
-            let Some(ui) = weak.upgrade() else { return };
-            ui.busy.set(false);
-            // Lock, close or switching files always wins over a late result.
-            if ui.library.borrow().is_none() {
-                ui.notify_locked(match &result {
-                    Ok(saved) => saved.message,
-                    Err(Failure::Lock(text)) => text,
-                    Err(Failure::Retry(_)) => saving::LOST,
-                });
-                return;
-            }
-            let (Some(editor), Some(old), Some(win)) =
-                (editor.upgrade(), source.upgrade(), ui.window.upgrade())
-            else {
-                return;
-            };
-            if !ui.library.borrow().as_ref().is_some_and(|l| Rc::ptr_eq(l, &old)) {
-                return;
-            }
-            match result {
-                Ok(saved) => {
-                    ui.dismiss(&editor, false);
-                    for other in ui.editors.borrow().iter() {
-                        let same = match &other.target {
-                            Target::Entry(id) => {
-                                same_fields(&old.reader.vault, &saved.reader.vault, id)
-                                    && saved.reader.entries.iter().any(|e| &e.id == id)
-                            }
-                            Target::Group(id) => {
-                                old.reader.groups.iter().find(|g| &g.id == id).map(|g| &g.name)
-                                    == saved.reader.groups.iter().find(|g| &g.id == id).map(|g| &g.name)
-                            }
-                            Target::New(id) | Target::NewGroup(id) => {
-                                saved.reader.groups.iter().any(|g| &g.id == id)
-                            }
-                        };
-                        if !same && !other.stale.replace(true) {
-                            // Even a remote deletion must leave a base for this draft.
-                            other.prior.replace(old.reader.vault.edit_snapshot().ok());
-                            other.status.set_text("Changed elsewhere. Close to keep a draft.");
-                        }
-                    }
-                    old.clear();
-                    let new = Library::show(&win, saved.reader, false);
-                    new.restore_selection(&old);
-                    if let Some(id) = saved.selected {
-                        new.select(&id);
-                    }
-                    new.status.set_text(saved.message);
-                    ui.library.replace(Some(new));
-                }
-                Err(Failure::Lock(message)) => {
-                    ui.lock();
-                    ui.show_form(message);
-                }
-                Err(Failure::Retry(message)) => {
+        ui.run_write(&lib, write, move |ui, outcome| {
+            let Some(editor) = editor.upgrade() else { return };
+            match outcome {
+                Ok(()) => ui.dismiss(&editor, false),
+                Err(message) => {
                     editor.saving.set(false);
                     editor.win.set_sensitive(true);
                     editor.status.set_text(message);
@@ -295,6 +830,7 @@ impl Desktop {
         let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
         pad(&form, 18);
         let mut fields = Vec::new();
+        let mut extra = None;
         if group {
             let name = if let Target::Group(id) = &target {
                 lib.reader
@@ -328,7 +864,13 @@ impl Desktop {
                     .as_ref()
                     .and_then(|e| e.fields.iter().find(|f| f.name == name));
                 let secret = name == "Password" || field.is_some_and(|f| f.sensitive);
-                let text = field.and_then(|f| f.value.clone()).unwrap_or_default();
+                // A new entry starts with the username of the database.
+                let text = if name == "UserName" && entry.is_none() {
+                    let settings = lib.reader.vault.database_settings();
+                    settings.map(|s| s.default_user_name).unwrap_or_default()
+                } else {
+                    field.and_then(|f| f.value.clone()).unwrap_or_default()
+                };
                 fields.push(Field::new(
                     &form,
                     name,
@@ -337,6 +879,7 @@ impl Desktop {
                     field.is_some_and(|f| f.has_value),
                 ));
             }
+            extra = Some(Extra::new(&form, entry.as_ref()));
         }
         if kpz_ffi::kdf_settings_weakness(info.kdf).is_some() {
             let weak = label("Weak key derivation settings. Saving preserves them.", "warning");
@@ -379,12 +922,44 @@ impl Desktop {
             win,
             target,
             fields,
+            extra,
             status,
             upgrade,
             saving: Cell::default(),
             stale: Cell::default(),
             prior: RefCell::default(),
         });
+        if let Some(extra) = &editor.extra {
+            for row in extra.rows.borrow().iter() {
+                editor.connect_row(self, row);
+            }
+            let (ui, weak) = (Rc::downgrade(self), Rc::downgrade(&editor));
+            extra.add.connect_clicked(move |_| {
+                if let (Some(ui), Some(editor)) = (ui.upgrade(), weak.upgrade())
+                    && let Some(extra) = &editor.extra
+                {
+                    let row = Row::new(None);
+                    editor.connect_row(&ui, &row);
+                    extra.list.append(&row.frame);
+                    row.name.grab_focus();
+                    extra.rows.borrow_mut().push(row);
+                }
+            });
+        }
+        if let Some(generate) = editor.fields.iter().find_map(|f| f.generate.as_ref()) {
+            let (ui, weak) = (Rc::downgrade(self), Rc::downgrade(&editor));
+            generate.connect_clicked(move |_| {
+                let (Some(ui), Some(editor)) = (ui.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                let weak = Rc::downgrade(&editor);
+                ui.generate_for(&editor.win, move |password| {
+                    if let Some(editor) = weak.upgrade() {
+                        editor.take_password(password);
+                    }
+                });
+            });
+        }
         let pair = (Rc::downgrade(self), Rc::downgrade(&editor));
         let resolve = move || Some((pair.0.upgrade()?, pair.1.upgrade()?));
         let get = resolve.clone();
@@ -469,7 +1044,7 @@ impl Desktop {
         let mut failed = false;
         for e in editors {
             if !e.saving.get()
-                && let Some(change) = e.change()
+                && let Some(change) = e.change(lib).0
             {
                 match e.request(lib, self.root.clone(), change) {
                     Ok(write) => drafts.push(write),
@@ -506,5 +1081,183 @@ impl Desktop {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::saving::tests::read;
+    use passgen::tests::{find, press, session, top, unlock, until};
+
+    fn save(ui: &Rc<Desktop>, editor: &Rc<Editor>) -> std::result::Result<(), &'static str> {
+        press(&editor.win, "Save")?;
+        assert!(ui.busy.get());
+        until(|| !ui.busy.get());
+        assert!(ui.editors.borrow().is_empty());
+        Ok(())
+    }
+
+    pub(in crate::desktop) fn exercise(app: &gtk::Application) -> std::result::Result<(), &'static str> {
+        let (s, ui) = session(app)?;
+        let open = |action: &str| {
+            ui.edit(action);
+            ui.editors.borrow().last().cloned().ok_or("no editor")
+        };
+        let stored = |id: &str| -> std::result::Result<_, &'static str> {
+            read(&s.db)?.vault.entry(id.into()).map_err(|_| "no entry")
+        };
+        let secret = |id: &str, name: &str| -> std::result::Result<_, &'static str> {
+            reveal(&read(&s.db)?.vault, id, name).ok_or("no value")
+        };
+        let row = |e: &Editor, at: usize| {
+            e.extra
+                .as_ref()
+                .and_then(|x| x.rows.borrow().get(at).cloned())
+                .ok_or("no row")
+        };
+        let password =
+            |e: &Editor| find::<gtk::PasswordEntry>(e.win.upcast_ref(), &|_| true).ok_or("no password");
+
+        // The password: shown on request, rated, generated.
+        let e = open("edit")?;
+        let id = e.entry_id().ok_or("no id")?.to_owned();
+        let extra = e.extra.as_ref().ok_or("no extra")?;
+        let entry = password(&e)?;
+        let hint =
+            |text: &str| find::<gtk::Label>(e.win.upcast_ref(), &|l| l.text().contains(text)).is_some();
+        assert!(hint(strength::empty_text(true)));
+        entry.set_text("abc");
+        assert!(hint("Strength: very weak"));
+        let show = find::<gtk::ToggleButton>(e.win.upcast_ref(), &|_| true).ok_or("no Show")?;
+        show.set_active(true);
+        assert!(inner(&entry).is_some_and(|t| t.is_visible() && t.property::<bool>("visibility")));
+        press(&e.win, "Generate…")?;
+        press(&top(&ui)?, "Use Password")?;
+        assert!(entry.text().chars().count() == 20 && hint("Strength: very strong"));
+
+        // Tags, custom fields and expiry.
+        extra.tags.set_text("work; New, work");
+        for (at, name, value, protect) in [(0, "Pin", "1234", false), (1, "Token", "made up", true)] {
+            extra.add.emit_clicked();
+            let row = row(&e, at)?;
+            row.name.set_text(name);
+            row.line.set_text(value);
+            row.protect.set_active(protect);
+        }
+        row(&e, 1)?.name.set_text("pin ");
+        row(&e, 0)?.name.set_text("pin");
+        press(&e.win, "Save")?;
+        assert!(!ui.busy.get() && e.status.text().contains("already has a field"));
+        row(&e, 0)?.name.set_text("Pin");
+        row(&e, 1)?.name.set_text("Token");
+        extra.expiry.on.set_active(true);
+        extra.expiry.date.set_text("2031-02-30");
+        press(&e.win, "Save")?;
+        assert!(!ui.busy.get() && e.status.text().contains("YYYY-MM-DD"));
+        extra.expiry.date.set_text("2031-02-28");
+        save(&ui, &e)?;
+        drop(e);
+        let entry = stored(&id)?;
+        assert!(entry.tags == ["work", "New"]);
+        let end = end_of("2031-02-28").ok_or("no date")?.to_unix();
+        assert!(entry.expires_at == Some(end));
+        let field = |e: &EntryDetail, name: &str| e.fields.iter().find(|f| f.name == name).cloned();
+        assert!(field(&entry, "Pin").is_some_and(|f| !f.protected && f.value.as_deref() == Some("1234")));
+        assert!(field(&entry, "Token").is_some_and(|f| f.protected));
+        assert!(secret(&id, "Token")?.as_str() == "made up");
+
+        // A hidden value stays hidden and unchanged, moves with a rename, and can be replaced.
+        let e = open("edit")?;
+        assert!(
+            e.change(ui.library.borrow().as_ref().ok_or("locked")?)
+                .0
+                .is_none()
+        );
+        let token = row(&e, 1)?;
+        assert!(token.hidden && token.line.text().is_empty());
+        token.show.set_active(true);
+        assert!(token.line.text() == "made up" && token.value().is_none());
+        token.show.set_active(false);
+        press(&e.win, "Save")?;
+        assert!(e.status.text() == "Nothing changed.");
+        token.name.set_text("Key code");
+        let pin = row(&e, 0)?;
+        pin.remove.emit_clicked();
+        assert!(pin.line.text().is_empty());
+        save(&ui, &e)?;
+        drop(e);
+        let entry = stored(&id)?;
+        assert!(field(&entry, "Pin").is_none() && field(&entry, "Token").is_none());
+        assert!(entry.expires_at == Some(end));
+        assert!(secret(&id, "Key code")?.as_str() == "made up");
+        let e = open("edit")?;
+        row(&e, 0)?.protect.set_active(false);
+        assert!(row(&e, 0)?.line.text() == "made up");
+        e.extra.as_ref().ok_or("no extra")?.expiry.on.set_active(false);
+        save(&ui, &e)?;
+        drop(e);
+        let entry = stored(&id)?;
+        assert!(entry.expires_at.is_none());
+        assert!(field(&entry, "Key code").is_some_and(|f| !f.protected && f.value.is_some()));
+
+        // Locking keeps everything typed in a draft, also under a name that cannot be saved.
+        let e = open("edit")?;
+        let extra = e.extra.as_ref().ok_or("no extra")?;
+        extra.tags.set_text("draft tag");
+        extra.expiry.on.set_active(true);
+        extra.expiry.date.set_text("2032-01-01");
+        extra.add.emit_clicked();
+        row(&e, 1)?.name.set_text("Title");
+        row(&e, 1)?.line.set_text("kept value");
+        let (typed, tags) = (row(&e, 1)?, extra.tags.clone());
+        let before = read(&s.db)?;
+        // Also with the rare parts folded away.
+        find::<gtk::Expander>(e.win.upcast_ref(), &|_| true)
+            .ok_or("no expander")?
+            .set_expanded(false);
+        ui.lock();
+        assert!(typed.line.text().is_empty() && tags.text().is_empty() && !e.win.is_visible());
+        until(|| ui.notice.upgrade().is_some_and(|n| n.text() == saving::DRAFT));
+        assert!(read(&s.db)?.source.identity == before.source.identity);
+        let copy = saving::copies(&s.root)?
+            .into_iter()
+            .find(|c| c.pending)
+            .ok_or("no draft")?;
+        let draft = read(&copy.path)?;
+        let entry = draft.vault.entry(id.clone()).map_err(|_| "no entry")?;
+        assert!(entry.tags == ["draft tag"] && entry.expires_at.is_some());
+        assert!(field(&entry, "Unnamed field").is_some_and(|f| f.value.as_deref() == Some("kept value")));
+
+        // The rare parts are there for a new entry, too.
+        unlock(&ui)?;
+        let e = open("new")?;
+        assert!(
+            e.change(ui.library.borrow().as_ref().ok_or("locked")?)
+                .0
+                .is_none()
+        );
+        password(&e)?.set_text("new");
+        save(&ui, &e)?;
+        ui.window.upgrade().ok_or("no window")?.close();
+        Ok(())
+    }
+
+    #[test]
+    fn days_are_read_strictly() {
+        for bad in [
+            "",
+            "2031",
+            "2031-13-01",
+            "2031-02-30",
+            "31-02-03",
+            "2031-1-1-1",
+            "+2031-1-1",
+            "a-b-c",
+        ] {
+            assert!(end_of(bad).is_none());
+        }
+        let end = end_of(" 2031-02-03 ");
+        assert!(end.is_some_and(|d| day(&d) == "2031-02-03" && d.hour() == 23 && d.minute() == 59));
     }
 }

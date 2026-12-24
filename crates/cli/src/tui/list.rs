@@ -117,7 +117,10 @@ impl App {
                 .map(|v| Item {
                     index: v.index,
                     time: v.entry.modified,
-                    ..Item::new(id, history::row_text(&v.entry))
+                    ..Item::new(
+                        id,
+                        history::row_text(&v.entry, &history::time_text(v.entry.modified)),
+                    )
                 })
                 .collect(),
             Kind::Attachments(id) => vault
@@ -245,14 +248,14 @@ impl App {
                 let index = item.index;
                 self.propose(
                     Change::RestoreHistory { id, index },
-                    [history::confirm_restore(item.time).as_str()],
+                    [history::confirm_restore(&history::time_text(item.time)).as_str()],
                 );
             }
             (Kind::History(id), Char('d'), Some(item)) => {
                 let index = item.index;
                 self.propose(
                     Change::DeleteHistory { id, index },
-                    [history::confirm_delete(item.time).as_str()],
+                    [history::confirm_delete(&history::time_text(item.time)).as_str()],
                 );
             }
             (Kind::MoveEntry(id), Enter, Some(item)) => {

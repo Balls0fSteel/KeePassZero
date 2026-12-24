@@ -24,11 +24,12 @@
 //!
 //! Nothing here logs; no message carries a URL, user name, title or path.
 use super::browser::{Binding, BrowserEvent, PipeServer, ServerConfig, VaultProvider};
-use super::browser_gate::{self as rules, Candidate, Gate};
-use super::browser_manifest::{self as manifest, Browser, Registration};
+use super::browser_registry as registry;
 use super::dialog::{Template, wide};
 use super::form;
 use super::modal;
+use kpz_ffi::desktop::browser_gate::{self as rules, Candidate, Gate};
+use kpz_ffi::desktop::browser_manifest::{self as manifest, Browser, Registration};
 use kpz_ffi::{BrowserConsentKind, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -872,7 +873,7 @@ pub fn apply(
     replace: &dyn Fn() -> bool,
 ) -> Result<&'static str, &'static str> {
     let found =
-        manifest::registration(root, browser, dir).map_err(|_| "Cannot read the browser's registration.")?;
+        registry::registration(root, browser, dir).map_err(|_| "Cannot read the browser's registration.")?;
     match action {
         Action::Install => {
             if !proxy.is_file() {
@@ -881,7 +882,7 @@ pub fn apply(
             if matches!(found, Registration::Other(_)) && !replace() {
                 return Ok("Nothing was changed. The other program's registration was kept.");
             }
-            manifest::install(root, browser, proxy, dir).map_err(|_| "Cannot write the registration.")?;
+            registry::install(root, browser, proxy, dir).map_err(|_| "Cannot write the registration.")?;
             Ok("Installed. Restart the browser, then connect the extension.")
         }
         Action::Remove => match found {
@@ -890,7 +891,7 @@ pub fn apply(
             }
             Registration::None => Ok("It was not installed."),
             Registration::Ours => {
-                manifest::remove(root, browser, dir).map_err(|_| "Cannot remove the registration.")?;
+                registry::remove(root, browser, dir).map_err(|_| "Cannot remove the registration.")?;
                 Ok("Removed.")
             }
         },
@@ -919,7 +920,7 @@ pub fn integrate(owner: HWND) {
              It talks to this program only on this PC.\n\nNow:",
         );
         for b in Browser::ALL {
-            let found = manifest::registration(manifest::REGISTRY_ROOT, b, &dir);
+            let found = registry::registration(manifest::REGISTRY_ROOT, b, &dir);
             note.push_str(&format!("\n  {}: {}", b.title(), status_text(&found)));
         }
         if !manifest::EXTENSION_IDS_VERIFIED {
@@ -1503,24 +1504,24 @@ mod tests {
                     .starts_with("Installed")
             );
             assert_eq!(
-                manifest::registration(&root, b, &dir).unwrap(),
+                registry::registration(&root, b, &dir).unwrap(),
                 Registration::Ours
             );
-            assert_eq!(status_text(&manifest::registration(&root, b, &dir)), "installed");
+            assert_eq!(status_text(&registry::registration(&root, b, &dir)), "installed");
             assert_eq!(apply(&root, b, Action::Remove, &proxy, &dir, &no), Ok("Removed."));
             assert_eq!(
-                manifest::registration(&root, b, &dir).unwrap(),
+                registry::registration(&root, b, &dir).unwrap(),
                 Registration::None
             );
         }
         // Another program's registration (KeePassXC): kept unless the user says replace.
         let theirs = r"C:\Other\other.json";
-        manifest::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
-        assert!(status_text(&manifest::registration(&root, Browser::Edge, &dir)).contains("another program"));
+        registry::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
+        assert!(status_text(&registry::registration(&root, Browser::Edge, &dir)).contains("another program"));
         let kept = apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).unwrap();
         assert!(kept.starts_with("Nothing was changed"));
         assert_eq!(
-            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, Browser::Edge, &dir).unwrap(),
             Registration::Other(theirs.into())
         );
         assert!(
@@ -1529,7 +1530,7 @@ mod tests {
                 .contains("another program")
         );
         assert_eq!(
-            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, Browser::Edge, &dir).unwrap(),
             Registration::Other(theirs.into()),
             "Remove only removes ours"
         );
@@ -1539,7 +1540,7 @@ mod tests {
                 .starts_with("Installed")
         );
         assert_eq!(
-            manifest::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, Browser::Edge, &dir).unwrap(),
             Registration::Ours
         );
         // No proxy next to the program: no registration that would point nowhere.
@@ -1549,10 +1550,10 @@ mod tests {
             Err(MSG_PROXY_MISSING)
         );
         assert_eq!(
-            manifest::registration(&root, Browser::Brave, &dir).unwrap(),
+            registry::registration(&root, Browser::Brave, &dir).unwrap(),
             Registration::None
         );
-        manifest::delete_tree(&root);
+        registry::delete_tree(&root);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

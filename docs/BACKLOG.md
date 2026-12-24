@@ -64,7 +64,8 @@ and for other providers.
 - **New databases at a cloud service from the iPhone.** Android can do that; the iPhone makes them in Files.
 - **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
-- **Password health, import, CSV export and favorites in the Linux GTK app.** The other apps and `kpz` have them.
+- **Linux GTK app, later:** a hardware key already when a database is made, a way to call off
+  the wait for a touch during a save, quick unlock, choosing between several YubiKeys.
 - **Android: an export while the app locks.** If it locks while the system's file window is open, that window may leave an empty
   file behind. It should be removed, or a message should say that nothing was exported.
 - **Entry templates**, and a large-type view of a password for typing it elsewhere.

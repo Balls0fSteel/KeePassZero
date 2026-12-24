@@ -59,7 +59,8 @@
 //!
 //! The only crate allowed `unsafe` (D17): UniFFI's generated scaffolding needs it. Native
 //! calls cover crash policy in [`harden_process`], best-effort key memory locking
-//! in `locked` and the optional Windows desktop executable.
+//! in `locked`, the feature reports of a hardware key in `hidraw` (Linux) and the optional
+//! Windows desktop executable.
 
 mod browser;
 mod cancel;
@@ -68,6 +69,8 @@ mod command;
 pub mod desktop;
 mod error;
 mod health;
+#[cfg(all(target_os = "linux", feature = "desktop-edit"))]
+pub mod hidraw;
 mod hwkey;
 mod locked;
 mod quick;

@@ -1,9 +1,10 @@
 //! Automatic reconciliation is tied to an authenticated reader. Only the
 //! ciphertext checkpoint survives closing it. No credential cache or daemon.
+use crate::hwkey;
 use crate::reader::{Reader, check_cost};
 use crate::saving::{self, Result, Source, now};
 use kpz_ffi::{
-    CancelToken, SecretBytes, Vault,
+    CancelToken, SecretBytes, Vault, YubiKeyOtp,
     desktop::{
         DB_LIMIT, stage,
         sync::{self, Copies, Watch},
@@ -60,7 +61,18 @@ impl Reader {
         token: Arc<CancelToken>,
         root: &Path,
     ) -> Result<Self> {
-        let mut reader = Self::open(path, key, password, token.clone())?;
+        Self::open_live_keyed(path, key, password, None, token, root)
+    }
+
+    pub fn open_live_keyed(
+        path: &Path,
+        key: Option<&Path>,
+        password: SecretBytes,
+        device: Option<Arc<YubiKeyOtp>>,
+        token: Arc<CancelToken>,
+        root: &Path,
+    ) -> Result<Self> {
+        let mut reader = Self::open_keyed(path, key, password, device, token.clone())?;
         if saving::recovery_path(root, &reader.source.path)
             || !reader
                 .source
@@ -156,7 +168,9 @@ impl Refresh {
         let changed = disk.identity.sha256 != source.identity.sha256;
         let (vault, missing) = if changed {
             check_cost(&disk.bytes).map_err(|_| FAILED)?;
-            vault.merged_for_save(&disk.bytes, now).map_err(|_| FAILED)?
+            vault
+                .merged_for_save(&disk.bytes, now)
+                .map_err(|e| hwkey::describe(&e).unwrap_or(FAILED))?
         } else {
             (vault, false)
         };
@@ -171,7 +185,7 @@ impl Refresh {
         let write = missing || report.changed();
         let mut pending = None;
         if write {
-            let bytes = saving::encrypt(&vault, false).map_err(|_| saving::ENCRYPT)?;
+            let bytes = saving::encrypt(&vault, false)?;
             check()?;
             pending = Some(stage(&folder, &bytes, &vault)?);
             let written = source

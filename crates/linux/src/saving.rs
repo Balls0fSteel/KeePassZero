@@ -1,13 +1,16 @@
 //! An editor only submits a private vault. Encrypt and verify a recovery copy
 //! before touching the destination, including when a second writer has won.
 use crate::reader::{Reader, check_cost};
-use kpz_ffi::desktop::{DB_LIMIT, FAILED, same_fields, stage};
-use kpz_ffi::{Command, EntryEdit, SaveOptions, Vault};
+use kpz_ffi::desktop::{DB_LIMIT, FAILED, dbsettings::SettingsChange, fields, same_fields, stage, transfer};
+use kpz_ffi::{
+    Command, Credentials, EntryEdit, HardwareKey, ImportFile, MergeReport, SaveOptions, Vault, VaultError,
+    YubiKeyOtp,
+};
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -27,33 +30,155 @@ pub enum Target {
     NewGroup(String),
 }
 
+/// The hardware key part of a new master key.
+#[derive(Clone)]
+pub enum Hardware {
+    None,
+    /// The key that protects the database now. It has to answer first, so that another key
+    /// that happens to be attached does not take its place.
+    Keep(Arc<YubiKeyOtp>),
+    New(Arc<YubiKeyOtp>),
+}
+
+fn set_key(vault: &Vault, credentials: Credentials, hardware: Hardware, now: i64) -> Result<()> {
+    const FAILED: &str = "Cannot use this master key. Nothing was changed.";
+    let device = match hardware {
+        Hardware::None => None,
+        Hardware::Keep(device) => {
+            encrypt_with(vault, true, true)?;
+            Some(device)
+        }
+        Hardware::New(device) => Some(device),
+    };
+    let device = device.map(|d| d as Arc<dyn HardwareKey>);
+    vault
+        .change_credentials_with_hardware_key(credentials, device, now)
+        .map_err(|e| match e {
+            VaultError::Unsupported => {
+                "The old KDBX 3.1 format cannot use a hardware key. Save another change first; that upgrades the file."
+            }
+            e => crate::hwkey::describe(&e).unwrap_or(FAILED),
+        })
+}
+
+/// One edit, saved as one undo step.
 pub enum Change {
+    /// The fields of an entry, from its editor.
     Fields(Target, Vec<EntryEdit>),
     Group(Target, String),
     Delete(String),
+    DeleteGroup(String),
+    MoveEntry {
+        id: String,
+        to: String,
+    },
+    MoveGroup {
+        id: String,
+        to: String,
+    },
+    /// A copy beside the entry; the save selects it.
+    Duplicate(String),
+    Favorite {
+        id: String,
+        on: bool,
+    },
+    /// Edits of an entry made outside its editor: attachments, codes, passkeys, checks.
+    Edit(String, Vec<EntryEdit>),
+    /// Store a checked one-time code setup in a new entry of the group.
+    NewCode {
+        group: String,
+        uri: kpz_ffi::SecretString,
+    },
+    RestoreHistory {
+        id: String,
+        index: u32,
+    },
+    DeleteHistory {
+        id: String,
+        index: u32,
+    },
+    EmptyRecycleBin,
+    /// Add what is new in another program's export, in a new top-level group.
+    Import(Arc<ImportFile>),
+    /// Merge another copy of this database, opened with its master key. Says what came in.
+    MergeFile(Vec<u8>, Arc<OnceLock<MergeReport>>),
+    Settings(SettingsChange),
+    /// A new master key: the password and key file, and the hardware key from now on.
+    Key(Credentials, Hardware),
+    /// What the browser changed in the open vault, which the snapshot holds already, and with
+    /// `revoke` a pairing to remove.
+    Browser {
+        revoke: Option<String>,
+    },
+    Undo,
+    Redo,
+}
+
+/// What a merge with a changed file has to do again: the merged file keeps its own key and
+/// header, and a merge takes an entry from one side whole.
+enum Redo {
+    /// Key derivation and cipher.
+    Protection(Vec<Command>),
+    /// Merge the vault from before the change: only its key opens the file.
+    Key(Credentials, Hardware),
+    /// Merge the vault from before the change, so that the entry keeps what changed in the file.
+    Favorite(String, bool),
+    /// The merged file still holds the pairing.
+    Revoke(String),
+}
+
+fn set_favorite(vault: &Vault, id: &str, on: bool, now: i64) -> Result<bool> {
+    let tags = vault.entry(id.into()).map_err(|_| INVALID)?.tags;
+    let Some(edit) = fields::favorite_edit(&tags, on) else {
+        return Ok(false);
+    };
+    vault
+        .apply(
+            Command::EditEntry {
+                entry_id: id.into(),
+                changes: vec![edit],
+            },
+            now,
+        )
+        .map_err(|_| INVALID)?;
+    Ok(true)
 }
 
 impl Change {
+    fn redo(&self) -> Option<Redo> {
+        match self {
+            Self::Favorite { id, on } => Some(Redo::Favorite(id.clone(), *on)),
+            Self::Key(credentials, hardware) => Some(Redo::Key(credentials.clone(), hardware.clone())),
+            Self::Browser { revoke: Some(name) } => Some(Redo::Revoke(name.clone())),
+            Self::Settings(change) if change.kdf.is_some() || change.cipher.is_some() => {
+                Some(Redo::Protection(protection_commands(change)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the entry to select.
     fn apply(self, vault: &Vault, now: i64) -> Result<Option<String>> {
         let run = |cmd| vault.apply(cmd, now).map_err(|_| INVALID);
-        match self {
-            Self::Fields(target, changes) => {
-                let id = match target {
-                    Target::Entry(id) => id,
-                    Target::New(group_id) => {
-                        run(Command::AddEntry { group_id })?.created_id.ok_or(INVALID)?
-                    }
-                    _ => return Err(INVALID),
-                };
-                if changes.is_empty() {
-                    return Err(INVALID);
-                }
-                run(Command::EditEntry {
-                    entry_id: id.clone(),
-                    changes,
-                })?;
-                Ok(Some(id))
+        let edit = |entry_id: String, changes: Vec<EntryEdit>| {
+            if changes.is_empty() {
+                return Err(INVALID);
             }
+            run(Command::EditEntry {
+                entry_id: entry_id.clone(),
+                changes,
+            })?;
+            Ok(Some(entry_id))
+        };
+        match self {
+            Self::Fields(Target::New(group_id), changes) => {
+                let id = run(Command::NewEntry { group_id })?.created_id.ok_or(INVALID)?;
+                let done = edit(id, changes)?;
+                vault.join_undo(2).map_err(|_| INVALID)?;
+                return Ok(done);
+            }
+            Self::Fields(Target::Entry(id), changes) | Self::Edit(id, changes) => return edit(id, changes),
+            Self::Fields(..) => return Err(INVALID),
             Self::Group(target, name) => {
                 if name.trim().is_empty() {
                     return Err(INVALID);
@@ -63,14 +188,109 @@ impl Change {
                     Target::NewGroup(parent_id) => Command::AddGroup { parent_id, name },
                     _ => return Err(INVALID),
                 })?;
-                Ok(None)
             }
             Self::Delete(entry_id) => {
                 run(Command::DeleteEntry { entry_id })?;
-                Ok(None)
+            }
+            Self::DeleteGroup(group_id) => {
+                run(Command::DeleteGroup { group_id })?;
+            }
+            Self::MoveEntry { id, to } => {
+                run(Command::MoveEntry {
+                    entry_id: id,
+                    to_group_id: to,
+                })?;
+            }
+            Self::MoveGroup { id, to } => {
+                run(Command::MoveGroup {
+                    group_id: id,
+                    to_parent_id: to,
+                })?;
+            }
+            Self::Duplicate(entry_id) => return Ok(run(Command::DuplicateEntry { entry_id })?.created_id),
+            Self::Favorite { id, on } => {
+                if !set_favorite(vault, &id, on, now)? {
+                    return Err("Nothing changed.");
+                }
+            }
+            Self::NewCode { group, uri } => {
+                return Ok(run(Command::SetUpOneTimeCode {
+                    group_id: Some(group),
+                    entry_id: None,
+                    uri,
+                })?
+                .created_id);
+            }
+            Self::RestoreHistory { id, index } => {
+                run(Command::RestoreHistory {
+                    entry_id: id.clone(),
+                    index,
+                })?;
+                return Ok(Some(id));
+            }
+            Self::DeleteHistory { id, index } => {
+                run(Command::DeleteHistory { entry_id: id, index })?;
+            }
+            Self::EmptyRecycleBin => {
+                run(Command::EmptyRecycleBin)?;
+            }
+            Self::Import(file) => {
+                let done = vault
+                    .import_entries(&file, None, transfer::GROUP.into(), true, now)
+                    .map_err(|_| "Cannot import that file. Nothing was changed.")?;
+                if done.created_id.is_none() {
+                    return Err("Every entry in that file is already here. Nothing was imported.");
+                }
+            }
+            Self::MergeFile(bytes, came) => {
+                check_cost(&bytes).map_err(
+                    |_| "This file asks for unusually much memory or work to unlock, or is no KeePass database. Nothing was merged.",
+                )?;
+                let report = vault.reconcile_file(bytes, now).map_err(|e| match e {
+                    VaultError::WrongKey => {
+                        "This file needs the same master key as the open database, and has another one. Nothing was merged."
+                    }
+                    _ => crate::hwkey::describe(&e).unwrap_or(
+                        "This file is damaged, is not a copy of the open database, or its changes do not fit together with the ones here. Nothing was merged.",
+                    ),
+                })?;
+                if !report.changed {
+                    return Err("Everything in that file is already here.");
+                }
+                let _ = came.set(report);
+            }
+            Self::Settings(change) => {
+                let protection = protection_commands(&change);
+                run(Command::SetDatabaseSettings {
+                    settings: change.settings,
+                })?;
+                for command in protection {
+                    run(command)?;
+                }
+            }
+            Self::Key(credentials, hardware) => set_key(vault, credentials, hardware, now)?,
+            Self::Browser { revoke } => {
+                if let Some(name) = revoke
+                    && !vault.revoke_browser_association(name, now).map_err(|_| INVALID)?
+                {
+                    return Err("That pairing is gone already.");
+                }
+            }
+            Self::Undo => {
+                vault.undo().map_err(|_| "There is nothing to undo.")?;
+            }
+            Self::Redo => {
+                vault.redo().map_err(|_| "There is nothing to redo.")?;
             }
         }
+        Ok(None)
     }
+}
+
+fn protection_commands(change: &SettingsChange) -> Vec<Command> {
+    let kdf = change.kdf.map(|kdf| Command::SetKdf { kdf });
+    let cipher = change.cipher.map(|cipher| Command::SetCipher { cipher });
+    kdf.into_iter().chain(cipher).collect()
 }
 
 #[derive(Debug)]
@@ -120,16 +340,29 @@ fn private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether a hardware key protects this database: every save asks it.
+pub(crate) fn keyed(vault: &Vault) -> bool {
+    vault.uses_hardware_key().unwrap_or(false)
+}
+
 pub(crate) fn encrypt(vault: &Vault, upgrade: bool) -> Result<Vec<u8>> {
+    encrypt_with(vault, upgrade, true)
+}
+
+/// For a copy in Recover. It keeps the KDF seed of a database with a hardware key, so the key
+/// is not asked, and opens with the same key as the file.
+fn encrypt_copy(vault: &Vault) -> Result<Vec<u8>> {
+    encrypt_with(vault, true, !keyed(vault))
+}
+
+fn encrypt_with(vault: &Vault, allow_upgrade: bool, renew_kdf_seed: bool) -> Result<Vec<u8>> {
+    let options = SaveOptions {
+        allow_upgrade,
+        renew_kdf_seed,
+    };
     let bytes = vault
-        .save(
-            SaveOptions {
-                allow_upgrade: upgrade,
-                renew_kdf_seed: true,
-            },
-            None,
-        )
-        .map_err(|_| ENCRYPT)?;
+        .save(options, None)
+        .map_err(|e| crate::hwkey::describe(&e).unwrap_or(ENCRYPT))?;
     if bytes.len() as u64 > DB_LIMIT {
         return Err("The edited database exceeds 512 MiB.");
     }
@@ -183,17 +416,48 @@ impl Write {
     pub fn draft(self) -> Result<()> {
         let folder = self.prepare()?;
         self.change.apply(&self.snapshot, now()?)?;
-        let data = encrypt(&self.snapshot, true)?;
+        let data = encrypt_copy(&self.snapshot)?;
         stage(&folder, &data, &self.snapshot)?;
         Ok(())
     }
 
     pub fn commit(self) -> std::result::Result<Saved, Failure> {
+        self.commit_or_keep(&mut None)
+    }
+
+    /// `commit`. When the hardware key did not answer, the change can be tried again; `kept`
+    /// is then an encrypted copy of it in Recover, for a database that was locked meanwhile.
+    /// The caller removes the copy when the change is still open.
+    pub fn commit_or_keep(self, kept: &mut Option<PathBuf>) -> std::result::Result<Saved, Failure> {
         let folder = self.prepare().map_err(Failure::Retry)?;
         let now = now()?;
         let mut vault = self.snapshot;
+        // The content of an edited entry must show in a merged file. Of the other changes a
+        // merge keeps what the core's rules say, except those it would drop: they are redone.
+        let content = matches!(
+            self.change,
+            Change::Fields(..) | Change::Edit(..) | Change::NewCode { .. } | Change::RestoreHistory { .. }
+        );
+        let step = match self.change {
+            Change::Undo => Some("The file changed elsewhere. Nothing was undone."),
+            Change::Redo => Some("The file changed elsewhere. Nothing was redone."),
+            _ => None,
+        };
+        let again = match self.change.redo() {
+            Some(redo) => Some((vault.edit_snapshot().map_err(|_| ENCRYPT)?, redo)),
+            None => None,
+        };
         let selected = self.change.apply(&vault, now).map_err(Failure::Retry)?;
-        let mut bytes = encrypt(&vault, self.upgrade)?;
+        let mut bytes = match encrypt(&vault, self.upgrade) {
+            Ok(bytes) => bytes,
+            Err(text) if keyed(&vault) => {
+                *kept = encrypt_copy(&vault)
+                    .and_then(|data| stage(&folder, &data, &vault))
+                    .ok();
+                return Err(Failure::Retry(text));
+            }
+            Err(text) => return Err(text.into()),
+        };
         let pending = stage(&folder, &bytes, &vault).map_err(Failure::Retry)?;
         let path = &self.source.path;
         // A per-database directory lock survives replacement of the database
@@ -205,6 +469,12 @@ impl Write {
         let mut message = "Saved and verified";
         let written = match write(&vault, &bytes, &self.source.identity) {
             Ok(id) => id,
+            Err(StoreError::Changed) if step.is_some() => {
+                // Going back would take the other program's changes along. The refresh that
+                // follows merges them and starts without undo steps.
+                let _ = fs::remove_file(&pending);
+                return Err(Failure::Retry(step.unwrap_or(CONFLICT)));
+            }
             Err(StoreError::Changed) => {
                 let meta = fs::symlink_metadata(path).map_err(|_| CONFLICT)?;
                 if !meta.is_file() || meta.permissions().readonly() || meta.nlink() != 1 {
@@ -212,21 +482,41 @@ impl Write {
                 }
                 let disk = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| CONFLICT)?;
                 check_cost(&disk.bytes).map_err(|_| CONFLICT)?;
-                let (merged, _) = vault.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT)?;
+                let local = match &again {
+                    Some((before, Redo::Key(..) | Redo::Favorite(..))) => before,
+                    _ => &vault,
+                };
+                let (merged, _) = local.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT)?;
+                match again {
+                    Some((_, Redo::Protection(commands))) => {
+                        for command in commands {
+                            merged.apply(command, now).map_err(|_| CONFLICT)?;
+                        }
+                    }
+                    Some((_, Redo::Key(credentials, hardware))) => {
+                        set_key(&merged, credentials, hardware, now).map_err(|_| CONFLICT)?;
+                    }
+                    Some((_, Redo::Favorite(id, on))) => {
+                        set_favorite(&merged, &id, on, now).map_err(|_| CONFLICT)?;
+                    }
+                    Some((_, Redo::Revoke(name))) => {
+                        merged
+                            .revoke_browser_association(name, now)
+                            .map_err(|_| CONFLICT)?;
+                    }
+                    None => {}
+                }
                 // Never claim a successful edit if a later entry or deletion won.
                 // Keep both versions for a deliberate comparison in that case.
-                if let Some(id) = &selected {
-                    if !same_fields(&vault, &merged, id)
+                if content
+                    && let Some(id) = &selected
+                    && (!same_fields(&vault, &merged, id)
                         || !merged
                             .entries(String::new(), Default::default())
                             .map_err(|_| CONFLICT)?
                             .iter()
-                            .any(|e| &e.id == id)
-                    {
-                        return Err(CONFLICT.into());
-                    }
-                } else {
-                    // Structural edits and deletions require the original revision.
+                            .any(|e| &e.id == id))
+                {
                     return Err(CONFLICT.into());
                 }
                 vault = merged;
@@ -241,6 +531,8 @@ impl Write {
         if current.identity.sha256 != written.sha256 || current.bytes != bytes {
             return Err(CONFLICT.into());
         }
+        // The file has the vault's key now; an older one is of no more use.
+        let _ = vault.file_written();
         if vault.info().map_err(|_| KEPT)?.needs_upgrade {
             vault = vault.reopen_verified(&current.bytes).map_err(|_| KEPT)?;
         }

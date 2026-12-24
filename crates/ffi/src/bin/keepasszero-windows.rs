@@ -8,12 +8,9 @@ use kpz_ffi::desktop::{attachments, fields, groups, history, otpsetup, passgen};
 #[cfg(windows)]
 #[path = "windows/browser.rs"]
 mod browser;
-#[cfg(any(windows, test))]
-#[path = "windows/browser_gate.rs"]
-mod browser_gate;
-#[cfg(any(windows, test))]
-#[path = "windows/browser_manifest.rs"]
-mod browser_manifest;
+#[cfg(windows)]
+#[path = "windows/browser_registry.rs"]
+mod browser_registry;
 #[cfg(windows)]
 #[path = "windows/browser_ui.rs"]
 mod browser_ui;

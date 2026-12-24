@@ -50,6 +50,24 @@ pub fn socket_path_in(container: &Path) -> Result<PathBuf, SocketPathError> {
     Ok(path)
 }
 
+/// The socket on Linux: in the folder `keepasszero` of the user's runtime folder, which is
+/// private and emptied at logout. The app and the proxy both call this.
+#[cfg(target_os = "linux")]
+pub fn runtime_socket_path() -> Result<PathBuf, SocketPathError> {
+    use std::os::unix::fs::MetadataExt;
+    let given = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let folder = match given {
+        Some(folder) => folder,
+        // A browser may start the proxy with a reduced environment.
+        None => std::fs::metadata("/proc/self")
+            .map(|me| Path::new("/run/user").join(me.uid().to_string()))
+            .map_err(|_| SocketPathError::NoHome)?,
+    };
+    socket_path_in(&folder.join("keepasszero"))
+}
+
 /// The user's real home folder. A sandboxed process has `HOME` set to its container
 /// (`<home>/Library/Containers/<id>/Data`); the real home is what lies before that.
 pub fn real_home(home: &Path) -> PathBuf {

@@ -116,6 +116,27 @@ fn the_binary_without_a_socket_exits_with_a_fixed_code() {
     assert!(!String::from_utf8_lossy(&out.stderr).contains("nonexistent"));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_binary_finds_the_socket_in_the_runtime_folder() {
+    let dir = std::env::temp_dir().join(format!("kpz-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("keepasszero")).unwrap();
+    let start = || {
+        Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
+            .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+            .env("XDG_RUNTIME_DIR", &dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+    };
+    assert_eq!(start().code(), Some(3), "nobody listens");
+    let _listener = UnixListener::bind(dir.join("keepasszero/kpz-b.sock")).unwrap();
+    assert_eq!(start().code(), Some(0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn the_binary_without_any_path_source_exits_with_code_two() {
     // No argument, no environment variable, and (in tests) no build-time group.

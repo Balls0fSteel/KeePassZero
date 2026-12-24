@@ -1,6 +1,6 @@
 # KeePassZero for Linux
 
-The GTK 4 preview edits existing local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
+The GTK 4 preview makes, opens and edits local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
 Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). The 1.0 beta provides Linux source for local builds.
 
 For a terminal or a system without GTK, use the [static CLI and TUI](LINUX-TERMINAL.md).
@@ -32,36 +32,62 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   group or one-time codes list and entry. GTK keeps only IDs in the private
   per-database state file named `view`. The search starts empty. Recovery
   copies have no saved position. The terminal client has its own interface.
-- Supply a password, a key file, or both. Leave the password blank for key-only.
+- **New Database…** makes one with a password, a key file or both. It can write a
+  passphrase and the key file for you. To protect it with a YubiKey, choose
+  **Change Master Key…** afterwards.
+- Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
+  the password blank for the others alone.
   The preview limits databases to 512 MiB and key files to 16 MiB. It refuses
   unusual derivation costs and memory requests above 512 MiB.
-- Choose all entries, entries with codes, or a group's direct entries. The
-  recycle bin stays hidden. **Ctrl+F** focuses search within the current list.
-  Search matches public titles, usernames, URLs and tags, ignoring case.
-- Use the copy button beside a field. Passwords stay masked. Time-based codes
-  update every second. Counter-based codes and protected custom fields are
-  unavailable. Clipboard clearing after 30 seconds or on lock only applies
+- The side bar lists all entries, favorites, one-time codes, groups, tags, entries that
+  expire soon and the recycle bin. A group shows its direct entries. **Ctrl+F** searches
+  the current list by title, username, website, notes and tags, ignoring case.
+  **Sort By** in the main menu orders every list.
+- Use the copy button beside a field, or the shortcuts. **Ctrl+?** lists them all. Passwords
+  and protected fields stay masked until you show them. Time-based codes
+  update every second. Clipboard clearing only applies
   while the app owns the copied item. Clipboard history tools may retain copies.
-- **Ctrl+L** locks. The app also locks after five minutes without input in
-  the window and listens for GTK screensaver and system login manager events.
+- **Ctrl+L** locks. The app also locks when it was not used for a while and
+  listens for GTK screensaver and system login manager events.
   Desktop support varies. Lock manually before leaving. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
+- **Preferences** (**Ctrl+,**) sets the time until locking (5 minutes at first) and until the clipboard
+  is cleared, light or dark, and whether recent files are remembered. The appearance follows
+  the desktop through its portal. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
+  file paths while recent files are on, never passwords or key files.
 - Use a fully downloaded local copy in a synced folder. The provider handles
   transfers. The app works on local files without signing in to any service.
-  Hardware keys, quick unlock and browser integration remain separate work.
+  Quick unlock remains separate work.
 
 ## Edit and save
 
 Double-click an entry or use **Ctrl+E**. Open different entries in separate
 windows. Use **Ctrl+N** for a new entry and **Ctrl+Shift+N** for a subgroup.
 Select a group first or the new item goes in the root. **F2** renames the
-selected group. Start with an existing database. New database creation,
-moving items and editing attachments or custom fields are still pending.
+selected group. The menus beside an entry and below the groups move, duplicate, restore and delete.
 
-Edit the standard fields. Passwords and other protected fields start blank.
-Leave these untouched to keep their values, type a replacement or explicitly
-select **Clear existing value**. Deleting an entry needs confirmation and
+The editor holds the standard fields, tags, expiry and custom fields. Passwords and other protected
+fields start blank. Leave these untouched to keep their values, type a replacement or explicitly
+select **Clear existing value**. **Generate…** makes a password or passphrase and shows its
+strength. **Ctrl+G** opens the generator alone. Deleting an entry needs confirmation and
 uses the database's recycle-bin setting. Deletion can be permanent.
+
+An entry's menu also has:
+
+- **One-Time Code…**: paste a setup link or key, compare the new code with the website, then save.
+- **Attachments…**: add, save and remove files. A saved copy is not encrypted, but only your user can read it.
+- **History…**: see what changed since a version, show or copy its password, restore or delete it.
+
+The main menu has:
+
+- **Undo** and **Redo** of saved changes, until the database is locked or merged.
+- **Password Health…**: reused, weak and expired passwords, checked on this computer.
+  **Leave Out** keeps an entry out of the check.
+- **Import Passwords…** from CSV, Bitwarden JSON and 1Password 1PUX, into a new group.
+  **Export Passwords…** writes an unencrypted CSV file. Delete it when you are done.
+- **Merge Another File…**: bring in the changes of another copy of this database that has the same master key.
+- **Database Settings…**: name, history limits, recycle bin, cipher and key derivation.
+  **Change Master Key…**: password, key file and hardware key.
 
 **Ctrl+S** or **Save** submits one editor. Saving a 3.1 file requires explicit
 approval for conversion to 4.1. The previous format remains in the backup.
@@ -161,6 +187,67 @@ before resuming if those changes should stay separate.
 the synced primary in the trial. A previous encrypted checkpoint could still
 be opened locally with the original credentials.
 
+## Browser integration
+
+KeePassZero can fill and save logins through the unmodified KeePassXC-Browser
+extension. It is **off** until you turn it on. It opens no network connection.
+
+1. Open the main menu, **Browser Integration…**, and turn on
+   **Let browsers use the open database**.
+2. Install the KeePassXC-Browser extension from your browser's own store and
+   restart the browser.
+3. Unlock a KDBX 4 database and choose Connect in the extension. Compare the key
+   fingerprint, name the connection and choose **Pair**. The pairing is saved
+   in the database.
+
+- Chrome, Chromium, Brave, Edge, Vivaldi and Firefox are set up when their
+  configuration folder exists. Firefox 147 and later can keep it in `~/.config/mozilla`. There
+  the extension needs Firefox 164 or later. If a browser already uses another program,
+  usually KeePassXC, nothing changes until you choose **Use KeePassZero…** and
+  confirm. That program's file is kept beside ours and put back when you turn
+  browser integration off.
+- **Flatpak and Snap browsers cannot connect.** Their sandbox keeps them from
+  starting the helper program. Use a browser package of your distribution.
+- KeePassZero asks before it fills or saves. **Deny**, closing the question,
+  locking and two minutes without an answer all refuse the request.
+- Locking or closing the database ends the browser's access at once. What a
+  browser saved goes through the same verified save as your own edits. If you
+  lock just after it, the save finishes in the background.
+- The unlocked database you used last answers. With several windows in separate
+  processes, one of them answers and another takes over when it closes.
+  KDBX 3.1 files and recovery copies never answer.
+- **Paired with this database** in the same window lists the browsers and
+  revokes them. The extension may have to reconnect after a save.
+
+The helper `keepasszero-proxy` must be beside the app. Turning the feature on
+copies it to `$XDG_DATA_HOME/keepasszero` (`~/.local/share/keepasszero`), so the
+AppImage can move. It talks to the app over a private socket in
+`$XDG_RUNTIME_DIR/keepasszero` that only your user can open. Turning the feature
+off removes the copy, the socket and the browser files.
+
+## Hardware key
+
+A KDBX 4 database protected with a YubiKey (HMAC-SHA1 challenge-response, the way
+KeePassXC does it) opens with **Use a hardware key** in the unlock form. Choose
+the slot, unlock and touch the key when it blinks. **Cancel Unlock** ends the wait.
+The app remembers the choice for each database while recent files are remembered:
+a digest of the path and the slot number, nothing else.
+
+- **Every save asks the key again.** Leave it plugged in and watch the status line.
+  Reading a version that another program saved can ask for it too. If the key is
+  missing or not touched in about 15 seconds, nothing is written and the change
+  stays open to be tried again. If you lock meanwhile, or close an editor with
+  unsaved changes, an encrypted copy goes to Recover. It needs the same key.
+- With more than one YubiKey attached, unplug the others.
+- If the app says that this computer does not let you use the key, your user has
+  no access to its `hidraw` device. Install the package of your distribution that
+  brings the udev rules for YubiKeys, for example `libu2f-udev`, `libfido2` or
+  `yubikey-personalization`, and plug the key in again. Do not run the app as root.
+- **Change Master Key…** adds a key, replaces it, keeps it with a new password, or removes it.
+  Plug in only the key to use from now on. To keep the current key, plug that one in: another
+  one is refused.
+- Keep a second YubiKey with the same secret: without it a lost key means a lost database.
+
 ## Backups and recovery
 
 **Ctrl+R** or **Recover** locks the library and lists encrypted copies by
@@ -201,13 +288,15 @@ dbus-run-session. Run these commands at the repository root.
 ```bash
 export CARGO_INCREMENTAL=0
 nice -n 19 cargo build --locked --release -p kpz-linux --features linux-ui
+nice -n 19 cargo build --locked --release -p kpz-browser --bin keepasszero-proxy
 nice -n 19 cargo clippy --locked -p kpz-linux --features linux-ui --all-targets -- -D warnings
 GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GIO_USE_VFS=local \
   nice -n 19 xvfb-run -a dbus-run-session -- cargo test --locked --release -p kpz-linux --features linux-ui
 ```
 
 The feature is off by default. Normal workspace tests alone skip the Linux UI.
-The native executable is `target/release/keepasszero`.
+The native executable is `target/release/keepasszero`. Browser integration needs
+`keepasszero-proxy` in the same folder. The packaging script puts both in the AppImage.
 
 ## Make an AppImage
 

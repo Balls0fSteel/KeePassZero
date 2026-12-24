@@ -1,5 +1,5 @@
-//! The portable rules of browser support on Windows (no Win32 here, so they are tested on
-//! any host): the per-database [`Gate`], the choice of which window answers a new browser
+//! The rules of browser support on Windows and Linux (no system calls here, so they are
+//! tested on any host): the per-database [`Gate`], the choice of which window answers a new browser
 //! connection ([`pick`]) and the live dirty check ([`dirty`]).
 //!
 //! - **The gate** is what keeps a browser edit from landing after the final save of a
@@ -11,7 +11,6 @@
 //!   holds every browser edit and nothing can change the vault behind it.
 //! - **Which window answers:** the unlocked window that was in front last ([`pick`]).
 //! - **Dirty** is read live from the vault's revision, never from a flag ([`dirty`]).
-#![cfg_attr(not(windows), allow(dead_code))] // only the Windows build uses it outside tests
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};

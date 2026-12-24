@@ -46,11 +46,11 @@ fn one_line(text: Option<&str>) -> String {
     if shown.is_empty() { "—".into() } else { shown }
 }
 
-/// One list row: time, title and user name.
-pub fn row_text(entry: &EntryDetail) -> String {
+/// One list row: time (as the client writes it), title and user name.
+pub fn row_text(entry: &EntryDetail, when: &str) -> String {
     format!(
         "{}  |  {}  |  {}",
-        time_text(entry.modified),
+        when,
         one_line(entry.title.as_deref()),
         one_line(entry.user_name.as_deref())
     )
@@ -118,17 +118,17 @@ pub fn compare_text(c: &HistoryComparison) -> String {
     }
 }
 
-pub fn confirm_restore(at: Option<i64>) -> String {
+pub fn confirm_restore(when: &str) -> String {
     format!(
         "Restore the version from {}? It becomes the current entry. The present version stays in the entry history. The change is saved at once.",
-        time_text(at)
+        when
     )
 }
 
-pub fn confirm_delete(at: Option<i64>) -> String {
+pub fn confirm_delete(when: &str) -> String {
     format!(
         "Delete the version from {} from the entry history? The change is saved at once. The previous file is kept in Recover.",
-        time_text(at)
+        when
     )
 }
 
@@ -193,8 +193,8 @@ mod tests {
         let sorted = newest_first(vec![v(0, Some(10)), v(1, Some(30)), v(2, None), v(3, Some(20))]);
         assert_eq!(sorted.iter().map(|s| s.index).collect::<Vec<_>>(), [1, 3, 0, 2]);
         assert!(sorted.first().is_some_and(|v| {
-            let row = row_text(&v.entry);
-            row.contains("Site") && row.contains("me") && row.contains("UTC")
+            let row = row_text(&v.entry, "then");
+            row.contains("Site") && row.contains("me") && row.contains("then")
         }));
     }
 

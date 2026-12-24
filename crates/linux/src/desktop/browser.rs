@@ -1,0 +1,597 @@
+//! Browser integration (D16): the KeePassXC-Browser extension fills, saves and gets codes
+//! through `keepasszero-proxy` and the socket in `server`. Off until the user turns it on.
+//!
+//! - **Who answers.** A process listens while it has an unlocked database that can be saved.
+//!   The first one to unlock listens; the next takes over when it locks or quits. Inside a
+//!   process the window used last answers, and keeps the connection until it saves or locks.
+//! - **Edits from the browser** change the open vault, not a snapshot. The window notices the
+//!   new revision, waits until the browser is silent, and saves like any other change
+//!   (`Change::Browser`). Locking saves first. The gate in [`Link`] keeps requests out from
+//!   the moment a save takes its snapshot until the saved vault replaces the open one.
+//! - **Questions** are modal, name the site, and refuse unless Allow or Pair is clicked:
+//!   Escape, closing, locking, two minutes and a browser that went away all refuse.
+use super::*;
+use crate::saving::{Change, Failure, Write};
+use kpz_ffi::desktop::{browser_gate as rules, browser_manifest as manifest};
+use kpz_ffi::{BrowserConsentKind, Vault};
+use manifest::Registration;
+use rules::Gate;
+use server::{Ask, Binding, Event, Question, Refused, Server};
+use setup::Places;
+
+mod server;
+mod setup;
+
+/// How long a save or a lock waits for requests that are already inside. Open questions
+/// refuse themselves sooner.
+const QUIET: Duration = Duration::from_millis(1500);
+/// A browser sends several requests in a row, and a save ends its connection. So save once it
+/// has been silent this long, or between two requests after the longer time.
+const SETTLE: Duration = Duration::from_secs(1);
+const SETTLE_LIMIT: Duration = Duration::from_secs(10);
+
+const NO_PROXY: &str =
+    "Browser integration needs keepasszero-proxy in the same folder as this program, and it is not there.";
+const NOT_WRITTEN: &str = "Could not write the files that browsers read. Check your home folder.";
+const NOT_REMOVED: &str = "Some files could not be removed. Browsers can no longer connect.";
+const REMOTE: &str = "Browsers installed as Flatpak or Snap run in a sandbox and cannot reach KeePassZero. Use a browser package of your distribution.";
+
+/// Something a button of the window does; returns what went wrong.
+type Step = Box<dyn Fn(&Rc<Desktop>) -> &'static str>;
+
+/// The browser's side of one open vault.
+pub(super) struct Link {
+    gate: Arc<Gate>,
+    /// The revision that is in the file.
+    clean: Option<u64>,
+    /// The revision a running save covers.
+    covered: Cell<Option<u64>>,
+    /// A save of this revision failed; the next change or the lock tries again.
+    failed: Cell<Option<u64>>,
+    unsaved_since: Cell<Option<Instant>>,
+}
+
+impl Link {
+    pub(super) fn new(vault: &Vault) -> Self {
+        Self {
+            gate: Gate::new(0),
+            clean: vault.revision().ok(),
+            covered: Cell::default(),
+            failed: Cell::default(),
+            unsaved_since: Cell::default(),
+        }
+    }
+
+    /// Keep requests out for a save that takes its snapshot now. `false`: one did not finish.
+    pub(super) fn hold(&self, vault: &Vault) -> bool {
+        self.gate.pause();
+        if !self.gate.wait_quiet(QUIET) {
+            self.gate.resume();
+            return false;
+        }
+        self.covered.set(vault.revision().ok());
+        true
+    }
+
+    /// The save failed and this vault stays open.
+    pub(super) fn release(&self) {
+        self.failed.set(self.covered.take());
+        self.gate.resume();
+    }
+
+    /// Hold for a check of the file, if the browser is not busy and has nothing unsaved.
+    pub(super) fn hold_clean(&self, vault: &Vault) -> bool {
+        if self.dirty(vault) || !self.gate.pause_if_quiet() {
+            return false;
+        }
+        // An edit can land between the two questions above, not after the second.
+        let clean = !self.dirty(vault);
+        if !clean {
+            self.gate.resume();
+        }
+        clean
+    }
+
+    pub(super) fn resume(&self) {
+        self.gate.resume();
+    }
+
+    pub(super) fn retire(&self) {
+        self.gate.retire();
+    }
+
+    fn dirty(&self, vault: &Vault) -> bool {
+        rules::dirty(vault.revision().ok(), self.covered.get().or(self.clean))
+    }
+
+    /// Whether to save now what the browser changed.
+    fn settled(&self, vault: &Vault) -> bool {
+        if !self.dirty(vault) || self.failed.get() == vault.revision().ok() {
+            return false;
+        }
+        let since = self.unsaved_since.get().unwrap_or_else(Instant::now);
+        self.unsaved_since.set(Some(since));
+        (self.gate.since_last().is_none_or(|t| t >= SETTLE) || since.elapsed() >= SETTLE_LIMIT)
+            && self.gate.inside() == 0
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.gate.retire();
+    }
+}
+
+#[derive(Default)]
+struct Hub {
+    windows: Vec<std::rc::Weak<Desktop>>,
+    places: Option<Places>,
+    server: Option<Server>,
+    refused: Option<Refused>,
+}
+
+// GTK runs on one thread, and so do all windows of the process.
+thread_local! {
+    static HUB: RefCell<Hub> = RefCell::default();
+}
+
+fn places() -> Places {
+    HUB.with_borrow_mut(|h| h.places.get_or_insert_with(Places::of_user).clone())
+}
+
+fn windows() -> Vec<Rc<Desktop>> {
+    HUB.with_borrow_mut(|h| {
+        h.windows.retain(|w| w.strong_count() > 0);
+        h.windows.iter().filter_map(std::rc::Weak::upgrade).collect()
+    })
+}
+
+pub(super) fn register(ui: &Rc<Desktop>) {
+    HUB.with_borrow_mut(|h| h.windows.push(Rc::downgrade(ui)));
+}
+
+fn listening() -> bool {
+    HUB.with_borrow(|h| h.server.is_some())
+}
+
+/// Listen while the setting is on and a database can answer.
+pub(super) fn update() {
+    let places = places();
+    let wanted = places.proxy_ready()
+        && windows()
+            .iter()
+            .any(|ui| ui.settings.borrow().browser && ui.answering().is_some());
+    if !wanted {
+        HUB.with_borrow_mut(|h| {
+            h.server = None;
+            h.refused = None;
+        });
+        return;
+    }
+    if listening() {
+        return;
+    }
+    if HUB.with_borrow(|h| h.refused.is_none()) {
+        // The app may have been updated since the copy was made.
+        let _ = places.install_proxy();
+    }
+    let post = |event| {
+        glib::idle_add_once(move || handle(event));
+    };
+    let started = match &places.socket {
+        Some(path) => Server::start(path, places.proxy.clone(), Arc::new(post)),
+        None => Err(Refused::Failed),
+    };
+    HUB.with_borrow_mut(|h| {
+        h.refused = started.as_ref().err().copied();
+        h.server = started.ok();
+    });
+}
+
+fn handle(event: Event) {
+    let owner = |gate: &Arc<Gate>| {
+        windows().into_iter().find(|ui| {
+            ui.library
+                .borrow()
+                .as_ref()
+                .is_some_and(|l| Arc::ptr_eq(&l.link.gate, gate))
+        })
+    };
+    match event {
+        Event::Bind(reply) => {
+            let last = windows()
+                .into_iter()
+                .filter_map(|ui| Some((ui.last_event.get(), ui.answering()?)))
+                .filter(|(_, lib)| lib.link.gate.is_open())
+                .max_by_key(|(used, _)| *used);
+            if let Some((_, lib)) = last {
+                let _ = reply.send(Binding {
+                    vault: lib.reader.vault.clone(),
+                    gate: lib.link.gate.clone(),
+                });
+            }
+        }
+        Event::Question(question) => {
+            if let Some(ui) = owner(&question.gate).filter(|_| question.gate.is_open()) {
+                ui.question(question);
+            }
+        }
+        Event::Lock(gate) => {
+            if let Some(ui) = owner(&gate) {
+                ui.lock();
+            }
+        }
+    }
+}
+
+fn wrapped(text: &str, style: &str) -> gtk::Label {
+    let l = label(text, style);
+    l.set_wrap(true);
+    l.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    l.set_max_width_chars(52);
+    l
+}
+
+/// A default name for a new pairing. An unverified program's name is only its own claim.
+fn default_name(asked_by: &str) -> &str {
+    match asked_by.lines().next() {
+        None | Some("" | server::UNKNOWN | server::UNVERIFIED) => "Browser",
+        Some(name) => name,
+    }
+}
+
+impl Desktop {
+    /// The open database, if browsers can use it.
+    fn answering(&self) -> Option<Rc<Library>> {
+        let lib = self.library.borrow().clone()?;
+        let ready = !lib.recovery && lib.reader.vault.info().is_ok_and(|i| !i.needs_upgrade);
+        ready.then_some(lib)
+    }
+
+    /// Once a second. `true`: a save of what the browser changed has started.
+    pub(super) fn browser_tick(self: &Rc<Self>) -> bool {
+        update();
+        if self.busy.get() {
+            return false;
+        }
+        let Some(lib) = self.answering() else { return false };
+        if !lib.link.settled(&lib.reader.vault) {
+            return false;
+        }
+        self.commit(Change::Browser { revoke: None }, |ui, outcome| {
+            if let Err(text) = outcome {
+                ui.say(text);
+            }
+        })
+    }
+
+    /// Part of locking: refuse the browser and save what it changed. A save that is already
+    /// running covers everything, because it keeps requests out.
+    pub(super) fn close_browser(self: &Rc<Self>, lib: &Library) {
+        let vault = &lib.reader.vault;
+        lib.link.gate.pause();
+        // A request that is still inside after this finds the vault locked.
+        lib.link.gate.wait_quiet(QUIET);
+        if lib.recovery || !lib.link.dirty(vault) {
+            return;
+        }
+        let write = vault.edit_snapshot().ok().map(|snapshot| Write {
+            root: self.root.clone(),
+            source: lib.reader.source.clone(),
+            snapshot,
+            change: Change::Browser { revoke: None },
+            upgrade: false,
+        });
+        let guard = self
+            .window
+            .upgrade()
+            .and_then(|w| w.application())
+            .map(|a| a.hold());
+        // Nobody can be asked for a touch any more.
+        let keyed = saving::keyed(vault);
+        let job = gio::spawn_blocking(move || match write {
+            Some(write) if keyed => write.draft().map_or(saving::LOST, |()| saving::DRAFT),
+            write => match write.map(Write::commit) {
+                Some(Ok(saved)) => saved.message,
+                Some(Err(Failure::Lock(text))) => text,
+                Some(Err(Failure::Retry(_))) | None => saving::LOST,
+            },
+        });
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let message = job.await.unwrap_or(saving::KEPT);
+            drop(guard);
+            if let Some(ui) = weak.upgrade()
+                && ui.library.borrow().is_none()
+            {
+                ui.notify_locked(message);
+            }
+        });
+    }
+
+    fn question(self: &Rc<Self>, question: Question) {
+        let Question {
+            gate,
+            asked_by,
+            ask,
+            reply,
+            waiting,
+        } = question;
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        pad(&page, 20);
+        let (title, button) = match &ask {
+            Ask::Pairing { .. } => ("Connect a Browser", "Pair"),
+            Ask::Consent { .. } => ("Browser Request", "Allow"),
+        };
+        let name = gtk::Entry::builder().max_length(64).build();
+        let pairing = match &ask {
+            Ask::Pairing { fingerprint } => {
+                let text = "A browser extension wants to connect to this database.";
+                page.append(&wrapped(text, "heading"));
+                page.append(&wrapped(&format!("Asked by: {asked_by}"), "body"));
+                page.append(&wrapped(&format!("Key fingerprint: {fingerprint}"), "body"));
+                let text = "Only allow this if you just started it from your browser. Name this connection:";
+                page.append(&wrapped(text, "dim-label"));
+                name.set_text(default_name(&asked_by));
+                page.append(&name);
+                true
+            }
+            Ask::Consent {
+                kind,
+                site,
+                association,
+            } => {
+                let what = match kind {
+                    BrowserConsentKind::Fill => "fill saved logins for",
+                    BrowserConsentKind::Save => "save a login for",
+                    BrowserConsentKind::Totp => "get a one-time code for",
+                };
+                page.append(&wrapped(
+                    &format!("Allow the browser to {what} {site}?"),
+                    "heading",
+                ));
+                page.append(&wrapped(&format!("Asked by: {asked_by}"), "body"));
+                page.append(&wrapped(&format!("Connection: {association}"), "dim-label"));
+                false
+            }
+        };
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.set_halign(gtk::Align::End);
+        let deny = gtk::Button::with_label("Deny");
+        let allow = gtk::Button::with_label(button);
+        bar.append(&deny);
+        bar.append(&allow);
+        page.append(&bar);
+        let win = self.dialog(title, (440, 200), &page);
+        // Enter and Space refuse: only a deliberate choice of the other button allows.
+        deny.grab_focus();
+        // Whatever closes the window drops the sender, and that refuses.
+        let reply = Rc::new(RefCell::new(Some(reply)));
+        let held = reply.clone();
+        win.connect_destroy(move |_| {
+            held.take();
+        });
+        let close = {
+            let (ui, win) = (Rc::downgrade(self), win.downgrade());
+            move || {
+                if let (Some(ui), Some(win)) = (ui.upgrade(), win.upgrade()) {
+                    ui.close_dialog(&win);
+                }
+            }
+        };
+        let end = close.clone();
+        deny.connect_clicked(move |_| end());
+        let end = close.clone();
+        let (answer, name) = (reply.clone(), name.downgrade());
+        allow.connect_clicked(move |_| {
+            if let Some(reply) = answer.take() {
+                let name = name.upgrade().filter(|_| pairing);
+                let text = name.map(|n| n.text().trim().to_owned()).unwrap_or_default();
+                let _ = reply.send(Some(text));
+            }
+            end();
+        });
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            if reply.borrow().is_none() {
+                return glib::ControlFlow::Break;
+            }
+            if !gate.is_open() || waiting.strong_count() == 0 {
+                close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// The Browser Integration window.
+    pub(super) fn browser(self: &Rc<Self>) {
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        pad(&content, 20);
+        page.append(&scroll(&content));
+        self.dialog("Browser Integration", (520, 520), &page);
+        self.browser_page(&content, "");
+    }
+
+    fn browser_page(self: &Rc<Self>, content: &gtk::Box, message: &str) {
+        while let Some(child) = content.first_child() {
+            content.remove(&child);
+        }
+        let places = places();
+        let on = self.settings.borrow().browser && places.proxy_ready();
+        // Runs `then` and shows its message with the new state.
+        let act = |then: Step| {
+            let (ui, content) = (Rc::downgrade(self), content.downgrade());
+            move || {
+                if let (Some(ui), Some(content)) = (ui.upgrade(), content.upgrade()) {
+                    let message = then(&ui);
+                    // The button that was clicked is still handling its signal.
+                    glib::idle_add_local_once(move || {
+                        if content.root().is_some() {
+                            ui.browser_page(&content, message);
+                        }
+                    });
+                }
+            }
+        };
+        let switch = gtk::CheckButton::with_label("Let browsers use the open database");
+        switch.set_active(on);
+        content.append(&switch);
+        let toggled = act(Box::new(move |ui| ui.set_browser(!on)));
+        switch.connect_toggled(move |_| toggled());
+        content.append(&wrapped(self.browser_status(on), "dim-label"));
+        if !message.is_empty() {
+            content.append(&wrapped(message, "error"));
+        }
+        let row = |title: &str, detail: &str, button: Option<&gtk::Button>| {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+            text.set_hexpand(true);
+            let title = label(title, "body");
+            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            text.append(&title);
+            if !detail.is_empty() {
+                text.append(&label(detail, "dim-label"));
+            }
+            line.append(&text);
+            if let Some(button) = button {
+                button.set_valign(gtk::Align::Center);
+                line.append(button);
+            }
+            content.append(&line);
+        };
+        content.append(&label("BROWSERS ON THIS COMPUTER", "eyebrow"));
+        let browsers = places.browsers();
+        if browsers.is_empty() {
+            let text = "No supported browser has been used here yet. Firefox, Chrome, Chromium, Brave, Edge and Vivaldi work.";
+            content.append(&wrapped(text, "dim-label"));
+        }
+        for browser in browsers {
+            let title = browser.title();
+            let (state, button) = match places.registration(browser) {
+                Registration::Ours => ("Set up", None),
+                Registration::None => ("Not set up", Some("Set Up")),
+                Registration::Other(_) => (
+                    "Uses another program, probably KeePassXC",
+                    Some("Use KeePassZero…"),
+                ),
+            };
+            let button = button.filter(|_| on).map(|name| {
+                let ask = name.ends_with('…');
+                let button = gtk::Button::with_label(name);
+                let set_up = act(Box::new(move |_| {
+                    self::places().register(browser).map_or(NOT_WRITTEN, |()| "")
+                }));
+                let ui = Rc::downgrade(self);
+                let set_up = Rc::new(set_up);
+                button.connect_clicked(move |_| {
+                    let Some(ui) = ui.upgrade() else { return };
+                    if !ask {
+                        return set_up();
+                    }
+                    let set_up = set_up.clone();
+                    ui.ask(
+                        &format!("Use KeePassZero in {title}?"),
+                        "Another program, most likely KeePassXC, is set up for this browser. It stops working there until you turn browser integration off here.",
+                        "Use KeePassZero",
+                        move |_| set_up(),
+                    );
+                });
+                button
+            });
+            row(title, state, button.as_ref());
+        }
+        let text = "Install the KeePassXC-Browser extension in your browser, restart the browser, and choose Connect in the extension.";
+        content.append(&wrapped(text, "dim-label"));
+        content.append(&wrapped(REMOTE, "dim-label"));
+        let Some(lib) = self.library.borrow().clone() else {
+            return;
+        };
+        content.append(&label("PAIRED WITH THIS DATABASE", "eyebrow"));
+        let paired = lib.reader.vault.browser_associations().unwrap_or_default();
+        if paired.is_empty() {
+            content.append(&wrapped("No browser is paired with it.", "dim-label"));
+        }
+        for name in paired {
+            let revoke = (!lib.recovery).then(|| gtk::Button::with_label("Revoke…"));
+            row(&name, "", revoke.as_ref());
+            let Some(revoke) = revoke else { continue };
+            let (ui, content) = (Rc::downgrade(self), content.downgrade());
+            revoke.connect_clicked(move |_| {
+                let Some(ui) = ui.upgrade() else { return };
+                let (name, content) = (name.clone(), content.clone());
+                ui.ask(
+                    "Revoke this pairing?",
+                    "The browser can no longer use this database until you pair it again.",
+                    "Revoke",
+                    move |ui| {
+                        let change = Change::Browser { revoke: Some(name) };
+                        ui.commit(change, move |ui, outcome| {
+                            if let Some(content) = content.upgrade() {
+                                ui.browser_page(&content, outcome.err().unwrap_or_default());
+                            }
+                        });
+                    },
+                );
+            });
+        }
+    }
+
+    fn browser_status(&self, on: bool) -> &'static str {
+        if !on {
+            return "Off. No browser can connect, and nothing is written to their folders.";
+        }
+        match HUB.with_borrow(|h| (h.server.is_some(), h.refused)) {
+            (true, _) if self.library.borrow().is_none() || self.answering().is_some() => {
+                "On. Browsers reach the unlocked database you used last, and you are asked each time."
+            }
+            (_, Some(Refused::InUse)) => {
+                "On. Another KeePassZero process answers the browsers now. This one takes over when that one locks or quits."
+            }
+            (_, Some(Refused::Failed)) => {
+                "On, but KeePassZero cannot listen for browsers in this session's runtime folder."
+            }
+            _ if self.library.borrow().as_ref().is_some_and(|l| l.recovery) => {
+                "On. Browsers cannot use a recovery copy."
+            }
+            _ if self.library.borrow().is_some() => {
+                "On. Browsers cannot use the old KDBX 3.1 format. Save a change here first; that upgrades the file."
+            }
+            _ => "On. Browsers can connect once a database is unlocked.",
+        }
+    }
+
+    /// Turn it on or off for every window. Returns what went wrong.
+    fn set_browser(self: &Rc<Self>, on: bool) -> &'static str {
+        let places = places();
+        let mut message = "";
+        if on {
+            if !places.shipped.is_file() {
+                return NO_PROXY;
+            }
+            if places.install_proxy().is_err() {
+                return NOT_WRITTEN;
+            }
+            for browser in places.browsers() {
+                if !matches!(places.registration(browser), Registration::Other(_))
+                    && places.register(browser).is_err()
+                {
+                    message = NOT_WRITTEN;
+                }
+            }
+        } else if !places.remove() {
+            message = NOT_REMOVED;
+        }
+        if !self.settings.borrow_mut().set_browser(on) {
+            message = "Could not save the preferences. They count until you quit.";
+        }
+        for ui in windows() {
+            ui.settings.borrow_mut().browser = on;
+        }
+        update();
+        message
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests;

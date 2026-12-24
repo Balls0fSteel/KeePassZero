@@ -232,6 +232,59 @@ before resuming sync. [Expected behavior](LINUX.md#automatic-merging-and-onedriv
       inactivity. Inspect the first visible frame and the desktop overview.
       No unlocked details or stale clipboard item should return.
 
+### Look and feel
+
+- [ ] Switch GNOME and KDE between light and dark while the app is open. It follows. The
+      choices Light and Dark in Preferences stay.
+- [ ] Choose files for opening, key files, attachments, import and export with the
+      desktop's own dialog. The tests set the paths themselves.
+- [ ] Build the AppImage and turn browser integration on from it.
+
+### Browser integration
+
+The tests use an independent client. No real browser or extension has been tried.
+Use a synthetic KDBX 4 copy and a test account.
+
+- [ ] Firefox and one Chromium browser from distribution packages: turn the
+      feature on, restart the browser, connect, compare the fingerprint in both
+      places, pair. Fill a login and a one-time code. Save a new login and an
+      updated password, then reopen the file in another app and find both.
+- [ ] After each save, and after locking and unlocking, the extension connects
+      again by itself or with its reload button. Note which.
+- [ ] Deny a request, close the question, let one run out, and lock while one is
+      open. Nothing is filled and no question stays.
+- [ ] The question comes to the front, or asks for attention, on GNOME and KDE
+      Wayland while the browser is in front.
+- [ ] With KeePassXC set up in one browser: its file stays until **Use
+      KeePassZero…** is confirmed. Turn the feature off. KeePassXC works again.
+- [ ] Two databases in two windows, and in two processes: the one used last
+      answers. Close it. The other one answers within a few seconds.
+- [ ] AppImage: pair, quit, move the file, start it again. The browser connects.
+- [ ] A Flatpak and a Snap browser do not connect, and the window says why.
+- [ ] Turn the feature off. No file of KeePassZero stays in the browser folders.
+
+### Hardware key
+
+The tests use a simulated key. No real key has been tried on Linux.
+Use a synthetic copy made in KeePassXC with a spare YubiKey, with touch required.
+
+- [ ] Add a key with **Change Master Key…**, keep it with a new password, replace it with a
+      second key, remove it. KeePassXC opens each result.
+- [ ] Between two saves put another YubiKey in: the save is refused, twice. Put the first
+      one back: it works.
+- [ ] Unlock with slot 2 and with slot 1. A wrong slot, no key and two keys
+      each give their own message.
+- [ ] Without the udev rules the message about access appears. After
+      installing the package and plugging the key in again it opens.
+- [ ] Cancel while the key blinks, then unlock again at once.
+- [ ] Edit and save with a touch. Open the result in KeePassXC with the key.
+- [ ] Do not touch the key during a save: the change stays, and a second try
+      works. Unplug and replug the key between opening and saving.
+- [ ] Lock while a save waits, once with and once without a touch. The change is
+      in the file or in Recover, and the copy in Recover opens with the key.
+- [ ] Save in KeePassXC while the database is open here, then touch the key when
+      the status line asks. Both changes are there.
+
 Record build checksum, architecture, distribution, GTK version, desktop,
 display server, steps and outcome. Keep secrets, database names, paths,
 URLs, clipboard contents and personal identifiers out of reports.

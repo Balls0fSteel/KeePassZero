@@ -36,7 +36,7 @@ impl Scratch {
         Ok(s)
     }
 
-    fn write(&self, r: &Reader, change: Change) -> Result<Write> {
+    pub(crate) fn write(&self, r: &Reader, change: Change) -> Result<Write> {
         Ok(Write {
             root: self.root.clone(),
             snapshot: r.vault.edit_snapshot().map_err(|_| FAILED)?,
@@ -56,6 +56,16 @@ impl Scratch {
 
 fn first(r: &Reader) -> Result<String> {
     Ok(r.entries.first().ok_or(FAILED)?.id.clone())
+}
+
+/// How many pending copies wait in Recover.
+pub(crate) fn count(root: &Path) -> usize {
+    let folders = fs::read_dir(root).into_iter().flatten().flatten();
+    folders
+        .filter_map(|f| fs::read_dir(f.path()).ok())
+        .flat_map(|d| d.flatten())
+        .filter(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+        .count()
 }
 
 pub fn read(path: &Path) -> Result<Reader> {
@@ -518,5 +528,192 @@ fn failed_refresh_keeps_the_checkpoint_and_never_recreates_missing_primary() -> 
     cancel.cancel();
     assert!(Refresh::new(&r, &s.root)?.run(Some(&cancel)).is_err());
     assert!(bytes(&s.db)? == before);
+    Ok(())
+}
+
+/// The change is made while another program saves its own: both must be in the file.
+pub(crate) fn beside_another_writer(s: &Scratch, r: &Reader, change: Change) -> Result<Saved> {
+    fs::write(&s.db, s.branch(r, "other device")?).map_err(|_| FAILED)?;
+    let saved = commit(s.write(r, change)?)?;
+    assert!(titles(&saved.reader, &["other device"]));
+    Ok(saved)
+}
+
+#[test]
+fn groups_moves_and_deletions_merge_with_a_changed_file() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let root = r.groups.first().ok_or(FAILED)?.id.clone();
+    let entry = first(&r)?;
+    for name in ["A", "B"] {
+        r = commit(s.write(&r, Change::Group(Target::NewGroup(root.clone()), name.into()))?)?.reader;
+    }
+    let id = |r: &Reader, name: &str| {
+        r.groups
+            .iter()
+            .find(|g| g.name == name)
+            .map(|g| g.id.clone())
+            .ok_or(FAILED)
+    };
+    let (a, b) = (id(&r, "A")?, id(&r, "B")?);
+    let to = a.clone();
+    r = beside_another_writer(
+        &s,
+        &r,
+        Change::MoveEntry {
+            id: entry.clone(),
+            to,
+        },
+    )?
+    .reader;
+    assert!(r.entries.iter().any(|e| e.id == entry && e.group_id == a));
+    r = commit(s.write(
+        &r,
+        Change::MoveGroup {
+            id: a.clone(),
+            to: b.clone(),
+        },
+    )?)?
+    .reader;
+    assert!(
+        r.groups
+            .iter()
+            .any(|g| g.id == a && g.parent_id.as_ref() == Some(&b))
+    );
+    let copy = commit(s.write(&r, Change::Duplicate(entry.clone()))?)?;
+    assert!(copy.selected.as_ref().is_some_and(|id| *id != entry));
+    // KeePass times count in seconds, and at a tie the file wins.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    r = beside_another_writer(&s, &copy.reader, Change::DeleteGroup(b.clone()))?.reader;
+    assert!(r.groups.iter().all(|g| g.id != a && g.id != b));
+    // Into the recycle bin, and gone for good only when that is emptied.
+    let binned = |r: &Reader| r.vault.info().map(|i| i.entries_in_recycle_bin).unwrap_or(0);
+    assert!(binned(&r) == 2);
+    r = commit(s.write(&r, Change::EmptyRecycleBin)?)?.reader;
+    assert!(binned(&r) == 0 && binned(&read(&s.db)?) == 0);
+    Ok(())
+}
+
+#[test]
+fn a_favorite_keeps_what_changed_in_the_entry_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    Change::Fields(Target::Entry(id.clone()), vec![set("Title", "renamed elsewhere")])
+        .apply(&remote, now()? - 60)?;
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    let on = Change::Favorite {
+        id: id.clone(),
+        on: true,
+    };
+    let r = commit(s.write(&r, on)?)?.reader;
+    let entry = r.vault.entry(id.clone()).map_err(|_| FAILED)?;
+    assert!(entry.title.as_deref() == Some("renamed elsewhere") && fields::is_favorite(&entry.tags));
+    let same = Change::Favorite { id, on: true };
+    assert!(matches!(s.write(&r, same)?.commit(), Err(Failure::Retry(_))));
+    Ok(())
+}
+
+#[test]
+fn a_new_key_and_new_protection_survive_a_merge() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let open = |password: &[u8]| {
+        Reader::open(
+            &s.db,
+            None,
+            SecretBytes::new(password.to_vec()),
+            Arc::new(CancelToken::new()),
+        )
+    };
+    let key = Credentials {
+        password: Some(SecretBytes::new(b"another".to_vec())),
+        key_file: None,
+    };
+    let r = beside_another_writer(&s, &r, Change::Key(key, super::Hardware::None))?.reader;
+    assert!(open(b"demopass").is_err() && titles(&open(b"another")?, &["other device"]));
+    let mut settings = r.vault.database_settings().map_err(|_| FAILED)?;
+    settings.name = "Renamed".into();
+    let kdf = kpz_ffi::KdfSettings::AesKdf { rounds: 20 };
+    let change = SettingsChange {
+        settings,
+        kdf: Some(kdf),
+        cipher: Some(kpz_ffi::CipherKind::Twofish),
+    };
+    beside_another_writer(&s, &r, Change::Settings(change))?;
+    let info = open(b"another")?.vault.info().map_err(|_| FAILED)?;
+    assert!(info.name.as_deref() == Some("Renamed") && info.kdf == kdf);
+    assert!(info.cipher == kpz_ffi::CipherKind::Twofish);
+    Ok(())
+}
+
+#[test]
+fn undo_and_redo_are_saved_and_refuse_a_changed_file() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let count = r.entries.len();
+    let r = commit(s.add(&r, "added")?)?.reader;
+    let r = commit(s.write(&r, Change::Undo)?)?.reader;
+    assert!(r.entries.len() == count && read(&s.db)?.entries.len() == count);
+    let r = commit(s.write(&r, Change::Redo)?)?.reader;
+    assert!(titles(&read(&s.db)?, &["added"]));
+    assert!(matches!(
+        s.write(&r, Change::Redo)?.commit(),
+        Err(Failure::Retry(_))
+    ));
+    let other = s.branch(&r, "other device")?;
+    fs::write(&s.db, &other).map_err(|_| FAILED)?;
+    assert!(matches!(
+        s.write(&r, Change::Undo)?.commit(),
+        Err(Failure::Retry(_))
+    ));
+    assert!(bytes(&s.db)? == other && copies(&s.root)?.iter().all(|c| !c.pending));
+    Ok(())
+}
+
+#[test]
+fn an_import_beside_another_writer_comes_in_once() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let file = || {
+        ImportFile::read(SecretBytes::new(
+            b"name,url,username,password\nImported one,https://example.org,u,p\n".to_vec(),
+        ))
+        .map_err(|_| FAILED)
+    };
+    let r = beside_another_writer(&s, &r, Change::Import(file()?))?.reader;
+    let here = |r: &Reader| {
+        r.entries
+            .iter()
+            .filter(|e| e.title.as_deref() == Some("Imported one"))
+            .count()
+    };
+    assert!(here(&r) == 1 && here(&read(&s.db)?) == 1);
+    assert!(matches!(
+        s.write(&r, Change::Import(file()?))?.commit(),
+        Err(Failure::Retry(_))
+    ));
+    Ok(())
+}
+
+#[test]
+fn another_copy_merges_in_the_same_save_or_not_at_all() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let copy = s.branch(&r, "from the copy")?;
+    let came = Arc::new(OnceLock::new());
+    let r = beside_another_writer(&s, &r, Change::MergeFile(copy.clone(), came.clone()))?.reader;
+    assert!(titles(&read(&s.db)?, &["from the copy", "other device"]));
+    assert!(came.get().is_some_and(|m| m.entries_added == 1));
+    // The same copy again, another master key, and no database at all.
+    let before = bytes(&s.db)?;
+    let other_key = bytes(&fixture("gen_k41_chacha20_argon2id_nocomp_pw_keyfile_raw32.kdbx"))?;
+    for refused in [copy, other_key, b"no database".to_vec()] {
+        let came = Arc::new(OnceLock::new());
+        let write = s.write(&r, Change::MergeFile(refused, came.clone()))?;
+        assert!(matches!(write.commit(), Err(Failure::Retry(_))) && came.get().is_none());
+    }
+    assert!(bytes(&s.db)? == before && copies(&s.root)?.iter().all(|c| !c.pending));
     Ok(())
 }

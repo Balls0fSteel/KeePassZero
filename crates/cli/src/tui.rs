@@ -934,7 +934,7 @@ impl App {
                     sheet.use_existing_key();
                 }
                 let path = path.and_then(|p| p.to_str().map(str::to_owned));
-                self.commit(Change::Key(credentials));
+                self.commit(Change::Key(credentials, kpz_linux::saving::Hardware::None));
                 self.new_key = Some(path.unwrap_or_default());
             }
             Err(msg) => {

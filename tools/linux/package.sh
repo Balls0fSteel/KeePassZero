@@ -37,10 +37,13 @@ fi
 echo "$digest  $runtime" | sha256sum --check --status || { echo "Invalid AppImage runtime" >&2; exit 1; }
 
 nice -n 19 cargo build --locked --release -p kpz-linux --features linux-ui "${args[@]}"
+# The app copies the proxy to the user's data folder when browser integration is turned on.
+nice -n 19 cargo build --locked --release -p kpz-browser --bin keepasszero-proxy "${args[@]}"
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name=="kpz-linux") | .version')
 id=org.keepasszero.KeePassZero
 app="$scratch/KeePassZero.AppDir"
 install -Dm755 "$bin" "$app/usr/bin/keepasszero"
+install -Dm755 "$(dirname "$bin")/keepasszero-proxy" "$app/usr/bin/keepasszero-proxy"
 ln -s usr/bin/keepasszero "$app/AppRun"
 install -Dm644 "packaging/linux/$id.desktop" "$app/usr/share/applications/$id.desktop"
 cp "$app/usr/share/applications/$id.desktop" "$app/"

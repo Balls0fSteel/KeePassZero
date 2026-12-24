@@ -30,8 +30,9 @@ The [Android preview](docs/ANDROID.md) opens and edits databases on the phone an
 OneDrive, Dropbox or Google Drive. It fills passwords and codes, keeps passkeys and scans the passkey QR
 codes other devices show. **KeePassZero Offline** is the same app without any internet access.
 
-The [Linux GTK 4 preview](docs/LINUX.md) edits existing databases with verified saves,
-encrypted backups and recovery. Both GTK and the terminal editor
+The [Linux GTK 4 preview](docs/LINUX.md) makes and edits databases with verified saves,
+encrypted backups and recovery. It has password health, import and export, browser
+integration and YubiKeys. Both GTK and the terminal editor
 [merge late changes and recognized Nextcloud and OneDrive conflict copies](docs/LINUX.md#automatic-merging-and-onedrive)
 while open and on the next unlock. Local AppImages for ARM64 and x86-64 require
 system GTK 4.10 or later. Start with disposable copies and follow the

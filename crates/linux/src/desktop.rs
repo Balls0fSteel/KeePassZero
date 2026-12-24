@@ -1,21 +1,33 @@
+use crate::hwkey;
 use crate::reader::Reader;
 use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
-use kpz_ffi::{CancelToken, SecretBytes};
+use kpz_ffi::{CancelToken, SecretBytes, YubiKeyOtp};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod actions;
+mod attachments;
+mod browser;
+mod dbsettings;
 mod editor;
+mod hardware;
+mod health;
+mod history;
 mod library;
+mod newdb;
+mod otp;
+mod passgen;
 mod recovery;
+mod settings;
+mod shell;
+mod transfer;
 use crate::saving::{self, Target};
 use editor::Editor;
 use library::Library;
-
-const IDLE: Duration = Duration::from_secs(300);
-const COPY_TIME: Duration = Duration::from_secs(30);
+use settings::Settings;
 
 pub fn run() -> glib::ExitCode {
     let app = gtk::Application::builder()
@@ -65,9 +77,23 @@ struct Desktop {
     window: glib::WeakRef<gtk::ApplicationWindow>,
     path: RefCell<Option<PathBuf>>,
     key: RefCell<Option<PathBuf>>,
+    /// The key file and the slot of the hardware key that open the database once the running
+    /// save is done.
+    next_key: RefCell<Option<(Option<PathBuf>, Option<u8>)>>,
     pending: RefCell<Option<Arc<CancelToken>>>,
+    /// The hardware key the running unlock waits for.
+    device: RefCell<Option<Arc<YubiKeyOtp>>>,
+    /// What the desktop wants, when it says so, and the connection that tells changes.
+    system_dark: Cell<Option<bool>>,
+    portal: RefCell<Option<gio::DBusProxy>>,
+    /// The hardware key choice of the unlock form: the database and the slot.
+    slot: RefCell<Option<(PathBuf, Option<u8>)>>,
     library: RefCell<Option<Rc<Library>>>,
     editors: RefCell<Vec<Rc<Editor>>>,
+    dialogs: RefCell<Vec<gtk::Window>>,
+    /// Takes open questions and file choosers away on lock.
+    asking: RefCell<gio::Cancellable>,
+    settings: RefCell<Settings>,
     root: PathBuf,
     busy: Cell<bool>,
     notice: glib::WeakRef<gtk::Label>,
@@ -82,25 +108,40 @@ impl Desktop {
             path,
             saving::recovery_root()
                 .unwrap_or_else(|| glib::home_dir().join(".local/state/keepasszero/recovery")),
+            Some(glib::user_config_dir().join("keepasszero/settings.json")),
         )
     }
 
-    fn with_root(app: &gtk::Application, path: Option<PathBuf>, root: PathBuf) -> Rc<Self> {
+    /// Without `config`, preferences are the defaults and are not kept.
+    fn with_root(
+        app: &gtk::Application,
+        path: Option<PathBuf>,
+        root: PathBuf,
+        config: Option<PathBuf>,
+    ) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("KeePassZero")
             .default_width(1060)
             .default_height(640)
             .build();
-        window.set_size_request(790, 420);
+        window.set_size_request(810, 420);
         let ui = Rc::new(Self {
             window: window.downgrade(),
             path: RefCell::new(path),
             key: RefCell::default(),
+            next_key: RefCell::default(),
             pending: RefCell::default(),
+            device: RefCell::default(),
+            system_dark: Cell::default(),
+            portal: RefCell::default(),
+            slot: RefCell::default(),
             library: RefCell::default(),
             root,
             editors: RefCell::default(),
+            dialogs: RefCell::default(),
+            asking: RefCell::default(),
+            settings: RefCell::new(Settings::load(config)),
             busy: Cell::default(),
             notice: glib::WeakRef::new(),
             last_event: Cell::new(Instant::now()),
@@ -113,6 +154,7 @@ impl Desktop {
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
+        browser::register(&ui);
         ui.install_controls(app, &window);
         ui.lock();
         let desktop = ui.clone();
@@ -147,38 +189,7 @@ impl Desktop {
 
     fn install_controls(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
         self.track_activity(win);
-        for (name, shortcut) in [
-            ("new", "<Control>n"),
-            ("edit", "<Control>e"),
-            ("group", "<Control><Shift>n"),
-            ("rename", "F2"),
-            ("recover", "<Control>r"),
-            ("export", "<Control><Shift>s"),
-            ("lock", "<Control>l"),
-            ("open", "<Control>o"),
-            ("find", "<Control>f"),
-        ] {
-            let action = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(self);
-            action.connect_activate(move |_, _| {
-                let Some(ui) = weak.upgrade() else { return };
-                match name {
-                    "lock" => ui.lock(),
-                    "open" => ui.choose(None),
-                    "recover" => ui.recover(),
-                    "export" => ui.export(),
-                    "new" | "edit" | "group" | "rename" => ui.edit(name),
-                    _ => {
-                        if let Some(lib) = ui.library.borrow().as_ref() {
-                            lib.search.grab_focus();
-                        }
-                    }
-                }
-            });
-            win.add_action(&action);
-            app.set_accels_for_action(&format!("win.{name}"), &[shortcut]);
-        }
-
+        self.install_actions(app, win);
         let weak = Rc::downgrade(self);
         app.connect_screensaver_active_notify(move |app| {
             if app.is_screensaver_active()
@@ -232,27 +243,36 @@ impl Desktop {
             let Some(ui) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
-            if ui.last_event.get().elapsed() >= IDLE {
+            let idle = ui.settings.borrow().idle;
+            if idle.is_some_and(|m| ui.last_event.get().elapsed() >= Duration::from_secs(u64::from(m) * 60)) {
                 ui.lock();
             } else {
                 if let Some(lib) = ui.library.borrow().as_ref() {
                     lib.tick();
                 }
-                ui.poll_sync();
+                if !ui.browser_tick() {
+                    ui.poll_sync();
+                }
             }
             glib::ControlFlow::Continue
         });
     }
 
     fn poll_sync(self: &Rc<Self>) {
-        if self.busy.get() || !self.editors.borrow().is_empty() {
+        if self.busy.get() || !self.editors.borrow().is_empty() || !self.dialogs.borrow().is_empty() {
             return;
         }
         let Some(lib) = self.library.borrow().clone() else {
             return;
         };
+        if !lib.link.hold_clean(&lib.reader.vault) {
+            return;
+        }
         let refresh = match lib.reader.refresh(&self.root) {
-            Ok(None) => return,
+            Ok(None) => {
+                lib.link.resume();
+                return;
+            }
             Ok(Some(job)) => job,
             Err(msg) => {
                 self.lock();
@@ -261,7 +281,11 @@ impl Desktop {
             }
         };
         self.busy.set(true);
-        lib.status.set_text("Checking outside changes…");
+        lib.status.set_text(if saving::keyed(&lib.reader.vault) {
+            hwkey::TOUCH
+        } else {
+            "Checking outside changes…"
+        });
         let weak = Rc::downgrade(self);
         let source = Rc::downgrade(&lib);
         let guard = self
@@ -284,7 +308,7 @@ impl Desktop {
             match result {
                 Ok(reader) => {
                     old.clear();
-                    let new = Library::show(&win, reader, false);
+                    let new = Library::show(&ui, &win, reader, false);
                     new.restore_selection(&old);
                     ui.library.replace(Some(new));
                 }
@@ -300,70 +324,56 @@ impl Desktop {
         if let Some(token) = self.pending.take() {
             token.cancel();
         }
+        if let Some(device) = self.device.take() {
+            device.cancel();
+        }
+        self.close_dialogs();
         if let Some(lib) = self.library.take() {
+            self.close_browser(&lib);
             self.close_editors(&lib);
             lib.clear();
             lib.save_position(&self.root);
         }
+        browser::update();
     }
 
     fn lock(self: &Rc<Self>) {
+        let saving = self.busy.get()
+            && self
+                .library
+                .borrow()
+                .as_ref()
+                .is_some_and(|l| saving::keyed(&l.reader.vault));
         self.clear();
         self.last_event.set(Instant::now());
         self.show_form("");
+        if saving {
+            self.notify_locked("Touch your key to finish saving.");
+        }
     }
 
+    /// Pick a database to open, or with `row` the key file for the unlock form.
     fn choose(self: &Rc<Self>, row: Option<&gtk::Box>) {
-        let key = row.is_some();
-        let row = row.map(|r| r.downgrade());
-        let Some(win) = self.window.upgrade() else { return };
-        if !key {
+        let Some(row) = row.map(|r| r.downgrade()) else {
             self.lock();
-        }
-        let dialog = gtk::FileDialog::builder()
-            .title(if key {
-                "Choose Key File"
-            } else {
-                "Open KeePass Database"
-            })
-            .modal(true)
-            .build();
-        if !key {
-            let filter = gtk::FileFilter::new();
-            filter.add_suffix("kdbx");
-            filter.set_name(Some("KeePass databases"));
-            let filters = gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&filter);
-            dialog.set_filters(Some(&filters));
-            dialog.set_default_filter(Some(&filter));
-        }
-        let weak = Rc::downgrade(self);
-        let parent = win.child().map(|w| w.downgrade());
-        dialog.open(Some(&win), gio::Cancellable::NONE, move |result| {
-            let (Ok(file), Some(ui)) = (result, weak.upgrade()) else {
-                return;
-            };
-            if parent
-                .and_then(|w| w.upgrade())
-                .is_none_or(|p| ui.window.upgrade().and_then(|w| w.child()).as_ref() != Some(&p))
-            {
-                return;
-            }
-            let Some(path) = file.path() else {
-                ui.show_form("Choose a local file or a locally synced copy.");
-                return;
-            };
-            if let Some(row) = row {
-                if let Some(row) = row.upgrade() {
-                    ui.key.replace(Some(path));
-                    ui.key_controls(&row);
-                }
-            } else {
-                ui.path.replace(Some(path));
-                ui.key.take();
-                ui.show_form("");
+            let kind = Some(("KeePass databases", "kdbx"));
+            self.pick("Open KeePass Database", None, kind, |ui, path| ui.open(path));
+            return;
+        };
+        self.pick("Choose Key File", None, None, move |ui, path| {
+            // The form may have been replaced meanwhile.
+            if let Some(row) = row.upgrade().filter(|r| r.root().is_some()) {
+                ui.key.replace(Some(path));
+                ui.key_controls(&row);
             }
         });
+    }
+
+    /// Show the unlock form for this database.
+    fn open(self: &Rc<Self>, path: PathBuf) {
+        self.path.replace(Some(path));
+        self.key.take();
+        self.lock();
     }
 
     // Refresh only the key controls so changing a key file preserves the typed
@@ -404,12 +414,18 @@ impl Desktop {
 
     fn show_form(self: &Rc<Self>, message: &str) {
         let Some(win) = self.window.upgrade() else { return };
+        actions::lock_actions(&win);
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         header.add_css_class("toolbar");
         let open = gtk::Button::with_label("Open…");
         open.set_action_name(Some("win.open"));
         header.append(&open);
+        header.append(&action_button("New…", "win.new-database"));
         header.append(&action_button("Recover…", "win.recover"));
+        let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        space.set_hexpand(true);
+        header.append(&space);
+        header.append(&action_button("Preferences…", "win.preferences"));
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         page.append(&header);
         let card = gtk::Box::new(gtk::Orientation::Vertical, 14);
@@ -447,6 +463,11 @@ impl Desktop {
                 let spinner = gtk::Spinner::new();
                 spinner.start();
                 card.append(&spinner);
+                if self.device.borrow().is_some() {
+                    let touch = label(hwkey::TOUCH, "body");
+                    touch.set_halign(gtk::Align::Center);
+                    card.append(&touch);
+                }
                 let cancel = gtk::Button::with_label("Cancel Unlock");
                 cancel.set_action_name(Some("win.lock"));
                 card.append(&cancel);
@@ -455,6 +476,7 @@ impl Desktop {
                 self.key_controls(&key_row);
                 card.append(&key_row);
                 card.append(&password);
+                card.append(&self.hardware_key(&path));
                 let button = gtk::Button::with_label("Unlock");
                 button.add_css_class("suggested-action");
                 let weak = Rc::downgrade(self);
@@ -475,11 +497,14 @@ impl Desktop {
                 card.append(&button);
             }
         } else {
-            let button = gtk::Button::with_label("Open Database…");
+            let button = action_button("Open Database…", "win.open");
             button.add_css_class("suggested-action");
-            button.set_action_name(Some("win.open"));
             card.append(&button);
+            card.append(&action_button("New Database…", "win.new-database"));
             card.append(&label("Open a local KDBX file or a synced copy.", "dim-label"));
+        }
+        if self.pending.borrow().is_none() {
+            self.recent_files(&card);
         }
         if !message.is_empty() {
             let error = label(message, "error");
@@ -512,7 +537,10 @@ impl Desktop {
             return;
         }
         let token = Arc::new(CancelToken::new());
+        let slot = self.slot(&path);
+        let device = slot.and_then(hwkey::key);
         self.pending.replace(Some(token.clone()));
+        self.device.replace(device.clone());
         self.show_form("");
         let key = self.key.borrow().clone();
         let weak = Rc::downgrade(self);
@@ -523,8 +551,9 @@ impl Desktop {
             .upgrade()
             .and_then(|w| w.application())
             .map(|a| a.hold());
-        let job =
-            gio::spawn_blocking(move || Reader::open_live(&path, key.as_deref(), password, cancel, &root));
+        let job = gio::spawn_blocking(move || {
+            Reader::open_live_keyed(&path, key.as_deref(), password, device, cancel, &root)
+        });
         glib::spawn_future_local(async move {
             let result = job.await.unwrap_or(Err("Unlock interrupted."));
             drop(guard);
@@ -539,13 +568,20 @@ impl Desktop {
                 return;
             }
             ui.pending.take();
+            ui.device.take();
             match result {
                 Ok(reader) => {
+                    ui.slot.replace(Some((reader.source.requested.clone(), slot)));
                     if let Some(win) = ui.window.upgrade() {
                         ui.last_event.set(Instant::now());
                         let recovery = ui.recovery_path(&reader.source.path);
-                        let lib = Library::show(&win, reader, recovery);
+                        let lib = Library::show(&ui, &win, reader, recovery);
                         lib.restore_position(&ui.root);
+                        if !recovery {
+                            let mut settings = ui.settings.borrow_mut();
+                            settings.opened(&lib.reader.source.requested);
+                            settings.set_key_slot(&lib.reader.source.requested, slot);
+                        }
                         ui.library.replace(Some(lib));
                     }
                 }

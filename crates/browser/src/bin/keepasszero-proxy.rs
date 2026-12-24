@@ -13,7 +13,8 @@
 //! 3. the socket in the app-group container: the group identifier is fixed at build time
 //!    (`KPZ_BROWSER_GROUP`, from the signing configuration, never tracked) and the folder
 //!    is `~/Library/Group Containers/<group>` (see `kpz_browser::socket`). Nothing is
-//!    written into the app bundle.
+//!    written into the app bundle. On Linux it is `kpz-b.sock` in the folder `keepasszero`
+//!    of the user's runtime folder (`XDG_RUNTIME_DIR`).
 //!
 //! Exit codes: 0 the browser or the app closed cleanly, 1 a frame or I/O failure, 2 no
 //! socket path, 3 cannot connect, 4 unsupported platform, 5 the socket path is too long. Messages on stderr are fixed text:
@@ -44,9 +45,16 @@ fn socket_path() -> Option<std::path::PathBuf> {
     None
 }
 
+/// The path when none was given; `Err(5)`/`Err(2)` are exit codes.
+#[cfg(target_os = "linux")]
+fn default_socket() -> Result<std::path::PathBuf, i32> {
+    use kpz_browser::socket::{SocketPathError, runtime_socket_path};
+    runtime_socket_path().map_err(|e| if e == SocketPathError::TooLong { 5 } else { 2 })
+}
+
 /// The path from the build-time group; `Err(5)`/`Err(2)` are exit codes.
-#[cfg(unix)]
-fn group_socket() -> Result<std::path::PathBuf, i32> {
+#[cfg(all(unix, not(target_os = "linux")))]
+fn default_socket() -> Result<std::path::PathBuf, i32> {
     use kpz_browser::socket::{SocketPathError, socket_path_for_group};
     let Some(group) = option_env!("KPZ_BROWSER_GROUP").filter(|g| !g.is_empty()) else {
         return Err(2);
@@ -67,7 +75,7 @@ fn run() -> i32 {
 
     let path = match socket_path() {
         Some(p) => p,
-        None => match group_socket() {
+        None => match default_socket() {
             Ok(p) => p,
             Err(5) => {
                 eprintln!("keepasszero-proxy: the socket path is too long");
