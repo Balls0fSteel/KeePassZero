@@ -407,6 +407,35 @@ fn merge_brings_in_changes() {
     );
 }
 
+/// A key change waits for its save when another device writes the file with the old key.
+#[test]
+fn a_waiting_key_change_merges_a_file_with_the_old_key() {
+    let mine = open_fast();
+    let theirs = open_fast();
+    let root = theirs.info().unwrap().root_group_id;
+    theirs.apply(Command::AddEntry { group_id: root }, NOW).unwrap();
+    let their_bytes = theirs.save(SaveOptions::default(), None).unwrap();
+    let change = |p: &str| {
+        let credentials = password(p);
+        mine.apply(Command::ChangeCredentials { credentials }, NOW)
+            .unwrap();
+    };
+    change("first new");
+    change("second new");
+    let report = mine.reconcile_file(their_bytes.clone(), NOW).unwrap();
+    assert_eq!(report.entries_added, 1);
+
+    // Once the new key is in the file, the old one is forgotten.
+    let saved = mine.save(SaveOptions::default(), None).unwrap();
+    mine.verify_saved(saved.clone(), None).unwrap();
+    assert_eq!(
+        mine.reconcile_file(their_bytes, NOW).unwrap_err(),
+        VaultError::WrongKey
+    );
+    assert!(!mine.reconcile_file(saved.clone(), NOW).unwrap().changed);
+    Vault::open(saved, password("second new"), None).unwrap();
+}
+
 #[test]
 fn create_needs_credentials_and_valid_time() {
     let settings = || NewVaultSettings {

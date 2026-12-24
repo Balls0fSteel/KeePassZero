@@ -95,6 +95,8 @@ pub(crate) struct State {
     file_kdf: Option<Kdf>,
     /// The KDF of the bytes the last `save` returned, until `verify_saved` accepts them.
     pending_kdf: Option<Kdf>,
+    /// The `Old` key is set (never for a database that had a hardware key).
+    has_old_key: bool,
     /// The composite key is known to give the `File` key. Not after a quick unlock that
     /// skipped the KDF: the first save then checks it before it writes anything.
     composite_checked: bool,
@@ -120,6 +122,7 @@ impl State {
             key_empty: key.is_empty(),
             file_kdf: None,
             pending_kdf: None,
+            has_old_key: false,
             composite_checked: true,
             key_epoch: 0,
             revision: 0,
@@ -153,6 +156,12 @@ impl State {
     /// until a save is verified. The caller has checked everything that can fail.
     fn adopt_key(&mut self, key: &CompositeKey, now: kpz_core::Timestamp) {
         self.vault.credentials_changed(now);
+        // A second change before a save keeps the first old key: that one opens the file.
+        if self.file_kdf.is_some() && self.hw.is_none() {
+            let old = self.keys.get(Slot::Composite);
+            self.keys.set(Slot::Old, &old);
+            self.has_old_key = true;
+        }
         self.keys.set(Slot::Composite, &key.compose());
         self.key_empty = false;
         self.file_kdf = None;
@@ -201,6 +210,12 @@ impl State {
 
     fn composite(&self) -> CompositeKey {
         CompositeKey::from_composed(self.keys.get(Slot::Composite))
+    }
+
+    /// The key of the file on disk while a changed key is not saved yet.
+    fn old_composite(&self) -> Option<CompositeKey> {
+        self.has_old_key
+            .then(|| CompositeKey::from_composed(self.keys.get(Slot::Old)))
     }
 
     /// Copies of the kept transformed keys with their fingerprints, last save first.
@@ -278,17 +293,27 @@ impl Vault {
         let other_key = other_credentials.map(Credentials::into_key).transpose()?;
         let token = self.token(cancel.as_deref());
         token.check().map_err(|e| self.stopped(e.into()))?;
-        let (key, cached) = match other_key {
-            Some(k) => (k, Vec::new()),
-            None => {
+        let open = |key: &CompositeKey, cached: &[([u8; 32], Key32)]| {
+            kpz_core::Vault::open_with_cache(&other_bytes, key, &as_cached(cached), Some(&token))
+                .map_err(|e| self.stopped(e.into()))
+        };
+        // While a new key waits for its save, a copy changed elsewhere has the old one.
+        let old = match other_key {
+            Some(_) => None,
+            None => self.with(|s| Ok(s.old_composite()))?,
+        };
+        let opened = match old.map(|key| open(&key, &[])) {
+            None | Some(Err(VaultError::WrongKey)) => None,
+            Some(done) => Some(done?),
+        };
+        let mut other = match (opened, other_key) {
+            (Some(opened), _) => opened,
+            (None, Some(key)) => open(&key, &[])?,
+            (None, None) => {
                 let (key, cached, _) = self.key_for(&other_bytes)?;
-                (key, cached)
+                open(&key, &cached)?
             }
         };
-        let mut other =
-            kpz_core::Vault::open_with_cache(&other_bytes, &key, &as_cached(&cached), Some(&token))
-                .map_err(|e| self.stopped(e.into()))?;
-        drop((key, cached));
         self.with_mut(|s| {
             if reconcile && (s.vault.root().id().is_nil() || s.vault.root().id() != other.vault.root().id()) {
                 return Err(VaultError::MergeConflict);
@@ -1388,6 +1413,8 @@ impl Vault {
             s.file_kdf = Some(opened.key.kdf().clone());
             s.pending_kdf = None;
             s.keys.clear(Slot::Pending);
+            s.keys.clear(Slot::Old);
+            s.has_old_key = false;
             if opened.kdf_ran {
                 s.composite_checked = true;
             }
