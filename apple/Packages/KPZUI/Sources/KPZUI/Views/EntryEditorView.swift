@@ -2,7 +2,6 @@
 // fields, generator, strength, tags, expiry, custom fields, attachments and icon; Cancel
 // (Escape) and Save (Command-Return).
 
-import ImageIO
 import KPZCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -19,10 +18,7 @@ public struct EntryEditorView: View {
     @State private var showIcons = false
     @State private var importing = false
     @State private var importFailed = false
-    @State private var exportFailed = false
-    @State private var exportFile: AttachmentFile?
-    @State private var exportName = ""
-    @State private var exporting = false
+    @State private var savingAttachment: String?
     @State private var confirmDelete = false
 
     public init(model: EntryEditorModel, close: @escaping () -> Void = {}) {
@@ -97,19 +93,7 @@ public struct EntryEditorView: View {
         .alert(Text(L("No files were added. Check file access, size and duplicate names.")), isPresented: $importFailed) {
             Button(L("OK")) {}
         }
-        .alert(Text(L("The attachment could not be saved.")), isPresented: $exportFailed) {
-            Button(L("OK")) {}
-        }
-        .fileExporter(
-            isPresented: $exporting, document: exportFile, contentType: .data,
-            defaultFilename: exportName
-        ) { result in
-            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
-                exportFailed = true
-            }
-            // The bytes are not kept once written (or refused).
-            exportFile = nil
-        }
+        .savesAttachment($savingAttachment) { model.attachmentData($0) }
         .confirmationDialog(
             Text(model.deletesPermanently ? L("Delete this entry permanently?") : L("Move to Recycle Bin")), isPresented: $confirmDelete
         ) {
@@ -280,13 +264,7 @@ public struct EntryEditorView: View {
                     }
                     Spacer()
                     Button {
-                        let opened = model.exportAttachment(item.name) { data in
-                            exportFile = AttachmentFile(data: data)
-                        }
-                        if opened {
-                            exportName = item.name
-                            exporting = true
-                        } else { exportFailed = true }
+                        savingAttachment = item.name
                     } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
@@ -445,7 +423,7 @@ struct CustomFieldEditorRow: View {
     }
 }
 
-/// Decode only a small thumbnail of an embedded icon.
+/// An image kept in the database, or a placeholder when it cannot be shown.
 private struct DatabaseIcon: View {
     let model: EntryEditorModel
     let id: String
@@ -460,15 +438,7 @@ private struct DatabaseIcon: View {
             }
         }
         .task(id: id) {
-            thumbnail = nil
-            guard let data = model.customIconData(id),
-                let source = CGImageSourceCreateWithData(data as CFData, nil),
-                CGImageSourceGetType(source) as String? == UTType.png.identifier
-            else { return }
-            thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 64,
-            ] as CFDictionary)
+            thumbnail = model.customIconData(id).flatMap(CustomIconImages.thumbnail)
         }
     }
 }
@@ -532,22 +502,5 @@ struct IconPicker: View {
                 .accessibilityAddTraits(selection == id ? .isSelected : [])
             }
         }
-    }
-}
-
-/// The bytes of an attachment for the file exporter.
-struct AttachmentFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.data] }
-
-    var data: Data
-
-    init(data: Data) { self.data = data }
-
-    init(configuration: ReadConfiguration) throws {
-        data = configuration.file.regularFileContents ?? Data()
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: data)
     }
 }

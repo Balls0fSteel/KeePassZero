@@ -552,17 +552,18 @@ public final class DatabaseEditor {
         if hasUnsavedChanges { lastFailure = .fileMissing }
     }
 
+    /// Another copy asking for an unusual key derivation is not opened unasked.
+    private func mayDerive(_ bytes: Data) -> Bool {
+        guard let id = databaseID, let cost = try? kdfCost(bytes: bytes), cost.unusual else { return true }
+        let key = "\(cost.family):\(cost.rounds):\(cost.memoryBytes):\(cost.lanes)"
+        return services.settings.isKdfCostApproved(key, for: id)
+    }
+
     /// Merges `newer` (the file as it is now) into the vault, from the queue. False when
     /// it cannot be: then nothing of it was merged and `identity` is unchanged, so no save
     /// writes over it.
     private func mergeIn(_ newer: FileSnapshot) async -> Bool {
-        if let id = databaseID, let cost = try? kdfCost(bytes: newer.data), cost.unusual {
-            let key = "\(cost.family):\(cost.rounds):\(cost.memoryBytes):\(cost.lanes)"
-            // A replacement asking for an unusual key derivation is not opened unasked.
-            guard services.settings.isKdfCostApproved(key, for: id) else {
-                return fail(.cannotMerge)
-            }
-        }
+        guard mayDerive(newer.data) else { return fail(.cannotMerge) }
         let vault = vault
         let data = newer.data
         let now = services.now()
@@ -596,6 +597,37 @@ public final class DatabaseEditor {
         } catch {
             return fail(.cannotMerge)
         }
+    }
+
+    /// Merges another copy of this database (the same first group and master key) into the
+    /// vault. False when it held nothing new; throws when it cannot be merged, and then
+    /// nothing changed. The changes are this side's: a save writes them like an edit. A merge
+    /// ends what Undo can take back.
+    func mergeFile(_ url: URL) async throws -> Bool {
+        let result = await serialized { [weak self] () -> Result<Bool, any Error> in
+            guard let self, !self.discarded, !self.isClosing, !self.recoveryOnly else {
+                return .failure(EditorError.closing)
+            }
+            do {
+                let data = try await self.services.files.read(url)
+                guard self.mayDerive(data) else { return .failure(VaultError.Unsupported) }
+                let vault = self.vault
+                let now = self.services.now()
+                let report = try await offMain {
+                    try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
+                }
+                if report.changed {
+                    self.lastMerge = report
+                    self.localEdits += 1
+                }
+                self.changed()
+                if report.changed { self.onMerged?() }
+                return .success(report.changed)
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try result.get()
     }
 
     public func dismissMergeNotice() { lastMerge = nil }

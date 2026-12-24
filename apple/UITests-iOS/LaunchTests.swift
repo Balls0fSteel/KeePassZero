@@ -7,7 +7,17 @@ final class LaunchTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
         app.buttons["Settings"].tap()
-        XCTAssertTrue(app.switches["Remember databases"].waitForExistence(timeout: 4))
+        let idle = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lock after inactivity'")).firstMatch
+        XCTAssertTrue(idle.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS 'Clear copied passwords after'"))
+            .firstMatch.exists)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "settings"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let remember = app.switches["Remember databases"]
+        for _ in 0..<4 where !remember.exists { app.swipeUp() }
+        XCTAssertTrue(remember.waitForExistence(timeout: 4))
         app.buttons["Done"].tap()
         let open = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Database'")).firstMatch
         XCTAssertTrue(open.waitForExistence(timeout: 4))
@@ -16,6 +26,59 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(cancel.waitForExistence(timeout: 8))
         cancel.tap()
         XCTAssertTrue(open.waitForExistence(timeout: 5))
+    }
+
+    /// The key file of a new database counts only once it is saved in Files.
+    @MainActor
+    func testANewKeyFileIsUsedOnlyOnceSaved() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let new = app.buttons["New Database"]
+        XCTAssertTrue(new.waitForExistence(timeout: 10))
+        new.tap()
+        let name = app.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Demo")
+        let create = app.buttons["Create a new key file"]
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'New key file saved.'")).firstMatch
+        func start() {
+            create.tap()
+            let ask = app.alerts["Create a new key file?"]
+            XCTAssertTrue(ask.waitForExistence(timeout: 5))
+            ask.buttons["Create…"].tap()
+        }
+        start()
+        let save = app.buttons["DOCPicker.actionButton"].firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        let picker = XCTAttachment(screenshot: app.screenshot())
+        picker.name = "key-file-picker"
+        picker.lifetime = .keepAlways
+        add(picker)
+        // Pulls the picker away.
+        save.coordinate(withNormalizedOffset: CGVector(dx: -1.5, dy: -0.3))
+            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(saved.exists)
+        XCTAssertTrue(app.staticTexts["None"].exists)
+
+        start()
+        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        save.tap()
+        // The file of an earlier run on this simulator is still there.
+        let both = app.buttons["Keep Both"]
+        var used = saved.waitForExistence(timeout: 5)
+        if !used, both.exists {
+            both.tap()
+            used = saved.waitForExistence(timeout: 10)
+        }
+        let form = XCTAttachment(screenshot: app.screenshot())
+        form.name = "new-key-file"
+        form.lifetime = .keepAlways
+        add(form)
+        XCTAssertTrue(used)
+        app.buttons["Cancel"].firstMatch.tap()
     }
 
     @MainActor

@@ -37,6 +37,8 @@ public struct EntryTableView: View {
         Table(of: EntryRow.self, selection: $library.selectedEntryID, sortOrder: $library.sortOrder) {
             TableColumn(L("Title"), value: \.title) { row in
                 HStack(spacing: 6) {
+                    EntryIcon(row: row, library: library, size: 14)
+                        .foregroundStyle(.secondary)
                     Text(row.title)
                     if row.isFavorite {
                         Image(systemName: "star.fill")
@@ -75,11 +77,15 @@ public struct EntryTableView: View {
                     library.selectedEntryID = id
                     library.editingEntryID = id
                 }
-                Button(actions.isFavorite(id) ? L("Remove from Favorites") : L("Add to Favorites")) {
-                    actions.toggleFavorite(id)
+                if actions.isInRecycleBin(id) {
+                    Button(L("Restore…")) { actions.ui.moving = .entry(id) }
+                } else {
+                    Button(actions.isFavorite(id) ? L("Remove from Favorites") : L("Add to Favorites")) {
+                        actions.toggleFavorite(id)
+                    }
+                    Button(L("Duplicate")) { actions.duplicateEntry(id) }
+                    Button(L("Move to…")) { actions.ui.moving = .entry(id) }
                 }
-                Button(L("Duplicate")) { actions.duplicateEntry(id) }
-                Button(L("Move to…")) { actions.ui.moving = .entry(id) }
                 Button(L("Delete")) {
                     library.selectedEntryID = id
                     actions.deleteSelectedEntry()

@@ -127,7 +127,17 @@ public enum PrivateFile {
     /// Replaces what is at `url` (a save panel already asked). A failed write leaves no part
     /// of the data behind.
     public static func write(_ data: Data, to url: URL) throws {
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        try write(data, to: url, flags: O_TRUNC)
+    }
+
+    /// Writes a new file; throws `CocoaError.fileWriteFileExists` when something is at `url`.
+    public static func create(_ data: Data, at url: URL) throws {
+        try write(data, to: url, flags: O_EXCL)
+    }
+
+    private static func write(_ data: Data, to url: URL, flags: Int32) throws {
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_NOFOLLOW | flags, 0o600)
+        if descriptor < 0, errno == EEXIST { throw CocoaError(.fileWriteFileExists) }
         guard descriptor >= 0 else { throw PlatformError.writeFailed(.write) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {

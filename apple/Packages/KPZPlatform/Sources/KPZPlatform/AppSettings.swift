@@ -117,7 +117,11 @@ public final class AppSettings {
         func bool(_ key: Key, _ fallback: Bool) -> Bool {
             defaults.object(forKey: key.rawValue) as? Bool ?? fallback
         }
-        idleLockMinutes = int(.idleLockMinutes, 10)
+        #if os(iOS)
+            idleLockMinutes = int(.idleLockMinutes, 5)
+        #else
+            idleLockMinutes = int(.idleLockMinutes, 10)
+        #endif
         lockOnSleep = bool(.lockOnSleep, true)
         lockOnScreenLock = bool(.lockOnScreenLock, true)
         lockOnUserSwitch = bool(.lockOnUserSwitch, true)
@@ -209,6 +213,11 @@ public final class AppSettings {
     /// The quick-unlock lifetime as a time interval (`quickUnlockDays` days).
     public var quickUnlockMaxAge: TimeInterval {
         TimeInterval(max(0, quickUnlockDays)) * 24 * 60 * 60
+    }
+
+    /// The idle time before a lock as a Duration, or nil when that lock is off.
+    public var idleLockAfter: Duration? {
+        idleLockMinutes > 0 ? .seconds(idleLockMinutes * 60) : nil
     }
 
     /// The clipboard delay as a Duration, or nil when clearing is off.

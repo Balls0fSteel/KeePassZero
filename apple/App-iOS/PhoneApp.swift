@@ -141,7 +141,7 @@ struct PhoneRoot: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 guard session.library === library else { return }
-                if activity.duration(to: .now) >= .seconds(300) {
+                if phone.shouldLock(idle: activity.duration(to: .now)) {
                     phone.lock()
                     return
                 }
@@ -266,6 +266,12 @@ private struct PhoneSettings: View {
         @Bindable var settings = phone.app.settings
         NavigationStack {
             Form {
+                Section("Locking") {
+                    IdleLockPicker(settings: settings)
+                    ClipboardPicker(settings: settings)
+                    Text("Leaving the app or locking the phone always locks the database and clears a copied password.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("Backups") {
                     Stepper("Keep \(settings.backupCount) per database", value: $settings.backupCount, in: 1...100)
                     Text("Each save backs up the previous encrypted database locally. Recovery copies of unsaved changes are kept separately.")

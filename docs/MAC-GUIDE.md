@@ -31,7 +31,12 @@ Double-click an entry or select it and press Return or Command-E. Its editor
 opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
 
-Control-click an entry for **Add to Favorites**, **Duplicate**, **Move to…** and **Delete**. Favorites have a
+The entry page lists attached files with their sizes. The button beside a file saves a copy, which is **not encrypted**:
+delete it when you no longer need it. The page also says when the entry expires or has expired, and when it was
+changed and created. The icon you choose in the editor shows here and in the list.
+
+Control-click an entry for **Add to Favorites**, **Duplicate**, **Move to…** and **Delete**. In the recycle bin
+**Restore…** asks for the group the entry goes back to. Favorites have a
 list of their own in the sidebar. A favorite is an entry with the tag `Favorite`, so other KeePass apps show it
 as a tag. Control-click a group to rename, move or delete it.
 
@@ -56,6 +61,10 @@ in its original format for older clients. A master-key change applies to new
 saves. Existing backups still require the credentials in use when they were made.
 If the file cannot be saved after the change, the window says so: until a save works, the file
 opens with the old key.
+
+**Create…** beside **Key file** makes a new random key file, for a new database and in **Change Master Key…**. It is
+always a new file. **Without it the database cannot be opened**, also not with the password. Keep a copy apart
+from the database.
 
 ## Check your passwords
 
@@ -85,6 +94,11 @@ Open the file in your provider's Finder folder. For offline use, keep a local
 download. Wait for the provider to report that it has finished syncing before
 switching devices. A successful local save only confirms the local write.
 When the provider reports a conflict, preserve all copies before editing again.
+
+**Database → Merge Another File…** brings a second copy, such as a conflict copy, into the open database. It must be a
+copy of the same database with the same master key. The newer version of each entry wins and older ones go to its history.
+What was deleted in the copy is deleted here. Undo cannot take a merge back, so check the message above the list. The result is saved like
+any other change, with a backup of the file before it, and the copy itself stays as it was.
 
 ## Recover a version
 

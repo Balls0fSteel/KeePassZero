@@ -62,11 +62,17 @@ public final class EntryDetailModel {
     public private(set) var tags: [String]
     /// Group names from the root down to the entry's group.
     public private(set) var groupPath: [String] = []
-    /// Attachment names.
-    public private(set) var attachments: [String] = []
+    public private(set) var attachments: [AttachmentInfo] = []
+    /// The entry's icon, as in `EntryRow`.
+    public private(set) var iconID = 0
+    public private(set) var customIconID: String?
+    @ObservationIgnored private(set) var icons: CustomIconImages?
+    public private(set) var inRecycleBin = false
     public private(set) var created: Date?
     public private(set) var modified: Date?
     public private(set) var expires: Date?
+    /// `expires` was over when the entry was read.
+    public private(set) var isExpired = false
     /// True when the entry has one-time-code settings.
     public private(set) var hasOneTimeCode: Bool = false
     /// The entry's passkey, if it has one.
@@ -89,18 +95,28 @@ public final class EntryDetailModel {
 
     /// A detail over fixed rows (previews, snapshots). Reveal only toggles; copies do
     /// nothing.
-    public init(entryID: String, title: String, fields: [FieldRow] = [], tags: [String] = [], passkey: PasskeySummary? = nil) {
+    public init(
+        entryID: String, title: String, fields: [FieldRow] = [], tags: [String] = [],
+        passkey: PasskeySummary? = nil, attachments: [AttachmentInfo] = [], created: Date? = nil,
+        modified: Date? = nil, expires: Date? = nil, isExpired: Bool = false, iconID: Int = 0
+    ) {
         self.entryID = entryID
         self.title = title
         self.fields = fields
         self.tags = tags
         self.passkey = passkey
+        self.attachments = attachments
+        self.created = created
+        self.modified = modified
+        self.expires = expires
+        self.isExpired = isExpired
+        self.iconID = iconID
         self.vault = nil
         self.services = nil
     }
 
     /// The detail of entry `entryID` from an unlocked vault; nil when it cannot be read.
-    init?(vault: Vault, entryID: String, services: SessionServices) {
+    init?(vault: Vault, entryID: String, services: SessionServices, icons: CustomIconImages? = nil) {
         guard let detail = try? vault.entry(id: entryID) else { return nil }
         self.entryID = entryID
         self.vault = vault
@@ -109,10 +125,15 @@ public final class EntryDetailModel {
         self.fields = Self.rows(detail.fields)
         self.tags = detail.tags
         self.groupPath = detail.groupPath
-        self.attachments = detail.attachments.map(\.name)
+        self.attachments = detail.attachments
+        self.iconID = Int(detail.iconId ?? 0)
+        self.customIconID = detail.customIconId
+        self.icons = icons
+        self.inRecycleBin = detail.inRecycleBin
         self.created = detail.created.map(Date.init(unixSeconds:))
         self.modified = detail.modified.map(Date.init(unixSeconds:))
         self.expires = detail.expiresAt.map(Date.init(unixSeconds:))
+        self.isExpired = expires.map { $0 <= services.now() } ?? false
         self.hasOneTimeCode = detail.hasOtp
         self.passkey = PasskeySummary(detail)
         if hasOneTimeCode { refreshOneTimeCode() }
@@ -202,6 +223,14 @@ public final class EntryDetailModel {
     /// Hides every revealed field (selection change, lock, losing focus).
     public func concealAll() {
         for field in revealed { hide(field) }
+    }
+
+    // MARK: Attachments
+
+    /// The bytes of attachment `name`, for a copy outside the database; nil when they cannot
+    /// be read (damaged, or the database is locked).
+    public func attachmentData(_ name: String) -> Data? {
+        try? vault?.attachment(id: entryID, name: name)
     }
 
     // MARK: Copy
@@ -300,6 +329,11 @@ public final class EntryDetailModel {
         tags = []
         groupPath = []
         attachments = []
+        iconID = 0
+        customIconID = nil
+        icons = nil
+        inRecycleBin = false
+        isExpired = false
         created = nil
         modified = nil
         expires = nil

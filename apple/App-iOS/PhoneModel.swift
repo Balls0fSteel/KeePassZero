@@ -13,14 +13,19 @@ final class PhoneClipboard: ClipboardService {
 
     func copy(secret: String, clearAfter: Duration?) {
         timer?.cancel()
+        timer = nil
         let board = UIPasteboard.general
-        let lifetime = clearAfter ?? .seconds(30)
-        let expiry = Date().addingTimeInterval(Double(lifetime.components.seconds))
+        var options: [UIPasteboard.OptionsKey: Any] = [.localOnly: true]
+        if let clearAfter {
+            options[.expirationDate] = Date().addingTimeInterval(Double(clearAfter.components.seconds))
+        }
         board.setItems([[UTType.utf8PlainText.identifier: secret, "org.nspasteboard.ConcealedType": Data()]],
-                       options: [.localOnly: true, .expirationDate: expiry])
+                       options: options)
         owned = board.changeCount
+        // Without a time it goes at the next lock, which leaving the app brings.
+        guard let clearAfter else { return }
         timer = Task { [weak self] in
-            do { try await Task.sleep(for: lifetime) } catch { return }
+            do { try await Task.sleep(for: clearAfter) } catch { return }
             self?.clearIfOurs()
         }
     }
@@ -175,6 +180,11 @@ final class PhoneModel {
     func save() {
         guard let editor = current?.editor, !securing, !blocked else { return }
         Task { _ = await editor.save() }
+    }
+
+    /// Nothing was touched for `idle`: time to lock, unless the settings turn that off.
+    func shouldLock(idle: Duration) -> Bool {
+        app.settings.idleLockAfter.map { idle >= $0 } ?? false
     }
 
     func lock(closeAfter: Bool = false) {

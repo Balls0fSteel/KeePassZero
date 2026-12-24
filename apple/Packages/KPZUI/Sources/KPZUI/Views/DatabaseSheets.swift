@@ -187,12 +187,27 @@ struct CredentialsFields: View {
                 }
                 Button(L("Choose…")) { pickingKeyFile = true }
                     .accessibilityLabel(Text(L("Choose key file")))
+                if form.keyFileURL == nil { NewKeyFileButton(form: form) }
             }
+            #if os(iOS)
+                // Else a tap on the row of the form presses every button in it.
+                .buttonStyle(.borderless)
+            #endif
         } label: {
             Text(L("Key file (optional)"))
         }
         .fileImporter(isPresented: $pickingKeyFile, allowedContentTypes: [.item]) { result in
             if case .success(let url) = result { form.keyFileURL = url }
+        }
+        if form.newKeyFileURL != nil {
+            Label {
+                Text(L("New key file saved. Without this file the database cannot be opened. Keep a copy apart from the database."))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            .font(.callout)
         }
     }
 }

@@ -76,8 +76,7 @@ struct PhoneLibrary: View {
                     showingEntry = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: row.hasPasskey ? "person.badge.key.fill"
-                              : row.hasOneTimeCode ? "clock.badge.checkmark" : "key.fill")
+                        EntryIcon(row: row, library: library, size: 20)
                             .foregroundStyle(.tint).frame(width: 26)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.title.isEmpty ? "Untitled" : row.title).font(.headline)
@@ -86,6 +85,14 @@ struct PhoneLibrary: View {
                         }
                         .lineLimit(1)
                         Spacer()
+                        if row.hasPasskey {
+                            Image(systemName: "person.badge.key").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityLabel("Has a passkey")
+                        }
+                        if row.hasOneTimeCode {
+                            Image(systemName: "timer").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityLabel("Has a one-time code")
+                        }
                         if row.isFavorite {
                             Image(systemName: "star.fill").font(.caption).foregroundStyle(.secondary)
                                 .accessibilityLabel("Favorite")
@@ -324,15 +331,19 @@ struct PhoneLibrary: View {
     private var entryMenu: some View {
         Menu {
             if let id = library.selectedEntryID, let editor = session.editor {
-                let favorite = actions(entryUI)?.isFavorite(id) == true
-                Button(favorite ? "Remove from Favorites" : "Add to Favorites",
-                       systemImage: favorite ? "star.slash" : "star") {
-                    if actions(entryUI)?.toggleFavorite(id) == true { phone.save() }
+                if library.detail?.inRecycleBin == true {
+                    Button("Restore…", systemImage: "arrow.uturn.backward") { entryUI.moving = .entry(id) }
+                } else {
+                    let favorite = actions(entryUI)?.isFavorite(id) == true
+                    Button(favorite ? "Remove from Favorites" : "Add to Favorites",
+                           systemImage: favorite ? "star.slash" : "star") {
+                        if actions(entryUI)?.toggleFavorite(id) == true { phone.save() }
+                    }
+                    Button("Duplicate", systemImage: "plus.square.on.square") {
+                        if actions(entryUI)?.duplicateEntry(id) != nil { phone.save() }
+                    }
+                    Button("Move to…", systemImage: "folder") { entryUI.moving = .entry(id) }
                 }
-                Button("Duplicate", systemImage: "plus.square.on.square") {
-                    if actions(entryUI)?.duplicateEntry(id) != nil { phone.save() }
-                }
-                Button("Move to…", systemImage: "folder") { entryUI.moving = .entry(id) }
                 Button("Earlier Versions", systemImage: "clock.arrow.circlepath") {
                     history = EntryHistoryModel(editor: editor, entryID: id)
                 }

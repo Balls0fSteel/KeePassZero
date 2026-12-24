@@ -50,7 +50,16 @@ screenshots of personal data and actual databases out of reports.
   and undo. Remove a disposable passkey: AutoFill no longer offers it, and the history has it.
 - [ ] **Attachments.** Add and export a small file. Select it again alongside
   another file. Expect a duplicate warning, no partial addition and the original
-  intact. Cancel the picker and check that nothing changed.
+  intact. Cancel the picker and check that nothing changed. On the entry page, save a file
+  with the button beside it: a question about the missing encryption comes first, and the copy equals the original.
+- [ ] **Entry page.** Set an expiry date in the future, then in the past. The page says **Expires on** or
+  **Expired on**, and at its end when the entry was changed and created. Choose a standard and a custom icon: both show in the list.
+- [ ] **Restore.** Delete an entry, open the recycle bin and choose **Restore…**. It is back in the group you chose.
+- [ ] **New key file.** In **New Database…** and in **Change Master Key…** choose **Create…** beside the key file. Pick
+  the name of an existing file: it must be refused and stay as it was, also if you confirmed Replace. Then make a new one. The
+  database opens with that file and not without it, here and in KeePassXC.
+- [ ] **Merge.** Edit two copies of one database apart, then **Database → Merge Another File…** in one. Both edits are
+  there and saved, the other copy is unchanged. An unrelated database or one with another master key is refused.
 - [ ] **Backups.** Save twice, then use Settings → General → Saving → Recover a
   Backup. Export the earlier version to an empty folder. Open it separately in
   KeePassXC. Check its history and attachment. Export again to the same folder.

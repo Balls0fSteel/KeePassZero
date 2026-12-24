@@ -1,5 +1,6 @@
 // The selected entry's fields (UX.md, Main layout, Detail).
 
+import KPZCore
 import SwiftUI
 
 /// The selected entry's fields: copy and reveal per field, one-time code, notes, tags.
@@ -7,6 +8,8 @@ public struct EntryDetailView: View {
     var detail: EntryDetailModel?
     /// Tags to show instead of the model's (previews); empty means the model's tags.
     var tags: [String]
+    /// The attachment to save, while its question or the save panel is open.
+    @State private var savingAttachment: String?
 
     public init(detail: EntryDetailModel?, tags: [String] = []) {
         self.detail = detail
@@ -17,11 +20,30 @@ public struct EntryDetailView: View {
         if let detail {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(detail.title)
-                        .font(.title.weight(.semibold))
-                        .textSelection(.enabled)
-                        .padding(.bottom, 16)
-                        .accessibilityAddTraits(.isHeader)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        EntryIcon(
+                            iconID: detail.iconID, customIconID: detail.customIconID,
+                            images: detail.icons, size: 24)
+                            .foregroundStyle(.secondary)
+                            // Centred on the first line of the title.
+                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                        Text(detail.title)
+                            .font(.title.weight(.semibold))
+                            .textSelection(.enabled)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .padding(.bottom, 16)
+                    if let expires = detail.expires, detail.isExpired {
+                        Label {
+                            Text(L("Expired on \(Self.dateTime(expires))"))
+                        } icon: {
+                            Image(systemName: "calendar.badge.exclamationmark")
+                                .foregroundStyle(.orange).accessibilityHidden(true)
+                        }
+                        .font(.body.weight(.medium))
+                        .padding(.bottom, 10)
+                        Divider()
+                    }
                     ForEach(detail.fields) { field in
                         if field.id != "Title" {
                             FieldRowView(detail: detail, field: field)
@@ -48,7 +70,33 @@ public struct EntryDetailView: View {
                     let shownTags = tags.isEmpty ? detail.tags : tags
                     if !shownTags.isEmpty {
                         TagsRow(tags: shownTags)
+                        Divider()
                     }
+                    if !detail.attachments.isEmpty {
+                        AttachmentsRow(attachments: detail.attachments) { savingAttachment = $0 }
+                        Divider()
+                    }
+                    if let expires = detail.expires, !detail.isExpired {
+                        Label {
+                            Text(L("Expires on \(Self.dateTime(expires))"))
+                        } icon: {
+                            Image(systemName: "calendar").foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 10)
+                        Divider()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let modified = detail.modified {
+                            Text(L("Changed on \(Self.dateTime(modified))"))
+                        }
+                        if let created = detail.created {
+                            Text(L("Created on \(Self.dateTime(created))"))
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)
                 }
                 .padding(20)
                 // Keeps the copy and reveal buttons near their values on a wide pane.
@@ -75,6 +123,7 @@ public struct EntryDetailView: View {
                     String(localized: "\(notice.label) copied.", bundle: .module)
                 ).post()
             }
+            .savesAttachment($savingAttachment) { detail.attachmentData($0) }
             // A new model per selected entry and per reload: the code timer runs only while
             // it is shown. Inside the `id`, so they run again for every model.
             .onAppear { detail.startOneTimeCodeUpdates() }
@@ -85,6 +134,10 @@ public struct EntryDetailView: View {
                 L("No Entry Selected"), systemImage: "key",
                 description: Text(L("Select an entry to see its details.")))
         }
+    }
+
+    static func dateTime(_ date: Date) -> String {
+        date.formatted(date: .long, time: .shortened)
     }
 }
 
@@ -252,6 +305,50 @@ struct TagsRow: View {
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The files kept in the entry, each with its size and a button that saves a copy.
+struct AttachmentsRow: View {
+    let attachments: [AttachmentInfo]
+    let save: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L("Attachments"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            // Files of other apps may repeat a name.
+            ForEach(Array(attachments.enumerated()), id: \.offset) { _, item in
+                HStack(spacing: 8) {
+                    Image(systemName: "paperclip").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(item.name)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    Group {
+                        if item.damaged {
+                            Text(L("Damaged"))
+                        } else if let size = item.size {
+                            Text(Int64(clamping: size), format: .byteCount(style: .file))
+                                .monospacedDigit()
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    Spacer(minLength: 0)
+                    Button { save(item.name) } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(item.damaged)
+                    .accessibilityLabel(Text(L("Save \(item.name) As…")))
+                    .help(Text(L("Save As…")))
+                }
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .padding(.vertical, 10)
     }
 }
 

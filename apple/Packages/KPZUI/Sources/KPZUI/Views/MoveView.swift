@@ -34,6 +34,11 @@ public struct MoveView: View {
         self.moved = moved
     }
 
+    /// Out of the recycle bin.
+    private var isRestoring: Bool {
+        if case .entry(let id) = item { actions.isInRecycleBin(id) } else { false }
+    }
+
     /// The groups in tree order with their depth.
     static func rows(_ tree: [GroupNode], depth: Int = 0) -> [(node: GroupNode, depth: Int)] {
         tree.flatMap { [($0, depth)] + rows($0.children ?? [], depth: depth + 1) }
@@ -41,7 +46,7 @@ public struct MoveView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            Text(L("Move to…")).font(.headline).padding()
+            Text(isRestoring ? L("Restore to") : L("Move to…")).font(.headline).padding()
             Divider()
             List(Self.rows(actions.library.groups), id: \.node.id) { row in
                 let allowed = actions.canMove(item, to: row.node.id)

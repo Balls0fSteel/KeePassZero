@@ -65,14 +65,15 @@ extension EntryRow {
             url: summary.url ?? "", modified: summary.modified.map(Date.init(unixSeconds:)),
             expires: summary.expiresAt.map(Date.init(unixSeconds:)), tags: summary.tags,
             hasOneTimeCode: summary.hasOtp, hasPasskey: summary.hasPasskey, groupID: summary.groupId, groupName: groupName,
-            inRecycleBin: summary.inRecycleBin)
+            inRecycleBin: summary.inRecycleBin, iconID: Int(summary.iconId ?? 0),
+            customIconID: summary.customIconId)
     }
 }
 
 /// Row selection rules.
 enum LibraryFilter {
     /// Entries that expire within this time, or have expired, are in "Expiring".
-    static let expiringWindow: TimeInterval = 14 * 86_400
+    static let expiringWindow: TimeInterval = 30 * 86_400
 
     /// The rows for a sidebar item (no search).
     static func rows(_ all: [EntryRow], for item: SidebarItem?, now: Date) -> [EntryRow] {

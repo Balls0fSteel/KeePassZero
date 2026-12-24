@@ -8,6 +8,8 @@ import SwiftUI
 public struct EntryPane: View {
     let library: LibraryModel
     let editor: DatabaseEditor?
+    /// Moving and restoring; the sheet for it is the library view's.
+    let actions: SessionActions?
 
     @State private var draft: EntryEditorModel?
     @State private var history: EntryHistoryModel?
@@ -16,8 +18,9 @@ public struct EntryPane: View {
     @State private var askUnsaved = false
     @State private var confirmDelete = false
 
-    public init(library: LibraryModel, editor: DatabaseEditor?) {
+    public init(library: LibraryModel, editor: DatabaseEditor?, actions: SessionActions? = nil) {
         self.library = library
+        self.actions = actions
         self.editor = editor
     }
 
@@ -89,12 +92,18 @@ public struct EntryPane: View {
     // MARK: Detail actions
 
     private var detailBar: some View {
-        HStack {
+        let inBin = library.detail?.inRecycleBin == true
+        return HStack {
             Menu {
-                Button {
-                    duplicateSelected()
-                } label: {
-                    Text(L("Duplicate"))
+                if !inBin {
+                    Button {
+                        duplicateSelected()
+                    } label: {
+                        Text(L("Duplicate"))
+                    }
+                    if actions != nil {
+                        Button(L("Move to…"), action: moveSelected)
+                    }
                 }
                 Button(role: .destructive) {
                     guard let editor, let id = library.selectedEntryID else { return }
@@ -119,6 +128,12 @@ public struct EntryPane: View {
                 Label(L("History"), systemImage: "clock.arrow.circlepath")
             }
             .help(Text(L("Earlier versions of this entry")))
+            if inBin, actions != nil {
+                Button(action: moveSelected) {
+                    Label(L("Restore…"), systemImage: "arrow.uturn.backward")
+                }
+                .help(Text(L("Move this entry out of the recycle bin")))
+            }
             Spacer()
             Button {
                 library.editingEntryID = library.selectedEntryID
@@ -139,6 +154,11 @@ public struct EntryPane: View {
     private func openHistory() {
         guard let editor, let id = library.selectedEntryID else { return }
         history = EntryHistoryModel(editor: editor, entryID: id)
+    }
+
+    private func moveSelected() {
+        guard let id = library.selectedEntryID else { return }
+        actions?.ui.moving = .entry(id)
     }
 
     private func duplicateSelected() {

@@ -163,6 +163,8 @@
                     .disabled(actions == nil)
                 Button(L("Export as CSV…")) { actions?.ui.confirmation = .exportCSV }
                     .disabled(actions == nil)
+                Button(L("Merge Another File…")) { actions?.ui.choosingMerge = true }
+                    .disabled(actions?.canMerge != true)
                 Divider()
                 Button(L("Rename Group")) {
                     if let actions, let id = selectedGroup { actions.ui.renamingGroupID = id }

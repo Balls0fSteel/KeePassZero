@@ -88,33 +88,17 @@ struct SecuritySettings: View {
     var body: some View {
         Form {
             Section(L("Locking")) {
-                Picker(L("Lock after inactivity"), selection: $settings.idleLockMinutes) {
-                    ForEach(Self.options([0, 1, 2, 5, 10, 15, 30, 60], including: settings.idleLockMinutes), id: \.self) { minutes in
-                        if minutes == 0 {
-                            Text(L("Never"))
-                        } else {
-                            Text(LocalizedStringResource("\(minutes) min", bundle: packageBundle))
-                        }
-                    }
-                }
+                IdleLockPicker(settings: settings)
                 Toggle(L("Lock when the Mac sleeps"), isOn: $settings.lockOnSleep)
                 Toggle(L("Lock when the screen locks"), isOn: $settings.lockOnScreenLock)
                 Toggle(L("Lock when another user logs in"), isOn: $settings.lockOnUserSwitch)
             }
             Section(L("Clipboard")) {
-                Picker(L("Clear copied passwords after"), selection: $settings.clipboardSeconds) {
-                    ForEach(Self.options([0, 10, 20, 30, 60, 90, 120], including: settings.clipboardSeconds), id: \.self) { seconds in
-                        if seconds == 0 {
-                            Text(L("Never"))
-                        } else {
-                            Text(LocalizedStringResource("\(seconds) s", bundle: packageBundle))
-                        }
-                    }
-                }
+                ClipboardPicker(settings: settings)
             }
             Section(L("Quick Unlock")) {
                 Picker(L("Require the password again after"), selection: $settings.quickUnlockDays) {
-                    ForEach(Self.options([1, 3, 7, 14, 30], including: settings.quickUnlockDays), id: \.self) { days in
+                    ForEach(options([1, 3, 7, 14, 30], including: settings.quickUnlockDays), id: \.self) { days in
                         Text(LocalizedStringResource("\(days) days", bundle: packageBundle))
                     }
                 }
@@ -129,9 +113,47 @@ struct SecuritySettings: View {
         }
         .formStyle(.grouped)
     }
+}
 
-    /// The fixed choices, plus the stored value if it is not among them.
-    private static func options(_ base: [Int], including current: Int) -> [Int] {
-        base.contains(current) ? base : (base + [current]).sorted()
+/// The fixed choices, plus the stored value if it is not among them.
+private func options(_ base: [Int], including current: Int) -> [Int] {
+    base.contains(current) ? base : (base + [current]).sorted()
+}
+
+/// "Lock after inactivity", for the Mac's and the iPhone's settings.
+public struct IdleLockPicker: View {
+    @Bindable var settings: AppSettings
+
+    public init(settings: AppSettings) { self.settings = settings }
+
+    public var body: some View {
+        Picker(L("Lock after inactivity"), selection: $settings.idleLockMinutes) {
+            ForEach(options([0, 1, 2, 5, 10, 15, 30, 60], including: settings.idleLockMinutes), id: \.self) { minutes in
+                if minutes == 0 {
+                    Text(L("Never"))
+                } else {
+                    Text(LocalizedStringResource("\(minutes) min", bundle: packageBundle))
+                }
+            }
+        }
+    }
+}
+
+/// "Clear copied passwords after", for the Mac's and the iPhone's settings.
+public struct ClipboardPicker: View {
+    @Bindable var settings: AppSettings
+
+    public init(settings: AppSettings) { self.settings = settings }
+
+    public var body: some View {
+        Picker(L("Clear copied passwords after"), selection: $settings.clipboardSeconds) {
+            ForEach(options([0, 10, 20, 30, 60, 90, 120], including: settings.clipboardSeconds), id: \.self) { seconds in
+                if seconds == 0 {
+                    Text(L("Never"))
+                } else {
+                    Text(LocalizedStringResource("\(seconds) s", bundle: packageBundle))
+                }
+            }
+        }
     }
 }

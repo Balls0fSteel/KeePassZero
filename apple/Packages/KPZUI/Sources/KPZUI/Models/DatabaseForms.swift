@@ -213,7 +213,9 @@ public final class DatabaseSettingsModel {
 public final class CredentialsForm {
     public var password = "" { didSet { if password != oldValue { updateStrength() } } }
     public var confirmation = ""
-    public var keyFileURL: URL?
+    public var keyFileURL: URL? { didSet { if keyFileURL != newKeyFileURL { newKeyFileURL = nil } } }
+    /// The chosen key file was made here just now: the form says how much depends on it.
+    public private(set) var newKeyFileURL: URL?
     public private(set) var strength: StrengthEstimate?
 
     public init() {}
@@ -245,6 +247,35 @@ public final class CredentialsForm {
             password: password.isEmpty && (keyData != nil || forHardwareKey)
                 ? nil : Data(password.utf8),
             keyFile: keyData)
+    }
+
+    /// Why a new key file is not used.
+    public enum KeyFileFailure: Sendable, Equatable {
+        case exists, notSaved
+    }
+
+    /// Writes a new random key file at `url`, where nothing may be yet, and uses it once it
+    /// was read back. Nil when that worked.
+    func createKeyFile(at url: URL) async -> KeyFileFailure? {
+        let started = url.startAccessingSecurityScopedResource()
+        defer { if started { url.stopAccessingSecurityScopedResource() } }
+        guard let key = try? newKeyFile() else { return .notSaved }
+        do {
+            try await offMain { try PrivateFile.create(key, at: url) }
+        } catch CocoaError.fileWriteFileExists {
+            return .exists
+        } catch {
+            return .notSaved
+        }
+        return await useNewKeyFile(url, holding: key)
+    }
+
+    /// Uses the key file just saved at `url` if it holds exactly `key`.
+    func useNewKeyFile(_ url: URL, holding key: Data) async -> KeyFileFailure? {
+        guard let read = try? await readKeyFile(url), read == key else { return .notSaved }
+        newKeyFileURL = url
+        keyFileURL = url
+        return nil
     }
 
     /// Forgets what was typed.

@@ -80,6 +80,34 @@ final class PhoneTests: XCTestCase {
         }
     }
 
+    func testIdleLockAndClipboardFollowTheSettings() async throws {
+        try await exercise { phone, container, _ in
+            let settings = phone.app.settings
+            XCTAssertEqual(settings.idleLockMinutes, 5)
+            XCTAssertEqual(settings.clipboardSeconds, 30)
+            XCTAssertFalse(phone.shouldLock(idle: .seconds(299)))
+            XCTAssertTrue(phone.shouldLock(idle: .seconds(300)))
+            settings.idleLockMinutes = 1
+            XCTAssertTrue(phone.shouldLock(idle: .seconds(60)))
+            settings.idleLockMinutes = 0
+            XCTAssertFalse(phone.shouldLock(idle: .seconds(100_000)))
+            XCTAssertEqual(AppSettings(defaults: container.defaults).idleLockMinutes, 0)
+
+            // Without a time the copy stays until the next lock.
+            settings.clipboardSeconds = 0
+            phone.open(try fixture(fast))
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            let library = try XCTUnwrap(session.library)
+            library.selectedEntryID = library.visibleEntries.first?.id
+            library.detail?.copyPassword()
+            XCTAssertTrue(UIPasteboard.general.numberOfItems == 1)
+            phone.lock()
+            XCTAssertNil(session.library)
+            XCTAssertTrue(UIPasteboard.general.numberOfItems == 0)
+        }
+    }
+
     func testKeyFileAndSwitch() async throws {
         try await exercise { phone, _, _ in
             phone.open(try fixture("keyfile_xmlv2_a", "keyx"))

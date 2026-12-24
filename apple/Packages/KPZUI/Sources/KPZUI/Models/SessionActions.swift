@@ -23,6 +23,8 @@ public enum PendingConfirmation: Equatable, Identifiable, Sendable {
     case deleteEntry(id: String, title: String)
     /// Writes every password to a file that is not encrypted.
     case exportCSV
+    /// Merges the chosen file into the open database, which Undo cannot take back.
+    case mergeFile(URL)
 
     public var id: String {
         switch self {
@@ -30,6 +32,7 @@ public enum PendingConfirmation: Equatable, Identifiable, Sendable {
         case .emptyRecycleBin: "bin"
         case .deleteEntry(let id, _): "entry-\(id)"
         case .exportCSV: "export"
+        case .mergeFile: "merge"
         }
     }
 }
@@ -39,6 +42,11 @@ public enum MovingItem: Identifiable, Hashable, Sendable {
     case entry(String)
     case group(String)
     public var id: Self { self }
+}
+
+/// What to say after "Merge Another File…" when nothing was merged.
+public enum MergeResult: Sendable {
+    case nothingNew, failed
 }
 
 /// Per-tab view state the menus also reach: the open sheet, the group being renamed, a
@@ -56,6 +64,10 @@ public final class SessionUIState {
     public var actionFailed = false
     /// The export could not be written.
     public var exportFailed = false
+    /// The panel that chooses a file to merge is open.
+    public var choosingMerge = false
+    /// How a merge ended, when the banner with its changes does not say it.
+    public var mergeResult: MergeResult?
 
     public init() {}
 }
@@ -221,6 +233,11 @@ public struct SessionActions {
         return true
     }
 
+    /// The entry is in the recycle bin: it can be restored, that is moved out of it.
+    public func isInRecycleBin(_ id: String) -> Bool {
+        (try? editor?.vault.entry(id: id).inRecycleBin) ?? false
+    }
+
     /// The group an entry or a group is in now.
     func parentID(of item: MovingItem) -> String? {
         switch item {
@@ -267,6 +284,7 @@ public struct SessionActions {
         case .deleteGroup(let id, _, _): deleteGroup(id)
         case .emptyRecycleBin: emptyRecycleBin()
         case .deleteEntry(let id, _): deleteEntry(id)
+        case .mergeFile(let url): Task { await mergeFile(url) }
         case .exportCSV:
             #if os(macOS)
                 Task { await exportCSV() }
@@ -292,6 +310,20 @@ public struct SessionActions {
             try await offMain { try PrivateFile.write(csv, to: url) }
         } catch {
             ui.exportFailed = true
+        }
+    }
+
+    // MARK: Merge
+
+    public var canMerge: Bool { editor.map { !$0.isSaving && !$0.isClosing && !$0.recoveryOnly } ?? false }
+
+    /// Adds what another copy of this database has; it is then saved like any other change.
+    func mergeFile(_ url: URL) async {
+        guard let editor else { return }
+        do {
+            if try await !editor.mergeFile(url) { ui.mergeResult = .nothingNew }
+        } catch {
+            ui.mergeResult = .failed
         }
     }
 

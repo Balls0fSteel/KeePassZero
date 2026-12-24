@@ -23,12 +23,16 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
     public var groupName: String
     /// In the recycle bin (shown only in the Recycle Bin smart list).
     public var inRecycleBin: Bool
+    /// A standard icon (`StandardIcon`).
+    public var iconID: Int
+    /// An icon of the database, shown instead of the standard one.
+    public var customIconID: String?
 
     public init(
         id: String, title: String, userName: String = "", url: String = "",
         modified: Date? = nil, expires: Date? = nil, tags: [String] = [],
         hasOneTimeCode: Bool = false, hasPasskey: Bool = false, groupID: String = "", groupName: String = "",
-        inRecycleBin: Bool = false
+        inRecycleBin: Bool = false, iconID: Int = 0, customIconID: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -42,6 +46,8 @@ public struct EntryRow: Identifiable, Sendable, Equatable, Hashable {
         self.groupID = groupID
         self.groupName = groupName
         self.inRecycleBin = inRecycleBin
+        self.iconID = iconID
+        self.customIconID = customIconID
     }
 }
 
@@ -182,6 +188,8 @@ public final class LibraryModel {
     /// Dropped by `discard()` (lock): a library kept by a view after that reads nothing.
     @ObservationIgnored private var vault: Vault?
     @ObservationIgnored private var services: SessionServices?
+    /// The database's own icons, shared by the list and the entry page.
+    @ObservationIgnored let iconImages: CustomIconImages
 
     /// A library over fixed rows (previews, snapshots, tests). Search, smart lists and sort
     /// work on the rows; there is no entry detail.
@@ -194,6 +202,7 @@ public final class LibraryModel {
         self.visibleEntries = []
         self.vault = nil
         self.services = nil
+        self.iconImages = CustomIconImages(vault: nil)
         recompute()
     }
 
@@ -201,6 +210,7 @@ public final class LibraryModel {
     init(vault: Vault, snapshot: LibrarySnapshot, services: SessionServices) {
         self.vault = vault
         self.services = services
+        self.iconImages = CustomIconImages(vault: vault)
         self.groups = snapshot.groups
         self.allRows = snapshot.rows
         let counts = LibraryFilter.tagCounts(snapshot.rows)
@@ -333,7 +343,7 @@ public final class LibraryModel {
         detail?.discard()
         detail = nil
         guard let id = selectedEntryID, let vault, let services else { return }
-        detail = EntryDetailModel(vault: vault, entryID: id, services: services)
+        detail = EntryDetailModel(vault: vault, entryID: id, services: services, icons: iconImages)
     }
 
     /// Shows a fresh snapshot after the vault changed; selection, search and sidebar choice
@@ -362,6 +372,7 @@ public final class LibraryModel {
         searchGeneration += 1
         detail?.discard()
         detail = nil
+        iconImages.discard()
         allRows = []
         searchMatches = nil
         visibleEntries = []

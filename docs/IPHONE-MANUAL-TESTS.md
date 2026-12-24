@@ -52,6 +52,8 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Switch apps from an entry and from the group sheet. Check the app
   switcher hides the vault. On return require authentication. Repeat after
   locking the phone and after five idle minutes with a detail open.
+- [ ] Under **Settings → Locking** set **Lock after inactivity** to 1 min: the database locks by itself after a minute.
+  With **Never** it stays open, but switching apps still locks it. Set **Clear copied passwords after** to 10 s and check that too.
 - [ ] Check that locking clears a copied test value, while someone else's
   newer clipboard item survives. Switching apps locks immediately, so use
   AutoFill to enter credentials in another app.
@@ -90,8 +92,15 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] **… → Export as CSV…**: read the warning, cancel, then export a throwaway database to On My iPhone and delete the file.
   Lock the phone while the picker is open: on return the database is locked and the picker is gone.
 
+- [ ] In **New Database** choose **Create…** beside the key file. Cancel the picker: the key file is still "None". Save it to On My
+  iPhone: its name and a warning show. Create the database, lock it, and check that it opens with that file and not
+  without it. Do the same in **Change Master Key**.
+
 ## Moving, earlier versions and database settings
 
+- [ ] Open an entry with an attachment, an expiry date and an icon of its own. The page shows them, and at its end when the entry was
+  changed and created. Save the attachment: a question about the missing encryption comes first. Lock the phone while the picker is open: it is gone afterwards.
+- [ ] In the recycle bin open an entry, then **… → Restore…** and choose a group. The entry is there again.
 - [ ] Open an entry, then **… → Move to…**. The present group is marked and cannot be chosen. Move it, then Undo.
 - [ ] **… → Duplicate** opens the copy. **… → Delete** goes back to the list; the entry is in the recycle bin. There, Delete
   asks first, and so does **Empty Recycle Bin…**.

@@ -151,7 +151,8 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
     #expect(again.draft.tags == ["demo", "work"])
     #expect(again.draft.expires == expiry)
     var exported: Data?
-    #expect(again.exportAttachment("demo.txt") { exported = $0 })
+    exported = again.attachmentData("demo.txt")
+    #expect(again.attachmentData("missing.txt") == nil)
     #expect(exported == Data("demo attachment".utf8))
     let fieldID = try #require(again.draft.fields.first { $0.name == "Old Name" }).id
     again.setName("New Name", of: fieldID)

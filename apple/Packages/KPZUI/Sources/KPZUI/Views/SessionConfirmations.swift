@@ -26,6 +26,17 @@ struct SessionConfirmations: ViewModifier {
             } message: { pending in
                 Text(Self.message(pending))
             }
+            .alert(
+                Text(ui.mergeResult == .nothingNew ? L("Nothing to merge") : L("The file could not be merged.")),
+                isPresented: Binding(
+                    get: { ui.mergeResult != nil }, set: { if !$0 { ui.mergeResult = nil } })
+            ) {
+                Button(L("OK")) {}
+            } message: {
+                Text(ui.mergeResult == .nothingNew
+                    ? L("This database already has everything that file holds.")
+                    : L("Choose another copy of this database that opens with the same master key. Nothing was changed."))
+            }
             .alert(Text(L("The change could not be made.")), isPresented: $ui.actionFailed) {
                 Button(L("OK")) {}
             }
@@ -43,6 +54,7 @@ struct SessionConfirmations: ViewModifier {
         case .emptyRecycleBin: Text(L("Empty the recycle bin?"))
         case .deleteEntry(_, let title): Text(L("Delete “\(title)” for good?"))
         case .exportCSV: Text(CSVExportWarning.title)
+        case .mergeFile: Text(L("Merge this file into the database?"))
         case nil: Text(verbatim: "")
         }
     }
@@ -53,6 +65,7 @@ struct SessionConfirmations: ViewModifier {
         case .emptyRecycleBin: L("Empty Recycle Bin")
         case .deleteEntry: L("Delete Entry")
         case .exportCSV: CSVExportWarning.button
+        case .mergeFile: L("Merge")
         }
     }
 
@@ -67,6 +80,8 @@ struct SessionConfirmations: ViewModifier {
         case .deleteEntry:
             L("The entry is removed, not moved to a recycle bin. Undo can still bring it back until the database locks.")
         case .exportCSV: CSVExportWarning.message
+        case .mergeFile:
+            L("Everything new in that copy is added here, and the newer version of each entry wins. What was deleted there is deleted here. Undo cannot take back a merge, or changes made before it. The chosen file is not changed.")
         }
     }
 }

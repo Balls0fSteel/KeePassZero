@@ -378,25 +378,11 @@ public final class EntryEditorModel {
         draft.attachments.removeAll { $0.name == name }
     }
 
-    /// Hands attachment `name`'s bytes to `write` (the view's file exporter). False when
-    /// they cannot be read.
-    @discardableResult
-    public func exportAttachment(_ name: String, write: (Data) throws -> Void) -> Bool {
-        guard let item = draft.attachments.first(where: { $0.name == name }) else { return false }
-        let bytes: Data
-        if let data = item.data {
-            bytes = data
-        } else if let vault = editor?.vault, let data = try? vault.attachment(id: entryID, name: name) {
-            bytes = data
-        } else {
-            return false
-        }
-        do {
-            try write(bytes)
-            return true
-        } catch {
-            return false
-        }
+    /// The bytes of attachment `name`, for a copy outside the database; nil when they cannot
+    /// be read.
+    public func attachmentData(_ name: String) -> Data? {
+        guard let item = draft.attachments.first(where: { $0.name == name }) else { return nil }
+        return item.data ?? (try? editor?.vault.attachment(id: entryID, name: name))
     }
 
     // MARK: Icon
