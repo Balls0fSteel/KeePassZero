@@ -3,6 +3,7 @@
 
 import Foundation
 import KPZCore
+import KPZPlatform
 import SwiftUI
 import Testing
 
@@ -32,6 +33,25 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
 }
 
 @MainActor
+@Test func aChangeThatCouldNotBeSavedSnapshots() async throws {
+    let t = TestApp()
+    let dir = FileManager.default.temporaryDirectory.appending(path: "KPZUISnap-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let url = dir.appending(path: "db.kdbx")
+    try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+    t.app.services.backupStore = { BackupStore(root: dir.appending(path: "Backups")) }
+    let session = t.app.open(url: url)
+    await session.unlock(password: fastPassword, keyFile: nil)
+    try FileManager.default.removeItem(at: url)
+    let change = ChangeMasterKeyModel(editor: session.editor)
+    change.form.password = "demo-pass"
+    change.form.confirmation = "demo-pass"
+    #expect(await !change.apply())
+    try snap(ChangeMasterKeyView(model: change), "ChangeMasterKey-not-saved", size: CGSize(width: 480, height: 560))
+    session.lock()
+}
+
+@MainActor
 @Test func credentialSheetSnapshots() throws {
     let change = ChangeMasterKeyModel(editor: nil)
     change.form.password = "demo-pass"
@@ -55,7 +75,7 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
         groupsUpdated: 0, groupsMoved: 0, groupsDeleted: 0, historyAdded: 1, deletedRecords: 0,
         metaUpdated: false, skippedAmbiguous: 0, changed: true, needsWriteBack: false, revision: 3)
     let failures: [SaveFailure] = [
-        .readOnly, .noWriteAccess, .fileMissing, .otherCredentials, .cannotMerge, .writeFailed,
+        .readOnly, .noWriteAccess, .fileMissing, .otherCredentials, .cannotMerge, .keptWithOtherKey, .writeFailed,
     ]
     let banners = VStack(spacing: 0) {
         KeptChangesBanner(

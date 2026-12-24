@@ -60,6 +60,7 @@ struct PhoneSaveStatus: View {
         case .fileMissing: "The original file is unavailable. Check its location in Files."
         case .otherCredentials: "The other copy uses different credentials. Keep both versions."
         case .cannotMerge: "The copies could not be merged safely. Keep both versions."
+        case .keptWithOtherKey: "The kept changes need the newer master key: it was changed before they were saved. Use Recover a Backup, save a copy and open it with that key."
         case .writeFailed: "Save failed. Check free space and provider access."
         case .needsUpgrade: "This database needs an upgrade before saving."
         case .hardwareKey: "The database needs a hardware key."

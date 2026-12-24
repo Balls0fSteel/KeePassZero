@@ -211,7 +211,9 @@ final class PhoneModel {
             if editing?.isClosed == true || safe { draft = nil }
             guard safe else { return }
             if unfinished || editor?.hasUnsavedChanges == true {
-                notice = "Changes are in encrypted recovery on this iPhone. Unlock to merge them or use Recover a Backup."
+                notice = editor?.hasUnsavedKey == true
+                    ? "The new master key is not in the file yet: unlock it with the old one. Your changes are in encrypted recovery on this iPhone, under the new key. Use Recover a Backup to save that copy."
+                    : "Changes are in encrypted recovery on this iPhone. Unlock to merge them or use Recover a Backup."
             }
             if closeAfter { close() }
         }

@@ -1484,6 +1484,11 @@
     "Remove from Favorites": {},
     "Add to Favorites": {},
     "Favorites": {},
-    "Filled in for new entries.": {}
+    "Filled in for new entries.": {},
+    "The kept changes need the newer master key: it was changed before they were saved. Choose Recover a Backup, save a copy and open it with that key.": {},
+    "The settings are changed, but the file could not be saved yet.": {},
+    "The master key is changed, but the file could not be saved yet. Until it is, the file opens with the old key.": {},
+    "Save in the newer format?": {},
+    "This database is in an older format. KeePassZero saves KDBX 4.1, which very old apps cannot open. The previous version is backed up.": {}
   }
 }

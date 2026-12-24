@@ -120,7 +120,7 @@ struct SaveFailureBanner: View {
                 if failure == .noWriteAccess {
                     Button(L("Allow Saving…"), action: chooseFile)
                         .disabled(isSaving)
-                } else if failure != .readOnly {
+                } else if failure != .readOnly, failure != .keptWithOtherKey {
                     Button(L("Try Again"), action: retry)
                         .disabled(isSaving)
                 }
@@ -160,6 +160,8 @@ struct SaveFailureBanner: View {
             L("Changes are not saved: the file was changed elsewhere with a different password or key file, so it cannot be merged.")
         case .cannotMerge:
             L("Could not merge safely. Keep both copies and review them before replacing either one.")
+        case .keptWithOtherKey:
+            L("The kept changes need the newer master key: it was changed before they were saved. Choose Recover a Backup, save a copy and open it with that key.")
         case .writeFailed:
             L("Changes could not be saved. The file on disk is unchanged.")
         case .needsUpgrade:

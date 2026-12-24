@@ -179,7 +179,28 @@ public final class DatabaseSettingsModel {
             failed = true
             return false
         }
-        return await editor.save()
+        return await write(editor)
+    }
+
+    /// The changes are made, but the file does not hold them: why. Only a new try or closing
+    /// makes sense then.
+    public private(set) var notSaved: SaveFailure?
+    /// Saving needs the newer file format, which the user has not agreed to yet.
+    public var needsUpgrade: Bool { editor.map { !$0.allowUpgrade } ?? false }
+    public func allowUpgrade() { editor?.allowUpgrade = true }
+
+    /// Saves again after `notSaved`.
+    public func retry() async -> Bool {
+        guard let editor, notSaved != nil, !isApplying else { return false }
+        isApplying = true
+        defer { isApplying = false }
+        return await write(editor)
+    }
+
+    private func write(_ editor: DatabaseEditor) async -> Bool {
+        let saved = await editor.save()
+        notSaved = saved ? nil : editor.lastFailure ?? .writeFailed
+        return saved
     }
 }
 
@@ -337,11 +358,12 @@ public final class ChangeMasterKeyModel {
         }
         do {
             let credentials = try await form.credentials(forHardwareKey: device != nil)
+            let keyFile = form.keyFileURL
             form.clear()
             if hadHardwareKey || device != nil {
-                try await editor.changeKey(credentials: credentials, device: device)
+                try await editor.changeKey(credentials: credentials, device: device, keyFile: keyFile)
             } else {
-                try editor.apply(.changeCredentials(credentials: credentials))
+                try editor.changeKey(credentials, keyFile: keyFile)
             }
         } catch {
             form.clear()
@@ -355,7 +377,28 @@ public final class ChangeMasterKeyModel {
             }
             return false
         }
-        return await editor.save()
+        return await write(editor)
+    }
+
+    /// The new key is set, but the file still opens with the old one: why it was not saved.
+    /// Only a new try or closing makes sense then.
+    public private(set) var notSaved: SaveFailure?
+    /// Saving needs the newer file format, which the user has not agreed to yet.
+    public var needsUpgrade: Bool { editor.map { !$0.allowUpgrade } ?? false }
+    public func allowUpgrade() { editor?.allowUpgrade = true }
+
+    /// Saves again after `notSaved`.
+    public func retry() async -> Bool {
+        guard let editor, notSaved != nil, !isApplying else { return false }
+        isApplying = true
+        defer { isApplying = false }
+        return await write(editor)
+    }
+
+    private func write(_ editor: DatabaseEditor) async -> Bool {
+        let saved = await editor.save()
+        notSaved = saved ? nil : editor.lastFailure ?? .writeFailed
+        return saved
     }
 }
 

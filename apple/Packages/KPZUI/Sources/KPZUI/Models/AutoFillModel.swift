@@ -130,7 +130,7 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.otherCredentials):
             String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
-        case .saveFailed(.cannotMerge):
+        case .saveFailed(.cannotMerge), .saveFailed(.keptWithOtherKey):
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cloud(let problem)):
             problem.message + " " + String(localized: "The passkey was not saved.", bundle: .module)

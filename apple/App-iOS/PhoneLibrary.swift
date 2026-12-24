@@ -371,7 +371,7 @@ struct PhoneLibrary: View {
             do {
                 let csv = try await editor.exportCSV()
                 // A lock meanwhile: nothing may be left on disk.
-                guard session.library === library else { return }
+                guard session.library === library, !phone.securing, !phone.blocked else { return }
                 let url = try PhoneExport.place(named: "Passwords", extension: "csv")
                 try csv.write(to: url, options: [.completeFileProtection, .withoutOverwriting])
                 exporting = ExportedFile(url: url, moves: false)

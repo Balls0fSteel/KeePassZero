@@ -156,14 +156,8 @@ public struct SessionActions {
     @discardableResult
     public func newEntry() -> String? {
         guard let group = targetGroupID,
-            let id = run(.addEntry(groupId: group))?.createdId
+            let id = run(.newEntry(groupId: group))?.createdId
         else { return nil }
-        let userName = (try? editor?.vault.databaseSettings().defaultUserName) ?? ""
-        if !userName.isEmpty {
-            run(.editEntry(entryId: id, changes: [
-                .setField(name: "UserName", value: userName, protect: nil),
-            ]))
-        }
         // The new entry must be visible: its group (or All Entries), no search.
         switch library.selection {
         case .smart(.allEntries), .group(group): break

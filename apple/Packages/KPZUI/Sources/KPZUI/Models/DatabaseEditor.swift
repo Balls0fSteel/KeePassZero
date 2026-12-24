@@ -21,6 +21,9 @@ public enum SaveFailure: Sendable, Hashable {
     case otherCredentials
     /// The file on disk is not a database this key opens (damaged, or another file).
     case cannotMerge
+    /// Changes kept at a lock are encrypted with another master key than the file: the key
+    /// was changed, and the file could not be saved after that.
+    case keptWithOtherKey
     /// Writing, reading back or verifying failed; the original is untouched.
     case writeFailed
     /// A KDBX 3.1 file needs permission to be written as 4.1.
@@ -144,6 +147,10 @@ public final class DatabaseEditor {
     /// store).
     @ObservationIgnored var onMerged: (@MainActor () -> Void)?
     @ObservationIgnored private var credentialsChanged = false
+    /// The master key was changed and no save has written it yet: the file has the old one.
+    public var hasUnsavedKey: Bool { credentialsChanged && hasUnsavedChanges }
+    /// The key file of the changed credentials; the session remembers it once they are saved.
+    @ObservationIgnored private(set) var newKeyFile: URL?
     /// How long auto-save waits after the last edit.
     @ObservationIgnored var autoSaveDelay: Duration = .seconds(2)
     /// The database's id, for the per-database KDF approval (merges, D12 review item).
@@ -195,6 +202,12 @@ public final class DatabaseEditor {
         return true
     }
 
+    /// New credentials for the next save.
+    func changeKey(_ credentials: Credentials, keyFile: URL?) throws {
+        try apply(.changeCredentials(credentials: credentials))
+        newKeyFile = keyFile
+    }
+
     // MARK: Hardware key
 
     /// The vault is protected by a hardware key.
@@ -216,7 +229,9 @@ public final class DatabaseEditor {
     /// the key from now on (pass the current `hardwareKeyDevice` to keep it), nil means
     /// none. The device is asked once, here, off the main thread. Throws the core's error;
     /// nothing changes then.
-    public func changeKey(credentials: Credentials, device: HardwareKeyDevice?) async throws {
+    public func changeKey(
+        credentials: Credentials, device: HardwareKeyDevice?, keyFile: URL? = nil
+    ) async throws {
         guard !isClosing, !discarded else { throw EditorError.closing }
         let vault = vault
         let now = services.now()
@@ -225,6 +240,7 @@ public final class DatabaseEditor {
                 credentials: credentials, device: device, nowUnix: now.unixSeconds)
         }
         credentialsChanged = true
+        newKeyFile = keyFile
         localEdits += 1
         changed()
         if device !== hardwareKeyDevice { onKeyChanged?(device) }
@@ -698,6 +714,10 @@ public final class DatabaseEditor {
                         try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
                     }
                     if report.changed { self.lastMerge = report }
+                } catch VaultError.WrongKey {
+                    self.changed()
+                    _ = self.fail(.keptWithOtherKey)
+                    return
                 } catch {
                     self.changed()
                     _ = self.fail(.cannotMerge)

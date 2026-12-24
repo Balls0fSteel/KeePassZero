@@ -12,6 +12,7 @@ public struct DatabaseSettingsView: View {
     @Bindable var model: DatabaseSettingsModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmWeakKdf = false
+    @State private var confirmUpgrade = false
 
     public init(model: DatabaseSettingsModel) {
         self.model = model
@@ -93,22 +94,34 @@ public struct DatabaseSettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .disabled(model.notSaved != nil)
 
             if model.failed {
                 Text(L("The settings could not be changed."))
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             }
-            SheetButtons(
-                confirmTitle: L("Save"), canConfirm: model.hasChanges && !model.isApplying,
-                isBusy: model.isApplying, cancel: { dismiss() },
-                confirm: {
-                    if model.needsWeakKdfConfirmation {
-                        confirmWeakKdf = true
-                    } else {
-                        save()
-                    }
-                })
+            if let failure = model.notSaved {
+                NotSavedNotice(
+                    text: L("The settings are changed, but the file could not be saved yet."), failure: failure,
+                    isBusy: model.isApplying, close: { dismiss() },
+                    retry: { Task { if await model.retry() { dismiss() } } })
+            } else {
+                SheetButtons(
+                    confirmTitle: L("Save"), canConfirm: model.hasChanges && !model.isApplying,
+                    isBusy: model.isApplying, cancel: { dismiss() },
+                    confirm: {
+                        if model.needsWeakKdfConfirmation {
+                            confirmWeakKdf = true
+                        } else {
+                            save()
+                        }
+                    })
+            }
+        }
+        .upgradeQuestion($confirmUpgrade) {
+            model.allowUpgrade()
+            save()
         }
         .confirmationDialog(
             Text(L("Save with weak key derivation?")), isPresented: $confirmWeakKdf
@@ -125,6 +138,11 @@ public struct DatabaseSettingsView: View {
     }
 
     private func save() {
+        guard !model.needsUpgrade else {
+            // After the question before this one has closed.
+            Task { confirmUpgrade = true }
+            return
+        }
         Task {
             if await model.apply() { dismiss() }
         }
@@ -184,6 +202,7 @@ public struct ChangeMasterKeyView: View {
     @Bindable var model: ChangeMasterKeyModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmKeyOnly = false
+    @State private var confirmUpgrade = false
 
     public init(model: ChangeMasterKeyModel) {
         self.model = model
@@ -225,6 +244,7 @@ public struct ChangeMasterKeyView: View {
                 #endif
             }
             .formStyle(.grouped)
+            .disabled(model.notSaved != nil)
             if model.showsTouchPrompt {
                 TouchPrompt(cancel: model.cancelKeyWait)
             }
@@ -237,16 +257,27 @@ public struct ChangeMasterKeyView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             }
-            SheetButtons(
-                confirmTitle: L("Change Master Key"),
-                canConfirm: model.isComplete && !model.isApplying, isBusy: model.isApplying,
-                cancel: {
-                    model.close()
-                    dismiss()
-                },
-                confirm: {
-                    if model.isKeyOnly { confirmKeyOnly = true } else { apply() }
-                })
+            if let failure = model.notSaved {
+                NotSavedNotice(
+                    text: L("The master key is changed, but the file could not be saved yet. Until it is, the file opens with the old key."),
+                    failure: failure, isBusy: model.isApplying, close: { dismiss() },
+                    retry: { Task { if await model.retry() { dismiss() } } })
+            } else {
+                SheetButtons(
+                    confirmTitle: L("Change Master Key"),
+                    canConfirm: model.isComplete && !model.isApplying, isBusy: model.isApplying,
+                    cancel: {
+                        model.close()
+                        dismiss()
+                    },
+                    confirm: {
+                        if model.isKeyOnly { confirmKeyOnly = true } else { apply() }
+                    })
+            }
+        }
+        .upgradeQuestion($confirmUpgrade) {
+            model.allowUpgrade()
+            apply()
         }
         .confirmationDialog(
             Text(L("Protect the database with the hardware key alone?")),
@@ -272,6 +303,11 @@ public struct ChangeMasterKeyView: View {
     }
 
     private func apply() {
+        guard !model.needsUpgrade else {
+            // After the question before this one has closed.
+            Task { confirmUpgrade = true }
+            return
+        }
         Task {
             if await model.apply() { dismiss() }
         }
@@ -394,6 +430,47 @@ public struct NewDatabaseView: View {
         case .keyFileUnreadable: Text(L("The key file could not be read."))
         case .writeFailed: Text(L("The database could not be created."))
         case .hardwareKey(let problem): Text(verbatim: problem.message)
+        }
+    }
+}
+
+/// Below a form whose change was made but is not in the file yet.
+private struct NotSavedNotice: View {
+    let text: LocalizedStringResource
+    let failure: SaveFailure
+    let isBusy: Bool
+    let close: () -> Void
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label {
+                Text(text)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            SaveFailureBanner.text(failure).font(.callout).foregroundStyle(.secondary)
+            HStack {
+                if isBusy { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(L("Close"), action: close).keyboardShortcut(.cancelAction)
+                Button(L("Try Again"), action: retry).keyboardShortcut(.defaultAction).disabled(isBusy)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding()
+    }
+}
+
+extension View {
+    /// Asks before an older file is written in the newer format.
+    fileprivate func upgradeQuestion(_ shown: Binding<Bool>, go: @escaping () -> Void) -> some View {
+        alert(Text(L("Save in the newer format?")), isPresented: shown) {
+            Button(L("Save in the Newer Format"), action: go)
+            Button(L("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("This database is in an older format. KeePassZero saves KDBX 4.1, which very old apps cannot open. The previous version is backed up."))
         }
     }
 }
