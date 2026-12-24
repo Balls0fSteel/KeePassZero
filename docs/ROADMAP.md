@@ -106,4 +106,4 @@ same database keeps working.
 ## After 1.0
 
 iPhone and iPad app first, then the ideas in [BACKLOG.md](BACKLOG.md): Auto-Type, menu-bar
-search, importers and exporters, reports, SSH agent, and frontends for other platforms.
+search, SSH agent, and frontends for other platforms.

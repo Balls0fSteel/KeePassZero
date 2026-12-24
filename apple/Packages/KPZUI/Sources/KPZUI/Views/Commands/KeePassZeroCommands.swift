@@ -157,6 +157,13 @@
                 Button(L("Change Master Key…")) { actions?.ui.sheet = .changeMasterKey }
                     .disabled(actions == nil)
                 Divider()
+                Button(L("Password Health…")) { actions?.ui.sheet = .health }
+                    .disabled(actions == nil)
+                Button(L("Import…")) { actions?.ui.sheet = .importEntries }
+                    .disabled(actions == nil)
+                Button(L("Export as CSV…")) { actions?.ui.confirmation = .exportCSV }
+                    .disabled(actions == nil)
+                Divider()
                 Button(L("Rename Group")) {
                     if let actions, let id = selectedGroup { actions.ui.renamingGroupID = id }
                 }

@@ -110,7 +110,8 @@ black-box against a database KeePassXC protects with a YubiKey (M7 hand check,
   ISO 8601. Keep the precision we were given.
 - UUIDs are base64 of 16 bytes. A zero UUID means "none".
 - XML: characters that are invalid in XML 1.0 can appear in old files; read leniently,
-  write correctly.
+  write correctly. Edits and imports leave such characters out of plain text, since a save that drops them
+  would fail its own check. Protected values are written encoded and keep them.
 - "Protect in memory" flags in `Meta` say which standard fields get protected by default;
   each value's own `Protected` attribute is what the file actually does.
 - KDBX 4.1 added: tags on groups, previous parent group, per-entry quality-check flag,
@@ -168,6 +169,7 @@ Rows marked **verified** were checked black-box against `keepassxc-cli` 2.8.0
 | Passkeys | Entry attributes with the `KPEX_PASSKEY_` prefix as KeePassXC stores them; see "Passkeys" below. |
 | Extra URLs | Attributes `KP2A_URL`, `KP2A_URL_1`, ... as used by several apps for additional URLs to match. |
 | Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
+| Password checks | An entry with `QualityCheck` set to `False` (KDBX 4.1) is left out of the health report, as is one with the older custom-data item `KnownBad`. Leaving an entry out writes `QualityCheck`. |
 | Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
 | Favourites | KDBX has none. Use a tag, and check what other apps use first. |
 | References and placeholders | **Verified** for `{REF:U@T:..}` / `{REF:P@T:..}` (M3): KeePassXC resolves references we store. `{REF:...}` with every letter of KeePass's help page and the entry, URL-part, group and database placeholders are resolved for display, copy and AutoFill, and stored unresolved. Environment variables, commands, date/time and auto-type key codes are never resolved. Search looks at stored, unresolved text. |

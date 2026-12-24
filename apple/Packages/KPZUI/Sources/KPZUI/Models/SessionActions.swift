@@ -9,7 +9,7 @@ import Observation
 
 /// A sheet over a database tab.
 public enum SessionSheet: String, Identifiable, Sendable {
-    case databaseSettings, changeMasterKey
+    case databaseSettings, changeMasterKey, health, importEntries
     public var id: String { rawValue }
 }
 
@@ -21,12 +21,15 @@ public enum PendingConfirmation: Equatable, Identifiable, Sendable {
     case emptyRecycleBin
     /// An entry that would be removed for good (no recycle bin, or already in it).
     case deleteEntry(id: String, title: String)
+    /// Writes every password to a file that is not encrypted.
+    case exportCSV
 
     public var id: String {
         switch self {
         case .deleteGroup(let id, _, _): "group-\(id)"
         case .emptyRecycleBin: "bin"
         case .deleteEntry(let id, _): "entry-\(id)"
+        case .exportCSV: "export"
         }
     }
 }
@@ -42,6 +45,8 @@ public final class SessionUIState {
     public var confirmation: PendingConfirmation?
     /// An action the core refused (shown as a short alert; no details, rule 4).
     public var actionFailed = false
+    /// The export could not be written.
+    public var exportFailed = false
 
     public init() {}
 }
@@ -155,6 +160,14 @@ public struct SessionActions {
         return id
     }
 
+    /// Copies an entry into its own group and selects the copy.
+    @discardableResult
+    public func duplicateEntry(_ id: String) -> String? {
+        guard let copy = run(.duplicateEntry(entryId: id))?.createdId else { return nil }
+        library.pendingEntrySelection = copy
+        return copy
+    }
+
     @discardableResult
     public func moveEntry(_ id: String, to group: String) -> Bool {
         guard canEdit else { return false }
@@ -207,6 +220,31 @@ public struct SessionActions {
         case .deleteGroup(let id, _, _): deleteGroup(id)
         case .emptyRecycleBin: emptyRecycleBin()
         case .deleteEntry(let id, _): deleteEntry(id)
+        case .exportCSV:
+            #if os(macOS)
+                Task { await exportCSV() }
+            #endif
+        }
+    }
+
+    // MARK: Export
+
+    #if os(macOS)
+        /// Asks where to save the CSV file and writes it.
+        private func exportCSV() async {
+            guard let url = await CSVSavePanel.run() else { return }
+            await exportCSV(to: url)
+        }
+    #endif
+
+    /// Writes the CSV file; a failure sets `ui.exportFailed`.
+    func exportCSV(to url: URL) async {
+        guard let editor else { return }
+        do {
+            let csv = try await editor.exportCSV()
+            try await offMain { try PrivateFile.write(csv, to: url) }
+        } catch {
+            ui.exportFailed = true
         }
     }
 

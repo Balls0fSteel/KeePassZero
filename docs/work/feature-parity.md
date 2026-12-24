@@ -8,9 +8,9 @@ Windows apps and in `kpz`, with tests, and the guides describe it.
 
 - [x] Core and FFI: `Vault.health`, `ImportFile`, `Vault.importSummary`, `Vault.importEntries`,
   `Vault.exportCsv`, `EntryEdit.setPasswordChecked`.
-- [ ] `kpz report`, `kpz import`, `kpz export`.
-- [ ] Mac
-- [ ] iPhone, and new databases on the iPhone
+- [x] `kpz report`, `kpz import`, `kpz export`.
+- [x] Mac
+- [x] iPhone, and new databases on the iPhone
 - [ ] Android
 - [ ] Windows
 

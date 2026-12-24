@@ -70,6 +70,7 @@ public struct EntryTableView: View {
                     library.selectedEntryID = id
                     library.editingEntryID = id
                 }
+                Button(L("Duplicate")) { actions.duplicateEntry(id) }
                 Button(L("Delete")) {
                     library.selectedEntryID = id
                     actions.deleteSelectedEntry()

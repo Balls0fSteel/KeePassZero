@@ -240,6 +240,28 @@ public final class AppModel {
         hardwareKey: NewDatabaseKey? = nil,
         willUnlock: (@MainActor (DatabaseSession) -> Void)? = nil
     ) async throws -> DatabaseSession {
+        try await writeDatabase(
+            at: url, name: name, password: password, keyFile: keyFile, kdf: kdf,
+            device: hardwareKey?.device)
+        let session = open(url: url)
+        session.unlockForm.rememberKeyFile = keyFile != nil
+        if let hardwareKey {
+            let choice = session.unlockForm.hardwareKey
+            choice.slot = hardwareKey.slot
+            choice.selectedKeyID = hardwareKey.keyID
+            choice.isOn = true
+        }
+        willUnlock?(session)
+        await session.unlock(password: password, keyFile: keyFile)
+        return session
+    }
+
+    /// Writes a new database at `url` and verifies it, without opening it (the iPhone hands
+    /// the finished file to the Files app first).
+    func writeDatabase(
+        at url: URL, name: String, password: String, keyFile: URL?, kdf: KdfSettings?,
+        device: HardwareKeyDevice? = nil
+    ) async throws {
         if FileManager.default.fileExists(atPath: url.path) { throw CreateError.fileExists }
         let keyData: Data?
         if let keyFile {
@@ -247,7 +269,6 @@ public final class AppModel {
         } else {
             keyData = nil
         }
-        let device = hardwareKey?.device
         let credentials = Credentials(
             password: password.isEmpty && (keyData != nil || device != nil)
                 ? nil : Data(password.utf8),
@@ -270,17 +291,6 @@ public final class AppModel {
         _ = try await services.files.create(
             bytes, at: url,
             verify: { read in try await offMain { try vault.verifySaved(bytes: read, cancel: nil) } })
-        let session = open(url: url)
-        session.unlockForm.rememberKeyFile = keyFile != nil
-        if let hardwareKey {
-            let choice = session.unlockForm.hardwareKey
-            choice.slot = hardwareKey.slot
-            choice.selectedKeyID = hardwareKey.keyID
-            choice.isOn = true
-        }
-        willUnlock?(session)
-        await session.unlock(password: password, keyFile: keyFile)
-        return session
     }
 
     /// Closes a tab: locks and forgets the session; it never unlocks again.

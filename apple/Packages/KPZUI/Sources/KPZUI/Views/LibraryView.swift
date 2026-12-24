@@ -70,6 +70,8 @@ public struct LibraryView: View {
                 switch sheet {
                 case .databaseSettings: DatabaseSettingsSheet(editor: editor)
                 case .changeMasterKey: ChangeMasterKeySheet(editor: editor)
+                case .health: HealthSheet(editor: editor) { library.reveal(entry: $0) }
+                case .importEntries: ImportSheet(editor: editor)
                 }
             }
         }
@@ -86,6 +88,9 @@ public struct LibraryView: View {
             Text(Self.confirmMessage(pending))
         }
         .alert(Text(L("The change could not be made.")), isPresented: $ui.actionFailed) {
+            Button(L("OK")) {}
+        }
+        .alert(Text(CSVExportWarning.failure), isPresented: $ui.exportFailed) {
             Button(L("OK")) {}
         }
     }
@@ -194,6 +199,7 @@ public struct LibraryView: View {
         case .deleteGroup(_, let name, _): Text(L("Delete the group “\(name)”?"))
         case .emptyRecycleBin: Text(L("Empty the recycle bin?"))
         case .deleteEntry(_, let title): Text(L("Delete “\(title)” for good?"))
+        case .exportCSV: Text(CSVExportWarning.title)
         case nil: Text(verbatim: "")
         }
     }
@@ -203,6 +209,7 @@ public struct LibraryView: View {
         case .deleteGroup: L("Delete Group")
         case .emptyRecycleBin: L("Empty Recycle Bin")
         case .deleteEntry: L("Delete Entry")
+        case .exportCSV: CSVExportWarning.button
         }
     }
 
@@ -216,6 +223,7 @@ public struct LibraryView: View {
             L("Everything in the recycle bin is removed. Undo can still bring it back until the database locks.")
         case .deleteEntry:
             L("The entry is removed, not moved to a recycle bin. Undo can still bring it back until the database locks.")
+        case .exportCSV: CSVExportWarning.message
         }
     }
 }
@@ -307,6 +315,15 @@ private struct ChangeMasterKeySheet: View {
     }
 
     var body: some View { ChangeMasterKeyView(model: model) }
+}
+
+/// The import sheet with one model for as long as it is shown.
+private struct ImportSheet: View {
+    @State private var model: ImportModel
+
+    init(editor: DatabaseEditor) { _model = State(initialValue: ImportModel(editor: editor)) }
+
+    var body: some View { ImportView(model: model) }
 }
 
 extension SmartList {

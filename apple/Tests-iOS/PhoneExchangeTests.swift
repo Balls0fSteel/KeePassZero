@@ -1,0 +1,128 @@
+import KPZCore
+import KPZPlatform
+import SwiftUI
+import XCTest
+@testable import KPZUI
+@testable import KeePassZero
+
+/// New databases, password health, import and export on the phone, with made-up entries.
+@MainActor
+final class PhoneExchangeTests: XCTestCase {
+    private func exercise(_ test: (PhoneModel, URL) async throws -> Void) async throws {
+        let suite = "PhoneExchangeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folder = FileManager.default.temporaryDirectory.appending(path: suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let container = SharedContainer(groupIdentifier: suite, defaults: defaults, directory: folder)
+        let phone = PhoneModel(container: container, quick: InMemoryQuickUnlockStore(), cloud: nil)
+        try await test(phone, folder)
+        let key = phone.current?.id.uuidString
+        phone.close()
+        if let key, let backups = try? BackupStore.standard() { try? backups.deleteAll(key: key) }
+    }
+
+    private func show(_ name: String, _ view: some View) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view.environment(\.scenePhase, .active))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .seconds(1.5))
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        let shot = XCTAttachment(image: image)
+        shot.name = "exchange-" + name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testANewDatabaseIsWrittenMovedOpenedAndUsed() async throws {
+        try await exercise { phone, folder in
+            try await show("home", PhoneRoot(phone: phone))
+            try await show("new-database", PhoneNewDatabase(phone: phone))
+            let model = NewDatabaseModel()
+            model.name = "Home / Family"
+            model.form.password = "demo-passphrase"
+            XCTAssertFalse(model.isComplete)
+            model.form.confirmation = "demo-passphrase"
+            XCTAssertTrue(model.isComplete)
+            let made = try PhoneExport.place(named: model.name, extension: "kdbx")
+            let written = await model.write(to: made, in: phone.app)
+            XCTAssertTrue(written)
+            XCTAssertNil(phone.current)
+            XCTAssertTrue(phone.app.recents.items.isEmpty, "the temporary file must not be remembered")
+            // Cancelling the picker keeps what was typed.
+            XCTAssertTrue(model.isComplete)
+            // The Files picker moves the file; here the test does.
+            let place = folder.appending(path: made.lastPathComponent)
+            try FileManager.default.moveItem(at: made, to: place)
+            await phone.openNew(place, password: "demo-passphrase", keyFile: nil)
+            let session = try XCTUnwrap(phone.current)
+            XCTAssertEqual(session.state, .unlocked)
+            XCTAssertEqual(session.library?.visibleEntries.count, 0)
+
+            let editor = try XCTUnwrap(session.editor)
+            let root = try XCTUnwrap(session.library?.groups.first?.id)
+            try editor.apply(.addEntry(groupId: root))
+            let saved = await editor.save()
+            XCTAssertTrue(saved)
+            let copy = try Vault.open(
+                bytes: Data(contentsOf: place), credentials: .password("demo-passphrase"), cancel: nil)
+            XCTAssertEqual(try copy.entries().count, 1)
+            copy.lock()
+        }
+    }
+
+    func testImportAndHealthPages() async throws {
+        try await exercise { phone, folder in
+            let source = try XCTUnwrap(
+                Bundle(for: Self.self).url(forResource: "k40_aeskdf10_aes_pw", withExtension: "kdbx"))
+            let place = folder.appending(path: "Family.kdbx")
+            try FileManager.default.copyItem(at: source, to: place)
+            phone.open(place)
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            let editor = try XCTUnwrap(session.editor)
+            let csv = folder.appending(path: "export.csv")
+            try Data("""
+                name,url,username,password
+                Example Mail,https://mail.example,demo,abc123
+                Example Shop,https://shop.example,demo,Tr0ub4dor-violet-Kettle-91
+                Example Forum,https://forum.example,demo,Tr0ub4dor-violet-Kettle-91
+                """.utf8).write(to: csv)
+            let importing = ImportModel(editor: editor)
+            try await show("import", ImportView(model: importing))
+            await importing.read(csv)
+            try await show("import-summary", ImportView(model: importing))
+            let imported = await importing.importEntries()
+            XCTAssertTrue(imported)
+            try await show("import-done", ImportView(model: importing))
+            let health = HealthModel(editor: editor)
+            await health.refresh()
+            XCTAssertEqual(health.reused.first?.count, 2)
+            try await show("health", NavigationStack {
+                HealthView(model: health) { _ in }
+                    .navigationTitle("Password Health").navigationBarTitleDisplayMode(.inline)
+            })
+            _ = await editor.save()
+        }
+    }
+
+    func testAnExportIsClearedAndNamesAreSafe() async throws {
+        let file = try PhoneExport.place(named: "Passwords", extension: "csv")
+        try Data("demo".utf8).write(to: file, options: [.completeFileProtection, .withoutOverwriting])
+        // Leftovers of an earlier run go when the app starts.
+        try await exercise { _, _ in
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+        XCTAssertEqual(PhoneExport.fileName("Home / Family"), "Home - Family")
+        XCTAssertEqual(PhoneExport.fileName("../.."), "-")
+        XCTAssertEqual(PhoneExport.fileName(" . "), "Passwords")
+        XCTAssertFalse(PhoneExport.fileName("a/../b:c\\d").contains { "/:\\".contains($0) })
+    }
+}

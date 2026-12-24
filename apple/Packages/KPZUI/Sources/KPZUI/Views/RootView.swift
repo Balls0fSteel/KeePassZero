@@ -193,6 +193,10 @@ public struct SessionView: View {
                         Button(L("Database Settings…")) { ui.sheet = .databaseSettings }
                         Button(L("Change Master Key…")) { ui.sheet = .changeMasterKey }
                         Divider()
+                        Button(L("Password Health…")) { ui.sheet = .health }
+                        Button(L("Import…")) { ui.sheet = .importEntries }
+                        Button(L("Export as CSV…")) { ui.confirmation = .exportCSV }
+                        Divider()
                     }
                     QuickUnlockToggle(session: session)
                     if session.state == .unlocked {

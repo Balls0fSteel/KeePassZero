@@ -177,6 +177,24 @@ public final class DatabaseEditor {
         return result
     }
 
+    /// Adds what `file` holds and this database does not, in a new group `name` at the top
+    /// level: one edit. False when nothing was new. Off the main thread, as a file can hold
+    /// many entries; a lock or quit waits for it as it does for a browser request.
+    func importEntries(_ file: ImportFile, named name: String) async throws -> Bool {
+        guard !isClosing, !discarded, browserGate.enter() else { throw EditorError.closing }
+        defer { browserGate.leave() }
+        let vault = vault
+        let now = services.now().unixSeconds
+        let result = try await offMain {
+            try vault.importEntries(
+                file: file, parentId: nil, groupName: name, skipExisting: true, nowUnix: now)
+        }
+        guard result.createdId != nil else { return false }
+        localEdits += 1
+        changed()
+        return true
+    }
+
     // MARK: Hardware key
 
     /// The vault is protected by a hardware key.

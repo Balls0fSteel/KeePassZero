@@ -224,5 +224,4 @@ integration carry over from the shared packages.
 
 ## Not in 1.0
 
-Auto-Type, a menu-bar quick search, global hotkeys, favicon download, importers and
-exporters, reports on weak and reused passwords. See [BACKLOG.md](BACKLOG.md).
+Auto-Type, a menu-bar quick search, global hotkeys, favicon download. See [BACKLOG.md](BACKLOG.md).

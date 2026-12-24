@@ -77,6 +77,19 @@ on your Mac. Never enter real credentials in the test vault.
   writing. Check that the old file remains on disk until you approve, and
   that an encrypted copy of the previous version is available afterward.
 
+## New databases, password health, import and export
+
+- [ ] On the home screen choose **New Database**. Different passwords must block **Create…**. Create it, cancel the Files
+  picker and check that the form still has what you typed. Then save it to On My iPhone. It opens unlocked and empty.
+  Add an entry, lock, reopen and check it. Repeat in iCloud Drive and at one provider, and once with a key file.
+- [ ] Open the new file in a desktop KeePass app.
+- [ ] **… → Import…**: choose a made-up CSV file from Files. The summary must appear before anything changes. Import, check the
+  "Imported" group, then Undo. Import the same file twice: the second time there is nothing to import.
+- [ ] **… → Password Health**: open an entry from the list, change its password and go back. The list must follow. Leave
+  an entry out and take it back.
+- [ ] **… → Export as CSV…**: read the warning, cancel, then export a throwaway database to On My iPhone and delete the file.
+  Lock the phone while the picker is open: on return the database is locked and the picker is gone.
+
 ## Backups and recovery
 
 - [ ] Set **Settings → Backups** to two. Save three distinct changes to a

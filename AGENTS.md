@@ -60,7 +60,7 @@ remains (at the first push); first validate OneDrive daily use, then M7 hardware
   fixtures with `--release --run-ignored ignored-only`; `cargo fmt --all --check`;
   `cargo clippy --workspace --all-targets -- -D warnings` (CI uses `-D warnings`).
 - Headless test tool: `cargo run -p kpz-cli -- info|ls|show|create|edit|merge|passwd|verify|
-  search|totp <file> ...` and `generate`, `strength` without a file (bin `kpz`); test
+  search|totp|report|import|export <file> ...` and `generate`, `strength` without a file (bin `kpz`); test
   passwords go in with `--password-stdin`, never as arguments; changes come as a script
   on stdin.
 - Interop: `crates/cli/tests/interop.rs` runs against `keepassxc-cli` (installed on the

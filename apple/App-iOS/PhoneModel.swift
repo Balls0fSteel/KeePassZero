@@ -61,6 +61,7 @@ final class PhoneModel {
          quick: any QuickUnlockStore = SecureEnclaveQuickUnlockStore(),
          cloud storage: CloudStorage? = CloudStorage()) {
         _ = hardenProcess()
+        PhoneExport.clear()
         let defaults = container.defaults
         app = AppModel(settings: AppSettings(defaults: defaults),
                        recents: RecentDatabases(defaults: defaults),
@@ -91,6 +92,14 @@ final class PhoneModel {
         let started = url.startAccessingSecurityScopedResource()
         defer { if started { url.stopAccessingSecurityScopedResource() } }
         show { app.open(url: url) }
+    }
+
+    /// Opens and unlocks a database just made here and moved to `url`.
+    func openNew(_ url: URL, password: String, keyFile: URL?) async {
+        open(url)
+        guard let session = current, session.fileURL == url else { return }
+        session.unlockForm.rememberKeyFile = keyFile != nil
+        await session.unlock(password: password, keyFile: keyFile)
     }
 
     /// A database at a cloud service, by its address and file name.

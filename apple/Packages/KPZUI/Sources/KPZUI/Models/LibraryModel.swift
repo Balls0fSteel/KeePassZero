@@ -212,7 +212,7 @@ public final class LibraryModel {
 
     /// Selects `id` even when the current list or search hides it, now or as soon as the
     /// library reloads (a new entry, made in `group`).
-    func reveal(entry id: EntryRow.ID, in group: String?) {
+    public func reveal(entry id: EntryRow.ID, in group: String? = nil) {
         pendingEntrySelection = id
         searchText = ""
         if visibleEntries.contains(where: { $0.id == id }) {

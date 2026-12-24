@@ -593,3 +593,19 @@ service's own app. That way stays, beside this one.
   build with none has no trace of this on screen.
 - **Turned down for now:** a second iPhone app without internet access, as D38 has for Android. iOS has no permission
   that would prove it.
+
+## D40 · Password health, import and CSV export without a connection
+
+People who come from other password managers expect these, so they are in every app and in `kpz`.
+
+- **All of it is in the core.** The apps show the same lists and the same words.
+- **Health stays offline (D1).** It finds reused, weak and expired passwords. Passwords are compared by keyed fingerprints that
+  live only for one report. A check against leaked passwords would need the network and is not part of this.
+- **Leaving an entry out** is saved in the file as KDBX 4.1's `QualityCheck`, not in a list of our own.
+- **Import adds, never replaces.** New entries go into a group of their own, in one undo step; an entry with the same content
+  as one already here is skipped. The user sees a summary first, with what cannot come along.
+- **Unknown columns and unreadable codes are kept** as custom fields. Nothing is dropped without a count or a field.
+- **Only exports without encryption.** Reading encrypted ones would mean another format's key handling for a file that lives a
+  few minutes.
+- **CSV export exists because leaving must be possible.** It warns first, offers Cancel as the default, and the file is
+  readable by the user only where the system allows that. It is no backup and says so.

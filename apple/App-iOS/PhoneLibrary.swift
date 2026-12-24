@@ -20,6 +20,11 @@ struct PhoneLibrary: View {
     @State private var restored = false
     /// What the entry form does with a scanned one-time code; set while its scanner is open.
     @State private var codeScan: CodeScan?
+    @State private var health: HealthModel?
+    @State private var showingHealthEntry = false
+    @State private var importing: ImportModel?
+    @State private var warnExport = false
+    @State private var exporting: ExportedFile?
 
     var body: some View {
         List {
@@ -67,21 +72,36 @@ struct PhoneLibrary: View {
         .textInputAutocapitalization(.never)
         .onChange(of: library.searchText) { activity = .now }
         .navigationDestination(isPresented: $showingEntry) {
-            EntryDetailView(detail: library.detail)
-                .navigationTitle("Entry")
+            entryPage
+        }
+        .navigationDestination(isPresented: presented($health)) {
+            if let health {
+                HealthView(model: health, changed: { phone.save() }) { id in
+                    library.reveal(entry: id)
+                    showingHealthEntry = true
+                }
+                .navigationTitle("Password Health")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    Button("Edit") { editEntry() }.disabled(!canEdit)
-                    lock
-                }
-                .safeAreaInset(edge: .bottom) {
-                    if let editor = session.editor {
-                        PhoneSaveStatus(editor: editor, phone: phone)
-                            .padding(.horizontal).background(.bar)
-                    }
-                }
-                .onDisappear { library.detail?.concealAll() }
+                .toolbar { lock }
+                .navigationDestination(isPresented: $showingHealthEntry) { entryPage }
                 .simultaneousGesture(activityGesture)
+            }
+        }
+        .sheet(isPresented: presented($importing)) {
+            if let importing {
+                ImportView(model: importing) { phone.save() }
+                    .simultaneousGesture(activityGesture)
+                    .privacyShield()
+            }
+        }
+        .alert(Text(CSVExportWarning.title), isPresented: $warnExport) {
+            Button("Cancel", role: .cancel) {}
+            Button(role: .destructive, action: exportCSV) { Text(CSVExportWarning.button) }
+        } message: { Text(CSVExportWarning.message) }
+        .sheet(item: $exporting) { file in
+            ExportPicker(file: file) { _ in exporting = nil }
+                .ignoresSafeArea()
+                .interactiveDismissDisabled()
         }
         .sheet(isPresented: Binding(get: { phone.draft != nil }, set: { _ in })) {
             if let draft = phone.draft {
@@ -172,6 +192,17 @@ struct PhoneLibrary: View {
                         Button("Redo", systemImage: "arrow.uturn.forward") { revise(editor, redo: true) }
                             .disabled(!editor.canRedo || editor.isSaving)
                     }
+                    Divider()
+                    if let editor = session.editor {
+                        Button("Password Health", systemImage: "checkmark.shield") {
+                            health = HealthModel(editor: editor)
+                        }.disabled(!canEdit)
+                        Button("Import…", systemImage: "square.and.arrow.down") {
+                            importing = ImportModel(editor: editor)
+                        }.disabled(!canEdit)
+                        Button("Export as CSV…", systemImage: "square.and.arrow.up") { warnExport = true }
+                            .disabled(!canEdit)
+                    }
                     Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
                     Divider()
                     Toggle(biometricTitle, isOn: Binding(get: { quickEnabled }, set: setQuick))
@@ -197,6 +228,45 @@ struct PhoneLibrary: View {
             Button("OK") {}
         } message: { Text("Check biometric enrollment and unlock with your password before trying again.") }
         .simultaneousGesture(activityGesture)
+    }
+
+    private var entryPage: some View {
+        EntryDetailView(detail: library.detail)
+            .navigationTitle("Entry")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("Edit") { editEntry() }.disabled(!canEdit)
+                lock
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let editor = session.editor {
+                    PhoneSaveStatus(editor: editor, phone: phone)
+                        .padding(.horizontal).background(.bar)
+                }
+            }
+            .onDisappear { library.detail?.concealAll() }
+            .simultaneousGesture(activityGesture)
+    }
+
+    private func presented<Model>(_ model: Binding<Model?>) -> Binding<Bool> {
+        Binding(get: { model.wrappedValue != nil }, set: { if !$0 { model.wrappedValue = nil } })
+    }
+
+    private func exportCSV() {
+        guard let editor = session.editor else { return }
+        Task {
+            do {
+                let csv = try await editor.exportCSV()
+                // A lock meanwhile: nothing may be left on disk.
+                guard session.library === library else { return }
+                let url = try PhoneExport.place(named: "Passwords", extension: "csv")
+                try csv.write(to: url, options: [.completeFileProtection, .withoutOverwriting])
+                exporting = ExportedFile(url: url, moves: false)
+            } catch {
+                PhoneExport.clear()
+                phone.notice = String(localized: CSVExportWarning.failure)
+            }
+        }
     }
 
     private var targetGroup: String? {

@@ -61,15 +61,14 @@ and for other providers.
 ## After 1.0
 
 - **iPhone and iPad app** on the shared packages (first after 1.0).
-- **New databases on the iPhone,** on the phone or at a cloud service. Android can do both.
+- **New databases at a cloud service from the iPhone.** Android can do that; the iPhone makes them in Files.
 - **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Auto-Type** and global hotkeys (needs Accessibility permission; check store rules).
 - **Menu-bar quick search.**
-- **Importers and exporters:** CSV, KeePass 1.x (KDB), 1Password, Bitwarden, browsers,
-  Apple Passwords.
-- **Reports:** weak, reused and expiring passwords; offline first. A breach check would be
-  the first network feature and needs a decision under D1.
+- **More importers:** KeePass 1.x (KDB), KeePass XML, encrypted Bitwarden exports, passkeys and attached files in
+  exports, choosing the columns of an unknown CSV by hand. CSV, Bitwarden JSON and 1Password 1PUX are built (D40).
+- **Breach check** in the health report: needs the network, so a decision under D1 first.
 - **Favicon download:** network, opt-in, decision under D1.
 - **SSH agent** integration; **Secret Service / credential-helper** style integrations.
 - **Sharing a single entry** safely.

@@ -51,6 +51,28 @@ The first edit of an older 3.1 file may request a format upgrade. Keep a copy
 in its original format for older clients. A master-key change applies to new
 saves. Existing backups still require the credentials in use when they were made.
 
+## Check your passwords
+
+**Database → Password Health…** lists passwords that several entries share, weak ones, and entries that have
+expired or expire within 30 days. Click an entry to show it. **Don't Check This Password** in its menu leaves an
+entry out, for example a PIN that has to be short; other KeePass apps respect that choice, and you can
+take it back. The check runs on your Mac and nothing is sent.
+
+## Move from another app
+
+1. In the other app, export your passwords without encryption, as CSV, Bitwarden JSON or 1Password 1PUX. Browsers and
+   Apple Passwords write CSV.
+2. Choose **Database → Import…** and then the file. A summary shows what is in it before anything changes. Entries you
+   already have are skipped.
+3. **Import** adds the rest in a new group named "Imported", with the file's folders. Undo takes it out again.
+4. Delete the exported file and empty the trash. Anyone can read it.
+
+Passkeys, attached files and old passwords do not come along; the summary counts them.
+
+**Database → Export as CSV…** writes titles, user names, passwords, addresses, notes and one-time codes
+for another app. **That file is not encrypted.** Custom fields, attachments, passkeys and history are not in it, so it is no
+backup: copy the `.kdbx` file for that.
+
 ## Sync through Finder
 
 Open the file in your provider's Finder folder. For offline use, keep a local

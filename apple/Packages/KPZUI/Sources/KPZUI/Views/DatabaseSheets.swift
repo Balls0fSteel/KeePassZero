@@ -272,6 +272,40 @@ public struct ChangeMasterKeyView: View {
     }
 }
 
+/// The name and the master key of a new database, for the Mac sheet and the iPhone form.
+public struct NewDatabaseFields: View {
+    @Bindable var model: NewDatabaseModel
+    /// Shows why the last try failed (the Mac sheet does so beside its buttons).
+    let showsFailure: Bool
+
+    public init(model: NewDatabaseModel, showsFailure: Bool = true) {
+        self.model = model
+        self.showsFailure = showsFailure
+    }
+
+    public var body: some View {
+        Section {
+            TextField(text: $model.name) { Text(L("Name")) }
+        } header: {
+            // The iPhone form has a title of its own.
+            if !showsFailure { Text(L("New Database")) }
+        } footer: {
+            if showsFailure, let failure = model.failure {
+                NewDatabaseView.message(failure).foregroundStyle(.red)
+            }
+        }
+        Section {
+            CredentialsFields(form: model.form)
+        } header: {
+            Text(L("Master Key"))
+        } footer: {
+            Text(L("The password cannot be recovered if you forget it. Use a long passphrase you can remember, or keep a copy somewhere safe."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// File > New Database…: name and credentials, then a save panel.
 public struct NewDatabaseView: View {
     @Bindable var model: NewDatabaseModel
@@ -294,20 +328,7 @@ public struct NewDatabaseView: View {
     public var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section {
-                    TextField(text: $model.name) { Text(L("Name")) }
-                } header: {
-                    Text(L("New Database"))
-                }
-                Section {
-                    CredentialsFields(form: model.form)
-                } header: {
-                    Text(L("Master Key"))
-                } footer: {
-                    Text(L("The password cannot be recovered if you forget it. Use a long passphrase you can remember, or keep a copy somewhere safe."))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+                NewDatabaseFields(model: model, showsFailure: false)
                 Section {
                     HardwareKeyControl(choice: model.hardwareKey, isLocked: model.isCreating)
                 } header: {

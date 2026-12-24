@@ -1262,6 +1262,221 @@
     "This file is too large.": {},
     "The cloud service did not keep the file as it was sent.": {},
     "The cloud service gave an unexpected answer.": {},
-    "Changes are not saved: the hardware key did not answer.": {}
+    "Changes are not saved: the hardware key did not answer.": {},
+    "Imported": {},
+    "Browser": {},
+    "Password Health…": {},
+    "Import…": {},
+    "Export as CSV…": {},
+    "A browser wants to pair": {},
+    "Pair only a browser extension you started just now. A paired browser can ask for logins; you still approve every request.": {},
+    "Key fingerprint": {},
+    "Name for this browser": {},
+    "Refuse": {},
+    "Pair": {},
+    "Deny": {},
+    "Allow Once": {},
+    "Fill logins in the browser?": {},
+    "Save a login from the browser?": {},
+    "Give a one-time code to the browser?": {},
+    "Allow browser extensions (KeePassXC-Browser)": {},
+    "Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you approve every request.": {},
+    "Paired browsers": {},
+    "No browser is paired with this database.": {},
+    "Revoke": {},
+    "Unlock a database to see its paired browsers.": {},
+    "Connect a browser": {},
+    "The browser finds KeePassZero through a small file in its own folder. Choose the folder once; KeePassZero then writes the file. This replaces the same file written by KeePassXC, so use one of the two apps per browser.": {},
+    "Installed": {},
+    "Install…": {},
+    "The extension identifiers in the file are not verified yet. If the browser says the helper is forbidden, they are wrong.": {},
+    "Listening for browsers": {},
+    "Browser support needs a build signed with a developer team (it uses the app group).": {},
+    "The folder name is too long for the local socket this needs.": {},
+    "The local socket could not be created.": {},
+    "The helper program is missing from the app.": {},
+    "The file could not be written to that folder.": {},
+    "Choose": {},
+    "Import from Another App": {},
+    "In the other app, export your passwords as CSV, as Bitwarden JSON or as 1Password 1PUX, without a password. Then choose that file here.": {},
+    "Browsers, Apple Passwords and most password managers can write CSV.": {},
+    "Reading the file…": {},
+    "Importing…": {},
+    "%lld entries imported": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld entry imported"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld entries imported"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "They are in a new group named “Imported”. Undo takes them out again.": {},
+    "The exported file is not encrypted. Delete it now, and empty the trash.": {},
+    "Format": {},
+    "Entries in the file": {},
+    "Already in this database": {},
+    "With a one-time code": {},
+    "To import": {},
+    "Every entry is already here. There is nothing to import.": {},
+    "%lld passkeys cannot be imported.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld passkey cannot be imported."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld passkeys cannot be imported."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld attached files are not imported.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attached file is not imported."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld attached files are not imported."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld old passwords are not imported.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld old password is not imported."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld old passwords are not imported."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Choose Another File…": {},
+    "Import": {},
+    "Choose File…": {},
+    "This file is not an export that KeePassZero knows. Export as CSV, Bitwarden JSON or 1Password 1PUX.": {},
+    "This export is encrypted. Export again without a password.": {},
+    "This file is damaged or incomplete.": {},
+    "This file is too large to import.": {},
+    "There are no entries in this file.": {},
+    "The entries could not be imported. Nothing was changed.": {},
+    "Export without encryption?": {},
+    "The CSV file is not encrypted. Anyone who gets it can read all your passwords. Custom fields, attachments, passkeys and history are not in it. Delete the file as soon as you no longer need it.": {},
+    "The export could not be saved.": {},
+    "The file will not be encrypted.": {},
+    "The passwords could not be checked.": {},
+    "Checking…": {},
+    "This check runs on this device and nothing is sent.": {},
+    "Reused Passwords": {},
+    "%lld entries with the same password": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld entry with this password"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld entries with the same password"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Weak Passwords": {},
+    "Expired": {},
+    "Expires Soon": {},
+    "Not Checked": {},
+    "No problems found": {},
+    "%lld passwords checked": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld password checked"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld passwords checked"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Shows the entry": {},
+    "More": {},
+    "Show Entry": {},
+    "Don’t Check This Password": {},
+    "Check This Password Again": {},
+    "Too short": {},
+    "A common password": {},
+    "Contains a common word": {},
+    "Repeats characters": {},
+    "Contains a sequence": {},
+    "Follows the keyboard": {},
+    "Contains a date": {},
+    "Few kinds of characters": {},
+    "Password Health": {}
   }
 }

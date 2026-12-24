@@ -442,20 +442,43 @@ public final class NewDatabaseModel {
                 willUnlock: { [weak self] in self?.unlocking = $0 })
             form.clear()
             return session
-        } catch AppModel.CreateError.fileExists {
-            failure = .fileExists
-        } catch AppModel.CreateError.keyFile {
-            failure = .keyFileUnreadable
         } catch {
-            if let problem = HardwareKeyProblem.from(error, accessDenied: device?.accessDenied ?? false) {
-                failure = .hardwareKey(problem)
-            } else if device != nil, case VaultError.Cancelled = error {
-                failure = .hardwareKey(.cancelled)
-            } else {
-                failure = .writeFailed
-            }
+            failure = Self.failure(for: error, device: device)
         }
         return nil
+    }
+
+    /// Writes the file at `url` without opening it; the form keeps what was typed, as the
+    /// user may still cancel choosing a place. False on failure (`failure` says why).
+    public func write(to url: URL, in app: AppModel) async -> Bool {
+        guard isComplete, !isCreating else { return false }
+        isCreating = true
+        failure = nil
+        defer { isCreating = false }
+        do {
+            try await app.writeDatabase(
+                at: url, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                password: form.password, keyFile: form.keyFileURL, kdf: kdf)
+            return true
+        } catch {
+            failure = Self.failure(for: error, device: nil)
+            return false
+        }
+    }
+
+    private static func failure(for error: any Error, device: HardwareKeyDevice?) -> CreateFailure {
+        switch error {
+        case AppModel.CreateError.fileExists: return .fileExists
+        case AppModel.CreateError.keyFile: return .keyFileUnreadable
+        case VaultError.Cancelled where device != nil: return .hardwareKey(.cancelled)
+        default:
+            if let problem = HardwareKeyProblem.from(
+                error, accessDenied: device?.accessDenied ?? false)
+            {
+                return .hardwareKey(problem)
+            }
+            return .writeFailed
+        }
     }
 }
 

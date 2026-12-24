@@ -19,6 +19,7 @@ struct PhoneRoot: View {
     @State private var picking = false
     @State private var scanning = false
     @State private var settings = false
+    @State private var creating = false
     @State private var activity = ContinuousClock.now
     @State private var pendingQuickUnlock = false
 
@@ -105,6 +106,7 @@ struct PhoneRoot: View {
                 .privacyShield()
             }
         }
+        .sheet(isPresented: $creating) { PhoneNewDatabase(phone: phone).privacyShield() }
         .sheet(isPresented: $settings) { PhoneSettings(phone: phone).privacyShield() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
             switch $0 {
@@ -115,7 +117,7 @@ struct PhoneRoot: View {
         }
         .onOpenURL { url in
             // A one-time-code setup link waits for a database; anything else is a file.
-            if phone.app.receiveCodeSetup(url) { settings = false } else { open(url) }
+            if phone.app.receiveCodeSetup(url) { settings = false; creating = false } else { open(url) }
         }
         .alert("Cannot open database", isPresented: $phone.badFile) {
             Button("OK") {}
@@ -149,6 +151,7 @@ struct PhoneRoot: View {
 
     private func open(_ url: URL) {
         settings = false
+        creating = false
         phone.open(url)
         requestOffer()
     }
@@ -195,6 +198,11 @@ struct PhoneRoot: View {
                 .buttonStyle(.plain)
             } footer: {
                 Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Saves keep encrypted backups on this iPhone.")
+            }
+            Section {
+                Button("New Database", systemImage: "plus.square.on.square") { creating = true }
+            } footer: {
+                Text("Make an empty KeePass database and choose where to keep it in Files.")
             }
             if let cloud = phone.cloud {
                 Section {
