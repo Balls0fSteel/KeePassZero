@@ -7,7 +7,7 @@
 use kpz_kdbx::crypto::inner_stream::InnerStreamKind;
 use kpz_kdbx::inner_header::{Binary, InnerHeader};
 use kpz_kdbx::secret::{Sealed, SecretBytes, SecretString, SessionKey, Text};
-use kpz_kdbx::xml::Value;
+use kpz_kdbx::xml::{Value, xml_char};
 
 use crate::model::{Attachment, Entry, Field, Group, History, Times};
 use crate::time::{Time, Timestamp};
@@ -133,13 +133,21 @@ impl Times {
     }
 }
 
+/// `text` without the characters a KDBX file cannot hold in plain text (control characters
+/// except tab and line breaks). They would be dropped by the save, which then no longer
+/// matches the vault and is refused, so they are left out where text enters the vault.
+pub(crate) fn storable(mut text: String) -> String {
+    text.retain(xml_char);
+    text
+}
+
 impl Field {
     /// A new field, its value sealed under `key` when sensitive (D12). An empty plain
     /// value is written as an empty `Value` element.
     pub(crate) fn new(name: &str, value: FieldValue, key: &SessionKey) -> Field {
         let mut f = Field {
             attrs: Vec::new(),
-            key: name.to_owned(),
+            key: storable(name.to_owned()),
             value_attrs: Vec::new(),
             value: Value::None,
             unknown: Vec::new(),
@@ -156,7 +164,11 @@ impl Field {
         self.value_attrs.retain(|(k, _)| k != "Protected");
         self.value = match value {
             FieldValue::Plain(s) if s.is_empty() => Value::None,
-            FieldValue::Plain(s) => Value::Text(s),
+            FieldValue::Plain(s) if s.chars().all(xml_char) => Value::Text(s),
+            FieldValue::Plain(s) => match storable(s.as_str().to_owned()) {
+                s if s.is_empty() => Value::None,
+                s => Value::Text(Text::new(s)),
+            },
             FieldValue::Protected(s) => {
                 self.value_attrs.push(("Protected".to_owned(), "True".to_owned()));
                 Value::Protected(Sealed::text(key, s.as_str()))
@@ -171,7 +183,7 @@ impl Attachment {
     pub(crate) fn new(name: &str, index: usize) -> Attachment {
         Attachment {
             attrs: Vec::new(),
-            name: name.to_owned(),
+            name: storable(name.to_owned()),
             value_attrs: vec![("Ref".to_owned(), index.to_string())],
             value: Value::None,
             unknown: Vec::new(),

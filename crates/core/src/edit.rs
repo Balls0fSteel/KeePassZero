@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::time::{Time, Timestamp};
 use crate::tree::{
-    DEFAULT_HISTORY_MAX_ITEMS, DEFAULT_HISTORY_MAX_SIZE, EditError, FieldValue, STANDARD_FIELDS,
+    DEFAULT_HISTORY_MAX_ITEMS, DEFAULT_HISTORY_MAX_SIZE, EditError, FieldValue, STANDARD_FIELDS, storable,
 };
 use crate::uuid::Uuid;
 use crate::vault::Vault;
@@ -118,7 +118,8 @@ pub enum Deletion {
 
 impl Vault {
     /// A new, empty KDBX 4.1 database (KDBX.md "New databases").
-    pub fn create(db: NewDatabase, now: Timestamp) -> Result<Vault, EditError> {
+    pub fn create(mut db: NewDatabase, now: Timestamp) -> Result<Vault, EditError> {
+        db.name = storable(db.name);
         let t = || Some(Time::kdbx4(now));
         let meta = Meta {
             generator: Some(GENERATOR.to_owned()),
@@ -191,14 +192,14 @@ impl Vault {
             return Err(EditError::TooDeep);
         }
         let id = Uuid::random()?;
-        let g = Group::new(id, name, now);
+        let g = Group::new(id, &storable(name.to_owned()), now);
         self.group_mut(parent)?.groups.push(g);
         Ok(id)
     }
 
     pub fn rename_group(&mut self, group: &Uuid, name: &str, now: Timestamp) -> Result<(), EditError> {
         let g = self.group_mut(group)?;
-        g.name = Some(name.to_owned());
+        g.name = Some(storable(name.to_owned()));
         g.touch(now);
         Ok(())
     }
@@ -251,9 +252,19 @@ impl Vault {
     pub fn edit_entry(
         &mut self,
         entry: &Uuid,
-        changes: Vec<EntryChange>,
+        mut changes: Vec<EntryChange>,
         now: Timestamp,
     ) -> Result<(), EditError> {
+        // Names as they will be stored: they are looked up below.
+        for c in &mut changes {
+            match c {
+                EntryChange::SetField { name, .. } | EntryChange::SetAttachment { name, .. } => {
+                    *name = storable(std::mem::take(name));
+                }
+                EntryChange::SetTags(Some(tags)) => *tags = storable(std::mem::take(tags)),
+                _ => {}
+            }
+        }
         // Check everything first: a refused edit changes nothing.
         if changes.is_empty() {
             self.entry_mut(entry)?;

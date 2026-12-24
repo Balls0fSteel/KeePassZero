@@ -6,6 +6,7 @@ use kpz_kdbx::secret::Text;
 
 use crate::model::{CustomData, CustomDataItem};
 use crate::time::{Time, Timestamp};
+use crate::tree::storable;
 use crate::vault::Vault;
 
 impl Vault {
@@ -33,8 +34,10 @@ impl Vault {
     /// untouched; the item's modification time is set to `now`. Returns whether anything
     /// changed (setting the value an item already has changes nothing).
     pub fn set_database_custom_data(&mut self, key: &str, value: Option<&str>, now: Timestamp) -> bool {
+        let key = storable(key.to_owned());
+        let value = value.map(|v| storable(v.to_owned()));
         let meta = self.meta_mut();
-        match value {
+        match value.as_deref() {
             Some(v) => {
                 let data = meta.custom_data.get_or_insert_with(CustomData::default);
                 if let Some(item) = data.items.iter_mut().find(|i| i.key == key) {

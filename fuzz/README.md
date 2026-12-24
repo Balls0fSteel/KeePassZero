@@ -17,6 +17,7 @@ main workspace excludes it), so `cargo-fuzz` and a nightly toolchain are needed 
 | `open` | `open` with a fixed password, only when the header asks for a cheap KDF |
 | `otpauth` | `kpz_core::otp`: `otpauth://` URIs and base32 secrets; a parsed URI writes back and parses to the same settings |
 | `refs` | `Vault::resolve_text` and `resolve` on references and placeholders in two entries: what they pull in stays within `refs::MAX_OUTPUT` |
+| `import` | `ImportFile::read` on CSV, Bitwarden JSON and 1Password 1PUX; what it reads goes into a vault that saves, opens again and has every entry of the file |
 
 The pass criterion for every target is: no panic, no hang, no allocation beyond
 `kpz_kdbx::limits`. Errors are expected and fine.

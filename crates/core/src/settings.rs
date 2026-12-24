@@ -7,7 +7,7 @@
 use crate::edit::{MAX_ICON_ID, set_expiry};
 use crate::model::{CustomIcon, CustomIcons, DeletedObject, DeletedObjects, Group};
 use crate::time::{Time, Timestamp};
-use crate::tree::{DEFAULT_HISTORY_MAX_ITEMS, DEFAULT_HISTORY_MAX_SIZE, EditError};
+use crate::tree::{DEFAULT_HISTORY_MAX_ITEMS, DEFAULT_HISTORY_MAX_SIZE, EditError, storable};
 use crate::uuid::Uuid;
 use crate::vault::Vault;
 
@@ -129,15 +129,15 @@ impl Vault {
         let g = self.group_mut(group)?;
         for c in changes {
             match c {
-                GroupChange::SetName(name) => g.name = Some(name),
-                GroupChange::SetNotes(notes) => g.notes = Some(notes),
+                GroupChange::SetName(name) => g.name = Some(storable(name)),
+                GroupChange::SetNotes(notes) => g.notes = Some(storable(notes)),
                 GroupChange::SetIcon { icon_id, custom_icon } => {
                     if icon_id.is_some() {
                         g.icon_id = icon_id;
                     }
                     g.custom_icon_uuid = custom_icon;
                 }
-                GroupChange::SetTags(tags) => g.tags = tags,
+                GroupChange::SetTags(tags) => g.tags = tags.map(storable),
                 GroupChange::SetExpiry(expiry) => set_expiry(&mut g.times, expiry),
             }
         }
@@ -172,6 +172,12 @@ impl Vault {
         {
             return Err(EditError::InvalidValue);
         }
+        let s = &DatabaseSettings {
+            name: storable(s.name.clone()),
+            description: storable(s.description.clone()),
+            default_user_name: storable(s.default_user_name.clone()),
+            ..s.clone()
+        };
         let old = self.database_settings();
         if old == *s {
             return Ok(());
@@ -264,7 +270,7 @@ impl Vault {
             .push(CustomIcon {
                 uuid: Some(id),
                 data: Some(data),
-                name,
+                name: name.map(storable),
                 last_modification_time: Some(Time::kdbx4(now)),
                 ..CustomIcon::default()
             });

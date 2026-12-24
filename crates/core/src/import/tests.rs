@@ -373,3 +373,62 @@ fn exported_csv_comes_back_the_same() {
     };
     assert_eq!(modified(a), modified(b));
 }
+
+/// Characters a KDBX file cannot hold in plain text would make every later save fail its
+/// check, so they are left out on the way in; a protected value keeps them.
+#[test]
+fn characters_a_file_cannot_hold_do_not_block_saving() {
+    use crate::settings::GroupChange;
+    let csv = "folder,name,url,username,password,no\u{3}te 2\n\
+               W\u{1}ork,A\u{1}B,https://a.example,de\u{2}mo,p\u{4}w,x\u{ffff}y\n";
+    let mut v = imported(csv.as_bytes());
+    assert_eq!(get(&v, "AB", "Password").as_deref(), Some("p\u{4}w"));
+    assert_eq!(get(&v, "AB", "note 2").as_deref(), Some("xy"));
+    let id = id(&v, "AB");
+    let set = |name: &str, value: &str| EntryChange::SetField {
+        name: name.into(),
+        value: FieldValue::Plain(value.into()),
+    };
+    v.edit_entry(
+        &id,
+        vec![
+            set("Notes", "\u{1}"),
+            set("UserName", "n\u{0}ew\tuser\r\n"),
+            // The name as stored: the field from the import, not a second one.
+            set("no\u{3}te 2", "changed"),
+            EntryChange::SetTags(Some("a\u{8};b".into())),
+            EntryChange::SetAttachment {
+                name: "f\u{1f}.txt".into(),
+                data: kpz_kdbx::secret::SecretBytes::new(vec![0, 1, 2]),
+                protected: false,
+            },
+        ],
+        NOW,
+    )
+    .unwrap();
+    assert_eq!(get(&v, "AB", "note 2").as_deref(), Some("changed"));
+    assert_eq!(get(&v, "AB", "UserName").as_deref(), Some("new\tuser\r\n"));
+    let root = v.root().id();
+    let group = v.add_group(&root, "G\u{1}", NOW).unwrap();
+    v.edit_group(&group, vec![GroupChange::SetNotes("n\u{b}".into())], NOW)
+        .unwrap();
+    let mut settings = v.database_settings();
+    settings.description = "d\u{c}".into();
+    v.set_database_settings(&settings, NOW).unwrap();
+    v.set_database_custom_data("k\u{1}", Some("v\u{2}"), NOW);
+    assert_eq!(v.database_custom_data("k"), Some("v"));
+
+    let key = kpz_kdbx::CompositeKey::new().with_password(b"demo");
+    let bytes = v.save(&key, &crate::VaultSaveOptions::default()).unwrap();
+    let saved = Vault::open(&bytes, &key).unwrap();
+    v.verify_opened(&saved).unwrap();
+    // The same file again brings nothing new except the entry that was edited.
+    let file = ImportFile::read(csv.as_bytes()).unwrap();
+    assert_eq!(
+        imported(csv.as_bytes())
+            .import_summary(&file, NOW)
+            .unwrap()
+            .already_here,
+        1
+    );
+}

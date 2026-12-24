@@ -184,7 +184,7 @@ jobs:
         run: |
           set -eu
           mkdir -p corpus
-          for target in outer_header variant_dictionary inner_header hashed_blocks hmac_blocks xml xml_roundtrip open; do
+          for target in outer_header variant_dictionary inner_header hashed_blocks hmac_blocks xml xml_roundtrip open otpauth refs import; do
             mkdir -p "corpus/$target"
             # Seeds: the fixture databases (headers, and whole files for `open`).
             case "$target" in

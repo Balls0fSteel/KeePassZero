@@ -28,7 +28,7 @@ fn valid_name(name: &str) -> bool {
 mod reader;
 mod writer;
 
-pub use writer::write;
+pub use writer::{write, xml_char};
 
 use crate::budget::MemoryBudget;
 use crate::crypto::inner_stream::InnerStream;

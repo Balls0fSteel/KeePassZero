@@ -183,8 +183,9 @@ fn write_attrs(el: &Element, protected: bool, out: &mut SecretSink) -> Result<()
     Ok(())
 }
 
-/// Characters XML 1.0 allows.
-fn xml_char(c: char) -> bool {
+/// Characters XML 1.0 allows. The writer drops the others from plain text; protected values
+/// are written encoded and keep them.
+pub fn xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}')
 }
 

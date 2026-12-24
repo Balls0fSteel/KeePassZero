@@ -28,7 +28,7 @@ use crate::fingerprint::Fingerprints;
 use crate::model::{Entry, Field, is_sensitive_name};
 use crate::otp::{self, Algorithm, Convention, Encoder, OtpKind, OtpSettings};
 use crate::time::{Time, Timestamp};
-use crate::tree::{EditError, FieldValue, MAX_GROUP_DEPTH, STANDARD_FIELDS};
+use crate::tree::{EditError, FieldValue, MAX_GROUP_DEPTH, STANDARD_FIELDS, storable};
 use crate::urlmatch::host_of;
 use crate::uuid::Uuid;
 use crate::vault::Vault;
@@ -102,6 +102,7 @@ struct Record {
 impl Record {
     fn tag(&mut self, tag: &str) {
         // Tags are stored in one string separated by `;` and `,`.
+        let tag = storable(tag.to_owned());
         for t in tag.split([';', ',']).map(str::trim).filter(|t| !t.is_empty()) {
             if !self.tags.iter().any(|have| have == t) {
                 self.tags.push(t.to_owned());
@@ -111,6 +112,7 @@ impl Record {
 
     fn add_custom(&mut self, name: &str, value: SecretString, protected: bool) {
         if !value.is_empty() {
+            let name = storable(name.to_owned());
             let name = name.trim();
             let name = if name.is_empty() { "Field" } else { name };
             self.custom.push((name.to_owned(), value, protected));
