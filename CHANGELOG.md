@@ -2,6 +2,33 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-24_035523_1798080923 Password health, import, export and favorites on Mac, iPhone, Android and Windows, and a complete iPhone editor
+
+Features that people coming from other KeePass apps expect. None of them uses the network.
+
+- **Mac, iPhone, Android, Windows, `kpz`** (D40): a password health report (reused, weak, expired, expiring within 30 days),
+  import from CSV (browsers and the common password managers), Bitwarden JSON and 1Password 1PUX, and CSV export behind a
+  warning. In the apps, an import shows a summary first and is one undo step. It
+  skips what is already there.
+- **Favorites** in the four apps, kept as the tag `Favorite`. New entries start with the database's default user name.
+- **iPhone:** new databases, moving and duplicating entries, groups, earlier versions, emptying the recycle bin, database
+  settings, the master key and sorting. **Mac:** Move to… **Windows:** Duplicate. **Android:** sorting.
+- **Fixed: saving could stop working for good.** A character that XML cannot hold, for example from pasted text, made every
+  later save fail. It is now left out. Published betas have this problem.
+- **Fixed: a master key change whose save failed did not say so** (Mac, iPhone, Android). The file still opened with the old key. The Mac
+  and iPhone sheet now stays open, says which key opens the file and offers Try Again; Android says it, too. An older 3.1 file asks for the
+  newer format before the key changes. After a key change, the unlock form also offered the old key file.
+- **Fixed: a waiting key change could not merge** a file that another device had written with the old key. While the database stays open,
+  the core keeps the old key until the file is replaced. Not for databases with a hardware key.
+- **Fixed: changes recovered after a lock** (Mac, iPhone) that need another master key say so and no longer block the others. The iPhone
+  can discard recovered changes.
+- Checked: Rust, Swift, Android device and Windows VM tests, a new fuzz target for the importer, screenshots, and
+  several independent reviews.
+- Not checked: exports from the real programs (the tests use made-up files in their formats), real phones, Windows on x64, favorites in
+  another KeePass app. The Linux GTK app has none of this yet.
+- Left for later in the [backlog](docs/BACKLOG.md): entry templates and a large-type view of a password. Checking for leaked passwords
+  would need the network (D1).
+
 ## 2026-12-23_131632_1798028192 The iPhone app opens OneDrive, Dropbox and Google Drive itself
 
 - **Open from Cloud Storage** on the home screen (D39): sign in, browse, or choose on Google's page, then open, edit and save there, with

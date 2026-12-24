@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-23_131632_1798028192
+Updated: 2026-12-24_035523_1798080923
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -24,11 +24,8 @@ before each release. Keep the website branch independent.
 1. TestFlight 1.0 (11) for Mac and iPhone is in beta testing in the private internal
    group. Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
-   Enable AutoFill and run the [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only)
-   with synthetic copies. Session restore, the new search layout and one-time-code
-   setup links (D32) are new since those. Build 7 adds the passkey fix and the layout
-   with details below. First check that a site accepts a new passkey. Build 8
-   fixes the stuck one-time-code countdown, 9 the Mac search freeze, 10 the crash that fix caused; 11 adds changing and removing codes and passkeys. See [desktop sessions](docs/work/done/desktop-sessions.md).
+   Enable AutoFill, check that a site accepts a new passkey, and run the
+   [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only) with synthetic copies.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),
    [M5](docs/work/m5-mac-edit.md#hand-checks-for-the-owner) and
    [M6](docs/work/m6-autofill.md#hand-checks-for-the-owner) checks with synthetic files.
@@ -38,10 +35,8 @@ before each release. Keep the website branch independent.
 4. After the personal trial, tackle M7 hardware keys and M8 browser integration.
    M9 uses TestFlight and the Mac App Store only (D21).
 
-**Windows preview.** The [native editor](docs/WINDOWS.md) reconciles encrypted
-checkpoints and recognized conflict copies on unlock, during use and on save.
-Both unsigned builds passed shared-folder trials with the Mac OneDrive client.
-Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especially
+**Windows preview.** Both unsigned builds of the [native editor](docs/WINDOWS.md) passed shared-folder
+trials with the Mac OneDrive client. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especially
 [locked and closed sessions](docs/WINDOWS-MANUAL-TESTS.md#locked-closed-and-conflict-copies)
 with two independent clients and actual OneDrive-generated conflicts.
 Mac 1.0 remains separate.
@@ -58,6 +53,11 @@ Google Drive (D37) works with a real account and is open to everyone; branding i
 Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-iphone-app) with the three services, put the IDs in
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
+
+**Not in a published build yet** (2026-12-24): password health, import (CSV, Bitwarden JSON, 1Password 1PUX), CSV export and favorites
+in the Mac, iPhone, Android and Windows apps; on the iPhone also new databases, moving, earlier versions, database settings and the master key. Before the next beta: run the new
+sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
+[Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md)), and import one real export of each kind you can get.
 
 **Questions for the owner:**
 
@@ -92,31 +92,29 @@ the App Store privacy answers.
 The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (11).
 Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
-The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md)
-passed [continuous Nextcloud sharing](docs/work/done/linux-nextcloud-desktop.md) and
-[shared-folder OneDrive](docs/work/done/linux-onedrive.md) trials. Check sleep,
-screen lock, separate OneDrive clients and x86-64 FUSE in the [checklist](docs/LINUX-MANUAL-TESTS.md).
+The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md) passed the Nextcloud and
+OneDrive trials. Check sleep, screen lock, separate OneDrive clients and x86-64 FUSE in the [checklist](docs/LINUX-MANUAL-TESTS.md).
 
 ## Open design items
 
-Each is described in [docs/BACKLOG.md](docs/BACKLOG.md) and must be settled by the
-milestone named there:
-the AutoFill extension's memory limit on iPhone (measured and set for the Mac in M6), cloud storage through file providers (built in
-M5; the provider tests in the backlog item are the hand checks), installing the browser manifest from the
-sandbox (before M8), the hardware-key transport on the Mac (before M7).
+In [docs/BACKLOG.md](docs/BACKLOG.md): the AutoFill extension's memory limit on iPhone, the provider tests for cloud storage,
+installing the browser manifest from the sandbox (M8), the hardware-key transport on the Mac (M7).
 
 ## Known problems
 
+- **Published betas** (fixed on 2026-12-24 for the next builds): a control character in pasted text makes every later save fail, and
+  a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that
+  already holds such characters may refuse to save.
+- **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
+  writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium.
   Fixed on 2026-12-22 for the next builds. Windows and Linux need a new beta for it.
 - **Passkeys from a QR code on iPhone** (D33) need the
   [device check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a real computer.
-- **Mac search:** 1.0 (8) and earlier freeze, 1.0 (9) can crash. Both are fixed in
-  1.0 (10), which needs a check with a large real database: unlock, then search.
+- **Mac search:** the fix in 1.0 (10) needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Delete them after use and keep release archives in folders ending in `.noindex`.
-- Linux Clippy with the Windows UI enabled reports unused Win32-only helpers.
-  Lint each native UI on its target. The portable Windows tests run on Linux.
+- Linux Clippy with the Windows UI enabled reports unused Win32-only helpers. Lint each native UI on its target.
 - Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
   confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
   recurse, bounded by the 128-level group limit; a tree built by hand can still overflow
@@ -132,10 +130,9 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - A group deleted in another app comes back after a merge if that app does not record
   the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x
   is unchecked (needs Windows or Mono).
-- Two copies that change one entry in the same second produce two versions with one
-  time after a merge (a true tie; KeePassXC warns about such ties too).
+- Two copies that change one entry in the same second produce two versions with one time after a merge.
 - Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
-  URLs, browser-extension data, favourites (before M5/M6/M8), and the hardware-key
+  URLs, browser-extension data, the favorites tag (before M5/M6/M8), and the hardware-key
   challenge-response (before M7). One-time codes and references are verified.
 - Recheck unmaintained build/test dependencies before release.
 - A cancelled Argon2 run finishes in the background before its key copy is wiped
@@ -144,15 +141,11 @@ sandbox (before M8), the hardware-key transport on the Mac (before M7).
 - M6 gaps: no password saving from AutoFill on the Mac (no macOS API); the extension's
   bookmarks need one open of each database in a signed build; a passkey whose sheet
   closes mid-save stays in the file without the site knowing.
-- M5 checks remain for sandboxed file replacement, backups and cloud providers.
-  A writer that ignores file coordination can still change a file between the
-  last check and replacement.
-- Mac app gaps: package tests do not run
-  through `xcodebuild test` (use `swift test` per package); headless snapshots cannot
-  draw toolbars, the settings tab bar or the sidebar's vibrancy.
+- M5 checks remain for sandboxed file replacement, backups and cloud providers. A writer that ignores file coordination
+  can still change a file between the last check and replacement.
+- Mac package tests run with `swift test`, not `xcodebuild test`; headless snapshots cannot draw toolbars, the settings
+  tab bar or the sidebar's vibrancy.
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
 
-## Ideas
-
-Kept in [docs/BACKLOG.md](docs/BACKLOG.md).
+Ideas are in [docs/BACKLOG.md](docs/BACKLOG.md).

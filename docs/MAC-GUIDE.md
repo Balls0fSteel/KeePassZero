@@ -54,6 +54,8 @@ The default password interval is seven days. A hardware key still requires a tou
 The first edit of an older 3.1 file may request a format upgrade. Keep a copy
 in its original format for older clients. A master-key change applies to new
 saves. Existing backups still require the credentials in use when they were made.
+If the file cannot be saved after the change, the window says so: until a save works, the file
+opens with the old key.
 
 ## Check your passwords
 

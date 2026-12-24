@@ -47,6 +47,9 @@ a keyboard editor in one static executable for each architecture. Use
   and 4.x). Keep them wherever you like and keep using other KeePass apps next to it.
 - **Native.** A Rust core with a native interface per platform. On the Mac that means
   SwiftUI, window tabs with one database per tab, and Liquid Glass the way the system does it.
+- **Easy to move in and out.** From the next beta on, the Mac, iPhone, Android and Windows apps import CSV files from
+  browsers and other password managers, Bitwarden JSON and 1Password 1PUX, export CSV, and list reused, weak and expired
+  passwords. All of it happens on your device. The terminal tool `kpz` does it, too.
 - **Free features.** Support for AutoFill, passkeys, hardware keys and browser integration
   varies by platform. There is no paid tier.
 

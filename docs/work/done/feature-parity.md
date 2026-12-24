@@ -11,10 +11,11 @@ Windows apps and in `kpz`, with tests, and the guides describe it.
 - [x] `kpz report`, `kpz import`, `kpz export`.
 - [x] Mac
 - [x] iPhone, and new databases on the iPhone
-- [ ] Android
+- [x] Android
 - [x] Windows
 - [x] iPhone: move entries and groups, rename and delete groups, duplicate, earlier versions, empty the
   recycle bin, database settings, change the master key (Mac: **Move to…**, also by keyboard)
+- [x] Favorites, Duplicate and the default user name in the four apps; sorting on both phones
 
 ## What the apps show (same words everywhere)
 
