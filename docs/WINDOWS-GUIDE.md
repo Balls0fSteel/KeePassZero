@@ -105,6 +105,11 @@ open and the line at the bottom says why.
   to the recycle bin, where they stay recoverable. Deleting something already in the
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
   the default answer is Cancel.
+- File > **Duplicate entry** makes a copy of the selected entry beside it, without its history, and
+  selects the copy. File > **Add to favorites** puts the entry in the **Favorites** list, under **All
+  entries**; **Remove from favorites** takes it out. A favorite is an entry with the tag `Favorite`,
+  so other KeePass apps show it as a tag. Both save at once.
+- A new entry starts with the **default user name** of **Database settings…**, if there is one.
 - **Database…** (top right) has **Change master key…**, **Database settings…**, **Empty the
   recycle bin…**, **Move the selected group…**, and the three commands of the
   [next section](#password-health-import-and-export).

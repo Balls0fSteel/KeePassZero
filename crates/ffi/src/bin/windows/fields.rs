@@ -173,9 +173,58 @@ pub fn tag_edit(original: &[String], raw: &str) -> Result<Option<EntryEdit>, &'s
     }))
 }
 
+/// The tag that marks a favorite (docs/KDBX.md, Conventions).
+const FAVORITE: &str = "Favorite";
+
+fn is_favorite_tag(tag: &str) -> bool {
+    ["favorite", "favorites", "favourite", "favourites"].contains(&tag.to_lowercase().as_str())
+}
+
+pub fn is_favorite(tags: &[String]) -> bool {
+    tags.iter().any(|t| is_favorite_tag(t))
+}
+
+/// The edit that makes an entry with `tags` a favorite, or takes every spelling of the tag
+/// away. Other tags stay as they are and in order. `None` when there is nothing to do.
+pub fn favorite_edit(tags: &[String], on: bool) -> Option<EntryEdit> {
+    if is_favorite(tags) == on {
+        return None;
+    }
+    let mut kept: Vec<&str> = tags
+        .iter()
+        .map(String::as_str)
+        .filter(|t| !is_favorite_tag(t))
+        .collect();
+    if on {
+        kept.push(FAVORITE);
+    }
+    Some(EntryEdit::SetTags {
+        tags: (!kept.is_empty()).then(|| kept.join(";")),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_favorite_is_a_tag_in_any_spelling_and_other_tags_stay() {
+        let list = |tags: &[&str]| tags.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        let set = |tags: &[&str], on| match favorite_edit(&list(tags), on) {
+            Some(EntryEdit::SetTags { tags }) => Some(tags),
+            _ => None,
+        };
+        for tag in ["Favorite", "favorites", "FAVOURITE", "Favourites"] {
+            assert!(is_favorite(&list(&["work", tag])), "{tag}");
+            assert_eq!(set(&["b", tag, "A", "favorite"], false), Some(Some("b;A".into())));
+            assert_eq!(set(&[tag], false), Some(None));
+            assert_eq!(set(&[tag], true), None, "already one");
+        }
+        assert!(!is_favorite(&list(&["my favorite", "favor"])));
+        assert_eq!(set(&["b", "A"], true), Some(Some("b;A;Favorite".into())));
+        assert_eq!(set(&[], true), Some(Some("Favorite".into())));
+        assert_eq!(set(&["b"], false), None);
+    }
 
     fn info(name: &str, protected: bool, value: Option<&str>) -> FieldInfo {
         FieldInfo {

@@ -403,6 +403,22 @@ the result. Leave real databases out of the test folder.
   150 percent scaling: every box is announced with its label, the message line
   is readable, Tab order follows the screen and Esc cancels.
 
+## Favorites, duplicates and the default user name
+
+- [ ] Select an entry with tags and choose File > Add to favorites. It appears under **Favorites**, its
+  other tags are unchanged, and the menu then says Remove from favorites. Another KeePass app shows
+  the tag `Favorite`.
+- [ ] Give an entry the tag `favourites` in another app: it is under Favorites here, and Remove from
+  favorites takes that tag away.
+- [ ] Add a tag to an entry on another device, then add the entry to favorites before the change is
+  picked up: both tags are there.
+- [ ] File > Duplicate entry selects the copy, also with Favorites or a search active.
+- [ ] Both commands are grey for an entry in the recycle bin, for a read-only file, while editing or
+  locked, and in a copy opened with Recover….
+- [ ] With Favorites selected, New entry goes into the top group and Rename group is off.
+- [ ] Set a default user name in Database settings…. New entry shows it. Cancel or lock at once: nothing
+  is saved. Type a title and save: the user name is stored.
+
 ## Password health, import and export
 
 Use a disposable database and a made-up export, such as a CSV file with the columns

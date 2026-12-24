@@ -87,6 +87,7 @@ pub struct SettingsChange {
 /// What a merge must put back after it rebased the change on a changed disk
 /// copy. The merge keeps the disk copy's header and keys, so a change of the
 /// key, the KDF or the cipher would be lost without this.
+#[derive(Default)]
 pub struct Rebase {
     /// Merge this snapshot instead of the edited one: the disk copy still has
     /// the old credentials, which only the snapshot from before the change holds.
@@ -95,6 +96,8 @@ pub struct Rebase {
     /// A key change to apply again to the merged copy (R13). It may ask the key once more
     /// (a touch); a refusal then is a conflict: the encrypted version stays in Recover.
     reapply_key: Option<HwKeyChange>,
+    /// Set or clear the favorite tag again (entry, on), on the tags the disk copy has.
+    reapply_favorite: Option<(String, bool)>,
 }
 
 /// One group or placement command. Deletion follows the core's recycle bin rule.
@@ -158,6 +161,32 @@ pub enum Change {
         file: Arc<ImportFile>,
         group: String,
     },
+    /// A copy of an entry beside it; the save selects the copy.
+    DuplicateEntry {
+        id: String,
+    },
+    /// Mark an entry as a favorite with its tag, or take the tag away.
+    Favorite {
+        id: String,
+        on: bool,
+    },
+}
+
+/// Set or clear the favorite tag, starting from the tags the entry has in `vault`. `false`
+/// when it was that way already and nothing changed.
+fn set_favorite(vault: &Vault, id: &str, on: bool, now: i64) -> std::result::Result<bool, VaultError> {
+    let tags = vault.entry(id.into())?.tags;
+    let Some(edit) = super::fields::favorite_edit(&tags, on) else {
+        return Ok(false);
+    };
+    vault.apply(
+        Command::EditEntry {
+            entry_id: id.into(),
+            changes: vec![edit],
+        },
+        now,
+    )?;
+    Ok(true)
 }
 
 /// Nothing in the export is new.
@@ -189,7 +218,7 @@ impl Change {
                 reapply: vec![Command::ChangeCredentials {
                     credentials: credentials.clone(),
                 }],
-                reapply_key: None,
+                ..Default::default()
             }),
             Change::Settings(SettingsChange { kdf, cipher, .. }) if kdf.is_some() || cipher.is_some() => {
                 let mut reapply: Vec<Command> = kdf.iter().map(|kdf| Command::SetKdf { kdf: *kdf }).collect();
@@ -197,7 +226,7 @@ impl Change {
                 Some(Rebase {
                     merge_from: None,
                     reapply,
-                    reapply_key: None,
+                    ..Default::default()
                 })
             }
             _ => None,
@@ -213,7 +242,10 @@ impl Change {
             },
             Change::Key(KeyChange(credentials)) => Command::ChangeCredentials { credentials },
             // Vault calls of their own, made by `Write::commit_at`.
-            Change::HwKey(_) | Change::Import { .. } => return None,
+            Change::HwKey(_)
+            | Change::Import { .. }
+            | Change::DuplicateEntry { .. }
+            | Change::Favorite { .. } => return None,
             // `commands` splits this one up before it gets here.
             Change::Settings(SettingsChange { settings, .. }) => Command::SetDatabaseSettings { settings },
             Change::AddGroup { parent, name } => Command::AddGroup {
@@ -466,6 +498,7 @@ impl Write {
                     merge_from: Some(before),
                     reapply: Vec::new(),
                     reapply_key: Some(change),
+                    ..Default::default()
                 });
                 String::new()
             }
@@ -477,6 +510,35 @@ impl Write {
                     return Err(NOTHING_NEW.into());
                 }
                 applied += 1;
+                String::new()
+            }
+            Target::Structure(Change::DuplicateEntry { id }) => {
+                let done = vault
+                    .apply(Command::DuplicateEntry { entry_id: id }, now)
+                    .map_err(|_| "Cannot duplicate this entry.")?;
+                applied += 1;
+                match done.created_id {
+                    Some(id) => id,
+                    None => {
+                        rollback(&vault, applied);
+                        return Err(FAILED.into());
+                    }
+                }
+            }
+            Target::Structure(Change::Favorite { id, on }) => {
+                // A merge takes a whole entry from one side. If the disk copy changed, merge
+                // the state from before this edit and set the tag again there, so that tags
+                // and values changed in that entry elsewhere stay.
+                let before = vault.edit_snapshot().map_err(|_| FAILED)?;
+                if !set_favorite(&vault, &id, on, now).map_err(|_| "Cannot change this entry.")? {
+                    return Err("No changes to save.".into());
+                }
+                applied += 1;
+                rebase = Some(Rebase {
+                    merge_from: Some(before),
+                    reapply_favorite: Some((id, on)),
+                    ..Default::default()
+                });
                 String::new()
             }
             Target::Structure(change) => {
@@ -756,6 +818,12 @@ impl Revision {
                             .apply(&combined, now)
                             .map_err(|_| Failure::Stored(CONFLICT))?;
                         changed = true;
+                    }
+                    if let Mode::Save(_, _, Some(r)) = mode
+                        && let Some((id, on)) = &r.reapply_favorite
+                    {
+                        changed |=
+                            set_favorite(&combined, id, *on, now).map_err(|_| Failure::Stored(CONFLICT))?;
                     }
                     for command in reapply {
                         combined
@@ -1051,6 +1119,61 @@ mod tests {
         assert!(matches!(write.commit(snapshot), Err(Failure::Stored(_))));
         let pending = d.copies("pending-").pop().ok_or(FAILED)?;
         assert_eq!(count(&open(&pending, false)?.vault)?, (1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn a_favorite_and_a_copy_keep_what_changed_on_disk() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let base = open(&path, false)?;
+        let all = |vault: &Vault| vault.entries(String::new(), kpz_ffi::SearchOptions::default());
+        let id = all(&base.vault)?.first().ok_or(FAILED)?.id.clone();
+        let change = |base: &Opened, change: Change| -> Result<Write> {
+            let mut write = d.write(base)?;
+            write.target = Target::Structure(change);
+            write.changes = Vec::new();
+            Ok(write)
+        };
+        let star = |on| Change::Favorite { id: id.clone(), on };
+        let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
+        // Elsewhere the entry gets tags and another user name after this session read the file.
+        let mut other = d.write(&base)?;
+        other.target = Target::Existing(id.clone());
+        other.changes = vec![
+            EntryEdit::SetTags {
+                tags: Some("work;Bank".into()),
+            },
+            EntryEdit::SetField {
+                name: "UserName".into(),
+                value: SecretString::new("elsewhere".into()),
+                protect: None,
+            },
+        ];
+        other.commit_at(base.vault.edit_snapshot()?, start + 10)?;
+        let saved = change(&base, star(true))?.commit_at(base.vault.edit_snapshot()?, start + 20)?;
+        assert!(saved.merged && !saved.draft_kept);
+        let entry = open(&path, false)?.vault.entry(id.clone())?;
+        assert_eq!(entry.tags, ["work", "Bank", "Favorite"]);
+        assert_eq!(entry.user_name.as_deref(), Some("elsewhere"));
+        d.none("pending-");
+        // Nothing to do is refused, and taking the tag away leaves the others.
+        let again = change(&saved.opened, star(true))?.commit(saved.opened.vault.edit_snapshot()?);
+        assert!(matches!(again, Err(Failure::Unstaged(_))));
+        let off =
+            change(&saved.opened, star(false))?.commit_at(saved.opened.vault.edit_snapshot()?, start + 30)?;
+        assert!(!off.merged);
+        assert_eq!(off.opened.vault.entry(id.clone())?.tags, ["work", "Bank"]);
+        // A copy merges once with another program's entry, and the save names it.
+        let added = d.write(&off.opened)?.commit(off.opened.vault.edit_snapshot()?)?;
+        let copy = change(&off.opened, Change::DuplicateEntry { id: id.clone() })?
+            .commit(off.opened.vault.edit_snapshot()?)?;
+        assert!(copy.merged && !copy.draft_kept && copy.selected != id);
+        let disk = open(&path, false)?.vault;
+        assert_eq!(disk.entry(copy.selected)?.user_name.as_deref(), Some("elsewhere"));
+        disk.entry(added.selected)?;
+        assert_eq!(all(&disk)?.len(), all(&base.vault)?.len() + 2);
         Ok(())
     }
 

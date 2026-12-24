@@ -110,6 +110,13 @@ const CODE_SETUP: usize = 152;
 const HEALTH: usize = 153;
 const IMPORT: usize = 154;
 const EXPORT_CSV: usize = 155;
+const DUPLICATE: usize = 156;
+const FAVORITE: usize = 157;
+/// The group list starts with "All entries" and "Favorites"; the groups follow.
+const FAVORITES_LINE: usize = 1;
+const FIRST_GROUP: usize = 2;
+/// The status after a duplicate, which also tells `complete_result` to select the copy.
+const DUPLICATED: &str = "Entry duplicated.";
 /// The title of the list that button opens for an entry with a code or a passkey.
 const CODE_CHOICE: &str = "One-time code and passkey";
 /// The smallest client area the layout is made for, at 96 dpi. A laptop at 1920 x 1080 and
@@ -215,6 +222,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | HEALTH
                         | IMPORT
                         | EXPORT_CSV
+                        | DUPLICATE
+                        | FAVORITE
                 ))
             {
                 send(hwnd, Action::Command(id));
@@ -530,6 +539,8 @@ struct Window {
     /// A warning that the unlocked database is below the key-derivation floor (D27, R21),
     /// said once in the status line.
     weak_kdf: Option<String>,
+    /// The open file had the read-only attribute when the groups were last read.
+    file_read_only: bool,
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
     pending: Option<Pending>,
@@ -711,6 +722,8 @@ impl Window {
                     (NEW_DB, w!("&New database…\tCtrl+Shift+D")),
                     (NEW_WINDOW, w!("New &window\tCtrl+Shift+N")),
                     (RECENT_CLEAR, w!("&Clear recent list")),
+                    (DUPLICATE, w!("D&uplicate entry")),
+                    (FAVORITE, w!("Add to &favorites")),
                     (HEALTH, w!("Password &health…")),
                     (IMPORT, w!("I&mport…")),
                     (EXPORT_CSV, w!("&Export as CSV…")),
@@ -927,6 +940,7 @@ impl Window {
                 watch: None,
                 emergency: None,
                 closing: false,
+                file_read_only: false,
                 path: None,
                 key_path: None,
                 pending: None,
@@ -1035,6 +1049,7 @@ impl Window {
         self.new_db.show(!unlocked && !busy && !emergency);
         self.database.show(browsing && !self.recovering);
         self.database.enable(!writing);
+        self.entry_menu();
         for id in [HEALTH, IMPORT, EXPORT_CSV] {
             let on = browsing && !writing && !self.recovering;
             // SAFETY: the menu of this window, or none.
@@ -2287,7 +2302,7 @@ impl Window {
                 self.detail();
                 return;
             };
-            self.groups.message(LB_SETCURSEL, i + 1, 0);
+            self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
             self.refresh();
         }
         let index = self.rows.iter().position(|r| r.id == entry).unwrap_or(usize::MAX);
@@ -2299,7 +2314,9 @@ impl Window {
         self.groups.reset();
         if let Some(groups) = self.vault.as_ref().and_then(|v| v.groups().ok()) {
             self.folders = groups;
+            self.file_read_only = self.path.as_deref().is_some_and(saving::read_only);
             if self.groups.add("All entries")
+                && self.groups.add("Favorites")
                 && self.folders.iter().all(|g| {
                     self.groups
                         .add(&format!("{}{}", "  ".repeat(g.depth as usize), g.name))
@@ -2316,12 +2333,8 @@ impl Window {
 
     fn refresh(&mut self) {
         let Some(v) = &self.vault else { return };
-        let group = self
-            .groups
-            .index()
-            .checked_sub(1)
-            .and_then(|i| self.folders.get(i))
-            .map(|g| g.id.clone());
+        let group = self.selected_group().map(|g| g.id.clone());
+        let favorites = self.groups.index() == FAVORITES_LINE;
         let query = self.find.input();
         // Drawing once at the end keeps a long list from being painted line by line.
         let _quiet = Quiet::new(self.entries);
@@ -2333,7 +2346,10 @@ impl Window {
             return;
         };
         match session::search(v, query.to_string(), group) {
-            Ok(rows) => {
+            Ok(mut rows) => {
+                if favorites {
+                    rows.retain(|r| !r.in_recycle_bin && fields::is_favorite(&r.tags));
+                }
                 self.entries.message(LB_INITSTORAGE, rows.len(), 64);
                 for row in rows {
                     let title = row
@@ -2372,6 +2388,7 @@ impl Window {
         self.move_entry.enable(row.is_some());
         self.delete_entry.enable(row.is_some());
         self.history.enable(row.is_some());
+        self.entry_menu();
         let group = self.selected_group();
         self.new_group.enable(groups::can_add_group_in(group));
         self.rename_group
@@ -2589,11 +2606,61 @@ impl Window {
         *self.attachments.borrow_mut() = list;
     }
 
-    /// The group chosen on the left, or `None` for "All entries".
+    /// The two commands for the selected entry in the File menu: off when it cannot be changed,
+    /// and the second one says what it would do.
+    fn entry_menu(&self) {
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|r| !r.in_recycle_bin && !self.file_read_only && self.ready());
+        let text = if row.is_some_and(|r| fields::is_favorite(&r.tags)) {
+            w!("Remove from &favorites")
+        } else {
+            w!("Add to &favorites")
+        };
+        let state = if row.is_some() { MF_ENABLED } else { MF_GRAYED };
+        // SAFETY: the menu of this window, or none; the text is static.
+        unsafe {
+            let menu = GetMenu(self.root);
+            ModifyMenuW(menu, FAVORITE as u32, MF_BYCOMMAND | MF_STRING, FAVORITE, text);
+            EnableMenuItem(menu, FAVORITE as u32, state);
+            EnableMenuItem(menu, DUPLICATE as u32, state);
+        }
+    }
+
+    /// File > Duplicate entry, and Add to or Remove from favorites. Each is one verified save.
+    fn entry_command(&mut self, command: usize) -> saving::Result<()> {
+        if self.path.as_deref().is_some_and(saving::read_only) {
+            return Err(
+                "This database file is read-only. Clear Read-only in the file's Properties to edit it.",
+            );
+        }
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|r| !r.in_recycle_bin)
+            .ok_or("Select an entry outside the recycle bin.")?;
+        let (id, on) = (row.id.clone(), !fields::is_favorite(&row.tags));
+        let (change, done) = match (command, on) {
+            (DUPLICATE, _) => (Change::DuplicateEntry { id }, DUPLICATED),
+            (_, true) => (Change::Favorite { id, on }, "Added to favorites."),
+            (_, false) => (Change::Favorite { id, on }, "Removed from favorites."),
+        };
+        let info = self
+            .vault
+            .as_ref()
+            .ok_or(saving::FAILED)?
+            .info()
+            .map_err(|_| saving::FAILED)?;
+        self.upgrade_consent(&info)?;
+        self.save_structure(change, done, info.needs_upgrade)
+    }
+
+    /// The group chosen on the left, or `None` for "All entries" and "Favorites".
     fn selected_group(&self) -> Option<&GroupInfo> {
         self.groups
             .index()
-            .checked_sub(1)
+            .checked_sub(FIRST_GROUP)
             .and_then(|i| self.folders.get(i))
     }
 
@@ -3136,7 +3203,7 @@ impl Window {
             return;
         };
         if let Some(i) = self.folders.iter().position(|g| g.id == group) {
-            self.groups.message(LB_SETCURSEL, i + 1, 0);
+            self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
             self.refresh();
         }
         if let Some(i) = self.rows.iter().position(|r| r.id == id) {
@@ -3666,11 +3733,7 @@ impl Window {
         }
         let info = vault.info().map_err(|_| saving::FAILED)?;
         let target = if new {
-            let group = self
-                .groups
-                .index()
-                .checked_sub(1)
-                .and_then(|i| self.folders.get(i));
+            let group = self.selected_group();
             if group.is_some_and(|g| g.in_recycle_bin) {
                 return Err("Choose a group outside the recycle bin.");
             }
@@ -3690,6 +3753,14 @@ impl Window {
             Target::New(_) => None,
             Target::Existing(id) => Some(vault.entry(id.clone()).map_err(|_| saving::FAILED)?),
             Target::Structure(_) => return Err(saving::FAILED),
+        };
+        let default_user = if new {
+            vault
+                .database_settings()
+                .map_err(|_| saving::FAILED)?
+                .default_user_name
+        } else {
+            String::new()
         };
         self.clear_editor();
         self.editing = Some(target);
@@ -3719,6 +3790,10 @@ impl Window {
                         input.set(value);
                     }
                 }
+            }
+            if new && name == "UserName" {
+                // Not a change of its own: an untouched form still has nothing to save.
+                input.set(&default_user);
             }
             input.message(EM_SETMODIFY, 0, 0);
         }
@@ -3765,6 +3840,23 @@ impl Window {
             .ok_or("Cannot read the tags. Check the text and retry.")?;
         changes.extend(fields::tag_edit(&self.stored_tags, &tags)?);
         changes.extend(fields::custom_edits(&self.stored_fields, &self.custom)?);
+        // The default user name a new entry starts with is stored with the first real change.
+        if !changes.is_empty()
+            && matches!(self.editing, Some(Target::New(_)))
+            && let Some(((_, input), name)) = self.fields.iter().zip(FIELDS).find(|(_, n)| *n == "UserName")
+            && input.message(EM_GETMODIFY, 0, 0) == 0
+        {
+            let mut value = input
+                .input()
+                .ok_or("Cannot read the edit. Check the text and retry.")?;
+            if !value.is_empty() {
+                changes.push(EntryEdit::SetField {
+                    name: name.into(),
+                    value: SecretString::new(std::mem::take(&mut *value)),
+                    protect: None,
+                });
+            }
+        }
         if changes.is_empty() {
             if !draft_only {
                 self.status.set("No changes to save.");
@@ -3926,17 +4018,14 @@ impl Window {
                     self.status.set(&format!("Locked. {message}"));
                     return;
                 }
-                let selection = if background {
+                let copied = structural == Some(DUPLICATED);
+                let selection = if background && !copied {
                     self.rows.get(self.entries.index()).map(|r| r.id.clone())
                 } else {
                     Some(saved.selected.clone())
                 };
-                let group = self
-                    .groups
-                    .index()
-                    .checked_sub(1)
-                    .and_then(|i| self.folders.get(i))
-                    .map(|g| g.id.clone());
+                let group = self.selected_group().map(|g| g.id.clone());
+                let favorites = self.groups.index() == FAVORITES_LINE;
                 self.watch = self
                     .path
                     .clone()
@@ -3974,7 +4063,9 @@ impl Window {
                 }
                 if background && let Some(i) = self.folders.iter().position(|g| Some(&g.id) == group.as_ref())
                 {
-                    self.groups.message(LB_SETCURSEL, i + 1, 0);
+                    self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
+                } else if background && favorites {
+                    self.groups.message(LB_SETCURSEL, FAVORITES_LINE, 0);
                 }
                 self.layout();
                 self.refresh();
@@ -3985,6 +4076,9 @@ impl Window {
                 {
                     self.entries.message(LB_SETCURSEL, i, 0);
                     self.detail();
+                } else if copied && let Some(id) = &selection {
+                    // The search or the group chosen meanwhile hides the copy.
+                    self.go_to_entry(id);
                 } else if background && !opening {
                     // A removed selection must never silently switch the
                     // copy buttons to a different account.
@@ -4252,6 +4346,11 @@ impl Window {
                 }
                 EXPORT_CSV if !self.recovering => {
                     if let Err(message) = self.export_csv_command() {
+                        self.status.set(message);
+                    }
+                }
+                DUPLICATE | FAVORITE if !self.recovering => {
+                    if let Err(message) = self.entry_command(id) {
                         self.status.set(message);
                     }
                 }
@@ -4851,7 +4950,7 @@ mod tests {
             .iter()
             .position(|g| g.id == row.group_id)
             .ok_or("group")?;
-        w.groups.message(LB_SETCURSEL, group + 1, 0);
+        w.groups.message(LB_SETCURSEL, group + FIRST_GROUP, 0);
         w.refresh();
         w.lock();
         assert_locked(&w);
@@ -5995,6 +6094,187 @@ mod tests {
 
     /// Type `text` into the prompt `title` and press OK, then pick line `at` of the list that
     /// follows (`None`: no list follows).
+    #[test]
+    fn native_favorites_and_duplicates_follow_the_group_list() -> Result<(), Box<dyn std::error::Error>> {
+        let status = |w: &Window| w.status.input().map(|t| t.to_string()).unwrap_or_default();
+        // The label of the toggle, or `None` while both commands are grey.
+        let menu = |w: &Window| {
+            let mut text = [0u16; 64];
+            // SAFETY: queries of this window's menu; the buffer has the length passed.
+            unsafe {
+                let menu = GetMenu(w.root);
+                let n = GetMenuStringW(menu, FAVORITE as u32, text.as_mut_ptr(), 64, MF_BYCOMMAND);
+                let off = |id: usize| GetMenuState(menu, id as u32, MF_BYCOMMAND) & MF_GRAYED != 0;
+                assert_eq!(off(FAVORITE), off(DUPLICATE));
+                (!off(FAVORITE)).then(|| String::from_utf16_lossy(text.get(..n as usize).unwrap_or(&[])))
+            }
+        };
+        let (add, remove) = ("Add to &favorites", "Remove from &favorites");
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "favorites.kdbx")?;
+        assert_eq!(menu(&w), None, "off while it unlocks");
+        wait(&mut w)?;
+        let root = w.folders.first().ok_or("root")?.id.clone();
+        w.save_structure(
+            Change::AddGroup {
+                parent: root.clone(),
+                name: "Sub".into(),
+            },
+            "Group added.",
+            false,
+        )?;
+        wait(&mut w)?;
+        let entry = w.rows.first().ok_or("entry")?.clone();
+        // Every line of the list stands for the group it names.
+        assert_eq!(
+            w.groups.message(LB_GETCOUNT, 0, 0) as usize,
+            w.folders.len() + FIRST_GROUP
+        );
+        for (i, group) in w.folders.clone().iter().enumerate() {
+            w.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
+            assert_eq!(w.selected_group().map(|g| &g.id), Some(&group.id));
+        }
+        // Favorites is empty, stands for no group and offers nothing to change.
+        w.groups.message(LB_SETCURSEL, FAVORITES_LINE, 0);
+        w.command(GROUP);
+        assert!(w.rows.is_empty() && w.selected_group().is_none() && menu(&w).is_none());
+        // SAFETY: queries of this window's own buttons.
+        assert!(unsafe {
+            IsWindowEnabled(w.rename_group.0) == 0
+                && IsWindowEnabled(w.delete_group.0) == 0
+                && IsWindowEnabled(w.new_group.0) != 0
+        });
+        w.command(DUPLICATE);
+        w.command(FAVORITE);
+        assert!(w.writing.is_none());
+        // Add: the list stays where it is, and Favorites then shows the entry.
+        w.groups.message(LB_SETCURSEL, 0, 0);
+        w.command(GROUP);
+        assert_eq!(menu(&w).as_deref(), Some(add));
+        w.command(FAVORITE);
+        assert_eq!(menu(&w), None, "off while it saves");
+        wait(&mut w)?;
+        assert!(status(&w).starts_with("Added to favorites."), "{}", status(&w));
+        assert_eq!(menu(&w).as_deref(), Some(remove));
+        w.groups.message(LB_SETCURSEL, FAVORITES_LINE, 0);
+        w.command(GROUP);
+        assert_eq!(w.rows.iter().map(|r| &r.id).collect::<Vec<_>>(), [&entry.id]);
+        // Duplicate with Favorites selected: it stays selected and the copy is chosen.
+        w.command(DUPLICATE);
+        wait(&mut w)?;
+        assert!(status(&w).starts_with(DUPLICATED));
+        assert!(w.groups.index() == FAVORITES_LINE && w.rows.len() == 2);
+        let copy = w.rows.get(w.entries.index()).ok_or("copy")?.clone();
+        assert!(copy.id != entry.id && copy.group_id == entry.group_id);
+        // Remove: it leaves the list, and no other entry is chosen in its place.
+        w.command(FAVORITE);
+        wait(&mut w)?;
+        assert!(w.groups.index() == FAVORITES_LINE && w.rows.len() == 1);
+        assert!(w.rows.get(w.entries.index()).is_none() && menu(&w).is_none());
+        // A new entry goes where it goes for All entries; while it is edited both are grey.
+        w.command(NEW);
+        assert!(matches!(&w.editing, Some(Target::New(group)) if *group == root));
+        assert_eq!(menu(&w), None, "off while editing");
+        w.command(DISCARD);
+        // An entry in the recycle bin, a recovered copy and a read-only file: off.
+        w.save_structure(Change::DeleteEntry { id: copy.id.clone() }, "Deleted.", false)?;
+        wait(&mut w)?;
+        let bin = w
+            .folders
+            .iter()
+            .position(|g| g.is_recycle_bin)
+            .ok_or("recycle bin")?;
+        w.groups.message(LB_SETCURSEL, bin + FIRST_GROUP, 0);
+        w.command(GROUP);
+        assert!(w.rows.iter().any(|r| r.id == copy.id) && menu(&w).is_none());
+        w.groups.message(LB_SETCURSEL, 0, 0);
+        w.command(GROUP);
+        assert!(menu(&w).is_some());
+        w.recovering = true;
+        w.detail();
+        assert_eq!(menu(&w), None);
+        w.recovering = false;
+        let path = w.path.clone().ok_or("path")?;
+        let original = std::fs::metadata(&path)?.permissions();
+        let mut locked = original.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked)?;
+        w.reload_groups();
+        w.refresh();
+        assert_eq!(menu(&w), None);
+        w.command(DUPLICATE);
+        std::fs::set_permissions(&path, original)?;
+        assert!(w.writing.is_none() && status(&w).contains("read-only"));
+        w.lock();
+        assert_eq!(menu(&w), None);
+        assert_locked(&w);
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_new_entry_starts_with_the_default_user_name() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "user.kdbx")?;
+        wait(&mut w)?;
+        let vault = w.vault.clone().ok_or("session")?;
+        let mut settings = vault.database_settings()?;
+        settings.default_user_name = "demo.default".into();
+        w.save_structure(
+            Change::Settings(saving::SettingsChange {
+                settings,
+                kdf: None,
+                cipher: None,
+            }),
+            "Database settings saved.",
+            false,
+        )?;
+        wait(&mut w)?;
+        let count = w.rows.len();
+        let user = |w: &Window| {
+            w.fields
+                .get(1)
+                .and_then(|(_, c)| c.input())
+                .map(|t| t.to_string())
+                .unwrap_or_default()
+        };
+        // An untouched form has nothing to save, by Save or by a lock.
+        w.command(NEW);
+        assert_eq!(user(&w), "demo.default");
+        w.command(SAVE);
+        assert!(w.writing.is_none() && w.editing.is_some());
+        let path = w.path.clone().ok_or("path")?;
+        let before = std::fs::read(&path)?;
+        w.lock();
+        assert!(w.writing.is_none() && std::fs::read(&path)? == before);
+        let backups = w.backups.clone().ok_or("backups")?;
+        assert!(
+            !std::fs::read_dir(backups)?
+                .flatten()
+                .any(|f| f.file_name().to_string_lossy().starts_with("pending-"))
+        );
+        w.pass.set("demopass");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert_eq!(w.rows.len(), count);
+        // Saved with the first real change; a name the user clears stays empty.
+        for (title, cleared, want) in [("Kept", false, "demo.default"), ("Cleared", true, "")] {
+            w.command(NEW);
+            type_field(&w, 0, title)?;
+            if cleared {
+                type_field(&w, 1, "")?;
+            }
+            w.command(SAVE);
+            wait(&mut w)?;
+            let row = w.rows.get(w.entries.index()).ok_or("entry")?;
+            assert_eq!(row.title.as_deref(), Some(title));
+            assert_eq!(row.user_name.as_deref().unwrap_or(""), want);
+        }
+        // Editing an existing entry never fills it in.
+        w.command(EDIT);
+        assert_eq!(user(&w), "");
+        Ok(())
+    }
+
     fn answer_setup(text: String, at: Option<usize>) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
             let find = |title: &str| crate::dialog::wait_open(title).unwrap_or(null_mut());
