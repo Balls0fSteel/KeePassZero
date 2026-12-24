@@ -6,6 +6,7 @@
 //! A missing, damaged or newer-format file gives the defaults and never stops
 //! the app. A file written by a newer version is never overwritten, and keys
 //! this version does not know are kept when it saves.
+use super::listing::Sort;
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -64,6 +65,9 @@ pub struct Settings {
     /// that held the secret. Only a path and a number: never a response, a challenge or a
     /// device name. Kept only while `remember_recent` is on.
     pub hardware_keys: Vec<(String, u8)>,
+    /// The order of the entry list, and whether it is turned around.
+    pub sort: Sort,
+    pub sort_reversed: bool,
 }
 
 impl Default for Settings {
@@ -81,6 +85,8 @@ impl Default for Settings {
             at_start: AtStart::Recent,
             reopen: Vec::new(),
             hardware_keys: Vec::new(),
+            sort: Sort::default(),
+            sort_reversed: false,
         }
     }
 }
@@ -392,6 +398,16 @@ impl Settings {
         if let Some(b) = map.get("store_guide_shown").and_then(Value::as_bool) {
             self.store_guide_shown = b;
         }
+        if let Some(sort) = map
+            .get("entry_sort")
+            .and_then(Value::as_str)
+            .and_then(Sort::from_key)
+        {
+            self.sort = sort;
+        }
+        if let Some(b) = map.get("entry_sort_reversed").and_then(Value::as_bool) {
+            self.sort_reversed = b;
+        }
         if self.remember_recent && map.get("at_start").and_then(Value::as_str) == Some("reopen") {
             self.at_start = AtStart::Reopen;
             if let Some(Value::Array(items)) = map.get("open_databases") {
@@ -461,6 +477,8 @@ impl Settings {
         extra.insert("remember_recent".into(), self.remember_recent.into());
         extra.insert("windows_hello".into(), self.windows_hello.into());
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
+        extra.insert("entry_sort".into(), self.sort.key().into());
+        extra.insert("entry_sort_reversed".into(), self.sort_reversed.into());
         extra.insert(
             "at_start".into(),
             match self.at_start {
@@ -499,7 +517,9 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 10] = [
+const KNOWN: [&str; 12] = [
+    "entry_sort",
+    "entry_sort_reversed",
     "at_start",
     "open_databases",
     "version",

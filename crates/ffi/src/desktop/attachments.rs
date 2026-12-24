@@ -1,7 +1,7 @@
 //! Decisions behind the attachment commands. No Win32 here, so the rules can
 //! be tested without a desktop. Bytes never appear in a message, and neither
 //! does a name or a path.
-use kpz_ffi::AttachmentInfo;
+use crate::AttachmentInfo;
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
@@ -162,9 +162,9 @@ pub const PROTECTED: &str = "Choose another file. That one is the open database,
 
 /// Volume serial and 128-bit file id: the same file under any name or link. An id that is all
 /// zero means the file system does not say, which is "unknown", never "the same".
-pub(super) type FileId = (u64, u128);
+pub type FileId = (u64, u128);
 
-pub(super) fn file_id(path: &Path) -> Option<FileId> {
+pub fn file_id(path: &Path) -> Option<FileId> {
     let id = raw_file_id(path)?;
     (id.1 != 0).then_some(id)
 }

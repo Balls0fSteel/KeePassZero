@@ -23,7 +23,7 @@ path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [features]
-desktop-edit = ["dep:kpz-store", "dep:getrandom"]
+desktop-edit = ["dep:kpz-store"]
 windows-ui = ["desktop-edit", "dep:serde_json"]
 # The Swift and Kotlin binding generators (clap, cargo_metadata, askama, ...): only for the bins, never
 # linked into the library the apps ship.
@@ -31,7 +31,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
 kpz-store = { workspace = true, optional = true }
-getrandom = { workspace = true, optional = true }
+getrandom.workspace = true
 serde_json = { workspace = true, optional = true }
 kpz-kdbx.workspace = true
 kpz-core.workspace = true
@@ -89,6 +89,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Cryptography", "Win32_Security_WinTrust",
     # Store (MSIX) edition detection (D25).
     "Win32_Storage_Packaging_Appx",
+    # Opening a website, times in the user's zone and sorting in the user's language.
+    "Win32_UI_Shell", "Win32_System_Time", "Win32_Globalization",
     # Hardware keys: the HID interfaces of a YubiKey (D27).
     "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation",
 ] }

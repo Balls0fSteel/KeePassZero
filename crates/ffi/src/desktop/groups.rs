@@ -2,7 +2,7 @@
 //! the rules can be tested without a desktop. Deleting still goes through the
 //! core's recycle bin rule; these functions only predict it so the window can
 //! ask before anything is removed for good.
-use kpz_ffi::GroupInfo;
+use crate::GroupInfo;
 
 pub const NAME_LIMIT: usize = 256;
 

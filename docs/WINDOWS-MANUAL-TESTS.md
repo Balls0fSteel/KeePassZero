@@ -403,6 +403,28 @@ the result. Leave real databases out of the test folder.
   150 percent scaling: every box is announced with its label, the message line
   is readable, Tab order follows the screen and Esc cancels.
 
+## Details, website, expiry, sorting and undo
+
+- [ ] Choose an entry with a password, a protected custom field and long notes. **Details** shows
+  dots for both protected values and all of the notes. Show password (also Ctrl+Shift+R) shows the
+  password; choose the custom field and Show value shows that one instead.
+- [ ] A shown value goes after 30 seconds, when another entry is chosen, when the window is
+  minimized (also with **Lock when the window is minimized** off) and on lock.
+- [ ] Choose any line of the notes and Copy value: all of the notes arrive in Notepad.
+- [ ] Open website opens the default browser at the address. It is grey for `file:///C:/`,
+  `example.com` and an entry without an address.
+- [ ] Edit an entry, tick **Expires**, choose a date in the calendar with the mouse and then with
+  the keyboard (F4, arrows). Escape closes only the calendar. After saving, Details says **Expires**
+  or **Expired**, and another KeePass app shows the same time. Untick it: the date is gone.
+- [ ] View > Sort by each order, and Reverse order. Restart: the order is remembered.
+- [ ] Add an entry, change it, delete it. Undo three times and Redo three times; check the entry after
+  each. Change the file in another app and press Ctrl+Z at once: the status says that nothing was
+  undone, and the other change arrives.
+- [ ] In the search box Ctrl+Z and Ctrl+C act on the typed text.
+- [ ] Choose an entry in the recycle bin: Restore entry… puts it into the group you pick.
+- [ ] With Narrator, each line of **Details**, the date box and the ticked lines of the View menu are
+  read out.
+
 ## Favorites, duplicates and the default user name
 
 - [ ] Select an entry with tags and choose File > Add to favorites. It appears under **Favorites**, its

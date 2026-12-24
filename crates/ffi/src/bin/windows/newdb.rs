@@ -4,115 +4,20 @@
 //! replace anything: both the database and a new key file go through the
 //! store's create-only write after a read-back check.
 use super::hwkey;
-use super::session::{self, DB_LIMIT, KEY_LIMIT, Opened};
-use kpz_ffi::{CancelToken, Credentials, NewVaultSettings, SaveOptions, SecretBytes, Vault};
+use super::session::{DB_LIMIT, Opened};
+pub use kpz_ffi::desktop::keys::*;
+use kpz_ffi::{CancelToken, NewVaultSettings, SaveOptions, Vault};
 use kpz_store::StoreError;
-use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::Zeroizing;
 
 #[cfg(windows)]
 use super::form::{self, Answers, Browse, Item};
 
-pub const NAME_LIMIT: usize = 256;
 pub const EXISTS: &str = "That file already exists. Choose a new name.";
 const WRITE_FAILED: &str =
     "Cannot write the new file. Choose a new name in a writable folder on a local drive.";
-
-/// What to do about a key file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum KeyChoice {
-    None,
-    /// An existing file, read when the key is built.
-    Existing(PathBuf),
-    /// A new XML 2.0 key file, written to this new path.
-    Create(PathBuf),
-}
-
-impl KeyChoice {
-    /// The path to offer again at the next unlock.
-    pub fn path(&self) -> Option<PathBuf> {
-        match self {
-            KeyChoice::None => None,
-            KeyChoice::Existing(p) | KeyChoice::Create(p) => Some(p.clone()),
-        }
-    }
-}
-
-/// The password and key file boxes of a form, as text.
-pub struct KeyFields<'a> {
-    pub password: &'a str,
-    pub repeat: &'a str,
-    /// 0 none, 1 use an existing file, 2 create a new file.
-    pub mode: usize,
-    pub key_path: &'a str,
-}
-
-/// A checked master key, not yet built.
-pub struct KeyRequest {
-    pub password: Option<SecretBytes>,
-    pub key: KeyChoice,
-}
-
-fn nonempty_path(text: &str) -> Option<PathBuf> {
-    let t = text.trim();
-    (!t.is_empty()).then(|| PathBuf::from(t))
-}
-
-fn exists(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok()
-}
-
-fn folder_ok(path: &Path) -> bool {
-    match path.parent() {
-        Some(p) if p.as_os_str().is_empty() => false,
-        Some(p) => p.is_dir(),
-        None => false,
-    }
-}
-
-/// Check the password pair and the key file choice. `avoid` is a path a new key file must not use.
-/// `hardware`: a hardware key protects the database too, so the password and key file may
-/// both be left out (the key alone is then the whole protection).
-pub fn check_key(f: &KeyFields, avoid: Option<&Path>, hardware: bool) -> Result<KeyRequest, String> {
-    if f.password != f.repeat {
-        return Err("The two passwords differ.".into());
-    }
-    let key = match f.mode {
-        0 => KeyChoice::None,
-        1 => {
-            let path = nonempty_path(f.key_path).ok_or("Choose the key file to use.")?;
-            let meta = std::fs::metadata(&path).map_err(|_| "Cannot find that key file.")?;
-            if !meta.is_file() || meta.len() == 0 || meta.len() > KEY_LIMIT {
-                return Err("The key file must be a file of 1 byte to 16 MiB.".into());
-            }
-            KeyChoice::Existing(path)
-        }
-        2 => {
-            let path = nonempty_path(f.key_path).ok_or("Choose where to save the new key file.")?;
-            if exists(&path) {
-                return Err(
-                    "The key file already exists. Choose a new name, or use the existing file.".into(),
-                );
-            }
-            if !folder_ok(&path) {
-                return Err("The folder for the key file does not exist.".into());
-            }
-            if avoid.is_some_and(|a| a == path) {
-                return Err("The key file needs its own name.".into());
-            }
-            KeyChoice::Create(path)
-        }
-        _ => return Err("Choose what to do about the key file.".into()),
-    };
-    if f.password.is_empty() && key == KeyChoice::None && !hardware {
-        return Err("Enter a password, use a key file, or both.".into());
-    }
-    let password = (!f.password.is_empty()).then(|| SecretBytes::new(f.password.as_bytes().to_vec()));
-    Ok(KeyRequest { password, key })
-}
 
 /// A request to make a new database, already checked.
 pub struct Request {
@@ -129,27 +34,6 @@ pub struct NewFields<'a> {
     pub keys: KeyFields<'a>,
     /// The "use a hardware key" box is ticked.
     pub hardware: bool,
-}
-
-/// Trim and check a database name; an empty one becomes the file name.
-pub fn clean_name(raw: &str, path: &Path) -> Result<String, &'static str> {
-    let name = raw.trim();
-    let name = if name.is_empty() {
-        path.file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    } else {
-        name.to_owned()
-    };
-    if name.is_empty() {
-        Err("Enter a name for the database.")
-    } else if name.chars().count() > NAME_LIMIT {
-        Err("That database name is too long.")
-    } else if name.chars().any(char::is_control) {
-        Err("A database name cannot contain control characters.")
-    } else {
-        Ok(name)
-    }
 }
 
 pub fn check_new(f: &NewFields) -> Result<Request, String> {
@@ -178,69 +62,6 @@ fn now() -> Result<i64, &'static str> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .map_err(|_| WRITE_FAILED)
-}
-
-/// A new random XML 2.0 key file: 32 random bytes in hex with the check hash.
-pub fn new_key_file() -> Result<Zeroizing<Vec<u8>>, &'static str> {
-    let mut key = Zeroizing::new([0u8; 32]);
-    getrandom::fill(key.as_mut_slice()).map_err(|_| WRITE_FAILED)?;
-    let check = Sha256::digest(key.as_slice());
-    // Every string that holds key material is wiped when it goes: no plain `String` here.
-    let hex = |bytes: &[u8]| -> Zeroizing<String> {
-        let mut out = Zeroizing::new(String::with_capacity(bytes.len() * 2));
-        for b in bytes {
-            out.push_str(&format!("{b:02X}"));
-        }
-        out
-    };
-    let words: Vec<Zeroizing<String>> = key.chunks(4).map(hex).collect();
-    let (first, second) = words.split_at(words.len() / 2);
-    let join = |part: &[Zeroizing<String>]| -> Zeroizing<String> {
-        let mut out = Zeroizing::new(String::new());
-        for (i, word) in part.iter().enumerate() {
-            if i > 0 {
-                out.push(' ');
-            }
-            out.push_str(word);
-        }
-        out
-    };
-    let (first, second) = (join(first), join(second));
-    let text = Zeroizing::new(format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile>\n\t<Meta>\n\t\t<Version>2.0</Version>\n\t</Meta>\n\t<Key>\n\t\t<Data Hash=\"{}\">\n\t\t\t{}\n\t\t\t{}\n\t\t</Data>\n\t</Key>\n</KeyFile>\n",
-        hex(check.get(..4).unwrap_or(&[])).as_str(),
-        first.as_str(),
-        second.as_str(),
-    ));
-    Ok(Zeroizing::new(text.as_bytes().to_vec()))
-}
-
-/// Write a new key file that did not exist, after reading it back.
-fn write_key_file(path: &Path) -> Result<SecretBytes, &'static str> {
-    let bytes = new_key_file()?;
-    kpz_store::save_new(path, &bytes, |readback| readback == bytes.as_slice()).map_err(|e| match e {
-        StoreError::Exists => "The key file already exists. Choose a new name.",
-        _ => "Cannot write the key file. Choose a new name in a writable folder on a local drive.",
-    })?;
-    Ok(SecretBytes::new(bytes.to_vec()))
-}
-
-/// The credentials a checked key stands for. A key file to create is written first
-/// (and kept even if a later step fails: it holds nothing yet and was new).
-pub fn credentials(key: KeyRequest) -> Result<(Credentials, Option<PathBuf>), &'static str> {
-    let key_file = match &key.key {
-        KeyChoice::None => None,
-        KeyChoice::Existing(path) => Some(session::read(path, KEY_LIMIT)?),
-        KeyChoice::Create(path) => Some(write_key_file(path)?),
-    };
-    let path = key.key.path();
-    Ok((
-        Credentials {
-            password: key.password,
-            key_file,
-        },
-        path,
-    ))
 }
 
 /// Make the database and write it to its new file. Runs on a worker: the key
@@ -568,6 +389,7 @@ pub fn ask_key(owner: windows_sys::Win32::Foundation::HWND, has_key: bool) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kpz_ffi::{Credentials, SecretBytes};
     type Test = std::result::Result<(), Box<dyn std::error::Error>>;
 
     struct Scratch(PathBuf);
@@ -680,41 +502,6 @@ mod tests {
             Some(EXISTS)
         );
         assert_eq!(std::fs::read(&ok)?, b"keep me");
-        Ok(())
-    }
-
-    #[test]
-    fn generated_key_files_are_valid_distinct_and_checked() -> Test {
-        let a = new_key_file()?;
-        let b = new_key_file()?;
-        assert_ne!(a.as_slice(), b.as_slice());
-        let text = String::from_utf8(a.to_vec())?;
-        assert!(text.contains("<Version>2.0</Version>") && text.contains("Hash=\""));
-        // The core reads it as a key file, and a damaged one is refused.
-        let creds = |bytes: &[u8]| Credentials {
-            password: Some(SecretBytes::new(b"pw".to_vec())),
-            key_file: Some(SecretBytes::new(bytes.to_vec())),
-        };
-        let vault = Vault::create(
-            NewVaultSettings {
-                name: "k".into(),
-                cipher: None,
-                kdf: Some(kpz_ffi::KdfSettings::AesKdf { rounds: 100 }),
-                compression: None,
-            },
-            creds(&a),
-            1_800_000_000,
-        )?;
-        let saved = vault.save(SaveOptions::default(), None)?;
-        assert!(Vault::open(saved.clone(), creds(&a), None).is_ok());
-        assert!(Vault::open(saved.clone(), creds(&b), None).is_err());
-        let at = text.find("Hash=\"").ok_or("no hash")? + 6;
-        let damaged = format!(
-            "{}00000000{}",
-            text.get(..at).ok_or("cut")?,
-            text.get(at + 8..).ok_or("cut")?
-        );
-        assert!(Vault::open(saved, creds(damaged.as_bytes()), None).is_err());
         Ok(())
     }
 

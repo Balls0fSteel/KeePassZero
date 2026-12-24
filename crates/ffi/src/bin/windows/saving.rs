@@ -7,8 +7,8 @@ use super::{
 pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
 use kpz_ffi::{
-    CipherKind, Command, Credentials, DatabaseSettings, EntryEdit, HardwareKey, ImportFile, KdfSettings,
-    SaveOptions, SecretString, Vault, VaultError, YubiKeyOtp,
+    Command, Credentials, EntryEdit, HardwareKey, ImportFile, SaveOptions, SecretString, Vault, VaultError,
+    YubiKeyOtp,
 };
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, OpenOptions};
@@ -76,13 +76,7 @@ impl HwKeyChange {
     }
 }
 
-/// The database settings sheet, with an optional new KDF and cipher.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SettingsChange {
-    pub settings: DatabaseSettings,
-    pub kdf: Option<KdfSettings>,
-    pub cipher: Option<CipherKind>,
-}
+pub use kpz_ffi::desktop::dbsettings::SettingsChange;
 
 /// What a merge must put back after it rebased the change on a changed disk
 /// copy. The merge keeps the disk copy's header and keys, so a change of the
@@ -98,6 +92,8 @@ pub struct Rebase {
     reapply_key: Option<HwKeyChange>,
     /// Set or clear the favorite tag again (entry, on), on the tags the disk copy has.
     reapply_favorite: Option<(String, bool)>,
+    /// The change cannot be made on another copy: if the file changed, write nothing and say this.
+    refuse: Option<&'static str>,
 }
 
 /// One group or placement command. Deletion follows the core's recycle bin rule.
@@ -165,6 +161,9 @@ pub enum Change {
     DuplicateEntry {
         id: String,
     },
+    /// Take back the last change of this session, or make it again.
+    Undo,
+    Redo,
     /// Mark an entry as a favorite with its tag, or take the tag away.
     Favorite {
         id: String,
@@ -188,6 +187,11 @@ fn set_favorite(vault: &Vault, id: &str, on: bool, now: i64) -> std::result::Res
     )?;
     Ok(true)
 }
+
+/// Undo and redo exchange the whole content, so a merge with a changed file would not take
+/// anything back: the newer entries of the file win.
+pub const NOT_UNDONE: &str = "The file changed elsewhere. Nothing was undone.";
+pub const NOT_REDONE: &str = "The file changed elsewhere. Nothing was redone.";
 
 /// Nothing in the export is new.
 pub const NOTHING_NEW: &str = "Every entry in that file is already here. Nothing was imported.";
@@ -245,6 +249,8 @@ impl Change {
             Change::HwKey(_)
             | Change::Import { .. }
             | Change::DuplicateEntry { .. }
+            | Change::Undo
+            | Change::Redo
             | Change::Favorite { .. } => return None,
             // `commands` splits this one up before it gets here.
             Change::Settings(SettingsChange { settings, .. }) => Command::SetDatabaseSettings { settings },
@@ -512,6 +518,22 @@ impl Write {
                 applied += 1;
                 String::new()
             }
+            Target::Structure(change @ (Change::Undo | Change::Redo)) => {
+                // The private snapshot carries the undo steps. It is dropped if the save fails.
+                let undo = matches!(change, Change::Undo);
+                if undo { vault.undo() } else { vault.redo() }.map_err(|_| {
+                    if undo {
+                        "There is nothing to undo."
+                    } else {
+                        "There is nothing to redo."
+                    }
+                })?;
+                rebase = Some(Rebase {
+                    refuse: Some(if undo { NOT_UNDONE } else { NOT_REDONE }),
+                    ..Default::default()
+                });
+                String::new()
+            }
             Target::Structure(Change::DuplicateEntry { id }) => {
                 let done = vault
                     .apply(Command::DuplicateEntry { entry_id: id }, now)
@@ -600,6 +622,8 @@ impl Write {
         if self.draft_only {
             return Err(Failure::Stored(DRAFT));
         }
+        // One save is one step to undo, however many commands it took.
+        let _ = vault.join_undo(applied);
         Revision {
             path: self.path,
             folder: self.folder,
@@ -775,6 +799,19 @@ impl Revision {
         let identity = match initial {
             Some(Ok(id)) => id,
             None | Some(Err(StoreError::Changed)) => {
+                if let Mode::Save(
+                    _,
+                    _,
+                    Some(Rebase {
+                        refuse: Some(why), ..
+                    }),
+                ) = mode
+                {
+                    if let Some(file) = &pending {
+                        let _ = super::retry::remove_file("pending", file);
+                    }
+                    return Err(Failure::Unstaged(why));
+                }
                 drop(bytes);
                 let disk =
                     kpz_store::load_bounded(&self.path, DB_LIMIT).map_err(|_| Failure::Stored(CONFLICT))?;

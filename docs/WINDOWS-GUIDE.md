@@ -55,11 +55,22 @@ program. Locking the Windows session, disconnecting or suspending locks every wi
 
 ## Browse, search and copy
 
-Choose a group under **Groups** (**All entries** shows everything); the **Entries** list
-includes subgroups. Type under **Search** (Ctrl+F) to find entries by title, user name,
-website, tags, custom field names and the values of unprotected fields. **Details** shows the
-selected entry's user name, website, tags and attachments. Passwords are never
-displayed in the window.
+Choose a line under **Groups**. **All entries** shows everything, and **Favorites**, **One-time
+codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
+groups follow (a group includes its subgroups), then your tags. The **View** menu sorts the
+**Entries** list by title, username, website or last change, and **Reverse order** turns it
+around; the choice is remembered. Type under **Search** (Ctrl+F) to find entries by title, user name,
+website, tags, custom field names and the values of unprotected fields. **Details** lists what
+the selected entry holds: username, password, website, custom fields, notes, tags, expiry
+date, group, and when it was created and changed.
+
+- **Show password** (Ctrl+Shift+R) shows the password; **Hide password** hides it. To see a
+  protected custom field, choose it in **Details** first. A shown value is hidden again after 30
+  seconds, when you choose another entry, and when the window locks or is minimized.
+- **Copy value** copies the line you chose in **Details**, all of it even if it takes several
+  lines. A double-click, Enter or Ctrl+C in that list does the same.
+- **Open website** (Ctrl+Shift+U) opens the address in your browser. It works for addresses that
+  start with `http://` or `https://`. Edit > **Copy website** (Ctrl+U) copies it.
 
 - **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy code** (Ctrl+T) put the
   value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
@@ -80,7 +91,7 @@ Unlock again to see changes made elsewhere.
 ## Entries, groups and more
 
 **New entry** (Ctrl+N) and **Edit entry** (Ctrl+E) open the editor: **Title**, **Username**,
-**Website**, **New password**, **Notes**, **Tags**, **Custom fields**. Leave the password
+**Website**, **New password**, **Notes**, **Tags**, **Expires**, **Custom fields**. Leave the password
 box blank to keep the current password. A line under it rates what you type. **Save**
 (Ctrl+S) saves; **Cancel edit** drops the changes. If something cannot be saved, the form stays
 open and the line at the bottom says why.
@@ -94,6 +105,11 @@ open and the line at the bottom says why.
   **Edit…**, **Remove** and **Protect on/off**. A protected value shows as "protected" and
   can only be replaced: leave a replacement blank to keep it. One-time-code and passkey
   fields are not listed, so an edit cannot break them.
+- **Expires**: tick the box and set the date and time, for example for a card or a password that
+  must be changed. Untick it to remove the date. An expired entry still works; it is only marked.
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the Edit menu take back your last saved changes, one
+  at a time, until the database locks. Each saves at once. If another program or device
+  changed the file, nothing is undone, and what came before can no longer be undone.
 - **Attachments**: **Add…** (files up to 16 MiB), **Save as…** (a copy written to a folder
   of your choice; the app warns first that the copy is not encrypted) and **Remove** (asks
   first). They save at once.
@@ -101,8 +117,9 @@ open and the line at the bottom says why.
   entry** lists which fields changed without showing values. **Restore this version** and
   **Delete this version** ask first and save at once.
 - **New group**, **Rename group** (F2) and **Delete group** are under the group list;
-  **Move entry to…** and **Delete entry** are beside the entry buttons. Deleting sends items
-  to the recycle bin, where they stay recoverable. Deleting something already in the
+  **Move entry to…** and **Delete entry** are below the entry buttons. Deleting sends items
+  to the recycle bin, where they stay recoverable: choose the entry there and **Restore entry…**, then the group it
+  should go to. Deleting something already in the
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
   the default answer is Cancel.
 - File > **Duplicate entry** makes a copy of the selected entry beside it, without its history, and

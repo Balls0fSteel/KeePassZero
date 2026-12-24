@@ -97,6 +97,42 @@ pub fn profile_entropy(profile: PasswordProfile) -> f64 {
     generator::profile_entropy(&profile.into())
 }
 
+/// A new random key file (KeePass's XML version 2.0): 32 random bytes in hex with their
+/// check value. The caller writes it to a **new** file, reads it back, and uses the same bytes
+/// as `Credentials.keyFile`. Without that file the database can never be opened again.
+#[uniffi::export]
+pub fn new_key_file() -> Result<SecretBytes, VaultError> {
+    use sha2::{Digest, Sha256};
+    use zeroize::Zeroizing;
+    let mut key = Zeroizing::new([0u8; 32]);
+    getrandom::fill(key.as_mut_slice()).map_err(|_| VaultError::Internal)?;
+    let check = Sha256::digest(key.as_slice());
+    let mut out = SecretBytes::new(Vec::with_capacity(512));
+    let text = out.as_mut_vec();
+    text.extend_from_slice(
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile>\n\t<Meta>\n\t\t<Version>2.0</Version>\n\t</Meta>\n\t<Key>\n\t\t<Data Hash=\"",
+    );
+    let hex = |text: &mut Vec<u8>, bytes: &[u8]| {
+        for b in bytes {
+            for digit in [b >> 4, b & 15] {
+                text.push(if digit < 10 {
+                    b'0' + digit
+                } else {
+                    b'A' + digit - 10
+                });
+            }
+        }
+    };
+    hex(text, check.get(..4).unwrap_or(&[]));
+    text.extend_from_slice(b"\">");
+    for (i, word) in key.chunks(4).enumerate() {
+        text.extend_from_slice(if i % 4 == 0 { b"\n\t\t\t" } else { b" " });
+        hex(text, word);
+    }
+    text.extend_from_slice(b"\n\t\t</Data>\n\t</Key>\n</KeyFile>\n");
+    Ok(out)
+}
+
 /// Who an `otpauth://` setup link says its code is for. Names only, never the secret.
 #[derive(Clone, PartialEq, Eq, uniffi::Record)]
 pub struct OneTimeCodeSetup {
@@ -548,5 +584,56 @@ mod floor_tests {
             kdf_cost_weakness(cost(KdfFamily::AesKdf, 10, 0)),
             Some(KdfWeakness::FewRounds)
         );
+    }
+}
+
+#[cfg(test)]
+mod key_file_tests {
+    use super::*;
+    use crate::{Credentials, KdfSettings, NewVaultSettings, Vault};
+
+    #[test]
+    fn a_new_key_file_is_the_whole_key_and_every_one_differs() -> Result<(), VaultError> {
+        let (a, b) = (new_key_file()?, new_key_file()?);
+        assert!(a.as_bytes() != b.as_bytes() && a.as_bytes().starts_with(b"<?xml"));
+        let key = |k: &SecretBytes| Credentials {
+            password: None,
+            key_file: Some(k.clone()),
+        };
+        let settings = NewVaultSettings {
+            name: "T".into(),
+            cipher: None,
+            kdf: Some(KdfSettings::AesKdf { rounds: 10 }),
+            compression: None,
+        };
+        let file = Vault::create(settings, key(&a), 1_760_000_000)?.save(Default::default(), None)?;
+        assert!(Vault::open(file.clone(), key(&a), None).is_ok());
+        assert!(Vault::open(file, key(&b), None).is_err());
+        // The check value is read: one changed digit of the key is refused, not taken as another key.
+        let mut text = a.as_bytes().to_vec();
+        let at = text
+            .windows(4)
+            .position(|w| w == b"\n\t\t\t")
+            .map_or(0, |i| i + 4);
+        if let Some(digit) = text.get_mut(at) {
+            *digit = if *digit == b'0' { b'1' } else { b'0' };
+        }
+        assert!(
+            Vault::create(
+                NewVaultSettings {
+                    name: "T".into(),
+                    cipher: None,
+                    kdf: None,
+                    compression: None
+                },
+                Credentials {
+                    password: None,
+                    key_file: Some(SecretBytes::new(text))
+                },
+                1_760_000_000,
+            )
+            .is_err()
+        );
+        Ok(())
     }
 }

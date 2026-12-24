@@ -2,9 +2,7 @@
 //! Win32 here, so the rules can be tested without a desktop. The generator and
 //! the estimate are the core's; this module only turns the dialog's choices
 //! into a profile and a rating into words. A password never enters a message.
-use kpz_ffi::{
-    CharsetProfile, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating, Weakness,
-};
+use crate::{CharsetProfile, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating, Weakness};
 
 pub const MAX_LENGTH: u32 = 1024;
 pub const MAX_WORDS: u32 = 64;
@@ -100,7 +98,7 @@ fn rating_name(rating: StrengthRating) -> &'static str {
     }
 }
 
-pub(super) fn weakness_name(w: Weakness) -> &'static str {
+pub fn weakness_name(w: Weakness) -> &'static str {
     match w {
         Weakness::Short => "short",
         Weakness::CommonPassword => "a common password",
@@ -216,10 +214,10 @@ mod tests {
             ..Settings::default()
         };
         let profile = s.profile()?;
-        let secret = kpz_ffi::generate_password(profile).map_err(|_| "generate")?;
+        let secret = crate::generate_password(profile).map_err(|_| "generate")?;
         assert_eq!(secret.as_bytes().len(), 33);
         assert!(secret.as_bytes().iter().all(u8::is_ascii_alphanumeric));
-        let estimate = kpz_ffi::estimate_strength(secret);
+        let estimate = crate::estimate_strength(secret);
         assert!(matches!(
             estimate.rating,
             StrengthRating::Strong | StrengthRating::VeryStrong

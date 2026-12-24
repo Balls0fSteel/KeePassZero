@@ -16,6 +16,7 @@
 //! always kept).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use crate::command::CommandKind;
 use crate::records::UndoState;
@@ -23,8 +24,10 @@ use crate::records::UndoState;
 pub(crate) const MAX_STEPS: usize = 50;
 pub(crate) const BYTE_BUDGET: usize = 256 << 20;
 
+#[derive(Clone)]
 pub(crate) struct Step {
-    pub(crate) vault: kpz_core::Vault,
+    /// Shared with the private snapshots of desktop saves (`Vault::edit_snapshot`).
+    vault: Arc<kpz_core::Vault>,
     pub(crate) kind: CommandKind,
     /// Attachment bytes this snapshot holds.
     bytes: usize,
@@ -33,11 +36,20 @@ pub(crate) struct Step {
 impl Step {
     pub(crate) fn new(vault: kpz_core::Vault, kind: CommandKind) -> Self {
         let bytes = vault.pool_bytes();
-        Step { vault, kind, bytes }
+        Step {
+            vault: Arc::new(vault),
+            kind,
+            bytes,
+        }
+    }
+
+    /// The model to exchange with the current one. Copies it when a snapshot shares it.
+    pub(crate) fn vault_mut(&mut self) -> &mut kpz_core::Vault {
+        Arc::make_mut(&mut self.vault)
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct History {
     undo: VecDeque<Step>,
     redo: Vec<Step>,
@@ -58,6 +70,14 @@ impl History {
     pub(crate) fn push_redo(&mut self, step: Step) {
         self.redo.push(step);
         self.trim();
+    }
+
+    /// Make the newest `count` undo steps one: the oldest of them, which goes back furthest.
+    #[cfg(feature = "desktop-edit")]
+    pub(crate) fn join(&mut self, count: usize) {
+        for _ in 1..count.min(self.undo.len()) {
+            self.undo.pop_back();
+        }
     }
 
     pub(crate) fn pop_undo(&mut self) -> Option<Step> {

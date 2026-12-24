@@ -1,7 +1,7 @@
 //! One-time codes in the client: what someone may paste to set one up, and the line that shows
 //! the running code. No Win32 here. The pasted text is a secret: it is checked by the core,
 //! stays in wiping containers and never appears in a message.
-use kpz_ffi::{OtpCode, SecretString, VaultError, one_time_code_setup};
+use crate::{OtpCode, SecretString, VaultError, one_time_code_setup};
 use zeroize::Zeroizing;
 
 pub const EMPTY: &str = "Paste a setup link or a setup key first.";

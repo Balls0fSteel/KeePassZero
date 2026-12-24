@@ -451,6 +451,9 @@ impl Vault {
     /// snapshot of a vault made in this session and never saved has no proof yet; its
     /// first save defines it, in the snapshot only. This vault is never touched by what
     /// the snapshot does, so a failed save or credential change is undone by dropping it.
+    ///
+    /// Undo and redo come along, so they go on working in the snapshot once it takes this
+    /// vault's place. A merge (`merged_for_save`) starts without them.
     #[cfg(feature = "desktop-edit")]
     pub fn edit_snapshot(&self) -> Result<Arc<Self>, VaultError> {
         self.with(|s| {
@@ -458,6 +461,7 @@ impl Vault {
                 return Err(VaultError::WrongKey);
             }
             let mut state = State::new(s.vault.clone(), &s.composite(), UnlockPath::Credentials);
+            state.history = s.history.clone();
             if s.hw.is_some() {
                 state.carry_hw(s);
                 // What the key-less no-renew save reuses: the kept transformed keys.
@@ -471,6 +475,16 @@ impl Vault {
                 }
             }
             Ok(Self::new(state))
+        })
+    }
+
+    /// Undo the last `count` commands together from now on: one edit of the user that took
+    /// several commands.
+    #[cfg(feature = "desktop-edit")]
+    pub fn join_undo(&self, count: usize) -> Result<(), VaultError> {
+        self.with_mut(|s| {
+            s.history.join(count);
+            Ok(())
         })
     }
 
@@ -1219,7 +1233,7 @@ impl Vault {
     pub fn undo(&self) -> Result<u64, VaultError> {
         self.with_mut(|s| {
             let mut step = s.history.pop_undo().ok_or(VaultError::NotFound)?;
-            if !s.vault.swap_content(&mut step.vault) {
+            if !s.vault.swap_content(step.vault_mut()) {
                 s.history.clear();
                 return Err(VaultError::Internal);
             }
@@ -1234,7 +1248,7 @@ impl Vault {
     pub fn redo(&self) -> Result<u64, VaultError> {
         self.with_mut(|s| {
             let mut step = s.history.pop_redo().ok_or(VaultError::NotFound)?;
-            if !s.vault.swap_content(&mut step.vault) {
+            if !s.vault.swap_content(step.vault_mut()) {
                 s.history.clear();
                 return Err(VaultError::Internal);
             }

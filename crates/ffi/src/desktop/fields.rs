@@ -1,7 +1,7 @@
 //! Decisions behind the custom field and tag editor. No Win32 here, so the
 //! rules can be tested without a desktop. Values stay in wiping containers,
 //! and neither a name, a value nor a tag appears in a message.
-use kpz_ffi::{EntryEdit, FieldInfo, SecretString};
+use crate::{EntryEdit, FieldInfo, SecretString};
 use zeroize::Zeroizing;
 
 pub const NAME_LIMIT: usize = 256;

@@ -2,7 +2,7 @@
 //! be tested without a desktop. Nothing here reads a password or any other
 //! protected value: the lines carry the title, user name, times and field
 //! names only.
-use kpz_ffi::{EntryDetail, FieldInfo, HistoryComparison, HistoryVersion};
+use crate::{EntryDetail, FieldInfo, HistoryComparison, HistoryVersion};
 
 /// The versions to list, newest first. Versions without a time sort last.
 pub fn newest_first(mut versions: Vec<HistoryVersion>) -> Vec<HistoryVersion> {
@@ -135,7 +135,7 @@ pub fn confirm_delete(at: Option<i64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kpz_ffi::AttachmentInfo;
+    use crate::AttachmentInfo;
 
     fn field(name: &str, protected: bool) -> FieldInfo {
         FieldInfo {

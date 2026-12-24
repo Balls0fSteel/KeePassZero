@@ -1,9 +1,10 @@
 //! Native Windows client. Win32 calls stay inside the FFI package.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+// The rules shared with the Linux client.
 #[cfg(any(windows, test))]
-#[path = "windows/attachments.rs"]
-mod attachments;
+use kpz_ffi::desktop::{attachments, fields, groups, history, otpsetup, passgen};
+
 #[cfg(windows)]
 #[path = "windows/browser.rs"]
 mod browser;
@@ -22,15 +23,15 @@ mod clipboard;
 #[cfg(any(windows, test))]
 #[path = "windows/dbsettings.rs"]
 mod dbsettings;
+#[cfg(any(windows, test))]
+#[path = "windows/details.rs"]
+mod details;
 #[cfg(windows)]
 #[path = "windows/dialog.rs"]
 mod dialog;
 #[cfg(any(windows, test))]
 #[path = "windows/edition.rs"]
 mod edition;
-#[cfg(any(windows, test))]
-#[path = "windows/fields.rs"]
-mod fields;
 #[cfg(windows)]
 #[path = "windows/form.rs"]
 mod form;
@@ -38,32 +39,26 @@ mod form;
 #[path = "windows/genbox.rs"]
 mod genbox;
 #[cfg(any(windows, test))]
-#[path = "windows/groups.rs"]
-mod groups;
-#[cfg(any(windows, test))]
 #[path = "windows/hello.rs"]
 mod hello;
-#[cfg(any(windows, test))]
-#[path = "windows/history.rs"]
-mod history;
 #[cfg(any(windows, test))]
 #[path = "windows/hwkey.rs"]
 mod hwkey;
 #[cfg(any(windows, test))]
 #[path = "windows/instances.rs"]
 mod instances;
+#[cfg(any(windows, test))]
+#[path = "windows/listing.rs"]
+mod listing;
+#[cfg(windows)]
+#[path = "windows/localtime.rs"]
+mod localtime;
 #[cfg(windows)]
 #[path = "windows/modal.rs"]
 mod modal;
 #[cfg(any(windows, test))]
 #[path = "windows/newdb.rs"]
 mod newdb;
-#[cfg(any(windows, test))]
-#[path = "windows/otpsetup.rs"]
-mod otpsetup;
-#[cfg(any(windows, test))]
-#[path = "windows/passgen.rs"]
-mod passgen;
 #[cfg(any(windows, test))]
 #[path = "windows/retry.rs"]
 mod retry;

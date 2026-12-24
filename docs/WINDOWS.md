@@ -14,9 +14,9 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
    or press Enter in the password field. A blank password with a key file means
    key-file-only access. Cancel stops waiting for an unlock.
 3. Choose a group on the left. The entry list includes its subgroups. Use
-   Ctrl+F to search. Select an entry to see its username and website.
-4. Use the copy buttons for a username (Ctrl+B), password (Ctrl+C) or one-time
-   code (Ctrl+T). An entry with a code shows it with the seconds left. Inside a
+   Ctrl+F to search. Select an entry to see its [details](#details-and-the-entry-list).
+4. Use the copy buttons or the **Edit** menu for a username (Ctrl+B), password (Ctrl+C),
+   one-time code (Ctrl+T) or website (Ctrl+U). An entry with a code shows it with the seconds left. Inside a
    text box Ctrl+C copies the selected text as usual. A password
    is fetched on demand. Copied text expires after 30 seconds if still owned by
    this window (the time is a [setting](#settings-recent-files-and-windows)).
@@ -106,13 +106,48 @@ program. Session lock, disconnect and suspend lock every window. A dialog or
 file picker over one window delays the other windows' queued actions (including
 an idle lock) until it closes, as it did for the one window before.
 
+## Details and the entry list
+
+**Details** is one read-only list: title, username, password, website, custom fields, notes,
+tags, a passkey, the expiry date, the group, and when the entry was created and last changed.
+Empty fields and the fields behind one-time codes and passkeys are left out. Long values are
+broken to the width of the list. Times here are in the time zone of the PC, to the minute.
+
+- **Show password** (Ctrl+Shift+R) shows the password in the list, and **Hide password** hides
+  it. With a protected custom field chosen in the list, the button is about that field. One value
+  shows at a time. It is hidden again after 30 seconds, when another entry is chosen, when the
+  editor opens or a save starts, when the window is minimized, and on lock. References are
+  followed, as they are for a copy. The list is no text box, so a shown value reaches the
+  clipboard only through the copy commands and their rules.
+- **Copy value** (Enter, Ctrl+C or a double-click in the list) copies all of the chosen value.
+- **Open website** (Ctrl+Shift+U) hands the address to Windows (`ShellExecuteW`) for the default
+  browser. Only a complete `http://` or `https://` address opens, without spaces, quotes or
+  other characters that could end the argument on a command line (`details.rs`). The button is
+  grey for anything else. **Copy website** (Ctrl+U) copies any address.
+
+The list on the left starts with **All entries**, **Favorites**, **One-time codes**,
+**Passkeys** and **Expired or expiring** (within 30 days, as in Password health). The groups
+follow, then the tags. Entries in the recycle bin show only when it, or a group in it, is chosen.
+
+The **View** menu sorts the entries by title, username, website or last change (newest first) and
+turns the order around. It is kept in `settings.json` (`entry_sort`, `entry_sort_reversed`).
+Text sorts by the rules of the user's language, and entries without the value come last.
+
+**Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the **Edit** menu take back the saved changes since the
+unlock, up to 50, one save at a time. Each is a verified save of its own. In the search box the
+two shortcuts act on the text. The steps go away when the database locks, when a change of the
+file is merged, and when the master key, key derivation or cipher changes. An undo exchanges the
+whole content, so it is not merged: if the file changed on disk first, the status says
+**The file changed elsewhere. Nothing was undone.**, and the changes are then merged as usual.
+
 ## Editing
 
 Choose **New entry** (Ctrl+N) in the selected group or **Edit** (Ctrl+E).
 Edit the title, username, website, password and notes (see
 [Passwords and attachments](#passwords-and-attachments)). Protected non-password
 fields are disabled. The masked password box accepts a replacement only.
-Leave it blank to keep the current password. **Cancel edit** discards changes.
+Leave it blank to keep the current password. Tick **Expires** and set a date and time to let the
+entry expire; untick it to clear the date. **Cancel edit** discards changes.
 Ctrl+S saves to the open file. If a save is refused before anything is written
 (for example a tag that is too long, or encryption failed), the form stays open
 with the edit in it and the status line says why. A read-only file says so when you
@@ -193,7 +228,7 @@ new value is typed into a masked prompt. Renaming a protected field or turning
 protection off reads the stored value for that step only; turning protection
 off asks first and then shows the value in the list.
 
-**History…** under the attachments opens the entry's earlier versions, newest
+**History…** opens the entry's earlier versions, newest
 first, with the modification time (UTC), title and user name. No password or
 other protected value is read for the list. Choose a version, then:
 
@@ -269,9 +304,9 @@ version is kept under **Recover…** as a pending file.
 ## Groups, moving and deleting
 
 Browsing mode has **New group**, **Rename group** and **Delete group** under
-the group list, and **Move entry to…** and **Delete entry** beside the entry
+the group list, and **Move entry to…** and **Delete entry** below the entry
 buttons. **New group** adds a group inside the selected one (inside the root
-when "All entries" is selected). Not inside the recycle bin. Press F2 in the
+when another list or a tag is selected). Not inside the recycle bin. Press F2 in the
 group list to rename and Delete in the entry or group list to delete.
 Delete does nothing inside a text box.
 
@@ -280,8 +315,8 @@ recycle bin, where they stay recoverable. Deleting something already in
 the recycle bin, the recycle bin itself, a group that holds it, or anything
 in a database with the recycle bin turned off removes it for good. That
 case asks first, and Cancel is the default. The root group cannot be deleted.
-**Move entry to…** lists every other group except the recycle bin. Moving an
-entry out of the recycle bin restores it. Move a group with **Database…**.
+**Move entry to…** lists every other group except the recycle bin. For an entry in
+the recycle bin the button reads **Restore entry…** and asks for the group to restore it to. Move a group with **Database…**.
 
 Every one of these commands saves exactly like an entry edit: the same
 verified write, backups, merge with a changed file, lock and watch
@@ -653,7 +688,7 @@ unusual KDF costs and Argon2 above 512 MiB. Native edit controls and the OS
 clipboard can retain copies outside Rust's wiping guarantees. Clearing the
 clipboard is best effort when another program holds it open. Use test data.
 
-Undo, editing passkey fields and in-place attachment replacement
+Editing passkey fields and in-place attachment replacement
 remain open. The [1.0 beta](BETA.md) offers the portable executable
 on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 

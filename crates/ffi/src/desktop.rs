@@ -1,5 +1,15 @@
 //! Platform-independent encrypted staging and exclusive recovery for desktop clients.
+pub mod attachments;
+pub mod dbsettings;
+pub mod fields;
+pub mod groups;
+pub mod health;
+pub mod history;
+pub mod keys;
+pub mod otpsetup;
+pub mod passgen;
 pub mod sync;
+pub mod transfer;
 use crate::Vault;
 use kpz_store::FileIdentity;
 use std::fs;
@@ -48,14 +58,15 @@ pub fn same_fields(local: &Vault, merged: &Vault, id: &str) -> bool {
             list
         })
     };
-    // Custom fields (names and protection) and tags must survive the merge too.
+    // Custom fields (names and protection), tags, expiry and icon must survive the merge too.
     let shape = |v: Option<&crate::EntryDetail>| {
         v.map(|e| {
             let mut fields: Vec<_> = e.fields.iter().map(|f| (f.name.clone(), f.protected)).collect();
             fields.sort();
             let mut tags: Vec<_> = e.tags.iter().map(|t| t.to_lowercase()).collect();
             tags.sort();
-            (fields, tags)
+            let look = (e.expires_at, e.icon_id, e.custom_icon_id.clone());
+            (fields, tags, look)
         })
     };
     if attachments(local_entry.as_ref()) != attachments(Some(&merged_entry))

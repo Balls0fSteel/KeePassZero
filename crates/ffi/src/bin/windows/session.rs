@@ -3,9 +3,7 @@
 use kpz_ffi::{
     CancelToken, Credentials, EntrySummary, SearchOptions, SecretBytes, Vault, VaultError, YubiKeyOtp,
 };
-use std::fs::File;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -36,21 +34,7 @@ const READ_ERROR: &str = "Cannot read this file. Check access, size and offline 
 pub use kpz_ffi::desktop::DB_LIMIT;
 pub const KEY_LIMIT: u64 = 16 << 20;
 
-pub fn read(path: &Path, limit: u64) -> Result<SecretBytes> {
-    let file = File::open(path).map_err(|_| READ_ERROR)?;
-    let meta = file.metadata().map_err(|_| READ_ERROR)?;
-    if !meta.is_file() || meta.len() > limit {
-        return Err(READ_ERROR);
-    }
-    let mut bytes = SecretBytes::new(Vec::with_capacity(meta.len() as usize + 1));
-    file.take(meta.len() + 1)
-        .read_to_end(bytes.as_mut_vec())
-        .map_err(|_| READ_ERROR)?;
-    if bytes.len() as u64 != meta.len() {
-        return Err(READ_ERROR);
-    }
-    Ok(bytes)
-}
+pub use kpz_ffi::desktop::keys::read;
 
 pub struct Opened {
     pub vault: Arc<Vault>,
@@ -170,16 +154,9 @@ impl Drop for Pending {
     }
 }
 
-pub fn search(vault: &Vault, query: String, group_id: Option<String>) -> Result<Vec<EntrySummary>> {
+pub fn search(vault: &Vault, query: String, options: SearchOptions) -> Result<Vec<EntrySummary>> {
     vault
-        .entries(
-            query,
-            SearchOptions {
-                group_id,
-                include_subgroups: true,
-                ..Default::default()
-            },
-        )
+        .entries(query, options)
         .map_err(|_| "Cannot search this database.")
 }
 
@@ -190,6 +167,8 @@ pub fn expired(last: Instant, now: Instant, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx")
     }
@@ -208,12 +187,19 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        let entries = search(&vault, String::new(), None)?;
+        let entries = search(&vault, String::new(), SearchOptions::default())?;
         let first = entries.first().ok_or("missing fixture entry")?;
-        assert!(!search(&vault, String::new(), Some(first.group_id.clone()))?.is_empty());
-        assert!(search(&vault, "unmatched-unique-query".into(), None)?.is_empty());
+        assert!(
+            !search(
+                &vault,
+                String::new(),
+                super::super::listing::Place::Group(first.group_id.clone()).options(0)
+            )?
+            .is_empty()
+        );
+        assert!(search(&vault, "unmatched-unique-query".into(), SearchOptions::default())?.is_empty());
         vault.lock();
-        assert!(search(&vault, String::new(), None).is_err());
+        assert!(search(&vault, String::new(), SearchOptions::default()).is_err());
         assert!(vault.resolve(first.id.clone(), "Password".into()).is_err());
         assert!(read(&fixture(), DB_LIMIT)?.as_bytes() == original.as_bytes());
         Ok(())

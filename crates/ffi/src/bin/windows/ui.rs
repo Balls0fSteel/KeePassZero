@@ -10,19 +10,21 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::Clipboard,
-    dbsettings, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances, modal, newdb,
-    otpsetup, passgen,
+    dbsettings, details, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances,
+    listing::{self, Place, Sort},
+    localtime::{self, DateBox, Minute},
+    modal, newdb, otpsetup, passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
     watch::Watch,
 };
 use kpz_ffi::{
-    AttachmentInfo, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary, SecretBytes,
-    SecretString, Vault,
+    AttachmentInfo, EntryDetail, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary,
+    SecretBytes, SecretString, Vault,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::VecDeque,
     ffi::OsString,
     os::windows::ffi::OsStringExt,
@@ -37,7 +39,10 @@ use windows_sys::{
         Graphics::Gdi::*,
         System::{LibraryLoader::GetModuleHandleW, RemoteDesktop::*},
         UI::{
-            Controls::{Dialogs::*, EM_EMPTYUNDOBUFFER, EM_GETMODIFY, EM_SETLIMITTEXT, EM_SETMODIFY},
+            Controls::{
+                DATETIMEPICK_CLASSW, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER, EM_GETMODIFY,
+                EM_SETLIMITTEXT, EM_SETMODIFY,
+            },
             HiDpi::*,
             Input::KeyboardAndMouse::*,
             WindowsAndMessaging::*,
@@ -112,9 +117,29 @@ const IMPORT: usize = 154;
 const EXPORT_CSV: usize = 155;
 const DUPLICATE: usize = 156;
 const FAVORITE: usize = 157;
-/// The group list starts with "All entries" and "Favorites"; the groups follow.
-const FAVORITES_LINE: usize = 1;
-const FIRST_GROUP: usize = 2;
+/// The details list, and what can be done with its lines and the website.
+const DETAILS: usize = 158;
+const SHOW: usize = 159;
+const COPY_VALUE: usize = 160;
+const OPEN_SITE: usize = 161;
+const COPY_SITE: usize = 162;
+const UNDO: usize = 163;
+const REDO: usize = 164;
+/// The orders of the entry list, in the order of `Sort::ALL`, and turning it around.
+const SORT: usize = 165;
+const SORT_LAST: usize = 168;
+const SORT_REVERSED: usize = 169;
+/// The box for the expiry date in the editor.
+const EXPIRES: usize = 207;
+/// The groups follow the ready-made lists on the left, the tags follow the groups.
+const FIRST_GROUP: usize = listing::LISTS.len();
+/// How long a shown password stays on screen.
+const REVEAL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Most lines one value takes in the details list.
+const VALUE_LINES: usize = 400;
+/// The statuses after an undo and a redo.
+const UNDONE: &str = "Undone.";
+const REDONE: &str = "Redone.";
 /// The status after a duplicate, which also tells `complete_result` to select the copy.
 const DUPLICATED: &str = "Entry duplicated.";
 /// The title of the list that button opens for an entry with a code or a passkey.
@@ -161,6 +186,32 @@ thread_local! {
     static GUIDE_HOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static GUIDE_SHOWN: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
+// Test hook: the address is kept instead of opened in a browser.
+#[cfg(test)]
+thread_local! {
+    static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+/// Open a checked web address in the user's browser.
+fn open_in_browser(owner: HWND, address: &str) -> bool {
+    #[cfg(test)]
+    {
+        OPENED.with_borrow_mut(|o| o.push(address.to_owned()));
+        !owner.is_null()
+    }
+    #[cfg(not(test))]
+    // SAFETY: the strings end in a NUL and outlive the call; no parameters are passed.
+    unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            owner,
+            w!("open"),
+            wide(address).as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as isize
+            > 32
+    }
+}
 fn send(window: HWND, action: Action) {
     QUEUE.with_borrow_mut(|q| q.push_back(Event { window, action }));
 }
@@ -170,6 +221,9 @@ fn key(window: HWND) -> isize {
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_COMMAND if wp & 0xffff == DETAILS && (wp >> 16) as u32 == LBN_DBLCLK => {
+            send(hwnd, Action::Command(COPY_VALUE))
+        }
         // A menu item (File > Close window) is not a button.
         WM_COMMAND if wp & 0xffff == CLOSE_WINDOW && lp == 0 => send(hwnd, Action::Close),
         WM_COMMAND => {
@@ -177,7 +231,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let notice = (wp >> 16) as u32;
             if matches!(
                 (id, notice),
-                (FIND | PW_FIELD, EN_CHANGE) | (GROUP | ENTRY | ATTACH, LBN_SELCHANGE) | (RECENT, LBN_DBLCLK)
+                (FIND | PW_FIELD, EN_CHANGE)
+                    | (GROUP | ENTRY | ATTACH | DETAILS, LBN_SELCHANGE)
+                    | (RECENT, LBN_DBLCLK)
             ) || (notice == BN_CLICKED
                 && matches!(
                     id,
@@ -224,6 +280,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | EXPORT_CSV
                         | DUPLICATE
                         | FAVORITE
+                        | SHOW
+                        | COPY_VALUE
+                        | OPEN_SITE
+                        | COPY_SITE
+                        | UNDO
+                        | REDO
+                        | SORT..=SORT_REVERSED
                 ))
             {
                 send(hwnd, Action::Command(id));
@@ -423,6 +486,14 @@ impl Drop for Quiet {
     }
 }
 
+/// A protected value the user asked to see.
+struct Shown {
+    entry: String,
+    field: String,
+    value: Zeroizing<String>,
+    since: Instant,
+}
+
 struct Window {
     root: HWND,
     icon: HICON,
@@ -456,7 +527,11 @@ struct Window {
     entry_label: Control,
     entries: Control,
     detail_label: Control,
+    /// The selected entry, one fact a line; a long value takes several lines.
     details: Control,
+    show: Control,
+    copy_value: Control,
+    open_site: Control,
     user: Control,
     password: Control,
     code: Control,
@@ -503,6 +578,19 @@ struct Window {
     /// The stored custom fields and tags the editor started from.
     stored_fields: Vec<kpz_ffi::FieldInfo>,
     stored_tags: Vec<String>,
+    /// The entry the details list shows, its rows, and the row each line belongs to.
+    detail_entry: RefCell<String>,
+    detail_rows: RefCell<Vec<details::Row>>,
+    detail_lines: RefCell<Vec<usize>>,
+    /// The selected entry has a one-time code, so the layout keeps a line for it.
+    has_code: Cell<bool>,
+    /// The one protected value on screen.
+    shown: RefCell<Option<Shown>>,
+    expires_label: Control,
+    expires: Control,
+    /// What the date box held when the editor opened, and whether it cannot show the date.
+    stored_expiry: Option<Minute>,
+    expiry_blocked: bool,
     /// The selected entry's attachments, in list order.
     attachments: RefCell<Vec<AttachmentInfo>>,
     /// Generator choices, kept for this run only.
@@ -530,6 +618,10 @@ struct Window {
     /// Another program's export being read off the UI thread.
     importing: Option<mpsc::Receiver<ImportRead>>,
     watch: Option<Watch>,
+    /// The watch that a save stopped: goes on when the save was refused before it wrote.
+    parked: Option<Watch>,
+    /// Said before the result of the next check of the file.
+    notice: Option<&'static str>,
     emergency: Option<Vec<u8>>,
     closing: bool,
     /// The window was locked while a hardware-key save was still running (R15): nothing is
@@ -570,6 +662,8 @@ struct Window {
     /// again on the next tick (the gate stays paused so nothing new enters).
     retry_sync: Option<RetrySync>,
     folders: Vec<GroupInfo>,
+    /// The tags below the groups in the list on the left.
+    tag_lines: Vec<String>,
     rows: Vec<EntrySummary>,
     clipboard: Clipboard,
     last: Instant,
@@ -737,6 +831,33 @@ impl Window {
                     AppendMenuW(file, MF_STRING, STORE_GUIDE, w!("&About the Store version…"));
                 }
                 AppendMenuW(menu, MF_POPUP, file as usize, w!("&File"));
+                let (edit, view) = (CreatePopupMenu(), CreatePopupMenu());
+                for (id, text) in [
+                    (UNDO, w!("&Undo\tCtrl+Z")),
+                    (REDO, w!("&Redo\tCtrl+Y")),
+                    (0, w!("")),
+                    (USER, w!("Copy user&name\tCtrl+B")),
+                    (PASSWORD, w!("Copy &password\tCtrl+C")),
+                    (CODE, w!("Copy one-time &code\tCtrl+T")),
+                    (COPY_SITE, w!("Copy &website\tCtrl+U")),
+                    (0, w!("")),
+                    (OPEN_SITE, w!("&Open website\tCtrl+Shift+U")),
+                    (SHOW, w!("&Show password\tCtrl+Shift+R")),
+                ] {
+                    AppendMenuW(edit, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, text);
+                }
+                for (id, text) in [
+                    (SORT, w!("Sort by &title")),
+                    (SORT + 1, w!("Sort by &username")),
+                    (SORT + 2, w!("Sort by &website")),
+                    (SORT_LAST, w!("Sort by last &change")),
+                    (0, w!("")),
+                    (SORT_REVERSED, w!("&Reverse order")),
+                ] {
+                    AppendMenuW(view, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, text);
+                }
+                AppendMenuW(menu, MF_POPUP, edit as usize, w!("&Edit"));
+                AppendMenuW(menu, MF_POPUP, view as usize, w!("&View"));
                 SetMenu(root, menu);
             }
             let make_font = |height: i32, weight: i32| {
@@ -759,6 +880,7 @@ impl Window {
             };
             let font = make_font(16i32, 400);
             let heading = make_font(26, 600);
+            localtime::register_date_box();
             let mut failed = false;
             let mut child = |kind, id: usize, label: &str, style: u32| {
                 let h = CreateWindowExW(
@@ -858,9 +980,12 @@ impl Window {
                 entry_label: label!("Entries"),
                 entries: list!(ENTRY),
                 detail_label: label!("Details"),
-                details: label!(""),
-                user: button!(USER, "Copy username   Ctrl+B"),
-                password: button!(PASSWORD, "Copy password   Ctrl+C"),
+                details: list!(DETAILS),
+                show: button!(SHOW, "Show password"),
+                copy_value: button!(COPY_VALUE, "Copy value"),
+                open_site: button!(OPEN_SITE, "Open website"),
+                user: button!(USER, "Copy username"),
+                password: button!(PASSWORD, "Copy password"),
                 code: button!(CODE, "Copy code   Ctrl+T"),
                 code_setup: button!(CODE_SETUP, "Code, passkey…"),
                 code_line: label!(""),
@@ -898,6 +1023,15 @@ impl Window {
                 custom: Vec::new(),
                 stored_fields: Vec::new(),
                 stored_tags: Vec::new(),
+                detail_entry: RefCell::default(),
+                detail_rows: RefCell::default(),
+                detail_lines: RefCell::default(),
+                has_code: Cell::new(false),
+                shown: RefCell::new(None),
+                expires_label: label!("Expires"),
+                expires: child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP | DTS_SHOWNONE),
+                stored_expiry: None,
+                expiry_blocked: false,
                 attachments: RefCell::new(Vec::new()),
                 generator: passgen::Settings::default(),
                 structural: None,
@@ -938,6 +1072,8 @@ impl Window {
                 recheck: None,
                 importing: None,
                 watch: None,
+                parked: None,
+                notice: None,
                 emergency: None,
                 closing: false,
                 file_read_only: false,
@@ -959,6 +1095,7 @@ impl Window {
                 browser_flush: false,
                 retry_sync: None,
                 folders: Vec::new(),
+                tag_lines: Vec::new(),
                 rows: Vec::new(),
                 clipboard: Clipboard::default(),
                 last: Instant::now(),
@@ -980,6 +1117,7 @@ impl Window {
             for (_, control) in window.fields {
                 control.message(EM_SETLIMITTEXT, 1_048_576, 0);
             }
+            DateBox(window.expires.0).set_up();
             window.order_editor();
             window.update_recovery_hint();
             window.fill_recent();
@@ -1003,6 +1141,8 @@ impl Window {
         order.extend([
             self.tags_label,
             self.tags,
+            self.expires_label,
+            self.expires,
             self.cf_label,
             self.cf_list,
             self.cf_add,
@@ -1033,6 +1173,9 @@ impl Window {
         let mut r = RECT::default();
         unsafe {
             GetClientRect(self.root, &mut r);
+            if IsIconic(self.root) != 0 {
+                self.conceal();
+            }
         }
         let (w, h) = (r.right * 96 / self.scale, r.bottom * 96 / self.scale);
         let tight = h < TIGHT;
@@ -1084,6 +1227,8 @@ impl Window {
         for c in [
             self.tags_label,
             self.tags,
+            self.expires_label,
+            self.expires,
             self.cf_label,
             self.cf_list,
             self.cf_add,
@@ -1093,6 +1238,10 @@ impl Window {
         ] {
             c.show(editing);
             c.enable(!writing);
+        }
+        self.expires.enable(!writing && !self.expiry_blocked);
+        if !browsing || writing {
+            self.conceal();
         }
         self.history.show(browsing);
         for c in [self.attach_label, self.attach_list, self.attach_save] {
@@ -1148,6 +1297,9 @@ impl Window {
             self.entries,
             self.detail_label,
             self.details,
+            self.show,
+            self.copy_value,
+            self.open_site,
             self.user,
             self.password,
             self.code,
@@ -1169,15 +1321,16 @@ impl Window {
             self.find,
             self.groups,
             self.entries,
+            self.details,
+            self.show,
+            self.copy_value,
+            self.open_site,
             self.user,
             self.password,
             self.code,
             self.code_setup,
         ] {
             control.enable(!writing);
-        }
-        if browsing && !writing {
-            self.detail();
         }
         self.lock.show(unlocked);
         if editing {
@@ -1205,7 +1358,9 @@ impl Window {
             // A low window puts the four custom field buttons in two rows of two.
             let tags_y = h - if tight { 212 } else { 308 };
             place(self.tags_label, x, tags_y + 5, 168, 26);
-            place(self.tags, x + 170, tags_y, 470, 33);
+            place(self.tags, x + 170, tags_y, 200, 33);
+            place(self.expires_label, x + 380, tags_y + 5, 58, 26);
+            place(self.expires, x + 440, tags_y, 200, 33);
             let cf_y = h - if tight { 172 } else { 266 };
             place(self.cf_label, x, cf_y + 5, 168, 26);
             let buttons = [self.cf_add, self.cf_edit, self.cf_remove, self.cf_protect];
@@ -1244,31 +1399,38 @@ impl Window {
             place(self.entry_label, a, 82, b - a - 14, 26);
             place(self.entries, a, 110, b - a - 14, h - 170);
             place(self.detail_label, b, 82, w - b - 24, 26);
-            place(self.details, b, 110, w - b - 24, 106);
-            place(self.code_line, b, 218, w - b - 24, 24);
             let half = (w - b - 32) / 2;
-            // Attachments fill the room between the details and the buttons.
             let third = (w - b - 22 - 16) / 3;
             // The rows of buttons, counted from the bottom.
             let (step, tall) = if tight { (34, 30) } else { (44, 36) };
             let row = |i: i32| h - if tight { 74 } else { 100 } - i * step;
-            let list_bottom = row(6) - 6;
-            place(self.attach_label, b, 244, w - b - 22, 24);
-            place(self.attach_list, b, 270, w - b - 22, (list_bottom - 270).max(40));
-            place(self.history, b, row(5), w - b - 22, tall);
+            let pair = |left: Control, right: Control, y: i32| {
+                place(left, b, y, half, tall);
+                place(right, b + half + 10, y, half, tall);
+            };
+            // The details and the attachments share the room above the rows, most of it for the
+            // details; the buttons for a line of the details and the running code are between.
+            let bottom = row(5) - 6;
+            let files = ((bottom - 110) / 5).clamp(44, 130);
+            place(self.attach_list, b, bottom - files, w - b - 22, files);
+            place(self.attach_label, b, bottom - files - 24, w - b - 22, 24);
+            // An entry without a one-time code gives that line to the details.
+            let code = if self.has_code.get() { 24 } else { 0 };
+            place(self.code_line, b, bottom - files - 24 - code, w - b - 24, code);
+            let actions = bottom - files - 28 - code - tall;
+            pair(self.show, self.copy_value, actions);
+            place(self.details, b, 110, w - b - 22, actions - 116);
             for (i, c) in [self.attach_add, self.attach_save, self.attach_remove]
                 .into_iter()
                 .enumerate()
             {
-                place(c, b + i as i32 * (third + 8), row(6), third, tall);
+                place(c, b + i as i32 * (third + 8), row(5), third, tall);
             }
-            place(self.new_entry, b, row(4), half, tall);
-            place(self.edit, b + half + 10, row(4), half, tall);
-            place(self.move_entry, b, row(3), half, tall);
-            place(self.delete_entry, b + half + 10, row(3), half, tall);
+            pair(self.new_entry, self.edit, row(4));
             place(self.export, b, row(4), w - b - 22, tall);
-            place(self.user, b, row(2), w - b - 22, tall);
-            place(self.password, b, row(1), w - b - 22, tall);
+            pair(self.move_entry, self.delete_entry, row(3));
+            pair(self.open_site, self.history, row(2));
+            pair(self.user, self.password, row(1));
             let wide = (w - b - 30) * 54 / 100;
             place(self.code, b, row(0), wide, tall);
             place(self.code_setup, b + wide + 8, row(0), w - b - 30 - wide, tall);
@@ -1313,6 +1475,10 @@ impl Window {
             place(self.recent_label, x, y + 410 + off, 440, 24);
             place(self.recent, x, top, 440, tall.max(0));
             place(self.recent_clear, x, top + tall + 6, 210, 32);
+        }
+        // Last: the lines of the details are broken to the size the list has now.
+        if browsing && !writing {
+            self.detail();
         }
     }
     /// Show the recent list from the shared settings.
@@ -1600,6 +1766,7 @@ impl Window {
         self.locking = true;
         self.clipboard.clear(self.root, true);
         self.wipe_pass();
+        self.wipe_details();
         self.status.set("Locking… finishing the save that is running.");
         self.layout();
     }
@@ -1855,6 +2022,8 @@ impl Window {
         self.weak_kdf = None;
         self.clear_editor();
         self.watch = None;
+        self.parked = None;
+        self.notice = None;
         self.identity = None;
         self.title.set("KeePassZero");
         self.pending = None;
@@ -1892,7 +2061,8 @@ impl Window {
         self.entries.reset();
         self.rows.clear();
         self.folders.clear();
-        self.details.set("");
+        self.tag_lines.clear();
+        self.wipe_details();
         self.code_line.set("");
         self.attach_list.reset();
         self.attachments.borrow_mut().clear();
@@ -2014,6 +2184,14 @@ impl Window {
             // An edit form is open: do not keep the browser out meanwhile. Check later.
             self.link.resume();
             self.rewatch(retry.revision);
+        }
+        if self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| session::expired(s.since, Instant::now(), REVEAL))
+        {
+            self.conceal();
         }
         self.show_code();
         self.poll_jobs();
@@ -2311,30 +2489,44 @@ impl Window {
     }
 
     fn reload_groups(&mut self) -> bool {
+        let _quiet = Quiet::new(self.groups);
         self.groups.reset();
-        if let Some(groups) = self.vault.as_ref().and_then(|v| v.groups().ok()) {
+        if let Some((groups, tags)) = self
+            .vault
+            .as_ref()
+            .and_then(|v| Some((v.groups().ok()?, v.tags(false).ok()?)))
+        {
             self.folders = groups;
+            self.tag_lines = listing::listed_tags(tags.into_iter().map(|t| t.name).collect());
             self.file_read_only = self.path.as_deref().is_some_and(saving::read_only);
-            if self.groups.add("All entries")
-                && self.groups.add("Favorites")
+            if listing::LISTS.iter().all(|line| self.groups.add(line))
                 && self.folders.iter().all(|g| {
                     self.groups
                         .add(&format!("{}{}", "  ".repeat(g.depth as usize), g.name))
                 })
+                && self
+                    .tag_lines
+                    .iter()
+                    .all(|tag| self.groups.add(&format!("Tag: {tag}")))
             {
                 self.groups.first();
                 return true;
             }
         }
+        drop(_quiet);
         self.lock();
         self.status.set("Cannot display groups.");
         false
     }
 
+    /// What the chosen line on the left stands for.
+    fn place(&self) -> Place {
+        Place::at(self.groups.index(), &self.folders, &self.tag_lines)
+    }
+
     fn refresh(&mut self) {
         let Some(v) = &self.vault else { return };
-        let group = self.selected_group().map(|g| g.id.clone());
-        let favorites = self.groups.index() == FAVORITES_LINE;
+        let place = self.place();
         let query = self.find.input();
         // Drawing once at the end keeps a long list from being painted line by line.
         let _quiet = Quiet::new(self.entries);
@@ -2345,19 +2537,21 @@ impl Window {
             self.status.set("Cannot read the search text.");
             return;
         };
-        match session::search(v, query.to_string(), group) {
+        match session::search(v, query.to_string(), place.options(unix_now())) {
             Ok(mut rows) => {
-                if favorites {
+                if place == Place::Favorites {
                     rows.retain(|r| !r.in_recycle_bin && fields::is_favorite(&r.tags));
                 }
+                let settings = settings::current();
+                listing::sort(
+                    &mut rows,
+                    settings.sort,
+                    settings.sort_reversed,
+                    localtime::sort_key,
+                );
                 self.entries.message(LB_INITSTORAGE, rows.len(), 64);
                 for row in rows {
-                    let title = row
-                        .title
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Untitled");
-                    if !self.entries.add(title) {
+                    if !self.entries.add(&listing::entry_text(&row)) {
                         self.entries.reset();
                         self.rows.clear();
                         self.status.set("Cannot display entries.");
@@ -2388,6 +2582,12 @@ impl Window {
         self.move_entry.enable(row.is_some());
         self.delete_entry.enable(row.is_some());
         self.history.enable(row.is_some());
+        let has_code = row.is_some_and(|r| r.has_otp);
+        if self.has_code.replace(has_code) != has_code {
+            // The room for the code comes or goes; this comes back here at its end.
+            self.layout();
+            return;
+        }
         self.entry_menu();
         let group = self.selected_group();
         self.new_group.enable(groups::can_add_group_in(group));
@@ -2402,28 +2602,314 @@ impl Window {
             Some(row) => !row.in_recycle_bin,
             None => groups::can_add_group_in(group),
         });
-        self.show_code();
-        if let Some(row) = row {
-            self.details.set(&format!(
-                "{}\r\nUsername: {}\r\nWebsite: {}\r\nTags: {}{}",
-                row.title.as_deref().unwrap_or("Untitled"),
-                row.user_name.as_deref().unwrap_or("—"),
-                row.url.as_deref().unwrap_or("—"),
-                if row.tags.is_empty() {
-                    "—".to_owned()
-                } else {
-                    fields::tags_text(&row.tags)
-                },
-                if row.has_passkey {
-                    "\r\nPasskey: saved. Sign in with it on a Mac or iPhone."
-                } else {
-                    ""
-                }
-            ));
+        self.move_entry.set(if row.is_some_and(|r| r.in_recycle_bin) {
+            "Restore entry…"
         } else {
-            self.details.set("No entry selected");
+            "Move entry to…"
+        });
+        self.show_code();
+        let entry = row
+            .zip(self.vault.as_ref())
+            .and_then(|(r, v)| v.entry(r.id.clone()).ok());
+        self.show_details(entry.as_ref());
+        self.show_attachments(row, entry.map(|e| e.attachments).unwrap_or_default());
+    }
+
+    /// Fill the details list. The chosen line and the scroll position stay while the same entry
+    /// is shown again; another entry starts on its password, hidden.
+    fn show_details(&self, entry: Option<&EntryDetail>) {
+        let id = entry.map(|e| e.id.clone()).unwrap_or_default();
+        if self.shown.borrow().as_ref().is_some_and(|s| s.entry != id) {
+            *self.shown.borrow_mut() = None;
         }
-        self.show_attachments(row);
+        let same = *self.detail_entry.borrow() == id;
+        let kept = self
+            .detail_row()
+            .filter(|_| same)
+            .map(|row| (row.label, row.field));
+        let top = if same {
+            self.details.message(LB_GETTOPINDEX, 0, 0)
+        } else {
+            0
+        };
+        let rows = entry
+            .map(|e| details::rows(e, unix_now(), localtime::text))
+            .unwrap_or_default();
+        let at = kept
+            .and_then(|(label, field)| rows.iter().position(|r| r.label == label && r.field == field))
+            .or_else(|| rows.iter().position(|r| r.field.as_deref() == Some("Password")))
+            .unwrap_or(0);
+        *self.detail_entry.borrow_mut() = id;
+        *self.detail_rows.borrow_mut() = rows;
+        self.draw_details(at, top);
+    }
+
+    /// Write the rows into the list, broken to its width, and choose row `at`.
+    fn draw_details(&self, at: usize, top: isize) {
+        let _quiet = Quiet::new(self.details);
+        self.details.reset();
+        let rows = self.detail_rows.borrow();
+        let shown = self.shown.borrow();
+        let mut lines = Vec::new();
+        // SAFETY: measures text in the font of this window's control; the device context is
+        // given back below, with the font it had.
+        unsafe {
+            let mut rect = RECT::default();
+            GetWindowRect(self.details.0, &mut rect);
+            let width =
+                (rect.right - rect.left - GetSystemMetrics(SM_CXVSCROLL) - 8 * self.scale / 96).max(60);
+            let dc = GetDC(self.details.0);
+            let old = SelectObject(dc, self.font as HGDIOBJ);
+            let fit = |text: &[u16]| {
+                let (mut count, mut size) = (0, SIZE::default());
+                let length = text.len().min(1024) as i32;
+                GetTextExtentExPointW(
+                    dc,
+                    text.as_ptr(),
+                    length,
+                    width,
+                    &mut count,
+                    std::ptr::null_mut(),
+                    &mut size,
+                );
+                usize::try_from(count).unwrap_or(0)
+            };
+            for (i, row) in rows.iter().enumerate() {
+                let visible = shown
+                    .as_ref()
+                    .filter(|s| row.value.is_none() && Some(&s.field) == row.field.as_ref())
+                    .map(|s| s.value.as_str());
+                let value = row.value.as_deref().or(visible).unwrap_or(details::DOTS);
+                let mut text = Zeroizing::new(String::with_capacity(row.label.len() + 2 + value.len()));
+                for part in [&row.label, ": ", value] {
+                    text.push_str(part);
+                }
+                let mut added = 0;
+                for line in text.lines() {
+                    let units: Zeroizing<Vec<u16>> = Zeroizing::new(
+                        line.encode_utf16()
+                            .map(|c| if c < 0x20 { 0x20 } else { c })
+                            .collect(),
+                    );
+                    for piece in details::wrap(&units, row.value.is_some(), fit) {
+                        if added == VALUE_LINES {
+                            break;
+                        }
+                        let mut line = Zeroizing::new(piece.to_vec());
+                        line.push(0);
+                        self.details.message(LB_ADDSTRING, 0, line.as_ptr() as isize);
+                        lines.push(i);
+                        added += 1;
+                    }
+                }
+                if added == VALUE_LINES {
+                    self.details.add("… Copy value copies all of it.");
+                    lines.push(i);
+                }
+            }
+            SelectObject(dc, old);
+            ReleaseDC(self.details.0, dc);
+        }
+        if rows.is_empty() {
+            self.details.add("No entry selected");
+        } else {
+            self.details.message(LB_SETTOPINDEX, top.max(0) as usize, 0);
+            let line = lines.iter().position(|row| *row == at).unwrap_or(0);
+            self.details.message(LB_SETCURSEL, line, 0);
+        }
+        *self.detail_lines.borrow_mut() = lines;
+        drop((rows, shown));
+        self.detail_buttons();
+    }
+
+    /// The row of the chosen line.
+    fn detail_row(&self) -> Option<details::Row> {
+        let row = *self.detail_lines.borrow().get(self.details.index())?;
+        self.detail_rows.borrow().get(row).cloned()
+    }
+
+    /// The protected field that Show is about: the chosen line, or else the password.
+    fn show_target(&self) -> Option<(usize, String)> {
+        let chosen = self.detail_row().filter(|r| r.value.is_none());
+        let rows = self.detail_rows.borrow();
+        let name = chosen
+            .and_then(|r| r.field)
+            .unwrap_or_else(|| "Password".to_owned());
+        let at = rows
+            .iter()
+            .position(|r| r.value.is_none() && r.field.as_ref() == Some(&name))?;
+        Some((at, name))
+    }
+
+    fn website(&self) -> Option<Zeroizing<String>> {
+        let row = self.rows.get(self.entries.index()).filter(|r| r.url.is_some())?;
+        let bytes = Zeroizing::new(self.vault.as_ref()?.resolve(row.id.clone(), "URL".into()).ok()?);
+        Some(Zeroizing::new(std::str::from_utf8(&bytes).ok()?.to_owned()))
+    }
+
+    /// The buttons under the details and the matching menu items.
+    fn detail_buttons(&self) {
+        let ready = self.vault.is_some()
+            && !self.locking
+            && self.writing.is_none()
+            && self.pending.is_none()
+            && self.editing.is_none();
+        let target = self.show_target().filter(|_| ready);
+        let shown = self
+            .shown
+            .borrow()
+            .as_ref()
+            .zip(target.as_ref())
+            .is_some_and(|(s, (_, name))| s.field == *name);
+        let password = target.as_ref().is_none_or(|(_, name)| name == "Password");
+        let (text, item) = match (shown, password) {
+            (false, true) => ("Show password", w!("&Show password\tCtrl+Shift+R")),
+            (true, true) => ("Hide password", w!("&Hide password\tCtrl+Shift+R")),
+            (false, false) => ("Show value", w!("&Show value\tCtrl+Shift+R")),
+            (true, false) => ("Hide value", w!("&Hide value\tCtrl+Shift+R")),
+        };
+        if self.show.input().is_none_or(|old| *old != text) {
+            self.show.set(text);
+        }
+        self.show.enable(target.is_some());
+        self.copy_value.enable(ready && self.detail_row().is_some());
+        let site = self.website().filter(|_| ready);
+        let web = site.as_ref().is_some_and(|s| details::web_address(s).is_some());
+        self.open_site.enable(web);
+        let row = self.rows.get(self.entries.index()).filter(|_| ready);
+        let undo = (self.ready() && !self.file_read_only)
+            .then(|| self.vault.as_ref()?.undo_state().ok())
+            .flatten();
+        let settings = settings::current();
+        // SAFETY: the menu of this window, or none; the texts are static.
+        unsafe {
+            let menu = GetMenu(self.root);
+            ModifyMenuW(menu, SHOW as u32, MF_BYCOMMAND | MF_STRING, SHOW, item);
+            for (id, on) in [
+                (SHOW, target.is_some()),
+                (OPEN_SITE, web),
+                (COPY_SITE, site.is_some()),
+                (USER, row.is_some_and(|r| r.user_name.is_some())),
+                (PASSWORD, row.is_some_and(|r| r.has_password)),
+                (CODE, row.is_some_and(|r| r.has_otp)),
+                (UNDO, undo.as_ref().is_some_and(|u| u.can_undo)),
+                (REDO, undo.as_ref().is_some_and(|u| u.can_redo)),
+            ] {
+                EnableMenuItem(menu, id as u32, if on { MF_ENABLED } else { MF_GRAYED });
+            }
+            for (id, on) in (SORT..)
+                .zip(Sort::ALL.map(|s| s == settings.sort))
+                .chain([(SORT_REVERSED, settings.sort_reversed)])
+            {
+                CheckMenuItem(menu, id as u32, if on { MF_CHECKED } else { MF_UNCHECKED });
+            }
+        }
+    }
+
+    /// Show a protected value, or hide it again. References are followed, as Copy does.
+    fn toggle_shown(&mut self) {
+        let Some((at, field)) = self.show_target() else {
+            return;
+        };
+        let entry = self.detail_entry.borrow().clone();
+        let hide = self
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.entry == entry && s.field == field);
+        let value = self
+            .vault
+            .as_ref()
+            .filter(|_| !hide)
+            .and_then(|v| v.resolve(entry.clone(), field.clone()).ok())
+            .map(Zeroizing::new)
+            .and_then(|bytes| Some(Zeroizing::new(std::str::from_utf8(&bytes).ok()?.to_owned())));
+        if value.is_none() && !hide {
+            self.status.set("Cannot show this value.");
+        }
+        *self.shown.borrow_mut() = value.map(|value| Shown {
+            entry,
+            field,
+            value,
+            since: Instant::now(),
+        });
+        let top = self.details.message(LB_GETTOPINDEX, 0, 0);
+        self.draw_details(at, top);
+    }
+
+    /// Hide a value that was shown.
+    fn conceal(&self) {
+        if self.shown.borrow_mut().take().is_some() {
+            let row = self.detail_lines.borrow().get(self.details.index()).copied();
+            let top = self.details.message(LB_GETTOPINDEX, 0, 0);
+            self.draw_details(row.unwrap_or(0), top);
+        }
+    }
+
+    /// Empty the details list and forget what it showed.
+    fn wipe_details(&self) {
+        *self.shown.borrow_mut() = None;
+        self.details.reset();
+        self.detail_entry.borrow_mut().clear();
+        self.detail_rows.borrow_mut().clear();
+        self.detail_lines.borrow_mut().clear();
+    }
+
+    /// Edit > Open website.
+    fn open_website(&mut self) {
+        let site = self.website();
+        let opened = site
+            .as_deref()
+            .and_then(|s| details::web_address(s))
+            .is_some_and(|address| open_in_browser(self.root, address));
+        self.status.set(if opened {
+            "Opened in your browser."
+        } else {
+            "Cannot open this website. Only addresses that start with http:// or https:// open."
+        });
+    }
+
+    /// Edit > Undo and Redo: a verified save of its own.
+    fn undo_command(&mut self, id: usize) -> saving::Result<()> {
+        if self.file_read_only {
+            return Err(
+                "This database file is read-only. Clear Read-only in the file's Properties to edit it.",
+            );
+        }
+        let vault = self.vault.as_ref().ok_or(saving::FAILED)?;
+        let state = vault.undo_state().map_err(|_| saving::FAILED)?;
+        let info = vault.info().map_err(|_| saving::FAILED)?;
+        let (possible, change, done) = if id == UNDO {
+            (state.can_undo, Change::Undo, UNDONE)
+        } else {
+            (state.can_redo, Change::Redo, REDONE)
+        };
+        if !possible {
+            return Err(if id == UNDO {
+                "There is nothing to undo."
+            } else {
+                "There is nothing to redo."
+            });
+        }
+        self.upgrade_consent(&info)?;
+        self.save_structure(change, done, info.needs_upgrade)
+    }
+
+    /// View > Sort by, and Reverse order. The chosen entry stays chosen.
+    fn sort_command(&mut self, id: usize) {
+        let _ = settings::update(|s| match Sort::ALL.get(id - SORT) {
+            Some(sort) => {
+                s.sort_reversed &= s.sort == *sort;
+                s.sort = *sort;
+            }
+            None => s.sort_reversed = !s.sort_reversed,
+        });
+        let chosen = self.rows.get(self.entries.index()).map(|r| r.id.clone());
+        self.refresh();
+        if let Some(i) = self.rows.iter().position(|r| Some(&r.id) == chosen.as_ref()) {
+            self.entries.message(LB_SETCURSEL, i, 0);
+            self.detail();
+        }
     }
 
     /// Show the code of the selected entry and how long it lasts. Runs on every tick, whatever
@@ -2583,12 +3069,7 @@ impl Window {
 
     /// Fill the attachment list for `row`, keeping the selection when the
     /// same row is shown again (a resize or refresh repeats this).
-    fn show_attachments(&self, row: Option<&EntrySummary>) {
-        let list = row
-            .zip(self.vault.as_ref())
-            .and_then(|(r, v)| v.entry(r.id.clone()).ok())
-            .map(|e| e.attachments)
-            .unwrap_or_default();
+    fn show_attachments(&self, row: Option<&EntrySummary>, list: Vec<AttachmentInfo>) {
         let kept = self.attach_list.message(LB_GETCURSEL, 0, 0);
         let same = list.len() == self.attachments.borrow().len() && kept >= 0;
         self.attach_list.reset();
@@ -2626,6 +3107,7 @@ impl Window {
             EnableMenuItem(menu, FAVORITE as u32, state);
             EnableMenuItem(menu, DUPLICATE as u32, state);
         }
+        self.detail_buttons();
     }
 
     /// File > Duplicate entry, and Add to or Remove from favorites. Each is one verified save.
@@ -2656,7 +3138,7 @@ impl Window {
         self.save_structure(change, done, info.needs_upgrade)
     }
 
-    /// The group chosen on the left, or `None` for "All entries" and "Favorites".
+    /// The group chosen on the left, or `None` for the other lists and the tags.
     fn selected_group(&self) -> Option<&GroupInfo> {
         self.groups
             .index()
@@ -2785,13 +3267,20 @@ impl Window {
                     return Err("There is no other group to move it to.");
                 }
                 let labels = targets.iter().map(|(_, label)| label.clone()).collect();
-                let Some(choice) =
-                    dialog::choose(self.root, "Move entry", "Move the selected entry to", labels)
-                else {
+                let (title, label, done) = if row.in_recycle_bin {
+                    (
+                        "Restore entry",
+                        "Restore the selected entry to",
+                        "Entry restored.",
+                    )
+                } else {
+                    ("Move entry", "Move the selected entry to", "Entry moved.")
+                };
+                let Some(choice) = dialog::choose(self.root, title, label, labels) else {
                     return Ok(());
                 };
                 let (to, _) = targets.into_iter().nth(choice).ok_or(saving::FAILED)?;
-                (Change::MoveEntry { id: row.id, to }, "Entry moved.")
+                (Change::MoveEntry { id: row.id, to }, done)
             }
             _ => return Ok(()),
         };
@@ -3697,8 +4186,19 @@ impl Window {
             }
             bytes
         } else {
-            let field = if id == USER { "UserName" } else { "Password" };
-            Zeroizing::new(vault.resolve(row.id.clone(), field.into()).ok()?)
+            let field = match id {
+                USER => "UserName".to_owned(),
+                COPY_SITE => "URL".to_owned(),
+                COPY_VALUE => {
+                    let line = self.detail_row()?;
+                    let Some(field) = line.field else {
+                        return self.clipboard.copy(self.root, line.value.as_deref()?);
+                    };
+                    field
+                }
+                _ => "Password".to_owned(),
+            };
+            Zeroizing::new(vault.resolve(row.id.clone(), field).ok()?)
         };
         self.clipboard.copy(self.root, std::str::from_utf8(&value).ok()?)
     }
@@ -3716,9 +4216,30 @@ impl Window {
         self.custom.clear();
         self.stored_fields.clear();
         self.stored_tags.clear();
+        self.show_expiry(None);
         self.strength.set("");
         self.title.set("KeePassZero");
         self.upgrade = false;
+    }
+
+    /// Put a date in the editor. An unticked box offers a year from now, as on the Mac.
+    fn show_expiry(&mut self, expires: Option<i64>) {
+        let date = DateBox(self.expires.0);
+        self.expiry_blocked = !date.show(expires, unix_now() + 365 * 86_400);
+        self.stored_expiry = date.chosen();
+    }
+
+    /// The change for the date box, or `None` when it holds what it held at the start.
+    fn expiry_edit(&self) -> saving::Result<Option<EntryEdit>> {
+        let chosen = DateBox(self.expires.0).chosen();
+        if self.expiry_blocked || chosen == self.stored_expiry {
+            return Ok(None);
+        }
+        let expires_at = match chosen {
+            Some(minute) => Some(localtime::unix(minute).ok_or("Cannot use that expiry date.")?),
+            None => None,
+        };
+        Ok(Some(EntryEdit::SetExpiry { expires_at }))
     }
 
     fn begin_edit(&mut self, new: bool) -> saving::Result<()> {
@@ -3803,6 +4324,7 @@ impl Window {
         self.tags.set(&fields::tags_text(&self.stored_tags));
         self.tags.message(EM_SETMODIFY, 0, 0);
         self.show_custom(0);
+        self.show_expiry(entry.as_ref().and_then(|e| e.expires_at));
         self.layout();
         self.update_strength();
         self.status.set(if new {
@@ -3840,6 +4362,7 @@ impl Window {
             .ok_or("Cannot read the tags. Check the text and retry.")?;
         changes.extend(fields::tag_edit(&self.stored_tags, &tags)?);
         changes.extend(fields::custom_edits(&self.stored_fields, &self.custom)?);
+        changes.extend(self.expiry_edit()?);
         // The default user name a new entry starts with is stored with the first real change.
         if !changes.is_empty()
             && matches!(self.editing, Some(Target::New(_)))
@@ -3905,7 +4428,7 @@ impl Window {
             self.link.resume();
             return Err(saving::FAILED);
         }
-        self.watch = None;
+        self.parked = self.watch.take();
         self.drafting = draft_only;
         self.writing = Some(rx);
         self.layout();
@@ -3945,6 +4468,8 @@ impl Window {
         let drafting = std::mem::take(&mut self.drafting);
         let structural = self.structural.take();
         let recheck = self.recheck.take();
+        let parked = self.parked.take();
+        let notice = self.notice.take();
         let rekey = self.rekey.take();
         let hw_after = self.hw_after.take();
         self.pending_key = None;
@@ -4024,8 +4549,7 @@ impl Window {
                 } else {
                     Some(saved.selected.clone())
                 };
-                let group = self.selected_group().map(|g| g.id.clone());
-                let favorites = self.groups.index() == FAVORITES_LINE;
+                let place = self.place();
                 self.watch = self
                     .path
                     .clone()
@@ -4058,14 +4582,11 @@ impl Window {
                     old.lock();
                 }
                 self.hello_after_save(rekeyed);
-                if (saved.merged || structural.is_some() || browser) && !self.reload_groups() {
+                if !self.reload_groups() {
                     return;
                 }
-                if background && let Some(i) = self.folders.iter().position(|g| Some(&g.id) == group.as_ref())
-                {
-                    self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
-                } else if background && favorites {
-                    self.groups.message(LB_SETCURSEL, FAVORITES_LINE, 0);
+                if let Some(line) = place.line(&self.folders, &self.tag_lines) {
+                    self.groups.message(LB_SETCURSEL, line, 0);
                 }
                 self.layout();
                 self.refresh();
@@ -4076,8 +4597,10 @@ impl Window {
                 {
                     self.entries.message(LB_SETCURSEL, i, 0);
                     self.detail();
-                } else if copied && let Some(id) = &selection {
-                    // The search or the group chosen meanwhile hides the copy.
+                } else if (copied || !background)
+                    && let Some(id) = &selection
+                {
+                    // The search, the list or the group chosen hides the entry just saved.
                     self.go_to_entry(id);
                 } else if background && !opening {
                     // A removed selection must never silently switch the
@@ -4095,6 +4618,10 @@ impl Window {
                     message
                 } else {
                     "Saved. Cannot monitor changes. Reopen before editing again."
+                };
+                let text = &match notice {
+                    Some(notice) => format!("{notice} {text}"),
+                    None => text.to_owned(),
                 };
                 match self.weak_kdf.take() {
                     Some(warning) => self.status.set(&format!("{text} {warning}")),
@@ -4157,6 +4684,11 @@ impl Window {
             // A refused group or placement change holds no draft: the session
             // is unchanged, so say why and stay unlocked.
             Err(Failure::Unstaged(message)) if structural.is_some() && self.vault.is_some() => {
+                if [saving::NOT_UNDONE, saving::NOT_REDONE].contains(&message) {
+                    // The changed file is read next: keep the reason on screen.
+                    self.notice = Some(message);
+                }
+                self.watch = parked;
                 self.layout();
                 self.status.set(message);
             }
@@ -4165,9 +4697,15 @@ impl Window {
             Err(Failure::Unstaged(message))
                 if self.editing.is_some() && !drafting && self.vault.is_some() =>
             {
+                self.watch = parked;
                 self.layout();
                 self.status
                     .set(&format!("{message} Nothing was saved. Your edit is still open."));
+            }
+            // An undo that was refused after the window locked: there is no draft to lose.
+            Err(Failure::Unstaged(message)) if matches!(structural, Some(UNDONE | REDONE)) => {
+                self.finish_lock();
+                self.status.set(&format!("Locked. {message}"));
             }
             Err(Failure::Unstaged(message)) => self.unstaged(message),
         }
@@ -4380,7 +4918,16 @@ impl Window {
                 EXPORT if self.recovering => self.export_copy(),
                 FIND | GROUP => self.refresh(),
                 ENTRY => self.detail(),
-                USER | PASSWORD | CODE => {
+                DETAILS => self.detail_buttons(),
+                SHOW => self.toggle_shown(),
+                OPEN_SITE => self.open_website(),
+                UNDO | REDO if !self.recovering => {
+                    if let Err(message) = self.undo_command(id) {
+                        self.status.set(message);
+                    }
+                }
+                SORT..=SORT_REVERSED => self.sort_command(id),
+                USER | PASSWORD | CODE | COPY_SITE | COPY_VALUE => {
                     let copied = self.copy(id).is_some();
                     self.status.set(&if copied {
                         format!(
@@ -4463,9 +5010,18 @@ impl Window {
             let browsing = self.vault.is_some() && self.editing.is_none() && self.writing.is_none();
             match key {
                 VK_B if browsing => self.command(USER),
+                VK_C if browsing && msg.hwnd == self.details.0 => self.command(COPY_VALUE),
                 // In the search box Ctrl+C copies the text selected there.
                 VK_C if browsing && msg.hwnd != self.find.0 => self.command(PASSWORD),
                 VK_T if browsing => self.command(CODE),
+                VK_U if browsing && down(VK_SHIFT) => self.command(OPEN_SITE),
+                VK_U if browsing => self.command(COPY_SITE),
+                VK_R if browsing && down(VK_SHIFT) => self.command(SHOW),
+                // The search box undoes its own typing.
+                VK_Z if browsing && msg.hwnd != self.find.0 => {
+                    self.command(if down(VK_SHIFT) { REDO } else { UNDO })
+                }
+                VK_Y if browsing && msg.hwnd != self.find.0 => self.command(REDO),
                 VK_L => self.lock(),
                 VK_S if self.editing.is_some() => self.command(SAVE),
                 VK_G if self.editing.is_some() => self.command(GENERATE),
@@ -4502,6 +5058,11 @@ impl Window {
             });
         } else if key == VK_RETURN && msg.hwnd == self.recent.0 && self.vault.is_none() {
             self.command(RECENT);
+        } else if key == VK_RETURN && msg.hwnd == self.details.0 && self.vault.is_some() {
+            self.command(COPY_VALUE);
+        } else if key == VK_ESCAPE && self.editing.is_some() && DateBox(self.expires.0).open() {
+            // Escape closes the calendar first.
+            return false;
         } else if key == VK_ESCAPE {
             self.lock();
         } else {
@@ -4761,6 +5322,405 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    const FAVORITES_LINE: usize = 1;
+
+    /// The lines of a list, each on a line of its own.
+    fn list_text(list: Control) -> String {
+        let count = list.message(LB_GETCOUNT, 0, 0).max(0) as usize;
+        let mut lines = Vec::new();
+        for i in 0..count {
+            let length = list.message(LB_GETTEXTLEN, i, 0).max(0) as usize;
+            let mut buffer = vec![0u16; length + 1];
+            list.message(LB_GETTEXT, i, buffer.as_mut_ptr() as isize);
+            buffer.truncate(length);
+            lines.push(String::from_utf16_lossy(&buffer));
+        }
+        lines.join("\n")
+    }
+
+    fn detail_text(window: &Window) -> String {
+        list_text(window.details)
+    }
+
+    fn enabled(control: Control) -> bool {
+        // SAFETY: a query of a control of this thread.
+        unsafe { IsWindowEnabled(control.0) != 0 }
+    }
+
+    /// Whether a menu item can be chosen, and whether it is ticked.
+    fn item(window: &Window, id: usize) -> (bool, bool) {
+        // SAFETY: a query of this window's menu.
+        let state = unsafe { GetMenuState(GetMenu(window.root), id as u32, MF_BYCOMMAND) };
+        assert!(state != u32::MAX, "the menu has the item");
+        (state & MF_GRAYED == 0, state & MF_CHECKED != 0)
+    }
+
+    fn status(window: &Window) -> String {
+        window.status.input().map(|t| t.to_string()).unwrap_or_default()
+    }
+
+    /// Choose the line of the details list that starts with `label`.
+    fn choose_line(window: &mut Window, label: &str) -> Result<(), &'static str> {
+        let line = detail_text(window)
+            .lines()
+            .position(|l| l.starts_with(label))
+            .ok_or("no such line")?;
+        window.details.message(LB_SETCURSEL, line, 0);
+        window.command(DETAILS);
+        Ok(())
+    }
+
+    /// Add an entry through the save path and leave it chosen.
+    fn add_entry(window: &mut Window, fields: &[(&str, &str, bool)]) -> Result<String, Failed> {
+        let group = window.folders.first().ok_or("root")?.id.clone();
+        window.command(NEW);
+        window.editing = Some(Target::New(group));
+        let at = |name: &str| FIELDS.iter().position(|f| *f == name);
+        for (name, value, protected) in fields {
+            if let Some(i) = at(name) {
+                type_field(window, i, value)?;
+            } else {
+                window.custom.push(fields::Custom {
+                    name: (*name).into(),
+                    value: Some(Zeroizing::new((*value).into())),
+                    protected: *protected,
+                    from: None,
+                });
+            }
+        }
+        window.command(SAVE);
+        wait(window)?;
+        Ok(window
+            .rows
+            .get(window.entries.index())
+            .ok_or("the new entry is chosen")?
+            .id
+            .clone())
+    }
+
+    #[test]
+    fn native_details_show_and_hide_protected_values() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "details.kdbx")?;
+        assert!(!item(&w, SHOW).0 && !item(&w, UNDO).0 && !item(&w, OPEN_SITE).0);
+        wait(&mut w)?;
+        let long = "word ".repeat(60);
+        let id = add_entry(
+            &mut w,
+            &[
+                ("Title", "Shown", false),
+                ("UserName", "demo", false),
+                ("Password", "test-Pa55-value", true),
+                ("URL", "https://example.com/{S:Path}", false),
+                ("Notes", &format!("first line\nsecond line\n{long}"), false),
+                ("Path", "a", false),
+                ("Pin", "test-pin-1", true),
+            ],
+        )?;
+        let text = detail_text(&w);
+        for line in [
+            "Title: Shown",
+            "Username: demo",
+            "Password: ••••••••",
+            "Path: a",
+            "Pin: ••••••••",
+            "Notes: first line",
+            "second line",
+            "Created: ",
+        ] {
+            assert!(text.contains(line), "{line}");
+        }
+        assert!(!text.contains("test-"));
+        // A long note takes several lines, and every one of them is the note.
+        assert!(text.lines().filter(|l| l.contains("word word")).count() > 2);
+        // Show starts on the password, whatever line is chosen, and hides it again.
+        choose_line(&mut w, "Username: ")?;
+        assert_eq!(
+            w.show.input().as_deref().map(String::as_str),
+            Some("Show password")
+        );
+        w.command(SHOW);
+        assert!(detail_text(&w).contains("Password: test-Pa55-value"));
+        assert_eq!(
+            w.show.input().as_deref().map(String::as_str),
+            Some("Hide password")
+        );
+        w.command(SHOW);
+        assert!(!detail_text(&w).contains("test-"));
+        // A protected custom field, and a second one hides the first.
+        w.command(SHOW);
+        choose_line(&mut w, "Pin: ")?;
+        assert_eq!(w.show.input().as_deref().map(String::as_str), Some("Show value"));
+        w.command(SHOW);
+        assert!(detail_text(&w).contains("Pin: test-pin-1") && !detail_text(&w).contains("Pa55"));
+        w.command(COPY_VALUE);
+        assert!(status(&w).starts_with("Copied."));
+        // It stays over a resize, and goes after a while.
+        w.layout();
+        assert!(detail_text(&w).contains("test-pin-1"));
+        if let Some(shown) = w.shown.borrow_mut().as_mut() {
+            shown.since = Instant::now().checked_sub(REVEAL).ok_or("clock")?;
+        }
+        w.tick();
+        assert!(!detail_text(&w).contains("test-"));
+        // Another entry, the editor, a minimized window and a lock hide it too.
+        let other = w.rows.iter().position(|r| r.id != id).ok_or("another entry")?;
+        let mine = w.rows.iter().position(|r| r.id == id).ok_or("the entry")?;
+        let choose = |w: &mut Window, i| {
+            w.entries.message(LB_SETCURSEL, i, 0);
+            w.command(ENTRY);
+        };
+        w.command(SHOW);
+        assert!(detail_text(&w).contains("test-"));
+        choose(&mut w, other);
+        assert!(w.shown.borrow().is_none());
+        choose(&mut w, mine);
+        assert!(!detail_text(&w).contains("test-"));
+        w.command(SHOW);
+        w.command(EDIT);
+        assert!(w.shown.borrow().is_none() && !item(&w, SHOW).0);
+        w.command(SHOW);
+        assert!(w.shown.borrow().is_none(), "the editor is open");
+        w.command(DISCARD);
+        w.command(SHOW);
+        assert!(w.shown.borrow().is_some());
+        // SAFETY: this test's own window, which never takes the focus.
+        unsafe { ShowWindow(w.root, SW_SHOWMINNOACTIVE) };
+        w.layout();
+        assert!(w.shown.borrow().is_none());
+        // SAFETY: as above.
+        unsafe { ShowWindow(w.root, SW_HIDE) };
+        w.layout();
+        w.command(SHOW);
+        assert!(w.shown.borrow().is_some());
+        w.lock();
+        assert_locked(&w);
+        assert!(!item(&w, SHOW).0 && !item(&w, COPY_SITE).0);
+        Ok(())
+    }
+
+    #[test]
+    fn native_only_a_web_address_opens_and_references_are_followed() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "site.kdbx")?;
+        wait(&mut w)?;
+        let first = add_entry(
+            &mut w,
+            &[("Title", "A", false), ("URL", "https://example.com/a", false)],
+        )?;
+        assert!(item(&w, OPEN_SITE).0 && enabled(w.open_site));
+        w.command(OPEN_SITE);
+        assert_eq!(OPENED.take(), ["https://example.com/a"]);
+        assert_eq!(status(&w), "Opened in your browser.");
+        w.command(COPY_SITE);
+        assert!(status(&w).starts_with("Copied."));
+        add_entry(
+            &mut w,
+            &[
+                ("Title", "B", false),
+                ("URL", &format!("{{REF:A@I:{}}}", first.to_uppercase()), false),
+            ],
+        )?;
+        w.command(OPEN_SITE);
+        assert_eq!(OPENED.take(), ["https://example.com/a"]);
+        for address in ["file:///C:/Windows/notepad.exe", "example.com"] {
+            add_entry(&mut w, &[("Title", "C", false), ("URL", address, false)])?;
+            assert!(!item(&w, OPEN_SITE).0 && !enabled(w.open_site) && item(&w, COPY_SITE).0);
+            w.command(OPEN_SITE);
+            assert!(OPENED.take().is_empty() && status(&w).starts_with("Cannot open"));
+        }
+        w.lock();
+        w.command(OPEN_SITE);
+        assert!(OPENED.take().is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn native_an_expiry_date_is_set_kept_and_cleared() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "expiry.kdbx")?;
+        wait(&mut w)?;
+        let id = add_entry(&mut w, &[("Title", "Expiring", false)])?;
+        assert!(!detail_text(&w).contains("Expire"));
+        let stored = |w: &Window| -> Result<Option<i64>, Failed> {
+            Ok(w.vault.as_ref().ok_or("vault")?.entry(id.clone())?.expires_at)
+        };
+        let soon = unix_now() / 60 * 60 + 3 * 86_400;
+        for (at, word) in [(soon, "Expires: "), (soon - 9 * 86_400, "Expired: ")] {
+            w.command(EDIT);
+            assert!(DateBox(w.expires.0).show(Some(at), 0));
+            w.command(SAVE);
+            wait(&mut w)?;
+            assert_eq!(stored(&w)?, Some(at));
+            assert!(detail_text(&w).contains(&format!("{word}{}", localtime::text(at))));
+            // The list of such entries has it, whatever the search box holds.
+            w.groups.message(LB_SETCURSEL, 4, 0);
+            w.command(GROUP);
+            assert!(w.rows.iter().any(|r| r.id == id));
+        }
+        // An untouched date is no change, and another edit leaves it alone.
+        w.command(EDIT);
+        w.command(SAVE);
+        assert!(w.writing.is_none() && status(&w) == "No changes to save.");
+        type_field(&w, 1, "someone")?;
+        w.command(SAVE);
+        wait(&mut w)?;
+        assert_eq!(stored(&w)?, Some(soon - 9 * 86_400));
+        w.command(EDIT);
+        assert!(DateBox(w.expires.0).show(None, soon));
+        assert!(DateBox(w.expires.0).chosen().is_none());
+        w.command(SAVE);
+        wait(&mut w)?;
+        assert_eq!(stored(&w)?, None);
+        assert!(!detail_text(&w).contains("Expire"));
+        assert_eq!(w.rows.get(w.entries.index()).map(|r| &r.id), Some(&id));
+        // The dates of the editor do not stay behind in the next one.
+        w.command(NEW);
+        assert!(DateBox(w.expires.0).chosen().is_none());
+        w.lock();
+        assert_locked(&w);
+        Ok(())
+    }
+
+    #[test]
+    fn native_undo_and_redo_are_saved_and_refused_when_the_file_changed() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "undo.kdbx")?;
+        wait(&mut w)?;
+        let path = w.path.clone().ok_or("path")?;
+        let titles = || -> Result<Vec<String>, Failed> {
+            let vault = reopen(&path)?;
+            let rows = vault.entries(String::new(), kpz_ffi::SearchOptions::default())?;
+            Ok(rows.into_iter().filter_map(|r| r.title).collect())
+        };
+        let has = |title: &str| titles().map(|t| t.iter().any(|x| x == title));
+        assert!(!item(&w, UNDO).0 && !item(&w, REDO).0);
+        w.command(UNDO);
+        assert!(w.writing.is_none() && status(&w) == "There is nothing to undo.");
+        let entries = w.rows.len();
+        add_entry(&mut w, &[("Title", "Undo me", false), ("UserName", "u", false)])?;
+        assert!(has("Undo me")? && item(&w, UNDO).0 && !item(&w, REDO).0);
+        // One save is one step: the entry goes with its fields.
+        w.command(UNDO);
+        assert!(!item(&w, UNDO).0, "off while it saves");
+        wait(&mut w)?;
+        assert!(status(&w).starts_with(UNDONE), "{}", status(&w));
+        assert!(!has("Undo me")? && w.rows.len() == entries);
+        assert!(!item(&w, UNDO).0 && item(&w, REDO).0);
+        w.command(REDO);
+        wait(&mut w)?;
+        assert!(status(&w).starts_with(REDONE) && has("Undo me")?);
+        assert!(item(&w, UNDO).0 && !item(&w, REDO).0);
+        // Another program saves the file: nothing is undone, nothing is left behind, and the
+        // window goes on to read the file.
+        let other = reopen(&path)?;
+        let group = other.info()?.root_group_id;
+        other.apply(kpz_ffi::Command::AddEntry { group_id: group }, unix_now())?;
+        let bytes = other.save(kpz_ffi::SaveOptions::default(), None)?;
+        std::fs::write(&path, bytes)?;
+        let before = std::fs::read(&path)?;
+        w.command(UNDO);
+        wait(&mut w)?;
+        assert_eq!(status(&w), saving::NOT_UNDONE);
+        assert!(w.vault.is_some() && std::fs::read(&path)? == before);
+        let kept = std::fs::read_dir(dir.0.join("backups-undo.kdbx"))?
+            .flatten()
+            .any(|f| f.file_name().to_string_lossy().starts_with("pending-"));
+        assert!(!kept && has("Undo me")?);
+        tick_for(&mut w, 30, |w| {
+            w.writing.is_none() && status(w).len() > saving::NOT_UNDONE.len()
+        })?;
+        assert!(status(&w).starts_with(saving::NOT_UNDONE) && w.watch.is_some());
+        assert!(
+            w.rows
+                .iter()
+                .any(|r| r.title.is_none() || r.title.as_deref() == Some(""))
+        );
+        assert!(!item(&w, UNDO).0, "the merge starts afresh");
+        w.lock();
+        assert!(!item(&w, UNDO).0);
+        Ok(())
+    }
+
+    #[test]
+    fn native_entries_sort_and_the_lists_and_tags_pick() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "lists.kdbx")?;
+        wait(&mut w)?;
+        for (title, user) in [("Zed", "amy"), ("Éva", "bob"), ("eve", "Carl")] {
+            w.command(NEW);
+            type_field(&w, 0, title)?;
+            type_field(&w, 1, user)?;
+            w.tags.set(if title == "Zed" { "Sort; bank" } else { "Sort" });
+            w.command(SAVE);
+            wait(&mut w)?;
+        }
+        let tag = |w: &Window, name: &str| {
+            w.tag_lines
+                .iter()
+                .position(|t| t == name)
+                .map(|i| i + FIRST_GROUP + w.folders.len())
+                .ok_or("tag")
+        };
+        assert!(list_text(w.groups).contains("Tag: Sort"));
+        let line = tag(&w, "Sort")?;
+        w.groups.message(LB_SETCURSEL, line, 0);
+        w.command(GROUP);
+        let order = |w: &Window| list_text(w.entries).replace("   •   ", "/");
+        assert_eq!(order(&w), "Éva/bob\neve/Carl\nZed/amy");
+        assert!(item(&w, SORT).1 && !item(&w, SORT + 1).1);
+        // The chosen entry stays chosen when the order changes.
+        w.entries.message(LB_SETCURSEL, 2, 0);
+        w.command(SORT + 1);
+        assert_eq!(order(&w), "Zed/amy\nÉva/bob\neve/Carl");
+        assert_eq!(w.entries.index(), 0);
+        w.command(SORT_REVERSED);
+        assert_eq!(order(&w), "eve/Carl\nÉva/bob\nZed/amy");
+        assert!(item(&w, SORT + 1).1 && item(&w, SORT_REVERSED).1);
+        assert!(settings::current().sort == Sort::User && settings::current().sort_reversed);
+        w.command(SORT);
+        assert!(!settings::current().sort_reversed && order(&w).starts_with("Éva"));
+        // A new entry with such a list chosen is shown where it was saved.
+        let id = add_entry(&mut w, &[("Title", "Elsewhere", false)])?;
+        assert_eq!(
+            w.place(),
+            Place::Group(w.folders.first().ok_or("root")?.id.clone())
+        );
+        // Codes and passkeys: the fixture's lists, and nothing in the recycle bin.
+        for (line, place) in [(2, Place::Codes), (3, Place::Passkeys)] {
+            w.groups.message(LB_SETCURSEL, line, 0);
+            w.command(GROUP);
+            assert_eq!(w.place(), place);
+            assert!(
+                w.rows
+                    .iter()
+                    .all(|r| if line == 2 { r.has_otp } else { r.has_passkey })
+            );
+        }
+        // From the recycle bin the move command is a restore.
+        w.save_structure(Change::DeleteEntry { id: id.clone() }, "Deleted.", false)?;
+        wait(&mut w)?;
+        let label = |w: &Window| w.move_entry.input().map(|t| t.to_string()).unwrap_or_default();
+        let bin = w.folders.iter().position(|g| g.is_recycle_bin).ok_or("bin")?;
+        w.groups.message(LB_SETCURSEL, bin + FIRST_GROUP, 0);
+        w.command(GROUP);
+        assert_eq!(label(&w), "Restore entry…");
+        let answer = std::thread::spawn(|| {
+            let list = dialog::wait_open("Restore entry").unwrap_or(null_mut());
+            // SAFETY: messages to a dialog of this process.
+            unsafe {
+                SendMessageW(GetDlgItem(list, 1002), LB_SETCURSEL, 0, 0);
+                PostMessageW(list, WM_COMMAND, IDOK as usize, 0) != 0
+            }
+        });
+        w.command(MOVE_ENTRY);
+        assert!(answer.join().unwrap_or(false));
+        wait(&mut w)?;
+        assert!(status(&w).starts_with("Entry restored."), "{}", status(&w));
+        assert!(!w.vault.as_ref().ok_or("vault")?.entry(id)?.in_recycle_bin);
+        Ok(())
+    }
+
     fn has_store_item(window: &Window) -> bool {
         // SAFETY: the window and its menu belong to this thread.
         unsafe {
@@ -4864,7 +5824,7 @@ mod tests {
         let vault = window.vault.clone().ok_or("fixture failed")?;
         assert!(!window.rows.is_empty());
         assert!(window.rows.iter().any(|r| r.has_otp));
-        assert!(window.details.input().is_some_and(|s| !s.is_empty()));
+        assert!(detail_text(&window).contains("Title: "));
         window.find.set("no-match-unique-query");
         window.command(FIND);
         assert!(window.rows.is_empty());
@@ -4875,7 +5835,7 @@ mod tests {
         window.tick();
         assert!(vault.is_locked());
         assert!(window.rows.is_empty() && window.folders.is_empty());
-        assert!(window.details.input().is_some_and(|s| s.is_empty()));
+        assert!(window.details.message(LB_GETCOUNT, 0, 0) == 0);
         assert!(window.entries.message(LB_GETCOUNT, 0, 0) == 0);
         assert!(window.groups.message(LB_GETCOUNT, 0, 0) == 0);
         Ok(())
@@ -4917,12 +5877,14 @@ mod tests {
 
     fn assert_locked(window: &Window) {
         assert!(window.vault.is_none() && window.editing.is_none() && window.identity.is_none());
-        assert!(window.rows.is_empty() && window.folders.is_empty());
+        assert!(window.rows.is_empty() && window.folders.is_empty() && window.tag_lines.is_empty());
+        assert!(window.details.message(LB_GETCOUNT, 0, 0) == 0);
+        assert!(window.shown.borrow().is_none() && window.detail_rows.borrow().is_empty());
         for control in window
             .fields
             .iter()
             .map(|(_, c)| *c)
-            .chain([window.find, window.pass, window.details])
+            .chain([window.find, window.pass])
         {
             assert!(control.input().is_some_and(|t| t.is_empty()));
         }
@@ -5726,7 +6688,7 @@ mod tests {
         window.command(SAVE);
         wait(&mut window)?;
         let id = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
-        let shown = text(window.details);
+        let shown = detail_text(&window);
         assert!(shown.contains("Tags: work; bank"), "{shown}");
         // Editing again lists both fields; the protected value is not shown.
         window.command(EDIT);
@@ -6505,6 +7467,7 @@ mod tests {
             window.generate,
             notes,
             window.tags,
+            window.expires,
             window.cf_list,
             window.cf_add,
             window.cf_edit,
@@ -6632,6 +7595,20 @@ mod tests {
         window.hw_check.set_checked(false);
         window.hello_offer = true;
         check(&window, "locked with Windows Hello");
+        // An entry with a one-time code: its line takes room from the details, and gives it back.
+        let mut coded = window_on(&dir, "gen_k41_chacha20_argon2id_pw_otp_refs.kdbx", "coded.kdbx")?;
+        coded.command(CANCEL);
+        coded.pass.set("fixturepass");
+        coded.command(UNLOCK);
+        wait(&mut coded)?;
+        for has_code in [true, false] {
+            let at = coded.rows.iter().position(|r| r.has_otp == has_code);
+            coded.entries.message(LB_SETCURSEL, at.ok_or("fixture entry")?, 0);
+            coded.command(ENTRY);
+            assert_eq!(coded.has_code.get(), has_code);
+            assert_eq!(coded.code_line.input().is_some_and(|t| !t.is_empty()), has_code);
+            check(&coded, if has_code { "with a code" } else { "without a code" });
+        }
         Ok(())
     }
 
