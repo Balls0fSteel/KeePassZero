@@ -43,7 +43,22 @@ internal class DatabaseSession(
     private val parts: SessionParts,
     /** When the user last typed the credentials; quick unlock expires from here. */
     val fullUnlockAt: Long,
+    keyFile: Uri?,
+    knowsKeyFile: Boolean = true,
 ) : Session {
+    @Volatile
+    override var keyFile = keyFile
+        private set
+
+    @Volatile
+    override var knowsKeyFile = knowsKeyFile
+        private set
+
+    override fun usesKeyFile(file: Uri?) {
+        keyFile = file
+        knowsKeyFile = true
+    }
+
     private val vault: Vault = opened.vault
     private val id = database.id
 

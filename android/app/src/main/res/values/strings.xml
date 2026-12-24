@@ -74,6 +74,9 @@
     <string name="key_file_saving">Saving and checking the file…</string>
     <string name="key_file_made">The new key file is saved and checked. Without this file the database cannot be opened. Keep a copy of it apart from the database.</string>
     <string name="key_file_refused">This key file cannot be read or cannot be used. A database is no key file, because every save changes it. Choose another file.</string>
+    <string name="no_key_file_title">Without a key file?</string>
+    <string name="no_key_file_text">The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise the new password alone will open the database.</string>
+    <string name="no_key_file_go_on">Go on without</string>
     <string name="key_file_not_made">The key file could not be saved and checked, so it is not used. Try another place.</string>
     <string name="choose_place">Choose where to save</string>
     <string name="new_database_hint">The database is encrypted with ChaCha20 and Argon2id.</string>

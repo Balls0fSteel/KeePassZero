@@ -92,8 +92,10 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
         val typed = password.text.takeIf { it.isNotEmpty() }?.let(::utf8)
         val file = keyFile
         run({ unlock(allowUnusualCost = true) }) {
-            app.core.recents.setKeyFile(database.id, file.takeIf { remembers })
-            app.core.sessions.unlock(database, UnlockInput(typed, file, allowUnusualCost))
+            val outcome = app.core.sessions.unlock(database, UnlockInput(typed, file, allowUnusualCost))
+            // A wrong choice must not replace the one that is known to work.
+            if (outcome is UnlockOutcome.Opened) app.core.recents.setKeyFile(database.id, file.takeIf { remembers })
+            outcome
         }
     }
 

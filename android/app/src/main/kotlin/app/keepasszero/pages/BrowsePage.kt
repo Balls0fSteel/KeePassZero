@@ -27,6 +27,7 @@ import app.keepasszero.ui.Words
 import app.keepasszero.ui.mergeWords
 import app.keepasszero.ui.words
 import app.keepasszero.ui.writeFile
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -148,7 +149,8 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
     fun merge(from: Uri) {
         if (refreshing) return
         refreshing = true
-        scope.launch {
+        // Not this page's scope: the result counts also after the user has left it.
+        app.viewModelScope.launch {
             try {
                 app.note = session.merge(from).words()
             } catch (e: StorageException) {

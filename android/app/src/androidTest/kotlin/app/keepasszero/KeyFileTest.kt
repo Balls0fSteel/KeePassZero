@@ -81,8 +81,23 @@ class KeyFileTest {
         find(field(R.string.master_password))
         // The name comes a moment after the page, while the keyboard opens.
         scrollTo(By.text(key.name))
+
+        // A failed try without it does not make the app forget it.
+        scrollAndTap(By.desc(text(R.string.key_file_remove)))
+        unlock("a guess")
+        find(By.text(text(R.string.failure_wrong_credentials)), Phone.LONG)
+        assertEquals(key.name, Core.recents.items.value.first().keyFile?.lastPathSegment)
+        choosing(key) { scrollAndTap(By.text(text(R.string.key_file))) }
+
+        // Not remembered, it is still where the next change starts.
+        scrollAndTap(By.text(text(R.string.key_file_remember)))
         unlock("better one")
         find(By.res("entries"), Phone.LONG)
+        assertEquals(null, Core.recents.items.value.first().keyFile)
+        press(R.string.more)
+        scrollAndTap(By.text(text(R.string.database_settings)))
+        scrollAndTap(By.text(text(R.string.change_key)))
+        find(By.text(key.name))
         Unit
     }
 

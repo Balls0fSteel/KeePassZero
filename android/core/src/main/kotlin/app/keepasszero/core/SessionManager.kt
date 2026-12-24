@@ -58,7 +58,7 @@ internal class SessionManager(
             if (input.allowUnusualCost) costs.approveAsked(database.id)
             val credentials = readCredentials(input, attempt)
             try {
-                open(database, attempt, System.currentTimeMillis()) { Vault.open(it, credentials, attempt.token) }
+                open(database, attempt, System.currentTimeMillis(), input.keyFile) { Vault.open(it, credentials, attempt.token) }
             } finally {
                 credentials.wipe()
             }
@@ -70,7 +70,7 @@ internal class SessionManager(
         val typedAt = quickUnlock.typedAt(database.id)
         val outcome = attempt(database, quick) { attempt ->
             if (allowUnusualCost) costs.approveAsked(database.id)
-            open(database, attempt, typedAt) { Vault.openWithQuickUnlock(it, quick, attempt.token) }
+            open(database, attempt, typedAt, database.keyFile, database.keyFile != null) { Vault.openWithQuickUnlock(it, quick, attempt.token) }
         }
         // The credentials changed since: only typing the new ones helps.
         if (outcome is UnlockOutcome.Failed && outcome.reason == Failure.WRONG_CREDENTIALS) {
@@ -100,7 +100,7 @@ internal class SessionManager(
             val before = copies.unsaved(database.id).map { it.file }
             val session = DatabaseSession(
                 database, OpenedFile(vault, sha256(ByteArray(0)), null, emptyList(), recovered = true, hold = null),
-                filesOf(database.id), parts, System.currentTimeMillis(),
+                filesOf(database.id), parts, System.currentTimeMillis(), input.keyFile,
             )
             val saved = session.saveNew()
             if (saved is SaveOutcome.Kept) {
@@ -133,11 +133,12 @@ internal class SessionManager(
     }
 
     private suspend fun open(
-        database: DatabaseRef, attempt: Attempt, typedAt: Long, opener: (ByteArray) -> Vault,
+        database: DatabaseRef, attempt: Attempt, typedAt: Long, keyFile: Uri?, knowsKeyFile: Boolean = true,
+        opener: (ByteArray) -> Vault,
     ): Pair<DatabaseSession, Boolean> {
         val file = documents.readSettled(database.uri, attempt.signal)
         val opened = CopyOpener(file, copies, database.id, { costs.check(database.id, it) }, opener).run()
-        val session = DatabaseSession(database, opened, filesOf(database.id), parts, typedAt)
+        val session = DatabaseSession(database, opened, filesOf(database.id), parts, typedAt, keyFile, knowsKeyFile)
         if (opened.hold == null && opened.own == null) {
             // A good copy of what is there now, for when a later write by anyone breaks it.
             runCatching { copies.backUp(database.id, file) }

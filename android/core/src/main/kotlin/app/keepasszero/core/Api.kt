@@ -147,6 +147,15 @@ interface Session {
     val revision: StateFlow<Long>
     val saveState: StateFlow<SaveState>
 
+    /** The key file this database opens with, also when it is not remembered. See [knowsKeyFile]. */
+    val keyFile: Uri?
+
+    /** False after a quick unlock without a remembered key file: there may be one. */
+    val knowsKeyFile: Boolean
+
+    /** The master key was changed to one with [file], or without a key file. */
+    fun usesKeyFile(file: Uri?)
+
     /** The user agreed to convert a KDBX 3.1 file. */
     var allowUpgrade: Boolean
 

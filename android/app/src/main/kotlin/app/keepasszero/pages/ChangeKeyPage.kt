@@ -48,7 +48,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     private val password = TextFieldState()
     private val repeat = TextFieldState()
-    private val keyFile = KeyFileChoice(app, scope, app.asListed(session.database).keyFile)
+    private val keyFile = KeyFileChoice(app, scope, session.keyFile)
     private var working by mutableStateOf(false)
 
     override fun close() {
@@ -58,12 +58,17 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     }
 
     private var asksUpgrade by mutableStateOf(false)
+    private var asksKeyFile by mutableStateOf(false)
 
     /** Whoever changes the key must learn whether the file has it; [SAVE_WAIT_MS] at most. */
     override val interceptsBack get() = changing
     private var changing by mutableStateOf(false)
 
-    private fun save(context: Context) {
+    private fun save(context: Context, withoutKeyFile: Boolean = false) {
+        if (keyFile.file == null && !session.knowsKeyFile && !withoutKeyFile) {
+            asksKeyFile = true
+            return
+        }
         working = true
         scope.launch {
             // Asked first: refused later, the key would be changed here and not in the file.
@@ -89,7 +94,9 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
                 typed?.fill(0)
                 key?.fill(0)
                 if (done) {
-                    app.core.recents.setKeyFile(session.database.id, file)
+                    // The same file stays remembered, or not, as the user chose.
+                    if (file != session.keyFile || !session.knowsKeyFile) app.core.recents.setKeyFile(session.database.id, file)
+                    session.usesKeyFile(file)
                     // Its stored material opens the old key only.
                     app.core.quickUnlock.disable(session.database.id)
                 }
@@ -118,8 +125,14 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
                 { asksUpgrade = false }, dismiss = stringResource(R.string.not_now),
             ) {
                 session.allowUpgrade = true
-                save(context)
+                save(context, withoutKeyFile = true)
             }
+        }
+        if (asksKeyFile) {
+            ConfirmDialog(
+                stringResource(R.string.no_key_file_title), stringResource(R.string.no_key_file_text), stringResource(R.string.no_key_file_go_on),
+                { asksKeyFile = false },
+            ) { save(context, withoutKeyFile = true) }
         }
         val same = password.text.contentEquals(repeat.text)
         FormFrame(stringResource(R.string.change_key), app::back) {

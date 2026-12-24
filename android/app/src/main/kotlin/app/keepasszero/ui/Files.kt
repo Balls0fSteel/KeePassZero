@@ -11,6 +11,9 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import androidx.compose.runtime.Composable
 import app.keepasszero.AppModel
 import app.keepasszero.R
@@ -18,7 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.FileOutputStream
-import java.io.IOException
 
 /** Lets the user pick any file; the result comes to [onPicked]. */
 @Composable
@@ -123,9 +125,10 @@ suspend fun writeFile(context: Context, uri: Uri, bytes: ByteArray): Boolean = w
         out.use {
             it.write(bytes)
             try {
-                (it as? FileOutputStream)?.fd?.sync()
-            } catch (_: IOException) {
-                // A pipe to another app cannot be synced.
+                (it as? FileOutputStream)?.fd?.let(Os::fsync)
+            } catch (e: ErrnoException) {
+                // A pipe to another app cannot be synced. A full or broken disk is an error.
+                if (e.errno !in NO_SYNC) throw e
             }
         }
         true
@@ -134,6 +137,8 @@ suspend fun writeFile(context: Context, uri: Uri, bytes: ByteArray): Boolean = w
         false
     }
 }
+
+private val NO_SYNC = setOf(OsConstants.EINVAL, OsConstants.ENOTSUP, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)
 
 enum class NewFile { SAVED, NOT_EMPTY, FAILED }
 
