@@ -492,3 +492,46 @@ fn keepassxc_and_we_agree_on_one_time_codes_and_references() {
     let shown = xc_out(&["show", "-q", "-a", "UserName", "-a", "Password", s(&db), "Ref"]);
     assert_eq!(shown.lines().collect::<Vec<_>>(), ["target-user", "target-pass"]);
 }
+
+/// A CSV file KeePassXC exports comes in whole: folders, codes, quotes, line breaks, tags of
+/// our own aside. The entries keep the password, address, notes and code.
+#[test]
+fn a_csv_export_of_keepassxc_can_be_imported() {
+    if !have_keepassxc() {
+        return;
+    }
+    let dir = TempDir::new();
+    let from = dir.path("from.kdbx");
+    kpz(
+        &[
+            "create",
+            s(&from),
+            "--password-stdin",
+            "--kdf",
+            "aes:1000",
+            "--script",
+        ],
+        "add-group\t/\tWork\nadd-entry\tWork\tMail\n\
+         set\tWork/Mail\tUserName\tann\nset-protected\tWork/Mail\tPassword\ta\"b,c\\\\d;é\n\
+         set\tWork/Mail\tURL\thttps://mail.example\nset\tWork/Mail\tNotes\tone\\ntwo\n\
+         set-protected\tWork/Mail\totp\totpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=30&digits=6\n",
+    );
+    let csv = dir.path("xc.csv");
+    std::fs::write(&csv, xc_out(&["export", "-q", "-f", "csv", s(&from)])).unwrap();
+    let to = dir.path("to.kdbx");
+    kpz(&["create", s(&to), "--password-stdin", "--kdf", "aes:1000"], "");
+    let out = kpz(&["import", s(&to), s(&csv), "--password-stdin"], "");
+    assert_eq!(out, "imported\t1\talready here\t0\tcodes\t1\n");
+    let listed = kpz(&["search", s(&to), "Mail", "--password-stdin"], "");
+    assert!(listed.contains("Database/Imported/Work\tMail"), "{listed}");
+    let entry = "Imported/Work/Mail";
+    for field in ["UserName", "Password", "URL", "Notes"] {
+        assert_eq!(
+            kpz_field(&to, entry, field),
+            kpz_field(&from, "Work/Mail", field),
+            "{field}"
+        );
+    }
+    let code = |db: &Path, e: &str| kpz(&["totp", s(db), e, "--at", "1700000000", "--password-stdin"], "");
+    assert_eq!(code(&to, entry), code(&from, "Work/Mail"));
+}

@@ -1,12 +1,12 @@
 //! The M3 commands: search, one-time codes, generator and strength estimate.
 
-use std::io::BufRead;
+use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 use kpz_core::generator::{CharsetProfile, PassphraseProfile, Profile, generate};
 use kpz_core::search::SearchOptions;
 use kpz_core::strength::estimate;
-use kpz_core::{Timestamp, Vault};
+use kpz_core::{Expiry, Timestamp, Vault};
 use zeroize::Zeroizing;
 
 use crate::Args;
@@ -17,8 +17,78 @@ pub(crate) fn run(args: &Args, bytes: &[u8]) -> ExitCode {
     match args.command.as_str() {
         "search" => with_vault(args, bytes, |v| search(v, target, args.protected)),
         "totp" => with_vault(args, bytes, |v| totp(v, target, args.at)),
+        "report" => with_vault(args, bytes, report),
+        "export" => with_vault(args, bytes, |v| export(v, args.other.as_deref())),
         _ => ExitCode::from(1),
     }
+}
+
+/// How early `report` mentions an expiry.
+const SOON_DAYS: u32 = 30;
+
+/// One line per finding: `<uuid>\t<problems>\t<group path>\t<title>`, weakest first, then
+/// `checked\t<count>`. Entries that share a password carry the same `reused:<number>`.
+fn report(vault: &Vault) -> ExitCode {
+    let Ok(report) = vault.health(crate::write::now(), SOON_DAYS) else {
+        eprintln!("kpz: cannot check the passwords");
+        return ExitCode::from(5);
+    };
+    let all = vault.entries(false);
+    let line = |id: &kpz_core::Uuid, what: &str| {
+        if let Some(i) = all.iter().find(|i| i.entry.id() == *id) {
+            let title = i.entry.plain("Title").unwrap_or("");
+            println!(
+                "{id}\t{what}\t{}\t{}",
+                Esc::line(&i.path.join("/")),
+                Esc::line(title)
+            );
+        }
+    };
+    for item in &report.items {
+        let mut what = Vec::new();
+        if item.weak.is_some() {
+            what.push("weak".to_owned());
+        }
+        if let Some(g) = item.reuse_group {
+            what.push(format!("reused:{}", g + 1));
+        }
+        match item.expiry {
+            Some(Expiry::Expired) => what.push("expired".to_owned()),
+            Some(Expiry::Soon) => what.push("expires-soon".to_owned()),
+            None => {}
+        }
+        line(&item.entry, &what.join(","));
+    }
+    for id in &report.excluded {
+        line(id, "not-checked");
+    }
+    println!("checked\t{}", report.checked);
+    ExitCode::SUCCESS
+}
+
+/// Write every entry as CSV to a new file only this user can read.
+fn export(vault: &Vault, path: Option<&std::path::Path>) -> ExitCode {
+    let Some(path) = path else {
+        return ExitCode::from(1);
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let Ok(mut file) = options.open(path) else {
+        eprintln!("kpz: cannot create the file (export does not overwrite)");
+        return ExitCode::from(5);
+    };
+    let csv = vault.export_csv();
+    if file.write_all(&csv).and_then(|()| file.sync_all()).is_err() {
+        drop(file);
+        // Half a list of passwords is of no use to anyone but a thief.
+        let _ = std::fs::remove_file(path);
+        eprintln!("kpz: cannot write the file");
+        return ExitCode::from(5);
+    }
+    eprintln!("kpz: the file is NOT encrypted; delete it when you are done");
+    ExitCode::SUCCESS
 }
 
 pub(crate) fn run_without_file(args: &Args) -> ExitCode {

@@ -1023,7 +1023,7 @@ pub fn key_text(settings: &OtpSettings) -> SecretString {
 }
 
 /// Any field of any one-time-code convention, settings included.
-fn is_otp_field(name: &str) -> bool {
+pub(crate) fn is_otp_field(name: &str) -> bool {
     name == F_OTP
         || name == F_SEED
         || name == F_SETTINGS

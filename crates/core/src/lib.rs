@@ -10,6 +10,8 @@
 #![forbid(unsafe_code)]
 
 pub mod generator;
+pub mod health;
+pub mod import;
 pub mod kdf_floor;
 pub mod model;
 pub mod otp;
@@ -27,6 +29,7 @@ mod xmlutil;
 
 mod dbdata;
 mod edit;
+mod fingerprint;
 mod history;
 mod merge;
 mod save;
@@ -43,6 +46,8 @@ mod tests;
 
 pub use edit::{Deletion, EntryChange, MAX_ICON_ID, NewDatabase};
 pub use generator::Profile;
+pub use health::{Expiry, HealthItem, HealthReport, Weak};
+pub use import::{ImportError, ImportFile, ImportFormat, ImportSummary, LeftOut};
 pub use merge::MergeReport;
 pub use model::{Attachment, Entry, Field, Group, Meta};
 pub use otp::{OtpCode, OtpSettings, OtpTarget};

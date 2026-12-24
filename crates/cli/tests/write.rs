@@ -316,3 +316,54 @@ fn new_uuids_print_only_after_a_save() {
     );
     assert!(text(&out.stdout).starts_with("group\t"));
 }
+
+#[test]
+fn import_report_and_export() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let csv = dir.path("in.csv");
+    std::fs::write(
+        &csv,
+        "name,url,username,password\nShop,https://shop.example,ann,pw-one\nBank,,bob,\"vK7#qLz9!m,Wx2$RtB4\"\n",
+    )
+    .unwrap();
+    let import = || {
+        kpz(
+            &["import", s(&db), s(&csv), "--password-stdin"],
+            &format!("{PW}\n"),
+        )
+    };
+    let out = import();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "imported\t2\talready here\t0\tcodes\t0\n");
+    // The second time nothing is new, and the file does not change.
+    let before = std::fs::read(&db).unwrap();
+    assert_eq!(text(&import().stdout), "imported\t0\talready here\t2\tcodes\t0\n");
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+
+    let out = kpz(&["report", s(&db), "--password-stdin"], &format!("{PW}\n"));
+    let report = text(&out.stdout);
+    assert_eq!(report.matches("weak,reused:1").count(), 2, "{report}");
+    assert!(report.ends_with("checked\t3\n"));
+    assert!(!report.contains("pw-one"));
+
+    let to = dir.path("out.csv");
+    let export = || {
+        kpz(
+            &["export", s(&db), s(&to), "--password-stdin"],
+            &format!("{PW}\n"),
+        )
+    };
+    assert!(export().status.success());
+    let written = std::fs::read_to_string(&to).unwrap();
+    assert!(written.contains("\"Database/Imported\",\"Bank\",\"bob\",\"vK7#qLz9!m,Wx2$RtB4\""));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&to).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert!(!export().status.success(), "export must not overwrite");
+}

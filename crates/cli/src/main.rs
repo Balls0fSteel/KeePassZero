@@ -11,6 +11,9 @@
 //! kpz verify <file>                        open, save in memory, check it reads back
 //! kpz search <file> <query> [--protected]  matching entries
 //! kpz totp   <file> <entry> [--at <unix>]  the entry's one-time code
+//! kpz report <file>                        weak, reused and expired passwords
+//! kpz import <file> <export>               add entries from another program's export
+//! kpz export <file> <new.csv>              all entries as CSV, NOT encrypted
 //! kpz generate [--length n | --words n] ...   a new password
 //! kpz strength                             estimate a password read from stdin
 //! ```
@@ -57,6 +60,10 @@ const USAGE: &str = "usage:
   kpz verify <file> [credentials]
   kpz search <file> <query> [--protected] [credentials]   (`--` before a query starting with -)
   kpz totp   <file> <entry> [--at <unix seconds>] [credentials]
+  kpz report <file> [credentials]
+  kpz import <file> <export-file> [--duplicates] [credentials] [save options]
+               CSV, Bitwarden JSON or 1Password 1PUX
+  kpz export <file> <new-file.csv> [credentials]          NOT encrypted
   kpz generate [--length n] [--no-lower] [--no-upper] [--no-digits] [--no-symbols]
                [--no-lookalikes] [--each-class] | --words n [--separator s]
   kpz strength                 reads one password line from stdin
@@ -105,7 +112,7 @@ pub(crate) struct Args {
     pub password_stdin: bool,
     pub no_password: bool,
     pub key_file: Option<PathBuf>,
-    /// `merge`: the other database.
+    /// `merge`: the other database. `import`: the file to read. `export`: the file to make.
     pub other: Option<PathBuf>,
     pub new_key_file: Option<PathBuf>,
     pub new_no_password: bool,
@@ -119,6 +126,8 @@ pub(crate) struct Args {
     pub script: bool,
     /// `search`: also match protected values.
     pub protected: bool,
+    /// `import`: also add entries the database already has.
+    pub duplicates: bool,
     /// `totp`: the time instead of the clock.
     pub at: Option<i64>,
     /// `generate`.
@@ -206,6 +215,7 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
                         .ok_or("--cipher needs a value")?,
                 );
             }
+            "--duplicates" => args.duplicates = true,
             "--protected" => args.protected = true,
             "--at" => {
                 args.at = Some(
@@ -254,8 +264,10 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         return Ok(Some(args));
     }
     args.file = PathBuf::from(pos.next().ok_or("missing file")?);
-    if args.command == "merge" {
-        args.other = Some(PathBuf::from(pos.next().ok_or("merge needs the other file")?));
+    if matches!(args.command.as_str(), "merge" | "import" | "export") {
+        args.other = Some(PathBuf::from(
+            pos.next().ok_or("merge, import and export need the other file")?,
+        ));
     } else {
         args.target = match pos.next() {
             Some(t) => Some(t.into_string().map_err(|_| "the entry must be valid UTF-8")?),
@@ -272,8 +284,10 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         "show" => {}
         "search" | "totp" if args.target.is_none() => return Err("search and totp need a query or an entry"),
         "search" | "totp" => {}
-        "create" | "edit" | "passwd" | "verify" if args.target.is_some() => return Err("too many arguments"),
-        "create" | "edit" | "passwd" | "verify" | "merge" => {}
+        "create" | "edit" | "passwd" | "verify" | "report" if args.target.is_some() => {
+            return Err("too many arguments");
+        }
+        "create" | "edit" | "passwd" | "verify" | "merge" | "report" | "import" | "export" => {}
         _ => return Err("unknown command"),
     }
     if args.no_password && args.password_stdin {
@@ -423,7 +437,7 @@ fn main() -> ExitCode {
     }
     if matches!(
         args.command.as_str(),
-        "create" | "edit" | "merge" | "passwd" | "verify"
+        "create" | "edit" | "merge" | "passwd" | "verify" | "import"
     ) {
         return write::run(&args);
     }
@@ -436,7 +450,7 @@ fn main() -> ExitCode {
         }
     };
     match args.command.as_str() {
-        "search" | "totp" => services::run(&args, &bytes),
+        "search" | "totp" | "report" | "export" => services::run(&args, &bytes),
         _ => commands::run(&args, &bytes),
     }
 }

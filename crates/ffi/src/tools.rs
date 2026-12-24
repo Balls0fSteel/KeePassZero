@@ -261,6 +261,33 @@ pub struct StrengthEstimate {
     pub weaknesses: Vec<Weakness>,
 }
 
+impl From<strength::Rating> for StrengthRating {
+    fn from(r: strength::Rating) -> Self {
+        match r {
+            strength::Rating::VeryWeak => StrengthRating::VeryWeak,
+            strength::Rating::Weak => StrengthRating::Weak,
+            strength::Rating::Fair => StrengthRating::Fair,
+            strength::Rating::Strong => StrengthRating::Strong,
+            strength::Rating::VeryStrong => StrengthRating::VeryStrong,
+        }
+    }
+}
+
+impl From<strength::Weakness> for Weakness {
+    fn from(w: strength::Weakness) -> Self {
+        match w {
+            strength::Weakness::Short => Weakness::Short,
+            strength::Weakness::CommonPassword => Weakness::CommonPassword,
+            strength::Weakness::DictionaryWord => Weakness::DictionaryWord,
+            strength::Weakness::Repeats => Weakness::Repeats,
+            strength::Weakness::Sequence => Weakness::Sequence,
+            strength::Weakness::KeyboardWalk => Weakness::KeyboardWalk,
+            strength::Weakness::Date => Weakness::Date,
+            strength::Weakness::FewCharacterClasses => Weakness::FewCharacterClasses,
+        }
+    }
+}
+
 /// Estimate the strength of `password` (UTF-8 bytes; anything else is read with U+FFFD
 /// for the bad sequences). We estimate and say so; we do not forbid.
 #[uniffi::export]
@@ -277,27 +304,8 @@ pub fn estimate_strength(password: SecretBytes) -> StrengthEstimate {
     let s = strength::estimate(text);
     StrengthEstimate {
         bits: s.bits,
-        rating: match s.rating {
-            strength::Rating::VeryWeak => StrengthRating::VeryWeak,
-            strength::Rating::Weak => StrengthRating::Weak,
-            strength::Rating::Fair => StrengthRating::Fair,
-            strength::Rating::Strong => StrengthRating::Strong,
-            strength::Rating::VeryStrong => StrengthRating::VeryStrong,
-        },
-        weaknesses: s
-            .weaknesses
-            .iter()
-            .map(|w| match w {
-                strength::Weakness::Short => Weakness::Short,
-                strength::Weakness::CommonPassword => Weakness::CommonPassword,
-                strength::Weakness::DictionaryWord => Weakness::DictionaryWord,
-                strength::Weakness::Repeats => Weakness::Repeats,
-                strength::Weakness::Sequence => Weakness::Sequence,
-                strength::Weakness::KeyboardWalk => Weakness::KeyboardWalk,
-                strength::Weakness::Date => Weakness::Date,
-                strength::Weakness::FewCharacterClasses => Weakness::FewCharacterClasses,
-            })
-            .collect(),
+        rating: s.rating.into(),
+        weaknesses: s.weaknesses.iter().map(|w| (*w).into()).collect(),
     }
 }
 

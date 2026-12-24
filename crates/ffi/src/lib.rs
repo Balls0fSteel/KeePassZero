@@ -67,12 +67,14 @@ mod command;
 #[cfg(feature = "desktop-edit")]
 pub mod desktop;
 mod error;
+mod health;
 mod hwkey;
 mod locked;
 mod quick;
 mod records;
 mod secret;
 mod tools;
+mod transfer;
 mod undo;
 mod vault;
 
@@ -82,6 +84,7 @@ pub use browser::{
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};
 pub use error::VaultError;
+pub use health::{HealthItem, HealthReport, PasswordExpiry};
 pub use hwkey::{HardwareKey, HardwareKeyError, HidReports, YubiKeyOtp};
 /// The wiping containers secrets cross the FFI in (see the `secret` module).
 pub use kpz_kdbx::secret::{SecretBytes, SecretString};
@@ -100,6 +103,7 @@ pub use tools::{
     one_time_code_link, one_time_code_preview, one_time_code_setup, profile_entropy, quick_unlock_skips_kdf,
     read_one_time_code,
 };
+pub use transfer::{ImportError, ImportFile, ImportFormat, ImportSummary};
 pub use vault::Vault;
 
 uniffi::setup_scaffolding!();

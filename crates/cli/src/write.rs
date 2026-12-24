@@ -29,6 +29,7 @@ pub(crate) fn run(args: &Args) -> ExitCode {
         "create" => create(args),
         "edit" => edit(args),
         "merge" => merge(args),
+        "import" => import(args),
         "passwd" => passwd(args),
         "verify" => verify(args),
         _ => Err(Failure::usage()),
@@ -105,7 +106,7 @@ impl From<StoreError> for Failure {
     }
 }
 
-fn now() -> Timestamp {
+pub(crate) fn now() -> Timestamp {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
@@ -512,6 +513,40 @@ fn merge(args: &Args) -> Result<(), Failure> {
         return Ok(());
     }
     save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
+}
+
+/// Add the entries of another program's export in a new group "Imported".
+fn import(args: &Args) -> Result<(), Failure> {
+    let path = args.other.as_ref().ok_or_else(Failure::usage)?;
+    let bytes = crate::bounded(path, kpz_core::import::MAX_IMPORT_BYTES as u64)
+        .map(Zeroizing::new)
+        .map_err(|_| Failure::other("cannot read the export file, or it is too large"))?;
+    let file = kpz_core::ImportFile::read(&bytes).map_err(|e| Failure::other(e.to_string()))?;
+    let (loaded, key, mut vault, _) = load(args)?;
+    let now = now();
+    let failed = |e: kpz_core::EditError| Failure::other(e.to_string());
+    let s = vault.import_summary(&file, now).map_err(failed)?;
+    let skip = !args.duplicates;
+    let group = vault.import(&file, None, "Imported", skip, now).map_err(failed)?;
+    if group.is_some() {
+        save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)?;
+    }
+    let skipped = if skip { s.already_here } else { 0 };
+    println!(
+        "imported\t{}\talready here\t{skipped}\tcodes\t{}",
+        s.entries - skipped,
+        s.codes
+    );
+    for (what, n) in [
+        ("passkeys", s.left_out.passkeys),
+        ("files", s.left_out.files),
+        ("old passwords", s.left_out.old_passwords),
+    ] {
+        if n > 0 {
+            println!("left out\t{what}\t{n}");
+        }
+    }
+    Ok(())
 }
 
 fn passwd(args: &Args) -> Result<(), Failure> {

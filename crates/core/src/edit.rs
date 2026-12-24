@@ -74,6 +74,8 @@ pub enum EntryChange {
         foreground: Option<String>,
         background: Option<String>,
     },
+    /// Whether password checks look at this entry ([`Vault::health`]).
+    SetQualityCheck(bool),
 }
 
 /// The highest standard icon number (KeePass has 69 standard icons, 0 to 68).
@@ -100,6 +102,7 @@ impl std::fmt::Debug for EntryChange {
             EntryChange::SetExpiry(_) => "SetExpiry(..)",
             EntryChange::SetIcon { .. } => "SetIcon(..)",
             EntryChange::SetColors { .. } => "SetColors(..)",
+            EntryChange::SetQualityCheck(_) => "SetQualityCheck(..)",
         })
     }
 }
@@ -203,6 +206,14 @@ impl Vault {
     /// Add an entry with the five standard fields, empty; returns its UUID.
     pub fn add_entry(&mut self, group: &Uuid, now: Timestamp) -> Result<Uuid, EditError> {
         self.group_mut(group)?;
+        let entry = self.blank_entry(now)?;
+        let id = entry.id();
+        self.group_mut(group)?.entries.push(entry);
+        Ok(id)
+    }
+
+    /// An entry with a new UUID and the five standard fields, empty; in no group yet.
+    pub(crate) fn blank_entry(&self, now: Timestamp) -> Result<Entry, EditError> {
         let id = Uuid::random()?;
         let key = self.key.clone();
         let fields = STANDARD_FIELDS
@@ -216,7 +227,7 @@ impl Vault {
                 Field::new(name, value, &key)
             })
             .collect();
-        let entry = Entry {
+        Ok(Entry {
             uuid: Some(id),
             icon_id: Some(0),
             foreground_color: Some(String::new()),
@@ -231,9 +242,7 @@ impl Vault {
                 ..AutoType::default()
             }),
             ..Entry::default()
-        };
-        self.group_mut(group)?.entries.push(entry);
-        Ok(id)
+        })
     }
 
     /// Apply `changes` to one entry as one edit. The version before goes to history,
@@ -314,7 +323,8 @@ impl Vault {
                     EntryChange::SetTags(_)
                     | EntryChange::SetExpiry(_)
                     | EntryChange::SetIcon { .. }
-                    | EntryChange::SetColors { .. } => {}
+                    | EntryChange::SetColors { .. }
+                    | EntryChange::SetQualityCheck(_) => {}
                 }
             }
         }
@@ -383,6 +393,13 @@ impl Vault {
                 }) => {
                     set_color(&mut e.foreground_color, foreground);
                     set_color(&mut e.background_color, background);
+                }
+                Resolved::Other(EntryChange::SetQualityCheck(on)) => {
+                    e.quality_check = Some(on);
+                    // The older form would still say "leave out".
+                    if on && let Some(d) = &mut e.custom_data {
+                        d.items.retain(|i| i.key != crate::health::KNOWN_BAD);
+                    }
                 }
                 // Already resolved above.
                 Resolved::Other(EntryChange::SetAttachment { .. }) => {}
@@ -542,7 +559,7 @@ impl Vault {
 
     /// Whether new values of this standard field are protected (Meta/MemoryProtection,
     /// KeePass defaults when absent: only the password).
-    fn protects(&self, field: &str) -> bool {
+    pub(crate) fn protects(&self, field: &str) -> bool {
         let mp = self.meta().memory_protection.as_ref();
         let flag =
             |get: fn(&MemoryProtection) -> Option<bool>, default: bool| mp.and_then(get).unwrap_or(default);

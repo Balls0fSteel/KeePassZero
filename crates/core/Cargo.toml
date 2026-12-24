@@ -17,9 +17,10 @@ sha1.workspace = true
 sha2.workspace = true
 psl.workspace = true
 p256.workspace = true
+flate2.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
 proptest.workspace = true
 
 [lints]

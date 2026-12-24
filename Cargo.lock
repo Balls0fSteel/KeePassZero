@@ -1368,6 +1368,7 @@ dependencies = [
  "p256",
  "proptest",
  "psl",
+ "serde_json",
  "sha1",
  "sha2",
  "zeroize",

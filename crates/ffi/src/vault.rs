@@ -29,7 +29,7 @@ use kpz_kdbx::secret::{Key32, SecretBytes};
 use kpz_kdbx::{CachedKey, CompositeKey, DerivedKey};
 
 use crate::cancel::CancelToken;
-use crate::command::{Command, Credentials, EntryEdit, GroupEdit, kdf, timestamp, uuid};
+use crate::command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit, kdf, timestamp, uuid};
 use crate::error::VaultError;
 use crate::hwkey::{Device, HardwareKey};
 use crate::locked::{LockedKeys, Slot};
@@ -83,8 +83,8 @@ fn base_key(parts: &[Key32]) -> CompositeKey {
 /// runs, before it gives up with `Internal`.
 const SAVE_ATTEMPTS: usize = 3;
 
-struct State {
-    vault: kpz_core::Vault,
+pub(crate) struct State {
+    pub(crate) vault: kpz_core::Vault,
     /// The composite key (always), the file's transformed key (valid with `file_kdf`) and
     /// the last save's (valid with `pending_kdf`).
     keys: LockedKeys,
@@ -611,7 +611,7 @@ impl Vault {
         self.state.lock().map_err(|_| VaultError::Internal)
     }
 
-    fn with<T>(&self, f: impl FnOnce(&State) -> Result<T, VaultError>) -> Result<T, VaultError> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&State) -> Result<T, VaultError>) -> Result<T, VaultError> {
         let guard = self.guard()?;
         f(guard.as_ref().ok_or(VaultError::Locked)?)
     }
@@ -1178,31 +1178,7 @@ impl Vault {
     /// new edit clears redo.
     pub fn apply(&self, command: Command, now_unix: i64) -> Result<ApplyResult, VaultError> {
         let now = timestamp(now_unix)?;
-        let kind = command.kind();
-        self.with_mut(|s| {
-            // Taken before the change: the undo step, and what a refused command restores
-            // (core edits check first, but a command never leaves half a change behind).
-            let before = s.vault.clone();
-            match perform(s, command, now) {
-                Ok((created, deletion)) => {
-                    if kind.undoable() {
-                        s.history.record(before, kind);
-                    } else {
-                        s.history.clear();
-                    }
-                    s.revision = s.revision.saturating_add(1);
-                    Ok(ApplyResult {
-                        revision: s.revision,
-                        created_id: created.map(|u| u.to_string()),
-                        deletion,
-                    })
-                }
-                Err(e) => {
-                    s.vault = before;
-                    Err(e)
-                }
-            }
-        })
+        self.change(command.kind(), |s| perform(s, command, now))
     }
 
     /// Revert the last undoable command; returns the new revision (an undo is a change).
@@ -1478,10 +1454,54 @@ fn new_core_vault(
     Ok(kpz_core::Vault::create(db, now)?)
 }
 
-type Applied = (Option<kpz_core::Uuid>, Option<DeletionKind>);
+pub(crate) type Applied = (Option<kpz_core::Uuid>, Option<DeletionKind>);
 
 /// The work of `Vault::apply`: perform `command` on the state. On `Err` the caller restores
 /// the vault; key changes happen only after every check has passed.
+impl Vault {
+    /// Run one change: a refused one leaves nothing behind, a done one is an undo step of
+    /// `kind` and a new revision.
+    pub(crate) fn change(
+        &self,
+        kind: CommandKind,
+        run: impl FnOnce(&mut State) -> Result<Applied, VaultError>,
+    ) -> Result<ApplyResult, VaultError> {
+        self.with_mut(|s| {
+            // Taken before the change: the undo step, and what a refused command restores
+            // (core edits check first, but a command never leaves half a change behind).
+            let before = s.vault.clone();
+            match run(s) {
+                Ok((created, deletion)) => {
+                    if kind == CommandKind::ImportEntries && created.is_none() {
+                        // Nothing was new: no change, no undo step.
+                        s.vault = before;
+                        return Ok(ApplyResult {
+                            revision: s.revision,
+                            created_id: None,
+                            deletion: None,
+                        });
+                    }
+                    if kind.undoable() {
+                        s.history.record(before, kind);
+                    } else {
+                        s.history.clear();
+                    }
+                    s.revision = s.revision.saturating_add(1);
+                    Ok(ApplyResult {
+                        revision: s.revision,
+                        created_id: created.map(|u| u.to_string()),
+                        deletion,
+                    })
+                }
+                Err(e) => {
+                    s.vault = before;
+                    Err(e)
+                }
+            }
+        })
+    }
+}
+
 fn perform(s: &mut State, command: Command, now: kpz_core::Timestamp) -> Result<Applied, VaultError> {
     let mut created = None;
     let mut deletion = None;

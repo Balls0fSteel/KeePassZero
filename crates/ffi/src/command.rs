@@ -103,6 +103,11 @@ pub enum EntryEdit {
     RemoveOneTimeCode,
     /// Remove the passkey. It cannot be made again: the site has to accept a new one.
     RemovePasskey,
+    /// Whether password checks (`Vault.health`) look at this entry. Stored in the file, so
+    /// other apps respect it, too.
+    SetPasswordChecked {
+        checked: bool,
+    },
 }
 
 impl std::fmt::Debug for EntryEdit {
@@ -119,6 +124,7 @@ impl std::fmt::Debug for EntryEdit {
             EntryEdit::SetOneTimeCode { .. } => "SetOneTimeCode(<redacted>)",
             EntryEdit::RemoveOneTimeCode => "RemoveOneTimeCode",
             EntryEdit::RemovePasskey => "RemovePasskey",
+            EntryEdit::SetPasswordChecked { .. } => "SetPasswordChecked(..)",
         })
     }
 }
@@ -179,6 +185,7 @@ impl EntryEdit {
                 foreground,
                 background,
             },
+            EntryEdit::SetPasswordChecked { checked } => EntryChange::SetQualityCheck(checked),
         }])
     }
 }
@@ -382,6 +389,8 @@ pub enum CommandKind {
     ChangeCredentials,
     CreatePasskey,
     SetUpOneTimeCode,
+    /// `Vault.importEntries`.
+    ImportEntries,
 }
 
 impl CommandKind {

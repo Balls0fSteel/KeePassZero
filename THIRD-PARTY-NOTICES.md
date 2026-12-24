@@ -26,7 +26,7 @@ copyright, and the last section holds the full licence texts.
 | `sha2` | MIT OR Apache-2.0 | SHA-256, SHA-512 | RustCrypto |
 | `hmac` | MIT OR Apache-2.0 | HMAC-SHA-256 for header and blocks | RustCrypto |
 | `zeroize` | Apache-2.0 OR MIT | Wiping key material and decrypted data | RustCrypto, standard choice |
-| `flate2` (Rust backend) | MIT OR Apache-2.0 | gzip payload compression; KDBX 3.1 attachments (`kpz-core`) | Pure-Rust `miniz_oxide`, no C library |
+| `flate2` (Rust backend) | MIT OR Apache-2.0 | gzip payload compression; KDBX 3.1 attachments and 1PUX imports (`kpz-core`) | Pure-Rust `miniz_oxide`, no C library |
 | `quick-xml` | MIT | Reading (and in M2 writing) the XML document | Streaming, keeps full control over order and text |
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
 | `getrandom` | MIT OR Apache-2.0 | OS random generator for seeds, IVs, stream keys, salts, UUIDs (`kpz-kdbx`, `kpz-store`) | The standard thin wrapper over the OS source, already in the RustCrypto tree |
@@ -37,7 +37,7 @@ copyright, and the last section holds the full licence texts.
 | `p256` (with `ecdsa`, `elliptic-curve`, `pkcs8`, `sec1`, `der`, `rfc6979` and their RustCrypto parts) | Apache-2.0 OR MIT (`subtle`: BSD-3-Clause) | Passkeys (`kpz-core`): P-256 keys, ES256 signatures, PKCS#8 PEM of the stored key | RustCrypto, audited family (D3); the same generation as `sha2` and `hmac` |
 | `libc` | MIT OR Apache-2.0 | `setrlimit` in `kpz-ffi` to turn core dumps off (D12) | The standard binding to the C library |
 | `crypto_box` 0.9 (with `crypto_secretbox`, `salsa20` 0.10, `poly1305`, `curve25519-dalek`, `aead`) | MIT OR Apache-2.0 (`curve25519-dalek`: BSD-3-Clause) | NaCl box (X25519 + XSalsa20-Poly1305) for the KeePassXC-Browser protocol (`kpz-browser`) | RustCrypto nacl-compat, the construction the protocol names (D3); no `rand`, keys come from `getrandom` |
-| `serde_json` (with `serde`, `itoa`, `zmij`) | MIT OR Apache-2.0 | JSON messages of the browser protocol (`kpz-browser`) | The standard JSON crate; already in the lockfile through UniFFI's tooling |
+| `serde_json` (with `serde`, `itoa`, `zmij`) | MIT OR Apache-2.0 | JSON messages of the browser protocol (`kpz-browser`); JSON imports (`kpz-core`) | The standard JSON crate; already in the lockfile through UniFFI's tooling |
 
 Build tools only (`kpz-ffi`'s `bindgen` feature, used by `tools/build-xcframework.sh`;
 never linked into the library): UniFFI's `cli` and `cargo-metadata` features with `clap`
