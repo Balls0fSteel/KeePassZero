@@ -233,18 +233,28 @@ fn two_objects_on_one_key_do_not_interleave() {
 fn a_waiter_for_the_exchange_lock_can_be_cancelled() {
     let mut busy = Sim::raw();
     busy.touch = Touch::Forever;
-    let holder = YubiKeyOtp::new(Hid::new(busy), 1).unwrap();
+    let busy = Hid::new(busy);
+    let holder = YubiKeyOtp::new(busy.clone(), 1).unwrap();
     let hid = Hid::new(Sim::raw());
     let waiter = YubiKeyOtp::new(hid.clone(), 1).unwrap();
 
     let h2 = holder.clone();
     let holding = std::thread::spawn(move || h2.respond(vec![1; 32]));
-    std::thread::sleep(Duration::from_millis(150)); // the holder has the lock, waits for a touch
+    // It has the lock once it has sent something; then it waits for a touch.
+    let t = Instant::now();
+    while busy.sim.written().is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let w2 = waiter.clone();
     let waiting = std::thread::spawn(move || w2.respond(vec![2; 32]));
     std::thread::sleep(Duration::from_millis(150));
     let t = Instant::now();
-    waiter.cancel();
+    // A cancel before the call has begun does not count.
+    while !waiting.is_finished() && t.elapsed() < Duration::from_secs(2) {
+        waiter.cancel();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert_eq!(waiting.join().unwrap().unwrap_err(), HardwareKeyError::Cancelled);
     assert!(t.elapsed() < Duration::from_secs(2));
     assert!(
