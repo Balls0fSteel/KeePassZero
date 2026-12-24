@@ -66,6 +66,8 @@ public final class SessionUIState {
     public var exportFailed = false
     /// The panel that chooses a file to merge is open.
     public var choosingMerge = false
+    /// The chosen file is being read and merged.
+    public fileprivate(set) var isMerging = false
     /// How a merge ended, when the banner with its changes does not say it.
     public var mergeResult: MergeResult?
 
@@ -315,11 +317,15 @@ public struct SessionActions {
 
     // MARK: Merge
 
-    public var canMerge: Bool { editor.map { !$0.isSaving && !$0.isClosing && !$0.recoveryOnly } ?? false }
+    public var canMerge: Bool {
+        editor.map { !$0.isSaving && !$0.isClosing && !$0.recoveryOnly && !ui.isMerging } ?? false
+    }
 
     /// Adds what another copy of this database has; it is then saved like any other change.
     func mergeFile(_ url: URL) async {
-        guard let editor else { return }
+        guard let editor, !ui.isMerging else { return }
+        ui.isMerging = true
+        defer { ui.isMerging = false }
         do {
             if try await !editor.mergeFile(url) { ui.mergeResult = .nothingNew }
         } catch {

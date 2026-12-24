@@ -172,9 +172,21 @@ Settings → Browser. Then:
 
 ## Hardware keys
 
-*This section is being added. YubiKey challenge-response support is being built; the
-steps for unlocking, creating and changing the master key with a hardware key will
-appear here when it ships.*
+KeePassZero supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the setup
+KeePassXC uses. The key becomes part of the master key: without it nobody can open the database.
+Keep a backup key with the same secret. **The checks with real keys are still open, so try it
+only on a copy of your database.**
+
+- **Unlock.** Turn on **Use a hardware key** under the key file, plug in the key and choose the slot (slot 2
+  is the usual one). Type the password if the database has one, unlock, and touch the key if it blinks. For
+  recent databases the Mac remembers the slot. If macOS denies access to the key, allow KeePassZero in System
+  Settings → Privacy & Security → Input Monitoring.
+- **New database.** Turn on the same switch. The password and key file are then optional.
+- **Change Master Key…** has a **Hardware Key** section: add a key, keep it, use another key or slot, or
+  remove it. Removing it needs a password or key file.
+- **Every save** asks the key again. If it is not there, the save fails and your edits stay; plug it in and save
+  again. **Locking never waits for a touch:** unsaved edits are kept in an encrypted recovery copy.
+- Touch ID and AutoFill do not work with these databases. Open them in KeePassZero.
 
 ## Supporting KeePassZero
 

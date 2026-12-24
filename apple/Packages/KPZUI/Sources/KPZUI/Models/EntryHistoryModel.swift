@@ -130,7 +130,8 @@ public final class EntryHistoryModel: Identifiable {
 
     // MARK: Reveal
 
-    /// Shows or hides a concealed value of the selected version.
+    /// Shows or hides a concealed value of the selected version. As stored: a reference
+    /// stays one, because what it points at now need not be what it gave then.
     public func reveal(_ field: FieldRow.ID) {
         if revealed.contains(field) {
             hide(field)

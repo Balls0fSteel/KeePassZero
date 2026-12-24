@@ -193,8 +193,8 @@ public final class EntryDetailModel {
 
     // MARK: Reveal
 
-    /// Shows or hides a concealed field's value. Showing fetches it with `vault.reveal`;
-    /// hiding forgets it.
+    /// Shows or hides a concealed field's value. Showing reads it with references resolved,
+    /// as Copy does (the edit form keeps the reference itself); hiding forgets it.
     public func reveal(_ field: FieldRow.ID) {
         if revealed.contains(field) {
             hide(field)
@@ -203,9 +203,9 @@ public final class EntryDetailModel {
         guard let index = fields.firstIndex(where: { $0.id == field }) else { return }
         if let vault {
             guard fields[index].isConcealed,
-                let value = try? vault.revealString(id: entryID, field: field)
+                let value = try? vault.resolve(id: entryID, field: field)
             else { return }
-            fields[index].value = value
+            fields[index].value = String(decoding: value, as: UTF8.self)
         }
         revealed.insert(field)
     }

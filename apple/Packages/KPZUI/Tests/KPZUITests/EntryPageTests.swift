@@ -183,6 +183,7 @@ private func scratch() throws -> URL {
     await actions.mergeFile(copyURL)
     #expect(actions.ui.mergeResult == nil)
     #expect(editor.lastMerge?.entriesAdded == 1 && editor.hasUnsavedChanges)
+    #expect(editor.lastMergeSummary?.contains("1") == true && !actions.ui.isMerging && actions.canMerge)
     #expect(!actions.canUndo, "a merge ends undo, as the question before it says")
     #expect(await waitFor { actions.library.visibleEntries.first { $0.id == added } } != nil)
     #expect(await editor.save())

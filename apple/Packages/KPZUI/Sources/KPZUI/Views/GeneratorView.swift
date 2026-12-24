@@ -183,7 +183,7 @@ public struct PasswordGeneratorWindow: View {
     let settings: AppSettings
 
     public init(app: AppModel) {
-        _model = State(initialValue: GeneratorModel(services: app.services))
+        _model = State(initialValue: GeneratorModel(app: app))
         settings = app.settings
     }
 

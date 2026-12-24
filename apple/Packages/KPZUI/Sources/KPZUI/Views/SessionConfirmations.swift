@@ -2,11 +2,24 @@
 // Mac window, and the iPhone's entry list, entry page and groups.
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension View {
     /// Asks before a destructive action of `actions` and says when one was refused.
     public func sessionConfirmations(_ actions: SessionActions?, ui: SessionUIState) -> some View {
         modifier(SessionConfirmations(actions: actions, ui: ui))
+    }
+
+    /// The panel of "Merge Another File…"; `sessionConfirmations` then asks before merging.
+    public func choosesMergeFile(_ ui: SessionUIState) -> some View {
+        fileImporter(
+            isPresented: Binding(get: { ui.choosingMerge }, set: { ui.choosingMerge = $0 }),
+            allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]
+        ) {
+            guard case .success(let url) = $0 else { return }
+            // After the panel has closed.
+            Task { ui.confirmation = .mergeFile(url) }
+        }
     }
 }
 

@@ -52,7 +52,11 @@ struct PhoneLibrary: View {
         List {
             PhoneCloudNotice(session: session, phone: phone)
             if let editor = session.editor {
-                PhoneSaveStatus(editor: editor, phone: phone)
+                if listUI.isMerging {
+                    ProgressView("Merging…")
+                } else {
+                    PhoneSaveStatus(editor: editor, phone: phone)
+                }
             }
             Button { groups = true } label: {
                 HStack {
@@ -106,6 +110,7 @@ struct PhoneLibrary: View {
             }
         }
         .sessionConfirmations(actions(listUI), ui: listUI)
+        .choosesMergeFile(listUI)
         .searchable(text: $library.searchText, prompt: "Search entries")
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -247,6 +252,9 @@ struct PhoneLibrary: View {
                             .disabled(!editor.canRedo || editor.isSaving)
                     }
                     Divider()
+                    Button("Password Generator", systemImage: "dice") {
+                        phone.generator = GeneratorModel(app: phone.app)
+                    }
                     if let editor = session.editor {
                         Button("Database Settings", systemImage: "slider.horizontal.3") { sheet = .settings }
                             .disabled(!canEdit)
@@ -259,6 +267,9 @@ struct PhoneLibrary: View {
                         Button("Import…", systemImage: "square.and.arrow.down") {
                             importing = ImportModel(editor: editor)
                         }.disabled(!canEdit)
+                        Button("Merge Another File…", systemImage: "arrow.triangle.merge") {
+                            listUI.choosingMerge = true
+                        }.disabled(actions(listUI)?.canMerge != true)
                         Button("Export as CSV…", systemImage: "square.and.arrow.up") { warnExport = true }
                             .disabled(!canEdit)
                     }

@@ -77,11 +77,7 @@ public struct LibraryView: View {
         }
         .sessionConfirmations(actions, ui: ui)
         .moveSheet(actions, ui: ui)
-        .fileImporter(isPresented: $ui.choosingMerge, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
-            guard case .success(let url) = $0 else { return }
-            // After the panel has closed.
-            Task { ui.confirmation = .mergeFile(url) }
-        }
+        .choosesMergeFile(ui)
         .alert(Text(CSVExportWarning.failure), isPresented: $ui.exportFailed) {
             Button(L("OK")) {}
         }

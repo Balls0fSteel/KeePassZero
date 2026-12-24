@@ -174,6 +174,11 @@ struct SaveFailureBanner: View {
     }
 }
 
+extension DatabaseEditor {
+    /// What the last merge brought in ("2 entries added and 1 entry updated"); nil when nothing.
+    public var lastMergeSummary: String? { lastMerge.map(MergeBanner.summary) }
+}
+
 /// What a merge from another app or device brought in.
 struct MergeBanner: View {
     let report: MergeReport

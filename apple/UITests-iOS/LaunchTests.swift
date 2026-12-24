@@ -82,6 +82,33 @@ final class LaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testTheGeneratorOpensFromHomeAndClosesWithTheApp() throws {
+        let app = XCUIApplication()
+        app.launch()
+        let open = app.buttons["Password Generator"]
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
+        for _ in 0..<3 where !open.isHittable { app.swipeUp() }
+        open.tap()
+        let copy = app.buttons["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        let password = app.staticTexts["Generated password"]
+        XCTAssertTrue(password.exists)
+        copy.tap()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "generator"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
     func testScanScreenOpensAndCloses() throws {
         let app = XCUIApplication()
         app.resetAuthorizationStatus(for: .camera)
@@ -201,6 +228,26 @@ final class LaunchTests: XCTestCase {
         field.typeText("demopass")
         app.buttons["Unlock"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Lock"].waitForExistence(timeout: 6))
+        app.buttons["Database Options"].tap()
+        XCTAssertTrue(app.buttons["Merge Another File…"].waitForExistence(timeout: 4))
+        let menu = XCTAttachment(screenshot: app.screenshot())
+        menu.name = "database-options"
+        menu.lifetime = .keepAlways
+        add(menu)
+        app.buttons["Password Generator"].tap()
+        XCTAssertTrue(app.buttons["Copy"].waitForExistence(timeout: 4))
+        app.buttons["Done"].tap()
+        // The open file itself holds nothing new.
+        app.buttons["Database Options"].tap()
+        app.buttons["Merge Another File…"].tap()
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        item.tap()
+        let merge = app.alerts["Merge this file into the database?"]
+        XCTAssertTrue(merge.waitForExistence(timeout: 8))
+        merge.buttons["Merge"].tap()
+        let nothing = app.alerts["Nothing to merge"]
+        XCTAssertTrue(nothing.waitForExistence(timeout: 8))
+        nothing.buttons["OK"].tap()
         find("All Entries").tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 4))
         app.buttons["Done"].tap()

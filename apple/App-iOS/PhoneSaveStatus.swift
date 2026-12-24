@@ -38,8 +38,9 @@ struct PhoneSaveStatus: View {
                     }
                     Button("Discard Recovered Changes…", role: .destructive) { discard = true }
                 }
-                if editor.lastMerge != nil {
-                    Button("Changes merged · Dismiss") { editor.dismissMergeNotice() }
+                if let summary = editor.lastMergeSummary {
+                    Label("Merged changes from another app or device: \(summary).", systemImage: "arrow.triangle.merge")
+                    Button("Dismiss") { editor.dismissMergeNotice() }
                 }
             }
             .font(.subheadline)

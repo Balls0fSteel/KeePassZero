@@ -166,6 +166,86 @@ final class PhoneExchangeTests: XCTestCase {
         }
     }
 
+    func testAnotherCopyIsMergedAndSaved() async throws {
+        try await exercise { phone, folder in
+            let source = try XCTUnwrap(
+                Bundle(for: Self.self).url(forResource: "k40_aeskdf10_aes_pw", withExtension: "kdbx"))
+            let place = folder.appending(path: "Family.kdbx")
+            try FileManager.default.copyItem(at: source, to: place)
+            let other = try Vault.open(
+                bytes: Data(contentsOf: source), credentials: .password("demopass"), cancel: nil)
+            let root = try XCTUnwrap(other.groups().first?.id)
+            let made = try other.apply(.newEntry(groupId: root), now: .now).createdId
+            let added = try XCTUnwrap(made)
+            let copy = folder.appending(path: "Copy.kdbx")
+            let copyBytes = try other.save(options: SaveOptions(allowUpgrade: true), cancel: nil)
+            try copyBytes.write(to: copy)
+            other.lock()
+
+            phone.open(place)
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            let editor = try XCTUnwrap(session.editor)
+            let library = try XCTUnwrap(session.library)
+            editor.allowUpgrade = true
+            let ui = SessionUIState()
+            let actions = SessionActions(library: library, editor: editor, ui: ui)
+            XCTAssertTrue(actions.canMerge)
+            ui.confirmation = .mergeFile(copy)
+            try await show("merge-question", NavigationStack {
+                List { Text("Demo") }.sessionConfirmations(actions, ui: ui)
+            })
+            actions.confirm(.mergeFile(copy))
+            for _ in 0..<100 where editor.lastMerge == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(editor.lastMerge?.entriesAdded, 1)
+            XCTAssertNil(ui.mergeResult)
+            let saved = await editor.save()
+            XCTAssertTrue(saved)
+            try await show("merge-result", PhoneRoot(phone: phone))
+            let written = try Vault.open(
+                bytes: Data(contentsOf: place), credentials: .password("demopass"), cancel: nil)
+            XCTAssertNoThrow(try written.entry(id: added))
+            written.lock()
+            XCTAssertTrue(try Data(contentsOf: copy) == copyBytes)
+
+            actions.confirm(.mergeFile(copy))
+            for _ in 0..<100 where ui.mergeResult == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(ui.mergeResult, .nothingNew)
+        }
+    }
+
+    func testTheGeneratorCopiesAndIsWipedByALock() async throws {
+        try await exercise { phone, folder in
+            // From the home screen, with no database open.
+            weak var home: GeneratorModel?
+            do {
+                let generator = GeneratorModel(app: phone.app)
+                home = generator
+                phone.generator = generator
+                generator.copy()
+                XCTAssertTrue(UIPasteboard.general.numberOfItems == 1)
+            }
+            phone.lock()
+            XCTAssertNil(phone.generator)
+            XCTAssertNil(home, "the password goes with the model")
+            XCTAssertTrue(UIPasteboard.general.numberOfItems == 0)
+
+            let source = try XCTUnwrap(
+                Bundle(for: Self.self).url(forResource: "k40_aeskdf10_aes_pw", withExtension: "kdbx"))
+            let place = folder.appending(path: "Family.kdbx")
+            try FileManager.default.copyItem(at: source, to: place)
+            phone.open(place)
+            let session = try XCTUnwrap(phone.current)
+            await session.unlock(password: "demopass", keyFile: nil)
+            phone.generator = GeneratorModel(app: phone.app)
+            try await show("generator", PhoneGenerator(model: try XCTUnwrap(phone.generator)) {})
+            XCTAssertEqual(session.state, .unlocked)
+            phone.lock()
+            XCTAssertNil(phone.generator)
+            XCTAssertNil(session.library)
+        }
+    }
+
     func testAnExportIsClearedAndNamesAreSafe() async throws {
         let file = try PhoneExport.place(named: "Passwords", extension: "csv")
         try Data("demo".utf8).write(to: file, options: [.completeFileProtection, .withoutOverwriting])

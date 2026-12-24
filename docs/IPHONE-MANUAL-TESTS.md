@@ -96,6 +96,13 @@ on your Mac. Never enter real credentials in the test vault.
   iPhone: its name and a warning show. Create the database, lock it, and check that it opens with that file and not
   without it. Do the same in **Change Master Key**.
 
+- [ ] Choose **Password Generator** on the home screen and in **…** of an open database. Change the kind and the length, tap
+  **Copy** and paste into an entry's notes. Switch apps with it open: on return it is closed and the copied password is gone.
+- [ ] Copy a throwaway database, add an entry to the copy in a desktop app, then choose **… → Merge Another File…** and that copy.
+  A question comes first. The entry appears, the top of the list says what was merged, and Undo is off. Choose the same
+  file again: there is nothing to merge. A database with another password is refused and changes nothing.
+- [ ] Show a password that refers to another entry (`{REF:…}`): the real value appears. **Edit** still has the reference.
+
 ## Moving, earlier versions and database settings
 
 - [ ] Open an entry with an attachment, an expiry date and an icon of its own. The page shows them, and at its end when the entry was

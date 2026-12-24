@@ -305,6 +305,45 @@ private func row(_ library: LibraryModel, titled title: String) throws -> EntryR
     #expect(t.clipboard.contents == "sentinel-pw-7Q2x")
 }
 
+/// Show gives what Copy gives; the edit form and the history keep what is stored.
+@MainActor
+@Test func referencesResolveWhenShownAndSurviveAnEdit() async throws {
+    let t = TestApp()
+    let session = await t.unlocked(otpFixture, password: otpPassword)
+    defer { session.lock() }
+    t.app.settings.autoSave = false
+    let library = try #require(session.library)
+    let editor = try #require(session.editor)
+    let id = try row(library, titled: "Reference").id
+    let stored = try editor.vault.revealString(id: id, field: "Password")
+    #expect(stored.hasPrefix("{REF:"))
+    try editor.apply(.editEntry(entryId: id, changes: [
+        .setField(name: "Extra", value: stored, protect: true),
+    ]))
+    library.selectedEntryID = nil
+    library.selectedEntryID = id
+    let detail = try #require(library.detail)
+    for field in ["Password", "Extra"] {
+        detail.reveal(field)
+        #expect(detail.fields.first { $0.id == field }?.value == "sentinel-pw-7Q2x")
+        detail.reveal(field)
+        #expect(detail.fields.first { $0.id == field }?.value == nil)
+    }
+
+    t.clock.advance(days: 1)
+    let form = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(form.draft.password == stored)
+    form.draft.title = "Reference renamed"
+    #expect(form.save())
+    #expect(try editor.vault.revealString(id: id, field: "Password") == stored)
+    #expect(try editor.vault.revealString(id: id, field: "Extra") == stored)
+
+    let history = try #require(EntryHistoryModel(editor: editor, entryID: id))
+    history.reveal("Password")
+    #expect(history.fields.first { $0.id == "Password" }?.value == stored)
+    history.discard()
+}
+
 // MARK: - Lock
 
 @MainActor

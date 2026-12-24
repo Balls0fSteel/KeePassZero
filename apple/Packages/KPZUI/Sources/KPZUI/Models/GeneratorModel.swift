@@ -71,6 +71,9 @@ public final class GeneratorModel {
         return settings
     }
 
+    /// A generator of its own, copying with the app's clipboard rules.
+    public convenience init(app: AppModel) { self.init(services: app.services) }
+
     init(services: SessionServices?) {
         self.services = services
         if let services {

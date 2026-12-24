@@ -106,6 +106,14 @@ struct PhoneRoot: View {
                 .privacyShield()
             }
         }
+        .sheet(isPresented: Binding(get: { phone.generator != nil }, set: { if !$0 { phone.generator = nil } })) {
+            if let generator = phone.generator {
+                PhoneGenerator(model: generator) { phone.generator = nil }
+                    .onChange(of: generator.password) { activity = .now }
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { _ in activity = .now })
+                    .privacyShield()
+            }
+        }
         .sheet(isPresented: $creating) { PhoneNewDatabase(phone: phone).privacyShield() }
         .sheet(isPresented: $settings) { PhoneSettings(phone: phone).privacyShield() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "kdbx") ?? .data]) {
@@ -117,7 +125,7 @@ struct PhoneRoot: View {
         }
         .onOpenURL { url in
             // A one-time-code setup link waits for a database; anything else is a file.
-            if phone.app.receiveCodeSetup(url) { settings = false; creating = false } else { open(url) }
+            if phone.app.receiveCodeSetup(url) { settings = false; creating = false; phone.generator = nil } else { open(url) }
         }
         .alert("Cannot open database", isPresented: $phone.badFile) {
             Button("OK") {}
@@ -217,6 +225,9 @@ struct PhoneRoot: View {
                 Text("Save a passkey that another device offers as a QR code, or set up a one-time code.")
             }
             Section {
+                Button("Password Generator", systemImage: "dice") { phone.generator = GeneratorModel(app: phone.app) }
+            }
+            Section {
                 Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
             }
             if phone.indexFailed {
@@ -254,6 +265,25 @@ struct PhoneRoot: View {
         .navigationTitle("KeePassZero")
         .toolbar {
             Button("Settings", systemImage: "gearshape") { settings = true }
+        }
+    }
+}
+
+struct PhoneGenerator: View {
+    let model: GeneratorModel
+    let done: () -> Void
+
+    var body: some View {
+        NavigationStack {
+            GeneratorView(model: model)
+                .safeAreaInset(edge: .bottom) {
+                    Text("Leaving the app clears a copied password. To use one in another app, save it in an entry and fill it with AutoFill.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal)
+                }
+                .navigationTitle("Password Generator")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done", action: done) }
         }
     }
 }

@@ -44,6 +44,8 @@ final class PhoneModel {
     let cloud: PhoneCloud?
     private(set) var current: DatabaseSession?
     var draft: EntryEditorModel?
+    /// The password generator while it is open, from the home screen or over a database.
+    var generator: GeneratorModel?
     private(set) var securing = false
     private(set) var blocked = false
     /// Reset navigation and the inactivity timer even if a failed lock
@@ -117,6 +119,7 @@ final class PhoneModel {
             notice = "Finish your current edit or lock the database before opening another file."
             return
         }
+        generator = nil
         close()
         current = open()
     }
@@ -190,8 +193,10 @@ final class PhoneModel {
     func lock(closeAfter: Bool = false) {
         authentication?.invalidate()
         authentication = nil
-        guard let session = current, !securing else { return }
+        // Also without a database: the generator shows and copies passwords then, too.
+        generator = nil
         app.clipboard.clearIfOurs()
+        guard let session = current, !securing else { return }
         session.library?.detail?.concealAll()
         if !mustFinishLock {
             draft?.discard()
