@@ -1,6 +1,7 @@
 //! The M3 commands: search, one-time codes, generator and strength estimate.
 
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 use kpz_core::generator::{CharsetProfile, PassphraseProfile, Profile, generate};
@@ -19,6 +20,14 @@ pub(crate) fn run(args: &Args, bytes: &[u8]) -> ExitCode {
         "totp" => with_vault(args, bytes, |v| totp(v, target, args.at)),
         "report" => with_vault(args, bytes, report),
         "export" => with_vault(args, bytes, |v| export(v, args.other.as_deref())),
+        "save-attachment" => with_vault(args, bytes, |v| {
+            save_attachment(
+                v,
+                target,
+                args.name.as_deref().unwrap_or(""),
+                args.other.as_deref(),
+            )
+        }),
         _ => ExitCode::from(1),
     }
 }
@@ -67,20 +76,42 @@ fn report(vault: &Vault) -> ExitCode {
 }
 
 /// Write every entry as CSV to a new file only this user can read.
-fn export(vault: &Vault, path: Option<&std::path::Path>) -> ExitCode {
+fn export(vault: &Vault, path: Option<&Path>) -> ExitCode {
     let Some(path) = path else {
         return ExitCode::from(1);
     };
+    write_plain(path, &vault.export_csv(), "export")
+}
+
+/// Write one attachment to a new file only this user can read.
+fn save_attachment(vault: &Vault, target: &str, name: &str, path: Option<&Path>) -> ExitCode {
+    let Some(path) = path else {
+        return ExitCode::from(1);
+    };
+    let item = match find(vault, target) {
+        Ok(item) => item,
+        Err(msg) => {
+            eprintln!("kpz: {msg}");
+            return ExitCode::from(5);
+        }
+    };
+    let Some(data) = vault.attachment_data_of(item.entry, name) else {
+        eprintln!("kpz: the entry has no such attachment, or it is damaged");
+        return ExitCode::from(5);
+    };
+    write_plain(path, data.as_bytes(), "save-attachment")
+}
+
+fn write_plain(path: &Path, bytes: &[u8], command: &str) -> ExitCode {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let Ok(mut file) = options.open(path) else {
-        eprintln!("kpz: cannot create the file (export does not overwrite)");
+        eprintln!("kpz: cannot create the file ({command} does not overwrite)");
         return ExitCode::from(5);
     };
-    let csv = vault.export_csv();
-    if file.write_all(&csv).and_then(|()| file.sync_all()).is_err() {
+    if file.write_all(bytes).and_then(|()| file.sync_all()).is_err() {
         drop(file);
         // Half a list of passwords is of no use to anyone but a thief.
         let _ = std::fs::remove_file(path);

@@ -17,15 +17,16 @@ kpz-kdbx.workspace = true
 kpz-core.workspace = true
 kpz-store.workspace = true
 kpz-hwkey.workspace = true
+# The rules and texts the desktop apps share: key files, setup codes, limits.
+kpz-ffi = { path = "../ffi", features = ["desktop-edit"] }
 rpassword.workspace = true
 zeroize.workspace = true
 
 [features]
-tui = ["dep:kpz-linux", "dep:kpz-ffi", "dep:crossterm", "dep:unicode-width", "dep:signal-hook"]
+tui = ["dep:kpz-linux", "dep:crossterm", "dep:unicode-width", "dep:signal-hook"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 kpz-linux = { path = "../linux", features = ["session"], optional = true }
-kpz-ffi = { path = "../ffi", features = ["desktop-edit"], optional = true }
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste"], optional = true }
 unicode-width = { version = "0.2", optional = true }
 signal-hook = { version = "0.3", default-features = false, optional = true }

@@ -1,5 +1,12 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use kpz_ffi::{EntryEdit, SecretString, desktop::FIELDS};
+use kpz_ffi::{
+    EntryEdit, FieldInfo, SecretString,
+    desktop::{
+        FIELDS,
+        fields::{self, Custom},
+        groups, history,
+    },
+};
 use kpz_linux::{
     reader::Reader,
     saving::{Change, Target},
@@ -81,12 +88,43 @@ impl Input {
     }
 }
 
+/// What a line of the entry form stands for.
+pub(super) enum Kind {
+    Text,
+    Tags,
+    Expires,
+    /// `from`: the stored field (`None` for one added here). `known`: a protected value the
+    /// form has seen; one it has not seen stays as it is while the input is blank.
+    Custom {
+        from: Option<String>,
+        protected: bool,
+        known: bool,
+    },
+}
+
 pub(super) struct Field {
-    pub name: &'static str,
-    pub original: String,
+    pub name: String,
+    pub original: Zeroizing<String>,
     pub secret: bool,
     pub clear: bool,
     pub input: Input,
+    pub kind: Kind,
+}
+
+impl Field {
+    fn new(name: &str, original: &str, secret: bool, kind: Kind) -> Self {
+        Self {
+            name: name.to_owned(),
+            secret,
+            clear: false,
+            input: Input::from(original),
+            original: Zeroizing::new(original.to_owned()),
+            kind,
+        }
+    }
+    pub fn multiline(&self) -> bool {
+        self.name == "Notes" || matches!(self.kind, Kind::Custom { .. })
+    }
 }
 
 pub(super) struct Form {
@@ -95,25 +133,27 @@ pub(super) struct Form {
     pub focus: usize,
     pub upgrade: bool,
     pub weak: bool,
-    pub unchecked_header: bool,
+    stored: Vec<FieldInfo>,
+    tags: Vec<String>,
+}
+
+fn time(unix: Option<i64>) -> String {
+    let text = unix.map(|t| history::time_text(Some(t))).unwrap_or_default();
+    text.strip_suffix(" UTC").unwrap_or(&text).to_owned()
 }
 
 impl Form {
     pub fn new(r: &Reader, target: Target) -> Option<Self> {
         let info = r.vault.info().ok()?;
         let mut fields = Vec::new();
+        let mut stored = Vec::new();
+        let mut tags = Vec::new();
         if matches!(target, Target::Group(_) | Target::NewGroup(_)) {
             let original = match &target {
-                Target::Group(id) => r.groups.iter().find(|g| &g.id == id)?.name.clone(),
-                _ => String::new(),
+                Target::Group(id) => r.groups.iter().find(|g| &g.id == id)?.name.as_str(),
+                _ => "",
             };
-            fields.push(Field {
-                name: "Group name",
-                secret: false,
-                clear: false,
-                input: Input::from(&original),
-                original,
-            });
+            fields.push(Field::new("Group name", original, false, Kind::Text));
         } else {
             let entry = match &target {
                 Target::Entry(id) => Some(r.vault.entry(id.clone()).ok()?),
@@ -124,14 +164,30 @@ impl Form {
                     .as_ref()
                     .and_then(|e| e.fields.iter().find(|field| field.name == name));
                 let secret = name == "Password" || f.is_some_and(|field| field.sensitive);
-                let original = f.and_then(|field| field.value.clone()).unwrap_or_default();
-                fields.push(Field {
-                    name,
-                    secret,
-                    clear: false,
-                    input: Input::from(&original),
-                    original,
-                });
+                let original = match (f, &info.default_user_name) {
+                    (Some(field), _) => field.value.as_deref().unwrap_or_default(),
+                    // The core starts a new entry with it.
+                    (None, Some(user)) if entry.is_none() && name == "UserName" => user,
+                    _ => "",
+                };
+                fields.push(Field::new(name, original, secret, Kind::Text));
+            }
+            let expires = entry.as_ref().and_then(|e| e.expires_at);
+            if let Some(e) = entry {
+                stored = e.fields;
+                tags = e.tags;
+            }
+            fields.push(Field::new("Tags", &fields::tags_text(&tags), false, Kind::Tags));
+            fields.push(Field::new("Expires", &time(expires), false, Kind::Expires));
+            for c in Custom::list(&stored) {
+                let known = c.value.is_some();
+                let value = c.value.unwrap_or_default();
+                let kind = Kind::Custom {
+                    from: c.from,
+                    protected: c.protected,
+                    known,
+                };
+                fields.push(Field::new(&c.name, &value, c.protected || !known, kind));
             }
         }
         Some(Self {
@@ -140,34 +196,154 @@ impl Form {
             focus: 0,
             upgrade: info.needs_upgrade,
             weak: kpz_ffi::kdf_settings_weakness(info.kdf).is_some(),
-            unchecked_header: info.missing_header_hash,
+            stored,
+            tags,
         })
     }
-    pub fn dirty(&self) -> bool {
-        self.fields
-            .iter()
-            .any(|f| f.clear || *f.input.value != f.original)
+
+    pub fn focused(&mut self) -> Option<&mut Field> {
+        self.fields.get_mut(self.focus)
     }
-    pub fn change(&self) -> Option<Change> {
-        if matches!(self.target, Target::Group(_) | Target::NewGroup(_)) {
-            let f = self.fields.first()?;
-            return (*f.input.value != f.original)
-                .then(|| Change::Group(self.target.clone(), f.input.value.to_string()));
+
+    /// Add a custom field and go to it.
+    pub fn add_field(&mut self, raw: &str, protected: bool) -> Result<(), &'static str> {
+        let others: Vec<&str> = self.fields.iter().map(|f| f.name.as_str()).collect();
+        let name = fields::clean_name(raw, &others)?;
+        let kind = Kind::Custom {
+            from: None,
+            protected,
+            known: true,
+        };
+        self.fields.push(Field::new(&name, "", protected, kind));
+        self.focus = self.fields.len() - 1;
+        Ok(())
+    }
+
+    /// Ctrl+D: mark a protected value or a custom field for removal, or take the mark away.
+    pub fn toggle_removal(&mut self) {
+        let Some(field) = self.fields.get_mut(self.focus) else {
+            return;
+        };
+        match field.kind {
+            Kind::Custom { from: None, .. } => {
+                self.fields.remove(self.focus);
+                self.focus = self.focus.min(self.fields.len().saturating_sub(1));
+            }
+            Kind::Custom { .. } => field.clear = !field.clear,
+            _ if field.secret => field.clear = !field.clear,
+            _ => {}
         }
-        let changes: Vec<_> = self
-            .fields
-            .iter()
-            .filter(|f| f.clear || *f.input.value != f.original)
-            .map(|f| EntryEdit::SetField {
-                name: f.name.into(),
-                value: SecretString::new(if f.clear {
-                    String::new()
-                } else {
-                    f.input.value.to_string()
+    }
+
+    /// Ctrl+T: protect a custom field or show it in the clear.
+    pub fn toggle_protection(&mut self, r: &Reader) -> Result<(), &'static str> {
+        const ONLY: &str = "Only custom fields can be protected or unprotected here";
+        let id = match &self.target {
+            Target::Entry(id) => Some(id.clone()),
+            _ => None,
+        };
+        let field = self.focused().ok_or(ONLY)?;
+        let Kind::Custom {
+            from,
+            protected,
+            known,
+        } = &mut field.kind
+        else {
+            return Err(ONLY);
+        };
+        if !*known {
+            // The core stores name and value together, so the change needs the value.
+            let (Some(id), Some(name)) = (id, from.clone()) else {
+                return Err(ONLY);
+            };
+            let bytes = r
+                .vault
+                .reveal(id, name)
+                .map(Zeroizing::new)
+                .map_err(|_| "Cannot read that field")?;
+            let value = std::str::from_utf8(&bytes).map_err(|_| "Cannot read that field")?;
+            field.original = Zeroizing::new(value.to_owned());
+            if field.input.value.is_empty() {
+                field.input = Input::from(value);
+            }
+            *known = true;
+        }
+        *protected = !*protected;
+        field.secret = *protected;
+        Ok(())
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.fields.iter().any(|f| {
+            f.clear
+                || *f.input.value != *f.original
+                || match &f.kind {
+                    Kind::Custom { from: None, .. } => true,
+                    Kind::Custom {
+                        from: Some(name),
+                        protected,
+                        ..
+                    } => self
+                        .stored
+                        .iter()
+                        .any(|s| &s.name == name && s.protected != *protected),
+                    _ => false,
+                }
+        })
+    }
+
+    /// What to save. `lenient` (a draft while locking) leaves out what cannot be read.
+    pub fn change(&self, lenient: bool) -> Result<Option<Change>, &'static str> {
+        if !self.dirty() {
+            return Ok(None);
+        }
+        if matches!(self.target, Target::Group(_) | Target::NewGroup(_)) {
+            let name = self.fields.first().map_or("", |f| f.input.value.as_str());
+            return Ok(Some(Change::Group(
+                self.target.clone(),
+                groups::clean_name(name)?,
+            )));
+        }
+        let mut changes = Vec::new();
+        let mut custom = Vec::new();
+        for f in &self.fields {
+            let changed = f.clear || *f.input.value != *f.original;
+            match &f.kind {
+                Kind::Text if changed => changes.push(EntryEdit::SetField {
+                    name: f.name.clone(),
+                    value: SecretString::new(if f.clear {
+                        String::new()
+                    } else {
+                        f.input.value.to_string()
+                    }),
+                    protect: None,
                 }),
-                protect: None,
-            })
-            .collect();
-        (!changes.is_empty()).then(|| Change::Fields(self.target.clone(), changes))
+                Kind::Tags if changed => match fields::tag_edit(&self.tags, &f.input.value) {
+                    Ok(edit) => changes.extend(edit),
+                    Err(_) if lenient => {}
+                    Err(e) => return Err(e),
+                },
+                Kind::Expires if changed => match crate::dates::parse(&f.input.value) {
+                    Ok(at) => changes.push(EntryEdit::SetExpiry {
+                        expires_at: at.and_then(kpz_core::Timestamp::to_unix),
+                    }),
+                    Err(_) if lenient => {}
+                    Err(e) => return Err(e),
+                },
+                Kind::Custom {
+                    from,
+                    protected,
+                    known,
+                } if !f.clear => custom.push(Custom {
+                    name: f.name.clone(),
+                    value: (*known || !f.input.value.is_empty()).then(|| f.input.value.clone()),
+                    protected: *protected,
+                    from: from.clone(),
+                }),
+                _ => {}
+            }
+        }
+        changes.extend(fields::custom_edits(&self.stored, &custom)?);
+        Ok((!changes.is_empty()).then(|| Change::Fields(self.target.clone(), changes)))
     }
 }

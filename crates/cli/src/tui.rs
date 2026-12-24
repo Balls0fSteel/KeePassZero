@@ -1,8 +1,11 @@
 //! Interactive client. Only the event loop owns terminal state. Workers never
 //! write output, and a late unlock or save cannot bring a locked session back.
+mod clip;
 mod input;
+mod list;
 mod prompt;
 pub(super) use prompt::prompt_password;
+mod sheet;
 mod view;
 
 use crossterm::{
@@ -15,12 +18,18 @@ use crossterm::{
     terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen},
 };
 use input::{Form, Input};
-use kpz_ffi::{CancelToken, SecretBytes};
+use kpz_ffi::{
+    CancelToken, CommandKind, EntrySummary, GroupInfo, ImportFile, ImportSummary, SearchOptions, SecretBytes,
+    desktop::{dbsettings, fields, health, keys, passgen, transfer},
+};
 use kpz_linux::{
-    reader::{Reader, matches},
+    reader::Reader,
     saving::{self, Change, CopyInfo, Failure, Saved, Target, Write},
 };
+use list::List;
+use sheet::Sheet;
 use signal_hook::{consts::signal::*, flag};
+use std::borrow::Cow;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,12 +38,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 const IDLE: Duration = Duration::from_secs(300);
 const REVEAL: Duration = Duration::from_secs(10);
-const HELP: &str = "Usage: kpz-static tui [file] [--key-file path]\nLeave out the file to choose it interactively. Passwords are entered only in the terminal.";
+const HELP: &str = "Usage: kpz-static tui [file] [--key-file path]\nLeave out the file to choose it interactively, or to make a new database with Ctrl+N. Passwords are entered only in the terminal. In the app, ? lists every key.\nCopying a value uses the terminal's own clipboard sequence (OSC 52). Whether it works, and whether the clearing after 30 seconds, at lock and at exit works, depends on the terminal.";
 
 pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let mut args = args.peekable();
@@ -93,6 +102,8 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
 }
 
 static RAW: AtomicBool = AtomicBool::new(false);
+/// A value went to the terminal's clipboard and is not cleared yet.
+static COPIED: AtomicBool = AtomicBool::new(false);
 struct Terminal;
 impl Terminal {
     fn enter() -> io::Result<Self> {
@@ -110,6 +121,10 @@ impl Terminal {
     }
 }
 pub fn restore_on_panic() {
+    if COPIED.swap(false, Ordering::SeqCst) {
+        use std::io::Write as _;
+        let _ = io::stdout().write_all(clip::clearing().as_bytes());
+    }
     if RAW.swap(false, Ordering::SeqCst) {
         let _ = execute!(
             io::stdout(),
@@ -146,21 +161,36 @@ fn interact(app: &mut App) -> io::Result<()> {
             drop(terminal);
             app.lock();
             app.finish();
+            // Leaving the terminal cleared the clipboard already.
+            app.outgoing = None;
             signal_hook::low_level::raise(SIGSTOP)?;
             terminal = Terminal::enter()?;
             dirty = true;
         }
         if app.last.elapsed() >= IDLE {
             app.lock();
-            app.message = "Locked after inactivity";
+            app.message = "Locked after inactivity".into();
             dirty = true;
+        }
+        if app.copied.is_some_and(|at| at.elapsed() >= clip::CLEAR_AFTER) {
+            app.clear_clipboard();
+            app.message = "Clipboard cleared".into();
+            dirty = true;
+        }
+        if let Some((sequence, value)) = app.outgoing.take() {
+            use std::io::Write as _;
+            COPIED.store(true, Ordering::SeqCst);
+            let mut out = io::stdout().lock();
+            out.write_all(sequence.as_bytes())?;
+            out.flush()?;
+            COPIED.store(value, Ordering::SeqCst);
         }
         if app.job.as_ref().is_some_and(|job| job.is_finished()) {
             app.finish();
             dirty = true;
         }
         dirty |= app.poll_sync();
-        if app.reveal.is_some_and(|(_, at)| at.elapsed() >= REVEAL) {
+        if app.reveal.as_ref().is_some_and(|(_, at)| at.elapsed() >= REVEAL) {
             app.reveal = None;
             dirty = true;
         }
@@ -204,7 +234,7 @@ fn interact(app: &mut App) -> io::Result<()> {
                 if too_small {
                     continue;
                 }
-                app.message = "";
+                app.message = "".into();
                 app.reveal = None;
                 app.input(None, Some(&text));
                 app.last = Instant::now();
@@ -221,6 +251,12 @@ fn ctrl(k: KeyEvent, ch: char) -> bool {
     k.code == KeyCode::Char(ch) && k.modifiers.contains(KeyModifiers::CONTROL)
 }
 
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Login,
@@ -229,25 +265,61 @@ enum Page {
     Detail,
     Search,
     Edit,
+    Sheet,
+    List,
     Confirm,
-    Discard,
     Recovery,
     Export,
     Waiting,
     Help,
 }
 
+/// What is in the clear for ten seconds.
+#[derive(Clone, PartialEq, Eq)]
+enum Reveal {
+    Password,
+    Code,
+    /// Any field of the entry.
+    Value(String),
+    /// The password of a history version.
+    Version(u32),
+}
+
+/// The lists before the groups.
+const LISTS: [&str; 4] = ["All entries", "One-time codes", "Favorites", "Recycle bin"];
+const BIN: usize = 3;
+
+/// A question and what a yes does. A no goes back to where it was asked.
+struct Question {
+    lines: Vec<String>,
+    then: Then,
+    back: Page,
+}
+
+enum Then {
+    Save(Change),
+    Discard,
+    Attachment { id: String, name: String, path: PathBuf },
+    Csv(PathBuf),
+    Key(keys::KeyRequest),
+}
+
 enum Outcome {
-    Open(saving::Result<Reader>),
+    /// For a new database: the path and key file to unlock it with later.
+    Open(saving::Result<Reader>, Option<[String; 2]>),
     Refresh(saving::Result<Reader>, Page),
     Save(Result<Saved, Failure>),
     Draft(saving::Result<()>),
     Restore(bool),
+    Health(Option<(Vec<health::Row>, String)>),
+    Import(saving::Result<(Arc<ImportFile>, ImportSummary)>),
 }
 
 struct App {
     root: PathBuf,
     page: Page,
+    /// The browsing page that a form, list or question returns to.
+    back: Page,
     login: [Input; 3],
     focus: usize,
     reader: Option<Reader>,
@@ -255,17 +327,26 @@ struct App {
     query: Input,
     selected: usize,
     group: usize,
-    hits: Vec<usize>,
-    reveal: Option<(char, Instant)>,
+    hits: Vec<EntrySummary>,
+    reveal: Option<(Reveal, Instant)>,
     scroll: usize,
     form: Option<Form>,
-    deleting: bool,
+    sheet: Option<Sheet>,
+    list: Option<List>,
+    question: Option<Question>,
+    generator: passgen::Settings,
+    /// The key file to offer at the next unlock once a new master key is saved.
+    new_key: Option<String>,
     copies: Vec<CopyInfo>,
     copy: usize,
     destination: Input,
+    copied: Option<Instant>,
+    /// For the terminal, written by the event loop: a clipboard sequence and whether it
+    /// carries a value (or clears one).
+    outgoing: Option<(Zeroizing<String>, bool)>,
     job: Option<JoinHandle<Outcome>>,
     cancel: Option<Arc<CancelToken>>,
-    message: &'static str,
+    message: Cow<'static, str>,
     last: Instant,
     failed: bool,
 }
@@ -275,6 +356,7 @@ impl App {
         Self {
             root,
             page: Page::Login,
+            back: Page::Entries,
             login: [Input::from(path), Input::from(key), Input::default()],
             focus: if path.is_empty() { 0 } else { 2 },
             reader: None,
@@ -286,27 +368,108 @@ impl App {
             reveal: None,
             scroll: 0,
             form: None,
-            deleting: false,
+            sheet: None,
+            list: None,
+            question: None,
+            generator: passgen::Settings::default(),
+            new_key: None,
             copies: Vec::new(),
             copy: 0,
             destination: Input::default(),
+            copied: None,
+            outgoing: None,
             job: None,
             cancel: None,
-            message: "",
+            message: "".into(),
             last: Instant::now(),
             failed: false,
         }
     }
 
+    /// Open a page and remember the browsing page it was opened from.
+    fn go(&mut self, page: Page) {
+        if matches!(self.page, Page::Entries | Page::Groups | Page::Detail) {
+            self.back = self.page;
+        }
+        self.page = page;
+    }
+
+    fn work(&mut self, message: &'static str, job: impl FnOnce() -> Outcome + Send + 'static) {
+        self.page = Page::Waiting;
+        self.message = message.into();
+        self.job = Some(std::thread::spawn(job));
+    }
+
+    fn ask<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>, then: Then) {
+        let lines = lines
+            .into_iter()
+            .flat_map(str::lines)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let back = self.page;
+        self.go(Page::Confirm);
+        self.question = Some(Question { lines, then, back });
+    }
+
+    /// Save a change, after a question when there is something to ask: what is destructive,
+    /// and the conversion of a KDBX 3.1 file.
+    fn propose<'a>(&mut self, change: Change, lines: impl IntoIterator<Item = &'a str>) {
+        let Some(info) = self.reader.as_ref().and_then(|r| r.vault.info().ok()) else {
+            return;
+        };
+        let mut lines: Vec<&str> = lines.into_iter().collect();
+        if info.needs_upgrade {
+            if lines.is_empty() {
+                lines.push("Save and upgrade?");
+            }
+            lines.push("Upgrade original to KDBX 4.1");
+            if info.missing_header_hash {
+                lines.push("Missing header hash");
+            }
+        }
+        if lines.is_empty() {
+            self.commit(change);
+        } else {
+            self.ask(lines, Then::Save(change));
+        }
+    }
+
+    fn commit(&mut self, change: Change) {
+        self.go(self.page);
+        let Some(write) = self.request(change) else {
+            self.lock();
+            self.message = saving::ENCRYPT.into();
+            return;
+        };
+        self.work("Encrypting and verifying...", move || {
+            Outcome::Save(write.commit())
+        });
+    }
+
+    fn request(&self, change: Change) -> Option<Write> {
+        let reader = self.reader.as_ref()?;
+        if self.recovery {
+            return None;
+        }
+        Some(Write {
+            snapshot: reader.vault.edit_snapshot().ok()?,
+            source: reader.source.clone(),
+            root: self.root.clone(),
+            change,
+            upgrade: reader.vault.info().ok()?.needs_upgrade,
+        })
+    }
+
     fn unlock(&mut self) {
         if self.job.is_some() {
-            self.message = "Wait for the previous operation";
+            self.message = "Wait for the previous operation".into();
             return;
         }
         let [path, key, password] = &mut self.login;
         if path.value.is_empty() {
             self.focus = 0;
-            self.message = "Enter a local database path";
+            self.message = "Enter a local database path".into();
             return;
         }
         let path = PathBuf::from(path.value.as_str());
@@ -318,32 +481,63 @@ impl App {
         }
         let token = Arc::new(CancelToken::new());
         self.cancel = Some(token.clone());
-        self.page = Page::Waiting;
-        self.message = "Unlocking...";
         let root = self.root.clone();
-        self.job = Some(std::thread::spawn(move || {
-            Outcome::Open(Reader::open_live(&path, key.as_deref(), password, token, &root))
-        }));
+        self.work("Unlocking...", move || {
+            Outcome::Open(
+                Reader::open_live(&path, key.as_deref(), password, token, &root),
+                None,
+            )
+        });
     }
 
-    fn install(&mut self, r: Reader, select: Option<String>) {
+    fn install(&mut self, r: Reader) {
         self.recovery = saving::recovery_path(&self.root, &r.source.path);
         self.reader = Some(r);
         self.group = 0;
         self.query.clear();
-        self.form = None;
         self.filter();
-        if let Some(id) = select
-            && let Some(reader) = &self.reader
-        {
-            self.selected = self
-                .hits
-                .iter()
-                .position(|&i| reader.entries.get(i).is_some_and(|r| r.id == id))
-                .unwrap_or_default();
-        }
         self.page = Page::Entries;
         self.last = Instant::now();
+    }
+
+    /// Take over a newer state of the open database and stay where the user is. `false`
+    /// when the selected entry is gone from the list.
+    fn adopt(&mut self, r: Reader) -> bool {
+        let row = self.row().map(|e| e.id.clone());
+        let (at, scroll) = (self.selected, self.scroll);
+        if let Some(id) = self.selected_group().map(|g| g.id.clone()) {
+            self.group = r
+                .groups
+                .iter()
+                .position(|new| new.id == id)
+                .map_or(0, |i| i + LISTS.len());
+        }
+        self.reader = Some(r);
+        self.filter();
+        let position = row.and_then(|id| self.hits.iter().position(|e| e.id == id));
+        self.selected = position.unwrap_or(at.min(self.hits.len().saturating_sub(1)));
+        if position.is_some() {
+            self.scroll = scroll;
+        }
+        position.is_some()
+    }
+
+    /// Select an entry, in another list when this one does not hold it.
+    fn show(&mut self, id: &str) {
+        for step in 0..3 {
+            if step == 1 {
+                self.query.clear();
+            } else if step == 2 {
+                self.group = 0;
+            }
+            if step > 0 {
+                self.filter();
+            }
+            if let Some(i) = self.hits.iter().position(|e| e.id == id) {
+                self.selected = i;
+                return;
+            }
+        }
     }
 
     fn poll_sync(&mut self) -> bool {
@@ -363,43 +557,22 @@ impl App {
             Ok(Some(job)) => job,
             Err(msg) => {
                 self.lock();
-                self.message = msg;
+                self.message = msg.into();
                 return true;
             }
         };
         self.reveal = None;
         let page = self.page;
-        self.page = Page::Waiting;
-        self.message = "Checking outside changes...";
-        self.job = Some(std::thread::spawn(move || {
+        self.work("Checking outside changes...", move || {
             Outcome::Refresh(refresh.run(None), page)
-        }));
+        });
         true
     }
 
     fn refreshed(&mut self, r: Reader, page: Page) {
-        let selected = self.row().map(|e| e.id.clone());
-        if let Some(i) = self.group.checked_sub(2) {
-            self.group = self
-                .reader
-                .as_ref()
-                .and_then(|old| old.groups.get(i))
-                .and_then(|g| r.groups.iter().position(|new| new.id == g.id))
-                .map_or(0, |i| i + 2);
-        }
-        self.message = r.notice.unwrap_or("Checked outside changes");
-        self.reader = Some(r);
-        self.filter();
-        let position = selected.and_then(|id| {
-            self.hits.iter().position(|&i| {
-                self.reader
-                    .as_ref()
-                    .and_then(|r| r.entries.get(i))
-                    .is_some_and(|e| e.id == id)
-            })
-        });
-        self.selected = position.unwrap_or_default();
-        self.page = if page == Page::Detail && position.is_none() {
+        self.message = r.notice.unwrap_or("Checked outside changes").into();
+        let same = self.adopt(r);
+        self.page = if page == Page::Detail && !same {
             Page::Entries
         } else {
             page
@@ -407,23 +580,63 @@ impl App {
         // Background activity must not extend the idle deadline.
     }
 
+    fn saved(&mut self, saved: Saved) {
+        self.form = None;
+        self.sheet = None;
+        if let (Some(key), Some(path)) = (self.login.get_mut(1), self.new_key.take()) {
+            *key = Input::from(&path);
+        }
+        let same = self.adopt(saved.reader);
+        self.page = self.back;
+        if self.page == Page::Detail && !same {
+            self.page = Page::Entries;
+        }
+        if let Some(id) = &saved.selected {
+            self.show(id);
+            if self.page == Page::Groups {
+                self.page = Page::Entries;
+            }
+        }
+        self.message = saved.message.into();
+        // A list of an entry's parts shows what it holds now.
+        if let Some(list) = self.list.take() {
+            use list::Kind::*;
+            let kind = list.kind.clone();
+            if matches!(kind, History(_) | Attachments(_) | Health) {
+                self.list = Some(list);
+                self.open_list(kind);
+            }
+        }
+        self.last = Instant::now();
+    }
+
     fn finish(&mut self) {
         let Some(job) = self.job.take() else { return };
         let active = self.page == Page::Waiting;
         self.cancel = None;
         match job.join() {
-            Ok(Outcome::Open(result)) => {
+            Ok(Outcome::Open(result, new)) => {
                 if !active {
                     return;
                 }
                 match result {
                     Ok(r) => {
-                        self.message = r.notice.unwrap_or("Unlocked");
-                        self.install(r, None);
+                        self.message = r.notice.unwrap_or("Unlocked").into();
+                        if let (Some(new), [path, key, _]) = (new, &mut self.login) {
+                            [*path, *key] = new.map(|text| Input::from(&text));
+                            self.focus = 2;
+                            self.sheet = None;
+                            self.message = "Created and verified".into();
+                        }
+                        self.install(r);
                     }
                     Err(msg) => {
-                        self.page = Page::Login;
-                        self.message = msg;
+                        self.page = if self.sheet.is_some() {
+                            Page::Sheet
+                        } else {
+                            Page::Login
+                        };
+                        self.message = msg.into();
                     }
                 }
             }
@@ -433,7 +646,7 @@ impl App {
                         Ok(r) => self.refreshed(r, page),
                         Err(msg) => {
                             self.lock();
-                            self.message = msg;
+                            self.message = msg.into();
                         }
                     }
                 }
@@ -441,74 +654,112 @@ impl App {
             Ok(Outcome::Save(Ok(saved))) => {
                 self.failed = false;
                 if active {
-                    self.install(saved.reader, saved.selected);
+                    self.saved(saved);
+                } else {
+                    self.message = saved.message.into();
                 }
-                self.message = saved.message;
             }
             Ok(Outcome::Save(Err(Failure::Retry(msg)))) if active => {
-                self.page = if self.deleting { Page::Confirm } else { Page::Edit };
-                self.message = msg;
+                self.new_key = None;
+                self.page = if self.form.is_some() {
+                    Page::Edit
+                } else if self.sheet.is_some() {
+                    Page::Sheet
+                } else if self.list.is_some() {
+                    Page::List
+                } else {
+                    self.back
+                };
+                self.message = msg.into();
             }
             Ok(Outcome::Save(Err(Failure::Lock(msg)))) => {
                 self.form = None;
                 self.lock();
-                self.message = msg;
+                self.message = msg.into();
                 self.failed = true;
             }
             Ok(Outcome::Restore(ok)) => {
-                if ok {
+                self.message = if ok {
                     self.destination.clear();
-                    self.message = "Recovered to a new file";
+                    "Recovered to a new file"
                 } else {
-                    self.message = "Cannot restore. Check source and choose a new path";
+                    "Cannot restore. Check source and choose a new path"
                 }
+                .into();
                 if active {
                     self.page = if ok { Page::Entries } else { Page::Export };
                 }
             }
+            Ok(Outcome::Health(report)) => {
+                if active {
+                    match report {
+                        Some((rows, note)) => {
+                            self.show_health(rows, &note);
+                            self.message = "".into();
+                        }
+                        None => {
+                            self.list = None;
+                            self.page = self.back;
+                            self.message = "Cannot check the passwords".into();
+                        }
+                    }
+                }
+            }
+            Ok(Outcome::Import(result)) => {
+                if active {
+                    self.page = Page::Sheet;
+                    match result {
+                        Ok((file, summary)) if transfer::new_entries(&summary) > 0 => {
+                            let text = transfer::summary_text(&summary);
+                            self.message = "".into();
+                            self.propose(Change::Import(file), ["Import these entries?", text.as_str()]);
+                        }
+                        Ok(_) => {
+                            self.message = "Every entry is already here. There is nothing to import.".into();
+                        }
+                        Err(msg) => self.message = msg.into(),
+                    }
+                }
+            }
             Ok(Outcome::Draft(Ok(()))) => {
-                self.message = saving::DRAFT;
+                self.message = saving::DRAFT.into();
             }
             _ => {
                 self.form = None;
                 self.lock();
-                self.message = saving::LOST;
+                self.message = saving::LOST.into();
                 self.failed = true;
             }
         }
-    }
-
-    fn request(&self, change: Change) -> Option<Write> {
-        let reader = self.reader.as_ref()?;
-        if self.recovery {
-            return None;
-        }
-        Some(Write {
-            snapshot: reader.vault.edit_snapshot().ok()?,
-            source: reader.source.clone(),
-            root: self.root.clone(),
-            change,
-            upgrade: self.form.as_ref()?.upgrade,
-        })
     }
 
     fn lock(&mut self) {
         if let Some(token) = self.cancel.take() {
             token.cancel();
         }
-        self.message = "Locked";
+        self.message = "Locked".into();
         if self.job.is_none()
-            && let Some(change) = self.form.as_ref().and_then(Form::change)
+            && let Some(form) = self.form.as_ref().filter(|f| f.dirty())
         {
-            if let Some(write) = self.request(change) {
-                self.message = "Locking. Keeping an encrypted draft...";
+            let write = form
+                .change(true)
+                .ok()
+                .flatten()
+                .and_then(|change| self.request(change));
+            if let Some(write) = write {
+                self.message = "Locking. Keeping an encrypted draft...".into();
                 self.job = Some(std::thread::spawn(move || Outcome::Draft(write.draft())));
             } else {
-                self.message = saving::LOST;
+                self.message = saving::LOST.into();
                 self.failed = true;
             }
         }
+        self.clear_clipboard();
         self.form = None;
+        self.sheet = None;
+        self.list = None;
+        self.question = None;
+        self.new_key = None;
         self.reader = None;
         self.query.clear();
         self.destination.clear();
@@ -516,6 +767,7 @@ impl App {
         self.reveal = None;
         self.hits.clear();
         self.recovery = false;
+        self.back = Page::Entries;
         self.focus = if self.login.first().is_none_or(|p| p.value.is_empty()) {
             0
         } else {
@@ -528,51 +780,83 @@ impl App {
         self.last = Instant::now();
     }
 
+    /// The query is the one every app has: titles, user names, URLs, notes, tags and custom
+    /// fields that are not protected.
     fn filter(&mut self) {
         self.hits.clear();
         self.selected = 0;
         self.scroll = 0;
         let Some(r) = &self.reader else { return };
-        let group = self
-            .group
-            .checked_sub(2)
-            .and_then(|i| r.groups.get(i))
-            .map(|g| g.id.as_str());
-        let query = self.query.value.trim().to_lowercase();
-        self.hits.extend(
-            r.entries
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| matches(e, &query, group, self.group == 1))
-                .map(|(i, _)| i),
-        );
+        let mut options = SearchOptions {
+            has_otp: self.group == 1,
+            group_id: self.selected_group().map(|g| g.id.clone()),
+            ..SearchOptions::default()
+        };
+        if self.group == BIN {
+            options.include_subgroups = true;
+            options.group_id = r.vault.info().ok().and_then(|i| i.recycle_bin_id);
+            if options.group_id.is_none() {
+                return;
+            }
+        }
+        let query = self.query.value.trim().to_owned();
+        let mut hits = r.vault.entries(query, options).unwrap_or_default();
+        if self.group == 2 {
+            hits.retain(|e| fields::is_favorite(&e.tags));
+        }
+        hits.sort_by_cached_key(|e| e.title.as_deref().unwrap_or_default().to_lowercase());
+        self.hits = hits;
     }
 
-    fn row(&self) -> Option<&kpz_ffi::EntrySummary> {
-        self.reader.as_ref()?.entries.get(*self.hits.get(self.selected)?)
+    fn row(&self) -> Option<&EntrySummary> {
+        self.hits.get(self.selected)
+    }
+
+    /// `None` for the lists before the groups.
+    fn selected_group(&self) -> Option<&GroupInfo> {
+        let i = self.group.checked_sub(LISTS.len())?;
+        self.reader.as_ref()?.groups.get(i)
+    }
+
+    fn can_write(&mut self) -> bool {
+        if self.recovery {
+            self.message = "Read only. Use x to save a new copy.".into();
+        }
+        !self.recovery
+    }
+
+    /// The selected entry, when it can be changed where it is.
+    fn editable(&mut self) -> Option<String> {
+        if !self.can_write() {
+            return None;
+        }
+        let row = self.row()?;
+        if row.in_recycle_bin {
+            self.message = "In the recycle bin. Press m to move it out first.".into();
+            return None;
+        }
+        Some(row.id.clone())
     }
 
     fn edit(&mut self, key: char) {
-        if self.recovery {
-            self.message = "Read only. Use x to save a new copy.";
+        if !self.can_write() {
             return;
         }
-        let Some(r) = &self.reader else { return };
-        let group = self.group.checked_sub(2).and_then(|i| r.groups.get(i));
         let target = match key {
-            'e' | 'd' => {
-                let Some(row) = self.row() else { return };
-                Target::Entry(row.id.clone())
-            }
+            'e' => match self.editable() {
+                Some(id) => Target::Entry(id),
+                None => return,
+            },
             'r' => {
-                let Some(g) = group else {
-                    self.message = "Select a group first";
+                let Some(g) = self.selected_group() else {
+                    self.message = "Select a group first".into();
                     return;
                 };
                 Target::Group(g.id.clone())
             }
             _ => {
-                let Some(g) = group.or_else(|| r.groups.first()) else {
+                let first = || self.reader.as_ref()?.groups.first();
+                let Some(g) = self.selected_group().or_else(first) else {
                     return;
                 };
                 if key == 'g' {
@@ -582,43 +866,141 @@ impl App {
                 }
             }
         };
+        let Some(r) = &self.reader else { return };
         self.form = Form::new(r, target);
         if self.form.is_some() {
-            self.deleting = key == 'd';
-            self.page = if self.deleting { Page::Confirm } else { Page::Edit };
+            self.go(Page::Edit);
         }
     }
 
-    fn submit(&mut self, confirmed: bool) {
+    fn submit(&mut self) {
         let Some(form) = &self.form else { return };
-        if !confirmed && (form.upgrade || self.deleting) {
-            self.page = Page::Confirm;
+        match form.change(false) {
+            Ok(Some(change)) => self.propose(change, []),
+            Ok(None) => self.message = "Nothing changed".into(),
+            Err(msg) => self.message = msg.into(),
+        }
+    }
+
+    /// Undo and redo are saves of their own, so they are asked about, too.
+    fn step(&mut self, back: bool) {
+        if !self.can_write() {
             return;
         }
-        let change = if self.deleting {
-            let Target::Entry(id) = &form.target else { return };
-            Change::Delete(id.clone())
-        } else {
-            let Some(change) = form.change() else {
-                self.message = "Nothing changed";
-                return;
-            };
-            change
-        };
-        let Some(write) = self.request(change) else {
-            self.lock();
-            self.message = saving::ENCRYPT;
+        let Some(state) = self.reader.as_ref().and_then(|r| r.vault.undo_state().ok()) else {
             return;
         };
-        self.page = Page::Waiting;
-        self.message = "Encrypting and verifying...";
-        self.job = Some(std::thread::spawn(move || Outcome::Save(write.commit())));
+        let (change, question, kind) = if back {
+            (Change::Undo, "Undo the last change?", state.undo_kind)
+        } else {
+            (
+                Change::Redo,
+                "Repeat the change that was undone?",
+                state.redo_kind,
+            )
+        };
+        match kind {
+            Some(kind) => self.propose(
+                change,
+                [question, kind_name(kind), "The database is saved at once."],
+            ),
+            None if back => self.message = "There is nothing to undo.".into(),
+            None => self.message = "There is nothing to redo.".into(),
+        }
+    }
+
+    fn move_selected(&mut self) {
+        if !self.can_write() {
+            return;
+        }
+        if self.page != Page::Groups {
+            if let Some(id) = self.row().map(|e| e.id.clone()) {
+                self.open_list(list::Kind::MoveEntry(id));
+            }
+            return;
+        }
+        match dbsettings::can_move_group(self.selected_group()).map(|g| g.id.clone()) {
+            Ok(id) => self.open_list(list::Kind::MoveGroup(id)),
+            Err(msg) => self.message = msg.into(),
+        }
+    }
+
+    fn change_key(&mut self, request: keys::KeyRequest) {
+        let made = matches!(request.key, keys::KeyChoice::Create(_));
+        match keys::credentials(request) {
+            Ok((credentials, path)) => {
+                if made && let Some(sheet) = &mut self.sheet {
+                    // Should the save fail, the new file is there to be used.
+                    sheet.use_existing_key();
+                }
+                let path = path.and_then(|p| p.to_str().map(str::to_owned));
+                self.commit(Change::Key(credentials));
+                self.new_key = Some(path.unwrap_or_default());
+            }
+            Err(msg) => {
+                self.page = Page::Sheet;
+                self.message = msg.into();
+            }
+        }
+    }
+
+    fn settings(&mut self) {
+        let Some(r) = &self.reader else { return };
+        let (Ok(settings), Ok(info)) = (r.vault.database_settings(), r.vault.info()) else {
+            return;
+        };
+        self.open_sheet(sheet::Kind::Settings {
+            current: Box::new(dbsettings::Current {
+                settings,
+                kdf: info.kdf,
+                cipher: info.cipher,
+            }),
+            warned: None,
+        });
+    }
+
+    /// Show a value for ten seconds, or hide it again.
+    fn toggle(&mut self, what: Reveal, previous: Option<Reveal>) {
+        if previous.as_ref() != Some(&what) {
+            self.reveal = Some((what, Instant::now()));
+        }
+    }
+
+    fn copy_value(&mut self, id: String, name: &str) {
+        let Some(r) = &self.reader else { return };
+        if !clip::here() {
+            self.message = "Copying does not work in tmux, screen or the Linux console".into();
+            return;
+        }
+        let value = if name == list::CODE {
+            r.vault
+                .totp(id, now())
+                .ok()
+                .flatten()
+                .map(|c| Zeroizing::new(c.code.into_bytes()))
+        } else {
+            r.vault.resolve(id, name.to_owned()).ok().map(Zeroizing::new)
+        };
+        match value.and_then(|v| clip::sequence(&v)) {
+            Some(sequence) => {
+                self.outgoing = Some((sequence, true));
+                self.copied = Some(Instant::now());
+                self.message = "Copied, if your terminal allows it. Clears in 30 seconds.".into();
+            }
+            None => self.message = "This value cannot be copied".into(),
+        }
+    }
+
+    fn clear_clipboard(&mut self) {
+        if self.copied.take().is_some() {
+            self.outgoing = Some((clip::clearing(), false));
+        }
     }
 
     fn recover(&mut self) {
         self.lock();
         if self.job.is_some() {
-            self.message = "Please wait, then press Ctrl+R again";
+            self.message = "Please wait, then press Ctrl+R again".into();
             return;
         }
         match saving::copies(&self.root) {
@@ -626,38 +1008,45 @@ impl App {
                 self.copies = list;
                 self.copy = 0;
                 self.page = Page::Recovery;
-                self.message = "";
+                self.message = "".into();
             }
-            Err(msg) => self.message = msg,
+            Err(msg) => self.message = msg.into(),
         }
     }
 
     fn input(&mut self, key: Option<KeyEvent>, paste: Option<&str>) {
-        let (input, notes) = match self.page {
+        let (input, lines) = match self.page {
             Page::Login => (self.login.get_mut(self.focus), false),
             Page::Search => (Some(&mut self.query), false),
             Page::Export => (Some(&mut self.destination), false),
+            Page::Sheet => {
+                let Some(sheet) = self.sheet.as_mut() else { return };
+                match sheet.rows.get_mut(sheet.focus) {
+                    Some((_, sheet::Cell::Text { input, .. })) => (Some(input), false),
+                    _ => return,
+                }
+            }
             Page::Edit => {
-                let Some(f) = self.form.as_mut() else { return };
-                let Some(field) = f.fields.get_mut(f.focus) else {
+                let Some(field) = self.form.as_mut().and_then(Form::focused) else {
                     return;
                 };
                 if field.clear {
-                    self.message = "Press Ctrl+D to undo the clear first";
+                    self.message = "Press Ctrl+D to undo the clear first".into();
                     return;
                 }
-                (Some(&mut field.input), field.name == "Notes")
+                let lines = field.multiline();
+                (Some(&mut field.input), lines)
             }
             _ => return,
         };
         let Some(input) = input else { return };
         let ok = match (key, paste) {
-            (Some(k), _) => input.key(k, notes),
-            (_, Some(s)) => input.insert(s, notes),
+            (Some(k), _) => input.key(k, lines),
+            (_, Some(s)) => input.insert(s, lines),
             _ => false,
         };
         if !ok {
-            self.message = "Input rejected: control character or size limit";
+            self.message = "Input rejected: control character or size limit".into();
         }
         if self.page == Page::Search {
             self.filter();
@@ -667,8 +1056,8 @@ impl App {
     fn key(&mut self, k: KeyEvent) -> bool {
         use KeyCode::*;
         use Page::*;
-        self.message = "";
-        let previous = self.reveal.take();
+        self.message = "".into();
+        let previous = self.reveal.take().map(|(what, _)| what);
         if ctrl(k, 'l') {
             self.lock();
             return false;
@@ -682,7 +1071,7 @@ impl App {
             self.recover();
             return false;
         }
-        if !matches!(self.page, Login | Edit | Search | Export)
+        if !matches!(self.page, Login | Edit | Search | Export | Sheet)
             && k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             return false;
@@ -694,6 +1083,13 @@ impl App {
                 BackTab => self.focus = (self.focus + 2) % 3,
                 Enter if self.focus == 2 => self.unlock(),
                 Enter => self.focus = 2,
+                _ if ctrl(k, 'n') => {
+                    if self.job.is_some() {
+                        self.message = "Wait for the previous operation".into();
+                    } else {
+                        self.open_sheet(sheet::Kind::Create);
+                    }
+                }
                 _ => self.input(Some(k), None),
             },
             Waiting => {
@@ -701,7 +1097,12 @@ impl App {
                     self.lock();
                 }
             }
-            Help => self.page = Entries,
+            Help => match k.code {
+                Up | Down | PageUp | PageDown | Home | End | Char('j' | 'k') => {
+                    navigate(k.code, &mut self.scroll, view::HELP.len());
+                }
+                _ => self.page = self.back,
+            },
             Search => match k.code {
                 Esc => {
                     self.query.clear();
@@ -719,9 +1120,9 @@ impl App {
                         if let Some(path) = copy.path.to_str() {
                             self.login = [Input::from(path), Input::default(), Input::default()];
                             self.lock();
-                            self.message = "Read only. Supply original credentials";
+                            self.message = "Read only. Supply original credentials".into();
                         } else {
-                            self.message = "Path is not UTF-8";
+                            self.message = "Path is not UTF-8".into();
                         }
                     }
                 }
@@ -736,100 +1137,208 @@ impl App {
                     if let Some(r) = &self.reader {
                         let path = PathBuf::from(self.destination.value.as_str());
                         let source = r.source.clone();
-                        self.page = Waiting;
-                        self.message = "Verifying recovery copy...";
-                        self.job = Some(std::thread::spawn(move || {
+                        self.work("Verifying recovery copy...", move || {
                             Outcome::Restore(
                                 kpz_ffi::desktop::recover(&source.path, &source.identity, &path).is_ok(),
                             )
-                        }));
+                        });
                     }
                 }
                 _ => self.input(Some(k), None),
             },
-            Edit => {
-                let Some(f) = &mut self.form else { return false };
-                let n = f.fields.len();
+            Edit => self.form_key(k),
+            Sheet => {
+                let Some(sheet) = &mut self.sheet else {
+                    return false;
+                };
+                let n = sheet.rows.len();
                 match k.code {
-                    Esc => {
-                        if f.dirty() {
-                            self.page = Discard;
-                        } else {
-                            self.form = None;
-                            self.page = Entries;
-                        }
-                    }
-                    Tab | Enter | Down => f.focus = (f.focus + 1) % n,
-                    BackTab | Up => f.focus = (f.focus + n - 1) % n,
-                    _ if ctrl(k, 's') => self.submit(false),
-                    _ if ctrl(k, 'd') => {
-                        if let Some(field) = f.fields.get_mut(f.focus)
-                            && field.secret
-                        {
-                            field.clear = !field.clear;
-                        }
-                    }
+                    Esc => self.close_sheet(),
+                    Enter => self.submit_sheet(),
+                    _ if ctrl(k, 's') => self.submit_sheet(),
+                    Tab | Down => sheet.focus = (sheet.focus + 1) % n,
+                    BackTab | Up => sheet.focus = (sheet.focus + n - 1) % n,
+                    Right | Char(' ') if sheet.turn(true) => {}
+                    Left if sheet.turn(false) => {}
                     _ => self.input(Some(k), None),
                 }
             }
-            Confirm | Discard => match k.code {
-                Char('y') if self.page == Confirm => self.submit(true),
-                Char('y') => {
-                    self.form = None;
-                    self.page = Entries;
-                }
+            List => self.list_key(k.code, previous),
+            Confirm => match k.code {
+                Char('y') => self.answer(),
                 Char('n') | Esc => {
-                    if self.deleting {
-                        self.form = None;
-                        self.page = Entries;
-                    } else {
-                        self.page = Edit;
-                    }
+                    let back = self.question.take().map(|q| q.back);
+                    self.page = back.unwrap_or(self.back);
                 }
                 _ => {}
             },
-            Entries | Groups | Detail => {
-                let Some(r) = &self.reader else { return false };
-                match k.code {
-                    Char('q') => return true,
-                    Char('?') => self.page = Help,
-                    Char('/') => self.page = Search,
-                    Char('x') if self.recovery => self.page = Export,
-                    Char(ch @ ('n' | 'g' | 'r')) => self.edit(ch),
-                    Char(ch @ ('e' | 'd')) if self.page != Groups => self.edit(ch),
-                    Char(ch @ ('p' | 't')) if self.page != Groups && self.row().is_some() => {
-                        self.page = Detail;
-                        self.scroll = 0;
-                        if previous.is_none_or(|(last, _)| last != ch) {
-                            self.reveal = Some((ch, Instant::now()));
-                        }
-                    }
-                    Tab | BackTab => self.page = if self.page == Groups { Entries } else { Groups },
-                    Esc if self.page == Entries => {
-                        self.query.clear();
-                        self.group = 0;
-                        self.filter();
-                    }
-                    Esc | Left if self.page == Detail => self.page = Entries,
-                    Esc | Enter | Right if self.page == Groups => self.page = Entries,
-                    Enter | Right if self.row().is_some() => self.page = Detail,
-                    Left => self.page = Groups,
-                    code if self.page == Groups => {
-                        navigate(code, &mut self.group, r.groups.len() + 2);
-                        self.filter();
-                    }
-                    code if self.page == Detail => {
-                        let n = view::detail_count(self);
-                        navigate(code, &mut self.scroll, n);
-                    }
-                    code => navigate(code, &mut self.selected, self.hits.len()),
-                }
-            }
+            Entries | Groups | Detail => return self.browse_key(k.code, previous),
         }
-        if self.page != Detail {
+        if !matches!(self.page, Detail | Help) {
             self.scroll = 0;
         }
         false
+    }
+
+    fn form_key(&mut self, k: KeyEvent) {
+        use KeyCode::*;
+        let Some(f) = &mut self.form else { return };
+        let n = f.fields.len();
+        let entry = matches!(f.target, Target::Entry(_) | Target::New(_));
+        match k.code {
+            Esc => {
+                if f.dirty() {
+                    self.ask(["Discard unsaved edits?"], Then::Discard);
+                } else {
+                    self.form = None;
+                    self.page = self.back;
+                }
+            }
+            Tab | Enter | Down => f.focus = (f.focus + 1) % n,
+            BackTab | Up => f.focus = (f.focus + n - 1) % n,
+            _ if ctrl(k, 's') => self.submit(),
+            _ if ctrl(k, 'd') => f.toggle_removal(),
+            _ if ctrl(k, 'n') && entry => self.open_sheet(sheet::Kind::FieldName),
+            _ if ctrl(k, 'g') && entry => {
+                if f.focused().is_some_and(|field| field.secret) {
+                    self.open_sheet(sheet::Kind::Generator);
+                } else {
+                    self.message = "Go to the password or a protected field first".into();
+                }
+            }
+            _ if ctrl(k, 't') && entry => {
+                if let Some(r) = &self.reader
+                    && let Err(msg) = f.toggle_protection(r)
+                {
+                    self.message = msg.into();
+                }
+            }
+            _ => self.input(Some(k), None),
+        }
+    }
+
+    fn browse_key(&mut self, code: KeyCode, previous: Option<Reveal>) -> bool {
+        use KeyCode::*;
+        use Page::*;
+        let Some(r) = &self.reader else { return false };
+        let groups = r.groups.len() + LISTS.len();
+        let on_entry = self.page != Groups && self.row().is_some();
+        match code {
+            Char('q') => return true,
+            Char('?') => {
+                self.go(Help);
+                self.scroll = 0;
+            }
+            Char('/') => self.page = Search,
+            Char('x') if self.recovery => self.page = Export,
+            Char(ch @ ('n' | 'g' | 'r')) => self.edit(ch),
+            Char('e') if on_entry => self.edit('e'),
+            Char('d') if on_entry || self.page == Groups => self.delete(),
+            Char('m') if on_entry || self.page == Groups => self.move_selected(),
+            Char('u') => self.step(true),
+            Char('U') => self.step(false),
+            Char('E') => self.empty_bin(),
+            Char('p') if on_entry => {
+                self.show_detail();
+                self.toggle(Reveal::Password, previous);
+            }
+            Char('t') if on_entry => {
+                self.show_detail();
+                self.toggle(Reveal::Code, previous);
+            }
+            Char(ch @ ('c' | 'h' | 'a')) if on_entry => {
+                let Some(id) = self.row().map(|e| e.id.clone()) else {
+                    return false;
+                };
+                self.open_list(match ch {
+                    'c' => list::Kind::Values(id),
+                    'h' => list::Kind::History(id),
+                    _ => list::Kind::Attachments(id),
+                });
+            }
+            Char('f') if on_entry => {
+                if let Some(id) = self.editable() {
+                    let on = !self.row().is_some_and(|e| fields::is_favorite(&e.tags));
+                    self.propose(Change::Favorite { id, on }, []);
+                }
+            }
+            Char('y') if on_entry => {
+                if let Some(id) = self.editable() {
+                    self.propose(Change::Duplicate(id), []);
+                }
+            }
+            Char('o') if on_entry => {
+                if let Some(id) = self.editable() {
+                    let replace = self.row().is_some_and(|e| e.has_otp);
+                    self.open_sheet(sheet::Kind::Code { id, replace });
+                }
+            }
+            Char('w') => self.open_list(list::Kind::Health),
+            Char('X') => self.open_sheet(sheet::Kind::Csv),
+            Char(ch @ ('i' | 'K' | 'S')) => {
+                if self.can_write() {
+                    match ch {
+                        'i' => self.open_sheet(sheet::Kind::Import),
+                        'K' => self.open_sheet(sheet::Kind::Key),
+                        _ => self.settings(),
+                    }
+                }
+            }
+            Tab | BackTab => self.page = if self.page == Groups { Entries } else { Groups },
+            Esc if self.page == Entries => {
+                self.query.clear();
+                self.group = 0;
+                self.filter();
+            }
+            Esc | Left if self.page == Detail => self.page = Entries,
+            Esc | Enter | Right if self.page == Groups => self.page = Entries,
+            Enter | Right if self.row().is_some() => self.show_detail(),
+            Left => self.page = Groups,
+            code if self.page == Groups => {
+                navigate(code, &mut self.group, groups);
+                self.filter();
+            }
+            code if self.page == Detail => {
+                let n = view::details(self).len();
+                navigate(code, &mut self.scroll, n);
+            }
+            code => navigate(code, &mut self.selected, self.hits.len()),
+        }
+        if self.page == Entries || self.page == Groups {
+            self.scroll = 0;
+        }
+        false
+    }
+
+    fn show_detail(&mut self) {
+        if self.page != Page::Detail {
+            self.scroll = 0;
+        }
+        self.page = Page::Detail;
+    }
+}
+
+fn kind_name(kind: CommandKind) -> &'static str {
+    use CommandKind::*;
+    match kind {
+        AddGroup => "New group",
+        RenameGroup | EditGroup => "Edit group",
+        MoveGroup => "Move group",
+        DeleteGroup => "Delete group",
+        AddEntry => "New entry",
+        EditEntry => "Edit entry",
+        MoveEntry => "Move entry",
+        DeleteEntry => "Delete entry",
+        DuplicateEntry => "Duplicate entry",
+        RestoreHistory => "Restore a history version",
+        DeleteHistory => "Delete a history version",
+        EmptyRecycleBin => "Empty the recycle bin",
+        SetDatabaseSettings | SetKdf | SetCipher | SetCompression => "Database settings",
+        AddCustomIcon | RemoveCustomIcon => "Custom icon",
+        ChangeCredentials => "Master key",
+        CreatePasskey => "Passkey",
+        SetUpOneTimeCode => "One-time code",
+        ImportEntries => "Import",
     }
 }
 
@@ -848,81 +1357,4 @@ fn navigate(code: KeyCode, index: &mut usize, len: usize) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-
-    fn sample() -> App {
-        let file =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
-        App::new(file.join("unavailable"), file.to_str().unwrap_or_default(), "")
-    }
-
-    fn send(app: &mut App, key: char) {
-        app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::empty()));
-    }
-
-    #[test]
-    fn cancelled_unlock_does_not_reopen() {
-        let mut a = sample();
-        a.input(None, Some("demopass"));
-        a.unlock();
-        while a.job.as_ref().is_some_and(|job| !job.is_finished()) {
-            std::thread::yield_now();
-        }
-        a.lock();
-        a.finish();
-        assert!(a.page == Page::Login && a.reader.is_none());
-    }
-
-    #[test]
-    fn encryption_failure_drops_the_editor_and_locks_the_vault() -> Result<(), &'static str> {
-        let mut a = sample();
-        a.input(None, Some("demopass"));
-        a.unlock();
-        a.finish();
-        let vault = a.reader.as_ref().ok_or("missing reader")?.vault.clone();
-        send(&mut a, 'e');
-        send(&mut a, 'x');
-        assert!(a.form.as_ref().is_some_and(Form::dirty));
-        a.page = Page::Waiting;
-        a.job = Some(std::thread::spawn(|| {
-            Outcome::Save(Err(Failure::Lock(saving::ENCRYPT)))
-        }));
-        a.finish();
-        assert!(a.page == Page::Login && a.reader.is_none() && a.form.is_none() && vault.is_locked());
-        assert!(a.failed && a.message == saving::ENCRYPT);
-        Ok(())
-    }
-
-    #[test]
-    fn rendering_masks_input_and_replaces_terminal_controls() {
-        let mut a = App::new(PathBuf::new(), "x\x1b]52;bad\x07\u{202e}", "key");
-        a.input(None, Some("not-for-display"));
-        for (w, h) in [(0, 0), (28, 9), (80, 24), (120, 60)] {
-            let frame = view::draw(&a, w, h);
-            assert!(
-                !frame.contains("not-for-display")
-                    && !frame.contains("\x1b]")
-                    && !frame.contains(['\x07', '\u{202e}'])
-            );
-            if w >= 28 {
-                assert!(frame.contains("********"));
-            }
-        }
-    }
-
-    #[test]
-    fn input_moves_on_unicode_boundaries_and_rejects_bad_paste() {
-        let mut input = Input::from("é界");
-        let press = |key| KeyEvent::new(key, KeyModifiers::empty());
-        input.key(press(KeyCode::Left), false);
-        input.key(press(KeyCode::Backspace), false);
-        assert!(input.before() == "e" && input.after() == "界");
-        assert!(!input.insert("unsafe\x1b[2J", true));
-        assert!(!input.insert("a\nb", false));
-        assert!(!input.insert(&"a".repeat(1024 * 1024), false));
-        assert!(input.insert("\n", true));
-        assert!(input.value.as_str() == "e\n界");
-    }
-}
+mod tests;

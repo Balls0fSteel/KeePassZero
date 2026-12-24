@@ -1,4 +1,4 @@
-//! The three M1 commands. Output is for people and scripts: tab-separated where it lists.
+//! The commands that only read a database. Output is for people and scripts: tab-separated where it lists.
 
 use std::process::ExitCode;
 
@@ -14,7 +14,10 @@ pub(crate) fn run(args: &Args, bytes: &[u8]) -> ExitCode {
         "info" => info(args, bytes),
         "ls" => with_vault(args, bytes, |v| ls(v, args.all)),
         "show" => with_vault(args, bytes, |v| {
-            show(v, args.target.as_deref().unwrap_or(""), args.reveal)
+            show(v, args.target.as_deref().unwrap_or(""), args.reveal, args.resolve)
+        }),
+        "history" => with_vault(args, bytes, |v| {
+            history(v, args.target.as_deref().unwrap_or(""), args.index, args.reveal)
         }),
         _ => ExitCode::from(1),
     }
@@ -143,7 +146,7 @@ pub(crate) fn find<'v>(vault: &'v Vault, target: &str) -> Result<EntryItem<'v>, 
     }
 }
 
-fn show(vault: &Vault, target: &str, reveal: bool) -> ExitCode {
+fn show(vault: &Vault, target: &str, reveal: bool, resolve: bool) -> ExitCode {
     let item = match find(vault, target) {
         Ok(item) => item,
         Err(msg) => {
@@ -152,11 +155,48 @@ fn show(vault: &Vault, target: &str, reveal: bool) -> ExitCode {
         }
     };
     let snap = vault.snapshot_of(&item);
-    print_entry(vault, item.entry, &snap, reveal);
+    print_entry(vault, item.entry, &snap, reveal, resolve);
     ExitCode::SUCCESS
 }
 
-fn print_entry(vault: &Vault, entry: &Entry, s: &EntrySnapshot, reveal: bool) {
+/// `version\t<index>\t<modified>\t<title>\t<user name>` in stored order (oldest first in files
+/// KeePass apps write), or one version as `show` prints an entry.
+fn history(vault: &Vault, target: &str, index: Option<u32>, reveal: bool) -> ExitCode {
+    let item = match find(vault, target) {
+        Ok(item) => item,
+        Err(msg) => {
+            eprintln!("kpz: {msg}");
+            return ExitCode::from(5);
+        }
+    };
+    let snapshot = |entry| {
+        vault.snapshot_of(&EntryItem {
+            entry,
+            path: item.path.clone(),
+            ..item
+        })
+    };
+    if let Some(index) = index {
+        let Some(old) = item.entry.history().get(index as usize) else {
+            eprintln!("kpz: no such version");
+            return ExitCode::from(5);
+        };
+        print_entry(vault, old, &snapshot(old), reveal, false);
+        return ExitCode::SUCCESS;
+    }
+    for (i, old) in item.entry.history().iter().enumerate() {
+        let s = snapshot(old);
+        println!(
+            "version\t{i}\t{}\t{}\t{}",
+            s.modified.map(|t| t.to_rfc3339()).unwrap_or_default(),
+            Esc::line(s.title.as_deref().unwrap_or("")),
+            Esc::line(s.user_name.as_deref().unwrap_or(""))
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn print_entry(vault: &Vault, entry: &Entry, s: &EntrySnapshot, reveal: bool, resolve: bool) {
     println!("uuid\t{}", s.uuid);
     println!("group\t{}", Esc::line(&s.group_path.join("/")));
     for f in &s.fields {
@@ -164,11 +204,25 @@ fn print_entry(vault: &Vault, entry: &Entry, s: &EntrySnapshot, reveal: bool) {
         // Protected in the file, or secret by its name (an unprotected password, a TOTP seed).
         let hidden = f.protected || f.sensitive;
         match (&f.value, hidden) {
+            // What a reference leads to may be another entry's password.
+            (Some(v), false) if resolve && kpz_core::refs::has_references(v) => {
+                if reveal {
+                    println!(
+                        "field\t{name}\t{}",
+                        Esc::text(vault.resolve_text(entry, v).as_str())
+                    );
+                } else {
+                    println!("field\t{name}\t(reference; --reveal shows the value)");
+                }
+            }
             (Some(v), false) => println!("field\t{name}\t{}", Esc::text(v)),
             (_, true) if !f.has_value => println!("field\t{name}\t"),
             (_, true) if reveal => {
                 // Printed straight from the zeroizing value: no plain copy is made.
-                let secret = vault.reveal_in(entry, &f.name).unwrap_or_default();
+                let mut secret = vault.reveal_in(entry, &f.name).unwrap_or_default();
+                if resolve {
+                    secret = vault.resolve_text(entry, secret.as_str());
+                }
                 println!("field\t{name}\t{}", Esc::text(secret.as_str()));
             }
             (_, true) => println!("field\t{name}\t(hidden; --reveal shows it)"),

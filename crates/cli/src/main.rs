@@ -4,10 +4,13 @@
 //! kpz info <file>                          format, cipher, KDF; counts when a key is given
 //! kpz ls   <file> [--all]                  groups and entries (no secrets)
 //! kpz show <file> <entry> [--reveal]       one entry; secrets only with --reveal
+//! kpz history <file> <entry> [--index n]   the entry's older versions
+//! kpz save-attachment <file> <entry> <name> <new-file>   one attachment, NOT encrypted
 //! kpz create <file> [--kdf ..] [--cipher ..] [--script]   new database
 //! kpz edit   <file>                        apply a change script from stdin
 //! kpz merge  <file> <other-file>           merge the other file into this one
 //! kpz passwd <file>                        change the credentials
+//! kpz settings <file> [--kdf ..] [--cipher ..]   show the settings, change the encryption
 //! kpz verify <file>                        open, save in memory, check it reads back
 //! kpz search <file> <query> [--protected]  matching entries
 //! kpz totp   <file> <entry> [--at <unix>]  the entry's one-time code
@@ -29,6 +32,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 mod commands;
+mod dates;
 mod script;
 mod services;
 #[cfg(all(feature = "tui", target_os = "linux"))]
@@ -52,11 +56,17 @@ use zeroize::Zeroizing;
 const USAGE: &str = "usage:
   kpz info <file> [credentials]
   kpz ls   <file> [--all] [credentials]
-  kpz show <file> <entry-uuid-or-path> [--reveal] [credentials]
+  kpz show <file> <entry-uuid-or-path> [--reveal] [--resolve] [credentials]
+               --resolve follows field references; with --reveal it shows the values
+  kpz history <file> <entry> [--index n] [--reveal] [credentials]
+               the versions with their index, or one version
+  kpz save-attachment <file> <entry> <name> <new-file> [credentials]   NOT encrypted
   kpz create <file> [new credentials] [--kdf SPEC] [--cipher NAME] [--script]
   kpz edit   <file> [credentials] [save options]      change script on stdin
   kpz merge  <file> <other-file> [credentials] [save options]
   kpz passwd <file> [credentials] [new credentials] [save options]
+  kpz settings <file> [--kdf SPEC] [--cipher NAME] [credentials] [save options]
+               shows the settings; the options change the encryption
   kpz verify <file> [credentials]
   kpz search <file> <query> [--protected] [credentials]   (`--` before a query starting with -)
   kpz totp   <file> <entry> [--at <unix seconds>] [credentials]
@@ -76,7 +86,8 @@ credentials:
 
 new credentials (create, passwd):
   (default)              prompt twice; with --password-stdin the next stdin line
-  --new-key-file <path>  add a key file
+  --new-key-file <path>  add an existing key file
+  --create-key-file <path>  make a new key file there and add it; replaces nothing
   --new-no-password      no password part
 
 save options:
@@ -84,11 +95,27 @@ save options:
   --keep <n>         how many backups (custom folder default 3)
   --upgrade          allow saving a KDBX 3.1 database as KDBX 4.1
 
-create:
+create, settings:
   --kdf argon2id:<MiB>:<iterations>:<lanes> | aes:<rounds>
   --cipher chacha20 | aes | twofish
-  --script           read a change script from stdin after the password
-change script: see `kpz edit`; one tab-separated change per line";
+  --script           create: read a change script from stdin after the password
+
+change script (edit, create --script): one change per line, separated by tabs;
+values may hold \\t \\n \\r \\\\ escapes. An entry is a UUID, a path or a unique title.
+  add-group <parent> <name>          rename-group <group> <name>
+  move-group <group> <group>         delete-group <group>
+  add-entry <group> <title>          duplicate-entry <entry>
+  move-entry <entry> <group>         delete-entry <entry>
+  set <entry> <field> <value>        set-protected <entry> <field> <value>
+  remove-field <entry> <field>       tags <entry> <tags separated by ;>
+  favorite <entry> yes|no            expires <entry> <YYYY-MM-DD[ HH:MM[:SS]] UTC, or empty>
+  attach <entry> <name> <file>       detach <entry> <name>
+  set-otp <entry> <link or key>      remove-otp <entry>
+  restore-history <entry> <index> [<time>]
+  delete-history <entry> <index> [<time>]
+  setting <name> <value>             name, description, default-user-name,
+                                     recycle-bin yes|no, history-items, history-mib
+  empty-recycle-bin";
 
 /// Exit codes: 0 ok, 1 usage, 2 wrong key, 3 damaged, 4 unsupported, 5 other error.
 pub(crate) fn exit_code(err: &kpz_kdbx::Error) -> ExitCode {
@@ -109,12 +136,20 @@ pub(crate) struct Args {
     pub target: Option<String>,
     pub all: bool,
     pub reveal: bool,
+    /// `show`: follow field references.
+    pub resolve: bool,
+    /// `history`: one version.
+    pub index: Option<u32>,
+    /// `save-attachment`: its name.
+    pub name: Option<String>,
     pub password_stdin: bool,
     pub no_password: bool,
     pub key_file: Option<PathBuf>,
-    /// `merge`: the other database. `import`: the file to read. `export`: the file to make.
+    /// `merge`: the other database. `import`: the file to read. `export` and
+    /// `save-attachment`: the file to make.
     pub other: Option<PathBuf>,
     pub new_key_file: Option<PathBuf>,
+    pub create_key_file: Option<PathBuf>,
     pub new_no_password: bool,
     pub backups: Option<PathBuf>,
     pub keep: Option<usize>,
@@ -181,11 +216,17 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         match text {
             "--all" => args.all = true,
             "--reveal" => args.reveal = true,
+            "--resolve" => args.resolve = true,
+            "--index" => args.index = Some(number(it.next(), "--index needs a number")?),
             "--password-stdin" => args.password_stdin = true,
             "--no-password" => args.no_password = true,
             "--key-file" => args.key_file = Some(PathBuf::from(it.next().ok_or("--key-file needs a path")?)),
             "--new-key-file" => {
                 args.new_key_file = Some(PathBuf::from(it.next().ok_or("--new-key-file needs a path")?));
+            }
+            "--create-key-file" => {
+                args.create_key_file =
+                    Some(PathBuf::from(it.next().ok_or("--create-key-file needs a path")?));
             }
             "--new-no-password" => args.new_no_password = true,
             "--backups" => args.backups = Some(PathBuf::from(it.next().ok_or("--backups needs a folder")?)),
@@ -274,6 +315,16 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
             None => None,
         };
     }
+    if args.command == "save-attachment" {
+        let name = pos
+            .next()
+            .ok_or("save-attachment needs an entry, a name and a new file")?;
+        args.name = Some(name.into_string().map_err(|_| "the name must be valid UTF-8")?);
+        args.other = Some(PathBuf::from(
+            pos.next()
+                .ok_or("save-attachment needs an entry, a name and a new file")?,
+        ));
+    }
     if pos.next().is_some() {
         return Err("too many arguments");
     }
@@ -281,13 +332,14 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         "info" | "ls" if args.target.is_some() => return Err("too many arguments"),
         "info" | "ls" => {}
         "show" if args.target.is_none() => return Err("show needs an entry"),
-        "show" => {}
+        "history" if args.target.is_none() => return Err("history needs an entry"),
+        "show" | "history" | "save-attachment" => {}
         "search" | "totp" if args.target.is_none() => return Err("search and totp need a query or an entry"),
         "search" | "totp" => {}
-        "create" | "edit" | "passwd" | "verify" | "report" if args.target.is_some() => {
+        "create" | "edit" | "passwd" | "settings" | "verify" | "report" if args.target.is_some() => {
             return Err("too many arguments");
         }
-        "create" | "edit" | "passwd" | "verify" | "merge" | "report" | "import" | "export" => {}
+        "create" | "edit" | "passwd" | "settings" | "verify" | "merge" | "report" | "import" | "export" => {}
         _ => return Err("unknown command"),
     }
     if args.no_password && args.password_stdin {
@@ -296,8 +348,15 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
     if args.no_password && args.key_file.is_none() && !args.hwkey_fake && args.command != "create" {
         return Err("--no-password needs --key-file");
     }
-    if args.new_no_password && args.new_key_file.is_none() && !args.hwkey_fake {
-        return Err("--new-no-password needs --new-key-file");
+    if args.new_key_file.is_some() && args.create_key_file.is_some() {
+        return Err("--new-key-file and --create-key-file exclude each other");
+    }
+    if args.new_no_password
+        && args.new_key_file.is_none()
+        && args.create_key_file.is_none()
+        && !args.hwkey_fake
+    {
+        return Err("--new-no-password needs --new-key-file or --create-key-file");
     }
     if args.command == "create" && (args.no_password || args.key_file.is_some()) {
         return Err("create takes new credentials (--new-key-file, --new-no-password)");
@@ -391,7 +450,7 @@ fn usage() -> String {
     );
     #[cfg(not(all(feature = "tui", target_os = "linux")))]
     format!(
-        "{USAGE}\n  --hwkey-fake       TEST ONLY: a software stand-in for a hardware key. Its secret
+        "{USAGE}\n\n  --hwkey-fake       TEST ONLY: a software stand-in for a hardware key. Its secret
                      (hex) comes from the environment variable KPZ_TEST_HWKEY_FAKE_SECRET,
                      never from an argument; unset means no device is plugged in."
     )
@@ -437,7 +496,7 @@ fn main() -> ExitCode {
     }
     if matches!(
         args.command.as_str(),
-        "create" | "edit" | "merge" | "passwd" | "verify" | "import"
+        "create" | "edit" | "merge" | "passwd" | "settings" | "verify" | "import"
     ) {
         return write::run(&args);
     }
@@ -450,7 +509,7 @@ fn main() -> ExitCode {
         }
     };
     match args.command.as_str() {
-        "search" | "totp" | "report" | "export" => services::run(&args, &bytes),
+        "search" | "totp" | "report" | "export" | "save-attachment" => services::run(&args, &bytes),
         _ => commands::run(&args, &bytes),
     }
 }

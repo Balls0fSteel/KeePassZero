@@ -1,4 +1,4 @@
-//! Commands that write (M2): create, edit, merge, passwd, verify.
+//! Commands that write: create, edit, merge, passwd, settings, import, verify.
 //!
 //! Every save goes through `kpz-store` (D11): written to a temporary file, read back and
 //! checked to open to the same vault, then put in place atomically, with optional rolling
@@ -17,7 +17,9 @@ use kpz_kdbx::header::Compression;
 use kpz_store::{Backups, FileIdentity, StoreError};
 use zeroize::Zeroizing;
 
+use crate::commands::Esc;
 use crate::{Args, credentials, exit_code, hw_device, read_key};
+use kpz_ffi::desktop::{dbsettings, keys};
 use kpz_hwkey::SoftwareKey;
 
 /// Provisional default for new databases until M2 measures the AutoFill budget
@@ -31,6 +33,7 @@ pub(crate) fn run(args: &Args) -> ExitCode {
         "merge" => merge(args),
         "import" => import(args),
         "passwd" => passwd(args),
+        "settings" => settings(args),
         "verify" => verify(args),
         _ => Err(Failure::usage()),
     };
@@ -148,8 +151,8 @@ fn read_script() -> Result<Zeroizing<String>, Failure> {
 }
 
 /// New credentials: password from the next stdin line (`--password-stdin`) or a prompt
-/// asked twice; `--new-key-file` adds a key file; `--new-no-password` leaves out the
-/// password.
+/// asked twice; `--new-key-file` adds a key file, `--create-key-file` a new one written
+/// first; `--new-no-password` leaves out the password.
 fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
     let mut key = CompositeKey::new();
     if !args.new_no_password {
@@ -184,6 +187,18 @@ fn new_credentials(args: &Args) -> Result<CompositeKey, Failure> {
             crate::bounded(path, crate::KEY_LIMIT).map_err(|_| Failure::other("cannot read the key file"))?,
         );
         key = key.with_key_file(&bytes)?;
+    }
+    if let Some(path) = &args.create_key_file {
+        // Kept if a later step fails: it holds nothing yet and was new.
+        let (made, _) = keys::credentials(keys::KeyRequest {
+            password: None,
+            key: keys::KeyChoice::Create(path.clone()),
+        })
+        .map_err(Failure::other)?;
+        let made = made
+            .key_file
+            .ok_or_else(|| Failure::other("cannot make a key file"))?;
+        key = key.with_key_file(made.as_bytes())?;
     }
     if key.is_empty() && !args.hwkey_fake {
         return Err(Failure::other("the new credentials are empty"));
@@ -288,7 +303,7 @@ fn reconcile(
 }
 
 #[cfg(all(feature = "tui", target_os = "linux"))]
-fn remember_new(path: &Path, bytes: &[u8], id: &FileIdentity) -> Result<(), ()> {
+pub(crate) fn remember_new(path: &Path, bytes: &[u8], id: &FileIdentity) -> Result<(), ()> {
     use kpz_linux::saving;
     let root = saving::recovery_root().ok_or(())?;
     let digest = kpz_store::path_digest(path).map_err(|_| ())?;
@@ -554,6 +569,62 @@ fn passwd(args: &Args) -> Result<(), Failure> {
     let key = new_credentials(args)?;
     vault.credentials_changed(now());
     save(&args.file, &mut vault, &key, &old, Some(&loaded.identity), args)
+}
+
+/// Print the settings, or change the key derivation and the cipher. The other settings are
+/// `setting` lines of a change script: what they hold is the user's own text.
+fn settings(args: &Args) -> Result<(), Failure> {
+    if args.kdf.is_none() && args.cipher.is_none() {
+        let bytes = crate::bounded(&args.file, crate::DB_LIMIT)
+            .map_err(|_| Failure::other("cannot read the database file"))?;
+        let key = credentials(args).map_err(Failure::other)?;
+        let hw = hw_device(args).map_err(Failure::other)?;
+        let vault = Vault::open(
+            &bytes,
+            &read_key(&key, hw.as_ref(), &bytes).map_err(Failure::other)?,
+        )?;
+        let s = vault.database_settings();
+        println!("name\t{}", Esc::line(&s.name));
+        println!("description\t{}", Esc::line(&s.description));
+        println!("default-user-name\t{}", Esc::line(&s.default_user_name));
+        println!(
+            "recycle-bin\t{}",
+            if s.recycle_bin_enabled { "yes" } else { "no" }
+        );
+        let items = u32::try_from(s.history_max_items).map_or("unlimited".into(), |n| n.to_string());
+        println!("history-items\t{items}");
+        let mib = match dbsettings::history_size_text(s.history_max_size) {
+            text if text.is_empty() => "unlimited".into(),
+            text => text,
+        };
+        println!("history-mib\t{mib}");
+        println!("cipher\t{}", vault.header().cipher.name());
+        println!("kdf\t{}", vault.header().kdf.describe());
+        return Ok(());
+    }
+    // Checked before the password is asked for.
+    let kdf = args.kdf.as_deref().map(|s| parse_kdf(Some(s))).transpose()?;
+    let cipher = args
+        .cipher
+        .as_deref()
+        .map(|s| parse_cipher(Some(s)))
+        .transpose()?;
+    if let Some(kdf) = &kdf {
+        let wanted = kpz_ffi::KdfSettings::from(kdf);
+        dbsettings::kdf_within_limits(&wanted).map_err(Failure::other)?;
+        if let Some(weak) = kpz_ffi::kdf_settings_weakness(wanted) {
+            eprintln!("kpz: {}", dbsettings::weakness_text(weak));
+        }
+    }
+    let (loaded, key, mut vault, _) = load(args)?;
+    let now = now();
+    if let Some(kdf) = kdf {
+        vault.set_kdf(kdf, now);
+    }
+    if let Some(cipher) = cipher {
+        vault.set_cipher(cipher, now);
+    }
+    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
 }
 
 /// Open the file, then save it in memory and check the result reads back the same. Writes

@@ -21,7 +21,7 @@ sha256sum --check "$app.sha256"
 
 Use a UTF-8 terminal with ANSI cursor addressing and an alternate screen.
 The minimum is 28 columns by 9 rows. At 101 columns the group list, entries
-and details appear together. **?** shows shortcuts in the unlocked library.
+and details appear together. **?** lists every key in the unlocked library.
 Use **Ctrl+L** to lock before you leave, detach a multiplexer or let the
 computer sleep. A terminal cannot guarantee notification of a desktop lock,
 forced process stop, machine suspend or disconnected client.
@@ -34,30 +34,67 @@ forced process stop, machine suspend or disconnected client.
   disabled. Use **Tab** or **Shift+Tab** to change fields, **Ctrl+U** to clear
   one and **Enter** to move to the password or submit. Leave the password
   blank for a key-only file. **Ctrl+O** locks and returns to path entry.
+- **Ctrl+N** on the unlock page makes a new database with a password, a key
+  file or both. It can also make the key file. It never replaces a file.
 - **Tab** switches between groups and entries. Choose All entries, One-time
-  codes or a single group. Move with arrows, **j/k**, **Home/End** or page keys.
-  **/** filters titles, usernames, URLs and tags. Press **Enter** to accept
-  or **Esc** to clear. From the entry list **Esc** resets all filters.
+  codes, Favorites, Recycle bin or a single group. Move with arrows, **j/k**,
+  **Home/End** or page keys. **/** searches titles, usernames, URLs, notes,
+  tags and custom fields that are not protected. More terms narrow the list, and
+  `tag:work`, `title:`, `user:`, `url:`, `notes:` and `-word` are understood.
+  Press **Enter** to accept or **Esc** to clear. From the entry list **Esc**
+  resets all filters.
 - **Enter** opens details. Up and down scroll by field. **p** reveals a
   resolved password and **t** a time-based code for up to ten seconds.
   Press the same key again to hide. **Esc** returns to the list. Long values
   may require resizing. Control characters are replaced for display.
 - Five minutes without input locks the vault. **Ctrl+Z** locks before job
   suspension. **q** exits from the library, **Esc** from unlock, **Ctrl+C**
-  from any screen. The app never sends values to the clipboard. Terminal
-  logging, screenshots and multiplexer history can still capture visible data.
+  from any screen. Terminal logging, screenshots and multiplexer history can still capture visible data.
   Use only trusted terminals and disable recording.
+
+- **c** lists the values of an entry. **p** shows the selected one and
+  **Enter** copies it. Copying uses the terminal's own clipboard sequence
+  (OSC 52). The app asks the terminal to clear the clipboard after 30 seconds,
+  at lock and at exit. It cannot check either step: some terminals ignore the
+  sequence, some ask first, and a clipboard history can keep a copy. Clearing
+  also replaces anything copied elsewhere in the meantime. The app does not copy
+  inside tmux, screen or on the Linux console, nor values over 16 KiB.
 
 ## Edit, save and recover
 
 **n** adds an entry, **e** edits it and **d** requests deletion. **g** adds
 a subgroup and **r** renames the selected group. New items go into the selected
 group or the root when using a virtual list. **Tab** advances through title,
-username, URL, password and notes. **Ctrl+J** inserts a newline in notes.
+username, URL, password, notes, tags, expiry date and custom fields. Separate
+tags with `;`. The expiry date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` in UTC,
+and empty means never. **Ctrl+J** inserts a newline in notes. **Ctrl+G**
+opens the password generator for the password or a protected field. **Ctrl+N**
+adds a custom field and **Ctrl+T** switches its protection.
 Existing protected values are never prefilled. Leave their inputs empty to
 keep them, type a replacement or toggle removal with **Ctrl+D**. **Ctrl+S**
 saves. **Esc** cancels with a discard question for changed forms. Answer
 **y/n** to confirm or decline deletions, discards and KDBX 3.1 upgrades.
+
+These keys work in the library. Each change is one verified save. Whatever
+deletes, replaces or writes an unencrypted file asks first.
+
+| Key | Action |
+|---|---|
+| **u**, **U** | Undo and redo the changes since unlocking |
+| **d** | Delete the entry, or the group in the group list. It goes to the recycle bin, or for good if it is in the bin already or the bin is off. The question says which |
+| **m** | Move the entry, or the group in the group list. This also takes an entry out of the bin |
+| **E** | Empty the recycle bin |
+| **y**, **f** | Duplicate the entry, or make it a favorite or not |
+| **h** | History: compare, show an old password, restore or delete a version |
+| **a** | Attachments: add, save a copy (not encrypted), remove |
+| **o** | Set up, replace or remove the one-time code, from a link or a key |
+| **w** | Password health: weak, reused and expired. **x** leaves an entry out |
+| **i** | Import CSV, Bitwarden JSON or 1Password 1PUX, after a summary |
+| **X** | Export CSV (not encrypted) to a new file |
+| **S** | Name, recycle bin, history limits, cipher and key derivation |
+| **K** | Change the master key, also with a new key file |
+
+A recovery copy is read-only, so keys that change it are refused.
 
 The TUI shares [GTK save and recovery](LINUX.md#backups-and-recovery).
 A save stages an encrypted, verified pending copy, checks the source, backs up
@@ -101,7 +138,15 @@ and **generate** intentionally print secrets. File paths and search arguments
 can be visible to the shell and other processes.
 
 **edit** takes a [tab-separated script](../crates/cli/src/script.rs) on stdin
-after any password line. The static CLI checks compatible checkpoints and
+after any password line. `--help` lists every line it knows, among them
+`favorite`, `expires`, `set-otp`, `restore-history` and `setting`.
+**history** lists the versions of an entry, **save-attachment** writes one
+attachment to a new file (not encrypted) and **settings** shows the database
+settings or changes the encryption with `--kdf` and `--cipher`.
+**show --resolve** follows field references and prints their values only
+together with `--reveal`. **create** and **passwd** make a new key file with
+`--create-key-file`. None of these replace an existing file.
+ The static CLI checks compatible checkpoints and
 conflict copies before applying `edit`, `merge` or `passwd` and records
 verified writes. Read commands and `verify` leave the primary untouched.
 One-shot commands stop when they exit. Use `tui` for continuous monitoring.

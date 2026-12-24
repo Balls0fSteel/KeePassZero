@@ -13,11 +13,21 @@
 //! attach         <entry>         <name>   <file path>
 //! detach         <entry>         <name>
 //! tags           <entry>         <tags, ';'-separated; empty removes>
+//! favorite       <entry>         <yes or no>
+//! expires        <entry>         <YYYY-MM-DD, with HH:MM or HH:MM:SS if wanted, UTC; empty clears>
+//! set-otp        <entry>         <otpauth:// link or setup key>
+//! remove-otp     <entry>
+//! duplicate-entry <entry>
+//! restore-history <entry>        <index>  [<time>]  (as `kpz history` prints them; a time
+//! delete-history <entry>         <index>  [<time>]   that does not fit stops the script)
 //! move-entry     <entry>         <group>
 //! move-group     <group>         <group>
 //! delete-entry   <entry>
 //! delete-group   <group>
 //! empty-recycle-bin
+//! setting        <name>          <value>   (name, description, default-user-name,
+//!                                           recycle-bin yes or no, history-items and
+//!                                           history-mib, both a number or empty for no limit)
 //! ```
 //!
 //! An entry is a 32-hex-digit UUID, `Group/Sub/Title` (with or without the root group's
@@ -28,6 +38,7 @@ use std::path::PathBuf;
 
 use kpz_core::uuid::Uuid;
 use kpz_core::{EntryChange, FieldValue, Timestamp, Vault};
+use kpz_ffi::desktop::{dbsettings, fields, otpsetup};
 use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 use zeroize::Zeroizing;
 
@@ -155,6 +166,75 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
             let g = group(vault, arg(0)?)?;
             vault.delete_group(&g, now).map_err(|e| e.to_string())?;
         }
+        "favorite" => {
+            want(2)?;
+            let id = entry(vault, arg(0)?)?;
+            let on = yes(arg(1)?)?;
+            let tags: Vec<String> = vault
+                .entry(&id)
+                .map(|e| e.tags().into_iter().map(str::to_owned).collect())
+                .unwrap_or_default();
+            if let Some(kpz_ffi::EntryEdit::SetTags { tags }) = fields::favorite_edit(&tags, on) {
+                e(vault.edit_entry(&id, vec![EntryChange::SetTags(tags)], now))?;
+            }
+        }
+        "expires" => {
+            want(2)?;
+            let id = entry(vault, arg(0)?)?;
+            let at = crate::dates::parse(arg(1)?)?;
+            e(vault.edit_entry(&id, vec![EntryChange::SetExpiry(at)], now))?;
+        }
+        "set-otp" => {
+            want(2)?;
+            let id = entry(vault, arg(0)?)?;
+            let setup = otpsetup::read(&unescape(arg(1)?))?;
+            let settings = kpz_core::otp::parse_setup_link(setup.uri.as_str()).map_err(|e| e.to_string())?;
+            vault
+                .set_up_otp(kpz_core::OtpTarget::Entry(id), &settings, now)
+                .map_err(|e| e.to_string())?;
+        }
+        "remove-otp" => {
+            want(1)?;
+            let id = entry(vault, arg(0)?)?;
+            let changes = vault
+                .entry(&id)
+                .map(kpz_core::otp::removal_changes)
+                .unwrap_or_default();
+            if changes.is_empty() {
+                return Err("the entry has no one-time code".into());
+            }
+            e(vault.edit_entry(&id, changes, now))?;
+        }
+        "duplicate-entry" => {
+            want(1)?;
+            let id = entry(vault, arg(0)?)?;
+            let copy = vault.duplicate_entry(&id, now).map_err(|e| e.to_string())?;
+            out.push(format!("entry\t{copy}"));
+        }
+        "restore-history" | "delete-history" => {
+            if n != 3 {
+                want(2)?;
+            }
+            let id = entry(vault, arg(0)?)?;
+            let index: usize = arg(1)?.parse().map_err(|_| "the index must be a number")?;
+            let versions = vault.history_snapshots(&id).unwrap_or_default();
+            let version = versions.get(index).ok_or("no such version")?;
+            if let Some(time) = args.get(2)
+                && version.modified.map(|t| t.to_rfc3339()).as_deref() != Some(*time)
+            {
+                return Err("the version has another time; list the history again".into());
+            }
+            e(if *cmd == "restore-history" {
+                vault.restore_history(&id, index, now)
+            } else {
+                vault.delete_history(&id, index)
+            })?;
+        }
+        "setting" => {
+            want(2)?;
+            let s = setting(vault, arg(0)?, &unescape(arg(1)?))?;
+            e(vault.set_database_settings(&s, now))?;
+        }
         "empty-recycle-bin" => {
             want(0)?;
             e(vault.empty_recycle_bin(now))?;
@@ -162,6 +242,51 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         _ => return Err("unknown change".into()),
     }
     Ok(())
+}
+
+/// The settings with one of them changed, checked as the desktop apps check their form.
+fn setting(vault: &Vault, name: &str, value: &str) -> Result<kpz_core::DatabaseSettings, String> {
+    let current = dbsettings::Current {
+        settings: vault.database_settings().into(),
+        kdf: (&vault.header().kdf).into(),
+        cipher: vault.header().cipher.into(),
+    };
+    let kdf = dbsettings::kdf_text(&current.kdf);
+    let items = u32::try_from(current.settings.history_max_items)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    let size = dbsettings::history_size_text(current.settings.history_max_size);
+    let mut form = dbsettings::Fields {
+        name: &current.settings.name,
+        description: &current.settings.description,
+        user_name: &current.settings.default_user_name,
+        recycle_bin: current.settings.recycle_bin_enabled,
+        history_items: &items,
+        history_size_mib: &size,
+        kdf: kdf.kind,
+        memory_mib: &kdf.memory_mib,
+        rounds: &kdf.rounds,
+        lanes: &kdf.lanes,
+        cipher: dbsettings::cipher_index(current.cipher),
+    };
+    match name {
+        "name" => form.name = value,
+        "description" => form.description = value,
+        "default-user-name" => form.user_name = value,
+        "recycle-bin" => form.recycle_bin = yes(value)?,
+        "history-items" => form.history_items = value,
+        "history-mib" => form.history_size_mib = value,
+        _ => return Err("unknown setting".into()),
+    }
+    Ok(dbsettings::build(&current, &form)?.settings.into())
+}
+
+fn yes(text: &str) -> Result<bool, &'static str> {
+    match text {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        _ => Err("use yes or no"),
+    }
 }
 
 fn set_field(name: &str, value: FieldValue) -> EntryChange {

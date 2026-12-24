@@ -1,0 +1,495 @@
+use super::*;
+use std::path::Path;
+
+fn sample() -> App {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
+    App::new(file.join("unavailable"), file.to_str().unwrap_or_default(), "")
+}
+
+fn send(app: &mut App, key: char) {
+    app.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::empty()));
+}
+
+#[test]
+fn cancelled_unlock_does_not_reopen() {
+    let mut a = sample();
+    a.input(None, Some("demopass"));
+    a.unlock();
+    while a.job.as_ref().is_some_and(|job| !job.is_finished()) {
+        std::thread::yield_now();
+    }
+    a.lock();
+    a.finish();
+    assert!(a.page == Page::Login && a.reader.is_none());
+}
+
+#[test]
+fn encryption_failure_drops_the_editor_and_locks_the_vault() -> Result<(), &'static str> {
+    let mut a = sample();
+    a.input(None, Some("demopass"));
+    a.unlock();
+    a.finish();
+    let vault = a.reader.as_ref().ok_or("missing reader")?.vault.clone();
+    send(&mut a, 'e');
+    send(&mut a, 'x');
+    assert!(a.form.as_ref().is_some_and(Form::dirty));
+    a.page = Page::Waiting;
+    a.job = Some(std::thread::spawn(|| {
+        Outcome::Save(Err(Failure::Lock(saving::ENCRYPT)))
+    }));
+    a.finish();
+    assert!(a.page == Page::Login && a.reader.is_none() && a.form.is_none() && vault.is_locked());
+    assert!(a.failed && a.message == saving::ENCRYPT);
+    Ok(())
+}
+
+#[test]
+fn rendering_masks_input_and_replaces_terminal_controls() {
+    let mut a = App::new(PathBuf::new(), "x\x1b]52;bad\x07\u{202e}", "key");
+    a.input(None, Some("not-for-display"));
+    for (w, h) in [(0, 0), (28, 9), (80, 24), (120, 60)] {
+        let frame = view::draw(&a, w, h);
+        assert!(
+            !frame.contains("not-for-display")
+                && !frame.contains("\x1b]")
+                && !frame.contains(['\x07', '\u{202e}'])
+        );
+        if w >= 28 {
+            assert!(frame.contains("********"));
+        }
+    }
+}
+
+#[test]
+fn input_moves_on_unicode_boundaries_and_rejects_bad_paste() {
+    let mut input = Input::from("é界");
+    let press = |key| KeyEvent::new(key, KeyModifiers::empty());
+    input.key(press(KeyCode::Left), false);
+    input.key(press(KeyCode::Backspace), false);
+    assert!(input.before() == "e" && input.after() == "界");
+    assert!(!input.insert("unsafe\x1b[2J", true));
+    assert!(!input.insert("a\nb", false));
+    assert!(!input.insert(&"a".repeat(1024 * 1024), false));
+    assert!(input.insert("\n", true));
+    assert!(input.value.as_str() == "e\n界");
+}
+
+struct TempDir(PathBuf);
+impl TempDir {
+    fn new() -> Self {
+        let mut b = [0u8; 8];
+        getrandom::fill(&mut b).unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!("kpz-tui-test-{:016x}", u64::from_be_bytes(b)));
+        let _ = std::fs::create_dir(&dir);
+        Self(dir)
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+/// An unlocked copy of a fixture.
+fn open(dir: &TempDir, fixture: &str, password: &str) -> Result<App, Box<dyn std::error::Error>> {
+    let db = dir.0.join("db.kdbx");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    std::fs::copy(from.join(fixture), &db)?;
+    let mut a = App::new(dir.0.join("state"), db.to_str().ok_or("path")?, "");
+    a.input(None, Some(password));
+    a.unlock();
+    a.finish();
+    assert!(a.page == Page::Entries, "not unlocked");
+    Ok(a)
+}
+
+fn press(a: &mut App, code: KeyCode) {
+    a.key(KeyEvent::new(code, KeyModifiers::empty()));
+}
+fn control(a: &mut App, ch: char) {
+    a.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL));
+}
+/// Save what is asked or under way.
+fn done(a: &mut App) {
+    a.finish();
+    assert!(a.message.starts_with("Saved") || a.page == Page::Waiting);
+}
+fn frame(a: &App) -> String {
+    view::draw(a, 120, 40).to_string()
+}
+const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
+
+#[test]
+fn deletes_ask_and_undo_brings_the_entry_back() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    let file = std::fs::read(dir.0.join("db.kdbx"))?;
+    send(&mut a, 'd');
+    assert!(a.page == Page::Confirm && a.job.is_none());
+    send(&mut a, 'n');
+    assert!(a.page == Page::Entries && std::fs::read(dir.0.join("db.kdbx"))? == file);
+    send(&mut a, 'd');
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.hits.is_empty());
+    send(&mut a, 'u');
+    assert!(a.page == Page::Confirm && frame(&a).contains("Delete entry"));
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.hits.len() == 1);
+    send(&mut a, 'U');
+    send(&mut a, 'y');
+    done(&mut a);
+    // In the bin it cannot be edited, but moved out.
+    a.group = BIN;
+    a.filter();
+    assert!(a.hits.len() == 1);
+    send(&mut a, 'e');
+    assert!(a.page == Page::Entries && a.message.contains("recycle bin"));
+    send(&mut a, 'm');
+    assert!(a.page == Page::List);
+    press(&mut a, KeyCode::Enter);
+    done(&mut a);
+    a.group = 0;
+    a.filter();
+    assert!(a.hits.len() == 1);
+    // From the bin it goes for good, and emptying says how much.
+    send(&mut a, 'd');
+    send(&mut a, 'y');
+    done(&mut a);
+    send(&mut a, 'E');
+    assert!(a.page == Page::Confirm && frame(&a).contains("for good"));
+    send(&mut a, 'y');
+    done(&mut a);
+    a.group = BIN;
+    a.filter();
+    assert!(a.hits.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_form_edits_tags_expiry_and_custom_fields() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'e');
+    let go = |a: &mut App, name: &str| {
+        if let Some(f) = &mut a.form {
+            f.focus = f.fields.iter().position(|x| x.name == name).unwrap_or(usize::MAX);
+        }
+    };
+    go(&mut a, "Tags");
+    a.input(None, Some("work; Work;home"));
+    go(&mut a, "Expires");
+    a.input(None, Some("soon"));
+    control(&mut a, 's');
+    assert!(a.page == Page::Edit && a.message.contains("YYYY-MM-DD"));
+    control(&mut a, 'u');
+    a.input(None, Some("2031-02-03"));
+    control(&mut a, 'n');
+    assert!(a.page == Page::Sheet);
+    a.input(None, Some("Password"));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Sheet, "a standard name is refused");
+    control(&mut a, 'u');
+    a.input(None, Some("Door"));
+    press(&mut a, KeyCode::Tab);
+    send(&mut a, ' ');
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Edit);
+    control(&mut a, 'g');
+    assert!(a.page == Page::Sheet);
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Edit);
+    let made = a
+        .form
+        .as_mut()
+        .and_then(|f| f.focused())
+        .ok_or("field")?
+        .input
+        .value
+        .clone();
+    assert!(made.len() == 20 && !frame(&a).contains(made.as_str()));
+    control(&mut a, 's');
+    done(&mut a);
+    let id = a.row().ok_or("row")?.id.clone();
+    let vault = a.reader.as_ref().ok_or("reader")?.vault.clone();
+    let e = vault.entry(id.clone())?;
+    assert!(e.tags == ["work", "home"] && e.expires_at == Some(1_927_843_200));
+    assert!(e.fields.iter().any(|f| f.name == "Door" && f.protected));
+    assert!(vault.reveal(id.clone(), "Door".into())? == made.as_bytes());
+    // Unprotect it, then remove it.
+    send(&mut a, 'e');
+    go(&mut a, "Door");
+    control(&mut a, 't');
+    control(&mut a, 's');
+    done(&mut a);
+    let door = |a: &App| -> Option<kpz_ffi::FieldInfo> {
+        let e = a.reader.as_ref()?.vault.entry(a.row()?.id.clone()).ok()?;
+        e.fields.into_iter().find(|f| f.name == "Door")
+    };
+    assert!(door(&a).is_some_and(|f| !f.protected && f.value.as_deref() == Some(made.as_str())));
+    send(&mut a, 'e');
+    go(&mut a, "Door");
+    control(&mut a, 'd');
+    control(&mut a, 's');
+    done(&mut a);
+    assert!(door(&a).is_none());
+    Ok(())
+}
+
+#[test]
+fn favorites_search_and_lists_of_an_entry() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'f');
+    done(&mut a);
+    a.group = 2;
+    a.filter();
+    assert!(a.hits.len() == 1 && frame(&a).contains("★"));
+    send(&mut a, 'f');
+    done(&mut a);
+    assert!(a.hits.is_empty());
+    a.group = 0;
+    a.filter();
+    send(&mut a, 'e');
+    if let Some(f) = &mut a.form {
+        f.focus = 4;
+    }
+    a.input(None, Some("only in the notes"));
+    control(&mut a, 's');
+    done(&mut a);
+    send(&mut a, '/');
+    a.input(None, Some("the notes"));
+    assert!(a.hits.len() == 1);
+    a.input(None, Some("x"));
+    assert!(a.hits.is_empty());
+    press(&mut a, KeyCode::Esc);
+
+    // Attachments: add, save a copy that replaces nothing, remove.
+    let from = dir.0.join("in.bin");
+    std::fs::write(&from, b"attached bytes")?;
+    send(&mut a, 'a');
+    send(&mut a, 'a');
+    a.input(None, from.to_str());
+    press(&mut a, KeyCode::Enter);
+    done(&mut a);
+    assert!(a.page == Page::List && frame(&a).contains("in.bin"));
+    press(&mut a, KeyCode::Enter);
+    control(&mut a, 'u');
+    a.input(None, from.to_str());
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Sheet && a.message.contains("exists"));
+    let to = dir.0.join("out.bin");
+    control(&mut a, 'u');
+    a.input(None, to.to_str());
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && !to.exists());
+    send(&mut a, 'y');
+    assert!(a.page == Page::List && std::fs::read(&to)? == b"attached bytes");
+    send(&mut a, 'd');
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.list.as_ref().is_some_and(|l| l.items.is_empty()));
+    press(&mut a, KeyCode::Esc);
+
+    // Setting up a code, and taking it away again.
+    send(&mut a, 'o');
+    a.input(None, Some("nonsense"));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Sheet && !a.message.contains("nonsense"));
+    control(&mut a, 'u');
+    a.input(None, Some("GEZDGNBVGY3TQOJQ"));
+    press(&mut a, KeyCode::Enter);
+    done(&mut a);
+    assert!(a.row().is_some_and(|e| e.has_otp));
+    send(&mut a, 'o');
+    press(&mut a, KeyCode::Right);
+    press(&mut a, KeyCode::Enter);
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.row().is_some_and(|e| !e.has_otp));
+    Ok(())
+}
+
+#[test]
+fn history_restores_and_deletes_after_a_question() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, "k40_argon2d64m_aes_pw_totp.kdbx", "test")?;
+    send(&mut a, 'h');
+    let count = |a: &App| a.list.as_ref().map_or(0, |l| l.items.len());
+    let before = count(&a);
+    assert!(before == 2);
+    send(&mut a, 'r');
+    assert!(a.page == Page::Confirm);
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.page == Page::List && count(&a) == before + 1);
+    send(&mut a, 'd');
+    send(&mut a, 'n');
+    assert!(a.page == Page::List && count(&a) == before + 1);
+    send(&mut a, 'd');
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(count(&a) == before);
+    Ok(())
+}
+
+#[test]
+fn copies_are_cleared_at_lock_and_never_drawn() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'c');
+    assert!(a.page == Page::List);
+    if clip::here() {
+        press(&mut a, KeyCode::Enter);
+        assert!(a.copied.is_some() && a.outgoing.as_ref().is_some_and(|(_, value)| *value));
+        assert!(!frame(&a).contains("\x1b]"));
+        a.lock();
+        assert!(a.copied.is_none());
+        assert!(
+            a.outgoing
+                .is_some_and(|(s, value)| !value && s == clip::clearing())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_database_key_settings_and_transfer() -> Test {
+    let dir = TempDir::new();
+    let db = dir.0.join("new.kdbx");
+    let key = dir.0.join("new.keyx");
+    let mut a = App::new(dir.0.join("state"), "", "");
+    let fill = |a: &mut App, at: usize, text: Option<&str>| {
+        if let Some(sheet) = &mut a.sheet {
+            sheet.focus = at;
+        }
+        a.input(None, text);
+    };
+    control(&mut a, 'n');
+    fill(&mut a, 0, db.to_str());
+    fill(&mut a, 2, Some("first-pass"));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Sheet && !db.exists(), "the passwords differ");
+    fill(&mut a, 3, Some("first-pass"));
+    assert!(!frame(&a).contains("first-pass"));
+    press(&mut a, KeyCode::Enter);
+    a.finish();
+    assert!(a.page == Page::Entries && db.exists() && a.sheet.is_none());
+
+    send(&mut a, 'S');
+    fill(&mut a, 4, Some("0"));
+    press(&mut a, KeyCode::Enter);
+    done(&mut a);
+    let settings = a.reader.as_ref().ok_or("reader")?.vault.database_settings()?;
+    assert!(settings.history_max_items == 100);
+
+    let csv = dir.0.join("in.csv");
+    std::fs::write(
+        &csv,
+        "name,url,username,password\nShop,,ann,made-up-one\nBank,,bob,made-up-one\n",
+    )?;
+    send(&mut a, 'i');
+    fill(&mut a, 0, csv.to_str());
+    press(&mut a, KeyCode::Enter);
+    a.finish();
+    assert!(a.page == Page::Confirm && a.job.is_none());
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.hits.len() == 2);
+
+    send(&mut a, 'w');
+    a.finish();
+    assert!(a.page == Page::List && frame(&a).contains("Reused password"));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Detail);
+
+    let out = dir.0.join("out.csv");
+    send(&mut a, 'X');
+    fill(&mut a, 0, out.to_str());
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && !out.exists());
+    send(&mut a, 'y');
+    assert!(a.page == Page::Detail && std::fs::read_to_string(&out)?.contains("made-up-one"));
+
+    send(&mut a, 'K');
+    fill(&mut a, 0, Some("second-pass"));
+    fill(&mut a, 1, Some("second-pass"));
+    if let Some(sheet) = &mut a.sheet {
+        sheet.focus = 2;
+        sheet.turn(false);
+    }
+    fill(&mut a, 3, key.to_str());
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && !key.exists());
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(key.exists());
+    a.lock();
+    a.input(None, Some("second-pass"));
+    a.unlock();
+    a.finish();
+    assert!(a.page == Page::Entries && a.hits.len() == 2);
+    Ok(())
+}
+
+#[test]
+fn a_recovery_copy_can_be_read_but_not_changed() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    a.recovery = true;
+    for ch in "eyfodmuUEiKSngr".chars() {
+        send(&mut a, ch);
+        assert!(a.page == Page::Entries && a.job.is_none() && a.message.starts_with("Read only"));
+    }
+    send(&mut a, 'a');
+    send(&mut a, 'a');
+    assert!(a.page == Page::List && a.message.starts_with("Read only"));
+    Ok(())
+}
+
+#[test]
+fn a_weak_key_derivation_is_warned_about_once() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'S');
+    if let Some(sheet) = &mut a.sheet {
+        sheet.focus = 9;
+    }
+    control(&mut a, 'u');
+    a.input(None, Some("20000"));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Sheet && a.job.is_none() && a.message.contains("again"));
+    press(&mut a, KeyCode::Enter);
+    done(&mut a);
+    let info = a.reader.as_ref().ok_or("reader")?.vault.info()?;
+    assert!(info.kdf == kpz_ffi::KdfSettings::AesKdf { rounds: 20_000 });
+    Ok(())
+}
+
+#[test]
+fn locking_wipes_every_page_and_keeps_a_draft_of_a_form() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    for ch in "chaowSKiXdu".chars() {
+        send(&mut a, ch);
+        a.lock();
+        a.finish();
+        assert!(a.page == Page::Login && a.reader.is_none() && a.list.is_none());
+        assert!(a.sheet.is_none() && a.question.is_none() && a.hits.is_empty());
+        a.input(None, Some("demopass"));
+        a.unlock();
+        a.finish();
+    }
+    send(&mut a, 'e');
+    a.input(None, Some("changed"));
+    control(&mut a, 'g');
+    control(&mut a, 'n');
+    assert!(a.page == Page::Sheet);
+    a.lock();
+    a.finish();
+    assert!(a.message == saving::DRAFT && a.form.is_none() && !a.failed);
+    Ok(())
+}

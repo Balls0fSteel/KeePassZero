@@ -367,3 +367,245 @@ fn import_report_and_export() {
     }
     assert!(!export().status.success(), "export must not overwrite");
 }
+
+fn run_ok(args: &[&str], stdin: &str) -> String {
+    let out = kpz(args, stdin);
+    assert!(out.status.success(), "failed: {}", text(&out.stderr));
+    text(&out.stdout)
+}
+
+fn edit_ok(db: &Path, script: &str) -> String {
+    run_ok(&["edit", s(db), "--password-stdin"], &format!("{PW}\n{script}"))
+}
+
+fn show(db: &Path, entry: &str, extra: &[&str]) -> String {
+    let mut args = vec!["show", s(db), entry, "--password-stdin"];
+    args.extend_from_slice(extra);
+    run_ok(&args, &format!("{PW}\n"))
+}
+
+#[test]
+fn script_sets_favorite_expiry_and_a_copy() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    edit_ok(
+        &db,
+        "tags\tWork/Mail\tone\nfavorite\tWork/Mail\tyes\nexpires\tWork/Mail\t2030-01-31 07:05\n",
+    );
+    let shown = show(&db, "Work/Mail", &[]);
+    assert!(shown.contains("tags\tone, Favorite"), "{shown}");
+    assert!(shown.contains("expires\t2030-01-31T07:05:00Z"), "{shown}");
+    let made = edit_ok(
+        &db,
+        "duplicate-entry\tWork/Mail\nfavorite\tMail\tno\n"
+            .replace("Mail\tno", "x\tno")
+            .lines()
+            .next()
+            .unwrap(),
+    );
+    let copy = made.trim().strip_prefix("entry\t").unwrap().to_owned();
+    edit_ok(&db, &format!("favorite\t{copy}\tno\nexpires\t{copy}\t\n"));
+    let shown = show(&db, &copy, &["--reveal"]);
+    assert!(
+        shown.contains("tags\tone\n") && !shown.contains("expires\t"),
+        "{shown}"
+    );
+    assert!(shown.contains("field\tPassword\tpw-one"));
+    for bad in ["favorite\tWork/Mail\tmaybe", "expires\tWork/Mail\tsoon"] {
+        let out = kpz(&["edit", s(&db), "--password-stdin"], &format!("{PW}\n{bad}\n"));
+        assert!(!out.status.success());
+    }
+}
+
+#[test]
+fn script_sets_and_removes_a_one_time_code() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let totp = || {
+        kpz(
+            &["totp", s(&db), "Work/Mail", "--at", "59", "--password-stdin"],
+            &format!("{PW}\n"),
+        )
+    };
+    // The RFC 6238 test key; its code at 59 seconds is known.
+    edit_ok(
+        &db,
+        "set-otp\tWork/Mail\tgezd gnbv gy3t qojq gezd gnbv gy3t qojq\n",
+    );
+    assert!(text(&totp().stdout).contains("code\t287082"));
+    let out = kpz(
+        &["edit", s(&db), "--password-stdin"],
+        &format!("{PW}\nset-otp\tWork/Mail\tnot-a-key\n"),
+    );
+    assert!(!out.status.success() && !text(&out.stderr).contains("not-a-key"));
+    edit_ok(&db, "remove-otp\tWork/Mail\n");
+    assert!(!totp().status.success());
+}
+
+#[test]
+fn history_is_listed_shown_restored_and_deleted() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    edit_ok(&db, "set\tWork/Mail\tPassword\tpw-two\n");
+    let list = || {
+        run_ok(
+            &["history", s(&db), "Work/Mail", "--password-stdin"],
+            &format!("{PW}\n"),
+        )
+    };
+    let lines = list();
+    assert_eq!(lines.lines().count(), 1, "{lines}");
+    assert!(lines.starts_with("version\t0\t") && lines.ends_with("\tMail\tuser-one\n"));
+    let time = lines.split('\t').nth(2).unwrap().to_owned();
+    let version = |extra: &[&str]| {
+        let mut args = vec!["history", s(&db), "Work/Mail", "--index", "0", "--password-stdin"];
+        args.extend_from_slice(extra);
+        run_ok(&args, &format!("{PW}\n"))
+    };
+    assert!(!version(&[]).contains("pw-one"));
+    assert!(version(&["--reveal"]).contains("field\tPassword\tpw-one"));
+    let out = kpz(
+        &["edit", s(&db), "--password-stdin"],
+        &format!("{PW}\nrestore-history\tWork/Mail\t0\t2001-01-01T00:00:00Z\n"),
+    );
+    assert!(!out.status.success(), "another time must stop it");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    edit_ok(&db, &format!("restore-history\tWork/Mail\t0\t{time}\n"));
+    assert!(show(&db, "Work/Mail", &["--reveal"]).contains("field\tPassword\tpw-one"));
+    assert_eq!(list().lines().count(), 2);
+    edit_ok(&db, &format!("delete-history\tWork/Mail\t0\t{time}\n"));
+    assert_eq!(list().lines().count(), 1);
+}
+
+#[test]
+fn an_attachment_goes_to_a_new_file_only() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let from = dir.path("in.bin");
+    std::fs::write(&from, [0u8, 1, 2, 255]).unwrap();
+    edit_ok(&db, &format!("attach\tWork/Mail\tdata.bin\t{}\n", s(&from)));
+    let to = dir.path("out.bin");
+    let save = |name: &str| {
+        kpz(
+            &[
+                "save-attachment",
+                s(&db),
+                "Work/Mail",
+                name,
+                s(&to),
+                "--password-stdin",
+            ],
+            &format!("{PW}\n"),
+        )
+    };
+    assert!(!save("other").status.success() && !to.exists());
+    assert!(save("data.bin").status.success());
+    assert_eq!(std::fs::read(&to).unwrap(), [0u8, 1, 2, 255]);
+    assert!(!save("data.bin").status.success(), "must not overwrite");
+}
+
+#[test]
+fn settings_are_shown_and_changed() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    edit_ok(
+        &db,
+        "setting\tname\tNew name\nsetting\tdefault-user-name\tann\nsetting\trecycle-bin\tno\nsetting\thistory-items\t\nsetting\thistory-mib\t2\n",
+    );
+    let out = kpz(
+        &[
+            "settings",
+            s(&db),
+            "--kdf",
+            "aes:20000",
+            "--cipher",
+            "aes",
+            "--password-stdin",
+        ],
+        &format!("{PW}\n"),
+    );
+    assert!(out.status.success() && text(&out.stderr).contains("100,000 rounds"));
+    let shown = run_ok(&["settings", s(&db), "--password-stdin"], &format!("{PW}\n"));
+    for line in [
+        "name\tNew name\n",
+        "default-user-name\tann\n",
+        "recycle-bin\tno\n",
+        "history-items\tunlimited\n",
+        "history-mib\t2\n",
+        "cipher\tAES-256",
+        "20000",
+    ] {
+        assert!(shown.contains(line), "{shown}");
+    }
+    // Settings this version could not open again are refused.
+    let before = std::fs::read(&db).unwrap();
+    let out = kpz(
+        &[
+            "settings",
+            s(&db),
+            "--kdf",
+            "argon2id:4096:2:2",
+            "--password-stdin",
+        ],
+        "",
+    );
+    assert!(!out.status.success());
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+}
+
+#[test]
+fn a_new_key_file_is_made_and_never_replaces_one() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let key = dir.path("new.keyx");
+    let passwd = || {
+        kpz(
+            &["passwd", s(&db), "--create-key-file", s(&key), "--password-stdin"],
+            &format!("{PW}\nnew-pass\n"),
+        )
+    };
+    let out = passwd();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let made = std::fs::read(&key).unwrap();
+    assert_eq!(ls(&db, "new-pass", false).status.code(), Some(2));
+    run_ok(
+        &["ls", s(&db), "--key-file", s(&key), "--password-stdin"],
+        "new-pass\n",
+    );
+    let other = dir.path("other.kdbx");
+    let create = || {
+        kpz(
+            &[
+                "create",
+                s(&other),
+                "--create-key-file",
+                s(&key),
+                "--new-no-password",
+                "--kdf",
+                FAST,
+            ],
+            "",
+        )
+    };
+    assert!(!create().status.success() && !other.exists());
+    assert_eq!(std::fs::read(&key).unwrap(), made);
+    std::fs::remove_file(&key).unwrap();
+    assert!(create().status.success());
+    run_ok(&["ls", s(&other), "--key-file", s(&key), "--no-password"], "");
+}
+
+#[test]
+fn show_resolves_references_only_when_asked() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    edit_ok(
+        &db,
+        "add-entry\tWork\tOther\nset\tWork/Other\tUserName\t{REF:P@T:Mail}\nset\tWork/Other\tPassword\t{REF:P@T:Mail}\n",
+    );
+    assert!(show(&db, "Work/Other", &["--reveal"]).contains("field\tUserName\t{REF:P@T:Mail}"));
+    // A plain field can lead to a password.
+    assert!(!show(&db, "Work/Other", &["--resolve"]).contains("pw-one"));
+    let shown = show(&db, "Work/Other", &["--resolve", "--reveal"]);
+    assert!(shown.contains("field\tUserName\tpw-one") && shown.contains("field\tPassword\tpw-one"));
+}
