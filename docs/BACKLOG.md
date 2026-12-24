@@ -64,8 +64,19 @@ and for other providers.
 - **New databases at a cloud service from the iPhone.** Android can do that; the iPhone makes them in Files.
 - **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
-- **Linux GTK app, later:** a hardware key already when a database is made, a way to call off
-  the wait for a touch during a save, quick unlock, choosing between several YubiKeys.
+- **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock, choosing
+  between several YubiKeys, signing in with passkeys.
+- **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
+  entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux and the terminal make their own edit again on the
+  merged file, so nothing is taken back there. On the Mac, iPhone and Android this can happen when the file changed after the app last
+  read it. A version deleted from the history can come back the same way. A solution in the engine needs a rule that gives
+  the same result on every device.
+- **Counter-based one-time codes** (HOTP): the apps show the code, but none advances the counter afterwards.
+- **Limits that differ between apps:** attachments up to 32 MiB on Android and 16 MiB on Windows and Linux; the time until
+  an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
+- **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac and iPhone; Copy resolves them.
+- **Terminal app, later:** health and other lists by themselves, sorting, recent files, settings, and allowing an unusual
+  unlock cost instead of refusing it.
 - **Android: an export while the app locks.** If it locks while the system's file window is open, that window may leave an empty
   file behind. It should be removed, or a message should say that nothing was exported.
 - **Entry templates**, and a large-type view of a password for typing it elsewhere.
@@ -85,5 +96,4 @@ and for other providers.
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
 - **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
-  packaged app), dark mode, sharp text when moving between displays with different scaling,
-  asking instead of refusing above 512 MiB of key derivation memory.
+  packaged app), dark mode, sharp text when moving between displays with different scaling.

@@ -5,15 +5,15 @@ A Rust core does all format, crypto and model work; each platform gets a native 
 Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
 Noncommercial 1.0.0.
 
-**Status: M6 (AutoFill extension, Mac) built; the owner's hand checks for M4, M5 and M6 are pending.** `kpz-kdbx`
-reads KDBX 3.1/4.x and writes 4.1, `kpz-core` edits, merges, searches, resolves
-references, generates and rates passwords, makes one-time codes and matches URLs,
-`kpz-store` saves safely, `kpz` drives it all, and `kpz-ffi` with the `KPZCore` Swift
-package is the surface the apps use. The Mac app (`apple/`) opens, unlocks, browses and
-copies in tabs, with locking and Touch ID quick unlock; since M5 it edits and saves
-safely (coordinated, verified, backed up, merged on outside change, undo); since M6 its
-AutoFill extension fills passwords, codes and passkeys and makes passkeys. A first CI run
-remains (at the first push); first validate OneDrive daily use, then M7 hardware keys. See [PLAN.md](PLAN.md).
+**Status: apps for Mac, iPhone, Android, Windows and Linux (GTK and terminal) are built; the
+owner's hand checks are pending.** `kpz-kdbx` reads KDBX 3.1/4.x and writes 4.1, `kpz-core`
+edits, merges, searches, resolves references, generates and rates passwords, makes one-time
+codes and matches URLs, `kpz-store` saves safely, `kpz` drives it all, and `kpz-ffi` is the
+surface the apps use (with the `KPZCore` Swift package on Apple). Its `desktop` modules are
+shared by the Windows and Linux apps. All apps open, edit, save safely (verified, backed up,
+merged on outside change), import and export. AutoFill, browser and hardware-key support
+differ by platform; see [docs/BACKLOG.md](docs/BACKLOG.md) for what is still missing where.
+State and next steps: [PLAN.md](PLAN.md).
 
 ## Read first
 

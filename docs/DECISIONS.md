@@ -609,3 +609,21 @@ People who come from other password managers expect these, so they are in every 
   few minutes.
 - **CSV export exists because leaving must be possible.** It warns first, offers Cancel as the default, and the file is
   readable by the user only where the system allows that. It is no backup and says so.
+
+## D41 · The Linux app: same rules, own transports
+
+Extends D15 and D24 to Linux. The GTK app does what the Windows app does, with the same words.
+
+- **Shared rules live in `kpz_ffi::desktop`.** What a form accepts, what a list shows and what a browser may do is written once for
+  Windows and Linux, and used by the terminal app where it fits. Each app keeps only its windows and system calls.
+- **Browsers: a Unix socket** in `$XDG_RUNTIME_DIR/keepasszero`, in a folder only the user can open, with the peer's user checked. The
+  proxy is copied to the user's data folder, because an AppImage has another path at every start.
+- **Another program's registration is never dropped.** It is replaced only after a question, kept beside ours and put back.
+- **`~/.mozilla` is never created.** Since version 147 Firefox takes that folder as a sign of an old profile and would start with it.
+  Without it the manifest goes to `~/.config/mozilla`, which Firefox reads from version 164.
+- **Sandboxed browsers** (Flatpak, Snap) cannot start the proxy. The app says so and does not punch holes into their sandbox.
+- **YubiKeys: `hidraw`,** one ioctl in `kpz-ffi`, no new library and no access to other devices: only Yubico's keyboard interface is
+  opened. Access comes from the distribution's udev rules; the app never asks for root.
+- **A transport reports an unplugged key,** also when a key is back at once. The vault then asks again and checks that it is the same
+  key. This holds for every platform: a silent reconnection could write the file with another key.
+- **Light and dark** come from the desktop portal over D-Bus, a local connection. It is not a network connection (D1).
