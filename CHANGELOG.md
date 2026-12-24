@@ -2,6 +2,40 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-24_121449_1798110889 The Linux app catches up, and all apps get closer to each other
+
+The Linux app could open, edit and save. It now does what the Windows app does, with a few exceptions named below. None of it uses the network.
+
+- **Linux (GTK)** (D41): new databases, groups, moving, the recycle bin, duplicates, favorites, tags, expiry, custom fields,
+  attachments, earlier versions, one-time code setup, generator and strength, health report, import, export, merging a file, database settings,
+  the master key, undo, sorting, recent files, preferences, several windows, light and dark. It works with the KeePassXC-Browser
+  extension and with YubiKeys over USB.
+- **Terminal app and `kpz`:** groups, history, attachments, one-time codes, key files, settings, merge and more. See
+  [the guide](docs/LINUX-TERMINAL.md).
+- **Windows:** passwords can be shown in place, also those of earlier versions; expiry, undo and redo, sorting, lists for codes, passkeys and
+  expiring entries, the generator by itself, and addresses without `https://`.
+- **Mac and iPhone:** remaining gaps between the two. The iPhone has the generator by itself and merges a chosen file.
+- **Android:** makes key files, has the generator by itself and merges a chosen file.
+  Fixed: after a key file was changed, the app offered the old one at the next unlock, and changing the password again could drop it.
+- **The same everywhere:** a search on Windows and Linux covers the whole database outside the recycle bin, and a group shows its own entries. "Expiring"
+  means 30 days in each app. A shown password that refers to another entry shows the real value.
+- **Fixed: a save could take back a password changed elsewhere** (Windows, Linux, terminal). If another program changed the entry while it was
+  being edited here, saving put all its old values back; the new password was only in the history. Edits are now made again on what the file holds.
+  Tags added on both sides stay, a renamed group keeps notes changed elsewhere, and Windows says so when a one-time code lost to a newer change.
+  A version deleted from the history and changed history limits could be lost the same way. Published betas have this problem.
+- **Fixed: a different YubiKey could take over a database.** If the key was swapped between two saves, the second save could write the file for
+  the new key, and the old one no longer opened it. Each save now checks the key again after any interruption. Published betas for Windows have this problem.
+- **Fixed: the open database was accepted as its own key file,** which locked its owner out. Every app refuses a KeePass database as a new key file.
+- **Fixed: Windows, Linux and the terminal refused databases** whose key derivation needs more than 512 MiB, which the phones and the Mac offer
+  to set. Up to 1 GiB opens as usual. Above that Windows and Linux ask first, like the other apps; the terminal still refuses.
+- Smaller fixes on Linux after a review: Delete can no longer hit the next entry after one is gone, and a login saved by the browser is kept
+  when another change is refused.
+- Checked: Rust, Swift, iPhone simulator, Android emulator, Debian and Windows VM tests, screenshots of the Linux windows, and reviews for data safety
+  and for differences between the apps.
+- Not checked: real YubiKeys, real browsers with the Linux app, its file choosers and the AppImage by hand, real phones.
+- Still different, in the [backlog](docs/BACKLOG.md): quick unlock and passkey sign-in on Linux, hardware keys on phones, dark mode
+  on Windows, lists and sorting in the terminal, merging one entry field by field on the Mac and phones.
+
 ## 2026-12-24_035523_1798080923 Password health, import, export and favorites on Mac, iPhone, Android and Windows, and a complete iPhone editor
 
 Features that people coming from other KeePass apps expect. None of them uses the network.

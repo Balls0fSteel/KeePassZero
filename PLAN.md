@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-24_035523_1798080923
+Updated: 2026-12-24_124752_1798112872
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -54,10 +54,11 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**Not in a published build yet** (2026-12-24): password health, import (CSV, Bitwarden JSON, 1Password 1PUX), CSV export and favorites
-in the Mac, iPhone, Android and Windows apps; on the iPhone also new databases, moving, earlier versions, database settings and the master key. Before the next beta: run the new
-sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
-[Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md)), and import one real export of each kind you can get.
+**Not in a published build yet** (2026-12-24): password health, import, export and favorites in every app; the whole Linux app as it is
+now (D41); expiry, undo and sorting on Windows; more of the iPhone and Android apps. The newest [changelog](CHANGELOG.md) entries list it. Two fixes
+there protect data and are a reason for a Beta 4 soon. Before it: run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app),
+[iPhone](docs/IPHONE-MANUAL-TESTS.md), [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md),
+[Linux](docs/LINUX-MANUAL-TESTS.md)), and import one real export of each kind you can get.
 
 **Questions for the owner:**
 
@@ -85,8 +86,8 @@ sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iP
 | M4 | Mac app: read | built; owner's hand checks pending |
 | M5 | Mac app: edit | built; owner's hand checks pending |
 | M6 | AutoFill extension (passwords, one-time codes, passkeys) | built (Mac); owner's hand checks pending |
-| M7 | Hardware keys | Mac and Windows built, real-key checks open |
-| M8 | Browser support | built (Mac); hand checks with Chrome and Firefox open |
+| M7 | Hardware keys | Mac, Windows and Linux built, real-key checks open |
+| M8 | Browser support | built (Mac, Windows, Linux); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
 The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (11).
@@ -102,9 +103,12 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 
 ## Known problems
 
-- **Published betas** (fixed on 2026-12-24 for the next builds): a control character in pasted text makes every later save fail, and
+- **Published betas** (fixed on 2026-12-24 for the next builds): on Windows a save can take back what another device changed in the
+  same entry, and a swapped YubiKey can take over a database; a control character in pasted text makes every later save fail, and
   a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that
   already holds such characters may refuse to save.
+- **Android:** with "Remember this key file" off, Change master password starts without the key file. Changing only the password then
+  drops it; the page shows "None".
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium.
@@ -130,6 +134,8 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - A group deleted in another app comes back after a merge if that app does not record
   the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x
   is unchecked (needs Windows or Mono).
+- On the Mac, iPhone and Android two devices that change different fields of one entry: the newer entry wins whole, the other is in its
+  history ([backlog](docs/BACKLOG.md#after-10)).
 - Two copies that change one entry in the same second produce two versions with one time after a merge.
 - Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
   URLs, browser-extension data, the favorites tag (before M5/M6/M8), and the hardware-key
