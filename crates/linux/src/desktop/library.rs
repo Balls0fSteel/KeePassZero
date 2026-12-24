@@ -626,6 +626,14 @@ impl Library {
         }
         let title = |e: &EntrySummary| e.title.as_deref().unwrap_or_default().to_lowercase();
         let sort = self.ui.upgrade().map_or("title", |ui| ui.settings.borrow().sort);
+        // Another window may have changed the order: the menu shows the one in use.
+        let win = self.ui.upgrade().and_then(|ui| ui.window.upgrade());
+        if let Some(action) = win
+            .and_then(|w| w.lookup_action("sort"))
+            .and_downcast::<gio::SimpleAction>()
+        {
+            action.set_state(&sort.to_variant());
+        }
         rows.sort_by_cached_key(title);
         let text = |s: &Option<String>| {
             let s = s.as_deref().unwrap_or_default().to_lowercase();

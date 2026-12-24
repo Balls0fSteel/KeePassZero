@@ -846,6 +846,15 @@ fn both_sides_change_the_same_entry_or_group() -> Result<()> {
     r = commit(s.write(&r, fields(vec![set("Notes", "binned")]))?)?.reader;
     assert!(detail(&r)?.in_recycle_bin && detail(&r)?.notes.as_deref() == Some("binned"));
 
+    // The bin emptied elsewhere, then the entry edited here.
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    Change::EmptyRecycleBin.apply(&remote, now()?)?;
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    r = commit(s.write(&r, fields(vec![set("Notes", "again")]))?)?.reader;
+    assert!(detail(&r)?.in_recycle_bin && detail(&r)?.notes.as_deref() == Some("again"));
+
     // Deleted for good elsewhere, then edited here: the later edit brings it back.
     r = commit(s.write(
         &r,

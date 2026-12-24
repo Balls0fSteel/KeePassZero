@@ -542,13 +542,10 @@ impl Write {
                 };
                 // Never claim a successful edit if a later entry or deletion won.
                 // Keep both versions for a deliberate comparison in that case.
+                // An entry edited in the recycle bin may be there.
+                let binned = |v: &Vault, id: &str| v.entry(id.into()).map_or(true, |e| e.in_recycle_bin);
                 if let Some(id) = &check
-                    && (!same_fields(&vault, &merged, id)
-                        || !merged
-                            .entries(String::new(), Default::default())
-                            .map_err(|_| CONFLICT)?
-                            .iter()
-                            .any(|e| &e.id == id))
+                    && (!same_fields(&vault, &merged, id) || (binned(&merged, id) && !binned(&vault, id)))
                 {
                     return Err(CONFLICT.into());
                 }
