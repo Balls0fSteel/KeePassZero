@@ -2,8 +2,9 @@
 //!
 //! Every save goes through `kpz-store` (D11): written to a temporary file, read back and
 //! checked to open to the same vault, then put in place atomically, with optional rolling
-//! backups. When another app changed the file since it was read, the newer file is merged
-//! in first and the save is tried again.
+//! backups. When another app changed the file since it was read, the same change is made
+//! again on the newer file and the save is tried once more, so that nothing the other app
+//! changed is taken back.
 
 use std::io::{BufRead, Read};
 use std::path::Path;
@@ -323,32 +324,46 @@ pub(crate) fn remember_new(path: &Path, bytes: &[u8], id: &FileIdentity) -> Resu
     kpz_linux::sync::record(&folder, bytes, id, None).map_err(|_| ())
 }
 
-/// Encrypt with `key`, then save through `kpz-store`. `identity: None` creates a new file
-/// and never replaces one. When the file changed since `identity` was taken, open it as
-/// it is now with `read_key` (the old credentials for `passwd`), merge it into `vault`
-/// and try once more.
-fn save(
-    path: &Path,
-    vault: &mut Vault,
+/// Encrypt with `key` and save as a new file. Never replaces one.
+fn save_new(path: &Path, vault: &Vault, key: &CompositeKey, args: &Args) -> Result<(), Failure> {
+    let hw = hw_device(args).map_err(Failure::other)?;
+    let (bytes, full) = encrypt(vault, key, hw.as_ref(), &VaultSaveOptions::default())?;
+    if bytes.len() as u64 > crate::DB_LIMIT {
+        return Err(Failure::other("edited database exceeds 512 MiB"));
+    }
+    let _id = kpz_store::save_new(path, &bytes, |b| vault.verify_saved(b, &full).is_ok())?;
+    #[cfg(all(feature = "tui", target_os = "linux"))]
+    if remember_new(path, &bytes, &_id).is_err() {
+        eprintln!("kpz: created file, but local checkpoint unavailable");
+    }
+    Ok(())
+}
+
+/// The database file as it was read.
+struct Opened {
+    identity: FileIdentity,
+    vault: Vault,
+    /// Changes of an earlier session or a conflict copy came in, which the file lacks.
+    reconciled: bool,
+}
+
+/// Make `change` on the opened file, encrypt with `key` and save through `kpz-store`. When
+/// the file changed since it was opened, open it as it is now with `read_base` (the old
+/// credentials for `passwd`), make the same change there and try once more: merging instead
+/// would take back what changed elsewhere in the same entry or in the settings. `change`
+/// returns `None` when there is nothing to save.
+fn save<T>(
+    args: &Args,
     key: &CompositeKey,
     read_base: &CompositeKey,
-    identity: Option<&FileIdentity>,
-    args: &Args,
-) -> Result<(), Failure> {
+    mut opened: Opened,
+    mut change: impl FnMut(&mut Opened) -> Result<Option<T>, Failure>,
+) -> Result<Option<T>, Failure> {
+    let path = args.file.as_path();
     let hw = hw_device(args).map_err(Failure::other)?;
-    if identity.is_none() {
-        let (bytes, full) = encrypt(vault, key, hw.as_ref(), &VaultSaveOptions::default())?;
-        if bytes.len() as u64 > crate::DB_LIMIT {
-            return Err(Failure::other("edited database exceeds 512 MiB"));
-        }
-        let v: &Vault = vault;
-        let _id = kpz_store::save_new(path, &bytes, |b| v.verify_saved(b, &full).is_ok())?;
-        #[cfg(all(feature = "tui", target_os = "linux"))]
-        if remember_new(path, &bytes, &_id).is_err() {
-            eprintln!("kpz: created file, but local checkpoint unavailable");
-        }
-        return Ok(());
-    }
+    let Some(mut done) = change(&mut opened)? else {
+        return Ok(None);
+    };
     let options = VaultSaveOptions {
         allow_upgrade: args.upgrade,
         ..VaultSaveOptions::default()
@@ -392,13 +407,11 @@ fn save(
     };
     #[cfg(not(all(feature = "tui", target_os = "linux")))]
     let backups = backups(args);
-    let mut expected = identity.cloned();
     for attempt in 0..2 {
-        let (bytes, full) = encrypt(vault, key, hw.as_ref(), &options)?;
+        let (bytes, full) = encrypt(&opened.vault, key, hw.as_ref(), &options)?;
         if bytes.len() as u64 > crate::DB_LIMIT {
             return Err(Failure::other("edited database exceeds 512 MiB"));
         }
-        let v: &Vault = vault;
         #[cfg(all(feature = "tui", target_os = "linux"))]
         let path = {
             if path.canonicalize().as_ref().ok() != Some(&resolved)
@@ -411,28 +424,28 @@ fn save(
             }
             resolved.as_path()
         };
-        match kpz_store::save(path, &bytes, expected.as_ref(), backups.as_ref(), |b| {
-            v.verify_saved(b, &full).is_ok()
+        match kpz_store::save(path, &bytes, Some(&opened.identity), backups.as_ref(), |b| {
+            opened.vault.verify_saved(b, &full).is_ok()
         }) {
             Ok(_id) => {
                 #[cfg(all(feature = "tui", target_os = "linux"))]
-                if kpz_linux::sync::record(&folder, &bytes, &_id, expected.as_ref()).is_err() {
+                if kpz_linux::sync::record(&folder, &bytes, &_id, Some(&opened.identity)).is_err() {
                     eprintln!("kpz: saved file, but local checkpoint unavailable. Check Recover.");
                 }
-                return Ok(());
+                return Ok(Some(done));
             }
             Err(StoreError::Changed) if attempt == 0 => {
-                let loaded = kpz_store::load_bounded(path, crate::DB_LIMIT)?;
-                let theirs_key = read_key(read_base, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
-                let theirs = Vault::open(&loaded.bytes, &theirs_key)?;
-                if vault.root().id().is_nil() || vault.root().id() != theirs.root().id() {
+                let current = open(args, read_base)?;
+                let root = current.vault.root().id();
+                if root.is_nil() || root != opened.vault.root().id() {
                     return Err(Failure::other("database replaced by a different file"));
                 }
-                let report = vault
-                    .merge(&theirs, now())
-                    .map_err(|e| Failure::other(e.to_string()))?;
-                print_report("merged changes made meanwhile", &report);
-                expected = Some(loaded.identity);
+                opened = current;
+                done = match change(&mut opened)? {
+                    Some(done) => done,
+                    None => return Ok(None),
+                };
+                eprintln!("kpz: the file changed meanwhile. The change was made on the newer version.");
             }
             Err(e) => return Err(e.into()),
         }
@@ -471,9 +484,11 @@ fn create(args: &Args) -> Result<(), Failure> {
     let mut lines = Vec::new();
     if args.script {
         let script = read_script()?;
-        lines = crate::script::apply(&mut vault, &script, now).map_err(Failure::other)?;
+        lines = crate::script::apply(&mut vault, &script, now)
+            .map_err(Failure::other)?
+            .lines;
     }
-    save(&args.file, &mut vault, &key, &key, None, args)?;
+    save_new(&args.file, &vault, &key, args)?;
     // New UUIDs are printed only once they are saved.
     for line in lines {
         println!("{line}");
@@ -481,53 +496,100 @@ fn create(args: &Args) -> Result<(), Failure> {
     Ok(())
 }
 
-fn load(args: &Args) -> Result<(kpz_store::Loaded, CompositeKey, Vault, bool), Failure> {
+/// The password and key file, asked for only when there is a file to open.
+fn key_for_file(args: &Args) -> Result<CompositeKey, Failure> {
     if !args.file.is_file() {
         return Err(Failure::other("cannot read the database file"));
     }
+    credentials(args).map_err(Failure::other)
+}
+
+fn open(args: &Args, key: &CompositeKey) -> Result<Opened, Failure> {
     let loaded = kpz_store::load_bounded(&args.file, crate::DB_LIMIT)?;
-    let key = credentials(args).map_err(Failure::other)?;
     let hw = hw_device(args).map_err(Failure::other)?;
-    let full = read_key(&key, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
+    let full = read_key(key, hw.as_ref(), &loaded.bytes).map_err(Failure::other)?;
     let vault = Vault::open(&loaded.bytes, &full)?;
     // Resolve the baseline before applying user commands. A later merge
     // must not quietly undo a scripted edit or retarget it by title.
     #[cfg(all(feature = "tui", target_os = "linux"))]
     if args.command != "verify" {
         let mut vault = vault;
-        let changed = reconcile(&mut vault, &key, &args.file, &loaded.identity)?;
-        return Ok((loaded, key, vault, changed));
+        let reconciled = reconcile(&mut vault, key, &args.file, &loaded.identity)?;
+        return Ok(Opened {
+            identity: loaded.identity,
+            vault,
+            reconciled,
+        });
     }
-    Ok((loaded, key, vault, false))
+    Ok(Opened {
+        identity: loaded.identity,
+        vault,
+        reconciled: false,
+    })
 }
 
 fn edit(args: &Args) -> Result<(), Failure> {
-    let (loaded, key, mut vault, _) = load(args)?;
+    let key = key_for_file(args)?;
+    // Before the file: the script may take its time to arrive.
     let script = read_script()?;
-    let lines = crate::script::apply(&mut vault, &script, now()).map_err(Failure::other)?;
-    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)?;
-    for line in lines {
+    edit_opened(args, &key, open(args, &key)?, &script)
+}
+
+fn edit_opened(args: &Args, key: &CompositeKey, opened: Opened, script: &str) -> Result<(), Failure> {
+    let mut first = None;
+    let lines = save(args, key, key, opened, |file| {
+        let applied = crate::script::apply(&mut file.vault, script, now()).map_err(Failure::other)?;
+        let lines = applied.lines.clone();
+        match &first {
+            None => first = Some(applied),
+            // Without a history the values of the other app would leave no trace.
+            Some(before) if !before.same(&applied) || !keeps_history(&file.vault) => {
+                return Err(Failure::other(
+                    "the file changed meanwhile. Nothing was saved; check it and run the script again",
+                ));
+            }
+            Some(_) => {}
+        }
+        Ok(Some(lines))
+    })?;
+    for line in lines.unwrap_or_default() {
         println!("{line}");
     }
     Ok(())
 }
 
+fn keeps_history(vault: &Vault) -> bool {
+    let s = vault.database_settings();
+    s.history_max_items != 0 && s.history_max_size != 0
+}
+
 fn merge(args: &Args) -> Result<(), Failure> {
-    let (loaded, key, mut vault, reconciled) = load(args)?;
+    let key = key_for_file(args)?;
+    merge_opened(args, &key, open(args, &key)?)
+}
+
+fn merge_opened(args: &Args, key: &CompositeKey, opened: Opened) -> Result<(), Failure> {
     let other_path = args.other.as_ref().ok_or_else(Failure::usage)?;
     let other_bytes = crate::bounded(other_path, crate::DB_LIMIT)
         .map_err(|_| Failure::other("cannot read the other database file"))?;
     let hw = hw_device(args).map_err(Failure::other)?;
-    let other_key = read_key(&key, hw.as_ref(), &other_bytes).map_err(Failure::other)?;
+    let other_key = read_key(key, hw.as_ref(), &other_bytes).map_err(Failure::other)?;
     let other = Vault::open(&other_bytes, &other_key)?;
-    let report = vault
-        .merge(&other, now())
-        .map_err(|e| Failure::other(e.to_string()))?;
+    let mut report = MergeReport::default();
+    save(args, key, key, opened, |file| {
+        report = file
+            .vault
+            .merge(&other, now())
+            .map_err(|e| Failure::other(e.to_string()))?;
+        if report.skipped_ambiguous != 0 {
+            return Err(Failure::other(
+                "some entries or groups share an ID and cannot be told apart. Nothing was merged",
+            ));
+        }
+        Ok((report.changed() || file.reconciled).then_some(()))
+    })?;
     print_report("merged", &report);
-    if !report.changed() && !reconciled {
-        return Ok(());
-    }
-    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
+    Ok(())
 }
 
 /// Add the entries of another program's export in a new group "Imported".
@@ -537,15 +599,26 @@ fn import(args: &Args) -> Result<(), Failure> {
         .map(Zeroizing::new)
         .map_err(|_| Failure::other("cannot read the export file, or it is too large"))?;
     let file = kpz_core::ImportFile::read(&bytes).map_err(|e| Failure::other(e.to_string()))?;
-    let (loaded, key, mut vault, _) = load(args)?;
-    let now = now();
+    let key = key_for_file(args)?;
+    import_opened(args, &key, open(args, &key)?, &file)
+}
+
+fn import_opened(
+    args: &Args,
+    key: &CompositeKey,
+    opened: Opened,
+    file: &kpz_core::ImportFile,
+) -> Result<(), Failure> {
     let failed = |e: kpz_core::EditError| Failure::other(e.to_string());
-    let s = vault.import_summary(&file, now).map_err(failed)?;
     let skip = !args.duplicates;
-    let group = vault.import(&file, None, "Imported", skip, now).map_err(failed)?;
-    if group.is_some() {
-        save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)?;
-    }
+    let mut summary = None;
+    save(args, key, key, opened, |to| {
+        let now = now();
+        summary = Some(to.vault.import_summary(file, now).map_err(failed)?);
+        let group = to.vault.import(file, None, "Imported", skip, now);
+        Ok(group.map_err(failed)?.map(|_| ()))
+    })?;
+    let s = summary.ok_or_else(|| Failure::other("cannot import that file"))?;
     let skipped = if skip { s.already_here } else { 0 };
     println!(
         "imported\t{}\talready here\t{skipped}\tcodes\t{}",
@@ -565,10 +638,15 @@ fn import(args: &Args) -> Result<(), Failure> {
 }
 
 fn passwd(args: &Args) -> Result<(), Failure> {
-    let (loaded, old, mut vault, _) = load(args)?;
+    let old = key_for_file(args)?;
+    // Opened first: no new credentials for a wrong password.
+    let opened = open(args, &old)?;
     let key = new_credentials(args)?;
-    vault.credentials_changed(now());
-    save(&args.file, &mut vault, &key, &old, Some(&loaded.identity), args)
+    save(args, &key, &old, opened, |file| {
+        file.vault.credentials_changed(now());
+        Ok(Some(()))
+    })?;
+    Ok(())
 }
 
 /// Print the settings, or change the key derivation and the cipher. The other settings are
@@ -616,21 +694,35 @@ fn settings(args: &Args) -> Result<(), Failure> {
             eprintln!("kpz: {}", dbsettings::weakness_text(weak));
         }
     }
-    let (loaded, key, mut vault, _) = load(args)?;
-    let now = now();
-    if let Some(kdf) = kdf {
-        vault.set_kdf(kdf, now);
-    }
-    if let Some(cipher) = cipher {
-        vault.set_cipher(cipher, now);
-    }
-    save(&args.file, &mut vault, &key, &key, Some(&loaded.identity), args)
+    let key = key_for_file(args)?;
+    settings_opened(args, &key, open(args, &key)?, kdf.as_ref(), cipher)
+}
+
+fn settings_opened(
+    args: &Args,
+    key: &CompositeKey,
+    opened: Opened,
+    kdf: Option<&Kdf>,
+    cipher: Option<Cipher>,
+) -> Result<(), Failure> {
+    save(args, key, key, opened, |file| {
+        let now = now();
+        if let Some(kdf) = kdf {
+            file.vault.set_kdf(kdf.clone(), now);
+        }
+        if let Some(cipher) = cipher {
+            file.vault.set_cipher(cipher, now);
+        }
+        Ok(Some(()))
+    })?;
+    Ok(())
 }
 
 /// Open the file, then save it in memory and check the result reads back the same. Writes
 /// nothing.
 fn verify(args: &Args) -> Result<(), Failure> {
-    let (_loaded, key, vault, _) = load(args)?;
+    let key = key_for_file(args)?;
+    let vault = open(args, &key)?.vault;
     let options = VaultSaveOptions {
         allow_upgrade: true,
         ..VaultSaveOptions::default()
@@ -647,4 +739,186 @@ fn verify(args: &Args) -> Result<(), Failure> {
         println!("damaged attachments\t{}", c.damaged_attachments);
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    const PW: &str = "test-pass";
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Scratch {
+        /// A database with the entry Mail in the root group.
+        fn new() -> Self {
+            let mut b = [0u8; 8];
+            getrandom::fill(&mut b).unwrap();
+            let name = format!("kpz-cli-unit-{:016x}", u64::from_ne_bytes(b));
+            let dir = std::env::temp_dir().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            let s = Scratch(dir);
+            let db = NewDatabase {
+                name: "Database".into(),
+                cipher: Cipher::ChaCha20,
+                kdf: Kdf::new_aes(1000).unwrap(),
+                compression: Compression::Gzip,
+            };
+            let mut vault = Vault::create(db, now()).unwrap();
+            let script =
+                "add-entry\t/\tMail\nset\tMail\tUserName\tuser-one\nset-protected\tMail\tPassword\tpw-one\n";
+            crate::script::apply(&mut vault, script, now()).unwrap();
+            let args = s.args("create", &["--kdf", "aes:1000"]);
+            assert!(save_new(&args.file, &vault, &key(), &args).is_ok());
+            s
+        }
+
+        fn args(&self, command: &str, more: &[&str]) -> Box<Args> {
+            let db = self.0.join("db.kdbx");
+            let mut raw: Vec<std::ffi::OsString> = vec![command.into(), db.into()];
+            raw.extend(more.iter().map(Into::into));
+            match crate::parse_args(raw) {
+                crate::Parsed::Run(args) => args,
+                _ => panic!("arguments refused"),
+            }
+        }
+
+        fn open(&self) -> Opened {
+            open(&self.args("edit", &[]), &key()).unwrap_or_else(|f| panic!("{}", f.message))
+        }
+
+        /// Run a script on the opened file, which may not be the current one any more.
+        fn edit(&self, opened: Opened, script: &str) -> Result<(), String> {
+            edit_opened(&self.args("edit", &[]), &key(), opened, script).map_err(|f| f.message)
+        }
+
+        /// Another program changes the file.
+        fn elsewhere(&self, script: &str) {
+            self.edit(self.open(), script).unwrap();
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            std::fs::read(self.0.join("db.kdbx")).unwrap()
+        }
+
+        fn field(&self, entry: &str, field: &str) -> Option<String> {
+            let vault = self.open().vault;
+            let entry = crate::commands::find(&vault, entry).ok()?.entry;
+            let field = entry.fields.iter().find(|f| f.key == field)?;
+            Some(field.reveal().as_str().to_owned())
+        }
+    }
+
+    fn key() -> CompositeKey {
+        CompositeKey::new().with_password(PW.as_bytes())
+    }
+
+    #[test]
+    fn a_script_keeps_what_changed_meanwhile() {
+        let s = Scratch::new();
+        let opened = s.open();
+        s.elsewhere(
+            "set\tMail\tPassword\trotated\nset\tMail\tURL\thttps://new.example\nsetting\thistory-items\t3\nsetting\tname\tTheirs\n",
+        );
+        s.edit(
+            opened,
+            "add-entry\t/\tNew\nset\tNew\tNotes\tn\nset\tMail\tUserName\tuser-two\nsetting\tdescription\tOurs\n",
+        )
+        .unwrap();
+        for (field, value) in [
+            ("Password", "rotated"),
+            ("URL", "https://new.example"),
+            ("UserName", "user-two"),
+        ] {
+            assert!(s.field("Mail", field).as_deref() == Some(value), "{field}");
+        }
+        assert!(s.field("New", "Notes").as_deref() == Some("n"));
+        let settings = s.open().vault.database_settings();
+        assert_eq!(settings.history_max_items, 3);
+        assert!(settings.name == "Theirs" && settings.description == "Ours");
+    }
+
+    #[test]
+    fn a_script_that_would_do_something_else_on_the_newer_file_is_refused() {
+        // Deleting there could be for good, or take what is new.
+        for script in ["delete-entry\tMail\n", "empty-recycle-bin\n"] {
+            let s = Scratch::new();
+            let opened = s.open();
+            s.elsewhere("set\tMail\tPassword\trotated\n");
+            let before = s.bytes();
+            assert!(s.edit(opened, script).is_err() && s.bytes() == before);
+        }
+        // The title names another entry now.
+        let s = Scratch::new();
+        let opened = s.open();
+        s.elsewhere("set\tMail\tTitle\tOld mail\nadd-entry\t/\tMail\n");
+        let before = s.bytes();
+        assert!(s.edit(opened, "set\tMail\tPassword\tours\n").is_err() && s.bytes() == before);
+        // No history to keep the other value in.
+        let s = Scratch::new();
+        s.elsewhere("setting\thistory-items\t0\n");
+        let opened = s.open();
+        s.elsewhere("set\tMail\tPassword\trotated\n");
+        let before = s.bytes();
+        assert!(s.edit(opened, "set\tMail\tPassword\tours\n").is_err() && s.bytes() == before);
+    }
+
+    #[test]
+    fn settings_merge_and_import_keep_what_changed_meanwhile() {
+        let theirs = "set\tMail\tPassword\trotated\nsetting\thistory-items\t3\n";
+        let kept = |s: &Scratch| {
+            assert!(s.field("Mail", "Password").as_deref() == Some("rotated"));
+            assert_eq!(s.open().vault.database_settings().history_max_items, 3);
+        };
+        let done = |r: Result<(), Failure>| r.unwrap_or_else(|f| panic!("{}", f.message));
+
+        // Another program sets the key derivation, this one the cipher.
+        let s = Scratch::new();
+        let opened = s.open();
+        s.elsewhere(theirs);
+        let args = s.args("settings", &["--kdf", "aes:2000"]);
+        let kdf = Kdf::new_aes(2000).unwrap();
+        done(settings_opened(&args, &key(), s.open(), Some(&kdf), None));
+        let args = s.args("settings", &["--cipher", "aes"]);
+        done(settings_opened(
+            &args,
+            &key(),
+            opened,
+            None,
+            Some(Cipher::Aes256Cbc),
+        ));
+        let header = s.open().vault.header().clone();
+        assert!(header.cipher == Cipher::Aes256Cbc && header.kdf.describe().contains("2000"));
+        kept(&s);
+
+        let s = Scratch::new();
+        let other = s.0.join("other.kdbx");
+        std::fs::copy(s.0.join("db.kdbx"), &other).unwrap();
+        let mut copy = s.args("edit", &[]);
+        copy.file = other.clone();
+        let there = open(&copy, &key()).unwrap_or_else(|f| panic!("{}", f.message));
+        done(edit_opened(&copy, &key(), there, "add-entry\t/\tFrom the copy\n"));
+        let opened = s.open();
+        s.elsewhere(theirs);
+        let args = s.args("merge", &[other.to_str().unwrap()]);
+        done(merge_opened(&args, &key(), opened));
+        assert!(s.field("From the copy", "Title").is_some());
+        kept(&s);
+
+        let s = Scratch::new();
+        let opened = s.open();
+        s.elsewhere(theirs);
+        let csv = b"name,url,username,password\nShop,https://shop.example,ann,pw\n";
+        let file = kpz_core::ImportFile::read(csv).unwrap();
+        let args = s.args("import", &["export.csv"]);
+        done(import_opened(&args, &key(), opened, &file));
+        assert!(s.field("Shop", "Password").as_deref() == Some("pw"));
+        kept(&s);
+    }
 }

@@ -107,6 +107,8 @@ pub struct Report {
     pub restored: bool,
     pub skipped: bool,
     pub checkpoint_failed: bool,
+    /// A deletion left what had changed in the file.
+    pub spared: bool,
 }
 
 impl Report {
@@ -119,6 +121,8 @@ impl Report {
             Some("Local checkpoint unavailable. Check Recover before closing.")
         } else if self.skipped {
             Some("Some copies could not be merged. Originals kept. Review with Merge copy…")
+        } else if self.spared {
+            Some(super::redo::SPARED)
         } else if self.imported > 0 {
             Some("Merged conflict copies. Originals kept for review.")
         } else if self.restored {

@@ -669,6 +669,15 @@ fn undo_and_redo_are_saved_and_refuse_a_changed_file() -> Result<()> {
         Err(Failure::Retry(_))
     ));
     assert!(bytes(&s.db)? == other && copies(&s.root)?.iter().all(|c| !c.pending));
+    // Nor after the file came in: a change elsewhere is not a step to undo.
+    let id = first(&r)?;
+    elsewhere(&s, &r, Change::Edit(id.clone(), vec![set("Password", "rotated")]))?;
+    let r = crate::sync::Refresh::new(&r, &s.root)?.run(None)?;
+    assert!(matches!(
+        s.write(&r, Change::Undo)?.commit(),
+        Err(Failure::Retry(_))
+    ));
+    assert!(*value(&read(&s.db)?, &id, "Password")? == b"rotated");
     Ok(())
 }
 
@@ -902,5 +911,181 @@ fn a_renamed_group_keeps_notes_changed_elsewhere() -> Result<()> {
     fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
     let r = commit(s.write(&r, Change::Group(Target::Group(id), "two".into()))?)?.reader;
     assert!(group(&r, "two").is_some_and(|g| g.notes.as_deref() == Some("theirs")));
+    Ok(())
+}
+
+fn value(r: &Reader, id: &str, field: &str) -> Result<Zeroizing<Vec<u8>>> {
+    r.vault
+        .reveal(id.into(), field.into())
+        .map(Zeroizing::new)
+        .map_err(|_| FAILED)
+}
+
+/// Whether the entry is in the recycle bin, or `None` when it is gone.
+fn binned(r: &Reader, id: &str) -> Option<bool> {
+    r.vault.entry(id.into()).ok().map(|e| e.in_recycle_bin)
+}
+
+#[test]
+fn emptying_the_bin_spares_what_was_restored_or_changed_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let root = r.groups.first().ok_or(FAILED)?.id.clone();
+    let restored = first(&r)?;
+    let mut ids = vec![restored.clone()];
+    for title in ["changed", "untouched"] {
+        let saved = commit(s.add(&r, title)?)?;
+        ids.push(saved.selected.ok_or(FAILED)?);
+        r = saved.reader;
+    }
+    for id in &ids {
+        r = commit(s.write(&r, Change::Delete(id.clone()))?)?.reader;
+    }
+    let (changed, untouched) = (ids.get(1).ok_or(FAILED)?, ids.get(2).ok_or(FAILED)?);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let remote = r.vault.edit_snapshot().map_err(|_| FAILED)?;
+    let to = root.clone();
+    Change::MoveEntry {
+        id: restored.clone(),
+        to,
+    }
+    .apply(&remote, now()?)?;
+    Change::Edit(changed.clone(), vec![set("Password", "rotated")]).apply(&remote, now()?)?;
+    fs::write(&s.db, encrypt(&remote, false)?).map_err(|_| FAILED)?;
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+
+    let saved = commit(s.write(&r, Change::EmptyRecycleBin)?)?;
+    assert!(saved.message == SPARED);
+    for r in [&saved.reader, &read(&s.db)?] {
+        assert!(binned(r, &restored) == Some(false));
+        assert!(binned(r, changed) == Some(true) && *value(r, changed, "Password")? == b"rotated");
+        assert!(binned(r, untouched).is_none());
+    }
+    // Seen now, so it goes.
+    let saved = commit(s.write(&saved.reader, Change::EmptyRecycleBin)?)?;
+    assert!(binned(&saved.reader, changed).is_none() && binned(&saved.reader, &restored) == Some(false));
+    Ok(())
+}
+
+#[test]
+fn deleting_for_good_spares_an_entry_changed_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    let delete = || Change::Delete(id.clone());
+    // Into the bin: the password changed elsewhere goes along.
+    elsewhere(&s, &r, Change::Edit(id.clone(), vec![set("Password", "rotated")]))?;
+    let r = commit(s.write(&r, delete())?)?.reader;
+    assert!(binned(&r, &id) == Some(true) && *value(&r, &id, "Password")? == b"rotated");
+    // For good, but it was changed again.
+    elsewhere(&s, &r, Change::Edit(id.clone(), vec![set("Password", "again")]))?;
+    let saved = commit(s.write(&r, delete())?)?;
+    assert!(saved.message == SPARED && binned(&saved.reader, &id) == Some(true));
+    assert!(*value(&read(&s.db)?, &id, "Password")? == b"again");
+    // An unrelated change does not keep it.
+    let r = beside_another_writer(&s, &saved.reader, delete())?.reader;
+    assert!(binned(&r, &id).is_none());
+    Ok(())
+}
+
+#[test]
+fn an_entry_deleted_on_both_sides_stays_in_the_bin() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    elsewhere(&s, &r, Change::Delete(id.clone()))?;
+    let r = commit(s.write(&r, Change::Delete(id.clone()))?)?.reader;
+    assert!(binned(&r, &id) == Some(true) && binned(&read(&s.db)?, &id) == Some(true));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_group_for_good_spares_what_is_new_in_it() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut r = read(&s.db)?;
+    let root = r.groups.first().ok_or(FAILED)?.id.clone();
+    let find = |r: &Reader, name: &str| r.all.iter().find(|g| g.name == name).map(|g| g.id.clone());
+    r = commit(s.write(&r, Change::Group(Target::NewGroup(root), "Outer".into()))?)?.reader;
+    let outer = find(&r, "Outer").ok_or(FAILED)?;
+    for name in ["Kept", "Gone"] {
+        let target = Target::NewGroup(outer.clone());
+        r = commit(s.write(&r, Change::Group(target, name.into()))?)?.reader;
+    }
+    let (kept, gone) = (find(&r, "Kept").ok_or(FAILED)?, find(&r, "Gone").ok_or(FAILED)?);
+    let mut old = Vec::new();
+    for group in [&kept, &gone] {
+        let change = Change::Fields(Target::New(group.clone()), vec![set("Title", "old")]);
+        let saved = commit(s.write(&r, change)?)?;
+        old.push(saved.selected.ok_or(FAILED)?);
+        r = saved.reader;
+    }
+    r = commit(s.write(&r, Change::DeleteGroup(outer.clone()))?)?.reader;
+    let late = Change::Fields(Target::New(kept.clone()), vec![set("Title", "late")]);
+    elsewhere(&s, &r, late)?;
+    let saved = commit(s.write(&r, Change::DeleteGroup(outer))?)?;
+    assert!(saved.message == SPARED);
+    let r = read(&s.db)?;
+    assert!(find(&r, "Outer").is_some() && find(&r, "Kept").is_some() && find(&r, "Gone").is_none());
+    assert!(old.iter().all(|id| binned(&r, id).is_none()));
+    let late = r.vault.entries(
+        "late".into(),
+        kpz_ffi::SearchOptions {
+            include_recycle_bin: true,
+            ..Default::default()
+        },
+    );
+    assert!(late.is_ok_and(|e| e.iter().any(|e| e.group_id == kept)));
+    Ok(())
+}
+
+#[test]
+fn without_a_history_a_value_changed_on_both_sides_is_a_conflict() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    let mut settings = r.vault.database_settings().map_err(|_| FAILED)?;
+    settings.history_max_items = 0;
+    let change = SettingsChange {
+        settings,
+        kdf: None,
+        cipher: None,
+    };
+    let r = commit(s.write(&r, Change::Settings(change))?)?.reader;
+    let password = |text: &str| Change::Edit(id.clone(), vec![set("Password", text)]);
+    elsewhere(&s, &r, password("theirs"))?;
+    assert!(matches!(
+        s.write(&r, password("ours"))?.commit(),
+        Err(Failure::Lock(CONFLICT))
+    ));
+    assert!(*value(&read(&s.db)?, &id, "Password")? == b"theirs" && count(&s.root) == 1);
+    let copy = copies(&s.root)?.into_iter().find(|c| c.pending).ok_or(FAILED)?;
+    assert!(*value(&read(&copy.path)?, &id, "Password")? == b"ours");
+    // Another field is no conflict.
+    let notes = Change::Edit(id.clone(), vec![set("Notes", "ours")]);
+    commit(s.write(&r, notes)?)?;
+    assert!(*value(&read(&s.db)?, &id, "Password")? == b"theirs");
+    Ok(())
+}
+
+#[test]
+fn a_login_updated_from_the_browser_keeps_what_changed_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    let theirs = vec![set("Notes", "theirs"), set("URL", "https://new.example")];
+    elsewhere(&s, &r, Change::Edit(id.clone(), theirs))?;
+    // The browser changes the open vault itself.
+    let ours = vec![set("UserName", "user-two"), set("Password", "ours")];
+    Change::Edit(id.clone(), ours).apply(&r.vault, now()?)?;
+    commit(s.write(&r, Change::Browser { revoke: None })?)?;
+    let r = read(&s.db)?;
+    for (field, wanted) in [
+        ("Notes", "theirs"),
+        ("URL", "https://new.example"),
+        ("UserName", "user-two"),
+        ("Password", "ours"),
+    ] {
+        assert!(*value(&r, &id, field)? == wanted.as_bytes(), "{field}");
+    }
     Ok(())
 }

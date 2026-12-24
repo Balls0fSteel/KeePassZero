@@ -4,7 +4,7 @@ use super::{
     session::{DB_LIMIT, Opened},
     sync,
 };
-use kpz_ffi::desktop::redo::Redo;
+use kpz_ffi::desktop::redo::{Made, Redo, keep_beside_browser};
 pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
 use kpz_ffi::{
@@ -93,9 +93,11 @@ pub struct Rebase {
     reapply_key: Option<HwKeyChange>,
     /// Set or clear the favorite tag again (entry, on), on the tags the disk copy has.
     reapply_favorite: Option<(String, bool)>,
-    /// An edit of an entry, the settings that changed or a deleted version, made again on the
+    /// An edit of an entry, the settings that changed or a deletion, made again on the
     /// merged copy, so that nothing changed elsewhere is taken back and nothing is lost.
     redo: Option<Redo>,
+    /// The snapshot holds logins updated from the browser: keep what else changed in them.
+    browser: bool,
     /// The change cannot be made on another copy: if the file changed, write nothing and say this.
     refuse: Option<&'static str>,
 }
@@ -258,6 +260,9 @@ impl Change {
             Change::DeleteHistory { id, index } => {
                 Some(Rebase::redo(before, Redo::DeleteHistory(id.clone(), *index))?)
             }
+            Change::DeleteEntry { id } => Some(Rebase::redo(before, Redo::DeleteEntry(id.clone()))?),
+            Change::DeleteGroup { id } => Some(Rebase::redo(before, Redo::DeleteGroup(id.clone()))?),
+            Change::EmptyRecycleBin => Some(Rebase::redo(before, Redo::EmptyRecycleBin)?),
             Change::OneTimeCode {
                 entry: Some(id), uri, ..
             } => {
@@ -713,6 +718,10 @@ impl Flush {
         if self.draft_only {
             return Err(Failure::Stored(DRAFT));
         }
+        let rebase = Rebase {
+            browser: true,
+            ..Rebase::default()
+        };
         Revision {
             path: self.path,
             folder: self.folder,
@@ -723,7 +732,7 @@ impl Flush {
             vault,
             Some(pending),
             now,
-            Mode::Save(&self.expected, self.upgrade, None),
+            Mode::Save(&self.expected, self.upgrade, Some(&rebase)),
         )
     }
 }
@@ -899,7 +908,12 @@ impl Revision {
                             let entry = redo.entry().and_then(|id| v.entry(id.into()).ok());
                             entry.is_some_and(|e| e.in_recycle_bin)
                         };
-                        if redo.apply(before, &combined, now).is_ok() {
+                        let made = redo.apply(before, &combined, now);
+                        if made == Ok(Made::Clash) {
+                            return Err(Failure::Stored(CONFLICT));
+                        }
+                        if let Ok(made) = made {
+                            report.spared = made == Made::Spared;
                             changed = true;
                             compare = None;
                             // Edited, but deleted elsewhere: the draft shows it was here.
@@ -929,6 +943,9 @@ impl Revision {
                             .apply(&combined, now)
                             .map_err(|_| Failure::Stored(CONFLICT))?;
                         changed = true;
+                    }
+                    if let Mode::Save(_, _, Some(Rebase { browser: true, .. })) = mode {
+                        keep_beside_browser(&vault, &combined, now).map_err(|_| Failure::Stored(CONFLICT))?;
                     }
                     if let Mode::Save(_, _, Some(r)) = mode
                         && let Some((id, on)) = &r.reapply_favorite
@@ -2367,7 +2384,7 @@ mod tests {
     }
 
     #[test]
-    fn a_code_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+    fn a_code_joins_a_newer_change_of_another_field() -> Test {
         let d = Scratch::new()?;
         let path = d.0.join("test.kdbx");
         fs::copy(fixture(FAST), &path)?;
@@ -2389,17 +2406,22 @@ mod tests {
         let mut job = d.write(&base.opened)?;
         job.target = Target::Structure(Change::OneTimeCode {
             group: None,
-            entry: Some(id),
+            entry: Some(id.clone()),
             uri: SecretString::new("otpauth://totp/x?secret=GEZDGNBVGY3TQOJQ".into()),
         });
         job.changes = Vec::new();
         let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
-        assert!(result.merged && result.draft_kept && !d.copies("pending-").is_empty());
+        assert!(result.merged && !result.draft_kept);
+        let entry = open(&path, false)?.vault.entry(id)?;
+        assert!(entry.has_otp && entry.notes.as_deref() == Some("remote"));
+        // Later than what it builds on, also with a clock that is behind.
+        assert!(entry.modified > Some(start + 5));
+        d.none("pending-");
         Ok(())
     }
 
     #[test]
-    fn attachment_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+    fn an_attachment_joins_a_newer_change_of_another_field() -> Test {
         let d = Scratch::new()?;
         let path = d.0.join("test.kdbx");
         fs::copy(fixture(FAST), &path)?;
@@ -2423,10 +2445,13 @@ mod tests {
             start + 5,
         )?;
         fs::write(&path, encrypt(&remote, false, false)?)?;
-        let result = attach(&d, &base.opened, &id, add("lost.txt", b"x"))?
+        let result = attach(&d, &base.opened, &id, add("added.txt", b"x"))?
             .commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
-        assert!(result.merged && result.draft_kept);
-        assert!(!d.copies("pending-").is_empty());
+        assert!(result.merged && !result.draft_kept);
+        let vault = open(&path, false)?.vault;
+        assert!(vault.attachment(id.clone(), "added.txt".into())? == b"x");
+        assert!(vault.entry(id)?.notes.as_deref() == Some("remote"));
+        d.none("pending-");
         Ok(())
     }
 
@@ -2551,11 +2576,11 @@ mod tests {
     }
 
     #[test]
-    fn custom_field_or_tag_lost_to_a_newer_entry_keeps_a_draft() -> Test {
+    fn a_custom_field_or_tag_joins_a_newer_change_of_another_field() -> Test {
         for edit in [
-            vec![set("Token", "lost", Some(true))],
+            vec![set("Token", "added", Some(true))],
             vec![EntryEdit::SetTags {
-                tags: Some("lost".into()),
+                tags: Some("added".into()),
             }],
         ] {
             let d = Scratch::new()?;
@@ -2579,9 +2604,201 @@ mod tests {
             let mut job = attach(&d, &base.opened, &id, set("Pin", "1", Some(false)))?;
             job.changes = edit;
             let result = job.commit_at(base.opened.vault.edit_snapshot()?, start + 2)?;
-            assert!(result.merged && result.draft_kept);
-            assert!(!d.copies("pending-").is_empty());
+            assert!(result.merged && !result.draft_kept);
+            let vault = open(&path, false)?.vault;
+            let entry = vault.entry(id.clone())?;
+            assert!(entry.notes.as_deref() == Some("remote"));
+            assert!(entry.tags == ["added"] || vault.reveal(id, "Token".into())? == b"added");
+            d.none("pending-");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_for_good_spares_what_was_restored_changed_or_added_elsewhere() -> Test {
+        for change in [Change::EmptyRecycleBin, Change::DeleteGroup { id: String::new() }] {
+            let d = Scratch::new()?;
+            let path = d.0.join("test.kdbx");
+            fs::copy(fixture(FAST), &path)?;
+            let start = 1_800_000_000;
+            let vault = open(&path, false)?.vault;
+            let root = vault.info()?.root_group_id;
+            let created = |r: kpz_ffi::ApplyResult| r.created_id.ok_or("nothing made");
+            let add = |parent: &str, name: &str| {
+                let (parent_id, name) = (parent.to_owned(), name.to_owned());
+                vault.apply(Command::AddGroup { parent_id, name }, start)
+            };
+            let entry = |vault: &Vault, group: &str, at| {
+                let group_id = group.to_owned();
+                vault.apply(Command::AddEntry { group_id }, at)
+            };
+            let top = created(add(&root, "Top")?)?;
+            let (kept, gone) = (created(add(&top, "Kept")?)?, created(add(&top, "Gone")?)?);
+            let restored = created(entry(&vault, &kept, start)?)?;
+            let changed = created(entry(&vault, &kept, start)?)?;
+            let same = [
+                created(entry(&vault, &kept, start)?)?,
+                created(entry(&vault, &gone, start)?)?,
+            ];
+            let group_id = top.clone();
+            vault.apply(Command::DeleteGroup { group_id }, start)?;
+            fs::write(&path, encrypt(&vault, false, false)?)?;
+            let base = open(&path, false)?;
+
+            let remote = base.vault.edit_snapshot()?;
+            remote.apply(
+                Command::MoveEntry {
+                    entry_id: restored.clone(),
+                    to_group_id: root.clone(),
+                },
+                start + 5,
+            )?;
+            remote.apply(
+                Command::EditEntry {
+                    entry_id: changed.clone(),
+                    changes: vec![set("Password", "rotated", None)],
+                },
+                start + 5,
+            )?;
+            let added = created(entry(&remote, &kept, start + 5)?)?;
+            fs::write(&path, encrypt(&remote, false, false)?)?;
+
+            let change = match change {
+                Change::DeleteGroup { .. } => Change::DeleteGroup { id: top },
+                other => other,
+            };
+            let saved = commit(&d, &base, change, start + 10)?;
+            assert!(saved.merged && saved.report.message() == Some(kpz_ffi::desktop::redo::SPARED));
+            let disk = open(&path, false)?.vault;
+            assert!(!disk.entry(restored)?.in_recycle_bin);
+            assert!(disk.reveal(changed, "Password".into())? == b"rotated");
+            assert!(disk.entry(added)?.group_id == kept);
+            assert!(same.into_iter().all(|id| disk.entry(id).is_err()));
+            assert!(disk.groups()?.iter().all(|g| g.id != gone));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn without_a_history_a_value_changed_on_both_sides_is_a_conflict() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let start = 1_800_000_000;
+        let vault = open(&path, false)?.vault;
+        let group_id = vault.info()?.root_group_id;
+        let made = vault.apply(Command::AddEntry { group_id }, start)?;
+        let id = made.created_id.ok_or("nothing made")?;
+        let mut settings = vault.database_settings()?;
+        settings.history_max_items = 0;
+        vault.apply(Command::SetDatabaseSettings { settings }, start)?;
+        fs::write(&path, encrypt(&vault, false, false)?)?;
+        let base = open(&path, false)?;
+        let remote = base.vault.edit_snapshot()?;
+        remote.apply(
+            Command::EditEntry {
+                entry_id: id.clone(),
+                changes: vec![set("Password", "theirs", None)],
+            },
+            start + 5,
+        )?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
+        let result = attach(&d, &base, &id, set("Password", "ours", None))?
+            .commit_at(base.vault.edit_snapshot()?, start + 10);
+        assert!(matches!(result, Err(Failure::Stored(CONFLICT))));
+        assert!(open(&path, false)?.vault.reveal(id.clone(), "Password".into())? == b"theirs");
+        let pending = d.copies("pending-");
+        let copy = open(pending.first().ok_or("no draft")?, false)?;
+        assert!(copy.vault.reveal(id, "Password".into())? == b"ours");
+        Ok(())
+    }
+
+    #[test]
+    fn a_login_updated_from_the_browser_keeps_what_changed_elsewhere() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let start = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64 - 60;
+        let initial = open(&path, false)?;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let edit = |vault: &Vault, changes, at| {
+            let entry_id = id.clone();
+            vault.apply(Command::EditEntry { entry_id, changes }, at)
+        };
+        let remote = base.opened.vault.edit_snapshot()?;
+        let theirs = vec![
+            set("URL", "https://new.example", None),
+            set("Password", "theirs", None),
+            add("new.txt", b"x"),
+        ];
+        edit(&remote, theirs, start + 5)?;
+        fs::write(&path, encrypt(&remote, false, false)?)?;
+        let local = base.opened.vault.edit_snapshot()?;
+        let ours = vec![set("UserName", "user-two", None), set("Password", "ours", None)];
+        edit(&local, ours, start + 10)?;
+        let flush = Flush {
+            path: path.clone(),
+            expected: base.opened.identity.clone(),
+            folder: d.0.join("Backups"),
+            upgrade: false,
+            draft_only: false,
+        };
+        assert!(flush.commit(local)?.merged);
+        let disk = open(&path, false)?.vault;
+        for (field, value) in [
+            ("URL", "https://new.example"),
+            ("UserName", "user-two"),
+            ("Password", "ours"),
+        ] {
+            assert!(disk.reveal(id.clone(), field.into())? == value.as_bytes());
+        }
+        assert!(disk.attachment(id.clone(), "new.txt".into())? == b"x");
+        let history = disk.entry_history(id.clone())?;
+        assert!(history.iter().any(|v| {
+            disk.reveal_history(id.clone(), v.index, "Password".into())
+                .is_ok_and(|p| p == b"theirs")
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn an_undo_never_takes_back_what_changed_elsewhere() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let start = 1_800_000_000;
+        let initial = open(&path, false)?;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let remote = base.opened.vault.edit_snapshot()?;
+        remote.apply(
+            Command::EditEntry {
+                entry_id: base.selected.clone(),
+                changes: vec![set("Password", "rotated", None)],
+            },
+            start + 5,
+        )?;
+        let other = encrypt(&remote, false, false)?;
+        fs::write(&path, &other)?;
+        let result = commit(&d, &base.opened, Change::Undo, start + 10);
+        assert!(matches!(result, Err(Failure::Unstaged(NOT_UNDONE))));
+        assert!(fs::read(&path)? == other);
+        // Merged in, the change elsewhere is not a step to undo.
+        let merged = revision(&d, &base).reconcile(base.opened.vault.edit_snapshot()?)?;
+        assert!(matches!(
+            commit(&d, &merged.opened, Change::Undo, start + 15),
+            Err(Failure::Unstaged(_))
+        ));
+        assert!(
+            open(&path, false)?
+                .vault
+                .reveal(base.selected, "Password".into())?
+                == b"rotated"
+        );
         Ok(())
     }
 

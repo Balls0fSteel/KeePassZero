@@ -2,7 +2,11 @@
 //! before touching the destination, including when a second writer has won.
 use crate::reader::Reader;
 use kpz_ffi::desktop::{
-    DB_LIMIT, FAILED, cost, dbsettings::SettingsChange, fields, redo::Redo, same_fields, stage, transfer,
+    DB_LIMIT, FAILED, cost,
+    dbsettings::SettingsChange,
+    fields,
+    redo::{Made, Redo, SPARED, keep_beside_browser},
+    same_fields, stage, transfer,
 };
 use kpz_ffi::{
     Command, Credentials, EntryEdit, HardwareKey, ImportFile, MergeReport, SaveOptions, Vault, VaultError,
@@ -117,7 +121,7 @@ pub enum Change {
 }
 
 /// What a merge with a changed file has to do again: the merged file keeps its own key and
-/// header, and a merge takes an entry from one side whole. All but `Revoke` merge the vault
+/// header, and a merge takes an entry from one side whole. All but `Browser` merge the vault
 /// from before the change.
 enum Again {
     Change(Redo),
@@ -126,8 +130,8 @@ enum Again {
     /// Only the vault from before the change has the key of the file.
     Key(Credentials, Hardware),
     Favorite(String, bool),
-    /// The merged file still holds the pairing.
-    Revoke(String),
+    /// The merged file still holds the pairing to remove, if any. The vault holds the rest.
+    Browser(Option<String>),
 }
 
 fn set_favorite(vault: &Vault, id: &str, on: bool, now: i64) -> Result<bool> {
@@ -152,7 +156,7 @@ impl Change {
         Some(match self {
             Self::Favorite { id, on } => Again::Favorite(id.clone(), *on),
             Self::Key(credentials, hardware) => Again::Key(credentials.clone(), hardware.clone()),
-            Self::Browser { revoke: Some(name) } => Again::Revoke(name.clone()),
+            Self::Browser { revoke } => Again::Browser(revoke.clone()),
             Self::Settings(change) => Again::Settings(
                 Redo::Settings(change.settings.clone()),
                 protection_commands(change),
@@ -164,6 +168,9 @@ impl Change {
                 Again::Change(Redo::RenameGroup(id.clone(), name.clone()))
             }
             Self::DeleteHistory { id, index } => Again::Change(Redo::DeleteHistory(id.clone(), *index)),
+            Self::Delete(id) => Again::Change(Redo::DeleteEntry(id.clone())),
+            Self::DeleteGroup(id) => Again::Change(Redo::DeleteGroup(id.clone())),
+            Self::EmptyRecycleBin => Again::Change(Redo::EmptyRecycleBin),
             _ => return None,
         })
     }
@@ -495,9 +502,10 @@ impl Write {
                 let merge = |local: &Vault| local.merged_for_save(&disk.bytes, now).map_err(|_| CONFLICT);
                 let mut check = content.then(|| selected.clone()).flatten();
                 let merged = match &again {
-                    None | Some((_, Again::Revoke(_))) => merge(&vault)?.0,
+                    None | Some((_, Again::Browser(_))) => merge(&vault)?.0,
                     Some((before, _)) => merge(before)?.0,
                 };
+                let mut spared = false;
                 let merged = match again {
                     None => merged,
                     Some((before, Again::Change(redo))) => {
@@ -507,10 +515,14 @@ impl Write {
                             entry.is_some_and(|e| e.in_recycle_bin)
                         };
                         match redo.apply(&before, &merged, now) {
-                            Ok(()) if binned(&merged) && !binned(&before) => {
+                            Ok(Made::Clash) => return Err(CONFLICT.into()),
+                            Ok(_) if binned(&merged) && !binned(&before) => {
                                 return Err(CONFLICT.into());
                             }
-                            Ok(()) => merged,
+                            Ok(made) => {
+                                spared = made == Made::Spared;
+                                merged
+                            }
                             Err(_) if redo.merges_whole() => {
                                 check = redo.entry().map(str::to_owned);
                                 merge(&vault)?.0
@@ -533,10 +545,13 @@ impl Write {
                         set_favorite(&merged, &id, on, now).map_err(|_| CONFLICT)?;
                         merged
                     }
-                    Some((_, Again::Revoke(name))) => {
-                        merged
-                            .revoke_browser_association(name, now)
-                            .map_err(|_| CONFLICT)?;
+                    Some((_, Again::Browser(revoke))) => {
+                        keep_beside_browser(&vault, &merged, now).map_err(|_| CONFLICT)?;
+                        if let Some(name) = revoke {
+                            merged
+                                .revoke_browser_association(name, now)
+                                .map_err(|_| CONFLICT)?;
+                        }
                         merged
                     }
                 };
@@ -551,7 +566,11 @@ impl Write {
                 }
                 vault = merged;
                 bytes = encrypt(&vault, self.upgrade).map_err(|_| KEPT)?;
-                message = "Merged outside changes and saved";
+                message = if spared {
+                    SPARED
+                } else {
+                    "Merged outside changes and saved"
+                };
                 backed_up = disk.identity.clone();
                 write(&vault, &bytes, &disk.identity).map_err(store_failure)?
             }

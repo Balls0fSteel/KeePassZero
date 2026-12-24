@@ -42,10 +42,47 @@ use kpz_ffi::desktop::{dbsettings, fields, otpsetup};
 use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 use zeroize::Zeroizing;
 
+/// What a script did.
+#[derive(Default)]
+pub(crate) struct Applied {
+    /// To print once it is saved: the new UUIDs.
+    pub(crate) lines: Vec<String>,
+    created: Vec<Uuid>,
+    /// The entries and groups its lines named, in order.
+    targets: Vec<Target>,
+    /// It deletes something, or names an old version by its place in the history.
+    once: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum Target {
+    Old(Uuid),
+    /// Made by the script itself; it has another UUID in every run.
+    Created(usize),
+}
+
+impl Applied {
+    /// Whether `again`, the same script on a newer version of the file, did the same.
+    pub(crate) fn same(&self, again: &Applied) -> bool {
+        !self.once && self.targets == again.targets
+    }
+
+    fn created(&mut self, what: &str, id: Uuid) {
+        self.lines.push(format!("{what}\t{id}"));
+        self.created.push(id);
+    }
+
+    fn target(&mut self, id: Uuid) -> Uuid {
+        let made = self.created.iter().position(|c| *c == id);
+        self.targets.push(made.map_or(Target::Old(id), Target::Created));
+        id
+    }
+}
+
 /// Apply every line of `script` to `vault`. Stops at the first failing line; the error
 /// names the line number and the reason, never the line's content.
-pub(crate) fn apply(vault: &mut Vault, script: &str, now: Timestamp) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
+pub(crate) fn apply(vault: &mut Vault, script: &str, now: Timestamp) -> Result<Applied, String> {
+    let mut out = Applied::default();
     for (i, raw) in script.lines().enumerate() {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         if line.trim().is_empty() || line.starts_with('#') {
@@ -56,7 +93,7 @@ pub(crate) fn apply(vault: &mut Vault, script: &str, now: Timestamp) -> Result<V
     Ok(out)
 }
 
-fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<String>) -> Result<(), String> {
+fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Applied) -> Result<(), String> {
     let parts: Vec<&str> = line.split('\t').collect();
     let (cmd, args) = parts.split_first().ok_or("empty line")?;
     let arg = |i: usize| args.get(i).copied().ok_or("missing argument");
@@ -69,31 +106,35 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
     };
     let e = |r: Result<(), kpz_core::EditError>| r.map_err(|e| e.to_string());
+    out.once |= matches!(
+        *cmd,
+        "delete-entry" | "delete-group" | "empty-recycle-bin" | "restore-history" | "delete-history"
+    );
     match *cmd {
         "add-group" => {
             want(2)?;
-            let parent = group(vault, arg(0)?)?;
+            let parent = out.target(group(vault, arg(0)?)?);
             let id = vault
                 .add_group(&parent, &unescape(arg(1)?), now)
                 .map_err(|e| e.to_string())?;
-            out.push(format!("group\t{id}"));
+            out.created("group", id);
         }
         "rename-group" => {
             want(2)?;
-            let g = group(vault, arg(0)?)?;
+            let g = out.target(group(vault, arg(0)?)?);
             e(vault.rename_group(&g, &unescape(arg(1)?), now))?;
         }
         "add-entry" => {
             want(2)?;
-            let g = group(vault, arg(0)?)?;
+            let g = out.target(group(vault, arg(0)?)?);
             let id = vault.add_entry(&g, now).map_err(|e| e.to_string())?;
             let title = FieldValue::Plain(Text::from(unescape(arg(1)?).as_str()));
             e(vault.edit_entry(&id, vec![set_field("Title", title)], now))?;
-            out.push(format!("entry\t{id}"));
+            out.created("entry", id);
         }
         "set" | "set-protected" => {
             want(3)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let name = unescape(arg(1)?);
             let mut value = unescape(arg(2)?);
             let value = std::mem::take(&mut *value);
@@ -108,7 +149,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "remove-field" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             e(vault.edit_entry(
                 &id,
                 vec![EntryChange::RemoveField(unescape(arg(1)?).to_string())],
@@ -117,7 +158,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "attach" => {
             want(3)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let path = PathBuf::from(unescape(arg(2)?).as_str());
             let data =
                 crate::bounded(&path, crate::DB_LIMIT).map_err(|_| "cannot read the attachment file")?;
@@ -130,7 +171,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "detach" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             e(vault.edit_entry(
                 &id,
                 vec![EntryChange::RemoveAttachment(unescape(arg(1)?).to_string())],
@@ -139,36 +180,36 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "tags" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let t = unescape(arg(1)?);
             let tags = (!t.is_empty()).then(|| t.to_string());
             e(vault.edit_entry(&id, vec![EntryChange::SetTags(tags)], now))?;
         }
         "move-entry" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
-            let to = group(vault, arg(1)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
+            let to = out.target(group(vault, arg(1)?)?);
             e(vault.move_entry(&id, &to, now))?;
         }
         "move-group" => {
             want(2)?;
-            let g = group(vault, arg(0)?)?;
-            let to = group(vault, arg(1)?)?;
+            let g = out.target(group(vault, arg(0)?)?);
+            let to = out.target(group(vault, arg(1)?)?);
             e(vault.move_group(&g, &to, now))?;
         }
         "delete-entry" => {
             want(1)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             vault.delete_entry(&id, now).map_err(|e| e.to_string())?;
         }
         "delete-group" => {
             want(1)?;
-            let g = group(vault, arg(0)?)?;
+            let g = out.target(group(vault, arg(0)?)?);
             vault.delete_group(&g, now).map_err(|e| e.to_string())?;
         }
         "favorite" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let on = yes(arg(1)?)?;
             let tags: Vec<String> = vault
                 .entry(&id)
@@ -180,13 +221,13 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "expires" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let at = crate::dates::parse(arg(1)?)?;
             e(vault.edit_entry(&id, vec![EntryChange::SetExpiry(at)], now))?;
         }
         "set-otp" => {
             want(2)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let setup = otpsetup::read(&unescape(arg(1)?))?;
             let settings = kpz_core::otp::parse_setup_link(setup.uri.as_str()).map_err(|e| e.to_string())?;
             vault
@@ -195,7 +236,7 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "remove-otp" => {
             want(1)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let changes = vault
                 .entry(&id)
                 .map(kpz_core::otp::removal_changes)
@@ -207,15 +248,15 @@ fn apply_line(vault: &mut Vault, line: &str, now: Timestamp, out: &mut Vec<Strin
         }
         "duplicate-entry" => {
             want(1)?;
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let copy = vault.duplicate_entry(&id, now).map_err(|e| e.to_string())?;
-            out.push(format!("entry\t{copy}"));
+            out.created("entry", copy);
         }
         "restore-history" | "delete-history" => {
             if n != 3 {
                 want(2)?;
             }
-            let id = entry(vault, arg(0)?)?;
+            let id = out.target(entry(vault, arg(0)?)?);
             let index: usize = arg(1)?.parse().map_err(|_| "the index must be a number")?;
             let versions = vault.history_snapshots(&id).unwrap_or_default();
             let version = versions.get(index).ok_or("no such version")?;

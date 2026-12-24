@@ -609,3 +609,71 @@ fn show_resolves_references_only_when_asked() {
     let shown = show(&db, "Work/Other", &["--resolve", "--reveal"]);
     assert!(shown.contains("field\tUserName\tpw-one") && shown.contains("field\tPassword\tpw-one"));
 }
+
+/// Start `kpz`, send the password, let another program change the file with `theirs`, then
+/// send the rest.
+fn with_change_meanwhile(db: &Path, args: &[&str], rest: &str, theirs: &[(&[&str], &str)]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kpz"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(format!("{PW}\n").as_bytes()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    for (more, script) in theirs {
+        let mut args = vec![more[0], s(db), "--password-stdin"];
+        args.extend(&more[1..]);
+        run_ok(&args, &format!("{PW}\n{script}"));
+    }
+    // KeePass times count in seconds.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    stdin.write_all(rest.as_bytes()).unwrap();
+    drop(stdin);
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_change_made_while_a_command_waits_for_input_is_kept() {
+    let dir = TempDir::new();
+    let db = create(&dir);
+    let theirs: [(&[&str], &str); 2] = [
+        (
+            &["edit"],
+            "set\tWork/Mail\tPassword\trotated\nsetting\thistory-items\t3\n",
+        ),
+        (&["settings", "--kdf", "aes:2000"], ""),
+    ];
+    let kept = |password: &str, rounds: &str| {
+        let line = format!("{password}\n");
+        let shown = run_ok(
+            &["show", s(&db), "Work/Mail", "--reveal", "--password-stdin"],
+            &line,
+        );
+        let settings = run_ok(&["settings", s(&db), "--password-stdin"], &line);
+        assert!(shown.contains("field\tPassword\trotated"));
+        assert!(settings.contains("history-items\t3\n") && settings.contains(rounds));
+        shown
+    };
+    let out = with_change_meanwhile(
+        &db,
+        &["edit", s(&db), "--password-stdin"],
+        "set\tWork/Mail\tUserName\tuser-two\n",
+        &theirs,
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(kept(PW, "2000").contains("field\tUserName\tuser-two"));
+
+    let theirs: [(&[&str], &str); 1] = [(&["settings", "--kdf", "aes:3000"], "")];
+    let out = with_change_meanwhile(
+        &db,
+        &["passwd", s(&db), "--password-stdin"],
+        "new-pass\n",
+        &theirs,
+    );
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(ls(&db, PW, false).status.code(), Some(2));
+    kept("new-pass", "3000");
+}

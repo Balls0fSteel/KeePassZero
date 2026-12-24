@@ -2,7 +2,12 @@
 //! the database settings mostly from the file, so a change that is merged as it stands can
 //! take back what another program changed, or be lost itself. The clients merge the vault
 //! from before the change instead and then use these.
-use crate::{Command, DatabaseSettings, EntryDetail, EntryEdit, Vault, VaultError};
+use crate::command::CommandKind;
+use crate::{
+    Command, DatabaseSettings, EntryDetail, EntryEdit, EntrySummary, GroupInfo, SearchOptions, SecretString,
+    Vault, VaultError,
+};
+use std::collections::{HashMap, HashSet};
 use zeroize::Zeroizing;
 
 /// One of these changes, to keep until a merge needs it.
@@ -11,15 +16,35 @@ pub enum Redo {
     RenameGroup(String, String),
     Settings(DatabaseSettings),
     DeleteHistory(String, u32),
+    DeleteEntry(String),
+    DeleteGroup(String),
+    EmptyRecycleBin,
 }
 
+/// How a change came out on the merged file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Whole,
+    /// Something to delete for good was changed, moved or added in the file. It is still there.
+    Spared,
+    /// Both sides changed the same value and the history does not keep the other one. The
+    /// merged vault must not be saved.
+    Clash,
+}
+
+/// For the user, after [`Made::Spared`].
+pub const SPARED: &str = "Merged and saved. What changed elsewhere was not deleted.";
+
 impl Redo {
-    /// Make the change on `merged`, the vault from `before` it merged with the file. An error
-    /// leaves `merged` as it was. Where [`Redo::merges_whole`] says so, merging the changed
+    /// Make the change on `merged`, the vault from `before` it merged with the file. After an
+    /// error `merged` is of no more use. Where [`Redo::merges_whole`] says so, merging the changed
     /// vault itself can still work then.
-    pub fn apply(&self, before: &Vault, merged: &Vault, now: i64) -> Result<(), VaultError> {
+    pub fn apply(&self, before: &Vault, merged: &Vault, now: i64) -> Result<Made, VaultError> {
         match self {
-            Self::Edit(id, changes) => edit(before, merged, id, changes.clone(), now),
+            Self::Edit(id, changes) => return edit(before, merged, id, changes.clone(), now),
+            Self::DeleteEntry(_) | Self::DeleteGroup(_) | Self::EmptyRecycleBin => {
+                return delete(before, merged, self, now);
+            }
             Self::RenameGroup(group_id, name) => merged
                 .apply(
                     Command::RenameGroup {
@@ -32,10 +57,11 @@ impl Redo {
             Self::Settings(wanted) => settings(before, merged, wanted, now),
             Self::DeleteHistory(id, index) => delete_history(before, merged, id, *index, now),
         }
+        .map(|()| Made::Whole)
     }
 
-    /// The entry or group is gone from the file, or the file has a later change of it: the
-    /// merge rules decide between the two sides.
+    /// The entry or group is gone from the file, or the file has a later change of the same
+    /// field: the merge rules decide between the two sides.
     pub fn merges_whole(&self) -> bool {
         matches!(self, Self::Edit(..) | Self::RenameGroup(..))
     }
@@ -50,21 +76,26 @@ impl Redo {
 }
 
 /// The edits of one entry. What another program changed in other fields stays; where both
-/// changed the same field, this one is current and the other is in the history. A change in
-/// the file at the same second or later is a conflict: the file wins those.
+/// changed the same field, this one is current and the other must be in the history. If the
+/// file changed that field at the same second or later, it is a conflict: the file wins.
 fn edit(
     before: &Vault,
     merged: &Vault,
     id: &str,
     mut changes: Vec<EntryEdit>,
     now: i64,
-) -> Result<(), VaultError> {
+) -> Result<Made, VaultError> {
     let entry = merged.entry(id.into())?;
     let old = before.entry(id.into())?;
     let changed = entry.modified != old.modified || !super::same_fields(before, merged, id);
-    if changed && entry.modified.is_some_and(|t| t >= now) {
-        return Err(VaultError::MergeConflict);
-    }
+    let newer = entry.modified.is_some_and(|t| t >= now);
+    // The core dates a change after a time ahead of this clock. At the same second it would
+    // look like a rival of the version it builds on.
+    let at = if changed && entry.modified == Some(now) {
+        now.saturating_add(1)
+    } else {
+        now
+    };
     // The other side may have removed the same field or file already.
     changes.retain(|change| match change {
         EntryEdit::RemoveField { name } => entry.fields.iter().any(|f| f.name == *name),
@@ -81,15 +112,345 @@ fn edit(
         }
     }
     if changes.is_empty() {
-        return Ok(());
+        return Ok(Made::Whole);
     }
+    let theirs = changed.then(|| merged.edit_snapshot()).transpose()?;
     merged.apply(
         Command::EditEntry {
             entry_id: id.into(),
             changes,
         },
-        now,
+        at,
     )?;
+    let Some(theirs) = theirs else {
+        return Ok(Made::Whole);
+    };
+    if !overwritten(before, &theirs, merged, id)? {
+        return Ok(Made::Whole);
+    }
+    if newer {
+        return Err(VaultError::MergeConflict);
+    }
+    let kept = merged
+        .entry_history(id.into())?
+        .iter()
+        .any(|v| same_version(&theirs, id, (None, &entry), merged, (Some(v.index), &v.entry)));
+    Ok(if kept { Made::Whole } else { Made::Clash })
+}
+
+/// Whether `merged` shows another value where the file, `theirs`, had changed one.
+fn overwritten(before: &Vault, theirs: &Vault, merged: &Vault, id: &str) -> Result<bool, VaultError> {
+    let (old, new) = (before.entry(id.into())?, theirs.entry(id.into())?);
+    let expiry = merged.entry(id.into())?.expires_at;
+    let lost = |read: &dyn Fn(&Vault) -> Option<Zeroizing<Vec<u8>>>| {
+        let changed = read(theirs);
+        changed != read(before) && changed != read(merged)
+    };
+    let both = || [&old, &new].into_iter();
+    Ok((new.expires_at != old.expires_at && new.expires_at != expiry)
+        || both()
+            .flat_map(|e| &e.fields)
+            .any(|f| lost(&|v| v.reveal(id.into(), f.name.clone()).ok().map(Zeroizing::new)))
+        || both()
+            .flat_map(|e| &e.attachments)
+            .any(|a| lost(&|v| v.attachment(id.into(), a.name.clone()).ok().map(Zeroizing::new))))
+}
+
+/// The groups, parents first, and all entries of a vault.
+struct Tree {
+    groups: Vec<GroupInfo>,
+    entries: Vec<EntrySummary>,
+    bin_enabled: bool,
+}
+
+impl Tree {
+    fn of(vault: &Vault) -> Result<Self, VaultError> {
+        Ok(Self {
+            groups: vault.groups()?,
+            entries: vault.entries(
+                String::new(),
+                SearchOptions {
+                    include_recycle_bin: true,
+                    ..SearchOptions::default()
+                },
+            )?,
+            bin_enabled: vault.database_settings()?.recycle_bin_enabled,
+        })
+    }
+
+    fn group(&self, id: &str) -> Option<&GroupInfo> {
+        self.groups.iter().find(|g| g.id == id)
+    }
+
+    /// The group and every group in it.
+    fn within(&self, id: &str) -> HashSet<&str> {
+        let mut found = HashSet::new();
+        for g in &self.groups {
+            if g.id == id || g.parent_id.as_deref().is_some_and(|p| found.contains(p)) {
+                found.insert(g.id.as_str());
+            }
+        }
+        found
+    }
+
+    /// Whether the entry or group is there, whether it is in the recycle bin, and whether
+    /// deleting it is for good. The rule is the core's (`delete_entry`, `delete_group`).
+    fn fate(&self, what: &Redo) -> Option<(bool, bool)> {
+        let (binned, holds_bin) = match what {
+            Redo::DeleteEntry(id) => (self.entries.iter().find(|e| e.id == *id)?.in_recycle_bin, false),
+            Redo::DeleteGroup(id) => {
+                let inside = self.within(id);
+                let holds = self
+                    .groups
+                    .iter()
+                    .any(|g| g.is_recycle_bin && inside.contains(g.id.as_str()));
+                (self.group(id)?.in_recycle_bin, holds)
+            }
+            _ => (true, true),
+        };
+        Some((binned, binned || holds_bin || !self.bin_enabled))
+    }
+
+    /// What a deletion takes: groups, parents first, and entries.
+    fn taken(&self, what: &Redo) -> (Vec<&GroupInfo>, Vec<&EntrySummary>) {
+        let (top, keep_top) = match what {
+            Redo::DeleteEntry(id) => {
+                return (Vec::new(), self.entries.iter().filter(|e| e.id == *id).collect());
+            }
+            Redo::DeleteGroup(id) => (Some(id.as_str()), false),
+            _ => {
+                let bin = self.groups.iter().find(|g| g.is_recycle_bin);
+                (bin.map(|g| g.id.as_str()), true)
+            }
+        };
+        let inside = top.map(|id| self.within(id)).unwrap_or_default();
+        let groups = self
+            .groups
+            .iter()
+            .filter(|g| inside.contains(g.id.as_str()) && !(keep_top && Some(g.id.as_str()) == top));
+        let entries = self
+            .entries
+            .iter()
+            .filter(|e| inside.contains(e.group_id.as_str()));
+        (groups.collect(), entries.collect())
+    }
+}
+
+/// Delete on the merged file. What goes for good must be as it was here: an entry that was
+/// taken out of the recycle bin, changed or added elsewhere stays, with its groups.
+fn delete(before: &Vault, merged: &Vault, what: &Redo, now: i64) -> Result<Made, VaultError> {
+    let (old, new) = (Tree::of(before)?, Tree::of(merged)?);
+    let (was_binned, for_good) = old.fate(what).ok_or(VaultError::NotFound)?;
+    let Some((binned, for_good_there)) = new.fate(what) else {
+        // Deleted there too.
+        return Ok(Made::Whole);
+    };
+    if !for_good && binned {
+        // In the recycle bin already. Once more would be for good.
+        return Ok(Made::Whole);
+    }
+    if !for_good && for_good_there {
+        return Err(VaultError::MergeConflict);
+    }
+    if !for_good_there && !was_binned {
+        // Into the recycle bin, with all that changed.
+        let command = match what {
+            Redo::DeleteEntry(id) => Command::DeleteEntry { entry_id: id.clone() },
+            Redo::DeleteGroup(id) => Command::DeleteGroup { group_id: id.clone() },
+            _ => return Err(VaultError::Internal),
+        };
+        merged.apply(command, now)?;
+        return Ok(Made::Whole);
+    }
+
+    // Groups in the place they had here. One that moved keeps what is in it.
+    let (old_groups, old_entries) = old.taken(what);
+    let mut placed = HashSet::new();
+    for g in &old_groups {
+        let known = |id: &str| old_groups.iter().any(|g| g.id == id);
+        if let Some(there) = new.group(&g.id)
+            && there.parent_id == g.parent_id
+            && there.in_recycle_bin == g.in_recycle_bin
+            && g.parent_id
+                .as_ref()
+                .is_none_or(|p| !known(p) || placed.contains(p.as_str()))
+        {
+            placed.insert(g.id.as_str());
+        }
+    }
+    let there: HashMap<&str, &EntrySummary> = new.entries.iter().map(|e| (e.id.as_str(), e)).collect();
+    let mut entries = HashSet::new();
+    for e in &old_entries {
+        let in_place = |there: &EntrySummary| {
+            let group = old_groups.iter().any(|g| g.id == e.group_id);
+            there.group_id == e.group_id
+                && there.in_recycle_bin == e.in_recycle_bin
+                && (!group || placed.contains(e.group_id.as_str()))
+        };
+        if there.get(e.id.as_str()).is_some_and(|there| in_place(there)) && unchanged(before, merged, &e.id)?
+        {
+            entries.insert(e.id.as_str());
+        }
+    }
+    // A group goes when all that is in it goes. Children come after their parents.
+    let mut groups = HashSet::new();
+    for g in old_groups.iter().rev() {
+        if placed.contains(g.id.as_str())
+            && new.group(&g.id).is_some_and(|there| same_group(g, there))
+            && new
+                .entries
+                .iter()
+                .all(|e| e.group_id != g.id || entries.contains(e.id.as_str()))
+            && new
+                .groups
+                .iter()
+                .all(|c| c.parent_id.as_ref() != Some(&g.id) || groups.contains(c.id.as_str()))
+        {
+            groups.insert(g.id.as_str());
+        }
+    }
+    let holds_bin = new
+        .groups
+        .iter()
+        .any(|g| g.is_recycle_bin && old_groups.iter().any(|o| o.id == g.id));
+    if let Redo::DeleteGroup(id) = what
+        && holds_bin
+        && !groups.contains(id.as_str())
+    {
+        // Without the recycle bin the rest could only go into a new one.
+        return Err(VaultError::MergeConflict);
+    }
+
+    let (there_groups, there_entries) = new.taken(what);
+    let spared = there_groups.iter().any(|g| !groups.contains(g.id.as_str()))
+        || there_entries.iter().any(|e| !entries.contains(e.id.as_str()))
+        || old_groups
+            .iter()
+            .any(|g| !groups.contains(g.id.as_str()) && new.group(&g.id).is_some())
+        || old_entries
+            .iter()
+            .any(|e| !entries.contains(e.id.as_str()) && there.contains_key(e.id.as_str()));
+    // The topmost groups take the rest along.
+    let at = kpz_core::Timestamp::from_unix(now).ok_or(VaultError::InvalidArgument)?;
+    let id = |id: &str| kpz_core::Uuid::from_hex(id).ok_or(VaultError::NotFound);
+    let kind = match what {
+        Redo::DeleteEntry(_) => CommandKind::DeleteEntry,
+        Redo::DeleteGroup(_) => CommandKind::DeleteGroup,
+        _ => CommandKind::EmptyRecycleBin,
+    };
+    merged.edit_core(kind, |v| {
+        for e in &new.entries {
+            if entries.contains(e.id.as_str()) && !groups.contains(e.group_id.as_str()) {
+                v.delete_entry(&id(&e.id)?, at)?;
+            }
+        }
+        for g in &new.groups {
+            if groups.contains(g.id.as_str())
+                && g.parent_id.as_ref().is_none_or(|p| !groups.contains(p.as_str()))
+            {
+                v.delete_group(&id(&g.id)?, at)?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(if spared { Made::Spared } else { Made::Whole })
+}
+
+/// The entry in the file is the one that was here. A tie in time keeps the other side's
+/// version in the history.
+fn unchanged(before: &Vault, merged: &Vault, id: &str) -> Result<bool, VaultError> {
+    let (old, new) = (before.entry(id.into())?, merged.entry(id.into())?);
+    Ok(old.modified == new.modified
+        && new.history_count <= old.history_count
+        && super::same_fields(before, merged, id))
+}
+
+fn same_group(a: &GroupInfo, b: &GroupInfo) -> bool {
+    a.name == b.name
+        && a.notes == b.notes
+        && a.icon_id == b.icon_id
+        && a.custom_icon_id == b.custom_icon_id
+        && a.tags == b.tags
+        && a.expires_at == b.expires_at
+}
+
+/// `merged` is `ours`, with logins the browser updated and nobody saved yet, merged with the
+/// file. An updated entry came whole from here. Where the file had a newer version than the
+/// one updated, that becomes current again with the user name and password from here: the
+/// browser changes nothing else. An entry whose history does not hold that version stays as
+/// it was merged.
+pub fn keep_beside_browser(ours: &Vault, merged: &Vault, now: i64) -> Result<(), VaultError> {
+    let versions = |v: &Vault| {
+        v.read_core(|v| -> HashMap<String, usize> {
+            let count = |e: &kpz_core::Entry| e.history.as_ref().map_or(0, |h| h.entries.len());
+            let entries = v.entries(true);
+            entries
+                .iter()
+                .map(|i| (i.entry.id().to_string(), count(i.entry)))
+                .collect()
+        })
+    };
+    let there = versions(merged)?;
+    for (id, count) in versions(ours)? {
+        if there.get(&id).is_none_or(|n| *n <= count) {
+            continue;
+        }
+        let (local, current) = (ours.entry(id.clone())?, merged.entry(id.clone())?);
+        if !same_version(ours, &id, (None, &local), merged, (None, &current)) {
+            continue;
+        }
+        let known = ours.entry_history(id.clone())?;
+        let Some(updated) = known.last() else {
+            continue;
+        };
+        let all = merged.entry_history(id.clone())?;
+        let theirs = all.iter().rev().find(|v| {
+            v.entry.modified >= updated.entry.modified
+                && !known.iter().any(|k| {
+                    same_version(
+                        ours,
+                        &id,
+                        (Some(k.index), &k.entry),
+                        merged,
+                        (Some(v.index), &v.entry),
+                    )
+                })
+        });
+        let Some(theirs) = theirs else {
+            continue;
+        };
+        let mut changes = Vec::new();
+        for name in ["UserName", "Password"] {
+            match ours.reveal(id.clone(), name.into()) {
+                Ok(value) => {
+                    let value = Zeroizing::new(value);
+                    let text = std::str::from_utf8(&value).map_err(|_| VaultError::Internal)?;
+                    changes.push(EntryEdit::SetField {
+                        name: name.into(),
+                        value: SecretString::new(text.to_owned()),
+                        protect: None,
+                    });
+                }
+                Err(VaultError::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let at = local.modified.map_or(now, |t| now.max(t.saturating_add(1)));
+        merged.apply(
+            Command::RestoreHistory {
+                entry_id: id.clone(),
+                index: theirs.index,
+            },
+            at,
+        )?;
+        merged.apply(
+            Command::EditEntry {
+                entry_id: id,
+                changes,
+            },
+            at,
+        )?;
+    }
     Ok(())
 }
 
@@ -136,7 +497,15 @@ fn delete_history(before: &Vault, merged: &Vault, id: &str, index: u32, now: i64
     let mut there: Vec<_> = merged
         .entry_history(id.into())?
         .into_iter()
-        .filter(|v| same_version(before, id, (index, &gone.entry), merged, (v.index, &v.entry)))
+        .filter(|v| {
+            same_version(
+                before,
+                id,
+                (Some(index), &gone.entry),
+                merged,
+                (Some(v.index), &v.entry),
+            )
+        })
         .map(|v| v.index)
         .collect();
     // The later ones first: a deletion moves the versions after it.
@@ -153,12 +522,13 @@ fn delete_history(before: &Vault, merged: &Vault, id: &str, index: u32, now: i64
     Ok(())
 }
 
+/// Compare two versions of an entry, each the current one or one from the history.
 fn same_version(
     one: &Vault,
     id: &str,
-    (i, a): (u32, &EntryDetail),
+    (i, a): (Option<u32>, &EntryDetail),
     other: &Vault,
-    (j, b): (u32, &EntryDetail),
+    (j, b): (Option<u32>, &EntryDetail),
 ) -> bool {
     let files = |e: &EntryDetail| {
         let mut list: Vec<_> = e.attachments.iter().map(|a| (a.name.clone(), a.size)).collect();
@@ -175,9 +545,12 @@ fn same_version(
         && files(a) == files(b)
         && names(a) == names(b)
         && a.fields.iter().all(|f| {
-            let read = |v: &Vault, at| {
-                v.reveal_history(id.into(), at, f.name.clone())
-                    .map(Zeroizing::new)
+            let read = |v: &Vault, at: Option<u32>| {
+                match at {
+                    Some(at) => v.reveal_history(id.into(), at, f.name.clone()),
+                    None => v.reveal(id.into(), f.name.clone()),
+                }
+                .map(Zeroizing::new)
             };
             matches!((read(one, i), read(other, j)), (Ok(x), Ok(y)) if *x == *y)
         })
