@@ -46,6 +46,8 @@ Run on x64 and on ARM64.
   or in Recover.
 - [ ] **Key change on a busy file (R13).** Add a key (and replace it) while a second instance or a
   sync client saves the file in between: the change lands merged, no "File changed" conflict.
+- [ ] **Windows Hello buttons.** With a database that Hello can unlock, click **Unlock with Windows
+  Hello** and **Forget Windows Hello** with the mouse: both work.
 - [ ] **Lock during a key change (R19b).** Change the master key, press Lock at once: unlock with
   the new credentials works, the box is ticked for the key next time, and Windows Hello for the
   old credentials is gone.
@@ -163,7 +165,7 @@ Run on x64 and on ARM64.
   **History…**. Versions come newest first with time, title and user name and
   no password. An entry with no versions says so.
 - [ ] **Compare.** Pick a version and **Compare**: changed, added and removed
-  fields and tags are named and no value appears. Cancel returns to the list.
+  fields and tags are named, the time is the one in the list, and no value appears. Cancel returns to the list.
 - [ ] **Password of a version.** Change a password twice, pick the older version and **Show or copy its
   password**: dots first, then the old password for 30 seconds, also a long one on several lines.
   **Copy** pastes it, and it clears. Lock Windows with it on screen: the dialog closes.
@@ -389,6 +391,11 @@ the result. Leave real databases out of the test folder.
   refused. After the change the window keeps working. Lock; the old password
   must fail and the new one work, the new key file offered. Open the newest
   `kpz-backup-*.bak` through **Recover…**: it opens with the old password.
+- [ ] **Key file in use.** Unlock with a password and a key file, then **Change master key…**: the key
+  file is already chosen. Choose **None** and a new password: the app asks "Stop using the key file?";
+  No goes back to the form with what was typed. Leave the password blank with a key file: "Use no
+  password?". Unlock with Windows Hello after a restart and change only the password: the app asks
+  about the key file.
 - [ ] **Change master key and sync.** With a OneDrive copy, change the key on
   one device, then let a change from the second device (made before it saw
   the new key) arrive: the save must merge or stop with the conflict message,
@@ -416,7 +423,8 @@ the result. Leave real databases out of the test folder.
   dots for both protected values and all of the notes. Show password (also Ctrl+Shift+R) shows the
   password; choose the custom field and Show value shows that one instead.
 - [ ] A shown value goes after 30 seconds, when another entry is chosen, when the window is
-  minimized (also with **Lock when the window is minimized** off) and on lock.
+  minimized (also with **Lock when the window is minimized** off) and on lock. Also when a file
+  dialog or **Settings** stays open meanwhile, here or over another window; so does a copied password.
 - [ ] Choose any line of the notes and Copy value: all of the notes arrive in Notepad.
 - [ ] Open website opens the default browser at the address. `example.com` opens
   as `https://example.com`. It is grey for `file:///C:/`, `mailto:` and an entry without an address.
@@ -642,7 +650,8 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
 - [ ] **Lock behind a form.** Open **Edit** on an entry (or Generate password, New database, a
   question from the browser, a file dialog, a Yes/No box) and press Win+L: after unlocking Windows
   the window is locked and the dialog is gone. Same with suspend (close the lid or Sleep) and with
-  the idle time (set it to 1 minute; do not touch anything).
+  the idle time (set it to 1 minute; do not touch anything): the dialog closes after a minute and the
+  window locks at once, not a minute later.
 - [ ] **Proxy owner.** With Browser support on, start `keepasszero-proxy.exe` by hand from a command
   prompt of the same user: it waits for the browser (relays). Run KeePassZero as a different user
   with Browser support on and start the proxy as the first user: it must exit at once with

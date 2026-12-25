@@ -105,7 +105,8 @@ window follows the single-window rules (an edit in progress is staged as a
 pending draft first, a running save finishes); closing the last window ends the
 program. Session lock, disconnect and suspend lock every window. A dialog or
 file picker over one window delays the other windows' queued actions (including
-an idle lock) until it closes, as it did for the one window before.
+an idle lock) until it closes, as it did for the one window before. Shown values and copies
+still go on time in every window.
 
 ## Details and the entry list
 
@@ -117,7 +118,8 @@ broken to the width of the list. Times here are in the time zone of the PC, to t
 - **Show password** (Ctrl+Shift+R) shows the password in the list, and **Hide password** hides
   it. With a protected custom field chosen in the list, the button is about that field. One value
   shows at a time. It is hidden again after 30 seconds, when another entry is chosen, when the
-  editor opens or a save starts, when the window is minimized, and on lock. References are
+  editor opens or a save starts, when the window is minimized, and on lock. The time counts on
+  behind an open dialog, menu or file dialog, as it does for a copied value. References are
   followed, as they are for a copy. The list is no text box, so a shown value reaches the
   clipboard only through the copy commands and their rules.
 - **Copy value** (Enter, Ctrl+C or a double-click in the list) copies all of the chosen value.
@@ -241,7 +243,7 @@ protection off reads the stored value for that step only; turning protection
 off asks first and then shows the value in the list.
 
 **History…** opens the entry's earlier versions, newest
-first, with the modification time (UTC), title and user name. No password or
+first, with the modification time (in the time zone of the PC), title and user name. No password or
 other protected value is read for the list. Choose a version, then:
 
 - **Compare with the current entry** lists field names as changed, added or
@@ -264,7 +266,8 @@ attachments or standard fields differ from what was saved, the edit stays in
 
 **New database…** (Ctrl+Shift+D, also on the unlock screen) asks for a new
 `.kdbx` file name, a database name (blank: the file name), the master password
-twice and a key file: none, an existing file, or a new one. A password, a key
+twice and a key file: none, an existing file, or a new one. A key file (or a hardware key)
+without a password is asked about first, with No as the default answer. A password, a key
 file or both are needed; mismatching passwords and blank credentials are
 refused inside the form. The file must not exist: the form refuses an existing
 name and the write itself never replaces anything (the same create-only,
@@ -282,11 +285,14 @@ change the database save at once through the verified, merging write, with backu
 and the consent before upgrading a 3.1 file.
 
 - **Change master key…** takes a new password twice and a key file choice, as
-  above. Blank password with no key file is refused. The previous version stays
+  above. The form starts with the key file the database was opened with, so that a new password
+  alone does not drop it. Going on without that file is asked about, and so is going on without
+  one when the window was opened with Windows Hello and cannot tell. Answering No goes back to the
+  form. Blank password with no key file is refused. The previous version stays
   in Backups and still opens with the old key. The window goes on with the new
   key and offers the new key file at the next unlock. For a hardware-key
-  database the form can keep, replace or remove the key (see Hardware keys). Quick unlock does not exist on Windows yet; when it does, it must
-  forget the stored material after a key change.
+  database the form can keep, replace or remove the key (see Hardware keys). The change also
+  removes the Windows Hello file of the old key.
 - **Database settings…** edits the name, description, default user name,
   recycle bin on or off and the history limits (versions per entry, size per
   entry in MiB; blank is no limit), plus the key derivation function
@@ -480,7 +486,7 @@ flag (`modal.rs`) for a locked session, a disconnect, a suspend, a log-off and m
 every dialog checks it (and the idle time, judged by the last input in the program) twice a second:
 our dialogs take their Cancel path, which empties masked boxes and their undo buffers; file dialogs
 and message boxes are closed by a timer on their owner (a message box closes as No, the safe
-answer). The queued lock then runs. Anything typed into the form is not kept (it never reached
+answer). A dialog that the idle time closed is no input: the window locks at once. The queued lock then runs. Anything typed into the form is not kept (it never reached
 the vault); a save that is already running continues as it did.
 
 ## Hardware keys

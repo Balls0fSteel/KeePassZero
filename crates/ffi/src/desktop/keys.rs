@@ -132,6 +132,78 @@ pub fn check_key(f: &KeyFields, avoid: Option<&Path>, hardware: bool) -> Result<
     Ok(KeyRequest { password, key })
 }
 
+/// A question to answer before a checked key is used. The safe answer is not to go on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub title: &'static str,
+    pub text: String,
+    /// The button that goes on, where a client can name it.
+    pub button: &'static str,
+}
+
+/// What to ask when a key has no password. `hardware`: a hardware key protects the database too.
+pub fn no_password(request: &KeyRequest, hardware: bool) -> Option<Question> {
+    if request.password.is_some() {
+        return None;
+    }
+    let (what, button) = match (request.key == KeyChoice::None, hardware) {
+        (true, _) => ("hardware key", "Use Only the Hardware Key"),
+        (false, true) => ("key file, the hardware key", "Use No Password"),
+        (false, false) => ("key file", "Use Only the Key File"),
+    };
+    Some(Question {
+        title: "Use no password?",
+        text: format!("Anyone who gets the {what} and the database can open it."),
+        button,
+    })
+}
+
+/// What is known about the key file of the open database.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum KeyFileInUse {
+    /// It was opened without its credentials (quick unlock).
+    #[default]
+    Unknown,
+    None,
+    File(PathBuf),
+}
+
+impl From<Option<PathBuf>> for KeyFileInUse {
+    fn from(path: Option<PathBuf>) -> Self {
+        path.map_or(KeyFileInUse::None, KeyFileInUse::File)
+    }
+}
+
+/// What to ask when a changed key has no key file, but the database has one or may have one.
+/// `hardware`: a hardware key protects the database afterwards.
+pub fn without_key_file(request: &KeyRequest, hardware: bool, in_use: &KeyFileInUse) -> Option<Question> {
+    if request.key != KeyChoice::None {
+        return None;
+    }
+    let opens = match (request.password.is_some(), hardware) {
+        (true, false) => "the new password alone",
+        (true, true) => "the new password and the hardware key",
+        (false, _) => "the hardware key alone",
+    };
+    match in_use {
+        KeyFileInUse::None => None,
+        KeyFileInUse::File(_) => Some(Question {
+            title: "Stop using the key file?",
+            text: format!(
+                "The database was opened with a key file. Afterwards {opens} will open the database."
+            ),
+            button: "Stop Using It",
+        }),
+        KeyFileInUse::Unknown => Some(Question {
+            title: "Go on without a key file?",
+            text: format!(
+                "The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise {opens} will open the database."
+            ),
+            button: "Go On Without",
+        }),
+    }
+}
+
 /// Trim and check a database name; an empty one becomes the file name.
 pub fn clean_name(raw: &str, path: &Path) -> Result<String, &'static str> {
     let name = raw.trim();
@@ -181,4 +253,61 @@ pub fn credentials(key: KeyRequest) -> Result<(Credentials, Option<PathBuf>), &'
         },
         path,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(password: bool, key: KeyChoice) -> KeyRequest {
+        KeyRequest {
+            password: password.then(|| SecretBytes::new(b"made-up".to_vec())),
+            key,
+        }
+    }
+
+    #[test]
+    fn a_key_without_a_password_is_asked_about() {
+        let file = || KeyChoice::Existing("some.key".into());
+        for hardware in [false, true] {
+            assert_eq!(no_password(&request(true, KeyChoice::None), hardware), None);
+            assert_eq!(no_password(&request(true, file()), hardware), None);
+        }
+        let text = |key, hardware| no_password(&request(false, key), hardware).map(|q| q.text);
+        assert_eq!(
+            text(file(), false).as_deref(),
+            Some("Anyone who gets the key file and the database can open it.")
+        );
+        assert_eq!(
+            text(KeyChoice::Create("new.keyx".into()), true).as_deref(),
+            Some("Anyone who gets the key file, the hardware key and the database can open it.")
+        );
+        assert_eq!(
+            text(KeyChoice::None, true).as_deref(),
+            Some("Anyone who gets the hardware key and the database can open it.")
+        );
+    }
+
+    #[test]
+    fn leaving_out_a_key_file_in_use_is_asked_about() {
+        let used = KeyFileInUse::from(Some(PathBuf::from("some.key")));
+        assert_eq!(KeyFileInUse::from(None), KeyFileInUse::None);
+        for (password, hardware, opens) in [
+            (true, false, "the new password alone"),
+            (true, true, "the new password and the hardware key"),
+            (false, true, "the hardware key alone"),
+        ] {
+            let ask = |in_use| without_key_file(&request(password, KeyChoice::None), hardware, in_use);
+            let known = ask(&used);
+            assert_eq!(known.as_ref().map(|q| q.title), Some("Stop using the key file?"));
+            assert!(known.is_some_and(|q| q.text.contains(opens) && !q.text.contains("some.key")));
+            let unknown = ask(&KeyFileInUse::Unknown);
+            assert!(unknown.is_some_and(|q| q.text.contains(opens) && q.text.contains("cannot tell")));
+            assert_eq!(ask(&KeyFileInUse::None), None);
+        }
+        // Another key file, or the same one, is a choice the user made.
+        let another = request(true, KeyChoice::Existing("other.key".into()));
+        assert_eq!(without_key_file(&another, false, &used), None);
+        assert_eq!(without_key_file(&another, false, &KeyFileInUse::Unknown), None);
+    }
 }

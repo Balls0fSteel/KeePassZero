@@ -144,13 +144,16 @@ open and the line at the bottom says why.
 name, a database name, the master password twice, and a key file: **None**, **Use an
 existing key file** or **Create a new key file**. The file must not exist; nothing is ever
 overwritten. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
-including KeePassZero, can open the database without the master key.
+including KeePassZero, can open the database without the master key. With a key file and no
+password, the app asks first: anyone who gets both files can open the database.
 
 **Database settings…** edits the name, description, default user name, whether deleted
 entries go to the recycle bin, the history limits, the key derivation function (Argon2id,
 Argon2d or AES-KDF and its numbers) and the cipher (AES-256, ChaCha20 or Twofish). Higher
 key-derivation numbers slow every unlock, for you and for an attacker. Change the numbers
-when you change the function. **Change master key…** saves at once; the previous version
+when you change the function. **Change master key…** starts with the key file you unlocked with, and
+asks before the database goes on without it. After Windows Hello the app cannot tell whether there
+is a key file: choose it there if the database uses one. The change saves at once; the previous version
 stays in the backups and still opens with the old key.
 
 Opening a KDBX 3.1 file works. The first change asks before upgrading it to 4.1, and

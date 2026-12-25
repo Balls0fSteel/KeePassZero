@@ -101,13 +101,15 @@ pub fn compare_lines(c: &HistoryComparison) -> Vec<String> {
     lines
 }
 
-/// The text of the compare message box.
+/// The text of the compare message box, with the time in UTC.
 pub fn compare_text(c: &HistoryComparison) -> String {
+    compare_text_at(c, &time_text(c.previous.modified))
+}
+
+/// The text of the compare message box, with the version's time as the client writes it.
+pub fn compare_text_at(c: &HistoryComparison, when: &str) -> String {
     let lines = compare_lines(c);
-    let head = format!(
-        "Version from {} compared with the current entry.",
-        time_text(c.previous.modified)
-    );
+    let head = format!("Version from {when} compared with the current entry.");
     if lines.is_empty() {
         format!("{head}\r\n\r\nNo field differs. Values are never shown here.")
     } else {
@@ -231,6 +233,9 @@ mod tests {
             ]
         );
         assert!(compare_text(&c).contains("never shown"));
+        assert!(compare_text(&c).starts_with("Version from 1970-01-01 00:00:05 UTC compared"));
+        let local = compare_text_at(&c, "1970-01-01 02:00");
+        assert!(local.starts_with("Version from 1970-01-01 02:00 compared") && !local.contains("UTC"));
         let same = HistoryComparison {
             previous: detail(vec![field("Title", false)], &[], None),
             current: detail(vec![field("Title", false)], &[], None),

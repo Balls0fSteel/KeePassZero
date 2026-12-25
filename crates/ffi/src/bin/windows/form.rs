@@ -93,6 +93,7 @@ impl Answers {
 struct State {
     items: Vec<Item>,
     check: fn(&Answers) -> Result<(), String>,
+    confirm: fn(HWND, &Answers) -> bool,
     answers: Option<Answers>,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
@@ -220,13 +221,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
             if i32::from(id) == IDOK {
                 // Read first and check outside the borrow: the checking function is
                 // plain data work, but never hold the state across a nested loop.
-                let Some((answers, check)) =
-                    STATE.with_borrow(|s| s.as_ref().map(|s| (collect(hwnd, &s.items), s.check)))
+                let Some((answers, check, confirm)) =
+                    STATE.with_borrow(|s| s.as_ref().map(|s| (collect(hwnd, &s.items), s.check, s.confirm)))
                 else {
                     return 0;
                 };
                 match check(&answers) {
                     Err(message) => show_error(hwnd, &message),
+                    // A question over the form: No, or a lock meanwhile, does not accept it.
+                    Ok(()) if !confirm(hwnd, &answers) || super::modal::lock_requested() => {
+                        show_error(hwnd, "")
+                    }
                     Ok(()) => {
                         STATE.with_borrow_mut(|s| {
                             if let Some(s) = s {
@@ -490,11 +495,25 @@ pub fn run(
     ok: &str,
     check: fn(&Answers) -> Result<(), String>,
 ) -> Option<Answers> {
+    run_asking(owner, title, items, ok, check, |_, _| true)
+}
+
+/// As `run`; `confirm` may ask a question over the form once `check` is content. The form stays
+/// open, with what was typed, when it returns `false`.
+pub fn run_asking(
+    owner: HWND,
+    title: &str,
+    items: Vec<Item>,
+    ok: &str,
+    check: fn(&Answers) -> Result<(), String>,
+    confirm: fn(HWND, &Answers) -> bool,
+) -> Option<Answers> {
     let template = build(title, &items, ok);
     STATE.with_borrow_mut(|s| {
         *s = Some(State {
             items,
             check,
+            confirm,
             answers: None,
         });
     });

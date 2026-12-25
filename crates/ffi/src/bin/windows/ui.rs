@@ -1,6 +1,7 @@
 //! Win32 shell, one top-level window per database, all on one UI thread.
 //! Window callbacks enqueue actions (tagged with their window) only, so a
-//! nested message pump never borrows a session or aliases a Rust reference.
+//! nested message pump never borrows a session or aliases a Rust reference. The details list is
+//! apart from its window (`DetailList`), so that a shown value can be hidden from there.
 #[path = "health.rs"]
 mod health;
 #[path = "transfer.rs"]
@@ -9,7 +10,7 @@ mod transfer;
 use super::{
     attachments,
     browser_ui::{self, Next, Snap},
-    clipboard::Clipboard,
+    clipboard::{self, Clipboard},
     cost, dbsettings, details, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances,
     listing::{self, Place, Sort},
     localtime::{self, DateBox, Minute},
@@ -30,6 +31,7 @@ use std::{
     os::windows::ffi::OsStringExt,
     path::PathBuf,
     ptr::null_mut,
+    rc::Rc,
     sync::{Arc, Mutex, mpsc},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -178,6 +180,13 @@ thread_local! {
     static HELD: RefCell<instances::Registry<isize>> = RefCell::new(instances::Registry::default());
 }
 thread_local! {
+    /// The details list of every window.
+    static VIEWS: RefCell<Vec<(HWND, Rc<DetailList>)>> = const { RefCell::new(Vec::new()) };
+}
+fn view_of(window: HWND) -> Option<Rc<DetailList>> {
+    VIEWS.with_borrow(|v| v.iter().find(|(w, _)| *w == window).map(|(_, view)| view.clone()))
+}
+thread_local! {
     /// Set when the message loop ends: windows dropped after that are the app closing,
     /// not the user closing them, so the reopen list is left as it was.
     static SHUTTING_DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -275,6 +284,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | NEW_WINDOW
                         | SETTINGS
                         | BROWSER
+                        | HELLO
+                        | HELLO_FORGET
+                        | STORE_GUIDE
                         | HW_CHECK
                         | HW_REFRESH
                         | HW_CANCEL
@@ -296,6 +308,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_SIZE if wp == SIZE_MINIMIZED as usize => {
+            if let Some(view) = view_of(hwnd) {
+                view.conceal();
+            }
             if settings::current().lock_on_minimize {
                 modal::request_lock();
                 send(hwnd, Action::Command(LOCK))
@@ -334,7 +349,14 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 saving::finish_writes(std::time::Duration::from_secs(4));
             }
         }
-        WM_TIMER => send(hwnd, Action::Tick),
+        WM_TIMER => {
+            // Actions wait while a dialog of any window is open. These two must not.
+            if let Some(view) = view_of(hwnd) {
+                view.expire();
+            }
+            clipboard::expire();
+            send(hwnd, Action::Tick)
+        }
         WM_CLOSE => send(hwnd, Action::Close),
         WM_GETMINMAXINFO => {
             // SAFETY: Windows provides a writable MINMAXINFO for this message.
@@ -506,6 +528,22 @@ struct Shown {
     since: Instant,
 }
 
+/// The details of the selected entry, one fact a line; a long value takes several lines.
+struct DetailList {
+    list: Control,
+    /// The Show button, which says what it would do.
+    button: Control,
+    font: HFONT,
+    scale: i32,
+    /// The rows, and the row each line belongs to.
+    rows: RefCell<Vec<details::Row>>,
+    lines: RefCell<Vec<usize>>,
+    /// The one protected value on screen.
+    shown: RefCell<Option<Shown>>,
+    /// A value was hidden here: the window has buttons and menu items to update.
+    hidden: Cell<bool>,
+}
+
 struct Window {
     root: HWND,
     icon: HICON,
@@ -539,8 +577,8 @@ struct Window {
     entry_label: Control,
     entries: Control,
     detail_label: Control,
-    /// The selected entry, one fact a line; a long value takes several lines.
     details: Control,
+    view: Rc<DetailList>,
     show: Control,
     copy_value: Control,
     open_site: Control,
@@ -590,14 +628,10 @@ struct Window {
     /// The stored custom fields and tags the editor started from.
     stored_fields: Vec<kpz_ffi::FieldInfo>,
     stored_tags: Vec<String>,
-    /// The entry the details list shows, its rows, and the row each line belongs to.
+    /// The entry the details list shows.
     detail_entry: RefCell<String>,
-    detail_rows: RefCell<Vec<details::Row>>,
-    detail_lines: RefCell<Vec<usize>>,
     /// The selected entry has a one-time code, so the layout keeps a line for it.
     has_code: Cell<bool>,
-    /// The one protected value on screen.
-    shown: RefCell<Option<Shown>>,
     expires_label: Control,
     expires: Control,
     /// What the date box held when the editor opened, and whether it cannot show the date.
@@ -647,6 +681,9 @@ struct Window {
     file_read_only: bool,
     path: Option<PathBuf>,
     key_path: Option<PathBuf>,
+    /// The key file that belongs to this database, as far as an unlock with its credentials, a
+    /// new database or a key change in this window told.
+    key_in_file: newdb::KeyFileInUse,
     pending: Option<Pending>,
     /// The unlock in flight, unless it is one with Windows Hello.
     attempt: Option<Attempt>,
@@ -786,6 +823,112 @@ fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
         return None;
     }
     Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
+}
+
+impl DetailList {
+    /// Write the rows into the list, broken to its width, and choose row `at`.
+    fn draw(&self, at: usize, top: isize) {
+        let _quiet = Quiet::new(self.list);
+        self.list.reset();
+        let rows = self.rows.borrow();
+        let shown = self.shown.borrow();
+        let mut lines = Vec::new();
+        // SAFETY: measures text in the font of this window's control; the device context is
+        // given back below, with the font it had.
+        unsafe {
+            let mut rect = RECT::default();
+            GetWindowRect(self.list.0, &mut rect);
+            let width =
+                (rect.right - rect.left - GetSystemMetrics(SM_CXVSCROLL) - 8 * self.scale / 96).max(60);
+            let dc = GetDC(self.list.0);
+            let old = SelectObject(dc, self.font as HGDIOBJ);
+            let fit = |text: &[u16]| {
+                let (mut count, mut size) = (0, SIZE::default());
+                let length = text.len().min(1024) as i32;
+                GetTextExtentExPointW(
+                    dc,
+                    text.as_ptr(),
+                    length,
+                    width,
+                    &mut count,
+                    std::ptr::null_mut(),
+                    &mut size,
+                );
+                usize::try_from(count).unwrap_or(0)
+            };
+            for (i, row) in rows.iter().enumerate() {
+                let visible = shown
+                    .as_ref()
+                    .filter(|s| row.value.is_none() && Some(&s.field) == row.field.as_ref())
+                    .map(|s| s.value.as_str());
+                let value = row.value.as_deref().or(visible).unwrap_or(details::DOTS);
+                let mut text = Zeroizing::new(String::with_capacity(row.label.len() + 2 + value.len()));
+                for part in [&row.label, ": ", value] {
+                    text.push_str(part);
+                }
+                let mut added = 0;
+                for line in text.lines() {
+                    let units: Zeroizing<Vec<u16>> = Zeroizing::new(
+                        line.encode_utf16()
+                            .map(|c| if c < 0x20 { 0x20 } else { c })
+                            .collect(),
+                    );
+                    for piece in details::wrap(&units, row.value.is_some(), fit) {
+                        if added == VALUE_LINES {
+                            break;
+                        }
+                        let mut line = Zeroizing::new(piece.to_vec());
+                        line.push(0);
+                        self.list.message(LB_ADDSTRING, 0, line.as_ptr() as isize);
+                        lines.push(i);
+                        added += 1;
+                    }
+                }
+                if added == VALUE_LINES {
+                    self.list.add("… Copy value copies all of it.");
+                    lines.push(i);
+                }
+            }
+            SelectObject(dc, old);
+            ReleaseDC(self.list.0, dc);
+        }
+        if rows.is_empty() {
+            self.list.add("No entry selected");
+        } else {
+            self.list.message(LB_SETTOPINDEX, top.max(0) as usize, 0);
+            let line = lines.iter().position(|row| *row == at).unwrap_or(0);
+            self.list.message(LB_SETCURSEL, line, 0);
+        }
+        *self.lines.borrow_mut() = lines;
+    }
+
+    /// Hide a value that was shown. Also runs from the window procedure, inside the message loop
+    /// of a dialog, so it borrows nothing of the window.
+    fn conceal(&self) {
+        let Some(shown) = self.shown.try_borrow_mut().ok().and_then(|mut s| s.take()) else {
+            return;
+        };
+        let row = self.lines.borrow().get(self.list.index()).copied();
+        let top = self.list.message(LB_GETTOPINDEX, 0, 0);
+        self.draw(row.unwrap_or(0), top);
+        self.button.set(if shown.field == "Password" {
+            "Show password"
+        } else {
+            "Show value"
+        });
+        self.hidden.set(true);
+    }
+
+    /// Hide a shown value whose time is up.
+    fn expire(&self) {
+        let over = self.shown.try_borrow().is_ok_and(|s| {
+            s.as_ref()
+                .is_some_and(|s| session::expired(s.since, Instant::now(), REVEAL))
+        });
+        if over {
+            self.conceal();
+        }
+    }
 }
 
 impl Window {
@@ -947,6 +1090,18 @@ impl Window {
                 SendMessageW(root, WM_SETICON, ICON_BIG as usize, icon as isize);
                 SendMessageW(root, WM_SETICON, ICON_SMALL as usize, icon as isize);
             }
+            let details = list!(DETAILS);
+            let show = button!(SHOW, "Show password");
+            let view = Rc::new(DetailList {
+                list: details,
+                button: show,
+                font,
+                scale,
+                rows: RefCell::default(),
+                lines: RefCell::default(),
+                shown: RefCell::new(None),
+                hidden: Cell::new(false),
+            });
             let mut window = Self {
                 icon,
                 root,
@@ -995,8 +1150,9 @@ impl Window {
                 entry_label: label!("Entries"),
                 entries: list!(ENTRY),
                 detail_label: label!("Details"),
-                details: list!(DETAILS),
-                show: button!(SHOW, "Show password"),
+                details,
+                view: view.clone(),
+                show,
                 copy_value: button!(COPY_VALUE, "Copy value"),
                 open_site: button!(OPEN_SITE, "Open website"),
                 user: button!(USER, "Copy username"),
@@ -1039,10 +1195,7 @@ impl Window {
                 stored_fields: Vec::new(),
                 stored_tags: Vec::new(),
                 detail_entry: RefCell::default(),
-                detail_rows: RefCell::default(),
-                detail_lines: RefCell::default(),
                 has_code: Cell::new(false),
-                shown: RefCell::new(None),
                 expires_label: label!("Expires"),
                 expires: child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP | DTS_SHOWNONE),
                 stored_expiry: None,
@@ -1094,6 +1247,7 @@ impl Window {
                 file_read_only: false,
                 path: None,
                 key_path: None,
+                key_in_file: newdb::KeyFileInUse::Unknown,
                 pending: None,
                 attempt: None,
                 hello_offer: false,
@@ -1140,6 +1294,7 @@ impl Window {
             fit_to_screen(root);
             window.layout();
             HELD.with_borrow_mut(|open| open.add(key(root)));
+            VIEWS.with_borrow_mut(|v| v.push((root, view)));
             Some(window)
         }
     }
@@ -1557,6 +1712,9 @@ impl Window {
     /// Every write of `self.path` goes through here so the registry follows.
     fn set_path(&mut self, path: Option<PathBuf>) {
         HELD.with_borrow_mut(|open| open.set_path(key(self.root), path.as_deref()));
+        if self.path != path {
+            self.key_in_file = newdb::KeyFileInUse::Unknown;
+        }
         self.path = path;
         record_open_databases();
         self.refresh_hello();
@@ -1621,7 +1779,6 @@ impl Window {
                 browser_ui::warn_not_started(self.root, text);
             }
             self.refresh_hello();
-            self.last = Instant::now();
             self.fill_recent();
             self.layout();
             self.status.set(match result {
@@ -1697,7 +1854,12 @@ impl Window {
     /// Set the box and slot from what is remembered for `path` (the HID system is touched
     /// only for a database that was unlocked with a key).
     fn apply_hardware_memory(&mut self, path: &std::path::Path) {
-        match settings::current().hardware_key_slot(path) {
+        self.choose_hardware(settings::current().hardware_key_slot(path));
+    }
+
+    /// Set the box and slot of the unlock screen.
+    fn choose_hardware(&mut self, slot: Option<u8>) {
+        match slot {
             Some(slot) => {
                 self.hw_check.set_checked(true);
                 self.hw_slot.pick(hwkey::index_of(slot));
@@ -2053,7 +2215,10 @@ impl Window {
         self.cancel_key_wait();
         self.key_device = None;
         self.pending_key = None;
-        self.hw_after = None;
+        // A save that still runs may change the key: `complete_result` needs to know.
+        if self.writing.is_none() {
+            self.hw_after = None;
+        }
         if let Some(v) = self.vault.take() {
             v.lock();
         }
@@ -2168,7 +2333,7 @@ impl Window {
             return true;
         };
         let yes = self.confirm(&format!("{}\n\n{question}", cost::ASK), w!("Unusual unlock cost"));
-        self.last = Instant::now();
+        self.count_input();
         // Closed by a lock that waits behind the question, or answered just before it.
         if !yes || modal::lock_requested() {
             return false;
@@ -2237,13 +2402,9 @@ impl Window {
             self.link.resume();
             self.rewatch(retry.revision);
         }
-        if self
-            .shown
-            .borrow()
-            .as_ref()
-            .is_some_and(|s| session::expired(s.since, Instant::now(), REVEAL))
-        {
-            self.conceal();
+        self.view.expire();
+        if self.view.hidden.take() {
+            self.detail_buttons();
         }
         self.show_code();
         self.poll_jobs();
@@ -2291,7 +2452,12 @@ impl Window {
                     Some(slot) => {
                         self.hello_session = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
                     }
-                    None => self.arm_hello(&opened.vault),
+                    None => {
+                        // Unlocked with its credentials, or just made.
+                        let key = attempt.map_or_else(|| self.key_path.clone(), |a| a.key);
+                        self.key_in_file = key.into();
+                        self.arm_hello(&opened.vault)
+                    }
                 }
                 if !self.recovering
                     && let (Some(path), Some(folder)) = (self.path.clone(), self.backups.clone())
@@ -2692,8 +2858,8 @@ impl Window {
     /// is shown again; another entry starts on its password, hidden.
     fn show_details(&self, entry: Option<&EntryDetail>) {
         let id = entry.map(|e| e.id.clone()).unwrap_or_default();
-        if self.shown.borrow().as_ref().is_some_and(|s| s.entry != id) {
-            *self.shown.borrow_mut() = None;
+        if self.view.shown.borrow().as_ref().is_some_and(|s| s.entry != id) {
+            *self.view.shown.borrow_mut() = None;
         }
         let same = *self.detail_entry.borrow() == id;
         let kept = self
@@ -2713,98 +2879,26 @@ impl Window {
             .or_else(|| rows.iter().position(|r| r.field.as_deref() == Some("Password")))
             .unwrap_or(0);
         *self.detail_entry.borrow_mut() = id;
-        *self.detail_rows.borrow_mut() = rows;
+        *self.view.rows.borrow_mut() = rows;
         self.draw_details(at, top);
     }
 
-    /// Write the rows into the list, broken to its width, and choose row `at`.
+    /// Write the rows into the list and choose row `at`.
     fn draw_details(&self, at: usize, top: isize) {
-        let _quiet = Quiet::new(self.details);
-        self.details.reset();
-        let rows = self.detail_rows.borrow();
-        let shown = self.shown.borrow();
-        let mut lines = Vec::new();
-        // SAFETY: measures text in the font of this window's control; the device context is
-        // given back below, with the font it had.
-        unsafe {
-            let mut rect = RECT::default();
-            GetWindowRect(self.details.0, &mut rect);
-            let width =
-                (rect.right - rect.left - GetSystemMetrics(SM_CXVSCROLL) - 8 * self.scale / 96).max(60);
-            let dc = GetDC(self.details.0);
-            let old = SelectObject(dc, self.font as HGDIOBJ);
-            let fit = |text: &[u16]| {
-                let (mut count, mut size) = (0, SIZE::default());
-                let length = text.len().min(1024) as i32;
-                GetTextExtentExPointW(
-                    dc,
-                    text.as_ptr(),
-                    length,
-                    width,
-                    &mut count,
-                    std::ptr::null_mut(),
-                    &mut size,
-                );
-                usize::try_from(count).unwrap_or(0)
-            };
-            for (i, row) in rows.iter().enumerate() {
-                let visible = shown
-                    .as_ref()
-                    .filter(|s| row.value.is_none() && Some(&s.field) == row.field.as_ref())
-                    .map(|s| s.value.as_str());
-                let value = row.value.as_deref().or(visible).unwrap_or(details::DOTS);
-                let mut text = Zeroizing::new(String::with_capacity(row.label.len() + 2 + value.len()));
-                for part in [&row.label, ": ", value] {
-                    text.push_str(part);
-                }
-                let mut added = 0;
-                for line in text.lines() {
-                    let units: Zeroizing<Vec<u16>> = Zeroizing::new(
-                        line.encode_utf16()
-                            .map(|c| if c < 0x20 { 0x20 } else { c })
-                            .collect(),
-                    );
-                    for piece in details::wrap(&units, row.value.is_some(), fit) {
-                        if added == VALUE_LINES {
-                            break;
-                        }
-                        let mut line = Zeroizing::new(piece.to_vec());
-                        line.push(0);
-                        self.details.message(LB_ADDSTRING, 0, line.as_ptr() as isize);
-                        lines.push(i);
-                        added += 1;
-                    }
-                }
-                if added == VALUE_LINES {
-                    self.details.add("… Copy value copies all of it.");
-                    lines.push(i);
-                }
-            }
-            SelectObject(dc, old);
-            ReleaseDC(self.details.0, dc);
-        }
-        if rows.is_empty() {
-            self.details.add("No entry selected");
-        } else {
-            self.details.message(LB_SETTOPINDEX, top.max(0) as usize, 0);
-            let line = lines.iter().position(|row| *row == at).unwrap_or(0);
-            self.details.message(LB_SETCURSEL, line, 0);
-        }
-        *self.detail_lines.borrow_mut() = lines;
-        drop((rows, shown));
+        self.view.draw(at, top);
         self.detail_buttons();
     }
 
     /// The row of the chosen line.
     fn detail_row(&self) -> Option<details::Row> {
-        let row = *self.detail_lines.borrow().get(self.details.index())?;
-        self.detail_rows.borrow().get(row).cloned()
+        let row = *self.view.lines.borrow().get(self.details.index())?;
+        self.view.rows.borrow().get(row).cloned()
     }
 
     /// The protected field that Show is about: the chosen line, or else the password.
     fn show_target(&self) -> Option<(usize, String)> {
         let chosen = self.detail_row().filter(|r| r.value.is_none());
-        let rows = self.detail_rows.borrow();
+        let rows = self.view.rows.borrow();
         let name = chosen
             .and_then(|r| r.field)
             .unwrap_or_else(|| "Password".to_owned());
@@ -2829,6 +2923,7 @@ impl Window {
             && self.editing.is_none();
         let target = self.show_target().filter(|_| ready);
         let shown = self
+            .view
             .shown
             .borrow()
             .as_ref()
@@ -2886,6 +2981,7 @@ impl Window {
         };
         let entry = self.detail_entry.borrow().clone();
         let hide = self
+            .view
             .shown
             .borrow()
             .as_ref()
@@ -2900,7 +2996,7 @@ impl Window {
         if value.is_none() && !hide {
             self.status.set("Cannot show this value.");
         }
-        *self.shown.borrow_mut() = value.map(|value| Shown {
+        *self.view.shown.borrow_mut() = value.map(|value| Shown {
             entry,
             field,
             value,
@@ -2910,22 +3006,21 @@ impl Window {
         self.draw_details(at, top);
     }
 
-    /// Hide a value that was shown.
+    /// Hide a value that was shown, here or while a dialog was open.
     fn conceal(&self) {
-        if self.shown.borrow_mut().take().is_some() {
-            let row = self.detail_lines.borrow().get(self.details.index()).copied();
-            let top = self.details.message(LB_GETTOPINDEX, 0, 0);
-            self.draw_details(row.unwrap_or(0), top);
+        self.view.conceal();
+        if self.view.hidden.take() {
+            self.detail_buttons();
         }
     }
 
     /// Empty the details list and forget what it showed.
     fn wipe_details(&self) {
-        *self.shown.borrow_mut() = None;
+        *self.view.shown.borrow_mut() = None;
         self.details.reset();
         self.detail_entry.borrow_mut().clear();
-        self.detail_rows.borrow_mut().clear();
-        self.detail_lines.borrow_mut().clear();
+        self.view.rows.borrow_mut().clear();
+        self.view.lines.borrow_mut().clear();
     }
 
     /// Edit > Open website.
@@ -3373,7 +3468,6 @@ impl Window {
         let Some(request) = newdb::ask_new(self.root) else {
             return;
         };
-        self.last = Instant::now();
         self.create_database(request);
     }
 
@@ -3442,7 +3536,7 @@ impl Window {
         let (change, done, rekey) = match choice {
             0 => {
                 let keyed = vault.uses_hardware_key().map_err(|_| saving::FAILED)?;
-                let Some(answer) = newdb::ask_key(self.root, keyed) else {
+                let Some(answer) = newdb::ask_key(self.root, keyed, &self.key_in_file) else {
                     return Ok(());
                 };
                 // The form ran a nested message loop: re-check before going on.
@@ -3687,7 +3781,7 @@ impl Window {
     /// The summary, the consent for an older file, then one save with all entries in it.
     fn finish_import(&mut self, file: Arc<ImportFile>, summary: &ImportSummary) -> saving::Result<()> {
         let go = transfer::ask(self.root, summary);
-        self.last = Instant::now();
+        self.count_input();
         if !go {
             return Err("Nothing was imported. The exported file is not encrypted: delete it.");
         }
@@ -3711,7 +3805,7 @@ impl Window {
     fn show_health(&mut self, report: &HealthReport, at: usize) {
         let writable = self.backups.is_some() && !self.path.as_deref().is_some_and(saving::read_only);
         let answer = health::show(self.root, report, at, writable);
-        self.last = Instant::now();
+        self.count_input();
         self.status.set(&health::checked_text(report.checked));
         if !self.ready() {
             return;
@@ -3848,7 +3942,6 @@ impl Window {
             return;
         }
         let chosen = genbox::generate_password_dialog(self.root, &mut self.generator, &mut self.clipboard);
-        self.last = Instant::now();
         // The dialog ran a nested message loop: the edit may have ended.
         if self.editing.is_none() {
             return;
@@ -3869,7 +3962,6 @@ impl Window {
             return;
         }
         genbox::generator(self.root, &mut self.generator, &mut self.clipboard);
-        self.last = Instant::now();
     }
 
     /// The row and the attachment chosen in the details pane.
@@ -4234,7 +4326,7 @@ impl Window {
                 let comparison = vault
                     .compare_history(row.id.clone(), index)
                     .map_err(|_| "Cannot compare this version.")?;
-                let text = wide(&history::compare_text(&comparison));
+                let text = wide(&history::compare_text_at(&comparison, &when(at)));
                 modal::message_box(
                     self.root,
                     text.as_ptr(),
@@ -4255,7 +4347,6 @@ impl Window {
                 let text = std::str::from_utf8(&bytes).map_err(|_| "Cannot read this version.")?;
                 let text = Zeroizing::new(text.to_owned());
                 oldpass::run(self.root, text, REVEAL, &mut self.clipboard);
-                self.last = Instant::now();
                 continue;
             }
             if !writable {
@@ -4602,6 +4693,7 @@ impl Window {
                     && self.vault.is_some()
                 {
                     self.remember_key(after.as_ref());
+                    self.choose_hardware(after.as_ref().map(|k| k.slot));
                     self.key_device = after;
                 }
                 if let Some(key) = rekey
@@ -4612,6 +4704,7 @@ impl Window {
                     } else {
                         "Add key file…"
                     });
+                    self.key_in_file = key.clone().into();
                     self.key_path = key;
                 }
                 let opening = background && self.folders.is_empty();
@@ -4650,6 +4743,7 @@ impl Window {
                     if !saved.draft_kept {
                         if let Some(after) = &hw_after {
                             self.remember_key(after.as_ref());
+                            self.choose_hardware(after.as_ref().map(|k| k.slot));
                         }
                         self.hello_after_save(rekeyed || hw_after.is_some());
                     }
@@ -4888,7 +4982,24 @@ impl Window {
         }
     }
 
+    /// Take over the last input a dialog of this window saw. When the idle time closed the
+    /// dialog, that is the input before it ran out, and the next tick locks.
+    fn count_input(&mut self) {
+        if let Some(at) = modal::touched() {
+            self.last = self.last.max(at);
+        }
+    }
+
     fn command(&mut self, id: usize) {
+        let before = modal::touched();
+        self.run_command(id);
+        if modal::touched() != before {
+            // The command opened a dialog.
+            self.count_input();
+        }
+    }
+
+    fn run_command(&mut self, id: usize) {
         if id == LOCK || id == CANCEL {
             self.lock();
             return;
@@ -5200,6 +5311,8 @@ impl Drop for Window {
         self.pending = None;
         self.wipe_pass();
         self.clipboard.clear(self.root, true);
+        self.wipe_details();
+        VIEWS.with_borrow_mut(|v| v.retain(|(w, _)| *w != self.root));
         HELD.with_borrow_mut(|open| open.remove(key(self.root)));
         // The last window going away is the app closing: its database stays in the reopen list.
         if HELD.with_borrow(|open| open.count()) > 0 && !SHUTTING_DOWN.get() {
@@ -5577,7 +5690,7 @@ mod tests {
         // It stays over a resize, and goes after a while.
         w.layout();
         assert!(detail_text(&w).contains("test-pin-1"));
-        if let Some(shown) = w.shown.borrow_mut().as_mut() {
+        if let Some(shown) = w.view.shown.borrow_mut().as_mut() {
             shown.since = Instant::now().checked_sub(REVEAL).ok_or("clock")?;
         }
         w.tick();
@@ -5592,26 +5705,27 @@ mod tests {
         w.command(SHOW);
         assert!(detail_text(&w).contains("test-"));
         choose(&mut w, other);
-        assert!(w.shown.borrow().is_none());
+        assert!(w.view.shown.borrow().is_none());
         choose(&mut w, mine);
         assert!(!detail_text(&w).contains("test-"));
         w.command(SHOW);
         w.command(EDIT);
-        assert!(w.shown.borrow().is_none() && !item(&w, SHOW).0);
+        assert!(w.view.shown.borrow().is_none() && !item(&w, SHOW).0);
         w.command(SHOW);
-        assert!(w.shown.borrow().is_none(), "the editor is open");
+        assert!(w.view.shown.borrow().is_none(), "the editor is open");
         w.command(DISCARD);
         w.command(SHOW);
-        assert!(w.shown.borrow().is_some());
+        assert!(w.view.shown.borrow().is_some());
         // SAFETY: this test's own window, which never takes the focus.
         unsafe { ShowWindow(w.root, SW_SHOWMINNOACTIVE) };
-        w.layout();
-        assert!(w.shown.borrow().is_none());
+        // At once, also when the window is not to lock then.
+        assert!(!detail_text(&w).contains("test-"));
+        assert!(w.view.shown.borrow().is_none());
         // SAFETY: as above.
         unsafe { ShowWindow(w.root, SW_HIDE) };
         w.layout();
         w.command(SHOW);
-        assert!(w.shown.borrow().is_some());
+        assert!(w.view.shown.borrow().is_some());
         w.lock();
         assert_locked(&w);
         assert!(!item(&w, SHOW).0 && !item(&w, COPY_SITE).0);
@@ -6122,6 +6236,222 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn native_every_button_and_menu_item_does_something() -> Result<(), Failed> {
+        fn menu_ids(menu: HMENU, ids: &mut Vec<usize>) {
+            // SAFETY: queries of a menu of this thread.
+            unsafe {
+                for at in 0..GetMenuItemCount(menu) {
+                    let sub = GetSubMenu(menu, at);
+                    if !sub.is_null() {
+                        menu_ids(sub, ids);
+                    } else if GetMenuState(menu, at as u32, MF_BYPOSITION) & MF_SEPARATOR == 0 {
+                        ids.push(GetMenuItemID(menu, at) as usize);
+                    }
+                }
+            }
+        }
+        edition::with_edition(true, || {
+            let w = Window::create().ok_or("no Windows desktop")?;
+            let mut sent = Vec::new();
+            // SAFETY: queries of this window's menu and children.
+            unsafe {
+                menu_ids(GetMenu(w.root), &mut sent);
+                assert!(sent.contains(&STORE_GUIDE) && sent.contains(&UNDO) && sent.contains(&SORT_REVERSED));
+                let mut sent: Vec<(usize, HWND)> = sent.into_iter().map(|id| (id, null_mut())).collect();
+                let menus = sent.len();
+                let mut child = GetWindow(w.root, GW_CHILD);
+                while !child.is_null() {
+                    let mut class = [0u16; 32];
+                    let got = GetClassNameW(child, class.as_mut_ptr(), class.len() as i32);
+                    let class = String::from_utf16_lossy(class.get(..got as usize).unwrap_or(&[]));
+                    if class.eq_ignore_ascii_case("BUTTON") {
+                        sent.push((GetDlgCtrlID(child) as usize, child));
+                    }
+                    child = GetWindow(child, GW_HWNDNEXT);
+                }
+                assert!(sent.len() > menus + 30, "the buttons were found");
+                for (id, control) in sent {
+                    QUEUE.with_borrow_mut(VecDeque::clear);
+                    SendMessageW(w.root, WM_COMMAND, id, control as isize);
+                    let queued = QUEUE.with_borrow_mut(VecDeque::pop_front).map(|e| e.action);
+                    assert!(
+                        match queued {
+                            Some(Action::Command(got)) => got == id,
+                            Some(Action::Close) => id == CLOSE_WINDOW,
+                            _ => false,
+                        },
+                        "button or menu item {id} does nothing"
+                    );
+                }
+            }
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn native_a_dialog_the_idle_time_closed_does_not_put_the_lock_off() -> Result<(), Failed> {
+        const SHORT: Duration = Duration::from_millis(700);
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "idle.kdbx")?;
+        wait(&mut w)?;
+        let entry = add_entry(&mut w, &[("Title", "Idle", false)])?;
+        std::thread::sleep(Duration::from_millis(1100));
+        w.command(EDIT);
+        type_field(&w, 1, "someone")?;
+        w.command(SAVE);
+        wait(&mut w)?;
+        w.groups.message(LB_SETCURSEL, FIRST_GROUP, 0);
+        w.command(GROUP);
+        for id in [
+            NEW_DB, SETTINGS, GENERATOR, DATABASE, NEW_GROUP, CODE_SETUP, HISTORY,
+        ] {
+            let row = w.rows.iter().position(|r| r.id == entry).ok_or("entry")?;
+            w.entries.message(LB_SETCURSEL, row, 0);
+            w.command(ENTRY);
+            session::SHORT_IDLE.set(Some(SHORT));
+            modal::touch();
+            w.last = Instant::now();
+            let started = Instant::now();
+            // Nobody answers it.
+            w.command(id);
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "one dialog, not the next too: {id}"
+            );
+            assert!(started.elapsed() >= SHORT, "{id} opened a dialog");
+            assert!(
+                session::expired(w.last, Instant::now(), SHORT),
+                "{id} counts as input"
+            );
+            // As the main loop does after the lock.
+            session::SHORT_IDLE.set(None);
+            modal::clear();
+        }
+        // The tick that waited behind the dialog locks.
+        session::SHORT_IDLE.set(Some(SHORT));
+        w.last = Instant::now();
+        w.command(NEW_GROUP);
+        let mut windows = vec![w];
+        assert!(step(&mut windows));
+        session::SHORT_IDLE.set(None);
+        let mut w = windows.pop().ok_or("window")?;
+        assert_locked(&w);
+        assert!(!modal::lock_requested());
+        // An answered dialog is input.
+        let before = Instant::now()
+            .checked_sub(Duration::from_secs(60))
+            .ok_or("clock")?;
+        w.last = before;
+        let driver = drive("New database", |dialog| {
+            // SAFETY: a message to a dialog of this process.
+            unsafe { PostMessageW(dialog, WM_COMMAND, IDCANCEL as usize, 0) };
+        });
+        w.command(NEW_DB);
+        assert!(driver.join().unwrap_or(false));
+        assert!(w.last.elapsed() < Duration::from_secs(30));
+        Ok(())
+    }
+
+    #[test]
+    fn native_shown_values_and_copies_go_on_time_behind_an_open_dialog() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut windows = Vec::new();
+        for name in ["behind-a.kdbx", "behind-b.kdbx"] {
+            let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", name)?;
+            wait(&mut w)?;
+            add_entry(
+                &mut w,
+                &[("Title", "Behind", false), ("Password", "test-behind", true)],
+            )?;
+            w.command(SHOW);
+            assert!(detail_text(&w).contains("test-behind"));
+            windows.push(w);
+        }
+        let first = windows.first_mut().ok_or("window")?;
+        first.command(PASSWORD);
+        assert!(first.clipboard.holds() && clipboard::tests::waits());
+        for w in &windows {
+            if let Some(shown) = w.view.shown.borrow_mut().as_mut() {
+                shown.since = Instant::now().checked_sub(REVEAL).ok_or("clock")?;
+            }
+        }
+        clipboard::tests::age_last();
+        let lists: Vec<isize> = windows.iter().map(|w| w.details.0 as isize).collect();
+        let driver = drive("Behind this box", move |dialog| {
+            let hidden = || {
+                lists
+                    .iter()
+                    .all(|list| !list_text(Control(*list as HWND)).contains("test-behind"))
+            };
+            let start = Instant::now();
+            while !hidden() && start.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            // Also some time for the clipboard, which another program may hold for a moment.
+            std::thread::sleep(Duration::from_millis(1000));
+            let done = hidden();
+            // SAFETY: a message to a dialog of this process.
+            unsafe { PostMessageW(dialog, WM_CLOSE, 0, 0) };
+            assert!(done);
+        });
+        let first = windows.first().ok_or("window")?;
+        modal::message_box(first.root, w!("Wait"), w!("Behind this box"), MB_OK, IDOK);
+        assert!(driver.join().unwrap_or(false), "hidden while the box was open");
+        assert!(!clipboard::tests::waits());
+        assert!(windows.iter().all(|w| w.view.shown.borrow().is_none()));
+        assert!(step(&mut windows));
+        for w in &mut windows {
+            assert!(w.vault.is_some() && !w.view.hidden.get());
+            assert_eq!(
+                w.show.input().as_deref().map(String::as_str),
+                Some("Show password")
+            );
+            // The same line is still chosen, and it can be shown again.
+            w.command(SHOW);
+            assert!(detail_text(w).contains("Password: test-behind"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn native_the_key_file_in_use_is_known_after_an_unlock_and_a_key_change() -> Result<(), Failed> {
+        use newdb::KeyFileInUse;
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "keyfile.kdbx")?;
+        wait(&mut w)?;
+        assert_eq!(w.key_in_file, KeyFileInUse::None);
+        let file = dir.0.join("in-use.keyx");
+        let request = |key| newdb::KeyRequest {
+            password: Some(SecretBytes::new(b"made-up".to_vec())),
+            key,
+        };
+        w.change_key(
+            request(newdb::KeyChoice::Create(file.clone())),
+            newdb::HwPlan::Nothing,
+            false,
+        )?;
+        wait(&mut w)?;
+        let used = KeyFileInUse::File(file.clone());
+        assert_eq!(w.key_in_file, used);
+        w.lock();
+        // Chosen or taken away on the unlock screen, it is known again only by an unlock.
+        w.pass.set("made-up");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert!(w.vault.is_some());
+        assert_eq!(w.key_in_file, used);
+        w.change_key(request(newdb::KeyChoice::None), newdb::HwPlan::Nothing, false)?;
+        wait(&mut w)?;
+        assert_eq!(w.key_in_file, KeyFileInUse::None);
+        w.lock();
+        let other = dir.0.join("other.kdbx");
+        std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), &other)?;
+        w.choose_path(other, false);
+        assert_eq!(w.key_in_file, KeyFileInUse::Unknown);
+        Ok(())
+    }
+
     fn has_store_item(window: &Window) -> bool {
         // SAFETY: the window and its menu belong to this thread.
         unsafe {
@@ -6280,7 +6610,7 @@ mod tests {
         assert!(window.vault.is_none() && window.editing.is_none() && window.identity.is_none());
         assert!(window.rows.is_empty() && window.folders.is_empty() && window.tag_lines.is_empty());
         assert!(window.details.message(LB_GETCOUNT, 0, 0) == 0);
-        assert!(window.shown.borrow().is_none() && window.detail_rows.borrow().is_empty());
+        assert!(window.view.shown.borrow().is_none() && window.view.rows.borrow().is_empty());
         for control in window
             .fields
             .iter()
@@ -8463,6 +8793,25 @@ mod tests {
         assert_eq!(answer, IDNO, "closed as No, the safe answer");
         assert!(driver.join().unwrap_or(false));
         modal::clear();
+        // A box with only an OK button closes too.
+        let root = window.root as isize;
+        let driver = drive("Lock test note", move |dialog| {
+            // SAFETY: messages to windows of this process, and a query of one.
+            unsafe {
+                SendMessageW(root as HWND, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as usize, 0);
+                let start = Instant::now();
+                while IsWindow(dialog) != 0 && start.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                let closed = IsWindow(dialog) == 0;
+                PostMessageW(dialog, WM_CLOSE, 0, 0);
+                assert!(closed, "the box stayed open");
+            }
+        });
+        let answer = modal::message_box(window.root, w!("Note"), w!("Lock test note"), MB_OK, IDOK);
+        assert!(driver.join().unwrap_or(false));
+        assert_eq!(answer, IDOK);
+        modal::clear();
         QUEUE.with_borrow_mut(VecDeque::clear);
     }
 
@@ -8876,6 +9225,48 @@ mod tests {
         window.command(UNLOCK);
         wait(&mut window)?;
         assert!(window.vault.is_some());
+        hwkey::set_test_bus(None);
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_lock_during_the_save_that_adds_a_key_leaves_the_unlock_screen_right() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let bus = Fake::one();
+        hwkey::set_test_bus(Some(bus.clone()));
+        let path = dir.0.join("slot.kdbx");
+        std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), &path)?;
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        w.backups = Some(dir.0.join("backups"));
+        w.choose_path(path.clone(), false);
+        w.pass.set("demopass");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        let key = hwkey::Key::open(bus.as_ref(), "fake-0", 1)?;
+        let request = newdb::KeyRequest {
+            password: Some(SecretBytes::new(b"made-up".to_vec())),
+            key: newdb::KeyChoice::None,
+        };
+        w.change_key(request, newdb::HwPlan::Add(key), false)?;
+        // The save is done, but its result comes after the lock.
+        let done = w.writing.take().ok_or("no save")?.recv()?;
+        let (tx, rx) = mpsc::channel();
+        w.writing = Some(rx);
+        w.lock();
+        assert_locked(&w);
+        assert!(w.writing.is_some());
+        tx.send(done).map_err(|_| "closed")?;
+        wait(&mut w)?;
+        assert!(status_has(&w, "Master key changed."), "{}", status(&w));
+        assert_eq!(settings::current().hardware_key_slot(&path), Some(1));
+        assert!(w.hw_check.checked() && w.hw_slot.choice() == Some(hwkey::index_of(1)));
+        assert!(w.hw_after.is_none());
+        // The screen is ready for the new key.
+        w.pass.set("made-up");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert!(w.vault.is_some() && w.key_device.is_some());
+        w.lock();
         hwkey::set_test_bus(None);
         Ok(())
     }

@@ -15,7 +15,17 @@ pub const CLIPBOARD: Duration = Duration::from_secs(30);
 
 /// How long without input before locking, now; `None` is an explicit "never".
 pub fn idle() -> Option<Duration> {
+    #[cfg(test)]
+    if let Some(short) = SHORT_IDLE.get() {
+        return Some(short);
+    }
     idle_for(&super::settings::current())
+}
+
+// Test hook: an idle time of less than a minute, for this thread.
+#[cfg(test)]
+thread_local! {
+    pub static SHORT_IDLE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 pub fn idle_for(settings: &super::settings::Settings) -> Option<Duration> {

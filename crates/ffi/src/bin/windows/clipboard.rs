@@ -1,6 +1,7 @@
 //! Scope every write to an open clipboard. Publish the exclusion, history and
 //! cloud formats before the text, and never clear a subsequent copy from another program.
 use super::session::{self, expired};
+use std::cell::Cell;
 use std::time::Instant;
 use windows_sys::Win32::{
     Foundation::*,
@@ -64,6 +65,32 @@ fn publish(format: u32, words: &[u16]) -> bool {
     }
 }
 
+thread_local! {
+    /// The last copy of any window: its owner, sequence number and time. A window's own timer
+    /// waits while a dialog or menu is open; `expire` does not.
+    static LAST: Cell<Option<(HWND, u32, Instant)>> = const { Cell::new(None) };
+}
+
+/// Empty the clipboard if it still holds copy `number` of `owner`. `false`: try again later.
+fn empty(owner: HWND, number: u32) -> bool {
+    let Some(_guard) = Open::acquire(owner) else {
+        return false;
+    };
+    // SAFETY: the clipboard is open (`_guard`); these calls only read state or empty it.
+    unsafe { GetClipboardOwner() != owner || GetClipboardSequenceNumber() != number || EmptyClipboard() != 0 }
+}
+
+/// Clear the last copy once its time is up. Called for every timer message, also in the message
+/// loop of a dialog, a menu or a file dialog, where no window can be borrowed.
+pub fn expire() {
+    if let Some((owner, number, at)) = LAST.get()
+        && expired(at, Instant::now(), session::clipboard())
+        && empty(owner, number)
+    {
+        LAST.set(None);
+    }
+}
+
 /// What was copied last, and whether it may stay while no database is open.
 #[derive(Default)]
 pub struct Clipboard(Option<(u32, Instant)>, bool);
@@ -114,7 +141,9 @@ impl Clipboard {
                 EmptyClipboard();
                 return None;
             }
-            self.0 = Some((GetClipboardSequenceNumber(), Instant::now()));
+            let (number, now) = (GetClipboardSequenceNumber(), Instant::now());
+            self.0 = Some((number, now));
+            LAST.set(Some((owner, number, now)));
             self.1 = false;
         }
         Some(())
@@ -125,25 +154,30 @@ impl Clipboard {
         if !force && !expired(at, Instant::now(), session::clipboard()) {
             return;
         }
-        let Some(_guard) = Open::acquire(owner) else {
-            return;
-        };
-        // SAFETY: the clipboard is open (`_guard`); these calls only read state or empty it.
-        unsafe {
-            if GetClipboardOwner() != owner || GetClipboardSequenceNumber() != number || EmptyClipboard() != 0
-            {
-                self.0 = None;
-            }
+        if empty(owner, number) {
+            self.0 = None;
         }
     }
 }
 
 #[cfg(all(test, windows))]
-mod tests {
+pub mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
+
+    /// Make the last copy of this thread as old as its time limit.
+    pub fn age_last() {
+        if let Some((owner, number, at)) = LAST.get() {
+            LAST.set(at.checked_sub(session::clipboard()).map(|at| (owner, number, at)));
+        }
+    }
+
+    /// Whether a copy of this thread still waits to be cleared.
+    pub fn waits() -> bool {
+        LAST.get().is_some()
+    }
 
     /// A message-only window that owns the clipboard in the test (never shown).
     fn owner() -> HWND {
