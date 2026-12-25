@@ -11,8 +11,9 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 use zeroize::Zeroizing;
 
-/// AES-KDF rounds between two looks at the cancel token: about a millisecond of work.
-const AES_ROUNDS_PER_POLL: u64 = 1 << 16;
+/// AES-KDF rounds between two looks at the cancel token: well under a millisecond with AES
+/// in hardware, tens of milliseconds where it runs in software (Windows on ARM).
+const AES_ROUNDS_PER_POLL: u64 = 1 << 12;
 
 /// How often a caller waiting for Argon2 looks at the cancel token.
 const ARGON2_POLL: Duration = Duration::from_millis(50);
@@ -535,18 +536,17 @@ impl Kdf {
         match self {
             Kdf::Aes { seed, rounds } => {
                 let cipher = aes::Aes256::new(&(*seed).into());
-                let (lo, hi) = composite.split_at(16);
-                let mut a = Zeroizing::new([0u8; 16]);
-                let mut b = Zeroizing::new([0u8; 16]);
-                a.copy_from_slice(lo);
-                b.copy_from_slice(hi);
+                let mut halves = Zeroizing::new([aes::Block::default(); 2]);
+                for (half, part) in halves.iter_mut().zip(composite.as_chunks::<16>().0) {
+                    half.copy_from_slice(part);
+                }
                 let mut left = *rounds;
                 while left > 0 {
                     let n = left.min(AES_ROUNDS_PER_POLL);
                     for _ in 0..n {
-                        // Both halves are encrypted independently (ECB), `rounds` times.
-                        cipher.encrypt_block((&mut *a).into());
-                        cipher.encrypt_block((&mut *b).into());
+                        // Both halves are encrypted independently (ECB), `rounds` times;
+                        // together, because AES in software does two in the time of one.
+                        cipher.encrypt_blocks(halves.as_mut_slice());
                     }
                     left -= n;
                     if let Some(c) = cancel {
@@ -554,8 +554,9 @@ impl Kdf {
                     }
                 }
                 let mut h = Sha256::new();
-                h.update(*a);
-                h.update(*b);
+                for half in halves.iter() {
+                    h.update(half);
+                }
                 Ok(Zeroizing::new(h.finalize().into()))
             }
             Kdf::Argon2 {
