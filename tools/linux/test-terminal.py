@@ -298,13 +298,14 @@ def test_edit_fields():
         s.wait(b"Rename group", b"r")
         s.wait(b"Saved and verified", b"\x15Renamed\x13")
         s.wait(b"New entry", b"n")
-        s.wait(b"Saved and verified", b"Temporary\t\t\tprivate-test\tLine1\nLine2\x13")
+        s.wait(b"Saved and verified", b"Temporary\t\t\tprivate-test\tLine1\nLine2"
+               +paste+b"\rLine3\r\nLine4"+end+b"\x13")
         s.wait(b"Edit entry", b"e")
         s.wait(b"Saved and verified", b"\tUser\x13")
         def read():
             return cli("show", db, "Temporary", "--reveal", "--password-stdin", data=pw+b"\n")
         output = read()
-        check(b"private-test" in output and b"Line1\n\t\tLine2" in output and b"User" in output)
+        check(b"private-test" in output and b"Line1\n\t\tLine2\n\t\tLine3\n\t\tLine4" in output and b"User" in output)
         s.wait(b"remove value", b"e\t\t\t\x04")
         s.wait(b"Saved and verified", b"\x13")
         check(b"private-test" not in read())

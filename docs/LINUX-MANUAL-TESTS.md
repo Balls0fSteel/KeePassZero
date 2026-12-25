@@ -228,6 +228,8 @@ before resuming sync. [Expected behavior](LINUX.md#automatic-merging-and-onedriv
       verify expiry after 30 seconds and clearing on lock or quit. A newer
       clipboard item from another app must survive. With dummy data only,
       check clipboard-manager history separately and restore your settings.
+      Type in the search field and press **Ctrl+Delete** and **Ctrl+Z**: only its text
+      may change. In the list the same keys delete the entry and bring it back.
 - [ ] Check desktop lock, session switch, suspend, resume and five minutes of
       inactivity. Inspect the first visible frame and the desktop overview.
       No unlocked details or stale clipboard item should return.
@@ -309,7 +311,7 @@ SSH, GNU Screen and empty-root tests. These checks cover what remains.
       password alone. Compare a code across rollover. Reveal with **p/t**,
       check hiding, then lock with **Ctrl+L**. Check scrollback, your SSH
       client and multiplexer history. Never use a real secret for this test.
-- [ ] **Job control.** Edit notes with a multiline paste. Suspend with
+- [ ] **Job control.** Edit notes with a multiline paste and check its lines. Suspend with
       **Ctrl+Z**, resume with `fg` and confirm the first frame is locked.
       Check the draft in **Ctrl+R**. Repeat over your usual SSH connection.
       Lock before detaching, sleeping or switching sessions. Check the effect

@@ -37,6 +37,12 @@ impl Input {
         self.value.get(self.cursor..).unwrap_or_default()
     }
     pub fn insert(&mut self, text: &str, notes: bool) -> bool {
+        // Most terminals send the line ends of a paste as CR.
+        let lines = (notes && text.contains('\r')).then(|| {
+            let text = Zeroizing::new(text.replace("\r\n", "\n"));
+            Zeroizing::new(text.replace('\r', "\n"))
+        });
+        let text = lines.as_ref().map_or(text, |t| t.as_str());
         if self.value.len().saturating_add(text.len()) > 1024 * 1024
             || text.chars().any(|c| c.is_control() && !(notes && c == '\n'))
         {

@@ -35,7 +35,7 @@ fn encryption_failure_drops_the_editor_and_locks_the_vault() -> Result<(), &'sta
     assert!(a.form.as_ref().is_some_and(Form::dirty));
     a.page = Page::Waiting;
     a.job = Some(std::thread::spawn(|| {
-        Outcome::Save(Err(Failure::Lock(saving::ENCRYPT)))
+        Outcome::Save(Err(Failure::Lock(saving::ENCRYPT)), None)
     }));
     a.finish();
     assert!(a.page == Page::Login && a.reader.is_none() && a.form.is_none() && vault.is_locked());
@@ -491,5 +491,262 @@ fn locking_wipes_every_page_and_keeps_a_draft_of_a_form() -> Test {
     a.lock();
     a.finish();
     assert!(a.message == saving::DRAFT && a.form.is_none() && !a.failed);
+    Ok(())
+}
+
+/// Put `text` in line `at` of the open sheet.
+fn fill(a: &mut App, at: usize, text: &str) {
+    if let Some(sheet) = &mut a.sheet {
+        sheet.focus = at;
+    }
+    control(a, 'u');
+    a.input(None, Some(text));
+}
+
+/// Choose an option of line `at`, some steps to the right.
+fn turn(a: &mut App, at: usize, steps: usize) {
+    if let Some(sheet) = &mut a.sheet {
+        sheet.focus = at;
+        for _ in 0..steps {
+            sheet.turn(true);
+        }
+    }
+}
+
+fn unlock(a: &mut App, password: &str) -> bool {
+    a.lock();
+    a.input(None, Some(password));
+    a.unlock();
+    a.finish();
+    a.page == Page::Entries
+}
+
+/// Give the open database this password and a new key file.
+fn add_key_file(a: &mut App, password: &str, key: &Path) -> Test {
+    send(a, 'K');
+    fill(a, 0, password);
+    fill(a, 1, password);
+    turn(a, 2, 2);
+    fill(a, 3, key.to_str().ok_or("path")?);
+    press(a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm);
+    send(a, 'y');
+    a.finish();
+    Ok(())
+}
+
+#[test]
+fn a_failed_key_change_leaves_the_key_file_field_alone() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    // Another writer holds the folder, so the save is not confirmed and the app locks.
+    let folder = std::fs::read_dir(dir.0.join("state"))?.next().ok_or("folder")??;
+    let guard = std::fs::File::open(folder.path())?;
+    guard.try_lock()?;
+    add_key_file(&mut a, "second-pass", &dir.0.join("new.keyx"))?;
+    assert!(a.page == Page::Login && a.failed && a.login[1].value.is_empty());
+    drop(guard);
+    assert!(unlock(&mut a, "demopass"));
+    send(&mut a, 'f');
+    done(&mut a);
+    assert!(a.login[1].value.is_empty() && unlock(&mut a, "demopass"));
+    Ok(())
+}
+
+#[test]
+fn a_key_change_that_ends_after_the_lock_counts_for_its_own_database() -> Test {
+    for other in [false, true] {
+        let dir = TempDir::new();
+        let mut a = open(&dir, FAST, "demopass")?;
+        let key = dir.0.join("new.keyx");
+        send(&mut a, 'K');
+        fill(&mut a, 0, "second-pass");
+        fill(&mut a, 1, "second-pass");
+        turn(&mut a, 2, 2);
+        fill(&mut a, 3, key.to_str().ok_or("path")?);
+        press(&mut a, KeyCode::Enter);
+        send(&mut a, 'y');
+        a.lock();
+        if other {
+            a.login[0] = Input::from("another.kdbx");
+        }
+        a.finish();
+        assert!(a.page == Page::Login && a.login[1].value.is_empty() == other);
+        assert!(other || unlock(&mut a, "second-pass"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_password_keeps_the_key_file_unless_it_is_taken_away() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    add_key_file(&mut a, "second-pass", &dir.0.join("new.keyx"))?;
+    done(&mut a);
+    send(&mut a, 'K');
+    fill(&mut a, 0, "third-pass");
+    fill(&mut a, 1, "third-pass");
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && !frame(&a).contains("Stop using"));
+    send(&mut a, 'y');
+    done(&mut a);
+    let key = a.login[1].value.to_string();
+    assert!(!key.is_empty() && unlock(&mut a, "third-pass"));
+    a.login[1].clear();
+    assert!(!unlock(&mut a, "third-pass"));
+    a.login[1] = Input::from(&key);
+    assert!(unlock(&mut a, "third-pass"));
+
+    send(&mut a, 'K');
+    fill(&mut a, 0, "fourth-pass");
+    fill(&mut a, 1, "fourth-pass");
+    turn(&mut a, 2, 2);
+    press(&mut a, KeyCode::Enter);
+    let shown = frame(&a);
+    assert!(shown.contains("Stop using the key file?") && shown.contains("password alone opens"));
+    send(&mut a, 'n');
+    assert!(a.page == Page::Sheet && a.job.is_none());
+    press(&mut a, KeyCode::Enter);
+    send(&mut a, 'y');
+    done(&mut a);
+    assert!(a.login[1].value.is_empty() && unlock(&mut a, "fourth-pass"));
+    Ok(())
+}
+
+#[test]
+fn no_password_is_a_question() -> Test {
+    let dir = TempDir::new();
+    let db = dir.0.join("new.kdbx");
+    let mut a = App::new(dir.0.join("state"), "", "");
+    control(&mut a, 'n');
+    fill(&mut a, 0, db.to_str().ok_or("path")?);
+    turn(&mut a, 4, 2);
+    fill(&mut a, 5, dir.0.join("new.keyx").to_str().ok_or("path")?);
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && frame(&a).contains("Use no password?"));
+    send(&mut a, 'n');
+    assert!(a.page == Page::Sheet && a.job.is_none() && !db.exists());
+    press(&mut a, KeyCode::Enter);
+    send(&mut a, 'y');
+    a.finish();
+    assert!(a.page == Page::Entries && db.exists() && unlock(&mut a, ""));
+
+    // The same for a changed key. With a password there is no such question.
+    send(&mut a, 'K');
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && frame(&a).contains("Use no password?"));
+    send(&mut a, 'n');
+    fill(&mut a, 0, "some-pass");
+    fill(&mut a, 1, "some-pass");
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Confirm && !frame(&a).contains("Use no password?"));
+    a.lock();
+    assert!(a.question.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_paste_into_notes_takes_every_line_end() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'e');
+    if let Some(f) = &mut a.form {
+        f.focus = f.fields.iter().position(|x| x.name == "Notes").ok_or("notes")?;
+    }
+    control(&mut a, 'u');
+    a.input(None, Some("one\rtwo\r\nthree\nfour\r\rfive"));
+    let field = a.form.as_mut().and_then(Form::focused).ok_or("field")?;
+    assert!(*field.input.value == "one\ntwo\nthree\nfour\n\nfive" && a.message.is_empty());
+    // A line without line ends still refuses them.
+    if let Some(f) = &mut a.form {
+        f.focus = 0;
+    }
+    a.input(None, Some("one\rtwo"));
+    assert!(a.message.starts_with("Input rejected"));
+    Ok(())
+}
+
+/// Another program renames the only entry, and `a` starts to look at the file.
+fn change_outside(dir: &TempDir, a: &mut App, title: &str) -> Test {
+    let db = dir.0.join("db.kdbx");
+    let mut b = App::new(dir.0.join("other"), db.to_str().ok_or("path")?, "");
+    assert!(unlock(&mut b, "demopass"));
+    send(&mut b, 'e');
+    control(&mut b, 'u');
+    b.input(None, Some(title));
+    control(&mut b, 's');
+    done(&mut b);
+    let start = Instant::now();
+    while !a.poll_sync() {
+        assert!(start.elapsed() < Duration::from_secs(60), "no check");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_check_of_the_file_leaves_the_page_and_the_keys_alone() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, '/');
+    change_outside(&dir, &mut a, "outside one")?;
+    assert!(a.page == Page::Search && a.job.is_some());
+    for ch in "outside".chars() {
+        send(&mut a, ch);
+    }
+    assert!(*a.query.value == "outside");
+    a.finish();
+    assert!(a.page == Page::Search && *a.query.value == "outside" && a.hits.len() == 1);
+
+    // Esc is Back, not Lock, and what saves or needs a worker waits.
+    press(&mut a, KeyCode::Esc);
+    press(&mut a, KeyCode::Enter);
+    change_outside(&dir, &mut a, "outside two")?;
+    assert!(a.page == Page::Detail);
+    for ch in "eyfodmuUEiKSngrw".chars() {
+        send(&mut a, ch);
+        assert!(a.page == Page::Detail && a.message.contains("Try again"));
+        assert!(a.form.is_none() && a.sheet.is_none() && a.list.is_none());
+    }
+    press(&mut a, KeyCode::Esc);
+    assert!(a.page == Page::Entries && a.reader.is_some());
+    // A list opened meanwhile shows the new state.
+    send(&mut a, 'c');
+    assert!(a.page == Page::List && !frame(&a).contains("outside two"));
+    a.finish();
+    assert!(a.page == Page::List && frame(&a).contains("outside two"));
+    press(&mut a, KeyCode::Esc);
+    send(&mut a, 'e');
+    assert!(a.page == Page::Edit);
+    press(&mut a, KeyCode::Esc);
+
+    // Locking wins over a check that is still running.
+    change_outside(&dir, &mut a, "outside three")?;
+    a.lock();
+    a.finish();
+    assert!(a.page == Page::Login && a.reader.is_none() && a.message == "Locked");
+    Ok(())
+}
+
+#[test]
+fn a_check_that_loses_the_entry_closes_its_list() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    let db = dir.0.join("db.kdbx");
+    let mut b = App::new(dir.0.join("other"), db.to_str().ok_or("path")?, "");
+    assert!(unlock(&mut b, "demopass"));
+    press(&mut a, KeyCode::Enter);
+    send(&mut b, 'd');
+    send(&mut b, 'y');
+    done(&mut b);
+    let start = Instant::now();
+    while !a.poll_sync() {
+        assert!(start.elapsed() < Duration::from_secs(60), "no check");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    send(&mut a, 'h');
+    assert!(a.page == Page::List);
+    a.finish();
+    assert!(a.page == Page::Entries && a.list.is_none() && a.back == Page::Entries && a.hits.is_empty());
     Ok(())
 }

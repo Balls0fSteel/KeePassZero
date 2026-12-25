@@ -36,6 +36,7 @@ forced process stop, machine suspend or disconnected client.
   blank for a key-only file. **Ctrl+O** locks and returns to path entry.
 - **Ctrl+N** on the unlock page makes a new database with a password, a key
   file or both. It can also make the key file. It never replaces a file.
+  It asks before it leaves out the password.
 - **Tab** switches between groups and entries. Choose All entries, One-time
   codes, Favorites, Recycle bin or a single group. Move with arrows, **j/k**,
   **Home/End** or page keys. **/** searches titles, usernames, URLs, notes,
@@ -67,7 +68,8 @@ a subgroup and **r** renames the selected group. New items go into the selected
 group or the root when using a virtual list. **Tab** advances through title,
 username, URL, password, notes, tags, expiry date and custom fields. Separate
 tags with `;`. The expiry date is `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` in UTC,
-and empty means never. **Ctrl+J** inserts a newline in notes. **Ctrl+G**
+and empty means never. **Ctrl+J** inserts a newline in notes, and a
+paste keeps its lines. **Ctrl+G**
 opens the password generator for the password or a protected field. **Ctrl+N**
 adds a custom field and **Ctrl+T** switches its protection.
 Existing protected values are never prefilled. Leave their inputs empty to
@@ -92,7 +94,7 @@ deletes, replaces or writes an unencrypted file asks first.
 | **i** | Import CSV, Bitwarden JSON or 1Password 1PUX, after a summary |
 | **X** | Export CSV (not encrypted) to a new file |
 | **S** | Name, recycle bin, history limits, cipher and key derivation |
-| **K** | Change the master key, also with a new key file |
+| **K** | Change the master key. The key file in use stays unless you choose another one, or none after a question |
 
 A recovery copy is read-only, so keys that change it are refused.
 
@@ -102,7 +104,8 @@ the previous file and verifies the replacement. Compatible external entry
 changes can merge during save. If the file changed incompatibly, inspect the
 pending copy. [Automatic merging](LINUX.md#automatic-merging-and-onedrive)
 watches for late replacements and recognized Nextcloud and OneDrive conflict
-copies while browsing. After lock
+copies while browsing. During such a check you can go on reading and searching.
+What changes the database has to wait a moment. After lock
 or quit it reconciles the encrypted checkpoint on the next unlock. A merge
 may update the primary at unlock. Locking
 or exiting with a dirty form attempts an encrypted draft. A submitted save

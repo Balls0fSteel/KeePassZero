@@ -1094,8 +1094,8 @@ impl Desktop {
             if let Some(ui) = weak.upgrade() {
                 if let Some(lib) = session.upgrade().filter(|l| !l.reader.vault.is_locked()) {
                     lib.status.set_text(message);
-                } else if ui.library.borrow().is_none() && ui.pending.borrow().is_none() {
-                    ui.notify_locked(message);
+                } else {
+                    ui.report(message);
                 }
             }
         });

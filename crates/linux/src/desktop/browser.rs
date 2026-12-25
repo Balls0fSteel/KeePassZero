@@ -299,21 +299,22 @@ impl Desktop {
         // Nobody can be asked for a touch any more.
         let keyed = saving::keyed(vault);
         let job = gio::spawn_blocking(move || match write {
-            Some(write) if keyed => write.draft().map_or(saving::LOST, |_| saving::DRAFT),
+            Some(write) if keyed => Err(write.draft().map_or(saving::LOST, |_| saving::DRAFT)),
             write => match write.map(Write::commit) {
-                Some(Ok(saved)) => saved.message,
-                Some(Err(Failure::Lock(text))) => text,
-                Some(Err(Failure::Retry(_))) | None => saving::LOST,
+                Some(Ok(saved)) => Ok(saved.message),
+                Some(Err(Failure::Lock(text))) => Err(text),
+                Some(Err(Failure::Retry(_))) | None => Err(saving::LOST),
             },
         });
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let message = job.await.unwrap_or(saving::KEPT);
+            let result = job.await.unwrap_or(Err(saving::KEPT));
             drop(guard);
-            if let Some(ui) = weak.upgrade()
-                && ui.library.borrow().is_none()
-            {
-                ui.notify_locked(message);
+            let Some(ui) = weak.upgrade() else { return };
+            match result {
+                Ok(text) if ui.library.borrow().is_none() => ui.notify_locked(text),
+                Ok(_) => {}
+                Err(text) => ui.report(text),
             }
         });
     }

@@ -35,7 +35,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - **New Database…** makes one with a password, a key file or both. It can write a
   passphrase and the key file for you, and protect it with a [hardware key](#hardware-key).
   A KeePass database cannot be the key file of a new master key, because every save changes it.
-- **New Window** in the main menu opens another database beside this one. One database opens in one window only.
+- **New Window** in the main menu opens another database beside this one. One database opens in one window only,
+  also when you reach it through a link.
 - Minimizing a window does not lock it. Use **Ctrl+L**, or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
@@ -51,7 +52,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - Use the copy button beside a field, or the shortcuts. **Ctrl+?** lists them all. Passwords
   and protected fields stay masked until you show them. Time-based codes
   update every second. Clipboard clearing only applies
-  while the app owns the copied item. Clipboard history tools may retain copies.
+  while the app owns the copied item. A save does not shorten the time, a lock clears at once.
+  Clipboard history tools may retain copies.
 - **Ctrl+L** locks. The app also locks when it was not used for a while and
   listens for GTK screensaver and system login manager events.
   Desktop support varies. Lock manually before leaving. The file selection
@@ -74,8 +76,9 @@ selected group. The menus beside an entry and below the groups move, duplicate, 
 The editor holds the standard fields, tags, expiry and custom fields. Passwords and other protected
 fields start blank. Leave these untouched to keep their values, type a replacement or explicitly
 select **Clear existing value**. **Generate…** makes a password or passphrase and shows its
-strength. **Ctrl+G** opens the generator alone. **Delete** moves an entry to the
-recycle bin at once, and **Undo** brings it back. The app asks first when the deletion is for good.
+strength. **Ctrl+G** opens the generator alone. **Delete** (**Ctrl+Delete**) moves an entry
+to the recycle bin at once, and **Undo** (**Ctrl+Z**) brings it back. While you type in the search
+field these keys edit its text instead. The app asks first when the deletion is for good.
 
 An entry's menu also has:
 
@@ -93,7 +96,7 @@ The main menu has:
   **Export Passwords…** writes an unencrypted CSV file. Delete it when you are done.
 - **Merge Another File…**: bring in the changes of another copy of this database that has the same master key.
 - **Database Settings…**: name, history limits, recycle bin, cipher and key derivation.
-  **Change Master Key…**: password, key file and hardware key.
+  **Change Master Key…**: password, key file and hardware key. It asks before the password or the key file goes.
 
 **Ctrl+S** or **Save** submits one editor. Saving a 3.1 file requires explicit
 approval for conversion to 4.1. The previous format remains in the backup.

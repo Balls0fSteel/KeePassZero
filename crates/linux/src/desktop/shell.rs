@@ -354,21 +354,21 @@ impl Desktop {
                 }
             }
             // Lock, close or switching files always wins over a late result.
-            if ui.library.borrow().is_none() {
-                ui.notify_locked(match &result {
-                    Ok(saved) => saved.message,
-                    Err(Failure::Lock(text)) => text,
-                    Err(Failure::Retry(_)) if kept.is_some() => saving::DRAFT,
-                    Err(Failure::Retry(_)) => saving::LOST,
-                });
-                return;
-            }
-            let (Some(old), Some(win)) = (source.upgrade(), ui.window.upgrade()) else {
+            let now = ui.library.borrow().clone();
+            let old = source
+                .upgrade()
+                .filter(|old| now.as_ref().is_some_and(|l| Rc::ptr_eq(l, old)));
+            let Some(old) = old else {
+                match &result {
+                    Ok(saved) if now.is_none() => ui.notify_locked(saved.message),
+                    Ok(_) => {}
+                    Err(Failure::Lock(text)) => ui.report(text),
+                    Err(Failure::Retry(_)) if kept.is_some() => ui.report(saving::DRAFT),
+                    Err(Failure::Retry(_)) => ui.report(saving::LOST),
+                }
                 return;
             };
-            if !ui.library.borrow().as_ref().is_some_and(|l| Rc::ptr_eq(l, &old)) {
-                return;
-            }
+            let Some(win) = ui.window.upgrade() else { return };
             if let Some(copy) = kept {
                 // The change is still here to be tried again.
                 let _ = std::fs::remove_file(copy);
@@ -379,9 +379,10 @@ impl Desktop {
             match result {
                 Ok(saved) => {
                     ui.mark_stale(&old, &saved.reader);
-                    old.clear();
+                    let copied = old.retire();
                     let new = Library::show(&ui, &win, saved.reader, false);
                     new.restore_selection(&old);
+                    new.keep_copied(copied);
                     if let Some(id) = saved.selected {
                         new.reveal_entry(&id);
                     }
@@ -423,5 +424,160 @@ impl Desktop {
                 other.status.set_text("Changed elsewhere. Close to keep a draft.");
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::saving::tests::{Scratch, read};
+    use newdb::tests::shows;
+    use passgen::tests::{session, unlock, until};
+
+    /// Put this database in the window, as an unlock that ends now does.
+    fn put(ui: &Rc<Desktop>, path: &Path) -> std::result::Result<(), &'static str> {
+        let win = ui.window.upgrade().ok_or("no window")?;
+        ui.library
+            .replace(Some(Library::show(ui, &win, read(path)?, false)));
+        Ok(())
+    }
+
+    fn status(ui: &Desktop) -> String {
+        let lib = ui.library.borrow();
+        lib.as_ref()
+            .map(|l| l.status.text().to_string())
+            .unwrap_or_default()
+    }
+
+    /// A save that fails after the lock is told wherever the user is by then.
+    fn late_failures(app: &gtk::Application) -> std::result::Result<(), &'static str> {
+        let (s, ui) = session(app)?;
+        let win = ui.window.upgrade().ok_or("no window")?;
+        let id = || {
+            let lib = ui.library.borrow().clone().ok_or("no library")?;
+            lib.row().map(|r| r.id).ok_or("no entry")
+        };
+        let folder = std::fs::read_dir(&s.root)
+            .ok()
+            .and_then(|mut d| d.next()?.ok())
+            .ok_or("no state")?;
+        let hold = std::fs::File::open(folder.path()).map_err(|_| "no folder")?;
+        hold.try_lock().map_err(|_| "busy")?;
+        ui.change(Change::Duplicate(id()?));
+        ui.lock();
+        put(&ui, &s.db)?;
+        until(|| !ui.busy.get());
+        assert!(status(&ui) == saving::KEPT);
+        drop(hold);
+        // A save that worked is no news there.
+        ui.change(Change::Duplicate(id()?));
+        ui.lock();
+        put(&ui, &s.db)?;
+        until(|| !ui.busy.get());
+        assert!(!status(&ui).starts_with("Saved"));
+        ui.lock();
+        // During an unlock it waits for the page that follows, whichever that is.
+        let start = |password: &[u8]| {
+            ui.unlock(s.db.clone(), SecretBytes::new(password.to_vec()));
+            ui.report(saving::LOST);
+            until(|| ui.pending.borrow().is_none());
+        };
+        start(b"wrong");
+        assert!(ui.library.borrow().is_none() && shows(&win, saving::LOST));
+        start(b"demopass");
+        assert!(status(&ui) == saving::LOST && ui.late.take().is_none());
+        // The Recover page has no line for it.
+        ui.recover();
+        ui.report(saving::LOST);
+        ui.lock();
+        assert!(shows(&win, saving::LOST));
+        win.close();
+        Ok(())
+    }
+
+    fn one_window_per_database(app: &gtk::Application) -> std::result::Result<(), &'static str> {
+        const OTHER: &str = "already open in another window";
+        let s = Scratch::new()?;
+        let link = s.db.with_file_name("link.kdbx");
+        std::os::unix::fs::symlink(&s.db, &link).map_err(|_| "no link")?;
+        let window = || Desktop::with_root(app, Some(s.db.clone()), s.root.clone(), None);
+        let (first, second) = (window(), window());
+        let win = second.window.upgrade().ok_or("no window")?;
+        let refused = |path: &Path| {
+            second.unlock(path.into(), SecretBytes::new(b"demopass".to_vec()));
+            let refused = second.pending.borrow().is_none() && shows(&win, OTHER);
+            second.lock();
+            refused
+        };
+        // Both unlock at the same time.
+        first.unlock(link.clone(), SecretBytes::new(b"demopass".to_vec()));
+        assert!(refused(&s.db) && refused(&link));
+        until(|| first.pending.borrow().is_none());
+        assert!(first.library.borrow().is_some() && refused(&s.db) && refused(&link));
+        // A save puts a new file in the place of the old one.
+        let id = first
+            .library
+            .borrow()
+            .as_ref()
+            .and_then(|l| l.row())
+            .ok_or("no entry")?
+            .id;
+        first.change(Change::Duplicate(id));
+        until(|| !first.busy.get());
+        assert!(status(&first).starts_with("Saved") && refused(&s.db) && refused(&link));
+        first.lock();
+        // The other window got there while this one was unlocking.
+        second.unlock(s.db.clone(), SecretBytes::new(b"demopass".to_vec()));
+        put(&first, &s.db)?;
+        until(|| second.pending.borrow().is_none());
+        assert!(second.library.borrow().is_none() && shows(&win, OTHER));
+        first.lock();
+        unlock(&second)?;
+        win.close();
+        first.window.upgrade().ok_or("no window")?.close();
+        Ok(())
+    }
+
+    fn a_copy_outlives_a_save(app: &gtk::Application) -> std::result::Result<(), &'static str> {
+        let (s, ui) = session(app)?;
+        let win = ui.window.upgrade().ok_or("no window")?;
+        let clipboard = win.clipboard();
+        let lib = || ui.library.borrow().clone().ok_or("no library");
+        assert!(lib()?.copy_field("Password") && clipboard.is_local());
+        let copied = clipboard.content();
+        let old = lib()?;
+        ui.change(Change::Duplicate(old.row().ok_or("no entry")?.id));
+        until(|| !ui.busy.get());
+        assert!(!Rc::ptr_eq(&old, &lib()?) && old.reader.vault.is_locked());
+        assert!(copied.is_some() && clipboard.content() == copied);
+        // The same with a change from outside.
+        let baseline = read(&crate::reader::tests::fixture(crate::reader::tests::FAST))?;
+        let old = lib()?;
+        std::fs::write(&s.db, s.branch(&baseline, "from outside")?).map_err(|_| "write")?;
+        until(|| lib().is_ok_and(|l| !Rc::ptr_eq(&old, &l)));
+        assert!(clipboard.content() == copied);
+        // The time runs from the copy, and its end does not wipe what is said meanwhile.
+        ui.say("something else");
+        lib()?.age_copy(Duration::from_secs(30));
+        lib()?.tick();
+        assert!(clipboard.content().is_none() && status(&ui) == "something else");
+        // The X server tells of the cleared clipboard a moment later.
+        let start = Instant::now();
+        until(|| start.elapsed() > Duration::from_millis(300));
+        // A lock still clears at once.
+        assert!(lib()?.copy_field("Password"));
+        ui.change(Change::Duplicate(lib()?.row().ok_or("no entry")?.id));
+        until(|| !ui.busy.get());
+        assert!(clipboard.content().is_some());
+        ui.lock();
+        assert!(clipboard.content().is_none());
+        win.close();
+        Ok(())
+    }
+
+    pub(in crate::desktop) fn exercise(app: &gtk::Application) -> std::result::Result<(), &'static str> {
+        late_failures(app)?;
+        one_window_per_database(app)?;
+        a_copy_outlives_a_save(app)
     }
 }

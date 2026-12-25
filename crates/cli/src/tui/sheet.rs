@@ -58,6 +58,20 @@ const EXISTS: &str = "That file already exists. Choose a new name.";
 const LOST_KEY: &str =
     "Nobody, including KeePassZero, can open the database if the password or the key file is lost.";
 
+const NO_PASSWORD: [&str; 2] = [
+    "Use no password?",
+    "Anyone who gets the key file and the database can open it.",
+];
+
+/// A new database, already checked.
+pub(super) struct New {
+    path: PathBuf,
+    name: String,
+    key: keys::KeyRequest,
+    /// The path and key file for the unlock form.
+    login: [String; 2],
+}
+
 fn text(name: &'static str, value: &str, hint: &'static str) -> (&'static str, Cell) {
     let input = Input::from(value);
     (
@@ -88,7 +102,8 @@ fn yes(name: &'static str, on: bool) -> (&'static str, Cell) {
 }
 
 impl Sheet {
-    pub fn new(kind: Kind, generator: &passgen::Settings) -> Self {
+    /// `key`: the key file of the open database, or blank.
+    pub fn new(kind: Kind, generator: &passgen::Settings, key: &str) -> Self {
         let mut notes: Vec<String> = Vec::new();
         let rows = match &kind {
             Kind::FieldName => vec![text("Field name", "", ""), yes("Protected", false)],
@@ -145,8 +160,8 @@ impl Sheet {
                 vec![
                     secret("New password"),
                     secret("Repeat"),
-                    choice("Key file", KEY_FILE, 0),
-                    text("Key file path", "", " Only with a key file"),
+                    choice("Key file", KEY_FILE, usize::from(!key.is_empty())),
+                    text("Key file path", key, " Only with a key file"),
                 ]
             }
             Kind::Create => {
@@ -322,8 +337,24 @@ fn create(
 
 impl App {
     pub(super) fn open_sheet(&mut self, kind: Kind) {
-        self.sheet = Some(Sheet::new(kind, &self.generator));
+        let key = self.login.get(1).map_or("", |k| k.value.as_str());
+        self.sheet = Some(Sheet::new(kind, &self.generator, key));
         self.go(Page::Sheet);
+    }
+
+    pub(super) fn create(&mut self, new: New) {
+        let New {
+            path,
+            name,
+            key,
+            login,
+        } = new;
+        let token = Arc::new(CancelToken::new());
+        self.cancel = Some(token.clone());
+        let root = self.root.clone();
+        self.work("Creating and verifying...", move || {
+            Outcome::Open(create(&path, name, key, &root, token), Some(login))
+        });
     }
 
     pub(super) fn close_sheet(&mut self) {
@@ -392,20 +423,32 @@ impl App {
                     shown(&path)?,
                     key.key.path().map(|p| shown(&p)).transpose()?.unwrap_or_default(),
                 ];
-                let token = Arc::new(CancelToken::new());
-                self.cancel = Some(token.clone());
-                let root = self.root.clone();
-                self.work("Creating and verifying...", move || {
-                    Outcome::Open(create(&path, name, key, &root, token), Some(login))
-                });
+                let ask = key.password.is_none();
+                let new = New {
+                    path,
+                    name,
+                    key,
+                    login,
+                };
+                if ask {
+                    self.ask(NO_PASSWORD, Then::Create(Box::new(new)));
+                } else {
+                    self.create(new);
+                }
             }
             Kind::Key => {
                 let r = self.reader.as_ref().ok_or("")?;
                 let request = sheet.key("New password", Some(&r.source.path))?;
-                let mut lines = vec![
-                    "Change the master key?",
-                    "Backups and Recover copies made until now still open with the old one.",
-                ];
+                let mut lines = vec!["Change the master key?"];
+                if request.password.is_none() {
+                    lines.extend(NO_PASSWORD);
+                }
+                let used = self.login.get(1).is_some_and(|k| !k.value.is_empty());
+                if used && request.key == keys::KeyChoice::None {
+                    lines.push("Stop using the key file?");
+                    lines.push("Afterwards the new password alone opens the database.");
+                }
+                lines.push("Backups and Recover copies made until now still open with the old one.");
                 lines.extend(self.upgrade_lines());
                 self.ask(lines, Then::Key(request));
             }

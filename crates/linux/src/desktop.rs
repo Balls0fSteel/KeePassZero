@@ -82,6 +82,8 @@ struct Desktop {
     /// save is done.
     next_key: RefCell<Option<(Option<PathBuf>, Option<u8>)>>,
     pending: RefCell<Option<Arc<CancelToken>>>,
+    /// What `pending` opens.
+    opening: RefCell<Option<PathBuf>>,
     /// The hardware key the running unlock waits for.
     device: RefCell<Option<Arc<YubiKeyOtp>>>,
     /// What the desktop wants, when it says so, and the connection that tells changes.
@@ -98,6 +100,8 @@ struct Desktop {
     root: PathBuf,
     busy: Cell<bool>,
     notice: glib::WeakRef<gtk::Label>,
+    /// A `report` for the page that comes next.
+    late: Cell<Option<&'static str>>,
     last_event: Cell<Instant>,
     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
 }
@@ -133,6 +137,7 @@ impl Desktop {
             key: RefCell::default(),
             next_key: RefCell::default(),
             pending: RefCell::default(),
+            opening: RefCell::default(),
             device: RefCell::default(),
             system_dark: Cell::default(),
             portal: RefCell::default(),
@@ -145,6 +150,7 @@ impl Desktop {
             settings: RefCell::new(Settings::load(config)),
             busy: Cell::default(),
             notice: glib::WeakRef::new(),
+            late: Cell::default(),
             last_event: Cell::new(Instant::now()),
             subscriptions: RefCell::default(),
         });
@@ -191,6 +197,7 @@ impl Desktop {
     fn install_controls(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
         self.track_activity(win);
         self.install_actions(app, win);
+        Self::keep_text_keys(win);
         let weak = Rc::downgrade(self);
         app.connect_screensaver_active_notify(move |app| {
             if app.is_screensaver_active()
@@ -308,9 +315,10 @@ impl Desktop {
             }
             match result {
                 Ok(reader) => {
-                    old.clear();
+                    let copied = old.retire();
                     let new = Library::show(&ui, &win, reader, false);
                     new.restore_selection(&old);
+                    new.keep_copied(copied);
                     ui.library.replace(Some(new));
                 }
                 Err(message) => {
@@ -519,6 +527,9 @@ impl Desktop {
         notice.set_visible(false);
         self.notice.set(Some(&notice));
         card.append(&notice);
+        if let Some(text) = self.late.take() {
+            self.report(text);
+        }
         page.append(&scroll(&card));
         win.set_child(Some(&page));
         if password.parent().is_some() {
@@ -533,32 +544,55 @@ impl Desktop {
         }
     }
 
-    /// Another window that has this database unlocked.
-    fn other_window(self: &Rc<Self>, path: &Path) -> Option<gtk::ApplicationWindow> {
+    /// What became of a change that ended after its database was locked: in the database that
+    /// is open by now, or on the unlock form.
+    fn report(&self, text: &'static str) {
+        if self.library.borrow().is_some() {
+            self.say(text);
+            return;
+        }
+        // The form goes away soon, or is not there while Recover shows.
+        if self.pending.borrow().is_some() || self.notice.upgrade().is_none() {
+            self.late.set(Some(text));
+        }
+        self.notify_locked(text);
+    }
+
+    /// Another window that has this database unlocked, or with `opening` is about to. A link
+    /// to a file is that file, and a save that replaces the file keeps its path.
+    fn other_window(self: &Rc<Self>, path: &Path, opening: bool) -> Option<gtk::ApplicationWindow> {
         let path = path.canonicalize().ok()?;
+        let same = |p: &PathBuf| p.canonicalize().is_ok_and(|p| p == path);
         browser::windows()
             .iter()
             .filter(|ui| !Rc::ptr_eq(ui, self))
             .find(|ui| {
                 let lib = ui.library.borrow();
                 lib.as_ref().is_some_and(|l| l.reader.source.path == path)
+                    || (opening
+                        && ui.pending.borrow().is_some()
+                        && ui.opening.borrow().as_ref().is_some_and(same))
             })
             .and_then(|ui| ui.window.upgrade())
+    }
+
+    fn show_other(self: &Rc<Self>, win: &gtk::ApplicationWindow) {
+        win.present();
+        self.show_form("That database is already open in another window. Showing that window.");
     }
 
     fn unlock(self: &Rc<Self>, path: PathBuf, password: SecretBytes) {
         if self.pending.borrow().is_some() || self.library.borrow().is_some() {
             return;
         }
-        if let Some(win) = self.other_window(&path) {
-            win.present();
-            self.show_form("That database is already open in another window. Showing that window.");
-            return;
+        if let Some(win) = self.other_window(&path, true) {
+            return self.show_other(&win);
         }
         let token = Arc::new(CancelToken::new());
         let slot = self.slot(&path);
         let device = slot.and_then(hwkey::key);
         self.pending.replace(Some(token.clone()));
+        self.opening.replace(Some(path.clone()));
         self.device.replace(device.clone());
         self.show_form("");
         let key = self.key.borrow().clone();
@@ -591,6 +625,10 @@ impl Desktop {
             ui.device.take();
             match result {
                 Ok(reader) => {
+                    // The path may lead to another file than when the unlock began.
+                    if let Some(win) = ui.other_window(&reader.source.path, false) {
+                        return ui.show_other(&win);
+                    }
                     ui.slot.replace(Some((reader.source.requested.clone(), slot)));
                     if let Some(win) = ui.window.upgrade() {
                         ui.last_event.set(Instant::now());
@@ -603,6 +641,9 @@ impl Desktop {
                             settings.set_key_slot(&lib.reader.source.requested, slot);
                         }
                         ui.library.replace(Some(lib));
+                        if let Some(text) = ui.late.take() {
+                            ui.say(text);
+                        }
                     }
                 }
                 Err(cost::ASK) => {

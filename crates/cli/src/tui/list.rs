@@ -403,6 +403,7 @@ impl App {
                 }
             }
             Then::Key(request) => self.change_key(request),
+            Then::Create(new) => self.create(*new),
         }
     }
 }

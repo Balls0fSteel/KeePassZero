@@ -49,6 +49,8 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("preferences", "<Control>comma", "Preferences"),
     ("shortcuts", "<Control>question", "Keyboard shortcuts"),
 ];
+/// Shortcuts that also edit text. In a text field they are for the text.
+const TEXT: [&str; 3] = ["delete", "undo", "redo"];
 /// What works without an open database.
 const ALWAYS: [&str; 9] = [
     "new-window",
@@ -73,6 +75,10 @@ pub(super) fn lock_actions(win: &gtk::ApplicationWindow) {
         set_enabled(win, name, ALWAYS.contains(name));
     }
     set_enabled(win, "sort", false);
+}
+
+pub(super) fn is_text(widget: &gtk::Widget) -> bool {
+    widget.is::<gtk::Editable>() || widget.is::<gtk::TextView>()
 }
 
 /// What a `color-scheme` value says: 1 is dark, 2 is light, 0 leaves it open. `Read` wraps it
@@ -132,6 +138,37 @@ impl Desktop {
         win.add_action(&action);
         self.apply_theme();
         self.follow_system_theme();
+    }
+
+    /// GTK runs a shortcut before the focused widget sees the key. So hand the keys that edit
+    /// text to a focused text field first, and do not let them reach the database at all.
+    pub(super) fn keep_text_keys(win: &gtk::ApplicationWindow) {
+        let shortcuts: Vec<_> = ACTIONS
+            .iter()
+            .filter(|a| TEXT.contains(&a.0))
+            .filter_map(|a| gtk::accelerator_parse(a.1))
+            .collect();
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = win.downgrade();
+        keys.connect_key_pressed(move |keys, _, _, _| {
+            let field = weak.upgrade().and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+            let event = keys
+                .current_event()
+                .and_then(|e| e.downcast::<gdk::KeyEvent>().ok());
+            let (Some(field), Some(event)) = (field.filter(is_text), event) else {
+                return glib::Propagation::Proceed;
+            };
+            let ours = |(key, state): &(gdk::Key, gdk::ModifierType)| {
+                event.matches(*key, *state) != gdk::KeyMatch::None
+            };
+            if !shortcuts.iter().any(ours) {
+                return glib::Propagation::Proceed;
+            }
+            keys.forward(&field);
+            glib::Propagation::Stop
+        });
+        win.add_controller(keys);
     }
 
     pub(super) fn act(self: &Rc<Self>, name: &str) {
@@ -548,8 +585,9 @@ impl Desktop {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+    use passgen::tests::{find, session, until};
 
     #[test]
     fn the_color_scheme_is_read_through_its_wrappers() {
@@ -560,5 +598,94 @@ mod tests {
             assert_eq!(prefers_dark(&glib::Variant::from_variant(&once)), dark);
         }
         assert_eq!(prefers_dark(&"dark".to_variant()), None);
+    }
+
+    /// Press keys on the X server of the test, with python3-xlib. `false` without it.
+    fn tap(keys: &str) -> bool {
+        const PRESS: &str = "\
+import sys
+from Xlib import X, XK, display
+from Xlib.ext import xtest
+d = display.Display()
+codes = [d.keysym_to_keycode(XK.string_to_keysym(k)) for k in sys.argv[1].split('+')]
+for c in codes: xtest.fake_input(d, X.KeyPress, c)
+for c in reversed(codes): xtest.fake_input(d, X.KeyRelease, c)
+d.sync()
+";
+        let done = std::process::Command::new("python3")
+            .args(["-c", PRESS, keys])
+            .stderr(std::process::Stdio::null())
+            .status();
+        let start = Instant::now();
+        until(|| start.elapsed() > Duration::from_millis(100));
+        done.is_ok_and(|s| s.success())
+    }
+
+    pub(in crate::desktop) fn exercise(app: &gtk::Application) -> Result<(), &'static str> {
+        let (_s, ui) = session(app)?;
+        let win = ui.window.upgrade().ok_or("no window")?;
+        let lib = || ui.library.borrow().clone().ok_or("no library");
+        if !tap("Escape") {
+            // No python3-xlib here to press keys with.
+            win.close();
+            return Ok(());
+        }
+        until(|| win.is_active());
+        // The entries outside the recycle bin, and whether Undo and Redo have something to do.
+        let state = || {
+            let lib = ui.library.borrow().clone()?;
+            let live = lib.reader.entries.iter().filter(|e| !e.in_recycle_bin);
+            let steps = lib.reader.vault.undo_state().ok()?;
+            Some((live.count(), steps.can_undo, steps.can_redo))
+        };
+        // In the search field the keys edit the text. The letter after them shows that the
+        // window is done with them.
+        let typed = |keys: &str, text: &str| -> Result<(), &'static str> {
+            let before = state();
+            tap(keys);
+            tap("q");
+            until(|| lib().is_ok_and(|l| l.search.text() == text));
+            until(|| !ui.busy.get());
+            assert!(before.is_some() && state() == before);
+            Ok(())
+        };
+        lib()?.search.set_text("test entry");
+        lib()?.search.set_position(0);
+        typed("Control_L+Delete", "q entry")?;
+        lib()?.search.set_text("");
+        lib()?.filter();
+        assert!(lib()?.row().is_some());
+        typed("Control_L+Delete", "q")?;
+        lib()?.search.set_text("");
+        lib()?.filter();
+
+        // In the list they are for the entry, and the keyboard stays there for the next one.
+        let focus = || gtk::prelude::GtkWindowExt::focus(&win);
+        let ready =
+            || !ui.busy.get() && focus().is_some_and(|f| f.ancestor(gtk::ListView::static_type()).is_some());
+        let list = || find::<gtk::ListView>(win.upcast_ref(), &|_| true).ok_or("no list");
+        let press = |keys: &str, expected: (usize, bool, bool)| {
+            until(ready);
+            tap(keys);
+            until(|| state() == Some(expected));
+        };
+        library::focus_selected(list()?.upcast_ref());
+        press("Control_L+d", (2, true, false));
+        until(ready);
+        assert!(focus().is_some_and(|f| f.state_flags().contains(gtk::StateFlags::SELECTED)));
+        press("Control_L+Delete", (1, true, false));
+        press("Control_L+z", (2, true, true));
+        // Undo and Redo are for the text, too, even when it has nothing to undo.
+        until(ready);
+        lib()?.search.grab_focus();
+        typed("Control_L+z", "q")?;
+        lib()?.search.set_text("");
+        typed("Control_L+Shift_L+z", "q")?;
+        lib()?.search.set_text("");
+        lib()?.filter();
+        library::focus_selected(list()?.upcast_ref());
+        press("Control_L+Shift_L+z", (1, true, false));
+        win.close();
+        Ok(())
     }
 }

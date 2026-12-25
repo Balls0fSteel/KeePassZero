@@ -10,6 +10,10 @@ use zeroize::Zeroizing;
 /// How long a revealed value stays readable.
 const REVEAL_TIME: Duration = Duration::from_secs(30);
 const HIDDEN: &str = "••••••••";
+const COPIED: &str = "Copied";
+
+/// What was copied and when.
+pub(super) type Copied = Option<(glib::WeakRef<gdk::ContentProvider>, Instant)>;
 
 /// What the sidebar row shows. Groups include their subgroups.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,7 +48,7 @@ pub(super) struct Library {
     count: gtk::Label,
     otp: gtk::Label,
     remaining: gtk::Label,
-    copied: RefCell<Option<(glib::WeakRef<gdk::ContentProvider>, Instant)>>,
+    copied: RefCell<Copied>,
     /// Shown secrets and when they were shown; hidden again by `tick`.
     revealed: RefCell<Vec<(glib::WeakRef<gtk::ToggleButton>, Instant)>>,
 }
@@ -301,6 +305,11 @@ impl Library {
         reader: Reader,
         recovery: bool,
     ) -> Rc<Self> {
+        // A save or a change on disk replaces everything here. Who worked in a list stays in it,
+        // because in the search field the keys for Delete and Undo are for its text.
+        let focus = gtk::prelude::GtkWindowExt::focus(win).filter(|_| ui.library.borrow().is_some());
+        let at_work = focus.as_ref().is_some_and(|f| !actions::is_text(f));
+        let in_sidebar = focus.is_some_and(|f| f.ancestor(gtk::ListBox::static_type()).is_some());
         let titles = gtk::StringList::new(&[]);
         let sidebar = gtk::ListBox::new();
         sidebar.add_css_class("sidebar");
@@ -391,6 +400,13 @@ impl Library {
         win.set_child(Some(&page));
         lib.filter();
         lib.search.grab_focus();
+        if at_work {
+            focus_selected(&if in_sidebar {
+                lib.sidebar.clone().upcast()
+            } else {
+                rows.upcast()
+            });
+        }
         lib
     }
 
@@ -1130,12 +1146,30 @@ impl Library {
         if self.search.clipboard().set_content(Some(&provider)).is_ok() {
             self.copied.replace(Some((provider.downgrade(), Instant::now())));
             self.status.set_text(&format!(
-                "Copied · clears in {} seconds",
+                "{COPIED} · clears in {} seconds",
                 self.clear_after().as_secs()
             ));
             return true;
         }
         false
+    }
+
+    /// The new state of the same database takes over, and with it the clipboard's timer.
+    pub(super) fn retire(&self) -> Copied {
+        let copied = self.copied.take();
+        self.clear();
+        copied
+    }
+
+    pub(super) fn keep_copied(&self, copied: Copied) {
+        self.copied.replace(copied);
+    }
+
+    #[cfg(test)]
+    pub(super) fn age_copy(&self, by: Duration) {
+        if let Some((_, time)) = self.copied.borrow_mut().as_mut() {
+            *time -= by;
+        }
     }
 
     fn expire(&self, force: bool) {
@@ -1153,7 +1187,10 @@ impl Library {
             }
         }
         self.copied.take();
-        self.status.set_text("");
+        // Something else may be said there by now.
+        if self.status.text().starts_with(COPIED) {
+            self.status.set_text("");
+        }
     }
 
     pub(super) fn tick(&self) {
@@ -1182,6 +1219,23 @@ impl Library {
         shell::wipe(self.detail.upcast_ref());
         self.reader.vault.lock();
     }
+}
+
+/// Put the keyboard on the selected row once the selection is as it was.
+pub(super) fn focus_selected(list: &gtk::Widget) {
+    let weak = list.downgrade();
+    glib::idle_add_local_once(move || {
+        let Some(list) = weak.upgrade() else { return };
+        let mut next = list.first_child();
+        while let Some(row) = next {
+            if row.state_flags().contains(gtk::StateFlags::SELECTED) {
+                row.grab_focus();
+                return;
+            }
+            next = row.next_sibling();
+        }
+        list.grab_focus();
+    });
 }
 
 fn soon() -> i64 {
@@ -1601,6 +1655,8 @@ mod tests {
         super::super::otp::tests::exercise(&app)?;
         super::super::browser::tests::exercise(&app)?;
         super::super::hardware::tests::exercise(&app)?;
+        super::super::shell::tests::exercise(&app)?;
+        super::super::actions::tests::exercise(&app)?;
         exercise_editors(&app)?;
         exercise_actions(&app)?;
         let scratch = crate::saving::tests::Scratch::new()?;
@@ -1646,9 +1702,7 @@ mod tests {
             result.take().flatten()
         };
         assert!(read().as_deref() == Some("hunter2"));
-        if let Some((_, time)) = lib.copied.borrow_mut().as_mut() {
-            *time -= Duration::from_secs(30);
-        }
+        lib.age_copy(Duration::from_secs(30));
         lib.tick();
         assert!(cb.content().is_none());
         click("Copy Password")?;

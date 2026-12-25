@@ -383,18 +383,6 @@ fn create(request: Request, token: &Arc<CancelToken>) -> Result<(), (bool, &'sta
     Ok(())
 }
 
-/// What to ask when a key has no password: what then opens the database, and the button.
-fn no_password(request: &keys::KeyRequest, hardware: bool) -> Option<(&'static str, &'static str)> {
-    if request.password.is_some() {
-        return None;
-    }
-    Some(match (request.key == keys::KeyChoice::None, hardware) {
-        (true, _) => ("hardware key", "Use Only the Hardware Key"),
-        (false, true) => ("key file, the hardware key", "Use No Password"),
-        (false, false) => ("key file", "Use Only the Key File"),
-    })
-}
-
 impl Desktop {
     pub(super) fn sheet(
         self: &Rc<Self>,
@@ -436,27 +424,22 @@ impl Desktop {
         Sheet { win, status, ok }
     }
 
-    /// Run `then` for a checked key, after `question` when there is no password.
+    /// Run `then` for a checked key, after `question` when it lacks something.
     fn accept_key(
         self: &Rc<Self>,
         win: &gtk::Window,
-        question: Option<(&str, &str)>,
+        question: Option<keys::Question>,
         then: impl FnOnce(&Rc<Self>) + 'static,
     ) {
-        let Some((what, button)) = question else {
+        let Some(question) = question else {
             return then(self);
         };
         let weak = win.downgrade();
-        self.ask(
-            "Use no password?",
-            &format!("Anyone who gets the {what} and the database can open it."),
-            button,
-            move |ui| {
-                if weak.upgrade().is_some_and(|w| ui.dialogs.borrow().contains(&w)) {
-                    then(ui);
-                }
-            },
-        );
+        self.ask(question.title, &question.text, question.button, move |ui| {
+            if weak.upgrade().is_some_and(|w| ui.dialogs.borrow().contains(&w)) {
+                then(ui);
+            }
+        });
     }
 
     /// Hold the dialog and work on another thread. `done` does not run once the dialog is
@@ -548,7 +531,7 @@ impl Desktop {
             };
             let (keys, status, weak) = (keys.clone(), status.clone(), win.downgrade());
             let busy = status.clone();
-            let question = no_password(&request.key, slot.is_some());
+            let question = keys::no_password(&request.key, slot.is_some());
             ui.accept_key(win, question, move |ui| {
                 let Some(win) = weak.upgrade() else { return };
                 let (path, key) = (request.path.clone(), request.key.key.path());
@@ -577,7 +560,7 @@ impl Desktop {
                     move |token| create(request, token),
                     done,
                     |ui, result| {
-                        ui.notify_locked(match result {
+                        ui.report(match result {
                             Ok(()) => "The new database is saved. Open it to use it.",
                             Err(_) => "The new database was not created.",
                         });
@@ -618,7 +601,9 @@ impl Desktop {
                 Err(text) => return say(&status, &text),
             };
             let (keys, status, weak) = (keys.clone(), status.clone(), win.downgrade());
-            let question = no_password(&request, slot.is_some());
+            let in_use = keys::KeyFileInUse::from(current.clone());
+            let question = keys::without_key_file(&request, slot.is_some(), &in_use)
+                .or_else(|| keys::no_password(&request, slot.is_some()));
             ui.accept_key(win, question, move |ui| {
                 let Some(win) = weak.upgrade() else { return };
                 let creates = matches!(request.key, keys::KeyChoice::Create(_));
@@ -636,9 +621,7 @@ impl Desktop {
                     done,
                     move |ui, result| {
                         if creates && result.is_ok() {
-                            ui.notify_locked(
-                                "The new key file is saved, but the master key was not changed.",
-                            );
+                            ui.report("The new key file is saved, but the master key was not changed.");
                         }
                     },
                 );
@@ -831,6 +814,9 @@ pub(super) mod tests {
             .ok_or("no key file choice")?;
         mode.set_selected(0);
         click(&win, "Change")?;
+        // Going on without it is a question too.
+        assert!(!ui.dialogs.borrow().is_empty() && opens(&path, Some(&key), b""));
+        answer("Stop Using It")?;
         until(|| ui.dialogs.borrow().is_empty());
         assert!(opens(&path, None, b"no key file") && ui.key.borrow().is_none());
 

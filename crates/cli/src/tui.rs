@@ -302,13 +302,15 @@ enum Then {
     Attachment { id: String, name: String, path: PathBuf },
     Csv(PathBuf),
     Key(keys::KeyRequest),
+    Create(Box<sheet::New>),
 }
 
 enum Outcome {
     /// For a new database: the path and key file to unlock it with later.
     Open(saving::Result<Reader>, Option<[String; 2]>),
-    Refresh(saving::Result<Reader>, Page),
-    Save(Result<Saved, Failure>),
+    Refresh(saving::Result<Reader>),
+    /// With a new master key: the database, and the key file to unlock it with from now on.
+    Save(Result<Saved, Failure>, Option<[String; 2]>),
     Draft(saving::Result<()>),
     Restore(bool),
     Health(Option<(Vec<health::Row>, String)>),
@@ -335,8 +337,6 @@ struct App {
     list: Option<List>,
     question: Option<Question>,
     generator: passgen::Settings,
-    /// The key file to offer at the next unlock once a new master key is saved.
-    new_key: Option<String>,
     copies: Vec<CopyInfo>,
     copy: usize,
     destination: Input,
@@ -372,7 +372,6 @@ impl App {
             list: None,
             question: None,
             generator: passgen::Settings::default(),
-            new_key: None,
             copies: Vec::new(),
             copy: 0,
             destination: Input::default(),
@@ -445,14 +444,23 @@ impl App {
     }
 
     fn commit(&mut self, change: Change) {
+        self.save(change, None);
+    }
+
+    /// `key`: the key file of a new master key, blank without one.
+    fn save(&mut self, change: Change, key: Option<String>) {
         self.go(self.page);
+        let key = key.zip(self.reader.as_ref()).and_then(|(key, r)| {
+            let path = r.source.requested.to_str()?;
+            Some([path.to_owned(), key])
+        });
         let Some(write) = self.request(change) else {
             self.lock();
             self.message = saving::ENCRYPT.into();
             return;
         };
         self.work("Encrypting and verifying...", move || {
-            Outcome::Save(write.commit())
+            Outcome::Save(write.commit(), key)
         });
     }
 
@@ -570,31 +578,56 @@ impl App {
                 return true;
             }
         };
-        self.reveal = None;
-        let page = self.page;
-        self.work("Checking outside changes...", move || {
-            Outcome::Refresh(refresh.run(None), page)
-        });
+        // The page stays. What saves or needs a worker waits: see `ready`.
+        self.message = "Checking outside changes...".into();
+        self.job = Some(std::thread::spawn(move || Outcome::Refresh(refresh.run(None))));
         true
     }
 
-    fn refreshed(&mut self, r: Reader, page: Page) {
+    fn refreshed(&mut self, r: Reader) {
         self.message = r.notice.unwrap_or("Checked outside changes").into();
+        self.reveal = None;
+        let (page, scroll) = (self.page, self.scroll);
         let same = self.adopt(r);
-        self.page = if page == Page::Detail && !same {
-            Page::Entries
-        } else {
-            page
-        };
+        if page == Page::Help {
+            self.scroll = scroll;
+        }
+        if !same && self.back == Page::Detail {
+            self.back = Page::Entries;
+        }
+        if !same && page == Page::Detail {
+            self.page = Page::Entries;
+        }
+        // Only lists about the selected entry open during a check. They show what it holds now.
+        if let Some(kind) = self.list.as_ref().map(|l| l.kind.clone()) {
+            if same {
+                self.open_list(kind);
+            } else {
+                self.list = None;
+            }
+            if self.list.is_some() {
+                self.page = page;
+            } else {
+                self.sheet = None;
+                self.question = None;
+                self.page = Page::Entries;
+            }
+        }
         // Background activity must not extend the idle deadline.
+    }
+
+    /// The database opens with this key file from now on. The form may name another one by now.
+    fn key_changed(&mut self, new: Option<[String; 2]>) {
+        if let (Some([database, key]), [path, field, _]) = (new, &mut self.login)
+            && *path.value == database
+        {
+            *field = Input::from(&key);
+        }
     }
 
     fn saved(&mut self, saved: Saved) {
         self.form = None;
         self.sheet = None;
-        if let (Some(key), Some(path)) = (self.login.get_mut(1), self.new_key.take()) {
-            *key = Input::from(&path);
-        }
         let same = self.adopt(saved.reader);
         self.page = self.back;
         if self.page == Page::Detail && !same {
@@ -649,10 +682,11 @@ impl App {
                     }
                 }
             }
-            Ok(Outcome::Refresh(result, page)) => {
-                if active {
+            Ok(Outcome::Refresh(result)) => {
+                // Locked meanwhile: nothing opens before this job is done.
+                if self.reader.is_some() {
                     match result {
-                        Ok(r) => self.refreshed(r, page),
+                        Ok(r) => self.refreshed(r),
                         Err(msg) => {
                             self.lock();
                             self.message = msg.into();
@@ -660,19 +694,16 @@ impl App {
                     }
                 }
             }
-            Ok(Outcome::Save(Ok(saved))) => {
+            Ok(Outcome::Save(Ok(saved), key)) => {
                 self.failed = false;
+                self.key_changed(key);
                 if active {
                     self.saved(saved);
                 } else {
-                    if let (Some(key), Some(path)) = (self.login.get_mut(1), self.new_key.take()) {
-                        *key = Input::from(&path);
-                    }
                     self.message = saved.message.into();
                 }
             }
-            Ok(Outcome::Save(Err(Failure::Retry(msg)))) if active => {
-                self.new_key = None;
+            Ok(Outcome::Save(Err(Failure::Retry(msg)), _)) if active => {
                 self.page = if self.form.is_some() {
                     Page::Edit
                 } else if self.sheet.is_some() {
@@ -684,7 +715,7 @@ impl App {
                 };
                 self.message = msg.into();
             }
-            Ok(Outcome::Save(Err(Failure::Lock(msg)))) => {
+            Ok(Outcome::Save(Err(Failure::Lock(msg)), _)) => {
                 self.form = None;
                 self.lock();
                 self.message = msg.into();
@@ -773,7 +804,6 @@ impl App {
         self.sheet = None;
         self.list = None;
         self.question = None;
-        // A key change that is still being saved decides which key file comes next.
         self.reader = None;
         self.query.clear();
         self.destination.clear();
@@ -836,7 +866,15 @@ impl App {
         if self.recovery {
             self.message = "Read only. Use x to save a new copy.".into();
         }
-        !self.recovery
+        !self.recovery && self.ready()
+    }
+
+    /// `false` while the file is checked in the background.
+    fn ready(&mut self) -> bool {
+        if self.job.is_some() {
+            self.message = "Checking outside changes. Try again in a moment.".into();
+        }
+        self.job.is_none()
     }
 
     /// The selected entry, when it can be changed where it is.
@@ -948,8 +986,8 @@ impl App {
                     sheet.use_existing_key();
                 }
                 let path = path.and_then(|p| p.to_str().map(str::to_owned));
-                self.commit(Change::Key(credentials, kpz_linux::saving::Hardware::None));
-                self.new_key = Some(path.unwrap_or_default());
+                let change = Change::Key(credentials, kpz_linux::saving::Hardware::None);
+                self.save(change, Some(path.unwrap_or_default()));
             }
             Err(msg) => {
                 self.page = Page::Sheet;
@@ -1287,7 +1325,11 @@ impl App {
                     self.open_sheet(sheet::Kind::Code { id, replace });
                 }
             }
-            Char('w') => self.open_list(list::Kind::Health),
+            Char('w') => {
+                if self.ready() {
+                    self.open_list(list::Kind::Health);
+                }
+            }
             Char('X') => self.open_sheet(sheet::Kind::Csv),
             Char(ch @ ('i' | 'K' | 'S')) => {
                 if self.can_write() {
