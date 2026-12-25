@@ -26,6 +26,8 @@ internal class SessionParts(
     val scope: CoroutineScope,
     /** Locks first when it is time to; called before the vault is used. */
     val enforceLock: () -> Unit,
+    /** The key file of this session is another one now. */
+    val onKeyFile: (DatabaseSession) -> Unit,
 )
 
 /**
@@ -57,6 +59,7 @@ internal class DatabaseSession(
     override fun usesKeyFile(file: Uri?) {
         keyFile = file
         knowsKeyFile = true
+        parts.onKeyFile(this)
     }
 
     private val vault: Vault = opened.vault

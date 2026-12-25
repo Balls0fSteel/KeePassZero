@@ -1,7 +1,6 @@
 package app.keepasszero.pages
 
 import android.app.Activity
-import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -59,7 +58,6 @@ import app.keepasszero.ui.MenuLine
 import app.keepasszero.ui.SwitchLine
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
-import app.keepasszero.ui.keepAccess
 import app.keepasszero.ui.rememberOpenFile
 import app.keepasszero.ui.utf8
 import app.keepasszero.ui.wipe
@@ -191,10 +189,7 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
                 Warning(stringResource(R.string.lent_file, database.provider ?: stringResource(R.string.other_app)))
                 TextButton(again, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.lent_pick)) }
             }
-            KeyFileLine(app, keyFile, !working) { uri: Uri? ->
-                if (uri != null) keepAccess(context, uri)
-                keyFile = uri
-            }
+            KeyFileLine(app, keyFile, !working) { keyFile = it }
             if (keyFile != null) {
                 SwitchLine(stringResource(R.string.key_file_remember), remembers, enabled = !working) { remembers = it }
             }

@@ -154,11 +154,50 @@ class KeyFileTest {
         find(By.text(other.name))
         placing(made) {
             scrollAndTap(By.text(text(R.string.choose_place)))
+            tap(R.string.no_password_go_on)
             if (Core.clouds.isNotEmpty()) tap(R.string.place_phone)
         }
         scrollTo(By.text(text(R.string.key_file_refused)))
         assertEquals(0, made.length())
         assertTrue(isLocked)
+    }
+
+    @Test
+    fun aKeyThatLosesAPartIsAQuestionFirst() = with(phone) {
+        val file = database()
+        val before = file.readBytes()
+        val key = file("Keys.keyx").apply { writeBytes(app.keepasszero.ffi.newKeyFile()) }
+        toChangeKey(file)
+        choosing(key) { scrollAndTap(By.text(text(R.string.key_file))) }
+        find(By.text(key.name))
+
+        // Empty fields could also mean that the password stays.
+        scrollAndTap(button(R.string.change_key))
+        find(By.text(text(R.string.no_password_title)))
+        tap(R.string.cancel)
+        assertArrayEquals(before, file.readBytes())
+        scrollAndTap(button(R.string.change_key))
+        tap(R.string.no_password_go_on)
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        waitSaved()
+        assertTrue(opens(file, null, key.readBytes()))
+        val withKey = file.readBytes()
+
+        find(By.text(text(R.string.database_settings)))
+        scrollAndTap(By.text(text(R.string.change_key)))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        scrollAndTap(By.desc(text(R.string.key_file_remove)))
+        scrollAndTap(button(R.string.change_key))
+        find(By.text(text(R.string.stop_key_file_title)))
+        tap(R.string.cancel)
+        assertArrayEquals(withKey, file.readBytes())
+        scrollAndTap(button(R.string.change_key))
+        tap(R.string.stop_key_file_go_on)
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        waitSaved()
+        assertTrue(opens(file, "better one", null))
+        assertEquals(null, Core.recents.items.value.first().keyFile)
     }
 
     /** Both files through the system's own window; the key file opens the database without a password. */
@@ -174,6 +213,8 @@ class KeyFileTest {
         find(By.text(text(R.string.key_file_made)), Phone.LONG)
         find(By.text("$name.keyx"))
         scrollAndTap(By.text(text(R.string.choose_place)))
+        find(By.text(text(R.string.no_password_text)))
+        tap(R.string.no_password_go_on)
         if (Core.clouds.isNotEmpty()) tap(R.string.place_phone)
         tap(saveButton)
         find(By.text(text(R.string.empty_database)), Phone.LONG)
@@ -191,6 +232,97 @@ class KeyFileTest {
         assertTrue(isLocked)
         shell("find /sdcard/Download -name Made* -delete")
         Unit
+    }
+
+    private fun grants() = phone.context.contentResolver.persistedUriPermissions.map { it.uri }
+
+    /** New files through the system's own window, whose access rights are real. */
+    private fun removeMade() = phone.shell("find /sdcard/Download -name Made* -delete")
+
+    @Test
+    fun accessToAKeyFileLastsAsLongAsItIsNeeded() = with(phone) {
+        val before = grants()
+        val name = "Made ${System.currentTimeMillis() % 1_000_000}"
+        start()
+        tap(R.string.new_database)
+        type(R.string.name, name)
+        type(R.string.master_password, "pw")
+        type(R.string.repeat_password, "pw")
+        scrollAndTap(By.text(text(R.string.key_file_new)))
+        tap(R.string.choose_place)
+        tap(saveButton)
+        scrollTo(By.text(text(R.string.key_file_made)))
+        // Only chosen: nothing that would stay behind.
+        assertEquals(before, grants())
+        scrollAndTap(By.text(text(R.string.choose_place)))
+        if (Core.clouds.isNotEmpty()) tap(R.string.place_phone)
+        tap(saveButton)
+        find(By.text(text(R.string.empty_database)), Phone.LONG)
+        waitSaved()
+        val key = Core.recents.items.value.first().keyFile!!
+        assertTrue(key in grants())
+        press(R.string.lock)
+        find(field(R.string.master_password))
+        assertTrue(key in grants())
+
+        // A new activity has only the access that also lasts over a restart.
+        start()
+        scrollAndTap(By.text(text(R.string.key_file_remember)))
+        unlock("pw")
+        find(By.text(text(R.string.empty_database)), Phone.LONG)
+        waitSaved()
+        assertEquals(null, Core.recents.items.value.first().keyFile)
+        press(R.string.more)
+        scrollAndTap(By.text(text(R.string.database_settings)))
+        scrollAndTap(By.text(text(R.string.change_key)))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        scrollAndTap(button(R.string.change_key))
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        waitSaved()
+        press(R.string.back)
+        press(R.string.lock)
+        find(field(R.string.master_password))
+        assertFalse(key in grants())
+        removeMade()
+        Unit
+    }
+
+    /** Turned between the narrow and the wide layout while the system's window is in front. */
+    @Test
+    fun aTurnedTabletKeepsTheChoice() = with(phone) {
+        shell("wm size 1600x2560")
+        shell("wm density 400")
+        val name = "Made ${System.currentTimeMillis() % 1_000_000}"
+        start()
+        tap(R.string.new_database)
+        type(R.string.name, name)
+        scrollAndTap(By.text(text(R.string.key_file_new)))
+        tap(R.string.choose_place)
+        // A tap can get lost while the new screen size settles.
+        if (!has(saveButton)) tap(R.string.choose_place)
+        find(saveButton)
+        device.setOrientationLeft()
+        device.waitForIdle()
+        tap(saveButton)
+        scrollTo(By.text(text(R.string.key_file_made)))
+        removeMade()
+        Unit
+    }
+
+    @Test
+    fun aLargeKeyFileThatOpensADatabaseCanAlsoBeSet() = with(phone) {
+        val file = database()
+        val key = file("Large.keyx").apply { writeBytes(ByteArray(2 shl 20) { (it % 251).toByte() }) }
+        toChangeKey(file)
+        choosing(key) { scrollAndTap(By.text(text(R.string.key_file))) }
+        find(By.text(key.name))
+        type(R.string.new_master_password, "better one")
+        type(R.string.repeat_password, "better one")
+        scrollAndTap(button(R.string.change_key))
+        find(By.text(text(R.string.key_changed)), Phone.LONG)
+        waitSaved()
+        assertTrue(opens(file, "better one", key.readBytes()))
     }
 
     @Test

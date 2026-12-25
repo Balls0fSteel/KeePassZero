@@ -25,7 +25,8 @@ internal class RecentDatabases(
     private val settings: SettingsStore,
 ) : Recents {
     private val resolver: ContentResolver = context.contentResolver
-    private val _items = MutableStateFlow(load())
+    private val stored = load()
+    private val _items = MutableStateFlow(stored.orEmpty())
     override val items: StateFlow<List<DatabaseRef>> = _items.asStateFlow()
 
     /** Set by [Core]: removes what belongs to a forgotten database. */
@@ -96,8 +97,23 @@ internal class RecentDatabases(
         return last.takeIf { isLasting(it.uri) }
     }
 
+    /** The key file of the open database, readable until the lock also when it is not remembered. */
+    @Volatile
+    private var inUse: Uri? = null
+
+    /** [keyFile]: null when no database is open, or it has none. */
+    fun use(keyFile: Uri?) {
+        keyFile?.let(::keepReadable)
+        val old = inUse
+        inUse = keyFile
+        old?.let(::release)
+    }
+
+    /** Not every app allows lasting access; the file then works for this once. */
+    private fun keepReadable(uri: Uri) = runCatching { resolver.takePersistableUriPermission(uri, READ) }
+
     override fun setKeyFile(id: String, keyFile: Uri?) {
-        if (keyFile != null) runCatching { resolver.takePersistableUriPermission(keyFile, READ) }
+        keyFile?.let(::keepReadable)
         val old = _items.value.firstOrNull { it.id == id }?.keyFile
         change { list -> list.map { if (it.id == id) it.copy(keyFile = keyFile) else it } }
         if (old != null) release(old)
@@ -127,11 +143,20 @@ internal class RecentDatabases(
         }
     }
 
-    /** At start: access that a run without a list left behind. */
-    fun releaseUnlisted() = resolver.persistedUriPermissions.forEach { release(it.uri) }
+    /**
+     * At start, before anything is opened: access that an earlier run left behind. Android keeps
+     * a limited number, and drops the oldest, which could be a database in the list.
+     */
+    fun releaseUnlisted() = unlisted(resolver.persistedUriPermissions.map { it.uri }).forEach(::release)
+
+    /** None when the list could not be read: what is missing from it may still be wanted. */
+    fun unlisted(granted: List<Uri>): List<Uri> =
+        if (stored == null && settings.current.value.rememberDatabases) emptyList() else granted.filterNot(::isNeeded)
+
+    private fun isNeeded(uri: Uri) = uri == inUse || _items.value.any { it.uri == uri || it.keyFile == uri }
 
     private fun release(uri: Uri) {
-        if (_items.value.any { it.uri == uri || it.keyFile == uri }) return
+        if (isNeeded(uri)) return
         documents.forget(uri)
         for (flags in listOf(READ or WRITE, READ)) {
             if (runCatching { resolver.releasePersistableUriPermission(uri, flags) }.isSuccess) return
@@ -157,7 +182,8 @@ internal class RecentDatabases(
         runCatching { writeDurably(file, json.toString().toByteArray()) }
     }
 
-    private fun load(): List<DatabaseRef> = runCatching {
+    /** Null when there is no list, or none that can be read. */
+    private fun load(): List<DatabaseRef>? = runCatching {
         val json = JSONArray(file.readText())
         (0 until json.length()).map { json.getJSONObject(it) }.map {
             fun text(key: String) = if (it.isNull(key)) null else it.getString(key)
@@ -166,7 +192,7 @@ internal class RecentDatabases(
                 text("provider"), text("keyFile")?.let(Uri::parse), it.getLong("lastOpened"),
             )
         }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     private companion object {
         const val COMPARE_MS = 10_000L

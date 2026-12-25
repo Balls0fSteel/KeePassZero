@@ -1,6 +1,5 @@
 package app.keepasszero.fill.ui
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -30,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +58,6 @@ fun UnlockForm(
     modifier: Modifier = Modifier,
     request: String? = null,
 ) {
-    val context = LocalContext.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
     // Plain remember: a password must not reach the saved instance state.
@@ -106,13 +103,7 @@ fun UnlockForm(
     }
 
     val pickKeyFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            // Not every app allows lasting access; the file then works for this once.
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            keyFile = uri
-        }
+        if (uri != null) keyFile = uri
     }
 
     DisposableEffect(database.id) {

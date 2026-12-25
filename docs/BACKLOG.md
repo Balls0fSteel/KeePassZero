@@ -72,15 +72,18 @@ and for other providers.
 - **Linux and Windows, missing against the Mac:** choosing an entry's icon, how many backups to keep, searching protected fields.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
-  entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux and the terminal make their own edit again on the
-  merged file, so nothing is taken back there. On the Mac, iPhone and Android this can happen when the file changed after the app last
-  read it. A version deleted from the history can come back the same way. A solution in the engine needs a rule that gives
+  entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux, the terminal and `kpz` make their own change again on the
+  newer file. A login the browser updated twice before a save can still take back a change made in between. On the Mac, iPhone and Android
+  the older change goes to the history when the file changed after the app last read it. A version deleted from the history can come back the same way. A solution in the engine needs a rule that gives
   the same result on every device.
+- **Deleting for good on two devices.** Windows and Linux keep an entry that was restored or changed elsewhere when the recycle bin is
+  emptied here. On the Mac, iPhone and Android, and when conflict copies are merged, a deletion wins over an earlier change, as in other
+  KeePass apps.
 - **Counter-based one-time codes** (HOTP): the apps show the code, but none advances the counter afterwards.
 - **Limits that differ between apps:** attachments up to 32 MiB on Android and 16 MiB on Windows and Linux; the time until
   an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
-- **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac and iPhone; Copy resolves them.
-- **Terminal app, later:** health and other lists by themselves, sorting, recent files, settings, and allowing an unusual
+- **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac, iPhone and Android; Copy resolves them.
+- **Terminal app, later:** hardware keys (its saves must then use `commit_or_keep`, as the GTK app does), health and other lists by themselves, sorting, recent files, settings, and allowing an unusual
   unlock cost instead of refusing it.
 - **Android: an export while the app locks.** If it locks while the system's file window is open, that window may leave an empty
   file behind. It should be removed, or a message should say that nothing was exported.

@@ -149,12 +149,14 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
     fun merge(from: Uri) {
         if (refreshing) return
         refreshing = true
-        // Not this page's scope: the result counts also after the user has left it.
+        // Not this page's scope: the result counts also after the user has left it, but not over
+        // another database.
         app.viewModelScope.launch {
             try {
-                app.note = session.merge(from).words()
+                val words = session.merge(from).words()
+                if (app.session === session) app.note = words
             } catch (e: StorageException) {
-                if (e.reason != Failure.LOCKED) app.problem = e.reason.mergeWords()
+                if (e.reason != Failure.LOCKED && app.session === session) app.problem = e.reason.mergeWords()
             } finally {
                 refreshing = false
             }

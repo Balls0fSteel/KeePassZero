@@ -55,8 +55,8 @@ class KeyFileChoice(private val app: AppModel, private val scope: CoroutineScope
     var working by mutableStateOf(false)
         private set
 
-    fun choose(context: Context, uri: Uri?) {
-        if (uri != null) keepAccess(context, uri)
+    /** The system lets the app read it for now; the core keeps that right once a database uses it. */
+    fun choose(uri: Uri?) {
         file = uri
         isNew = false
     }
@@ -83,7 +83,7 @@ class KeyFileChoice(private val app: AppModel, private val scope: CoroutineScope
             working = false
             when (made) {
                 NewFile.SAVED -> {
-                    choose(context, to)
+                    choose(to)
                     isNew = true
                 }
                 NewFile.NOT_EMPTY -> app.problem = Words(R.string.file_not_empty)
@@ -100,7 +100,7 @@ fun KeyFileForm(app: AppModel, choice: KeyFileChoice, newName: String, enabled: 
     var asks by remember { mutableStateOf(false) }
     val place = rememberNewFile(app) { choice.make(context.applicationContext, it) }
     val free = enabled && !choice.working
-    KeyFileLine(app, choice.file, free) { choice.choose(context, it) }
+    KeyFileLine(app, choice.file, free) { choice.choose(it) }
     if (choice.isNew) Warning(stringResource(R.string.key_file_made))
     else Line(
         stringResource(R.string.key_file_new), Modifier.clickable(free) { asks = true },
@@ -111,3 +111,10 @@ fun KeyFileForm(app: AppModel, choice: KeyFileChoice, newName: String, enabled: 
         stringResource(R.string.choose_place), { asks = false },
     ) { place(newName) }
 }
+
+/** The key file would be the whole key. */
+@Composable
+fun NoPasswordDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) = ConfirmDialog(
+    stringResource(R.string.no_password_title), stringResource(R.string.no_password_text),
+    stringResource(R.string.no_password_go_on), onDismiss, onConfirm = onConfirm,
+)

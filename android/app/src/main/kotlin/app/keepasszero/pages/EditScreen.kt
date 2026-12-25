@@ -55,6 +55,7 @@ import app.keepasszero.ui.Hint
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.IconPicker
 import app.keepasszero.ui.Line
+import app.keepasszero.ui.LocalCovered
 import app.keepasszero.ui.NameDialog
 import app.keepasszero.ui.RevealAction
 import app.keepasszero.ui.Section
@@ -160,7 +161,7 @@ private fun SecretField(
     OutlinedTextField(
         value, onChange, Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag(tag),
         label = { Text(label) }, singleLine = true,
-        visualTransformation = if (shown) VisualTransformation.None else hidden,
+        visualTransformation = if (shown && !LocalCovered.current) VisualTransformation.None else hidden,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
         textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
         trailingIcon = {

@@ -40,6 +40,9 @@ data class DatabaseRef(
     val lastOpened: Long,
 )
 
+/** A larger key file is refused. */
+const val MAX_KEY_FILE = 16 shl 20
+
 interface Recents {
     val items: StateFlow<List<DatabaseRef>>
 
@@ -57,6 +60,7 @@ interface Recents {
     /** The database unlocked last, unless another app lent its file for that one time only. */
     fun lastUsed(): DatabaseRef?
 
+    /** Null forgets it. The access it needs is kept as long as it is listed or in use. */
     fun setKeyFile(id: String, keyFile: Uri?)
 
     /** Also removes its quick unlock, its pending copy if it holds nothing new, and the access grant. */
@@ -92,7 +96,7 @@ interface Sessions {
         database: DatabaseRef, quick: ByteArray, allowUnusualCost: Boolean = false,
     ): UnlockOutcome
 
-    /** Creates a file the user picked with `ACTION_CREATE_DOCUMENT` and opens it. */
+    /** Creates a file the user picked with `ACTION_CREATE_DOCUMENT`, opens it and remembers its key file. */
     suspend fun create(uri: Uri, name: String, input: UnlockInput): UnlockOutcome
 
     fun cancelUnlock()

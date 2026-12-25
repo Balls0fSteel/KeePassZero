@@ -26,6 +26,11 @@ What the emulators cover is in [android.md](work/android.md).
 - [ ] Make a disposable database with **Create a new key file**, the key file once on the phone's storage and once in
   a cloud app. Restart the phone: the database opens without choosing the key file again. It also opens on a
   computer with a copy of that file, and not without it.
+- [ ] Restart the phone, unlock with **Remember this key file** off, and change the master password. It works, and after
+  locking the key file has to be chosen again.
+- [ ] On a tablet or an unfolded foldable, turn the device while the window for a new key file or an export is open. The file
+  is written and the app says so.
+- [ ] Before Android 13 only: allow screenshots, open the password generator and go to the recent apps. The picture shows no password.
 - [ ] Change the master key of a disposable database to a new key file. Cancel the file window once: nothing changed.
 - [ ] Copy a disposable database, change one entry in each, and use **… → Merge another file…**. Both changes are there.
 - [ ] **… → Password generator**: copy a password and paste it in another app. It is gone after the set time.

@@ -39,6 +39,8 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
     var asking by remember { mutableStateOf<Asking?>(null) }
     val inBin = group != null && (group.isRecycleBin || group.inRecycleBin)
     val context = LocalContext.current
+    // An entry beside the list closes first: on a tablet turned meanwhile it would be alone on
+    // screen, and the answer comes only to a page that is there.
     // Every file: providers name neither a 1Password export nor many CSV files rightly.
     val pickImport = rememberOpenFile(app) { app.pushFrom(page, ImportPage(app, page.session, context.applicationContext, it)) }
     val pickExport = rememberNewFile(app) { page.export(context.applicationContext, it) }
@@ -78,7 +80,10 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
             HorizontalDivider()
             Item(R.string.password_generator, R.drawable.ic_dice) { asking = Asking.GENERATOR }
             Item(R.string.health, R.drawable.ic_done) { app.pushFrom(page, HealthPage(app, page.session)) }
-            Item(R.string.import_file, R.drawable.ic_archive, writable) { pickImport() }
+            Item(R.string.import_file, R.drawable.ic_archive, writable) {
+                app.backTo(page)
+                pickImport()
+            }
             Item(R.string.merge_file, R.drawable.ic_refresh, writable && !page.refreshing && !recovering) { asking = Asking.MERGE }
             Item(R.string.export_csv, R.drawable.ic_open) { asking = Asking.EXPORT }
             HorizontalDivider()
@@ -120,11 +125,17 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
         }
         Asking.MERGE -> ConfirmDialog(
             stringResource(R.string.merge_title), stringResource(R.string.merge_text), stringResource(R.string.merge_choose), done,
-        ) { pickMerge() }
+        ) {
+            app.backTo(page)
+            pickMerge()
+        }
         Asking.EXPORT -> ConfirmDialog(
             stringResource(R.string.export_title), stringResource(R.string.export_text),
             stringResource(R.string.export_confirm), done, dangerous = true,
-        ) { pickExport(EXPORT_NAME) }
+        ) {
+            app.backTo(page)
+            pickExport(EXPORT_NAME)
+        }
     }
 }
 

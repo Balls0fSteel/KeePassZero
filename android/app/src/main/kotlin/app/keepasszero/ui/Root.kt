@@ -10,9 +10,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
@@ -26,12 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -47,7 +49,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.AppModel
-import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.pages.BrowsePage
 import app.keepasszero.pages.EntryPage
@@ -57,10 +58,13 @@ import kotlinx.coroutines.CancellationException
 fun Root(app: AppModel) = AppTheme {
     PrivateTyping {
         Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
-            Pages(app)
-            Notes(app)
-            Questions(app)
-            Cover(app)
+            val covered = isCovered(app)
+            CompositionLocalProvider(LocalCovered provides covered) {
+                Pages(app)
+                Notes(app)
+                Questions(app)
+            }
+            if (covered) Cover()
         }
     }
 }
@@ -81,6 +85,7 @@ private fun PrivateTyping(content: @Composable () -> Unit) = InterceptPlatformTe
 )
 
 private val WIDE = 840.dp
+private const val LIST_PART = 0.4f
 
 @Composable
 private fun Pages(app: AppModel) = BoxWithConstraints {
@@ -97,39 +102,43 @@ private fun Pages(app: AppModel) = BoxWithConstraints {
             pulled = 0f
         }
     }
-    if (maxWidth >= WIDE) return@BoxWithConstraints Panes(top, under)
-    if (pulled > 0f && under != null) key(under.key) { Sheet { under.Content() } }
-    key(top.key) {
-        Sheet(
-            Modifier.graphicsLayer {
-                val scale = 1f - 0.1f * pulled
-                scaleX = scale
-                scaleY = scale
-                translationX = pulled * 24.dp.toPx()
-                shape = RoundedCornerShape(28.dp)
-                clip = pulled > 0f
-            }
-        ) { top.Content() }
+    val isWide = maxWidth >= WIDE
+    // Lists on the left and the entry on the right; every other page alone, at a readable width.
+    val list = if (isWide) top as? BrowsePage ?: (under as? BrowsePage)?.takeIf { top is EntryPage } else null
+    val shown = when {
+        list != null && top !== list -> listOf(list, top)
+        !isWide && pulled > 0f && under != null -> listOf(under, top)
+        else -> listOf(top)
     }
-}
-
-/** Lists on the left and the entry on the right; every other page alone, at a readable width. */
-@Composable
-private fun Panes(top: Page, under: Page?) {
-    val list = top as? BrowsePage ?: (under as? BrowsePage)?.takeIf { top is EntryPage }
-    if (list == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            key(top.key) { Box(Modifier.widthIn(max = 720.dp)) { Sheet { top.Content() } } }
+    // Every page from this one place, in each layout: what a page saves, such as whom the system's
+    // file window answers, is found again only where it was when the device was turned.
+    shown.forEach { page ->
+        key(page.key) {
+            Sheet(
+                when {
+                    page === list -> Modifier.align(Alignment.CenterStart).fillMaxWidth(LIST_PART)
+                    list != null -> Modifier.align(Alignment.CenterEnd).fillMaxWidth(1 - LIST_PART)
+                    isWide -> Modifier.align(Alignment.TopCenter).widthIn(max = 720.dp)
+                    page === top -> Modifier.graphicsLayer {
+                        val scale = 1f - 0.1f * pulled
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = pulled * 24.dp.toPx()
+                        shape = RoundedCornerShape(28.dp)
+                        clip = pulled > 0f
+                    }
+                    else -> Modifier
+                }
+            ) { page.Content() }
         }
-        return
     }
-    Row {
-        Box(Modifier.weight(2f)) { key(list.key) { Sheet { list.Content() } } }
-        VerticalDivider(Modifier.fillMaxHeight())
-        Box(Modifier.weight(3f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            if (top !== list) key(top.key) { Sheet { top.Content() } }
-            else Text(stringResource(R.string.no_entry_chosen), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (list != null) {
+        Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(LIST_PART), contentAlignment = Alignment.CenterEnd) {
+            VerticalDivider(Modifier.fillMaxHeight())
         }
+        if (top === list) Box(
+            Modifier.align(Alignment.CenterEnd).fillMaxWidth(1 - LIST_PART).fillMaxHeight(), contentAlignment = Alignment.Center,
+        ) { Text(stringResource(R.string.no_entry_chosen), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -148,7 +157,7 @@ private fun Notes(app: AppModel) {
     LaunchedEffect(app.note) {
         val note = app.note ?: return@LaunchedEffect
         host.showSnackbar(note.text(context))
-        app.note = null
+        if (app.note === note) app.note = null
     }
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
         SnackbarHost(host)
@@ -173,16 +182,21 @@ private fun Questions(app: AppModel) {
 }
 
 /**
- * Covers the page while another app is in front, for the picture in the recent apps. Only where
+ * While another app is in front the page is covered, for the picture in the recent apps. Only where
  * the system does not leave that picture out: before Android 13, with screenshots allowed.
  */
 @Composable
-private fun Cover(app: AppModel) {
-    if (Build.VERSION.SDK_INT >= 33) return
+private fun isCovered(app: AppModel): Boolean {
+    if (Build.VERSION.SDK_INT >= 33) return false
     val settings by app.core.settings.current.collectAsStateWithLifecycle()
     val state by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.CREATED)
-    if (settings.blockScreenshots || state.isAtLeast(Lifecycle.State.RESUMED)) return
-    Surface(Modifier.fillMaxSize()) {
-        Box(contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_lock) }
-    }
+    return !settings.blockScreenshots && !state.isAtLeast(Lifecycle.State.RESUMED)
+}
+
+/** Sheets and dialogs are windows above the cover: they hide what is secret in them themselves. */
+val LocalCovered = staticCompositionLocalOf { false }
+
+@Composable
+private fun Cover() = Surface(Modifier.fillMaxSize()) {
+    Box(contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_lock) }
 }

@@ -49,8 +49,10 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **A key file:** **Create a new key file**, for a new database or under **Database settings → Change master
   password**, asks where to save the file, reads it back, and only then uses it. It never replaces a file.
   Without that file the database cannot be opened, so keep a copy of it apart from the database.
-  A KeePass database is refused as a key file, because every save changes it.
-- **Values that refer to another entry** (`{REF:…}`) are shown and copied resolved. The edit page has the text as stored.
+  A KeePass database is refused as a key file, because every save changes it. Leaving the password empty makes the
+  key file the whole key, so the app asks first, as it does before you stop using a key file.
+- **Values that refer to another entry** (`{REF:…}`) are copied resolved, and a hidden value such as a password is also
+  shown resolved. A user name, an address or notes show the text as stored, and so does the edit page.
 - **… → Password generator** makes a password and copies it without an entry. The copy is cleared like any other.
 - **… → Merge another file…** brings in another copy of the open database, such as one a cloud app made. The copy
   must have the same master key and is only read. This cannot be undone, but **Backups** keeps the file as it was.

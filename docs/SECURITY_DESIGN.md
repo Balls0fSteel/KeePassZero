@@ -54,7 +54,8 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
   `Text` (a string wiped on drop).
 - Undo (M5) keeps up to 50 earlier copies of the model per vault, at most 256 MiB of
   attachment bytes in all. The copies share the vault's session key, so their protected
-  values stay sealed; header and key state never roll back. Key, KDF, cipher and
+  values stay sealed; header and key state never roll back. What an undo brings back is dated one second
+  after both states, so that a merge with another device keeps it (`kpz_core::Vault::restore_content`). Key, KDF, cipher and
   compression changes and any merge that changed something drop the copies, and so does
   a lock.
 - Locking drops the vault: keys, XML and snapshots. The UI then holds only the file

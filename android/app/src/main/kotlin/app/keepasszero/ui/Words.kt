@@ -18,8 +18,11 @@ import app.keepasszero.ffi.Weakness
 import java.text.DateFormat
 import java.util.Date
 
-/** A message by its resource, so a model can hold it without a context. */
-data class Words(@param:StringRes val id: Int, val args: List<Any> = emptyList()) {
+/**
+ * A message by its resource, so a model can hold it without a context. No data class: the same words
+ * said again while they are still on screen are news, and must be shown again.
+ */
+class Words(@param:StringRes val id: Int, val args: List<Any> = emptyList()) {
     constructor(@StringRes id: Int, arg: Any) : this(id, listOf(arg))
 
     @Composable

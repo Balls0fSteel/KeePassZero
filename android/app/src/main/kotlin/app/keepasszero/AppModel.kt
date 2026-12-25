@@ -210,7 +210,7 @@ class AppModel(
         offersQuickUnlock = true
         // The file may have been changed on another device meanwhile.
         val on = session ?: return
-        viewModelScope.launch { if (on.refresh()) note = Words(R.string.merged) }
+        viewModelScope.launch { if (on.refresh() && session === on) note = Words(R.string.merged) }
     }
 
     /** Its key file may have changed since the database was opened. */

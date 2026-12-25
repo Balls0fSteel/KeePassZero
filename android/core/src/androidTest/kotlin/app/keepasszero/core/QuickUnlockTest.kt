@@ -66,6 +66,27 @@ class QuickUnlockTest {
     }
 
     @Test
+    fun aNewDatabaseInThePlaceOfADeletedOneInheritsNothing() = runBlocking {
+        val key = MisbehavingProvider.put("old.keyx", ByteArray(32) { 7 })
+        val session = bench.open(file.uri)
+        val id = session.database.id
+        bench.recents.setKeyFile(id, key.uri)
+        assertTrue(bench.quick.enable(activity, session))
+        bench.sessions.lock()
+        file.bytes = ByteArray(0)
+        val made = bench.sessions.create(file.uri, "New", UnlockInput("p".toByteArray(), null)) as UnlockOutcome.Opened
+        assertEquals(id, made.session.database.id)
+        assertFalse(bench.quick.isEnabled(id))
+        assertEquals(null, bench.recents.items.value.single().keyFile)
+        // And the key file of a new one is the one that opens it.
+        bench.sessions.lock()
+        file.bytes = ByteArray(0)
+        assertTrue(bench.sessions.create(file.uri, "Newer", UnlockInput(null, key.uri)) is UnlockOutcome.Opened)
+        assertEquals(key.uri, bench.recents.items.value.single().keyFile)
+        bench.sessions.lock()
+    }
+
+    @Test
     fun followsAFileSavedElsewhere() = runBlocking {
         val session = bench.open(file.uri)
         val id = session.database.id

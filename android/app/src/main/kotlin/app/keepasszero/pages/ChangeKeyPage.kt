@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.VaultPage
+import app.keepasszero.core.MAX_KEY_FILE
 import app.keepasszero.core.Session
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.Credentials
@@ -31,6 +32,7 @@ import app.keepasszero.ui.Hint
 import app.keepasszero.ui.KeyFileChoice
 import app.keepasszero.ui.KeyFileForm
 import app.keepasszero.ui.MasterPasswordField
+import app.keepasszero.ui.NoPasswordDialog
 import app.keepasszero.ui.StrengthLine
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.readFile
@@ -57,23 +59,33 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
         repeat.wipe()
     }
 
-    private var asksUpgrade by mutableStateOf(false)
-    private var asksKeyFile by mutableStateOf(false)
+    private enum class Asking { UPGRADE, UNKNOWN_KEY_FILE, NO_KEY_FILE, NO_PASSWORD }
+
+    private var asking by mutableStateOf<Asking?>(null)
+
+    /** What the new key lacks, when the user may not have meant that. */
+    private fun question() = when {
+        password.text.isEmpty() -> Asking.NO_PASSWORD
+        keyFile.file != null -> null
+        !session.knowsKeyFile -> Asking.UNKNOWN_KEY_FILE
+        session.keyFile != null -> Asking.NO_KEY_FILE
+        else -> null
+    }
 
     /** Whoever changes the key must learn whether the file has it; [SAVE_WAIT_MS] at most. */
     override val interceptsBack get() = changing
     private var changing by mutableStateOf(false)
 
-    private fun save(context: Context, withoutKeyFile: Boolean = false) {
-        if (keyFile.file == null && !session.knowsKeyFile && !withoutKeyFile) {
-            asksKeyFile = true
+    private fun save(context: Context, confirmed: Boolean = false) {
+        if (!confirmed) question()?.let {
+            asking = it
             return
         }
         working = true
         scope.launch {
             // Asked first: refused later, the key would be changed here and not in the file.
             if (!session.allowUpgrade && read { it.info().needsUpgrade } == true) {
-                asksUpgrade = true
+                asking = Asking.UPGRADE
                 working = false
                 return@launch
             }
@@ -119,20 +131,26 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     @Composable
     override fun Content() {
         val context = LocalContext.current
-        if (asksUpgrade) {
-            ConfirmDialog(
+        val done = { asking = null }
+        val goOn = { save(context, confirmed = true) }
+        when (asking) {
+            null -> Unit
+            Asking.UPGRADE -> ConfirmDialog(
                 stringResource(R.string.upgrade_title), stringResource(R.string.upgrade_text), stringResource(R.string.upgrade),
-                { asksUpgrade = false }, dismiss = stringResource(R.string.not_now),
+                done, dismiss = stringResource(R.string.not_now),
             ) {
                 session.allowUpgrade = true
-                save(context, withoutKeyFile = true)
+                goOn()
             }
-        }
-        if (asksKeyFile) {
-            ConfirmDialog(
+            Asking.UNKNOWN_KEY_FILE -> ConfirmDialog(
                 stringResource(R.string.no_key_file_title), stringResource(R.string.no_key_file_text), stringResource(R.string.no_key_file_go_on),
-                { asksKeyFile = false },
-            ) { save(context, withoutKeyFile = true) }
+                done, onConfirm = goOn,
+            )
+            Asking.NO_KEY_FILE -> ConfirmDialog(
+                stringResource(R.string.stop_key_file_title), stringResource(R.string.stop_key_file_text),
+                stringResource(R.string.stop_key_file_go_on), done, onConfirm = goOn,
+            )
+            Asking.NO_PASSWORD -> NoPasswordDialog(done, goOn)
         }
         val same = password.text.contentEquals(repeat.text)
         FormFrame(stringResource(R.string.change_key), app::back) {
@@ -154,7 +172,6 @@ class ChangeKeyPage(app: AppModel, session: Session) : VaultPage(app, session) {
     }
 
     private companion object {
-        const val MAX_KEY_FILE = 1024 * 1024
         const val SAVE_WAIT_MS = 30_000L
     }
 }

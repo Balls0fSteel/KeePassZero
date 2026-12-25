@@ -35,7 +35,7 @@ internal class SessionManager(
             return _state
         }
 
-    private val parts = SessionParts(documents, copies, quickUnlock, costs, scope) { watch.enforce() }
+    private val parts = SessionParts(documents, copies, quickUnlock, costs, scope, { watch.enforce() }, ::keepKeyFile)
     private val fileLocks = mutableMapOf<String, Mutex>()
 
     private class Attempt {
@@ -49,6 +49,11 @@ internal class SessionManager(
     init {
         watch.isOpen = { _state.value !is SessionState.None }
         watch.lock = ::lock
+    }
+
+    /** Only while it is open: a change of the key may end after the lock. */
+    private fun keepKeyFile(session: DatabaseSession) = synchronized(this) {
+        if ((_state.value as? SessionState.Open)?.session === session) recents.use(session.keyFile)
     }
 
     private fun filesOf(id: String) = synchronized(fileLocks) { fileLocks.getOrPut(id) { Mutex() } }
@@ -91,6 +96,8 @@ internal class SessionManager(
         val outcome = attempt(database, input.password) { attempt ->
             // The picker can also give an existing file. It is never replaced here.
             if (documents.read(uri, attempt.signal).isNotEmpty()) throw StorageException(Failure.CONFLICT)
+            // The place may be that of a database that was deleted elsewhere.
+            quickUnlock.disable(database.id)
             val credentials = readCredentials(input, attempt)
             val vault = try {
                 Vault.create(NewVaultSettings(name), credentials, now())
@@ -109,6 +116,7 @@ internal class SessionManager(
                 copies.unsaved(database.id).filter { it.file !in before }.forEach { copies.remove(database.id, it) }
                 throw StorageException(saved.reason)
             }
+            recents.setKeyFile(database.id, input.keyFile)
             session to false
         }
         if (outcome is UnlockOutcome.Failed && !known) recents.forget(database.id)
@@ -118,7 +126,7 @@ internal class SessionManager(
     private suspend fun readCredentials(input: UnlockInput, attempt: Attempt): Credentials {
         val key = input.keyFile?.let {
             try {
-                documents.read(it, attempt.signal, Documents.MAX_KEY_FILE)
+                documents.read(it, attempt.signal, MAX_KEY_FILE)
             } catch (_: StorageException) {
                 throw StorageException(Failure.BAD_KEY_FILE)
             }
@@ -192,6 +200,7 @@ internal class SessionManager(
             (this.attempt === attempt).also {
                 if (it) {
                     this.attempt = null
+                    recents.use(session.keyFile)
                     _state.value = SessionState.Open(session)
                 }
             }
@@ -228,7 +237,12 @@ internal class SessionManager(
     override fun lock() {
         cancelUnlock()
         val open = synchronized(this) {
-            (_state.value as? SessionState.Open).also { if (it != null) _state.value = SessionState.None }
+            (_state.value as? SessionState.Open).also {
+                if (it != null) {
+                    _state.value = SessionState.None
+                    recents.use(null)
+                }
+            }
         } ?: return
         (open.session as DatabaseSession).close()
         watch.closed()

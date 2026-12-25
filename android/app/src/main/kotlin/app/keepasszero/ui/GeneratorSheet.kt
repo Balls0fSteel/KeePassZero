@@ -120,7 +120,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
             // Room for two lines, so that the page does not jump.
             Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    made.ifEmpty { stringResource(R.string.generator_impossible) },
+                    if (LocalCovered.current) "" else made.ifEmpty { stringResource(R.string.generator_impossible) },
                     Modifier.weight(1f).testTag("generated"),
                     style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace,
                 )

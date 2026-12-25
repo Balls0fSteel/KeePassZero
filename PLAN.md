@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-24_133429_1798115669
+Updated: 2026-12-25_031406_1798164846
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -55,8 +55,8 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 the App Store privacy answers.
 
 **Not in a published build yet** (2026-12-24): password health, import, export and favorites in every app; the whole Linux app as it is
-now (D41); expiry, undo and sorting on Windows; more of the iPhone and Android apps. The newest [changelog](CHANGELOG.md) entries list it. Two fixes
-there protect data and are a reason for a Beta 4 soon. Before it: run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app),
+now (D41); expiry, undo and sorting on Windows; more of the iPhone and Android apps. The newest [changelog](CHANGELOG.md) entries list it. Several fixes
+there protect data (undo with two devices, saves that take back a change) and Windows Hello has no working button in the betas: reasons for a Beta 4 soon. Before it: run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app),
 [iPhone](docs/IPHONE-MANUAL-TESTS.md), [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md),
 [Linux](docs/LINUX-MANUAL-TESTS.md)), and import one real export of each kind you can get.
 
@@ -103,7 +103,8 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 
 ## Known problems
 
-- **Published betas** (fixed on 2026-12-24 for the next builds): on Windows a save can take back what another device changed in the
+- **Published betas** (fixed on 2026-12-24 and 25 for the next builds): in every app another device can take back an Undo, also of a
+  deletion for good; the button **Unlock with Windows Hello** does nothing; on Windows a save can take back what another device changed in the
   same entry, and a swapped YubiKey can take over a database; a control character in pasted text makes every later save fail, and
   a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that
   already holds such characters may refuse to save.

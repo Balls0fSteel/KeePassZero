@@ -2,6 +2,41 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-25_031406_1798164846 Six reviews of all apps, and what they found
+
+Six independent reviews (saving, keys, Windows, Linux, Mac and iPhone, Android). Each finding was checked again by someone who tried to
+refute it, and fixed with a test. One was refuted. Several are in the published betas.
+
+- **Fixed (every app): another device could take back an Undo.** The undone state had its old times, so a merge with a device that already
+  had the change brought the change back, and deleted an entry again whose deletion for good was undone. Undo and Redo now count as changes.
+- **Fixed (every app): a change was dated before the last one** when another device's clock was ahead, and could lose against it.
+- **Fixed (Windows): the buttons "Unlock with Windows Hello" and "Forget Windows Hello" did nothing.** Present since the first beta. A test now
+  presses every button and menu item.
+- **Fixed (Windows, Linux): emptying the recycle bin or deleting for good** also deleted what another device had restored or changed
+  meanwhile. That stays now, and the app says so. A login updated from the browser no longer takes back other fields. Without a history,
+  two changes of the same value leave the file alone and keep a copy in Recover.
+- **Fixed (`kpz`):** `edit`, `import`, `merge`, `settings` and `passwd` make their change again on a file that changed meanwhile, instead of merging
+  the old copy over it. `edit` refuses when that is not safe. `merge` refuses when objects cannot be told apart.
+- **Fixed (Windows on ARM): cancelling an unlock or save of an AES-KDF database could take over a second.** AES runs in software there. The app now
+  looks for a cancel sixteen times as often, and deriving such a key takes about half the time.
+- **Fixed (iPhone): a cancelled export left the file behind,** unencrypted, in the app's temporary folder: attachments and new key files. Each
+  now has a protected folder of its own that goes with the picker, and older leftovers go at the next start.
+- **Changing the master key, in every app:** the key file in use is chosen from the start, and the app asks before the key file or the
+  password goes. Going on with a key file alone is asked about for new databases too.
+- **Windows:** the idle lock and the 30 seconds of shown and copied passwords run on behind an open dialog; minimizing hides a shown password;
+  a lock also closes message boxes; comparing versions shows local time; a new hardware key is remembered when the app locks during the save.
+- **Linux:** Ctrl+Delete, Ctrl+Z and Ctrl+Shift+Z in a text field edit the text, not the database. A save that fails after a lock is told wherever the
+  user is by then. Two windows cannot unlock the same database at the same time. A copied password stays its full time after a save.
+- **Terminal app:** a failed key change no longer puts the new key file into the unlock form. A check for outside changes does not interrupt
+  typing. Pasting several lines into notes works.
+- **Mac and iPhone:** a lock during a merge says afterwards that nothing was merged, and a lock waits for a running import. A change from outside does not
+  close the question about saving an attachment. Of several attachments with one name only the first can be saved, and the app says so.
+- **Android:** the app no longer loses access to a key file that is not remembered while the database is open, and gives back access it does not
+  need. The result of the system's file window arrives also after turning a tablet. A message that comes twice in a row,
+  such as "Master password changed.", is shown twice. A merge result does not show over another database. A new
+  database does not take over the key file or fingerprint of a deleted one at the same place. The generator is hidden in the recent apps before
+  Android 13.
+
 ## 2026-12-24_133429_1798115669 Key files on Android, and what Linux still lacks
 
 After one more review of the entry below.

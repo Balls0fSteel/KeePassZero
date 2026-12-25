@@ -236,7 +236,6 @@ internal class Documents(
     companion object {
         /** The same limit as the desktop apps. */
         const val MAX_FILE = 512 shl 20
-        const val MAX_KEY_FILE = 16 shl 20
         private const val SPARE = 8192
         private const val REFRESH_MS = 8_000L
         private val EMPTY_PAUSES = longArrayOf(300, 700, 1000)

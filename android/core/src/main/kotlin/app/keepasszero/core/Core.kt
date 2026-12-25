@@ -64,8 +64,8 @@ private class Parts(app: Application, val clouds: List<Cloud>) {
             }
             watch.enforce()
         }
+        recents.releaseUnlisted()
         if (!settings.current.value.rememberDatabases) scope.launch {
-            recents.releaseUnlisted()
             clouds.forEach { it.forgetFiles() }
         }
         watch.install(app)

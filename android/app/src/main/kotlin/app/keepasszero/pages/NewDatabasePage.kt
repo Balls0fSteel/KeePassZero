@@ -32,6 +32,7 @@ import app.keepasszero.ui.Hint
 import app.keepasszero.ui.KeyFileChoice
 import app.keepasszero.ui.KeyFileForm
 import app.keepasszero.ui.MasterPasswordField
+import app.keepasszero.ui.NoPasswordDialog
 import app.keepasszero.ui.StrengthLine
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
@@ -47,6 +48,7 @@ class NewDatabasePage(app: AppModel) : Page(app) {
     private var name by mutableStateOf("")
     private val keyFile = KeyFileChoice(app, scope)
     private var problem by mutableStateOf<Words?>(null)
+    private var asksNoPassword by mutableStateOf(false)
     private var working by mutableStateOf(false)
 
     override fun close() {
@@ -63,7 +65,7 @@ class NewDatabasePage(app: AppModel) : Page(app) {
         app.viewModelScope.launch {
             val input = UnlockInput(password.text.takeIf { it.isNotEmpty() }?.let(::utf8), chosen)
             when (val outcome = app.core.sessions.create(uri, title, input)) {
-                is UnlockOutcome.Opened -> chosen?.let { app.core.recents.setKeyFile(outcome.session.database.id, it) }
+                is UnlockOutcome.Opened -> Unit
                 is UnlockOutcome.Failed -> problem = when (outcome.reason) {
                     Failure.CONFLICT -> Words(R.string.file_not_empty)
                     Failure.BAD_KEY_FILE -> Words(R.string.key_file_refused)
@@ -82,6 +84,7 @@ class NewDatabasePage(app: AppModel) : Page(app) {
             if (app.core.clouds.isEmpty()) pick(file)
             else app.push(PlacesPage(app, file) { app.backTo(this); create(it, title) })
         }
+        if (asksNoPassword) NoPasswordDialog({ asksNoPassword = false }) { place(fileName(title) + ".kdbx") }
         val same = password.text.contentEquals(repeat.text)
         FormFrame(stringResource(R.string.new_database), app::back) {
             Column(Modifier.padding(horizontal = 16.dp)) {
@@ -103,7 +106,7 @@ class NewDatabasePage(app: AppModel) : Page(app) {
             Hint(stringResource(R.string.key_file_hint))
             problem?.let { Warning(it.text()) }
             Button(
-                { place(fileName(title) + ".kdbx") },
+                { if (password.text.isEmpty()) asksNoPassword = true else place(fileName(title) + ".kdbx") },
                 Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp),
                 enabled = !working && !keyFile.working && same && (password.text.isNotEmpty() || keyFile.file != null),
             ) {

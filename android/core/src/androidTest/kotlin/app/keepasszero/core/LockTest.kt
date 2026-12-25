@@ -8,7 +8,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.keepasszero.core.Bench.Companion.small
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +41,12 @@ class LockTest {
     }
 
     private fun isOpen() = core.sessions.state.value is SessionState.Open
+
+    /** By itself, and soon; a busy computer runs the emulator late. */
+    private suspend fun assertLocks() {
+        val locked = withTimeoutOrNull(10_000) { core.sessions.state.first { it !is SessionState.Open } }
+        assertTrue("still open", locked != null)
+    }
 
     private fun start(which: Class<out Activity>): Activity =
         instrumentation.startActivitySync(Intent(Bench.context, which).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -79,8 +87,7 @@ class LockTest {
         assertTrue(isOpen())
         // Used up by the return.
         home()
-        delay(2000)
-        assertFalse(isOpen())
+        assertLocks()
         activity.finish()
         other.finish()
     }
@@ -93,8 +100,7 @@ class LockTest {
         home()
         delay(1500)
         assertTrue(isOpen())
-        delay(4500)
-        assertFalse(isOpen())
+        assertLocks()
         assertTrue(runCatching { session.read { it.info() } }.isFailure)
         activity.finish()
     }
@@ -107,8 +113,7 @@ class LockTest {
         core.sessions.expectReturn()
         shell("input keyevent KEYCODE_SLEEP")
         try {
-            delay(2000)
-            assertFalse(isOpen())
+            assertLocks()
         } finally {
             shell("input keyevent KEYCODE_WAKEUP")
             shell("wm dismiss-keyguard")
@@ -176,6 +181,31 @@ class LockTest {
         assertEquals(3, PrefsSettings(Bench.context).current.value.quickUnlockDays)
         val last = again.restart()
         assertTrue(last.recents.items.value.isEmpty())
+        bench.folder.deleteRecursively()
+        Unit
+    }
+
+    @Test
+    fun accessIsGivenUpOnlyWhenTheListIsKnown() = runBlocking {
+        val key = MisbehavingProvider.put("k.keyx", ByteArray(4)).uri
+        val stray = MisbehavingProvider.put("stray.keyx", ByteArray(4)).uri
+        val bench = Bench()
+        bench.recents.add(file.uri)
+        val granted = listOf(file.uri, key, stray)
+        // A first start, or a list that is gone.
+        assertTrue(bench.recents.unlisted(granted).isEmpty())
+        bench.recents.setKeyFile(bench.recents.items.value.single().id, key)
+        val again = bench.restart().recents
+        assertEquals(listOf(stray), again.unlisted(granted))
+        again.use(stray)
+        assertTrue(again.unlisted(granted).isEmpty())
+        java.io.File(bench.folder, "recents.json").writeText("[{")
+        val broken = bench.restart()
+        assertTrue(broken.recents.items.value.isEmpty())
+        assertTrue(broken.recents.unlisted(granted).isEmpty())
+        broken.settings.update { it.copy(rememberDatabases = false) }
+        assertEquals(granted, broken.recents.unlisted(granted))
+        broken.settings.update { it.copy(rememberDatabases = true) }
         bench.folder.deleteRecursively()
         Unit
     }

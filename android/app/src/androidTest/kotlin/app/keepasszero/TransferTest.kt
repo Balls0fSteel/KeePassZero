@@ -1,10 +1,25 @@
 package app.keepasszero
 
+import android.net.Uri
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import app.keepasszero.core.Core
+import app.keepasszero.core.CoreServices
+import app.keepasszero.core.Failure
+import app.keepasszero.core.Session
+import app.keepasszero.core.SessionState
+import app.keepasszero.core.Sessions
+import app.keepasszero.core.StorageException
 import app.keepasszero.ffi.EntryEdit
+import app.keepasszero.ffi.MergeReport
 import app.keepasszero.ffi.SearchOptions
 import app.keepasszero.ffi.Vault
+import app.keepasszero.pages.BrowsePage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -258,7 +273,7 @@ class TransferTest {
     fun theGeneratorCopiesWithoutAnEntry() = with(phone) {
         val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
         val before = file.readBytes()
-        app.keepasszero.core.Core.settings.update { it.copy(clipboardSeconds = 5) }
+        Core.settings.update { it.copy(clipboardSeconds = 5) }
         open(file, "pw")
         menu(R.string.password_generator)
         val made = find(By.res("generated")).text
@@ -279,8 +294,43 @@ class TransferTest {
         assertTrue(isLocked)
     }
 
-    private fun instrumentationLock() = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
-        .runOnMainSync { app.keepasszero.core.Core.sessions.lock() }
+    /** The answer of a slow provider that comes after a lock is nothing for the next database. */
+    @Test
+    fun aLateMergeSaysNothingOverAnotherDatabase() = with(phone) {
+        open(create { vault, root -> vault.login(root, "Mail", STRONG) }, "pw")
+        val real = session()
+        val answer = CompletableDeferred<MergeReport>()
+        val first = object : Session by real {
+            override suspend fun merge(from: Uri) = answer.await()
+        }
+        val second = object : Session by real {}
+        val states = MutableStateFlow<SessionState>(SessionState.Open(first))
+        val core = object : CoreServices by Core {
+            override val sessions = object : Sessions by Core.sessions {
+                override val state = states
+            }
+        }
+        fun <T> onMain(block: () -> T): T {
+            var result: Result<T>? = null
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { result = runCatching(block) }
+            return result!!.getOrThrow()
+        }
+        val app = onMain { AppModel(core, CoroutineScope(Dispatchers.Default)) }
+        fun waitFor(shown: Session) {
+            val end = System.currentTimeMillis() + Phone.WAIT
+            while (onMain { app.session } !== shown) check(System.currentTimeMillis() < end)
+        }
+        waitFor(first)
+        onMain { (app.pages.first() as BrowsePage).merge(Uri.EMPTY) }
+        states.value = SessionState.Open(second)
+        waitFor(second)
+        answer.completeExceptionally(StorageException(Failure.OFFLINE))
+        Thread.sleep(500)
+        assertNull(onMain { app.problem })
+    }
+
+    private fun instrumentationLock() = InstrumentationRegistry.getInstrumentation()
+        .runOnMainSync { Core.sessions.lock() }
 
     /** Through the system's own file windows, out and in again. */
     @Test
@@ -307,6 +357,25 @@ class TransferTest {
         tap(By.textStartsWith("KeePassZero export").pkg(Pattern.compile(".*documentsui.*")))
         find(By.text(text(R.string.import_all_here)), Phone.LONG)
         assertFalse(isLocked)
+    }
+
+    /** The menu of a list with an entry beside it, on a tablet that is then turned. */
+    @Test
+    fun anExportSurvivesATurnFromTwoPanesToOne() = with(phone) {
+        shell("wm size 1600x2560")
+        shell("wm density 400")
+        device.setOrientationLeft()
+        open(create { vault, root -> vault.login(root, "Mail", STRONG) }, "pw")
+        openEntry("Mail")
+        device.findObjects(By.desc(text(R.string.more))).minBy { it.visibleCenter.x }.click()
+        scrollAndTap(By.text(text(R.string.export_csv)))
+        tap(R.string.export_confirm)
+        find(saveButton)
+        device.setOrientationNatural()
+        device.waitForIdle()
+        tap(saveButton)
+        find(By.text(text(R.string.export_done)), Phone.LONG)
+        assertTrue(exports().endsWith("/KeePassZero export.csv"))
     }
 
     private companion object {

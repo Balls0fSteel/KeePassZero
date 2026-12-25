@@ -268,7 +268,15 @@ private func scratch() throws -> URL {
     #expect(repeatedNames(["a.txt", "b.txt", "a.txt", "A.txt", "a.txt"]) == [2, 4])
 }
 
-@Test func filesOnTheirWayOutHaveSafeNamesAndLeaveNothing() throws {
+/// A Mac with a locked screen refuses files with complete protection, as an iPhone does.
+private func canWriteProtectedFiles() -> Bool {
+    let probe = FileManager.default.temporaryDirectory.appending(path: "probe-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: probe) }
+    return (try? Data([1]).write(to: probe, options: .completeFileProtection)) != nil
+}
+
+@Test(.enabled(if: canWriteProtectedFiles(), "the screen is locked"))
+func filesOnTheirWayOutHaveSafeNamesAndLeaveNothing() throws {
     #expect(PhoneExport.fileName("../../a:b\\c.txt") == "-..-a-b-c.txt")
     #expect(PhoneExport.fileName("..") == "File" && PhoneExport.fileName("") == "File")
     #expect(PhoneExport.fileName("demo.tar.gz") == "demo.tar.gz")

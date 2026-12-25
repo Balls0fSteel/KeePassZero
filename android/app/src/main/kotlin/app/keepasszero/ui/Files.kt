@@ -57,14 +57,6 @@ private fun typeOf(name: String): String {
     return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: ANY
 }
 
-/** Keeps the right to read a key file after a restart; not every provider gives it. */
-fun keepAccess(context: Context, uri: Uri) {
-    try {
-        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    } catch (_: SecurityException) {
-    }
-}
-
 fun fileName(context: Context, uri: Uri): String {
     val shown = try {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
