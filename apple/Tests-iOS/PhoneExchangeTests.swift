@@ -51,7 +51,7 @@ final class PhoneExchangeTests: XCTestCase {
             XCTAssertFalse(model.isComplete)
             model.form.confirmation = "demo-passphrase"
             XCTAssertTrue(model.isComplete)
-            let made = try PhoneExport.place(named: model.name, extension: "kdbx")
+            let made = try PhoneExport.place(named: model.name + ".kdbx")
             let written = await model.write(to: made, in: phone.app)
             XCTAssertTrue(written)
             XCTAssertNil(phone.current)
@@ -247,15 +247,92 @@ final class PhoneExchangeTests: XCTestCase {
     }
 
     func testAnExportIsClearedAndNamesAreSafe() async throws {
-        let file = try PhoneExport.place(named: "Passwords", extension: "csv")
-        try Data("demo".utf8).write(to: file, options: [.completeFileProtection, .withoutOverwriting])
+        let files = FileManager.default
+        let old = try PhoneExport.write(Data("demo".utf8), named: "Passwords.csv", fromDatabase: true)
+        // As `fileExporter` left them in earlier versions.
+        let folder = files.temporaryDirectory.appending(path: UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("demo".utf8).write(to: folder.appending(path: "demo.keyx"))
+        for item in [old.deletingLastPathComponent(), folder] {
+            try files.setAttributes([.creationDate: Date(timeIntervalSinceNow: -86_400)], ofItemAtPath: item.path)
+        }
+        let waiting = try PhoneExport.write(Data("demo".utf8), named: "Demo.kdbx", fromDatabase: false)
+        defer { PhoneExport.clear(waiting) }
         // Leftovers of an earlier run go when the app starts.
-        try await exercise { _, _ in
-            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try await exercise { phone, _ in
+            XCTAssertFalse(files.fileExists(atPath: old.path))
+            XCTAssertFalse(files.fileExists(atPath: folder.path))
+            let csv = try PhoneExport.write(Data("demo".utf8), named: "Passwords.csv", fromDatabase: true)
+            phone.lock()
+            XCTAssertFalse(files.fileExists(atPath: csv.path))
+            XCTAssertTrue(files.fileExists(atPath: waiting.path), "a new database waits for its place on the home screen")
         }
         XCTAssertEqual(PhoneExport.fileName("Home / Family"), "Home - Family")
         XCTAssertEqual(PhoneExport.fileName("../.."), "-")
-        XCTAssertEqual(PhoneExport.fileName(" . "), "Passwords")
+        XCTAssertEqual(PhoneExport.fileName(" . "), "File")
         XCTAssertFalse(PhoneExport.fileName("a/../b:c\\d").contains { "/:\\".contains($0) })
     }
+
+    /// Puts `view` in a window of its own.
+    private func host(_ view: some View) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func wait(_ what: String, until done: () -> Bool) async throws {
+        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(done(), what)
+    }
+
+    func testAPickerThatIsTakenAwayLeavesNoFile() async throws {
+        let url = try PhoneExport.write(Data("demo".utf8), named: "demo.txt", fromDatabase: true)
+        let window = try host(ExportHost(file: ExportedFile(url: url, moves: false)))
+        try await wait("the picker shows") { window.rootViewController?.presentedViewController != nil }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+        // As a lock does.
+        window.rootViewController = UIHostingController(rootView: Text("Locked"))
+        try await wait("the file is gone") { !FileManager.default.fileExists(atPath: url.path) }
+        window.isHidden = true
+    }
+
+    func testAReloadLeavesTheAttachmentQuestionAlone() async throws {
+        func detail(_ id: String, _ title: String) -> EntryDetailModel {
+            EntryDetailModel(
+                entryID: id, title: title,
+                attachments: [AttachmentInfo(name: "demo.txt", size: 4, damaged: false)])
+        }
+        let shown = ShownDetail(detail("a", "Demo"))
+        let window = try host(DetailHost(shown: shown))
+        func question() -> UIViewController? { window.rootViewController?.presentedViewController }
+        try await wait("the question shows") { question() is UIAlertController }
+        let first = question()
+        // Another device changed the database: a new model of the same entry.
+        shown.detail = detail("a", "Demo 2")
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(question() === first && question()?.isBeingDismissed == false)
+        // Another entry may have another file of that name.
+        shown.detail = detail("b", "Demo 3")
+        try await wait("the question closes") { question() == nil }
+        window.isHidden = true
+    }
+}
+
+@MainActor @Observable
+private final class ShownDetail {
+    var detail: EntryDetailModel
+    init(_ detail: EntryDetailModel) { self.detail = detail }
+}
+
+private struct DetailHost: View {
+    let shown: ShownDetail
+    var body: some View { EntryDetailView(detail: shown.detail, savingAttachment: "demo.txt") }
+}
+
+private struct ExportHost: View {
+    @State var file: ExportedFile?
+    var body: some View { Text("Demo").exports($file) }
 }

@@ -1516,6 +1516,21 @@
     "It could not be saved and read back. Try another place.": {},
     "KeePassZero Key": {},
     "Choose where to save the new key file. Keep a copy apart from the database.": {},
-    "Merge Another File…": {}
+    "Merge Another File…": {},
+    "Use no password?": {},
+    "Stop using the key file?": {},
+    "Without a key file?": {},
+    "Anyone who gets the key file and the database can open it.": {},
+    "Anyone who gets the key file, the hardware key and the database can open it.": {},
+    "This database opens with a key file now. Afterwards the new password alone opens it.": {},
+    "This database opens with a key file now. Afterwards the new password and the hardware key open it.": {},
+    "The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise the new password alone will open the database.": {},
+    "The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise the new password and the hardware key will open the database.": {},
+    "Use Only the Key File": {},
+    "Use No Password": {},
+    "Stop Using the Key File": {},
+    "Go On Without": {},
+    "Another file in this entry has the same name. Only the first one can be saved.": {},
+    "The database locked before the other file was merged. Nothing of that file was added. Choose Merge Another File… again.": {}
   }
 }

@@ -118,6 +118,9 @@ private func fill(_ model: ChangeMasterKeyModel, _ password: String) {
     // No key file any more: the right password is enough.
     model = ChangeMasterKeyModel(editor: session.editor)
     fill(model, "demo-c")
+    #expect(model.form.keyFileURL?.lastPathComponent == "second.bin" && model.question == nil)
+    model.form.keyFileURL = nil
+    #expect(model.question == .stopKeyFile(hardwareKey: false))
     #expect(await model.apply())
     #expect(session.keyFileBookmark == nil)
     session.lock()
@@ -151,4 +154,91 @@ private func fill(_ model: ChangeMasterKeyModel, _ password: String) {
     await session.unlock(password: "demo-new-key", keyFile: nil)
     #expect(session.state == .unlocked)
     session.lock()
+}
+
+@MainActor
+@Test func aNewPasswordKeepsTheKeyFileInUse() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: "KPZUIKey-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let keyFile = dir.appending(path: "key.bin"), url = dir.appending(path: "db.kdbx")
+    let key = Data("synthetic key file".utf8)
+    try key.write(to: keyFile)
+    let t = TestApp()
+    t.app.services.backupStore = { BackupStore(root: dir.appending(path: "Backups")) }
+    let session = try await t.app.createDatabase(
+        at: url, name: "N", password: "demo-a", keyFile: keyFile, kdf: .aesKdf(rounds: 1000))
+    session.lock()
+    // Not remembered, but used for this unlock.
+    session.unlockForm.rememberKeyFile = false
+    await session.unlock(password: "demo-a", keyFile: keyFile)
+    #expect(session.state == .unlocked && session.keyFileBookmark == nil)
+
+    var model = ChangeMasterKeyModel(editor: session.editor)
+    #expect(model.form.keyFileURL == keyFile && model.form.newKeyFileURL == nil)
+    #expect(model.question == .noPassword(hardwareKey: false))
+    fill(model, "demo-b")
+    #expect(model.question == nil)
+
+    // A key file out of reach changes nothing, says so and stays chosen.
+    try FileManager.default.removeItem(at: keyFile)
+    #expect(await !model.apply())
+    #expect(model.keyFileUnreadable && model.form.keyFileURL == keyFile && model.form.password.isEmpty)
+    #expect(session.editor?.hasUnsavedChanges == false)
+    try key.write(to: keyFile)
+    fill(model, "demo-b")
+    #expect(await model.apply())
+    #expect(!model.keyFileUnreadable)
+    let both = try Vault.open(
+        bytes: Data(contentsOf: url),
+        credentials: Credentials(password: Data("demo-b".utf8), keyFile: key), cancel: nil)
+    both.lock()
+    #expect(throws: VaultError.self) {
+        try Vault.open(bytes: Data(contentsOf: url), credentials: .password("demo-b"), cancel: nil)
+    }
+
+    // The form follows the change, without another unlock.
+    model = ChangeMasterKeyModel(editor: session.editor)
+    #expect(model.form.keyFileURL == keyFile)
+    model.form.keyFileURL = nil
+    fill(model, "demo-c")
+    #expect(model.question == .stopKeyFile(hardwareKey: false))
+    #expect(await model.apply())
+    model = ChangeMasterKeyModel(editor: session.editor)
+    fill(model, "demo-d")
+    #expect(model.form.keyFileURL == nil && model.question == nil)
+    session.lock()
+}
+
+@MainActor
+@Test func aQuickUnlockWithoutAKnownKeyFileAsks() async throws {
+    let t = TestApp()
+    let (session, _, _) = try await opened(t)
+    let model = ChangeMasterKeyModel(editor: session.editor)
+    fill(model, "demo-new-key")
+    #expect(model.question == nil, "a full unlock without a key file is certain")
+    #expect(session.setQuickUnlockEnabled(true))
+    session.lock()
+    await session.quickUnlock()
+    #expect(session.state == .unlocked)
+    let quick = ChangeMasterKeyModel(editor: session.editor)
+    fill(quick, "demo-new-key")
+    #expect(quick.question == .unknownKeyFile(hardwareKey: false))
+    quick.form.keyFileURL = URL(filePath: "/demo/demo.keyx")
+    #expect(quick.question == nil)
+    session.lock()
+}
+
+@MainActor
+@Test func aNewDatabaseWithOnlyAKeyFileAsks() {
+    let model = NewDatabaseModel()
+    model.name = "Demo"
+    model.form.keyFileURL = URL(filePath: "/demo/demo.keyx")
+    #expect(model.isComplete && model.question == .noPassword(hardwareKey: false))
+    model.hardwareKey.isOn = true
+    #expect(model.question == .noPassword(hardwareKey: true))
+    model.hardwareKey.isOn = false
+    model.form.password = "demo-pass"
+    #expect(model.question == nil)
+    model.form.keyFileURL = nil
+    #expect(model.question == nil, "a new database has no key file to lose")
 }

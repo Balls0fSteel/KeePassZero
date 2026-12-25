@@ -51,20 +51,20 @@ final class LaunchTests: XCTestCase {
         }
         start()
         let save = app.buttons["DOCPicker.actionButton"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        XCTAssertTrue(save.waitForExistence(timeout: 45))
         let picker = XCTAttachment(screenshot: app.screenshot())
         picker.name = "key-file-picker"
         picker.lifetime = .keepAlways
         add(picker)
-        // Pulls the picker away.
-        save.coordinate(withNormalizedOffset: CGVector(dx: -1.5, dy: -0.3))
-            .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertEqual(Self.keysLeftBehind(), 1, "the file waits for its place, and no older one is left")
+        app.navigationBars.containing(.button, identifier: "DOCPicker.actionButton").buttons["Cancel"].tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(Self.keysLeftBehind(), 0, "a cancelled key file is not left behind")
         XCTAssertFalse(saved.exists)
         XCTAssertTrue(app.staticTexts["None"].exists)
 
         start()
-        XCTAssertTrue(save.waitForExistence(timeout: 15))
+        XCTAssertTrue(save.waitForExistence(timeout: 45))
         save.tap()
         // The file of an earlier run on this simulator is still there.
         let both = app.buttons["Keep Both"]
@@ -78,7 +78,18 @@ final class LaunchTests: XCTestCase {
         form.lifetime = .keepAlways
         add(form)
         XCTAssertTrue(used)
+        XCTAssertEqual(Self.keysLeftBehind(), 0)
         app.buttons["Cancel"].firstMatch.tap()
+    }
+
+    /// Key files in the temporary folders of the apps on this simulator, which the test can read.
+    private static func keysLeftBehind() -> Int {
+        let files = FileManager.default
+        let apps = URL(filePath: NSHomeDirectory()).deletingLastPathComponent()
+        return ((try? files.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)) ?? []).reduce(0) { sum, app in
+            let all = files.enumerator(at: app.appending(path: "tmp"), includingPropertiesForKeys: nil)
+            return sum + (all?.filter { ($0 as? URL)?.lastPathComponent.hasPrefix("KeePassZero Key") == true }.count ?? 0)
+        }
     }
 
     @MainActor

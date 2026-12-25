@@ -95,18 +95,24 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] In **New Database** choose **Create…** beside the key file. Cancel the picker: the key file is still "None". Save it to On My
   iPhone: its name and a warning show. Create the database, lock it, and check that it opens with that file and not
   without it. Do the same in **Change Master Key**.
+- [ ] In **New Database** give only a key file and no password: a question comes before the file is made.
+- [ ] Open a database with a key file, then **… → Change Master Key**: the key file is chosen already. Change only the password:
+  the database still needs the file. Remove the key file in the form: a question comes first. Without **Remember this key file**, unlock with
+  Face ID and change the password: the app says that it cannot tell whether a key file is in use.
 
 - [ ] Choose **Password Generator** on the home screen and in **…** of an open database. Change the kind and the length, tap
   **Copy** and paste into an entry's notes. Switch apps with it open: on return it is closed and the copied password is gone.
 - [ ] Copy a throwaway database, add an entry to the copy in a desktop app, then choose **… → Merge Another File…** and that copy.
   A question comes first. The entry appears, the top of the list says what was merged, and Undo is off. Choose the same
   file again: there is nothing to merge. A database with another password is refused and changes nothing.
+  Lock while it merges: after the next unlock the top of the list says that nothing was merged.
 - [ ] Show a password that refers to another entry (`{REF:…}`): the real value appears. **Edit** still has the reference.
 
 ## Moving, earlier versions and database settings
 
 - [ ] Open an entry with an attachment, an expiry date and an icon of its own. The page shows them, and at its end when the entry was
-  changed and created. Save the attachment: a question about the missing encryption comes first. Lock the phone while the picker is open: it is gone afterwards.
+  changed and created. Save the attachment: a question about the missing encryption comes first. Lock the phone while the picker is open: on
+  return the database is locked, and the picker and the app's own temporary copy are gone.
 - [ ] In the recycle bin open an entry, then **… → Restore…** and choose a group. The entry is there again.
 - [ ] Open an entry, then **… → Move to…**. The present group is marked and cannot be chosen. Move it, then Undo.
 - [ ] **… → Duplicate** opens the copy. **… → Delete** goes back to the list; the entry is in the recycle bin. There, Delete

@@ -12,8 +12,9 @@ struct NewKeyFileButton: View {
     @State private var asking = false
     @State private var failure: CredentialsForm.KeyFileFailure?
     #if os(iOS)
-        @State private var file: AttachmentFile?
-        @State private var exporting = false
+        @State private var file: ExportedFile?
+        /// What the file must hold once it is in its place.
+        @State private var made: Data?
     #endif
 
     var body: some View {
@@ -41,21 +42,12 @@ struct NewKeyFileButton: View {
                 }
             }
             #if os(iOS)
-                .fileExporter(
-                    isPresented: $exporting, document: file, contentType: .data,
-                    defaultFilename: Self.name
-                ) { result in
-                    let made = file?.data
-                    file = nil
-                    switch result {
-                    case .success(let url):
-                        guard let made else { return }
-                        Task { failure = await form.useNewKeyFile(url, holding: made) }
-                    case .failure(let error):
-                        if (error as? CocoaError)?.code != .userCancelled { failure = .notSaved }
-                    }
+                .exports($file) { url in
+                    let key = made
+                    made = nil
+                    guard let url, let key else { return }
+                    Task { failure = await form.useNewKeyFile(url, holding: key) }
                 }
-                .onDisappear { file = nil }
             #endif
     }
 
@@ -77,12 +69,14 @@ struct NewKeyFileButton: View {
             guard response == .OK, let url = panel.url else { return }
             failure = await form.createKeyFile(at: url)
         #else
-            guard let key = try? newKeyFile() else {
+            guard let key = try? newKeyFile(),
+                let url = try? PhoneExport.write(key, named: Self.name, fromDatabase: false)
+            else {
                 failure = .notSaved
                 return
             }
-            file = AttachmentFile(data: key)
-            exporting = true
+            made = key
+            file = ExportedFile(url: url, moves: true)
         #endif
     }
 }

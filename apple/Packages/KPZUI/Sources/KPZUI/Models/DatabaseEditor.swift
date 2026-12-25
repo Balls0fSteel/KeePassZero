@@ -34,6 +34,13 @@ public enum SaveFailure: Sendable, Hashable {
     case cloud(CloudProblem)
 }
 
+/// Whether the master key of an open database has a key file.
+enum KeyFileInUse: Equatable {
+    case none, file(URL)
+    /// Opened with Touch ID or Face ID, and no key file is remembered.
+    case unknown
+}
+
 /// Edits refused while the database is being saved for a lock, tab close or quit.
 public enum EditorError: Error, Sendable {
     case closing
@@ -153,6 +160,8 @@ public final class DatabaseEditor {
     public var hasUnsavedKey: Bool { credentialsChanged && hasUnsavedChanges }
     /// The key file of the changed credentials; the session remembers it once they are saved.
     @ObservationIgnored private(set) var newKeyFile: URL?
+    /// The key file of the open vault's master key, as far as the app can tell.
+    @ObservationIgnored var keyFileInUse = KeyFileInUse.unknown
     /// How long auto-save waits after the last edit.
     @ObservationIgnored var autoSaveDelay: Duration = .seconds(2)
     /// The database's id, for the per-database KDF approval (merges, D12 review item).
@@ -208,6 +217,7 @@ public final class DatabaseEditor {
     func changeKey(_ credentials: Credentials, keyFile: URL?) throws {
         try apply(.changeCredentials(credentials: credentials))
         newKeyFile = keyFile
+        keyFileInUse = keyFile.map(KeyFileInUse.file) ?? .none
     }
 
     // MARK: Hardware key
@@ -243,6 +253,7 @@ public final class DatabaseEditor {
         }
         credentialsChanged = true
         newKeyFile = keyFile
+        keyFileInUse = keyFile.map(KeyFileInUse.file) ?? .none
         localEdits += 1
         changed()
         if device !== hardwareKeyDevice { onKeyChanged?(device) }
@@ -317,6 +328,7 @@ public final class DatabaseEditor {
     /// A lock that could not finish: edits resume.
     func resumeAfterRefusedLock() {
         isClosing = false
+        cutMerge = false
         browserGate.reopen()
     }
 
@@ -604,12 +616,29 @@ public final class DatabaseEditor {
     /// nothing changed. The changes are this side's: a save writes them like an edit. A merge
     /// ends what Undo can take back.
     func mergeFile(_ url: URL) async throws -> Bool {
+        guard !discarded, !isClosing, !recoveryOnly else { throw EditorError.closing }
+        mergeWasCut = false
+        cutMerge = false
+        mergingFile = true
+        do {
+            let changed = try await mergeOtherFile(url)
+            mergingFile = false
+            return changed
+        } catch {
+            mergingFile = false
+            cutMerge = isClosing
+            throw error
+        }
+    }
+
+    private func mergeOtherFile(_ url: URL) async throws -> Bool {
+        // Not in the queue: a lock never waits for a file that is slow to come.
+        let data = try await services.files.read(url)
         let result = await serialized { [weak self] () -> Result<Bool, any Error> in
             guard let self, !self.discarded, !self.isClosing, !self.recoveryOnly else {
                 return .failure(EditorError.closing)
             }
             do {
-                let data = try await self.services.files.read(url)
                 guard self.mayDerive(data) else { return .failure(VaultError.Unsupported) }
                 let vault = self.vault
                 let now = self.services.now()
@@ -620,6 +649,7 @@ public final class DatabaseEditor {
                     self.lastMerge = report
                     self.localEdits += 1
                 }
+                self.mergingFile = false
                 self.changed()
                 if report.changed { self.onMerged?() }
                 return .success(report.changed)
@@ -631,6 +661,14 @@ public final class DatabaseEditor {
     }
 
     public func dismissMergeNotice() { lastMerge = nil }
+
+    /// A lock now would drop a merge of another file, or did: said after the next unlock.
+    var losesMerge: Bool { mergingFile || cutMerge || mergeWasCut }
+    @ObservationIgnored private var mergingFile = false
+    /// The merge ended because a lock had begun.
+    @ObservationIgnored private var cutMerge = false
+    /// The database locked before another file was merged into it; nothing of it was.
+    public internal(set) var mergeWasCut = false
 
     // MARK: Lock
 

@@ -68,7 +68,7 @@ final class PhoneModel {
          quick: any QuickUnlockStore = SecureEnclaveQuickUnlockStore(),
          cloud storage: CloudStorage? = CloudStorage()) {
         _ = hardenProcess()
-        PhoneExport.clear()
+        PhoneExport.clearLeftovers()
         let defaults = container.defaults
         app = AppModel(settings: AppSettings(defaults: defaults),
                        recents: RecentDatabases(defaults: defaults),
@@ -196,6 +196,8 @@ final class PhoneModel {
         // Also without a database: the generator shows and copies passwords then, too.
         generator = nil
         app.clipboard.clearIfOurs()
+        // The picker goes with the library, but perhaps only once the app is in front again.
+        PhoneExport.clearFromDatabase()
         guard let session = current, !securing else { return }
         session.library?.detail?.concealAll()
         if !mustFinishLock {

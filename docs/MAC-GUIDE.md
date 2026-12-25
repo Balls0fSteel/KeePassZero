@@ -32,7 +32,7 @@ opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
 
 The entry page lists attached files with their sizes. The button beside a file saves a copy, which is **not encrypted**:
-delete it when you no longer need it. The page also says when the entry expires or has expired, and when it was
+delete it when you no longer need it. When several files of an entry have the same name, only the first can be saved. The page also says when the entry expires or has expired, and when it was
 changed and created. The icon you choose in the editor shows here and in the list.
 
 Control-click an entry for **Add to Favorites**, **Duplicate**, **Move to…** and **Delete**. In the recycle bin
@@ -65,6 +65,9 @@ opens with the old key.
 **Create…** beside **Key file** makes a new random key file, for a new database and in **Change Master Key…**. It is
 always a new file. **Without it the database cannot be opened**, also not with the password. Keep a copy apart
 from the database.
+
+**Change Master Key…** starts with the key file in use, so a new password alone does not drop it. The app asks before
+the database goes on without its key file, or without a password.
 
 ## Check your passwords
 
@@ -99,6 +102,7 @@ When the provider reports a conflict, preserve all copies before editing again.
 copy of the same database with the same master key. The newer version of each entry wins and older ones go to its history.
 What was deleted in the copy is deleted here. Undo cannot take a merge back, so check the message above the list. The result is saved like
 any other change, with a backup of the file before it, and the copy itself stays as it was.
+If the database locks before the merge is done, nothing of the copy is added; a message says so after the next unlock.
 
 ## Recover a version
 

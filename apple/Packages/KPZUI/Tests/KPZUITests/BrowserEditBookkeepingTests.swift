@@ -168,3 +168,19 @@ private func browserSave(_ vault: Vault, title: String) throws {
     let closing = await ask()
     #expect(closing == 1)  // "Database not opened"
 }
+
+@MainActor
+@Test func aLockWaitsForAnImportOrBrowserSaveInsideTheVault() async throws {
+    let (url, backups) = try scratchCopy()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let session = try await openCopy(TestApp(), url, backups: backups)
+    let editor = try #require(session.editor)
+    // Inside, with nothing changed yet: the lock may not call the vault clean and go.
+    #expect(editor.browserGate.enter())
+    session.lockSoon()
+    #expect(session.state != .locked)
+    try browserSave(editor.vault, title: "Imported")
+    editor.browserGate.leave()
+    #expect(await waitFor { session.state == .locked ? true : nil } == true)
+    #expect(try titles(in: url).contains("Imported"))
+}

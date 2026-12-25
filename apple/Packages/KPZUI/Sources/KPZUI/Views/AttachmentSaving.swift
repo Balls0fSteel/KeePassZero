@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 extension View {
     /// While `name` names an attachment: asks, then lets the user choose where its copy goes.
-    /// `data` gives the bytes, read only after the yes; nil shows that it did not work.
+    /// `data` gives the bytes, read at the yes and kept from then on, whatever the database
+    /// does meanwhile; nil shows that it did not work.
     func savesAttachment(_ name: Binding<String?>, data: @escaping (String) -> Data?) -> some View {
         modifier(AttachmentSaving(name: name, data: data))
     }
@@ -15,9 +16,13 @@ extension View {
 private struct AttachmentSaving: ViewModifier {
     @Binding var name: String?
     let data: (String) -> Data?
-    @State private var file: AttachmentFile?
-    @State private var fileName = ""
-    @State private var choosing = false
+    #if os(iOS)
+        @State private var file: ExportedFile?
+    #else
+        @State private var file: AttachmentFile?
+        @State private var fileName = ""
+        @State private var choosing = false
+    #endif
     @State private var failed = false
 
     func body(content: Content) -> some View {
@@ -29,8 +34,7 @@ private struct AttachmentSaving: ViewModifier {
             ) { name in
                 Button(L("Cancel"), role: .cancel) {}
                 Button(L("Save…")) {
-                    // After this question has closed.
-                    Task { choose(name) }
+                    save(name)
                 }
             } message: { _ in
                 Text(L("The saved file is not encrypted. Anyone who gets it can read it. Delete it when you no longer need it."))
@@ -38,6 +42,9 @@ private struct AttachmentSaving: ViewModifier {
             .alert(Text(L("The attachment could not be saved.")), isPresented: $failed) {
                 Button(L("OK")) {}
             }
+            #if os(iOS)
+                .exports($file)
+            #else
             .fileExporter(
                 isPresented: $choosing, document: file, contentType: .data,
                 defaultFilename: fileName
@@ -49,19 +56,33 @@ private struct AttachmentSaving: ViewModifier {
                 file = nil
             }
             .onDisappear { file = nil }
+            #endif
     }
 
-    private func choose(_ name: String) {
+    private func save(_ name: String) {
+        // The picker, or the refusal, comes after the question has closed.
         guard let bytes = data(name) else {
-            failed = true
+            Task { failed = true }
             return
         }
-        file = AttachmentFile(data: bytes)
-        fileName = name
-        choosing = true
+        #if os(iOS)
+            // Written at once: a lock from now on finds it and removes it.
+            let url = try? PhoneExport.write(bytes, named: name, fromDatabase: true)
+            Task {
+                file = url.map { ExportedFile(url: $0, moves: false) }
+                failed = url == nil
+            }
+        #else
+            Task {
+                file = AttachmentFile(data: bytes)
+                fileName = PhoneExport.fileName(name)
+                choosing = true
+            }
+        #endif
     }
 }
 
+#if os(macOS)
 /// The bytes of a file for the file exporter.
 struct AttachmentFile: FileDocument {
     static var readableContentTypes: [UTType] { [.data] }
@@ -78,3 +99,4 @@ struct AttachmentFile: FileDocument {
         FileWrapper(regularFileWithContents: data)
     }
 }
+#endif

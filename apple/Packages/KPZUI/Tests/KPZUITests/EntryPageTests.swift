@@ -219,6 +219,89 @@ private func scratch() throws -> URL {
 }
 
 @MainActor
+@Test(arguments: [false, true]) func aLockDuringAMergeSaysSoAfterTheNextUnlock(unsaved: Bool) async throws {
+    let t = TestApp()
+    let (session, actions, url) = try await opened(t)
+    let editor = try #require(actions.editor)
+    let group = try #require(actions.rootGroupID)
+    let copyURL = url.deletingLastPathComponent().appending(path: "copy.kdbx")
+    let copy = try Vault.open(
+        bytes: Data(contentsOf: url), credentials: .password(fastPassword), cancel: nil)
+    let added = try #require(try copy.apply(.newEntry(groupId: group), now: t.clock.now).createdId)
+    try copy.save(options: SaveOptions(allowUpgrade: true), cancel: nil).write(to: copyURL)
+    copy.lock()
+    if unsaved { try editor.apply(.addGroup(parentId: group, name: "Demo")) }
+
+    // A file that is slow to come does not hold the lock up.
+    t.files.setDelay(.seconds(600))
+    let merge = Task { await actions.mergeFile(copyURL) }
+    while !actions.ui.isMerging { await Task.yield() }
+    try await Task.sleep(for: .milliseconds(50))  // The file is being read.
+    session.lockSoon()
+    if !unsaved { #expect(session.state == .locked) }
+    #expect(await waitFor { session.state == .locked ? true : nil } == true)
+    #expect(actions.ui.isMerging)
+    merge.cancel()
+    await merge.value
+    t.files.setDelay(nil)
+
+    await session.unlock(password: fastPassword, keyFile: nil)
+    var again = try #require(session.editor)
+    #expect(again.mergeWasCut && (try? again.vault.entry(id: added)) == nil)
+    if unsaved { #expect(try again.vault.groups().contains { $0.name == "Demo" }) }
+    try snap(
+        EditorStatusBanners(editor: again), "Banner-merge-cut", size: CGSize(width: 640, height: 90))
+
+    // The merge can be done now, and that ends the notice.
+    #expect(try await again.mergeFile(copyURL))
+    #expect(!again.mergeWasCut)
+    #expect(await again.save())
+    session.lock()
+    await session.unlock(password: fastPassword, keyFile: nil)
+    again = try #require(session.editor)
+    #expect(!again.mergeWasCut && (try? again.vault.entry(id: added)) != nil)
+    session.lock()
+}
+
+@Test func onlyTheFirstOfRepeatedAttachmentNamesCanBeSaved() {
+    #expect(repeatedNames([]).isEmpty)
+    #expect(repeatedNames(["a.txt", "b.txt", "a.txt", "A.txt", "a.txt"]) == [2, 4])
+}
+
+@Test func filesOnTheirWayOutHaveSafeNamesAndLeaveNothing() throws {
+    #expect(PhoneExport.fileName("../../a:b\\c.txt") == "-..-a-b-c.txt")
+    #expect(PhoneExport.fileName("..") == "File" && PhoneExport.fileName("") == "File")
+    #expect(PhoneExport.fileName("demo.tar.gz") == "demo.tar.gz")
+    let long = PhoneExport.fileName(String(repeating: "\u{1F511}", count: 300) + ".pdf")
+    #expect(long.utf8.count <= 200 && long.hasSuffix(".pdf"))
+
+    let first = try PhoneExport.write(Data([1]), named: "a/b.txt", fromDatabase: true)
+    let second = try PhoneExport.write(Data([2]), named: "a/b.txt", fromDatabase: false)
+    #expect(first.lastPathComponent == "a-b.txt" && first != second)
+    PhoneExport.clearFromDatabase()
+    #expect(!FileManager.default.fileExists(atPath: first.path))
+    #expect(try Data(contentsOf: second) == Data([2]))
+    PhoneExport.clear(second)
+    #expect(!FileManager.default.fileExists(atPath: second.deletingLastPathComponent().path))
+
+    // What an earlier run left: folders of this app and of `fileExporter`, nothing else.
+    let temporary = try scratch()
+    let old = ["Export/db-1", "Export/new-1", UUID().uuidString, "Other"]
+    let new = ["Export/db-2", UUID().uuidString]
+    for name in old + new {
+        let folder = temporary.appending(path: name, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("made up".utf8).write(to: folder.appending(path: "demo.txt"))
+        if old.contains(name) {
+            try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: folder.path)
+        }
+    }
+    PhoneExport.clearLeftovers(in: temporary, before: Date(timeIntervalSinceNow: -30))
+    let left = (old + new).filter { FileManager.default.fileExists(atPath: temporary.appending(path: $0).path) }
+    #expect(left == ["Other"] + new)
+}
+
+@MainActor
 private func snap(_ view: some View, _ name: String, size: CGSize) throws {
     for (scheme, suffix) in [(ColorScheme.light, "light"), (.dark, "dark")] {
         try Snapshot.write(
@@ -243,6 +326,7 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
                     name: "a-very-long-made-up-file-name-that-does-not-fit-on-one-line-of-a-phone.txt",
                     size: 12, damaged: false),
                 AttachmentInfo(name: "broken.bin", size: nil, damaged: true),
+                AttachmentInfo(name: "demo-statement.pdf", size: 512, damaged: false),
             ],
             created: day.addingTimeInterval(-86_400 * 300), modified: day, expires: day,
             isExpired: expired, iconID: 37)

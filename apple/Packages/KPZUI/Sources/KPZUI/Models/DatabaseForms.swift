@@ -280,9 +280,14 @@ public final class CredentialsForm {
 
     /// Forgets what was typed.
     public func clear() {
+        clearPasswords()
+        keyFileURL = nil
+    }
+
+    /// Forgets the passwords; a chosen or new key file stays.
+    func clearPasswords() {
         password = ""
         confirmation = ""
-        keyFileURL = nil
     }
 
     private func updateStrength() {
@@ -295,6 +300,29 @@ func readKeyFile(_ url: URL) async throws -> Data {
     let started = url.startAccessingSecurityScopedResource()
     defer { if started { url.stopAccessingSecurityScopedResource() } }
     return try await FileReader().read(url).data
+}
+
+/// What is asked before a master key with less than the user may expect is used.
+public enum MasterKeyQuestion: Sendable, Equatable {
+    /// Nothing but the hardware key.
+    case hardwareKeyAlone
+    /// A key file and no password; with a hardware key too, or not.
+    case noPassword(hardwareKey: Bool)
+    /// The key file in use is not part of the new master key.
+    case stopKeyFile(hardwareKey: Bool)
+    /// No key file is chosen, and the app cannot tell whether one is in use.
+    case unknownKeyFile(hardwareKey: Bool)
+
+    @MainActor
+    static func about(_ form: CredentialsForm, hardwareKey: Bool, inUse: KeyFileInUse = .none) -> Self? {
+        if hardwareKey, form.isEmpty { return .hardwareKeyAlone }
+        if form.keyFileURL != nil { return form.password.isEmpty ? .noPassword(hardwareKey: hardwareKey) : nil }
+        switch inUse {
+        case .none: return nil
+        case .file: return .stopKeyFile(hardwareKey: hardwareKey)
+        case .unknown: return .unknownKeyFile(hardwareKey: hardwareKey)
+        }
+    }
 }
 
 /// The Change Master Key sheet: new credentials and hardware key, applied and saved.
@@ -317,6 +345,8 @@ public final class ChangeMasterKeyModel {
     }
     public private(set) var isApplying = false
     public private(set) var failed = false
+    /// The key file could not be read, when that was the reason.
+    public private(set) var keyFileUnreadable = false
     /// Why the hardware key did not work, when that was the reason.
     public private(set) var keyProblem: HardwareKeyProblem?
     /// The new key is being asked (touch it).
@@ -327,6 +357,8 @@ public final class ChangeMasterKeyModel {
     public init(editor: DatabaseEditor?) {
         self.editor = editor
         hadHardwareKey = editor?.usesHardwareKey ?? false
+        // Who only wants another password keeps the key file.
+        if case .file(let url) = editor?.keyFileInUse { form.keyFileURL = url }
         hardwareKey = HardwareKeyChoice(service: editor?.sessionServices.hardwareKeys)
         if hadHardwareKey {
             hardwareKey.slot = editor?.hardwareKeyDevice?.slot ?? 2
@@ -335,8 +367,10 @@ public final class ChangeMasterKeyModel {
         }
     }
 
-    /// The control is on, nothing is typed: the key alone protects the database.
-    public var isKeyOnly: Bool { hardwareKey.isOn && form.isEmpty }
+    /// What to ask before `apply`; nil when nothing.
+    public var question: MasterKeyQuestion? {
+        .about(form, hardwareKey: hardwareKey.isOn, inUse: editor?.keyFileInUse ?? .none)
+    }
 
     /// The user turned the key off but typed nothing: the database would have no key at all.
     public var removalLeavesNothing: Bool { hadHardwareKey && !hardwareKey.isOn && form.isEmpty }
@@ -360,13 +394,15 @@ public final class ChangeMasterKeyModel {
         hardwareKey.release()
     }
 
-    /// Sets the new credentials and saves. True when the file holds them. The form is
-    /// cleared either way once the credentials were read.
+    /// Sets the new credentials and saves. True when the file holds them. The passwords are
+    /// cleared either way; the key file stays chosen when the change failed, so that another
+    /// try does not go on without it.
     @discardableResult
     public func apply() async -> Bool {
         guard let editor, isComplete, !isApplying else { return false }
         isApplying = true
         failed = false
+        keyFileUnreadable = false
         keyProblem = nil
         defer {
             isApplying = false
@@ -388,16 +424,23 @@ public final class ChangeMasterKeyModel {
             pendingDevice = nil
         }
         do {
-            let credentials = try await form.credentials(forHardwareKey: device != nil)
+            let credentials: Credentials
+            do {
+                credentials = try await form.credentials(forHardwareKey: device != nil)
+            } catch {
+                keyFileUnreadable = true
+                throw error
+            }
             let keyFile = form.keyFileURL
-            form.clear()
+            form.clearPasswords()
             if hadHardwareKey || device != nil {
                 try await editor.changeKey(credentials: credentials, device: device, keyFile: keyFile)
             } else {
                 try editor.changeKey(credentials, keyFile: keyFile)
             }
-        } catch {
             form.clear()
+        } catch {
+            form.clearPasswords()
             failed = true
             if let problem = HardwareKeyProblem.from(
                 error, accessDenied: device?.accessDenied ?? false)
@@ -467,9 +510,8 @@ public final class NewDatabaseModel {
             && form.isComplete(allowingEmpty: hardwareKey.isOn)
     }
 
-    /// The control is on and nothing is typed: ask before creating (losing the key loses
-    /// the database).
-    public var needsKeyOnlyConfirmation: Bool { hardwareKey.isOn && form.isEmpty }
+    /// What to ask before creating; nil when nothing.
+    public var question: MasterKeyQuestion? { .about(form, hardwareKey: hardwareKey.isOn) }
 
     /// The touch prompt shows: while the file is written, or while the new tab unlocks.
     public var showsTouchPrompt: Bool { isWaitingForKey || (unlocking?.unlockForm.isWaitingForKey ?? false) }

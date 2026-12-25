@@ -12,128 +12,145 @@ public struct EntryDetailView: View {
     @State private var savingAttachment: String?
 
     public init(detail: EntryDetailModel?, tags: [String] = []) {
+        self.init(detail: detail, tags: tags, savingAttachment: nil)
+    }
+
+    /// Opens with the question about `savingAttachment` (tests).
+    init(detail: EntryDetailModel?, tags: [String] = [], savingAttachment: String?) {
         self.detail = detail
         self.tags = tags
+        _savingAttachment = State(initialValue: savingAttachment)
     }
 
     public var body: some View {
         if let detail {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        EntryIcon(
-                            iconID: detail.iconID, customIconID: detail.customIconID,
-                            images: detail.icons, size: 24)
-                            .foregroundStyle(.secondary)
-                            // Centred on the first line of the title.
-                            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-                        Text(detail.title)
-                            .font(.title.weight(.semibold))
-                            .textSelection(.enabled)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .padding(.bottom, 16)
-                    if let expires = detail.expires, detail.isExpired {
-                        Label {
-                            Text(L("Expired on \(Self.dateTime(expires))"))
-                        } icon: {
-                            Image(systemName: "calendar.badge.exclamationmark")
-                                .foregroundStyle(.orange).accessibilityHidden(true)
-                        }
-                        .font(.body.weight(.medium))
-                        .padding(.bottom, 10)
-                        Divider()
-                    }
-                    ForEach(detail.fields) { field in
-                        if field.id != "Title" {
-                            FieldRowView(detail: detail, field: field)
-                            Divider()
-                        }
-                    }
-                    if let code = detail.oneTimeCode {
-                        OneTimeCodeRow(
-                            code: code, secondsLeft: detail.secondsLeft,
-                            period: detail.oneTimeCodePeriod ?? 30,
-                            copy: { detail.copyOneTimeCode() })
-                        Divider()
-                    } else if detail.hasOneTimeCode {
-                        Label(L("The one-time code cannot be read. Edit the entry to replace or remove it."),
-                              systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 10)
-                        Divider()
-                    }
-                    if let passkey = detail.passkey {
-                        PasskeyRow(passkey: passkey)
-                        Divider()
-                    }
-                    let shownTags = tags.isEmpty ? detail.tags : tags
-                    if !shownTags.isEmpty {
-                        TagsRow(tags: shownTags)
-                        Divider()
-                    }
-                    if !detail.attachments.isEmpty {
-                        AttachmentsRow(attachments: detail.attachments) { savingAttachment = $0 }
-                        Divider()
-                    }
-                    if let expires = detail.expires, !detail.isExpired {
-                        Label {
-                            Text(L("Expires on \(Self.dateTime(expires))"))
-                        } icon: {
-                            Image(systemName: "calendar").foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.vertical, 10)
-                        Divider()
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let modified = detail.modified {
-                            Text(L("Changed on \(Self.dateTime(modified))"))
-                        }
-                        if let created = detail.created {
-                            Text(L("Created on \(Self.dateTime(created))"))
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 10)
-                }
-                .padding(20)
-                // Keeps the copy and reveal buttons near their values on a wide pane.
-                .frame(maxWidth: 640, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            ZStack {
+                // Beside the page, not on it: the `id` closes every question and picker on the
+                // page at a reload, and a reload of the same entry (a merge from another
+                // device) must leave these alone. Another entry has other files.
+                Color.clear
+                    .savesAttachment($savingAttachment) { detail.attachmentData($0) }
+                    .onChange(of: detail.entryID) { savingAttachment = nil }
+                page(detail)
             }
-            #if os(macOS)
-            .background(Color(nsColor: .textBackgroundColor))
-            #else
-            .background(Color(uiColor: .systemBackground))
-            #endif
-            .overlay(alignment: .bottom) {
-                if let notice = detail.lastCopy {
-                    CopyNoticeView(notice: notice)
-                        .padding(.bottom, 16)
-                        .transition(.opacity)
-                }
-            }
-            .animation(.default, value: detail.lastCopy)
-            .onChange(of: detail.lastCopy) {
-                // VoiceOver users do not see the notice: say it.
-                guard let notice = detail.lastCopy else { return }
-                AccessibilityNotification.Announcement(
-                    String(localized: "\(notice.label) copied.", bundle: .module)
-                ).post()
-            }
-            .savesAttachment($savingAttachment) { detail.attachmentData($0) }
-            // A new model per selected entry and per reload: the code timer runs only while
-            // it is shown. Inside the `id`, so they run again for every model.
-            .onAppear { detail.startOneTimeCodeUpdates() }
-            .onDisappear { detail.stopOneTimeCodeUpdates() }
-            .id(detail.viewID)
         } else {
             ContentUnavailableView(
                 L("No Entry Selected"), systemImage: "key",
                 description: Text(L("Select an entry to see its details.")))
         }
+    }
+
+    private func page(_ detail: EntryDetailModel) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    EntryIcon(
+                        iconID: detail.iconID, customIconID: detail.customIconID,
+                        images: detail.icons, size: 24)
+                        .foregroundStyle(.secondary)
+                        // Centred on the first line of the title.
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                    Text(detail.title)
+                        .font(.title.weight(.semibold))
+                        .textSelection(.enabled)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .padding(.bottom, 16)
+                if let expires = detail.expires, detail.isExpired {
+                    Label {
+                        Text(L("Expired on \(Self.dateTime(expires))"))
+                    } icon: {
+                        Image(systemName: "calendar.badge.exclamationmark")
+                            .foregroundStyle(.orange).accessibilityHidden(true)
+                    }
+                    .font(.body.weight(.medium))
+                    .padding(.bottom, 10)
+                    Divider()
+                }
+                ForEach(detail.fields) { field in
+                    if field.id != "Title" {
+                        FieldRowView(detail: detail, field: field)
+                        Divider()
+                    }
+                }
+                if let code = detail.oneTimeCode {
+                    OneTimeCodeRow(
+                        code: code, secondsLeft: detail.secondsLeft,
+                        period: detail.oneTimeCodePeriod ?? 30,
+                        copy: { detail.copyOneTimeCode() })
+                    Divider()
+                } else if detail.hasOneTimeCode {
+                    Label(L("The one-time code cannot be read. Edit the entry to replace or remove it."),
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 10)
+                    Divider()
+                }
+                if let passkey = detail.passkey {
+                    PasskeyRow(passkey: passkey)
+                    Divider()
+                }
+                let shownTags = tags.isEmpty ? detail.tags : tags
+                if !shownTags.isEmpty {
+                    TagsRow(tags: shownTags)
+                    Divider()
+                }
+                if !detail.attachments.isEmpty {
+                    AttachmentsRow(attachments: detail.attachments) { savingAttachment = $0 }
+                    Divider()
+                }
+                if let expires = detail.expires, !detail.isExpired {
+                    Label {
+                        Text(L("Expires on \(Self.dateTime(expires))"))
+                    } icon: {
+                        Image(systemName: "calendar").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 10)
+                    Divider()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let modified = detail.modified {
+                        Text(L("Changed on \(Self.dateTime(modified))"))
+                    }
+                    if let created = detail.created {
+                        Text(L("Created on \(Self.dateTime(created))"))
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 10)
+            }
+            .padding(20)
+            // Keeps the copy and reveal buttons near their values on a wide pane.
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        #if os(macOS)
+        .background(Color(nsColor: .textBackgroundColor))
+        #else
+        .background(Color(uiColor: .systemBackground))
+        #endif
+        .overlay(alignment: .bottom) {
+            if let notice = detail.lastCopy {
+                CopyNoticeView(notice: notice)
+                    .padding(.bottom, 16)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.default, value: detail.lastCopy)
+        .onChange(of: detail.lastCopy) {
+            // VoiceOver users do not see the notice: say it.
+            guard let notice = detail.lastCopy else { return }
+            AccessibilityNotification.Announcement(
+                String(localized: "\(notice.label) copied.", bundle: .module)
+            ).post()
+        }
+        // A new model per selected entry and per reload: the code timer runs only while
+        // it is shown. Inside the `id`, so they run again for every model.
+        .onAppear { detail.startOneTimeCodeUpdates() }
+        .onDisappear { detail.stopOneTimeCodeUpdates() }
+        .id(detail.viewID)
     }
 
     static func dateTime(_ date: Date) -> String {
@@ -308,6 +325,27 @@ struct TagsRow: View {
     }
 }
 
+/// Where in `names` a name comes up again. The core finds an attachment by its name: only the
+/// first with a name can be read.
+func repeatedNames(_ names: [String]) -> Set<Int> {
+    var seen: Set<String> = []
+    return Set(names.indices.filter { !seen.insert(names[$0]).inserted })
+}
+
+private var repeatedNameMessage: LocalizedStringResource {
+    L("Another file in this entry has the same name. Only the first one can be saved.")
+}
+
+/// Said under the row too: a phone shows no help tag.
+struct RepeatedNameNote: View {
+    var body: some View {
+        Text(repeatedNameMessage)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 /// The files kept in the entry, each with its size and a button that saves a copy.
 struct AttachmentsRow: View {
     let attachments: [AttachmentInfo]
@@ -319,7 +357,8 @@ struct AttachmentsRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             // Files of other apps may repeat a name.
-            ForEach(Array(attachments.enumerated()), id: \.offset) { _, item in
+            let repeated = repeatedNames(attachments.map(\.name))
+            ForEach(Array(attachments.enumerated()), id: \.offset) { index, item in
                 HStack(spacing: 8) {
                     Image(systemName: "paperclip").foregroundStyle(.secondary)
                         .accessibilityHidden(true)
@@ -341,11 +380,12 @@ struct AttachmentsRow: View {
                         Image(systemName: "square.and.arrow.down")
                     }
                     .buttonStyle(.borderless)
-                    .disabled(item.damaged)
+                    .disabled(item.damaged || repeated.contains(index))
                     .accessibilityLabel(Text(L("Save \(item.name) As…")))
-                    .help(Text(L("Save As…")))
+                    .help(Text(repeated.contains(index) ? repeatedNameMessage : L("Save As…")))
                 }
                 .accessibilityElement(children: .contain)
+                if repeated.contains(index) { RepeatedNameNote() }
             }
         }
         .padding(.vertical, 10)

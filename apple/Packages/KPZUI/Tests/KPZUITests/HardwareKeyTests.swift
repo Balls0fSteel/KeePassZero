@@ -422,12 +422,12 @@ private final class ScriptedReports: HIDFeatureReports {
     #expect(!model.isComplete)  // no key, no password
     model.hardwareKey.isOn = true
     #expect(model.isComplete)  // the key alone
-    #expect(model.needsKeyOnlyConfirmation)
+    #expect(model.question == .hardwareKeyAlone)
     model.form.password = "demo-pass"
     model.form.confirmation = "demo-pass"
-    #expect(!model.needsKeyOnlyConfirmation)
+    #expect(model.question == nil)
     model.form.clear()
-    #expect(model.needsKeyOnlyConfirmation)
+    #expect(model.question == .hardwareKeyAlone)
 
     let dir = FileManager.default.temporaryDirectory.appending(path: "KPZUIKeyNew-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -555,8 +555,15 @@ private func openPlain(_ k: KeyApp) async throws -> (DatabaseSession, URL) {
     model.hardwareKey.isOn = true
     model.form.password = "demo-new"
     model.form.confirmation = "demo-new"
+    let keyFile = url.deletingLastPathComponent().appending(path: "new.keyx")
+    #expect(await model.form.createKeyFile(at: keyFile) == nil)
+    #expect(model.question == nil)
     #expect(await model.apply() == false)
     #expect(model.keyProblem == .missing)
+    // Another try must not go on without the key file.
+    #expect(model.form.password.isEmpty && model.form.confirmation.isEmpty)
+    #expect(model.form.keyFileURL == keyFile && model.form.newKeyFileURL == keyFile)
+    #expect(model.question == .noPassword(hardwareKey: true))
     #expect(!editor.usesHardwareKey)
     #expect(!editor.hasUnsavedChanges)
     let still = try Vault.open(

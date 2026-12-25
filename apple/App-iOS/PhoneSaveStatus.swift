@@ -12,7 +12,7 @@ struct PhoneSaveStatus: View {
         if editor.isSaving || merging {
             ProgressView(merging ? "Merging…" : "Saving…")
         } else if editor.hasUnsavedChanges || editor.lastFailure != nil ||
-                    !editor.keptChanges.isEmpty || editor.lastMerge != nil {
+                    !editor.keptChanges.isEmpty || editor.lastMerge != nil || editor.mergeWasCut {
             VStack(alignment: .leading, spacing: 8) {
                 if let failure = editor.lastFailure {
                     Label(message(failure), systemImage: "exclamationmark.triangle")
@@ -37,6 +37,10 @@ struct PhoneSaveStatus: View {
                         }
                     }
                     Button("Discard Recovered Changes…", role: .destructive) { discard = true }
+                }
+                if editor.mergeWasCut {
+                    Label { Text(DatabaseEditor.mergeWasCutMessage) } icon: { Image(systemName: "arrow.triangle.merge") }
+                    Button("Dismiss") { editor.dismissMergeWasCut() }
                 }
                 if let summary = editor.lastMergeSummary {
                     Label("Merged changes from another app or device: \(summary).", systemImage: "arrow.triangle.merge")

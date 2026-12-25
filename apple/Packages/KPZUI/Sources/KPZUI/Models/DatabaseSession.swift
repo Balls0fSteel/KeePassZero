@@ -63,6 +63,8 @@ public final class DatabaseSession: Identifiable {
     @ObservationIgnored private var activeDevice: HardwareKeyDevice?
     /// Keeps the key service running while the vault holds a key.
     @ObservationIgnored private var keyHold: HardwareKeyHold?
+    /// The last lock came before another file was merged; the next editor says so.
+    @ObservationIgnored private var mergeWasCut = false
     /// The tab was closed: the session never unlocks again.
     @ObservationIgnored private(set) var isClosed = false
     /// Opaque navigation IDs survive a lock, even with recent files disabled.
@@ -170,6 +172,7 @@ public final class DatabaseSession: Identifiable {
                 try adopt(vault, identity: snapshot.identity, generation: generation)
                 try await finish(generation: generation, token: token, quick: false)
                 fullUnlockAt = services.now()
+                editor?.keyFileInUse = keyFile.map(KeyFileInUse.file) ?? .none
                 updateKeyFileBookmark(keyFile: keyFile, remember: rememberKeyFile)
                 storeQuickUnlockMaterial(vault)
             } catch {
@@ -199,6 +202,7 @@ public final class DatabaseSession: Identifiable {
     public func lock() {
         if state == .unlocking { cancelUnlock() }
         endAttempt()
+        if let editor { mergeWasCut = editor.losesMerge }
         editor?.discard()
         editor = nil
         if let library {
@@ -236,7 +240,8 @@ public final class DatabaseSession: Identifiable {
     /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
     public func lockSoon() {
         guard let editor, state == .unlocked,
-            editor.isDirty || editor.isSaving
+            // An import or a browser request may be inside the vault.
+            editor.isDirty || editor.isSaving || !editor.browserGate.isIdle
         else {
             lock()
             return
@@ -364,6 +369,9 @@ public final class DatabaseSession: Identifiable {
             try await finish(generation: generation, token: token, quick: true)
             // The expiry still counts from the last full unlock (D20).
             fullUnlockAt = envelope.storedAt
+            if let keyFileBookmark, let known = try? services.files.resolve(keyFileBookmark) {
+                editor?.keyFileInUse = .file(known.url)
+            }
             if client.materialIsStale(after: vault) {
                 // Another save renewed the KDF seed: keep the new transformed key.
                 storeQuickUnlockMaterial(vault)
@@ -633,6 +641,8 @@ public final class DatabaseSession: Identifiable {
             Task { await self.refreshIdentities() }
         }
         editor.grantWriteAccess = { [weak self] url in self?.grantWriteAccess(to: url) ?? false }
+        editor.mergeWasCut = mergeWasCut
+        mergeWasCut = false
         editor.setKeyDevice(activeDevice)
         editor.onKeyChanged = { [weak self] device in self?.adoptKeyChange(device) }
         self.editor = editor

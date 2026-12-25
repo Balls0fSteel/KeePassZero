@@ -46,6 +46,14 @@ public struct EditorStatusBanners: View {
                     },
                     chooseFile: { choosingFile = true })
             }
+            if editor.mergeWasCut {
+                StatusBanner(
+                    symbol: "arrow.triangle.merge", tint: .orange, message: Text(DatabaseEditor.mergeWasCutMessage),
+                    dismiss: editor.dismissMergeWasCut
+                ) {
+                    EmptyView()
+                }
+            }
             if let merge = editor.lastMerge {
                 MergeBanner(report: merge, dismiss: editor.dismissMergeNotice)
             }
@@ -177,6 +185,12 @@ struct SaveFailureBanner: View {
 extension DatabaseEditor {
     /// What the last merge brought in ("2 entries added and 1 entry updated"); nil when nothing.
     public var lastMergeSummary: String? { lastMerge.map(MergeBanner.summary) }
+
+    /// The words for `mergeWasCut`.
+    public static var mergeWasCutMessage: LocalizedStringResource {
+        L("The database locked before the other file was merged. Nothing of that file was added. Choose Merge Another File… again.")
+    }
+    public func dismissMergeWasCut() { mergeWasCut = false }
 }
 
 /// What a merge from another app or device brought in.

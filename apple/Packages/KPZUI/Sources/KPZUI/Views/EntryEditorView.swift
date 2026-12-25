@@ -253,7 +253,9 @@ public struct EntryEditorView: View {
 
     private var attachmentsSection: some View {
         Section {
-            ForEach(model.draft.attachments) { item in
+            // Files of other apps may repeat a name.
+            let repeated = repeatedNames(model.draft.attachments.map(\.name))
+            ForEach(Array(model.draft.attachments.enumerated()), id: \.offset) { index, item in
                 HStack {
                     Image(systemName: "paperclip").accessibilityHidden(true)
                     Text(item.name)
@@ -269,6 +271,7 @@ public struct EntryEditorView: View {
                         Image(systemName: "square.and.arrow.down")
                     }
                     .buttonStyle(.borderless)
+                    .disabled(repeated.contains(index))
                     .accessibilityLabel(Text(L("Save \(item.name) As…")))
                     .help(Text(L("Save As…")))
                     Button {
@@ -281,6 +284,7 @@ public struct EntryEditorView: View {
                     .help(Text(L("Remove")))
                 }
                 .accessibilityElement(children: .contain)
+                if repeated.contains(index) { RepeatedNameNote() }
             }
             Button {
                 importing = true

@@ -216,7 +216,7 @@ struct CredentialsFields: View {
 public struct ChangeMasterKeyView: View {
     @Bindable var model: ChangeMasterKeyModel
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmKeyOnly = false
+    @State private var question: MasterKeyQuestion?
     @State private var confirmUpgrade = false
 
     public init(model: ChangeMasterKeyModel) {
@@ -268,7 +268,8 @@ public struct ChangeMasterKeyView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             } else if model.failed {
-                Text(L("The master key could not be changed."))
+                Text(model.keyFileUnreadable
+                    ? L("The key file could not be read.") : L("The master key could not be changed."))
                     .foregroundStyle(.red)
                     .padding(.horizontal)
             }
@@ -286,7 +287,7 @@ public struct ChangeMasterKeyView: View {
                         dismiss()
                     },
                     confirm: {
-                        if model.isKeyOnly { confirmKeyOnly = true } else { apply() }
+                        if let asked = model.question { question = asked } else { apply() }
                     })
             }
         }
@@ -294,15 +295,7 @@ public struct ChangeMasterKeyView: View {
             model.allowUpgrade()
             apply()
         }
-        .confirmationDialog(
-            Text(L("Protect the database with the hardware key alone?")),
-            isPresented: $confirmKeyOnly
-        ) {
-            Button(L("Use the Key Alone"), role: .destructive, action: apply)
-            Button(L("Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you."))
-        }
+        .masterKeyQuestion($question, go: apply)
         .onDisappear { model.close() }
         #if os(macOS)
             .frame(minWidth: 440, minHeight: 440)
@@ -371,7 +364,7 @@ public struct NewDatabaseView: View {
     /// Creates the database at the URL; the sheet closes when it returns true.
     let create: @MainActor (URL) async -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var confirmKeyOnly = false
+    @State private var question: MasterKeyQuestion?
 
     public init(
         model: NewDatabaseModel, chooseLocation: @escaping @MainActor (String) async -> URL?,
@@ -413,18 +406,10 @@ public struct NewDatabaseView: View {
                     dismiss()
                 },
                 confirm: {
-                    if model.needsKeyOnlyConfirmation { confirmKeyOnly = true } else { choose() }
+                    if let asked = model.question { question = asked } else { choose() }
                 })
         }
-        .confirmationDialog(
-            Text(L("Protect the database with the hardware key alone?")),
-            isPresented: $confirmKeyOnly
-        ) {
-            Button(L("Use the Key Alone"), role: .destructive, action: choose)
-            Button(L("Cancel"), role: .cancel) {}
-        } message: {
-            Text(L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you."))
-        }
+        .masterKeyQuestion($question, go: choose)
         .onDisappear { model.close() }
         .frame(minWidth: 440, minHeight: 520)
         .accessibilityLabel(Text(L("New Database")))
@@ -486,6 +471,64 @@ extension View {
             Button(L("Cancel"), role: .cancel) {}
         } message: {
             Text(L("This database is in an older format. KeePassZero saves KDBX 4.1, which very old apps cannot open. The previous version is backed up."))
+        }
+    }
+}
+
+extension View {
+    /// Asks `question` before a master key is used; `go` runs at a yes.
+    public func masterKeyQuestion(_ question: Binding<MasterKeyQuestion?>, go: @escaping () -> Void) -> some View {
+        alert(
+            Text(question.wrappedValue?.title ?? ""),
+            isPresented: Binding(
+                get: { question.wrappedValue != nil }, set: { if !$0 { question.wrappedValue = nil } }),
+            presenting: question.wrappedValue
+        ) { asked in
+            // After this question has closed.
+            Button(role: .destructive) { Task { go() } } label: { Text(asked.button) }
+            Button(L("Cancel"), role: .cancel) {}
+        } message: { asked in
+            Text(asked.message)
+        }
+    }
+}
+
+extension MasterKeyQuestion {
+    var title: LocalizedStringResource {
+        switch self {
+        case .hardwareKeyAlone: L("Protect the database with the hardware key alone?")
+        case .noPassword: L("Use no password?")
+        case .stopKeyFile: L("Stop using the key file?")
+        case .unknownKeyFile: L("Without a key file?")
+        }
+    }
+
+    var message: LocalizedStringResource {
+        switch self {
+        case .hardwareKeyAlone:
+            L("No password or key file is set. If you lose this key, the database cannot be opened by anyone, including you.")
+        case .noPassword(hardwareKey: false):
+            L("Anyone who gets the key file and the database can open it.")
+        case .noPassword(hardwareKey: true):
+            L("Anyone who gets the key file, the hardware key and the database can open it.")
+        case .stopKeyFile(hardwareKey: false):
+            L("This database opens with a key file now. Afterwards the new password alone opens it.")
+        case .stopKeyFile(hardwareKey: true):
+            L("This database opens with a key file now. Afterwards the new password and the hardware key open it.")
+        case .unknownKeyFile(hardwareKey: false):
+            L("The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise the new password alone will open the database.")
+        case .unknownKeyFile(hardwareKey: true):
+            L("The database was opened without typing the master password, so the app cannot tell whether it uses a key file. If it does, choose that file here first. Otherwise the new password and the hardware key will open the database.")
+        }
+    }
+
+    var button: LocalizedStringResource {
+        switch self {
+        case .hardwareKeyAlone: L("Use the Key Alone")
+        case .noPassword(hardwareKey: false): L("Use Only the Key File")
+        case .noPassword(hardwareKey: true): L("Use No Password")
+        case .stopKeyFile: L("Stop Using the Key File")
+        case .unknownKeyFile: L("Go On Without")
         }
     }
 }

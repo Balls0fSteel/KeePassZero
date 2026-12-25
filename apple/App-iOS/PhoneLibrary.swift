@@ -155,11 +155,7 @@ struct PhoneLibrary: View {
             Button("Cancel", role: .cancel) {}
             Button(role: .destructive, action: exportCSV) { Text(CSVExportWarning.button) }
         } message: { Text(CSVExportWarning.message) }
-        .sheet(item: $exporting) { file in
-            ExportPicker(file: file) { _ in exporting = nil }
-                .ignoresSafeArea()
-                .interactiveDismissDisabled()
-        }
+        .exports($exporting)
         .sheet(isPresented: Binding(get: { phone.draft != nil }, set: { _ in })) {
             if let draft = phone.draft {
                 NavigationStack {
@@ -394,11 +390,9 @@ struct PhoneLibrary: View {
                 let csv = try await editor.exportCSV()
                 // A lock meanwhile: nothing may be left on disk.
                 guard session.library === library, !phone.securing, !phone.blocked else { return }
-                let url = try PhoneExport.place(named: "Passwords", extension: "csv")
-                try csv.write(to: url, options: [.completeFileProtection, .withoutOverwriting])
+                let url = try PhoneExport.write(csv, named: "Passwords.csv", fromDatabase: true)
                 exporting = ExportedFile(url: url, moves: false)
             } catch {
-                PhoneExport.clear()
                 phone.notice = String(localized: CSVExportWarning.failure)
             }
         }
