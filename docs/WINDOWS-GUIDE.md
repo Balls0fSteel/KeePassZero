@@ -240,6 +240,7 @@ Store edition does not have it.
    Microsoft Edge, Brave, Vivaldi or Firefox), set **Action** to **Install** and choose
    **Apply**. It replaces KeePassXC's registration for that browser, and asks first if
    KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
+   With a database open, **Action** also lists its paired browsers, to **revoke** one.
 4. In the extension press Connect. KeePassZero asks to pair: check the key fingerprint and
    choose **Pair**. The default button is **Deny**.
 5. When a site has a login, KeePassZero asks before it hands it over: **Allow once**, **Allow

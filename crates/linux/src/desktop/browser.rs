@@ -569,7 +569,7 @@ impl Desktop {
         }
         match HUB.with_borrow(|h| (h.server.is_some(), h.refused)) {
             (true, _) if self.library.borrow().is_none() || self.answering().is_some() => {
-                "On. Browsers reach the unlocked database you used last, and you are asked each time."
+                "On. Browsers reach the unlocked database you used last, and you are asked before a login is handed over."
             }
             (_, Some(Refused::InUse)) => {
                 "On. Another KeePassZero process answers the browsers now. This one takes over when that one locks or quits."

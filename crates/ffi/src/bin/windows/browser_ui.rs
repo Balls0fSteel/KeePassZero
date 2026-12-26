@@ -927,8 +927,9 @@ const OTHER_WARNING: &str = "Another program is registered for this browser, mos
      KeePassXC's settings.\n\nReplace it?";
 
 /// The Browser integration dialog: install or remove the registration per browser, and say
-/// what is registered now. Repeats until Cancel.
-pub fn integrate(owner: HWND) {
+/// what is registered now. Repeats until Cancel. `vault` is the open database, whose pairings
+/// can be revoked here; the window saves it like after any browser change.
+pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>) {
     if super::edition::packaged() {
         message(owner, super::edition::BROWSER_UNAVAILABLE);
         return;
@@ -958,7 +959,20 @@ pub fn integrate(owner: HWND) {
                 "\n\nkeepasszero-proxy.exe is missing next to this program: Install is not possible.",
             );
         }
-        note.push_str("\n\nApply runs the action for the chosen browser. Cancel closes this window.");
+        let paired = vault
+            .and_then(|v| v.browser_associations().ok())
+            .unwrap_or_default();
+        if vault.is_some() {
+            note.push_str("\n\nPaired with the open database: ");
+            note.push_str(&if paired.is_empty() {
+                "no browser".into()
+            } else {
+                paired.join(", ")
+            });
+        }
+        note.push_str("\n\nApply runs the action, for the chosen browser where it needs one. Cancel closes this window.");
+        let mut actions = vec!["Install".to_owned(), "Remove".to_owned()];
+        actions.extend(paired.iter().map(|name| format!("Revoke the pairing “{name}”")));
         let items = vec![
             form::Item::Note(note),
             form::Item::Combo {
@@ -968,7 +982,7 @@ pub fn integrate(owner: HWND) {
             },
             form::Item::Combo {
                 label: "Action".into(),
-                items: vec!["Install".into(), "Remove".into()],
+                items: actions,
                 selected: 0,
             },
         ];
@@ -978,6 +992,18 @@ pub fn integrate(owner: HWND) {
         let Some(browser) = Browser::ALL.get(answers.choice(1)).copied() else {
             return;
         };
+        if let (Some(vault), Some(name)) = (
+            vault,
+            answers.choice(2).checked_sub(2).and_then(|i| paired.get(i)),
+        ) {
+            if ask_yes_no(
+                owner,
+                &format!("“{name}” can no longer use this database until you pair it again.\n\nRevoke it?"),
+            ) {
+                message(owner, revoke(vault, name));
+            }
+            continue;
+        }
         let action = if answers.choice(2) == 1 {
             Action::Remove
         } else {
@@ -987,6 +1013,17 @@ pub fn integrate(owner: HWND) {
             ask_yes_no(owner, OTHER_WARNING)
         });
         message(owner, result.unwrap_or_else(|e| e));
+    }
+}
+
+fn revoke(vault: &Arc<Vault>, name: &str) -> &'static str {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return "The pairing could not be revoked: check the clock of this PC.";
+    };
+    let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    match vault.revoke_browser_association(name.to_owned(), now) {
+        Ok(_) => "Revoked.",
+        Err(_) => "The pairing could not be revoked.",
     }
 }
 
@@ -1229,6 +1266,19 @@ mod tests {
         assert!(answers(&hub).is_some());
         drop(b);
         assert!(answers(&hub).is_none(), "a closed window is gone");
+    }
+
+    #[test]
+    fn a_revoked_pairing_is_gone_and_waits_to_be_saved() {
+        let mut link = Link::new(Hub::new());
+        let v = vault();
+        v.set_database_custom_data("KPXC_BROWSER_laptop", Some("k"), NOW)
+            .unwrap();
+        link.attach(&v);
+        assert_eq!(v.browser_associations().unwrap(), ["laptop"]);
+        assert_eq!(revoke(&v, "laptop"), "Revoked.");
+        assert!(v.browser_associations().unwrap().is_empty());
+        assert!(link.is_dirty(Some(&v)) && link.needs_flush(&v));
     }
 
     #[test]

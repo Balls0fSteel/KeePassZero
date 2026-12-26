@@ -5022,7 +5022,9 @@ impl Window {
                 return;
             }
             BROWSER => {
-                browser_ui::integrate(self.root);
+                // A backup or recovery copy is only looked at.
+                let vault = self.vault.clone().filter(|_| !self.recovering);
+                browser_ui::integrate(self.root, vault.as_ref());
                 return;
             }
             GENERATOR => {
