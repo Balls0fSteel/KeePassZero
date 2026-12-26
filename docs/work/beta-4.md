@@ -29,6 +29,8 @@ After the packages were built only tests and documents changed.
 - The unit tests of the Android app had not compiled since the redesign (one missing import), so the design pass had not run them.
 - With web view 159 three AutoFill device tests failed: it no longer reports a placeholder as a hint, and it names the base address of a page
   without one. Filling itself works there. The tests now fit old and new web views.
+- The first hosted run (`b27d82c`) failed in the interactive test of the terminal app, which had not been run here since the redesign. The
+  app was right: the script expected old texts and could not read words with a style between them. It passes on Debian now.
 - A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
 ## Before publishing (owner)

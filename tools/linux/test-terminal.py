@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shutil
 import signal
@@ -41,6 +42,12 @@ leave = b"\x1b[?1049l"
 def check(ok):
     if not ok:
         raise AssertionError()
+
+
+def seen(data):
+    """What was sent, and again as it reads: without styles, a gap for each move of the cursor."""
+    plain = re.sub(rb"\x1b\[[0-9;]*m", b"", bytes(data))
+    return bytes(data) + b"\0" + re.sub(rb"\x1b\[[0-9;]*H", b" ", plain)
 
 
 def configure(folder):
@@ -102,13 +109,14 @@ class Session:
             os.write(self.master, keys)
         data = bytearray()
         until = time.monotonic() + timeout
-        while marker not in data:
+        while marker not in seen(data):
             if time.monotonic() >= until:
                 raise TimeoutError()
             if select.select([self.master], [], [], 0.1)[0]:
                 data.extend(os.read(self.master, 65536))
             elif self.p.poll() is not None:
                 raise ChildProcessError(self.p.returncode)
+        data = seen(data)
         check(pw not in data and b"wrong-pass" not in data and b"private-test" not in data)
         check(b"\x1b]52" not in data and b"\x07" not in data)
         if not reveal:
@@ -180,7 +188,7 @@ def test_cli():
 def test_reader():
     with Session(db) as s:
         s.wait(b"Enter Unlock")
-        s.wait(b"Cannot unlock", b"wrong-pass\r")
+        s.wait(b"Wrong password", b"wrong-pass\r")
         s.wait(b"Unlocked", pw+b"\r")
         s.wait(b"Shortcuts", b"?")
         s.wait(b"Search", b" ")
@@ -188,7 +196,7 @@ def test_reader():
         s.wait(b"Resize to")
         s.resize(45, 16)
         s.wait(b"ENTRIES")
-        s.wait(b"No entries", b"/zzz")
+        s.wait(b"Nothing found", b"/zzz")
         s.wait(b"test entry", b"\x15jdoe\r")
         s.wait(b"GROUPS", b"\t")
         s.wait(b"ENTRIES", b"\t")
@@ -275,7 +283,7 @@ def test_events():
         s.quit()
     with Session(otp) as s:
         s.unlock(b"test")
-        s.wait(b"refresh in", b"\tj\rt")
+        s.wait("Time code ·".encode(), b"\tj\rt")
         s.quit()
     if not args.minimal:
         with Session(db) as s:
@@ -467,7 +475,7 @@ def replica(role):
         if role == "A":
             s.wait(b"Merged changes from disk")
         elif role == "B":
-            s.wait(b"Cannot unlock", b"wrong-pass\r")
+            s.wait(b"Wrong password", b"wrong-pass\r")
             check(primary.read_bytes() == incoming)
             s.wait(b"Merged changes from disk", pw+b"\r")
         if role != "C":
@@ -520,7 +528,7 @@ def test_deadlines():
         data = bytearray()
         while select.select([s.master], [], [], 0.1)[0]:
             data.extend(os.read(s.master, 65536))
-        frame = data.split(b"\x1b[2J")[-1]
+        frame = seen(data.split(b"\x1b[2J")[-1])
         check(secret not in frame and b"DETAILS" in frame)
         s.wait(b"Locked after inactivity", timeout=305)
         s.quit()
