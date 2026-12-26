@@ -148,6 +148,7 @@ pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     pub const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
+    #[cfg(feature = "linux-ui")]
     pub const OTP: &str = "k40_argon2d64m_aes_pw_totp.kdbx";
 
     pub fn fixture(name: &str) -> PathBuf {
