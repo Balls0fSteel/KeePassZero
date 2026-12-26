@@ -13,10 +13,10 @@ pub const BROWSER_UNAVAILABLE: &str = "Browser support: not available in the Mic
 pub const RECOVERY_NOTE: &str =
     "Backups and drafts are kept inside the app and are removed if you uninstall it.";
 
-/// Title of the Store-edition guide (first start and File > About the Store version).
+/// Title of the Store-edition guide (first start and Menu > About the Store version).
 pub const GUIDE_TITLE: &str = "About the Microsoft Store version";
 
-/// The Store-edition guide text, shown at the first start and from the File menu.
+/// The Store-edition guide text, shown at the first start and from the menu.
 pub const GUIDE_TEXT: &str = "This version works like the portable version, with two differences:\n\n\
 \u{2022} Browser: it cannot connect to the KeePassXC-Browser extension. If you want your browser to fill in passwords, use the portable version from the KeePassZero releases page on GitHub instead.\n\n\
 \u{2022} Your data inside the app: settings, recent files, Windows Hello, backups and drafts of unsaved changes are kept inside the app. Uninstalling it removes them. Your databases are not affected; they stay wherever you keep them.\n\n\

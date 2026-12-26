@@ -7,10 +7,10 @@
 //! those events (it also queues the lock command as before), and every helper polls
 //! [`must_close`] on a timer of [`POLL_MS`]:
 //!
-//! - dialogs of ours poll in their own procedure and take their Cancel path, which wipes
+//! - dialogs of ours, questions and messages among them, poll in their own procedure and take their Cancel path, which wipes
 //!   masked boxes ([`on_timer`]);
-//! - file dialogs and message boxes (not ours) are guarded by a timer on their owner window
-//!   ([`Guard`], [`message_box`]) that posts a close command to the open popup.
+//! - file dialogs (not ours) are guarded by a timer on their owner window ([`Guard`]) that posts
+//!   a close command to the open popup.
 //!
 //! Once the dialog is gone the queued lock command runs, and the window locks. An idle time that
 //! runs out under a helper makes the same request, and the window's next tick locks it. The
@@ -30,8 +30,6 @@ pub const POLL_MS: u32 = 500;
 thread_local! {
     static LOCK_NOW: Cell<bool> = const { Cell::new(false) };
     static TOUCHED: Cell<Option<Instant>> = const { Cell::new(None) };
-    /// What the guard on this thread sends to the popup that is open: message and wparam.
-    static CLOSER: Cell<(u32, usize)> = const { Cell::new((WM_CLOSE, 0)) };
 }
 
 /// A lock, suspend or log-off is on its way: open helpers must close.
@@ -76,8 +74,9 @@ pub fn must_close() -> bool {
         )
 }
 
-/// A dialog of ours is opening: start its poll and count the opening as input.
+/// A dialog of ours is opening: give it the look, start its poll and count the opening as input.
 pub fn arm(dialog: HWND) {
+    super::theme::dress(dialog);
     touch();
     // SAFETY: a timer on a dialog of this thread; killed when the dialog ends.
     unsafe { SetTimer(dialog, TIMER, POLL_MS, None) };
@@ -108,41 +107,28 @@ unsafe extern "system" fn watch(owner: HWND, _msg: u32, _id: usize, _time: u32) 
     unsafe {
         let popup = GetLastActivePopup(owner);
         if !popup.is_null() && popup != owner {
-            let (message, wparam) = CLOSER.get();
-            PostMessageW(popup, message, wparam, 0 as LPARAM);
+            PostMessageW(popup, WM_CLOSE, 0, 0 as LPARAM);
         }
     }
 }
 
-/// Watches the popup (a file dialog, a message box) that is open over `owner`, and closes it
-/// when [`must_close`]. Dropping it stops the watch.
+/// Watches the file dialog that is open over `owner`, and closes it (a cancel) when
+/// [`must_close`]. Dropping it stops the watch.
 pub struct Guard {
     owner: HWND,
     id: usize,
-    before: (u32, usize),
 }
 
 impl Guard {
-    /// For a common file dialog: it gets `WM_CLOSE` (a cancel).
     pub fn file_dialog(owner: HWND) -> Guard {
-        Guard::new(owner, WM_CLOSE, 0)
-    }
-
-    /// For a message box: the button `button` (`IDNO`, `IDOK`, ...) is pressed for the user.
-    pub fn message_box(owner: HWND, button: i32) -> Guard {
-        Guard::new(owner, WM_COMMAND, button as usize)
-    }
-
-    fn new(owner: HWND, message: u32, wparam: usize) -> Guard {
         touch();
-        let before = CLOSER.replace((message, wparam));
         // SAFETY: a timer with a callback on a window of this thread; killed on drop.
         let id = if owner.is_null() {
             0
         } else {
             unsafe { SetTimer(owner, TIMER + 1, POLL_MS, Some(watch)) }
         };
-        Guard { owner, id, before }
+        Guard { owner, id }
     }
 }
 
@@ -152,27 +138,25 @@ impl Drop for Guard {
             // SAFETY: the timer set in `new`.
             unsafe { KillTimer(self.owner, TIMER + 1) };
         }
-        CLOSER.set(self.before);
         // The user answered it, unless the lock did.
         touch();
     }
 }
 
-/// `MessageBoxW` that closes (as `closing`: `IDNO` for a Yes/No box, `IDOK` otherwise) when
-/// the window must lock.
+/// A question or a message in a dialog of ours, which closes (as `closing`: `IDNO` for a Yes/No
+/// box, `IDOK` otherwise) when the window must lock.
 pub fn message_box(owner: HWND, text: *const u16, title: *const u16, flags: u32, closing: i32) -> i32 {
     if lock_requested() {
         return closing;
     }
-    // The button of a box with only OK has the id of Cancel, so such a box ignores `IDOK`. It can
-    // be closed instead, and answers `IDOK` then.
-    let _guard = if flags & 0xF == MB_OK {
-        Guard::new(owner, WM_CLOSE, 0)
-    } else {
-        Guard::message_box(owner, closing)
+    let read = |text: *const u16| {
+        // SAFETY: the callers pass NUL-terminated strings that outlive the call.
+        unsafe {
+            let end = (0..).take_while(|n| *text.add(*n) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, end))
+        }
     };
-    // SAFETY: the callers pass NUL-terminated strings that outlive the call.
-    unsafe { MessageBoxW(owner, text, title, flags) }
+    super::dialog::ask(owner, &read(text), &read(title), flags, closing)
 }
 
 #[cfg(test)]

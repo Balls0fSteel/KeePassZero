@@ -1,4 +1,4 @@
-# Windows preview manual checklist
+# Windows manual checklist
 
 Use only disposable copies. Start with the [fast file](../tests/fixtures/k40_aeskdf10_aes_pw.kdbx)
 and [codes and references](../tests/fixtures/gen_k41_chacha20_argon2id_pw_otp_refs.kdbx)
@@ -85,7 +85,7 @@ Run on x64 and on ARM64.
   the root. Rename it (button and F2 in the list). An empty name is refused.
   Cancel in either prompt writes nothing. New group is disabled in the
   recycle bin.
-- [ ] **Move.** Select an entry and choose **Move entry to…**. The list omits
+- [ ] **Move.** Select an entry and choose **Move to…**. The list omits
   the entry's own group and the recycle bin. Pick a subgroup and check the
   list, the status line and KeePassXC. Move one back out of the recycle bin
   and check it is restored.
@@ -102,9 +102,15 @@ Run on x64 and on ARM64.
   changes, a backup in **Recover…** and no pending file. Try it on a 3.1
   copy: declining the upgrade writes nothing. Lock right after choosing
   Delete group and check the file after unlocking.
-- [ ] **Screen reader and keyboard.** The five new buttons and the two
-  prompts (name, move target) are reachable with Tab, have spoken names and
-  work with Enter and Escape.
+- [ ] **Screen reader and keyboard.** The group commands and the two
+  prompts (name, move target) are reachable with the keyboard, have spoken names and
+  work with Enter and Escape. Narrator reads each line of the details as "label: value" and says
+  nothing of a hidden value.
+- [ ] **Escape.** In the editor it cancels the edit, with text in the search box it clears the search,
+  and otherwise it does nothing. It never locks.
+- [ ] **Look.** Switch Windows between light and dark while the app and a dialog are open: both follow.
+  Turn on a contrast theme: only its colours show, and everything can be read. Try 150% scaling and
+  a window of the smallest size: nothing is cut off.
 
 ## Generator, strength and attachments
 
@@ -116,7 +122,7 @@ Run on x64 and on ARM64.
   masked box. Cancel leaves it as it was. Reopen the dialog in the same run:
   the last choices are back. After restarting they are the defaults.
 - [ ] **Generator by itself.** Press Ctrl+G with no database open, and again with one open (also
-  File > Password generator). **Copy** says when the clipboard clears and the dialog stays open. Paste
+  Menu > Password generator). **Copy** says when the clipboard clears and the dialog stays open. Paste
   in Notepad, wait for the time in Settings and paste again: nothing comes. Select part of the
   candidate and press Ctrl+C: the whole candidate is copied, and it clears too. Lock Windows with the dialog open: it closes.
 - [ ] **Strength line.** Type `password`, a short word, then a long random
@@ -162,7 +168,7 @@ Run on x64 and on ARM64.
   entry in KeePassXC later and save the Windows edit: the merge message says
   another version won and the edit is in **Recover…**.
 - [ ] **History list.** After several edits in KeePassXC and Windows choose
-  **History…**. Versions come newest first with time, title and user name and
+  **Earlier versions…**. Versions come newest first with time, title and user name and
   no password. An entry with no versions says so.
 - [ ] **Compare.** Pick a version and **Compare**: changed, added and removed
   fields and tags are named, the time is the one in the list, and no value appears. Cancel returns to the list.
@@ -316,7 +322,7 @@ the result. Leave real databases out of the test folder.
   entry appears. Repeat with Save. Leave both copies in place for one minute
   and confirm uploads settle.
 - [ ] **Custom name.** Try `Vault (1).kdbx`. Expect no automatic import.
-  Choose **Merge copy…** from the primary and select the duplicate. Confirm
+  Choose **Merge a copy…** from the primary and select the duplicate. Confirm
   both edits, then select it again and verify no extra revision is created.
 - [ ] **Rejected copies.** Substitute an unrelated database with the same
   password, a copy with changed credentials and a damaged copy, one at a time.
@@ -349,10 +355,10 @@ the result. Leave real databases out of the test folder.
   Check long names and that warnings and action buttons remain visible.
 - [ ] Make the window as small as it goes, unlocked, editing and locked: every button
   and box is visible and readable. Repeat at 150 percent scaling.
-- [ ] With **Code, passkey…** paste a synthetic `otpauth://totp/` link into an entry, then into a
+- [ ] With **One-time code and passkey…** paste a synthetic `otpauth://totp/` link into an entry, then into a
   new entry. The code matches another authenticator, counts down for each entry you select and
   is copied with Ctrl+T.
-- [ ] **Code, passkey…** on an entry with both: remove the code, then the passkey. Each asks
+- [ ] **One-time code and passkey…** on an entry with both: remove the code, then the passkey. Each asks
   first, the other one stays, and the history still shows the earlier version.
 - [ ] On a Polish or German keyboard type AltGr characters in every box: they appear and
   nothing locks, saves or closes.
@@ -386,7 +392,7 @@ the result. Leave real databases out of the test folder.
   another with a key file and no password. Choose an existing key file for a
   third. Try to create a key file over an existing one: refused. Check the
   other open database was locked first and an open edit blocked the form.
-- [ ] **Change master key.** On a disposable copy choose **Database…** >
+- [ ] **Change master key.** On a disposable copy choose Menu > **Master key and database settings…** >
   **Change master key…**. Blank credentials and mismatching passwords are
   refused. After the change the window keeps working. Lock; the old password
   must fail and the new one work, the new key file offered. Open the newest
@@ -438,28 +444,28 @@ the result. Leave real databases out of the test folder.
 - [ ] Edit an entry, tick **Expires**, choose a date in the calendar with the mouse and then with
   the keyboard (F4, arrows). Escape closes only the calendar. After saving, Details says **Expires**
   or **Expired**, and another KeePass app shows the same time. Untick it: the date is gone.
-- [ ] View > Sort by each order, and Reverse order. Restart: the order is remembered.
+- [ ] The sort button above the entries: sort by each order, and Reverse order. Restart: the order is remembered.
 - [ ] Add an entry, change it, delete it. Undo three times and Redo three times; check the entry after
   each. Change the file in another app and press Ctrl+Z at once: the status says that nothing was
   undone, and the other change arrives.
 - [ ] In the search box Ctrl+Z and Ctrl+C act on the typed text.
 - [ ] Choose an entry in the recycle bin: Restore entry… puts it into the group you pick.
-- [ ] With Narrator, each line of **Details**, the date box and the ticked lines of the View menu are
+- [ ] With Narrator, each line of **Details**, the date box and the ticked lines of the sort menu are
   read out.
 
 ## Favorites, duplicates and the default user name
 
-- [ ] Select an entry with tags and choose File > Add to favorites. It appears under **Favorites**, its
+- [ ] Select an entry with tags and choose the star. It appears under **Favorites**, its
   other tags are unchanged, and the menu then says Remove from favorites. Another KeePass app shows
   the tag `Favorite`.
 - [ ] Give an entry the tag `favourites` in another app: it is under Favorites here, and Remove from
   favorites takes that tag away.
 - [ ] Add a tag to an entry on another device, then add the entry to favorites before the change is
   picked up: both tags are there.
-- [ ] File > Duplicate entry selects the copy, also with Favorites or a search active.
+- [ ] **Duplicate** in the entry's menu selects the copy, also with Favorites or a search active.
 - [ ] Both commands are grey for an entry in the recycle bin, for a read-only file, while editing or
   locked, and in a copy opened with Recover….
-- [ ] With Favorites selected, New entry goes into the top group and Rename group is off.
+- [ ] With Favorites selected, New entry goes into the top group and Rename… in the group menu is off.
 - [ ] Set a default user name in Database settings…. New entry shows it. Cancel or lock at once: nothing
   is saved. Type a title and save: the user name is stored.
 
@@ -468,14 +474,14 @@ the result. Leave real databases out of the test folder.
 Use a disposable database and a made-up export, such as a CSV file with the columns
 `name,url,username,password` and two entries that share the password `password1`.
 
-- [ ] File > Import… offers `.csv`, `.json` and `.1pux`. Choose the CSV file: the summary counts
+- [ ] Menu > Import… offers `.csv`, `.json` and `.1pux`. Choose the CSV file: the summary counts
   match the file, and Cancel changes nothing. Import again and choose Import: the group "Imported"
   holds the entries, and the status line says to delete the file. Reopen in another KeePass app.
 - [ ] Import the same file again: the summary says that every entry is already here, and Import is off.
 - [ ] Change the database on another device or in another program, then import before the change
   is picked up: both the change and the import are there, each once.
 - [ ] Choose a text file and an encrypted Bitwarden export: each is refused in words, and nothing changes.
-- [ ] File > Password health… lists the shared passwords next to each other with one set number, and
+- [ ] Menu > Password health… lists the shared passwords next to each other with one set number, and
   the weak ones with a reason. Drag the window larger: the list grows. Use only the keyboard: arrows,
   Tab, Enter (Go to entry), Alt+D (Don't check this password), Escape.
 - [ ] With Narrator, the list is announced as "Passwords to look at" and each line reads its title,
@@ -484,7 +490,7 @@ Use a disposable database and a made-up export, such as a CSV file with the colu
   a lock and unlock. Check this password again undoes it.
 - [ ] Press Win+L while the health list, the import summary, the export warning and each file dialog
   is open: the dialog closes and the window is locked.
-- [ ] File > Export as CSV… warns first, and Enter on the warning cancels. Export under a new name
+- [ ] Menu > Export as CSV… warns first, and Enter on the warning cancels. Export under a new name
   and open the file in a text editor. Export to the same name again: refused, the file is unchanged.
 - [ ] While locked, while editing, and in a copy opened with Recover…, the three commands are grey.
 - [ ] At 150% scaling, no text or button in these dialogs is cut off.
@@ -493,7 +499,7 @@ Use a disposable database and a made-up export, such as a CSV file with the colu
 
 Use two disposable synthetic databases.
 
-- [ ] **Settings dialog.** Open **File > Settings…** (also Ctrl+,). Enter 0, 721,
+- [ ] **Settings dialog.** Open **Menu > Settings…** (also Ctrl+,). Enter 0, 721,
   blank, text, 4 and 601 for the two numbers: each is refused inside the form.
   Set lock to 1 minute and the clipboard to 5 seconds, save, and check that
   the status line, the idle lock and the copy expiry follow. Tick **Never lock
@@ -532,10 +538,10 @@ Use two disposable synthetic databases.
   newest first with name and folder. Choose one by double-click and by Enter.
   Move a listed file away and choose it: it is removed with a message. Open more
   than ten: only ten remain. Open a key file, a backup through **Recover…** and
-  a new database: only databases appear. **Clear recent list** empties it.
+  a new database: only databases appear. **Clear list** empties it.
   Switch **Remember recent database files** off: the list empties and stays
   empty after opening files; on again records again.
-- [ ] **New window.** Press Ctrl+Shift+N (also **File > New window**): a second
+- [ ] **New window.** Press Ctrl+Shift+N (also **Menu > New window**): a second
   window opens, with no database. Ctrl+N in an unlocked window still makes a
   new entry. Open a different database in each. Edit in one and lock it: the
   other stays unlocked and keeps its search and selection. Let one go idle past
@@ -556,7 +562,7 @@ Use two disposable synthetic databases.
 - [ ] **Dialogs over several windows.** With a dialog open in one window,
   note what the other does (its actions wait until the dialog closes) and that
   nothing is lost or locked wrongly afterwards.
-- [ ] **Screen reader and scaling.** The File menu, the recent list and the
+- [ ] **Screen reader and scaling.** The menu, the recent list and the
   Settings form are announced with their labels at 150 percent scaling.
 
 ## Windows Hello quick unlock (D23)
@@ -612,7 +618,7 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
 - [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
   `keepasszero-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
   second copy of the program that already has it on): the setting stays off and a message names the cause.
-- [ ] **Install.** File > Browser integration…: the status lists each browser; the note warns the
+- [ ] **Install.** Menu > Browser integration…: the status lists each browser; the note warns the
   extension IDs are unchecked. Install for Chrome, Edge and Firefox. Check
   `HKCU\Software\Google\Chrome\NativeMessagingHosts\org.keepassxc.keepassxc_browser` (and the Edge and
   Mozilla keys) point at manifests in `%LOCALAPPDATA%\KeePassZero`, and the manifest path is the proxy.
@@ -677,7 +683,7 @@ the portable exe.
   `"browser_support": true` copied into the package's settings.json is switched back off at the next launch.
 - [ ] **Store guide.** At the first start of a fresh Store install, "About the Microsoft Store
   version" appears once, over the visible main window (OK closes it). Restart: it does not appear
-  again (`store_guide_shown` is `true` in settings.json). File > "About the Store version..." opens
+  again (`store_guide_shown` is `true` in settings.json). Menu > "About the Store version..." opens
   it again. Locking the session (Win+L) while it is open closes it. In the portable exe there is no
   such menu item and no guide at any start.
 - [ ] **Recover note.** After Recover... the status line ends with "Backups and drafts are kept inside

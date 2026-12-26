@@ -800,6 +800,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         SetWindowTextW(edit, wide(c.name).as_ptr());
                     }
                 }
+                crate::theme::dress(hwnd);
                 SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
                 SetTimer(hwnd, TIMER, 200, None);
                 modal::touch();

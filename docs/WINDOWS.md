@@ -1,4 +1,4 @@
-# KeePassZero for Windows • editing preview
+# KeePassZero for Windows
 
 Use a disposable copy of a [synthetic test database](../tests/fixtures/MANIFEST.md).
 This is an unsigned development executable. Use ARM64 on Windows on Arm and x64
@@ -16,7 +16,7 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
    much memory or work is [asked about first](#boundaries).
 3. Choose a group on the left. The entry list shows its own entries, without its subgroups. Use
    Ctrl+F to search the whole database. Select an entry to see its [details](#details-and-the-entry-list).
-4. Use the copy buttons or the **Edit** menu for a username (Ctrl+B), password (Ctrl+C),
+4. Use the copy signs or the entry's menu for a username (Ctrl+B), password (Ctrl+C),
    one-time code (Ctrl+T) or website (Ctrl+U). An entry with a code shows it with the seconds left. Inside a
    text box Ctrl+C copies the selected text as usual. A password
    is fetched on demand. Copied text expires after 30 seconds if still owned by
@@ -25,13 +25,13 @@ For users: the [Windows guide](WINDOWS-GUIDE.md).
    (`CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard` set to 0, besides
    `ExcludeClipboardContentFromMonitorProcessing`).
    Other clipboard utilities may still capture text.
-5. Press Ctrl+L or Escape to lock. Minimizing, session lock or disconnect,
-   suspend and five minutes without input (a setting) also trigger locking. Lock before
-   opening another file. Unlock again to reload changes made elsewhere.
+5. Press Ctrl+L to lock (Escape only cancels an edit or clears the search). Minimizing, session lock or disconnect,
+   suspend and five minutes without input (a setting) also trigger locking. Another file
+   opens in a window of its own. Unlock again to reload changes made elsewhere.
 
 ## Settings, recent files and windows
 
-**File > Settings…** (Ctrl+,) edits the settings below. They are shared by every
+**Menu > Settings…** (Ctrl+,) edits the settings below. They are shared by every
 open window and apply at once.
 
 | Setting | Default | Range |
@@ -87,15 +87,15 @@ location (`\\server\share`, `\\?\UNC\`, WebDAV) is not reopened and not even loo
 and a drive that does not answer in time counts as missing.
 
 **Recent files.** The unlock screen lists the last ten databases opened or
-created (file name and folder). Double-click one, or press Enter on it, to choose
+created (file name and folder). Click one, or press Enter on it, to choose
 it. A file that is gone is removed with a message. Only databases are listed:
 never key files, and not backups or pending copies opened through
-**Recover…**. **Clear recent list** (also in the File menu) empties it.
+**Recover…**. **Clear list** (also in the menu) empties it.
 The list shows where your databases are stored, to anyone who can read your
 profile. Switch **Remember recent database files** off in Settings to clear it and
 stop recording.
 
-**Several windows.** **File > New window** (Ctrl+Shift+N) opens another window in
+**Several windows.** **Menu > New window** (Ctrl+Shift+N) opens another window in
 the same process. Each has its own database, lock state, change monitor, pending
 saves, drafts, clipboard copy and idle timer; locking or closing one does not
 touch the others. Opening a database that another window already holds, open or
@@ -110,19 +110,21 @@ still go on time in every window.
 
 ## Details and the entry list
 
-**Details** is one read-only list: title, username, password, website, custom fields, notes,
-tags, a passkey, the expiry date, the group, and when the entry was created and last changed.
+Above the details are the group and the title. Below them is one read-only list: username,
+password, one-time code, website, custom fields, notes, files, tags, a passkey, the expiry date,
+and when the entry was last changed and created. The text of each line is "label: value", for
+screen readers; a hidden value is never in it.
 Empty fields and the fields behind one-time codes and passkeys are left out. Long values are
 broken to the width of the list. Times here are in the time zone of the PC, to the minute.
 
 - **Show password** (Ctrl+Shift+R) shows the password in the list, and **Hide password** hides
-  it. With a protected custom field chosen in the list, the button is about that field. One value
+  it. With a protected custom field chosen in the list, the command is about that field; the eye of a line is about its own. One value
   shows at a time. It is hidden again after 30 seconds, when another entry is chosen, when the
   editor opens or a save starts, when the window is minimized, and on lock. The time counts on
   behind an open dialog, menu or file dialog, as it does for a copied value. References are
   followed, as they are for a copy. The list is no text box, so a shown value reaches the
   clipboard only through the copy commands and their rules.
-- **Copy value** (Enter, Ctrl+C or a double-click in the list) copies all of the chosen value.
+- **Copy the chosen value** (Enter, the copy sign, Ctrl+C or a double-click in the list) copies all of the chosen value.
 - **Open website** (Ctrl+Shift+U) hands the address to Windows (`ShellExecuteW`) for the default
   browser. Only an `http://` or `https://` address opens, without spaces, quotes or
   other characters that could end the argument on a command line (`details.rs`). An address without
@@ -133,16 +135,16 @@ The list on the left starts with **All entries**, **Favorites**, **One-time code
 follow, then the tags. A group shows only its own entries. Entries in the recycle bin show only
 when it, or a group in it, is chosen.
 
-With text in **Search** the list shows what matches in the whole database outside the recycle bin,
+With text in the search box the list shows what matches in the whole database outside the recycle bin,
 whatever line is chosen on the left. With the recycle bin or a group in it chosen, the search covers
 the whole recycle bin instead. The status line says which. Clearing the text goes back to the chosen
 line.
 
-The **View** menu sorts the entries by title, username, website or last change (newest first) and
+The sort button above the entries sorts them by title, username, website or last change (newest first) and
 turns the order around. It is kept in `settings.json` (`entry_sort`, `entry_sort_reversed`).
 Text sorts by the rules of the user's language, and entries without the value come last.
 
-**Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the **Edit** menu take back the saved changes since the
+**Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the bar above take back the saved changes since the
 unlock, up to 50, one save at a time. Each is a verified save of its own. In the search box the
 two shortcuts act on the text. The steps go away when the database locks, when a change of the
 file is merged, and when the master key, key derivation or cipher changes. An undo exchanges the
@@ -156,7 +158,7 @@ Edit the title, username, website, password and notes (see
 [Passwords and attachments](#passwords-and-attachments)). Protected non-password
 fields are disabled. The masked password box accepts a replacement only.
 Leave it blank to keep the current password. Tick **Expires** and set a date and time to let the
-entry expire; untick it to clear the date. **Cancel edit** discards changes.
+entry expire; untick it to clear the date. **Cancel** or Escape leaves the form, after a question when there are changes.
 Ctrl+S saves to the open file. If a save is refused before anything is written
 (for example a tag that is too long, or encryption failed), the form stays open
 with the edit in it and the status line says why. A read-only file says so when you
@@ -174,7 +176,7 @@ password box, so it is saved with the entry like a typed password. Cancel
 changes nothing. The choices last until the window closes and are never written
 to disk. The generator and the strength estimate are the core's.
 
-File > **Password generator…** (Ctrl+G outside the editor) opens the same dialog by itself, also
+Menu > **Password generator…** (Ctrl+G outside the editor) opens the same dialog by itself, also
 while no database is open. **Copy** replaces **Use** and leaves the dialog open. The copy goes
 through the clipboard rules of every other copy: it clears after the set time, on lock and when the
 window closes. Ctrl+C in the candidate box copies the whole candidate the same way.
@@ -202,7 +204,7 @@ attachments and drag and drop remain open.
 
 ## One-time codes and passkeys
 
-**Code, passkey…** opens the code setup, or first a list when the selected entry already has
+**One-time code and passkey…**, in the menu of the entry, opens the code setup, or first a list when the selected entry already has
 a code or a passkey: replace the code, remove it, or remove the passkey. Removing asks first,
 and the entry's history keeps what was removed. The setup takes the setup link of a website (`otpauth://totp/...`) or its
 Base32 key, typed or pasted, and stores it in the selected entry or in a new entry named
@@ -214,11 +216,20 @@ pane shows the current code of whichever entry is selected and counts down.
 An entry with a passkey says so in the details pane. This app cannot sign in with it;
 the Mac, iPhone and Android apps can. Editing the entry leaves the passkey as it is (tested).
 
+## The look
+
+The window is plain Win32 with ordinary child controls, so screen readers, Tab and the tests work
+on them; only their drawing is ours. `theme.rs` has the colours (light, dark and, with a contrast
+theme, only those of Windows), the fonts, the buttons and the frames of text boxes, `draw.rs` the
+shapes and text, `panes.rs` the lists, `layout.rs` the places of the controls on the four pages,
+and `menus.rs` the menus. A dialog gets the look from `modal::arm`. The app follows a change of
+the mode while it runs. Dark menus and scroll bars need Windows 10 version 1903 or later. A debug
+build takes another scale from `KPZ_TEST_DPI` (for example 144) for a look at a larger display.
+
 ## Small windows, scaling and the keyboard
 
 The window cannot be made smaller than its controls need (764 x 600 units plus the
-frame) and starts no larger than the screen. Below 700 units of height the layout
-is tighter; a test checks that nothing is cut off or overlaps in each state. Scaling
+frame) and starts no larger than the screen. A test checks that nothing is cut off or overlaps in each state. Scaling
 follows the main display's scale at start: on a second display with another scale Windows
 stretches the window. Tab goes through the editor from top to bottom. AltGr (Ctrl+Alt)
 types characters and never runs a shortcut.
@@ -242,7 +253,7 @@ new value is typed into a masked prompt. Renaming a protected field or turning
 protection off reads the stored value for that step only; turning protection
 off asks first and then shows the value in the list.
 
-**History…** opens the entry's earlier versions, newest
+**Earlier versions…**, in the menu of the entry, opens the entry's earlier versions, newest
 first, with the modification time (in the time zone of the PC), title and user name. No password or
 other protected value is read for the list. Choose a version, then:
 
@@ -280,7 +291,7 @@ database is open it is locked first; the form is refused while an edit is in
 progress. The new file then opens unlocked, with the same checkpoint and
 monitoring as an unlock.
 
-**Database…** (browsing, top right) offers seven actions. Those that
+Menu > **Master key and database settings…** offers seven actions. Those that
 change the database save at once through the verified, merging write, with backups
 and the consent before upgrading a 3.1 file.
 
@@ -309,7 +320,7 @@ and the consent before upgrading a 3.1 file.
   everything below it, its present parent and the recycle bin. Groups cannot
   move into or out of the recycle bin (deleting is the way in). The root
   cannot move.
-- **Password health…**, **Import…** and **Export as CSV…** are also in the File menu;
+- **Password health…**, **Import…** and **Export as CSV…** are in the main menu;
   the [guide](WINDOWS-GUIDE.md#password-health-import-and-export) describes them.
 
 **Merge on save.** The merge keeps the disk copy's header, so a key, key
@@ -324,9 +335,8 @@ version is kept under **Recover…** as a pending file.
 
 ## Groups, moving and deleting
 
-Browsing mode has **New group**, **Rename group** and **Delete group** under
-the group list, and **Move entry to…** and **Delete entry** below the entry
-buttons. **New group** adds a group inside the selected one (inside the root
+**New group** is under the group list, with the group's menu beside it (**Rename…**, **Delete**).
+**Move to…** and **Delete** are in the menu of the entry. **New group** adds a group inside the selected one (inside the root
 when another list or a tag is selected). Not inside the recycle bin. Press F2 in the
 group list to rename and Delete in the entry or group list to delete.
 Delete does nothing inside a text box.
@@ -336,8 +346,8 @@ recycle bin, where they stay recoverable. Deleting something already in
 the recycle bin, the recycle bin itself, a group that holds it, or anything
 in a database with the recycle bin turned off removes it for good. That
 case asks first, and Cancel is the default. The root group cannot be deleted.
-**Move entry to…** lists every other group except the recycle bin. For an entry in
-the recycle bin the button reads **Restore entry…** and asks for the group to restore it to. Move a group with **Database…**.
+**Move to…** lists every other group except the recycle bin. For an entry in
+the recycle bin a button reads **Restore…** and asks for the group to restore it to. Move a group with **Master key and database settings…**.
 
 Every one of these commands saves exactly like an entry edit: the same
 verified write, backups, merge with a changed file, lock and watch
@@ -388,7 +398,7 @@ twice before merging. A byte-identical download causes no update.
   merging fails, Windows tries to preserve the local copy and locks. Check
   the recovery notice before continuing.
 
-A change detected while editing waits for Save or Cancel edit. A lock stops
+A change detected while editing waits for Save or Cancel. A lock stops
 monitoring and lets an in-progress merge finish without reopening the session.
 
 ## Changes while locked or closed
@@ -485,7 +495,7 @@ so the main loop does not run behind it. The window procedure therefore also rai
 flag (`modal.rs`) for a locked session, a disconnect, a suspend, a log-off and minimise-locks, and
 every dialog checks it (and the idle time, judged by the last input in the program) twice a second:
 our dialogs take their Cancel path, which empties masked boxes and their undo buffers; file dialogs
-and message boxes are closed by a timer on their owner (a message box closes as No, the safe
+are closed by a timer on their owner, and questions and messages by their own (as No, the safe
 answer). A dialog that the idle time closed is no input: the window locks at once. The queued lock then runs. Anything typed into the form is not kept (it never reached
 the vault); a save that is already running continues as it did.
 
@@ -636,7 +646,7 @@ counts as the portable edition.
 
 | | Portable exe (GitHub) | Microsoft Store (MSIX) |
 |---|---|---|
-| Browser support | Yes | No: the setting is greyed out with the reason, File > Browser integration explains it, no pipe is ever opened |
+| Browser support | Yes | No: the setting is greyed out with the reason, Menu > Browser integration explains it, no pipe is ever opened |
 | App data (settings, backups, Hello files) | The real `%LOCALAPPDATA%\KeePassZero` (settings, backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
 | Windows Hello | Key `<SID>//KeePassZero//Hello1` | Key `<SID>//KeePassZeroStore//Hello1`; the key store is not redirected, so each edition has its own key and turning Hello off in one never breaks the other |
 | Settings | Its own | Its own; changing one edition does not change the other |
@@ -651,7 +661,7 @@ app and are removed if you uninstall it." Export or recover what you need before
 
 For people who install from the Store without reading the download page, the Store edition shows a
 short guide, "About the Microsoft Store version", once at its first start (after the first window is
-visible) and keeps it under File > "About the Store version…". It names the two differences: no
+visible) and keeps it under Menu > "About the Store version…". It names the two differences: no
 browser support, and settings, recent files, Hello, backups and drafts living inside the app and
 going away on uninstall (databases are untouched). The `store_guide_shown` key in `settings.json`
 records that it was shown; if the file cannot be written, the guide simply shows again next start.
@@ -722,13 +732,13 @@ on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 Browser support (M8, D16, D24) lets the unmodified KeePassXC-Browser extension fill and save
 logins from the open database. It is off by default.
 
-**Switching it on** (File > Settings…) starts one named-pipe server for the whole program, not
+**Switching it on** (Menu > Settings…) starts one named-pipe server for the whole program, not
 one per window; switching it off stops it and disconnects every browser. If it cannot start,
 a message says why and the setting stays off: `keepasszero-proxy.exe` is missing next to the
 program, or another program (or another copy of KeePassZero) already owns the pipe. With the
 setting on at launch the server starts then, with the same message on failure.
 
-**File > Browser integration…** shows what is registered per browser (Google Chrome, Chromium,
+**Menu > Browser integration…** shows what is registered per browser (Google Chrome, Chromium,
 Microsoft Edge, Brave, Vivaldi, Firefox) and installs or removes the registration (a registry
 value under HKCU plus a manifest in `%LOCALAPPDATA%\KeePassZero`; no administrator rights). The
 host name is KeePassXC's, so **Install replaces KeePassXC's registration**: when another program

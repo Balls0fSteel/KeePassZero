@@ -14,6 +14,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Gdi::InvalidateRect,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{CheckDlgButton, EM_SETLIMITTEXT, EM_SETSEL, IsDlgButtonChecked},
@@ -171,6 +172,9 @@ fn show_mode(hwnd: HWND, passphrase: bool) {
             "Length (1-1024)"
         },
     );
+    // The frame of a box that went away is drawn by the dialog.
+    // SAFETY: a dialog of this thread.
+    unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) };
 }
 
 fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
@@ -413,7 +417,7 @@ fn template(copies: bool) -> Template {
             [190, 168, 50, 14],
             close,
         );
-        17
+        19
     })
 }
 

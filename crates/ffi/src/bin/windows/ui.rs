@@ -1,9 +1,13 @@
 //! Win32 shell, one top-level window per database, all on one UI thread.
 //! Window callbacks enqueue actions (tagged with their window) only, so a
-//! nested message pump never borrows a session or aliases a Rust reference. The details list is
-//! apart from its window (`DetailList`), so that a shown value can be hidden from there.
+//! nested message pump never borrows a session or aliases a Rust reference. What is drawn is
+//! apart from its window (`Panes`), so that the callbacks can paint and hide a shown value.
 #[path = "health.rs"]
 mod health;
+#[path = "layout.rs"]
+mod layout;
+#[path = "menus.rs"]
+mod menus;
 #[path = "transfer.rs"]
 mod transfer;
 
@@ -11,19 +15,25 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::{self, Clipboard},
-    cost, dbsettings, details, dialog, edition, fields, genbox, groups, hello, history, hwkey, instances,
+    control::{Control, Quiet, wide},
+    cost, dbsettings, details, dialog, draw, edition, fields, genbox, groups, hello, history, hwkey,
+    instances,
     listing::{self, Place, Sort},
     localtime::{self, DateBox, Minute},
-    modal, newdb, oldpass, otpsetup, passgen,
+    modal, newdb, oldpass, otpsetup,
+    panes::{self, Acts, Code, DetailList, Edges, Ids, Page, Panes, Part, REVEAL, Shown},
+    passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
     settings,
+    theme::{self, Face, px},
     watch::Watch,
 };
 use kpz_ffi::{
     AttachmentInfo, EntryDetail, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary,
     SecretBytes, SecretString, Vault,
 };
+use menus::Menus;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -42,8 +52,8 @@ use windows_sys::{
         System::{LibraryLoader::GetModuleHandleW, RemoteDesktop::*},
         UI::{
             Controls::{
-                DATETIMEPICK_CLASSW, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER, EM_GETMODIFY,
-                EM_SETLIMITTEXT, EM_SETMODIFY,
+                DATETIMEPICK_CLASSW, DRAWITEMSTRUCT, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER,
+                EM_GETMODIFY, EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETPASSWORDCHAR,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::*,
@@ -86,7 +96,6 @@ const GENERATE: usize = 125;
 const ADD_ATTACH: usize = 126;
 const SAVE_ATTACH: usize = 127;
 const REMOVE_ATTACH: usize = 128;
-const ATTACH: usize = 129;
 const CF_LIST: usize = 130;
 const CF_ADD: usize = 131;
 const CF_EDIT: usize = 132;
@@ -133,14 +142,20 @@ const SORT_LAST: usize = 168;
 const SORT_REVERSED: usize = 169;
 /// The password generator by itself.
 const GENERATOR: usize = 170;
+/// The buttons that open a menu.
+const MENU: usize = 171;
+const MORE: usize = 172;
+const GROUP_MORE: usize = 173;
+const SORT_MENU: usize = 174;
+/// Back from the locked page to the first one.
+const BACK: usize = 175;
+/// Show or hide what is typed in a password box: on the locked page, and in the form.
+const EYE: usize = 176;
+const EYE_FORM: usize = 177;
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
 /// The groups follow the ready-made lists on the left, the tags follow the groups.
 const FIRST_GROUP: usize = listing::LISTS.len();
-/// How long a shown password stays on screen.
-const REVEAL: std::time::Duration = std::time::Duration::from_secs(30);
-/// Most lines one value takes in the details list.
-const VALUE_LINES: usize = 400;
 /// The statuses after an undo and a redo.
 const UNDONE: &str = "Undone.";
 const REDONE: &str = "Redone.";
@@ -151,8 +166,10 @@ const CODE_CHOICE: &str = "One-time code and passkey";
 /// The smallest client area the layout is made for, at 96 dpi. A laptop at 1920 x 1080 and
 /// 150% has a work area of 1280 x 672, and the window with its frame and menu must fit it.
 const MIN_CLIENT: (i32, i32) = (764, 600);
-/// Below this client height the rows move closer together.
-const TIGHT: i32 = 700;
+/// The boxes of the form from top to bottom, by their place in `FIELDS`.
+const FORM_ORDER: [usize; 5] = [0, 1, 3, 2, 4];
+/// The key file button while there is none.
+const KEY_FILE: &str = "Add a key file…";
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
 /// The edit box for the new password.
@@ -160,6 +177,10 @@ const PW_FIELD: usize = 204;
 
 enum Action {
     Command(usize),
+    /// A right click, or the menu key, in the control with this number; where the mouse is.
+    Context(usize, Option<(i32, i32)>),
+    /// Windows changed between light and dark, or its colours.
+    Look,
     Resize,
     Tick,
     Close,
@@ -172,6 +193,8 @@ struct Event {
 /// What a window asks the loop to do for it (the loop owns the window list).
 enum Request {
     NewWindow,
+    /// A window for this database.
+    Open(PathBuf),
 }
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -180,10 +203,10 @@ thread_local! {
     static HELD: RefCell<instances::Registry<isize>> = RefCell::new(instances::Registry::default());
 }
 thread_local! {
-    /// The details list of every window.
-    static VIEWS: RefCell<Vec<(HWND, Rc<DetailList>)>> = const { RefCell::new(Vec::new()) };
+    /// What every window shows.
+    static VIEWS: RefCell<Vec<(HWND, Rc<Panes>)>> = const { RefCell::new(Vec::new()) };
 }
-fn view_of(window: HWND) -> Option<Rc<DetailList>> {
+fn panes_of(window: HWND) -> Option<Rc<Panes>> {
     VIEWS.with_borrow(|v| v.iter().find(|(w, _)| *w == window).map(|(_, view)| view.clone()))
 }
 thread_local! {
@@ -231,7 +254,53 @@ fn key(window: HWND) -> isize {
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // SAFETY: the arguments of this very message.
+    if let Some(done) = unsafe { theme::message(hwnd, msg, wp, lp) } {
+        return done;
+    }
     match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            // SAFETY: a paint of this window between BeginPaint and EndPaint.
+            unsafe {
+                let mut paint = PAINTSTRUCT::default();
+                let dc = BeginPaint(hwnd, &mut paint);
+                let mut r = RECT::default();
+                GetClientRect(hwnd, &mut r);
+                if let Some(panes) = panes_of(hwnd) {
+                    panes.paint(hwnd, dc, &r);
+                }
+                EndPaint(hwnd, &paint);
+            }
+        }
+        WM_DRAWITEM => {
+            // SAFETY: Windows passes a valid structure for the length of this message.
+            let item = unsafe { &*(lp as *const DRAWITEMSTRUCT) };
+            if panes_of(hwnd).is_some_and(|panes| panes.draw_item(item)) {
+                return 1;
+            }
+        }
+        WM_LBUTTONDOWN => theme::click_frame(hwnd, lp as i16 as i32, (lp >> 16) as i16 as i32),
+        WM_CONTEXTMENU => {
+            // SAFETY: a plain query of the control that was clicked.
+            let id = unsafe { GetDlgCtrlID(wp as HWND) } as usize;
+            if !matches!(id, GROUP | ENTRY | DETAILS) {
+                return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            }
+            let place = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+            send(hwnd, Action::Context(id, (lp != -1).then_some(place)));
+        }
+        // Alt, F10, and the letters that opened the menus of a menu bar.
+        WM_SYSCOMMAND
+            if wp & 0xFFF0 == SC_KEYMENU as usize
+                && matches!(u8::try_from(lp).unwrap_or(b' '), 0 | b'f' | b'e' | b'v') =>
+        {
+            send(hwnd, Action::Command(MENU))
+        }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
+            send(hwnd, Action::Look);
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+        }
         WM_COMMAND if wp & 0xffff == DETAILS && (wp >> 16) as u32 == LBN_DBLCLK => {
             send(hwnd, Action::Command(COPY_VALUE))
         }
@@ -243,7 +312,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if matches!(
                 (id, notice),
                 (FIND | PW_FIELD, EN_CHANGE)
-                    | (GROUP | ENTRY | ATTACH | DETAILS, LBN_SELCHANGE)
+                    | (GROUP | ENTRY | DETAILS, LBN_SELCHANGE)
                     | (RECENT, LBN_DBLCLK)
             ) || (notice == BN_CLICKED
                 && matches!(
@@ -299,17 +368,33 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | COPY_VALUE
                         | OPEN_SITE
                         | COPY_SITE
+                        | MENU
+                        | MORE
+                        | GROUP_MORE
+                        | SORT_MENU
+                        | BACK
+                        | EYE
+                        | EYE_FORM
                         | UNDO
                         | REDO
                         | SORT..=SORT_REVERSED
                 ))
             {
                 send(hwnd, Action::Command(id));
+            } else if matches!(
+                (id, notice),
+                (
+                    GROUP | ENTRY | DETAILS | RECENT | CF_LIST,
+                    LBN_SETFOCUS | LBN_KILLFOCUS
+                )
+            ) {
+                // The chosen line looks different where the keyboard is.
+                Control(lp as HWND).redraw();
             }
         }
         WM_SIZE if wp == SIZE_MINIMIZED as usize => {
-            if let Some(view) = view_of(hwnd) {
-                view.conceal();
+            if let Some(panes) = panes_of(hwnd) {
+                panes.view.conceal();
             }
             if settings::current().lock_on_minimize {
                 modal::request_lock();
@@ -351,9 +436,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER => {
             // Actions wait while a dialog of any window is open. These two must not.
-            if let Some(view) = view_of(hwnd) {
-                view.expire();
+            if let Some(panes) = panes_of(hwnd) {
+                panes.view.expire();
             }
+            menus::give_way();
             clipboard::expire();
             send(hwnd, Action::Tick)
         }
@@ -370,17 +456,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     0
 }
 
-/// The smallest window: [`MIN_CLIENT`] and the frame, caption and menu around it.
+/// The smallest window: [`MIN_CLIENT`] and the frame and caption around it.
 fn min_window() -> (i32, i32) {
     // SAFETY: plain queries.
     unsafe {
-        let scale = GetDpiForSystem() as i32;
         let frame = 2 * (GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER));
-        let bars = GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYMENU);
-        (
-            MIN_CLIENT.0 * scale / 96 + frame,
-            MIN_CLIENT.1 * scale / 96 + frame + bars,
-        )
+        let caption = GetSystemMetrics(SM_CYCAPTION);
+        (px(MIN_CLIENT.0) + frame, px(MIN_CLIENT.1) + frame + caption)
     }
 }
 
@@ -417,100 +499,6 @@ fn unix_now() -> i64 {
     i64::try_from(hello::now()).unwrap_or(0)
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
-
-#[derive(Copy, Clone)]
-struct Control(HWND);
-impl Control {
-    fn set(self, text: &str) {
-        unsafe {
-            SetWindowTextW(self.0, wide(text).as_ptr());
-        }
-    }
-    fn focus(self) {
-        unsafe {
-            SetFocus(self.0);
-        }
-    }
-    fn enable(self, b: bool) {
-        unsafe {
-            EnableWindow(self.0, b.into());
-        }
-    }
-    fn show(self, b: bool) {
-        unsafe {
-            ShowWindow(self.0, if b { SW_SHOW } else { SW_HIDE });
-        }
-    }
-    fn message(self, msg: u32, wp: usize, lp: isize) -> isize {
-        unsafe { SendMessageW(self.0, msg, wp, lp) }
-    }
-    fn input(self) -> Option<Zeroizing<String>> {
-        // SAFETY: a synchronous read on the owning thread, including a terminator.
-        unsafe {
-            let n = GetWindowTextLengthW(self.0);
-            let mut buf = Zeroizing::new(vec![0u16; n as usize + 1]);
-            if GetWindowTextW(self.0, buf.as_mut_ptr(), n + 1) != n {
-                return None;
-            }
-            buf.pop();
-            String::from_utf16(&buf).ok().map(Zeroizing::new)
-        }
-    }
-    fn reset(self) {
-        self.message(LB_RESETCONTENT, 0, 0);
-    }
-    /// A check box is ticked.
-    fn checked(self) -> bool {
-        self.message(BM_GETCHECK, 0, 0) == 1
-    }
-    fn set_checked(self, on: bool) {
-        self.message(BM_SETCHECK, usize::from(on), 0);
-    }
-    /// The chosen line of a drop-down list.
-    fn choice(self) -> Option<usize> {
-        usize::try_from(self.message(CB_GETCURSEL, 0, 0)).ok()
-    }
-    fn pick(self, index: usize) {
-        self.message(CB_SETCURSEL, index, 0);
-    }
-    fn drop_reset(self) {
-        self.message(CB_RESETCONTENT, 0, 0);
-    }
-    fn drop_add(self, text: &str) {
-        self.message(CB_ADDSTRING, 0, wide(text).as_ptr() as isize);
-    }
-    fn add(self, s: &str) -> bool {
-        self.message(LB_ADDSTRING, 0, wide(s).as_ptr() as isize) >= 0
-    }
-    fn first(self) {
-        self.message(LB_SETCURSEL, 0, 0);
-    }
-    fn index(self) -> usize {
-        self.message(LB_GETCURSEL, 0, 0) as usize
-    }
-}
-
-/// Stops a list from drawing while it is filled; dropping it draws the result.
-struct Quiet(Control);
-impl Quiet {
-    fn new(list: Control) -> Self {
-        list.message(WM_SETREDRAW, 0, 0);
-        Self(list)
-    }
-}
-impl Drop for Quiet {
-    fn drop(&mut self) {
-        self.0.message(WM_SETREDRAW, 1, 0);
-        // SAFETY: a live control of this thread.
-        unsafe {
-            InvalidateRect(self.0.0, std::ptr::null(), 1);
-        }
-    }
-}
-
 /// What an unlock was started with, kept until its result: after a yes to the question about an
 /// unusual cost the same unlock runs again.
 struct Attempt {
@@ -520,41 +508,45 @@ struct Attempt {
     hardware: Option<hwkey::Key>,
 }
 
-/// A protected value the user asked to see.
-struct Shown {
-    entry: String,
-    field: String,
-    value: Zeroizing<String>,
-    since: Instant,
-}
-
-/// The details of the selected entry, one fact a line; a long value takes several lines.
-struct DetailList {
-    list: Control,
-    /// The Show button, which says what it would do.
-    button: Control,
-    font: HFONT,
-    scale: i32,
-    /// The rows, and the row each line belongs to.
-    rows: RefCell<Vec<details::Row>>,
-    lines: RefCell<Vec<usize>>,
-    /// The one protected value on screen.
-    shown: RefCell<Option<Shown>>,
-    /// A value was hidden here: the window has buttons and menu items to update.
-    hidden: Cell<bool>,
+/// What the head of the details shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    None,
+    Entry,
+    /// An entry in the recycle bin.
+    Binned,
 }
 
 struct Window {
     root: HWND,
     icon: HICON,
-    font: HFONT,
-    heading: HFONT,
     scale: i32,
+    /// The colours its controls have.
+    look: Cell<theme::Look>,
+    panes: Rc<Panes>,
+    menus: Menus,
+    back: Control,
+    app: Control,
+    brand: Control,
+    tagline: Control,
+    folder: Control,
+    eye: Control,
+    form_eye: Control,
+    undo: Control,
+    redo: Control,
+    menu_button: Control,
+    group_more: Control,
+    entry_count: Control,
+    sort: Control,
+    tile: Control,
+    group_path: Control,
+    restore: Control,
+    star: Control,
+    more: Control,
     title: Control,
     status: Control,
     open: Control,
     new_db: Control,
-    database: Control,
     file: Control,
     key: Control,
     pass_label: Control,
@@ -572,42 +564,20 @@ struct Window {
     lock: Control,
     find: Control,
     find_label: Control,
-    group_label: Control,
     groups: Control,
     entry_label: Control,
     entries: Control,
     detail_label: Control,
     details: Control,
-    view: Rc<DetailList>,
-    show: Control,
-    copy_value: Control,
-    open_site: Control,
-    user: Control,
-    password: Control,
-    code: Control,
-    code_setup: Control,
-    /// The running one-time code of the selected entry.
-    code_line: Control,
     new_entry: Control,
     edit: Control,
     save: Control,
     discard: Control,
     recover: Control,
     export: Control,
-    merge: Control,
     new_group: Control,
-    rename_group: Control,
-    delete_group: Control,
-    move_entry: Control,
-    delete_entry: Control,
     generate: Control,
     strength: Control,
-    attach_label: Control,
-    attach_list: Control,
-    attach_add: Control,
-    attach_save: Control,
-    attach_remove: Control,
-    history: Control,
     tags_label: Control,
     tags: Control,
     cf_label: Control,
@@ -619,6 +589,13 @@ struct Window {
     recent_label: Control,
     recent: Control,
     recent_clear: Control,
+    /// How many edits wait under Recover.
+    pending_copies: Cell<usize>,
+    /// Since when a typed password is shown as text.
+    eyes: Cell<Option<Instant>>,
+    /// When the page last changed: the second click of a double click on the old page must not
+    /// press what is there now.
+    turned: Cell<Option<Instant>>,
     /// The paths behind the recent list, in list order.
     recent_paths: Vec<String>,
     /// Set when this window has finished closing: the loop drops it.
@@ -630,8 +607,8 @@ struct Window {
     stored_tags: Vec<String>,
     /// The entry the details list shows.
     detail_entry: RefCell<String>,
-    /// The selected entry has a one-time code, so the layout keeps a line for it.
-    has_code: Cell<bool>,
+    /// What the layout made room for above the details.
+    head: Cell<Head>,
     expires_label: Control,
     expires: Control,
     /// What the date box held when the editor opened, and whether it cannot show the date.
@@ -825,848 +802,74 @@ fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
     Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
 }
 
-impl DetailList {
-    /// Write the rows into the list, broken to its width, and choose row `at`.
-    fn draw(&self, at: usize, top: isize) {
-        let _quiet = Quiet::new(self.list);
-        self.list.reset();
-        let rows = self.rows.borrow();
-        let shown = self.shown.borrow();
-        let mut lines = Vec::new();
-        // SAFETY: measures text in the font of this window's control; the device context is
-        // given back below, with the font it had.
-        unsafe {
-            let mut rect = RECT::default();
-            GetWindowRect(self.list.0, &mut rect);
-            let width =
-                (rect.right - rect.left - GetSystemMetrics(SM_CXVSCROLL) - 8 * self.scale / 96).max(60);
-            let dc = GetDC(self.list.0);
-            let old = SelectObject(dc, self.font as HGDIOBJ);
-            let fit = |text: &[u16]| {
-                let (mut count, mut size) = (0, SIZE::default());
-                let length = text.len().min(1024) as i32;
-                GetTextExtentExPointW(
-                    dc,
-                    text.as_ptr(),
-                    length,
-                    width,
-                    &mut count,
-                    std::ptr::null_mut(),
-                    &mut size,
-                );
-                usize::try_from(count).unwrap_or(0)
-            };
-            for (i, row) in rows.iter().enumerate() {
-                let visible = shown
-                    .as_ref()
-                    .filter(|s| row.value.is_none() && Some(&s.field) == row.field.as_ref())
-                    .map(|s| s.value.as_str());
-                let value = row.value.as_deref().or(visible).unwrap_or(details::DOTS);
-                let mut text = Zeroizing::new(String::with_capacity(row.label.len() + 2 + value.len()));
-                for part in [&row.label, ": ", value] {
-                    text.push_str(part);
-                }
-                let mut added = 0;
-                for line in text.lines() {
-                    let units: Zeroizing<Vec<u16>> = Zeroizing::new(
-                        line.encode_utf16()
-                            .map(|c| if c < 0x20 { 0x20 } else { c })
-                            .collect(),
-                    );
-                    for piece in details::wrap(&units, row.value.is_some(), fit) {
-                        if added == VALUE_LINES {
-                            break;
-                        }
-                        let mut line = Zeroizing::new(piece.to_vec());
-                        line.push(0);
-                        self.list.message(LB_ADDSTRING, 0, line.as_ptr() as isize);
-                        lines.push(i);
-                        added += 1;
-                    }
-                }
-                if added == VALUE_LINES {
-                    self.list.add("… Copy value copies all of it.");
-                    lines.push(i);
-                }
-            }
-            SelectObject(dc, old);
-            ReleaseDC(self.list.0, dc);
-        }
-        if rows.is_empty() {
-            self.list.add("No entry selected");
-        } else {
-            self.list.message(LB_SETTOPINDEX, top.max(0) as usize, 0);
-            let line = lines.iter().position(|row| *row == at).unwrap_or(0);
-            self.list.message(LB_SETCURSEL, line, 0);
-        }
-        *self.lines.borrow_mut() = lines;
-    }
-
-    /// Hide a value that was shown. Also runs from the window procedure, inside the message loop
-    /// of a dialog, so it borrows nothing of the window.
-    fn conceal(&self) {
-        let Some(shown) = self.shown.try_borrow_mut().ok().and_then(|mut s| s.take()) else {
-            return;
-        };
-        let row = self.lines.borrow().get(self.list.index()).copied();
-        let top = self.list.message(LB_GETTOPINDEX, 0, 0);
-        self.draw(row.unwrap_or(0), top);
-        self.button.set(if shown.field == "Password" {
-            "Show password"
-        } else {
-            "Show value"
-        });
-        self.hidden.set(true);
-    }
-
-    /// Hide a shown value whose time is up.
-    fn expire(&self) {
-        let over = self.shown.try_borrow().is_ok_and(|s| {
-            s.as_ref()
-                .is_some_and(|s| session::expired(s.since, Instant::now(), REVEAL))
-        });
-        if over {
-            self.conceal();
-        }
-    }
-}
-
 impl Window {
-    fn create() -> Option<Self> {
-        // SAFETY: window class, strings and handles are used on this UI thread.
-        unsafe {
-            let instance = GetModuleHandleW(null_mut());
-            let class = w!("KeePassZeroWindow");
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(procedure),
-                hInstance: instance,
-                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
-                lpszClassName: class,
-                ..Default::default()
-            };
-            // Every window shares the class: the second registration is refused, harmlessly.
-            RegisterClassW(&wc);
-            let scale = GetDpiForSystem() as i32;
-            let root = CreateWindowExW(
-                0,
-                class,
-                w!("KeePassZero  •  Windows preview"),
-                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                1000 * scale / 96,
-                800 * scale / 96,
-                null_mut(),
-                null_mut(),
-                instance,
-                null_mut(),
-            );
-            if root.is_null() {
-                return None;
-            }
-            let menu = CreateMenu();
-            let file = CreatePopupMenu();
-            if !menu.is_null() && !file.is_null() {
-                for (id, text) in [
-                    (OPEN, w!("&Open database…\tCtrl+O")),
-                    (NEW_DB, w!("&New database…\tCtrl+Shift+D")),
-                    (NEW_WINDOW, w!("New &window\tCtrl+Shift+N")),
-                    (RECENT_CLEAR, w!("&Clear recent list")),
-                    (DUPLICATE, w!("D&uplicate entry")),
-                    (FAVORITE, w!("Add to &favorites")),
-                    (HEALTH, w!("Password &health…")),
-                    (GENERATOR, w!("Password &generator…\tCtrl+G")),
-                    (IMPORT, w!("I&mport…")),
-                    (EXPORT_CSV, w!("&Export as CSV…")),
-                    (SETTINGS, w!("&Settings…\tCtrl+,")),
-                    (BROWSER, w!("&Browser integration…")),
-                    (CLOSE_WINDOW, w!("Close w&indow")),
-                ] {
-                    AppendMenuW(file, MF_STRING, id, text);
-                }
-                if edition::packaged() {
-                    AppendMenuW(file, MF_STRING, STORE_GUIDE, w!("&About the Store version…"));
-                }
-                AppendMenuW(menu, MF_POPUP, file as usize, w!("&File"));
-                let (edit, view) = (CreatePopupMenu(), CreatePopupMenu());
-                for (id, text) in [
-                    (UNDO, w!("&Undo\tCtrl+Z")),
-                    (REDO, w!("&Redo\tCtrl+Y")),
-                    (0, w!("")),
-                    (USER, w!("Copy user&name\tCtrl+B")),
-                    (PASSWORD, w!("Copy &password\tCtrl+C")),
-                    (CODE, w!("Copy one-time &code\tCtrl+T")),
-                    (COPY_SITE, w!("Copy &website\tCtrl+U")),
-                    (0, w!("")),
-                    (OPEN_SITE, w!("&Open website\tCtrl+Shift+U")),
-                    (SHOW, w!("&Show password\tCtrl+Shift+R")),
-                ] {
-                    AppendMenuW(edit, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, text);
-                }
-                for (id, text) in [
-                    (SORT, w!("Sort by &title")),
-                    (SORT + 1, w!("Sort by &username")),
-                    (SORT + 2, w!("Sort by &website")),
-                    (SORT_LAST, w!("Sort by last &change")),
-                    (0, w!("")),
-                    (SORT_REVERSED, w!("&Reverse order")),
-                ] {
-                    AppendMenuW(view, if id == 0 { MF_SEPARATOR } else { MF_STRING }, id, text);
-                }
-                AppendMenuW(menu, MF_POPUP, edit as usize, w!("&Edit"));
-                AppendMenuW(menu, MF_POPUP, view as usize, w!("&View"));
-                SetMenu(root, menu);
-            }
-            let make_font = |height: i32, weight: i32| {
-                CreateFontW(
-                    -height * scale / 96,
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    1,
-                    0,
-                    0,
-                    0,
-                    0,
-                    w!("Segoe UI"),
-                )
-            };
-            let font = make_font(16i32, 400);
-            let heading = make_font(26, 600);
-            localtime::register_date_box();
-            let mut failed = false;
-            let mut child = |kind, id: usize, label: &str, style: u32| {
-                let h = CreateWindowExW(
-                    0,
-                    kind,
-                    wide(label).as_ptr(),
-                    WS_CHILD | style,
-                    0,
-                    0,
-                    0,
-                    0,
-                    root,
-                    id as HMENU,
-                    instance,
-                    null_mut(),
-                );
-                failed |= h.is_null();
-                let c = Control(h);
-                c.message(WM_SETFONT, font as usize, 0);
-                c
-            };
-            macro_rules! label {
-                ($s:expr) => {
-                    child(w!("STATIC"), 0, $s, 0x80)
-                };
-            }
-            macro_rules! button {
-                ($id:expr,$s:expr) => {
-                    child(w!("BUTTON"), $id, $s, WS_TABSTOP)
-                };
-            }
-            macro_rules! list {
-                ($id:expr) => {
-                    child(
-                        w!("LISTBOX"),
-                        $id,
-                        "",
-                        WS_TABSTOP | WS_BORDER | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
-                    )
-                };
-            }
-            let edit = WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32;
-            let png = include_bytes!(
-                "../../../../../apple/App-macOS/Assets.xcassets/AppIcon.appiconset/Vault-128x128-1x.png"
-            );
-            let icon =
-                CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x30000, 0, 0, LR_DEFAULTCOLOR);
-            if !icon.is_null() {
-                SendMessageW(root, WM_SETICON, ICON_BIG as usize, icon as isize);
-                SendMessageW(root, WM_SETICON, ICON_SMALL as usize, icon as isize);
-            }
-            let details = list!(DETAILS);
-            let show = button!(SHOW, "Show password");
-            let view = Rc::new(DetailList {
-                list: details,
-                button: show,
-                font,
-                scale,
-                rows: RefCell::default(),
-                lines: RefCell::default(),
-                shown: RefCell::new(None),
-                hidden: Cell::new(false),
-            });
-            let mut window = Self {
-                icon,
-                root,
-                font,
-                heading,
-                scale,
-                title: label!("KeePassZero"),
-                status: label!("Choose a database to get started."),
-                open: button!(OPEN, "Open database…"),
-                new_db: button!(NEW_DB, "New database…"),
-                database: button!(DATABASE, "Database…"),
-                file: label!("No database selected"),
-                pass_label: label!("Master password"),
-                pass: child(w!("EDIT"), PASS, "", edit | ES_PASSWORD as u32),
-                key: button!(KEY, "Add key file…"),
-                unlock: button!(UNLOCK, "Unlock"),
-                hello: button!(HELLO, "Unlock with Windows Hello"),
-                hello_forget: button!(HELLO_FORGET, "Forget Windows Hello"),
-                hw_check: child(
-                    w!("BUTTON"),
-                    HW_CHECK,
-                    "Use a hardware key (YubiKey)",
-                    WS_TABSTOP | BS_AUTOCHECKBOX as u32,
-                ),
-                hw_keys: child(
-                    w!("COMBOBOX"),
-                    HW_KEYS,
-                    "",
-                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-                ),
-                hw_slot: child(
-                    w!("COMBOBOX"),
-                    HW_SLOT,
-                    "",
-                    WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-                ),
-                hw_refresh: button!(HW_REFRESH, "Refresh"),
-                hw_note: label!(""),
-                hw_cancel: button!(HW_CANCEL, "Cancel key wait"),
-                cancel: button!(CANCEL, "Cancel"),
-                find_label: label!("Search"),
-                find: child(w!("EDIT"), FIND, "", edit),
-                lock: button!(LOCK, "Lock   Ctrl+L"),
-                group_label: label!("Groups"),
-                groups: list!(GROUP),
-                entry_label: label!("Entries"),
-                entries: list!(ENTRY),
-                detail_label: label!("Details"),
-                details,
-                view: view.clone(),
-                show,
-                copy_value: button!(COPY_VALUE, "Copy value"),
-                open_site: button!(OPEN_SITE, "Open website"),
-                user: button!(USER, "Copy username"),
-                password: button!(PASSWORD, "Copy password"),
-                code: button!(CODE, "Copy code   Ctrl+T"),
-                code_setup: button!(CODE_SETUP, "Code, passkey…"),
-                code_line: label!(""),
-                new_entry: button!(NEW, "New entry"),
-                edit: button!(EDIT, "Edit entry"),
-                recover: button!(RECOVER, "Recover…"),
-                merge: button!(MERGE, "Merge copy…"),
-                export: button!(EXPORT, "Save recovered copy…"),
-                new_group: button!(NEW_GROUP, "New group"),
-                rename_group: button!(RENAME_GROUP, "Rename group"),
-                delete_group: button!(DELETE_GROUP, "Delete group"),
-                move_entry: button!(MOVE_ENTRY, "Move entry to…"),
-                delete_entry: button!(DELETE_ENTRY, "Delete entry"),
-                generate: button!(GENERATE, "Generate…"),
-                strength: label!(""),
-                attach_label: label!("Attachments"),
-                attach_list: list!(ATTACH),
-                attach_add: button!(ADD_ATTACH, "Add…"),
-                attach_save: button!(SAVE_ATTACH, "Save as…"),
-                attach_remove: button!(REMOVE_ATTACH, "Remove"),
-                history: button!(HISTORY, "History…"),
-                tags_label: label!("Tags"),
-                tags: child(w!("EDIT"), TAGS_FIELD, "", edit),
-                cf_label: label!("Custom fields"),
-                cf_list: list!(CF_LIST),
-                cf_add: button!(CF_ADD, "Add…"),
-                cf_edit: button!(CF_EDIT, "Edit…"),
-                cf_remove: button!(CF_REMOVE, "Remove"),
-                cf_protect: button!(CF_PROTECT, "Protect on/off"),
-                recent_label: label!("Recent databases"),
-                recent: list!(RECENT),
-                recent_clear: button!(RECENT_CLEAR, "Clear recent list"),
-                recent_paths: Vec::new(),
-                done: false,
-                custom: Vec::new(),
-                stored_fields: Vec::new(),
-                stored_tags: Vec::new(),
-                detail_entry: RefCell::default(),
-                has_code: Cell::new(false),
-                expires_label: label!("Expires"),
-                expires: child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP | DTS_SHOWNONE),
-                stored_expiry: None,
-                expiry_blocked: false,
-                attachments: RefCell::new(Vec::new()),
-                generator: passgen::Settings::default(),
-                structural: None,
-                drafting: false,
-                rekey: None,
-                fields: [
-                    (label!("Title"), child(w!("EDIT"), 201, "", edit)),
-                    (label!("Username"), child(w!("EDIT"), 202, "", edit)),
-                    (label!("Website"), child(w!("EDIT"), 203, "", edit)),
-                    (
-                        label!("New password"),
-                        child(w!("EDIT"), PW_FIELD, "", edit | ES_PASSWORD as u32),
-                    ),
-                    (
-                        label!("Notes"),
-                        child(
-                            w!("EDIT"),
-                            205,
-                            "",
-                            WS_TABSTOP
-                                | WS_BORDER
-                                | WS_VSCROLL
-                                | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32,
-                        ),
-                    ),
-                ],
-                save: button!(SAVE, "Save   Ctrl+S"),
-                discard: button!(DISCARD, "Cancel edit"),
-                blocked: [false; 5],
-                editing: None,
-                upgrade: false,
-                identity: None,
-                backups: saving::folder(),
-                recovering: false,
-                writing: None,
-                copying: None,
-                checking: None,
-                recheck: None,
-                importing: None,
-                watch: None,
-                parked: None,
-                notice: None,
-                emergency: None,
-                closing: false,
-                file_read_only: false,
-                path: None,
-                key_path: None,
-                key_in_file: newdb::KeyFileInUse::Unknown,
-                pending: None,
-                attempt: None,
-                hello_offer: false,
-                hello_slot: None,
-                hello_session: None,
-                hw_found: Vec::new(),
-                locking: false,
-                weak_kdf: None,
-                key_device: None,
-                pending_key: None,
-                hw_after: None,
-                hello_job: None,
-                vault: None,
-                link: browser_ui::Link::new(browser_ui::global()),
-                browser_flush: false,
-                retry_sync: None,
-                folders: Vec::new(),
-                tag_lines: Vec::new(),
-                rows: Vec::new(),
-                clipboard: Clipboard::default(),
-                last: Instant::now(),
-            };
-            if failed
-                || SetTimer(root, 1, 150, None) == 0
-                || WTSRegisterSessionNotification(root, NOTIFY_FOR_THIS_SESSION) == 0
-            {
-                return None;
-            }
-            window.title.message(WM_SETFONT, heading as usize, 0);
-            for name in hwkey::SLOT_NAMES {
-                window.hw_slot.drop_add(name);
-            }
-            window.hw_slot.pick(0);
-            window.pass.message(EM_SETLIMITTEXT, 65535, 0);
-            window.find.message(EM_SETLIMITTEXT, 1024, 0);
-            window.tags.message(EM_SETLIMITTEXT, 4096, 0);
-            for (_, control) in window.fields {
-                control.message(EM_SETLIMITTEXT, 1_048_576, 0);
-            }
-            DateBox(window.expires.0).set_up();
-            window.order_editor();
-            window.update_recovery_hint();
-            window.fill_recent();
-            fit_to_screen(root);
-            window.layout();
-            HELD.with_borrow_mut(|open| open.add(key(root)));
-            VIEWS.with_borrow_mut(|v| v.push((root, view)));
-            Some(window)
-        }
-    }
-
-    /// Tab goes through the editor from top to bottom. Tab follows the order of the controls
-    /// in the window, and a screen reader takes a box's name from the label just before it.
-    fn order_editor(&self) {
-        let mut order = Vec::new();
-        for (i, (label, control)) in self.fields.iter().enumerate() {
-            order.extend([*label, *control]);
-            if i == 3 {
-                order.extend([self.generate, self.strength]);
-            }
-        }
-        order.extend([
-            self.tags_label,
-            self.tags,
-            self.expires_label,
-            self.expires,
-            self.cf_label,
-            self.cf_list,
-            self.cf_add,
-            self.cf_edit,
-            self.cf_remove,
-            self.cf_protect,
-            self.discard,
-            self.save,
-        ]);
-        for control in order {
-            // SAFETY: controls of this window; only their order changes.
-            unsafe {
-                SetWindowPos(
-                    control.0,
-                    HWND_BOTTOM,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
-        }
-    }
-
-    fn layout(&self) {
-        let s = |v: i32| v * self.scale / 96;
-        let mut r = RECT::default();
-        unsafe {
-            GetClientRect(self.root, &mut r);
-            if IsIconic(self.root) != 0 {
-                self.conceal();
-            }
-        }
-        let (w, h) = (r.right * 96 / self.scale, r.bottom * 96 / self.scale);
-        let tight = h < TIGHT;
-        let place = |c: Control, x, y, width, height| unsafe {
-            MoveWindow(c.0, s(x), s(y), s(width), s(height), 1);
-        };
-        let unlocked = self.vault.is_some() && !self.locking;
-        let busy = self.pending.is_some() || self.writing.is_some();
-        let editing = self.editing.is_some() && !self.locking;
-        let writing = self.writing.is_some();
-        let browsing = unlocked && !editing;
-        let emergency = self.emergency.is_some();
-        self.recover.show(!unlocked && !busy && !emergency);
-        self.new_db.show(!unlocked && !busy && !emergency);
-        self.database.show(browsing && !self.recovering);
-        self.database.enable(!writing);
-        self.entry_menu();
-        for id in [HEALTH, IMPORT, EXPORT_CSV] {
-            let on = browsing && !writing && !self.recovering;
-            // SAFETY: the menu of this window, or none.
-            unsafe {
-                EnableMenuItem(
-                    GetMenu(self.root),
-                    id as u32,
-                    if on { MF_ENABLED } else { MF_GRAYED },
-                )
-            };
-        }
-        self.new_entry.show(browsing && !self.recovering);
-        self.edit.show(browsing && !self.recovering);
-        self.merge.show(browsing && !self.recovering);
-        for c in [
-            self.new_group,
-            self.rename_group,
-            self.delete_group,
-            self.move_entry,
-            self.delete_entry,
-            self.code_setup,
-        ] {
-            c.show(browsing && !self.recovering);
-        }
-        self.merge.enable(!writing && self.watch.is_some());
-        self.export.show(emergency || (browsing && self.recovering));
-        self.save.show(editing && !writing);
-        self.discard.show(editing && !writing);
-        self.generate.show(editing && !writing);
-        self.strength.show(editing);
-        self.generate.enable(!writing);
-        for c in [
-            self.tags_label,
-            self.tags,
-            self.expires_label,
-            self.expires,
-            self.cf_label,
-            self.cf_list,
-            self.cf_add,
-            self.cf_edit,
-            self.cf_remove,
-            self.cf_protect,
-        ] {
-            c.show(editing);
-            c.enable(!writing);
-        }
-        self.expires.enable(!writing && !self.expiry_blocked);
-        if !browsing || writing {
-            self.conceal();
-        }
-        self.history.show(browsing);
-        for c in [self.attach_label, self.attach_list, self.attach_save] {
-            c.show(browsing);
-        }
-        for c in [self.attach_add, self.attach_remove] {
-            c.show(browsing && !self.recovering);
-        }
-        for ((label, control), blocked) in self.fields.into_iter().zip(self.blocked) {
-            label.show(editing);
-            control.show(editing);
-            control.enable(!writing && !blocked);
-        }
-        for c in [
-            self.open,
-            self.key,
-            self.file,
-            self.unlock,
-            self.pass_label,
-            self.pass,
-        ] {
-            c.show(!unlocked && !emergency);
-        }
-        for c in [self.open, self.key, self.pass, self.unlock] {
-            c.enable(!busy && (c.0 == self.open.0 || self.path.is_some()));
-        }
-        let hw_on = self.hw_check.checked();
-        let hello = self.hello_offer && !unlocked && !busy && !emergency && !hw_on;
-        self.hello.show(hello);
-        self.hello_forget.show(hello);
-        // The hardware key choice: the box always, its lists once it is ticked.
-        let hw_screen = !unlocked && !emergency;
-        self.hw_check.show(hw_screen);
-        self.hw_check.enable(!busy && self.path.is_some());
-        for c in [self.hw_keys, self.hw_slot, self.hw_refresh, self.hw_note] {
-            c.show(hw_screen && hw_on);
-            c.enable(!busy);
-        }
-        // Cancel for a wait on the key during a save (Cancel on the unlock screen locks).
-        self.hw_cancel.show(unlocked && writing && self.key_in_use());
-        self.cancel.show(self.pending.is_some());
-        for c in [self.recent_label, self.recent, self.recent_clear] {
-            c.show(!unlocked && !busy && !emergency);
-        }
-        self.recent_clear.enable(!self.recent_paths.is_empty());
-        for c in [
-            self.find_label,
-            self.find,
-            self.lock,
-            self.group_label,
-            self.groups,
-            self.entry_label,
-            self.entries,
-            self.detail_label,
-            self.details,
-            self.show,
-            self.copy_value,
-            self.open_site,
-            self.user,
-            self.password,
-            self.code,
-            self.code_line,
-        ] {
-            c.show(browsing);
-        }
-        self.title.show(true);
-        self.status.show(true);
-        for control in [
-            self.new_entry,
-            self.edit,
-            self.new_group,
-            self.rename_group,
-            self.delete_group,
-            self.move_entry,
-            self.delete_entry,
-            self.attach_list,
-            self.find,
-            self.groups,
-            self.entries,
-            self.details,
-            self.show,
-            self.copy_value,
-            self.open_site,
-            self.user,
-            self.password,
-            self.code,
-            self.code_setup,
-        ] {
-            control.enable(!writing);
-        }
-        self.lock.show(unlocked);
-        if editing {
-            let x = (w - 640) / 2;
-            place(self.title, x, 18, 400, 40);
-            place(self.lock, x + 518, 17, 122, 37);
-            for (i, (label, control)) in self.fields.iter().enumerate() {
-                // Notes start lower: the strength line sits under the password.
-                let y = 72 + 46 * i as i32 + if i == 4 { 18 } else { 0 };
-                place(*label, x, y + 5, 168, 38);
-                let width = if i == 3 { 350 } else { 470 };
-                // Notes give way to the tags and custom field rows below them.
-                place(
-                    *control,
-                    x + 170,
-                    y,
-                    width,
-                    if i == 4 {
-                        (h - y - if tight { 220 } else { 330 }).max(48)
-                    } else {
-                        33
-                    },
-                );
-            }
-            // A low window puts the four custom field buttons in two rows of two.
-            let tags_y = h - if tight { 212 } else { 308 };
-            place(self.tags_label, x, tags_y + 5, 168, 26);
-            place(self.tags, x + 170, tags_y, 200, 33);
-            place(self.expires_label, x + 380, tags_y + 5, 58, 26);
-            place(self.expires, x + 440, tags_y, 200, 33);
-            let cf_y = h - if tight { 172 } else { 266 };
-            place(self.cf_label, x, cf_y + 5, 168, 26);
-            let buttons = [self.cf_add, self.cf_edit, self.cf_remove, self.cf_protect];
-            if tight {
-                place(self.cf_list, x + 170, cf_y, 230, 59);
-                for (i, c) in buttons.into_iter().enumerate() {
-                    let i = i as i32;
-                    place(c, x + 410 + i % 2 * 118, cf_y + i / 2 * 31, 112, 28);
-                }
-            } else {
-                place(self.cf_list, x + 170, cf_y, 350, 120);
-                for (i, c) in buttons.into_iter().enumerate() {
-                    place(c, x + 530, cf_y + i as i32 * 31, 110, 28);
-                }
-            }
-            place(self.generate, x + 530, 72 + 46 * 3, 110, 33);
-            place(self.strength, x + 170, 72 + 46 * 3 + 36, 470, 26);
-            place(self.discard, x + 308, h - 103, 150, 38);
-            place(self.hw_cancel, x + 308, h - 103, 150, 38);
-            place(self.save, x + 470, h - 103, 170, 38);
-            place(self.status, x, h - 56, 640, 52);
-        } else if unlocked {
-            let a = w / 4;
-            let b = w * 62 / 100;
-            place(self.title, 22, 18, a - 30, 40);
-            place(self.find_label, a, 27, 64, 26);
-            place(self.find, a + 65, 20, w - a - 504, 33);
-            place(self.database, w - 424, 18, 130, 37);
-            place(self.merge, w - 282, 18, 130, 37);
-            place(self.lock, w - 144, 18, 122, 37);
-            place(self.group_label, 22, 82, a - 32, 26);
-            place(self.groups, 22, 110, a - 36, h - 270);
-            place(self.new_group, 22, h - 154, a - 36, 30);
-            place(self.rename_group, 22, h - 120, a - 36, 30);
-            place(self.delete_group, 22, h - 86, a - 36, 30);
-            place(self.entry_label, a, 82, b - a - 14, 26);
-            place(self.entries, a, 110, b - a - 14, h - 170);
-            place(self.detail_label, b, 82, w - b - 24, 26);
-            let half = (w - b - 32) / 2;
-            let third = (w - b - 22 - 16) / 3;
-            // The rows of buttons, counted from the bottom.
-            let (step, tall) = if tight { (34, 30) } else { (44, 36) };
-            let row = |i: i32| h - if tight { 74 } else { 100 } - i * step;
-            let pair = |left: Control, right: Control, y: i32| {
-                place(left, b, y, half, tall);
-                place(right, b + half + 10, y, half, tall);
-            };
-            // The details and the attachments share the room above the rows, most of it for the
-            // details; the buttons for a line of the details and the running code are between.
-            let bottom = row(5) - 6;
-            let files = ((bottom - 110) / 5).clamp(44, 130);
-            place(self.attach_list, b, bottom - files, w - b - 22, files);
-            place(self.attach_label, b, bottom - files - 24, w - b - 22, 24);
-            // An entry without a one-time code gives that line to the details.
-            let code = if self.has_code.get() { 24 } else { 0 };
-            place(self.code_line, b, bottom - files - 24 - code, w - b - 24, code);
-            let actions = bottom - files - 28 - code - tall;
-            pair(self.show, self.copy_value, actions);
-            place(self.details, b, 110, w - b - 22, actions - 116);
-            for (i, c) in [self.attach_add, self.attach_save, self.attach_remove]
-                .into_iter()
-                .enumerate()
-            {
-                place(c, b + i as i32 * (third + 8), row(5), third, tall);
-            }
-            pair(self.new_entry, self.edit, row(4));
-            place(self.export, b, row(4), w - b - 22, tall);
-            pair(self.move_entry, self.delete_entry, row(3));
-            pair(self.open_site, self.history, row(2));
-            pair(self.user, self.password, row(1));
-            let wide = (w - b - 30) * 54 / 100;
-            place(self.code, b, row(0), wide, tall);
-            place(self.code_setup, b + wide + 8, row(0), w - b - 30 - wide, tall);
-            let cancel_room = if writing && self.key_in_use() { 200 } else { 0 };
-            place(self.hw_cancel, w - 222, h - 42, 200, 34);
-            // Two lines of text.
-            place(self.status, 22, h - 44, w - 44 - cancel_room, 44);
-        } else {
-            let x = (w - 440) / 2;
-            // The hardware key row (and its lists, once ticked) push the rest down.
-            let off = 36 + if hw_on { 66 } else { 0 };
-            let y = ((h - 584 - off) / 2).max(8);
-            place(self.title, x, y, 440, 44);
-            place(self.open, x, y + 60, 162, 36);
-            place(self.file, x + 178, y + 67, 262, 28);
-            place(self.pass_label, x, y + 120, 440, 26);
-            place(self.pass, x, y + 150, 440, 36);
-            place(self.key, x, y + 204, 210, 38);
-            place(self.unlock, x + 230, y + 204, 210, 38);
-            place(self.hw_check, x, y + 250, 440, 28);
-            place(self.hw_keys, x, y + 284, 210, 200);
-            place(self.hw_slot, x + 218, y + 284, 120, 200);
-            place(self.hw_refresh, x + 346, y + 283, 94, 30);
-            place(self.hw_note, x, y + 318, 440, 26);
-            place(self.hello, x, y + 256 + off, 234, 36);
-            place(self.hello_forget, x + 242, y + 256 + off, 198, 36);
-            place(self.status, x, y + 306 + off, 440, 52);
-            place(self.recover, x, y + 360 + off, 210, 36);
-            if emergency {
-                place(self.export, x, y + 120, 440, 48);
-            }
-            place(self.cancel, x + 230, y + 360 + off, 210, 36);
-            place(self.new_db, x + 230, y + 360 + off, 210, 36);
-            // The recent list takes what is left, and goes when that is less than two lines.
-            let top = y + 436 + off;
-            let tall = (h - top - 46).min(if hw_on { 70 } else { 100 });
-            if tall < 40 {
-                for c in [self.recent_label, self.recent, self.recent_clear] {
-                    c.show(false);
-                }
-            }
-            place(self.recent_label, x, y + 410 + off, 440, 24);
-            place(self.recent, x, top, 440, tall.max(0));
-            place(self.recent_clear, x, top + tall + 6, 210, 32);
-        }
-        // Last: the lines of the details are broken to the size the list has now.
-        if browsing && !writing {
-            self.detail();
-        }
-    }
     /// Show the recent list from the shared settings.
     fn fill_recent(&mut self) {
         self.recent.reset();
         self.recent_paths = settings::current().recent;
+        let mut looks = Vec::new();
         for path in &self.recent_paths {
             let p = std::path::Path::new(path);
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = p.file_stem().map(|n| n.to_string_lossy().into_owned());
             let folder = p.parent().map(|d| d.to_string_lossy().into_owned());
-            let line = match (name, folder) {
-                (Some(n), Some(f)) if !f.is_empty() => format!("{n}  —  {f}"),
-                _ => path.clone(),
-            };
-            self.recent.add(&line);
+            let (name, folder) = (name.unwrap_or_else(|| path.clone()), folder.unwrap_or_default());
+            self.recent.add(&if folder.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}  —  {folder}")
+            });
+            looks.push((name, folder));
         }
+        *self.panes.recents.borrow_mut() = looks;
+        self.recent.first();
         self.recent_clear.enable(!self.recent_paths.is_empty());
+    }
+
+    /// The name of the database on the locked page, and the folder it is in.
+    fn show_file(&self, path: &std::path::Path) {
+        self.file
+            .set(&path.file_stem().unwrap_or_default().to_string_lossy());
+        self.folder
+            .set(&path.parent().map(|p| p.to_string_lossy()).unwrap_or_default());
+    }
+
+    /// The key file button: what it would add, or the file that it takes away again.
+    fn show_key_file(&self) {
+        let name = self.key_path.as_deref().and_then(|p| p.file_name());
+        self.key.set(&match name {
+            Some(name) => format!("Remove key file: {}", name.to_string_lossy()),
+            None => KEY_FILE.to_owned(),
+        });
+    }
+
+    /// Back to the first page, to choose another database.
+    fn leave(&mut self) {
+        self.attempt = None;
+        self.wipe_pass();
+        self.recovering = false;
+        self.set_path(None);
+        self.key_path = None;
+        self.show_key_file();
+        self.choose_hardware(None);
+        self.status.set("");
+        self.fill_recent();
+        self.layout();
+        self.open.focus();
+    }
+
+    /// Show the typed password as text, or as dots again.
+    fn turn_eye(&self, on: bool) {
+        let form = self.fields.get(3).map(|(_, input)| *input);
+        for (button, input) in [(Some(self.eye), Some(self.pass)), (Some(self.form_eye), form)] {
+            let (Some(button), Some(input)) = (button, input) else {
+                continue;
+            };
+            // U+25CF is what Windows itself uses.
+            input.message(EM_SETPASSWORDCHAR, if on { 0 } else { 0x25CF }, 0);
+            input.redraw();
+            theme::set_glyph(button.0, if on { theme::EYE_OFF } else { theme::EYE }, on);
+        }
+        self.eyes.set(on.then(Instant::now));
     }
 
     /// Choose `path` as this window's database. A database already open or
@@ -1681,27 +884,23 @@ impl Window {
         self.recovering = recovering;
         self.attempt = None;
         self.wipe_pass();
-        self.file
-            .set(&path.file_name().unwrap_or_default().to_string_lossy());
+        self.show_file(&path);
         if !recovering {
             self.remember(&path);
         }
         self.set_path(Some(path.clone()));
         self.key_path = None;
-        self.key.set("Add key file…");
+        self.show_key_file();
         self.apply_hardware_memory(&path);
         self.status.set(&edition::with_recovery_note(
-            "Use a password, a key file, or both.",
+            "",
             recovering && edition::packaged(),
         ));
         self.layout();
         if self.hw_check.checked() {
-            self.status
-                .set("Plug in your YubiKey, then enter the password, key file, or both. Touch the key if it blinks.");
+            self.status.set("Plug in your YubiKey. Touch it if it blinks.");
             self.pass.focus();
         } else if self.hello_offer {
-            self.status
-                .set("Use Windows Hello, or a password, a key file, or both.");
             self.hello.focus();
         } else {
             self.pass.focus();
@@ -1782,7 +981,7 @@ impl Window {
             self.fill_recent();
             self.layout();
             self.status.set(match result {
-                Ok(()) => "Settings saved. They apply to every window.",
+                Ok(()) => "Settings saved.",
                 Err(message) => message,
             });
         }
@@ -2092,6 +1291,7 @@ impl Window {
                 name.starts_with("pending-") && name.ends_with(".bak")
             })
             .count();
+        self.pending_copies.set(pending);
         if pending == 0 {
             self.recover.set("Recover…");
         } else {
@@ -2102,6 +1302,7 @@ impl Window {
     fn wipe_pass(&self) {
         self.pass.set("");
         self.pass.message(EM_EMPTYUNDOBUFFER, 0, 0);
+        self.turn_eye(false);
     }
 
     fn lock(&mut self) {
@@ -2204,7 +1405,6 @@ impl Window {
         self.parked = None;
         self.notice = None;
         self.identity = None;
-        self.title.set("KeePassZero");
         self.pending = None;
         self.attempt = None;
         self.retry_sync = None;
@@ -2246,11 +1446,18 @@ impl Window {
         self.folders.clear();
         self.tag_lines.clear();
         self.wipe_details();
-        self.code_line.set("");
-        self.attach_list.reset();
+        self.panes.wipe();
+        for control in [
+            self.detail_label,
+            self.group_path,
+            self.entry_label,
+            self.entry_count,
+        ] {
+            control.set("");
+        }
         self.attachments.borrow_mut().clear();
         self.update_recovery_hint();
-        self.status.set("Locked. Enter your credentials to unlock.");
+        self.status.set("");
         if let Some((path, group, entry)) = position {
             let _ = settings::update(|s| s.record_position(&path, &group, &entry));
         }
@@ -2374,6 +1581,13 @@ impl Window {
         }
         self.clipboard
             .clear(self.root, self.vault.is_none() && self.clipboard.needs_database());
+        if self
+            .eyes
+            .get()
+            .is_some_and(|since| session::expired(since, Instant::now(), REVEAL))
+        {
+            self.turn_eye(false);
+        }
         if (self.vault.is_some()
             || self.pending.is_some()
             || unsafe { GetWindowTextLengthW(self.pass.0) } > 0)
@@ -2402,8 +1616,8 @@ impl Window {
             self.link.resume();
             self.rewatch(retry.revision);
         }
-        self.view.expire();
-        if self.view.hidden.take() {
+        self.panes.view.expire();
+        if self.panes.view.hidden.take() {
             self.detail_buttons();
         }
         self.show_code();
@@ -2728,15 +1942,14 @@ impl Window {
             self.tag_lines = listing::listed_tags(tags.into_iter().map(|t| t.name).collect());
             self.file_read_only = self.path.as_deref().is_some_and(saving::read_only);
             if listing::LISTS.iter().all(|line| self.groups.add(line))
-                && self.folders.iter().all(|g| {
-                    self.groups
-                        .add(&format!("{}{}", "  ".repeat(g.depth as usize), g.name))
-                })
+                && self.folders.iter().all(|g| self.groups.add(&g.name))
                 && self
                     .tag_lines
                     .iter()
                     .all(|tag| self.groups.add(&format!("Tag: {tag}")))
             {
+                self.panes.set_places(&self.folders, &self.tag_lines);
+                self.read_pictures(self.folders.iter().filter_map(|g| g.custom_icon_id.clone()));
                 self.groups.first();
                 return true;
             }
@@ -2745,6 +1958,13 @@ impl Window {
         self.lock();
         self.status.set("Cannot display groups.");
         false
+    }
+
+    /// Read the pictures of the file that these entries or groups show.
+    fn read_pictures(&self, ids: impl Iterator<Item = String>) {
+        if let Some(vault) = &self.vault {
+            self.panes.read_pictures(ids, |id| vault.custom_icon(id).ok());
+        }
     }
 
     /// What the chosen line on the left stands for.
@@ -2761,6 +1981,7 @@ impl Window {
         let _quiet = Quiet::new(self.entries);
         self.entries.reset();
         self.rows.clear();
+        self.panes.set_entries(&[], 0);
         let Some(query) = query else {
             self.detail();
             self.status.set("Cannot read the search text.");
@@ -2793,7 +2014,37 @@ impl Window {
                     }
                     self.rows.push(row);
                 }
+                self.panes.set_entries(&self.rows, unix_now());
+                self.read_pictures(self.rows.iter().filter_map(|r| r.custom_icon_id.clone()));
                 self.entries.first();
+                self.entry_label.set(&match (searching, &place) {
+                    (true, _) if place.in_bin(&self.folders) => "Found in the recycle bin".to_owned(),
+                    (true, _) => "Search results".to_owned(),
+                    (_, Place::Group(id)) => self
+                        .folders
+                        .iter()
+                        .find(|g| g.id == *id)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_default(),
+                    (_, Place::Tag(tag)) => tag.clone(),
+                    _ => listing::LISTS
+                        .get(self.groups.index())
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned(),
+                });
+                self.entry_count.set(&self.rows.len().to_string());
+                self.panes.empty.set(if searching {
+                    (theme::SEARCH, "Nothing found", "Try fewer or other words.")
+                } else if place == Place::All {
+                    (
+                        theme::KEY,
+                        "No entries yet",
+                        "Choose New entry to add the first one.",
+                    )
+                } else {
+                    (theme::LIBRARY, "No entries here", "")
+                });
                 self.status.set(&format!(
                     "{} {}{}     •     {}",
                     self.rows.len(),
@@ -2817,49 +2068,83 @@ impl Window {
 
     fn detail(&self) {
         let row = self.rows.get(self.entries.index());
-        self.edit.enable(row.is_some_and(|r| !r.in_recycle_bin));
-        self.move_entry.enable(row.is_some());
-        self.delete_entry.enable(row.is_some());
-        self.history.enable(row.is_some());
-        let has_code = row.is_some_and(|r| r.has_otp);
-        if self.has_code.replace(has_code) != has_code {
-            // The room for the code comes or goes; this comes back here at its end.
+        let head = match row {
+            None => Head::None,
+            Some(row) if row.in_recycle_bin => Head::Binned,
+            Some(_) => Head::Entry,
+        };
+        if self.head.replace(head) != head {
+            // The room for the head comes or goes; this comes back here at its end.
             self.layout();
             return;
         }
         self.entry_menu();
         let group = self.selected_group();
-        self.new_group.enable(groups::can_add_group_in(group));
-        self.rename_group
-            .enable(group.is_some_and(|g| groups::can_rename(Some(g))));
-        self.delete_group
-            .enable(group.is_some_and(|g| g.parent_id.is_some()));
-        self.user.enable(row.is_some_and(|r| r.user_name.is_some()));
-        self.password.enable(row.is_some_and(|r| r.has_password));
-        self.code.enable(row.is_some_and(|r| r.has_otp));
-        self.code_setup.enable(match row {
-            Some(row) => !row.in_recycle_bin,
-            None => groups::can_add_group_in(group),
-        });
-        self.move_entry.set(if row.is_some_and(|r| r.in_recycle_bin) {
-            "Restore entry…"
-        } else {
-            "Move entry to…"
-        });
-        self.show_code();
+        let ready = self.ready();
+        let on = |id: usize, on: bool| self.menus.enable(id, on && ready);
+        on(EDIT, head == Head::Entry);
+        for id in [MOVE_ENTRY, DELETE_ENTRY] {
+            on(id, row.is_some() && !self.recovering);
+        }
+        on(HISTORY, row.is_some());
+        self.new_group.enable(ready && groups::can_add_group_in(group));
+        on(NEW_GROUP, groups::can_add_group_in(group));
+        on(RENAME_GROUP, group.is_some_and(|g| groups::can_rename(Some(g))));
+        on(DELETE_GROUP, group.is_some_and(|g| g.parent_id.is_some()));
+        on(
+            CODE_SETUP,
+            match row {
+                Some(row) => !row.in_recycle_bin,
+                None => groups::can_add_group_in(group),
+            },
+        );
+        self.menus.name(
+            MOVE_ENTRY,
+            if head == Head::Binned {
+                "&Restore…"
+            } else {
+                "&Move to…"
+            },
+        );
         let entry = row
             .zip(self.vault.as_ref())
             .and_then(|(r, v)| v.entry(r.id.clone()).ok());
+        self.panes.set_head(row);
+        self.detail_label.set(row.map_or("", |r| {
+            r.title.as_deref().filter(|t| !t.is_empty()).unwrap_or("Untitled")
+        }));
+        self.group_path.set(
+            &entry
+                .as_ref()
+                .map(|e| e.group_path.join("  ›  "))
+                .unwrap_or_default(),
+        );
+        self.tile.redraw();
+        *self.panes.view.code.borrow_mut() = self.code_now();
         self.show_details(entry.as_ref());
-        self.show_attachments(row, entry.map(|e| e.attachments).unwrap_or_default());
+        let files = entry.map(|e| e.attachments).unwrap_or_default();
+        on(ADD_ATTACH, head == Head::Entry && !self.recovering);
+        on(SAVE_ATTACH, !files.is_empty());
+        on(
+            REMOVE_ATTACH,
+            head == Head::Entry && !files.is_empty() && !self.recovering,
+        );
+        *self.attachments.borrow_mut() = files;
     }
 
     /// Fill the details list. The chosen line and the scroll position stay while the same entry
     /// is shown again; another entry starts on its password, hidden.
     fn show_details(&self, entry: Option<&EntryDetail>) {
         let id = entry.map(|e| e.id.clone()).unwrap_or_default();
-        if self.view.shown.borrow().as_ref().is_some_and(|s| s.entry != id) {
-            *self.view.shown.borrow_mut() = None;
+        if self
+            .panes
+            .view
+            .shown
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.entry != id)
+        {
+            *self.panes.view.shown.borrow_mut() = None;
         }
         let same = *self.detail_entry.borrow() == id;
         let kept = self
@@ -2879,32 +2164,32 @@ impl Window {
             .or_else(|| rows.iter().position(|r| r.field.as_deref() == Some("Password")))
             .unwrap_or(0);
         *self.detail_entry.borrow_mut() = id;
-        *self.view.rows.borrow_mut() = rows;
+        *self.panes.view.rows.borrow_mut() = rows;
         self.draw_details(at, top);
     }
 
     /// Write the rows into the list and choose row `at`.
     fn draw_details(&self, at: usize, top: isize) {
-        self.view.draw(at, top);
+        self.panes.view.draw(at, top);
         self.detail_buttons();
     }
 
     /// The row of the chosen line.
     fn detail_row(&self) -> Option<details::Row> {
-        let row = *self.view.lines.borrow().get(self.details.index())?;
-        self.view.rows.borrow().get(row).cloned()
+        let row = self.panes.view.chosen()?;
+        self.panes.view.rows.borrow().get(row).cloned()
     }
 
     /// The protected field that Show is about: the chosen line, or else the password.
     fn show_target(&self) -> Option<(usize, String)> {
-        let chosen = self.detail_row().filter(|r| r.value.is_none());
-        let rows = self.view.rows.borrow();
+        let chosen = self.detail_row().filter(|r| r.kind == details::Kind::Secret);
+        let rows = self.panes.view.rows.borrow();
         let name = chosen
             .and_then(|r| r.field)
             .unwrap_or_else(|| "Password".to_owned());
         let at = rows
             .iter()
-            .position(|r| r.value.is_none() && r.field.as_ref() == Some(&name))?;
+            .position(|r| r.kind == details::Kind::Secret && r.field.as_ref() == Some(&name))?;
         Some((at, name))
     }
 
@@ -2923,6 +2208,7 @@ impl Window {
             && self.editing.is_none();
         let target = self.show_target().filter(|_| ready);
         let shown = self
+            .panes
             .view
             .shown
             .borrow()
@@ -2930,48 +2216,45 @@ impl Window {
             .zip(target.as_ref())
             .is_some_and(|(s, (_, name))| s.field == *name);
         let password = target.as_ref().is_none_or(|(_, name)| name == "Password");
-        let (text, item) = match (shown, password) {
-            (false, true) => ("Show password", w!("&Show password\tCtrl+Shift+R")),
-            (true, true) => ("Hide password", w!("&Hide password\tCtrl+Shift+R")),
-            (false, false) => ("Show value", w!("&Show value\tCtrl+Shift+R")),
-            (true, false) => ("Hide value", w!("&Hide value\tCtrl+Shift+R")),
-        };
-        if self.show.input().is_none_or(|old| *old != text) {
-            self.show.set(text);
-        }
-        self.show.enable(target.is_some());
-        self.copy_value.enable(ready && self.detail_row().is_some());
+        self.menus.name(
+            SHOW,
+            match (shown, password) {
+                (false, true) => "&Show password\tCtrl+Shift+R",
+                (true, true) => "&Hide password\tCtrl+Shift+R",
+                (false, false) => "&Show value\tCtrl+Shift+R",
+                (true, false) => "&Hide value\tCtrl+Shift+R",
+            },
+        );
         let site = self.website().filter(|_| ready);
         let web = site.as_ref().is_some_and(|s| details::web_address(s).is_some());
-        self.open_site.enable(web);
         let row = self.rows.get(self.entries.index()).filter(|_| ready);
         let undo = (self.ready() && !self.file_read_only)
             .then(|| self.vault.as_ref()?.undo_state().ok())
             .flatten();
-        let settings = settings::current();
-        // SAFETY: the menu of this window, or none; the texts are static.
-        unsafe {
-            let menu = GetMenu(self.root);
-            ModifyMenuW(menu, SHOW as u32, MF_BYCOMMAND | MF_STRING, SHOW, item);
-            for (id, on) in [
-                (SHOW, target.is_some()),
-                (OPEN_SITE, web),
-                (COPY_SITE, site.is_some()),
-                (USER, row.is_some_and(|r| r.user_name.is_some())),
-                (PASSWORD, row.is_some_and(|r| r.has_password)),
-                (CODE, row.is_some_and(|r| r.has_otp)),
-                (UNDO, undo.as_ref().is_some_and(|u| u.can_undo)),
-                (REDO, undo.as_ref().is_some_and(|u| u.can_redo)),
-            ] {
-                EnableMenuItem(menu, id as u32, if on { MF_ENABLED } else { MF_GRAYED });
-            }
-            for (id, on) in (SORT..)
-                .zip(Sort::ALL.map(|s| s == settings.sort))
-                .chain([(SORT_REVERSED, settings.sort_reversed)])
-            {
-                CheckMenuItem(menu, id as u32, if on { MF_CHECKED } else { MF_UNCHECKED });
-            }
+        let (can_undo, can_redo) = undo.map_or((false, false), |u| (u.can_undo, u.can_redo));
+        for (id, on) in [
+            (SHOW, target.is_some()),
+            (COPY_VALUE, ready && self.detail_row().is_some()),
+            (OPEN_SITE, web),
+            (COPY_SITE, site.is_some()),
+            (USER, row.is_some_and(|r| r.user_name.is_some())),
+            (PASSWORD, row.is_some_and(|r| r.has_password)),
+            (CODE, row.is_some_and(|r| r.has_otp)),
+            (UNDO, can_undo),
+            (REDO, can_redo),
+        ] {
+            self.menus.enable(id, on);
         }
+        self.undo.enable(can_undo);
+        self.redo.enable(can_redo);
+        let settings = settings::current();
+        for (id, on) in (SORT..)
+            .zip(Sort::ALL.map(|s| s == settings.sort))
+            .chain([(SORT_REVERSED, settings.sort_reversed)])
+        {
+            self.menus.check(id, on);
+        }
+        self.panes.view.redraw();
     }
 
     /// Show a protected value, or hide it again. References are followed, as Copy does.
@@ -2981,6 +2264,7 @@ impl Window {
         };
         let entry = self.detail_entry.borrow().clone();
         let hide = self
+            .panes
             .view
             .shown
             .borrow()
@@ -2996,7 +2280,7 @@ impl Window {
         if value.is_none() && !hide {
             self.status.set("Cannot show this value.");
         }
-        *self.view.shown.borrow_mut() = value.map(|value| Shown {
+        *self.panes.view.shown.borrow_mut() = value.map(|value| Shown {
             entry,
             field,
             value,
@@ -3008,19 +2292,16 @@ impl Window {
 
     /// Hide a value that was shown, here or while a dialog was open.
     fn conceal(&self) {
-        self.view.conceal();
-        if self.view.hidden.take() {
+        self.panes.view.conceal();
+        if self.panes.view.hidden.take() {
             self.detail_buttons();
         }
     }
 
     /// Empty the details list and forget what it showed.
     fn wipe_details(&self) {
-        *self.view.shown.borrow_mut() = None;
-        self.details.reset();
+        self.panes.view.wipe();
         self.detail_entry.borrow_mut().clear();
-        self.view.rows.borrow_mut().clear();
-        self.view.lines.borrow_mut().clear();
     }
 
     /// Edit > Open website.
@@ -3080,28 +2361,38 @@ impl Window {
         }
     }
 
-    /// Show the code of the selected entry and how long it lasts. Runs on every tick, whatever
-    /// entry is selected; the text is replaced only when it changed, so it does not flicker.
-    fn show_code(&self) {
-        let browsing = self.editing.is_none() && !self.locking;
-        let text = self
-            .vault
-            .as_ref()
-            .zip(self.rows.get(self.entries.index()))
-            .filter(|(_, row)| browsing && row.has_otp)
-            .and_then(|(vault, row)| {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-                let code = vault.totp(row.id.clone(), now).ok().flatten();
-                let text = otpsetup::line(code.as_ref());
-                if let Some(code) = code {
-                    drop(Zeroizing::new(code.code));
+    /// The code of the selected entry and how long it lasts.
+    fn code_now(&self) -> Option<Code> {
+        let row = self
+            .rows
+            .get(self.entries.index())
+            .filter(|row| row.has_otp && self.page() == Page::Browse)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        let code = self.vault.as_ref()?.totp(row.id.clone(), now).ok().flatten();
+        let nothing = |why: &str| Code {
+            text: Zeroizing::new(why.to_owned()),
+            left: 0,
+            period: 0,
+        };
+        Some(match code {
+            None => nothing("Cannot be read"),
+            Some(code) if code.period == 0 => nothing("Counter-based, not supported here"),
+            Some(code) => {
+                let digits = Zeroizing::new(code.code);
+                let half = digits.len().div_ceil(2);
+                let (a, b) = digits.split_at_checked(half).unwrap_or((&digits, ""));
+                Code {
+                    text: Zeroizing::new(format!("{a} {b}")),
+                    left: code.remaining,
+                    period: code.period,
                 }
-                Some(text)
-            })
-            .unwrap_or_default();
-        if self.code_line.input().as_deref() != Some(&*text) {
-            self.code_line.set(&text);
-        }
+            }
+        })
+    }
+
+    /// Runs on every tick, whatever entry is selected; only what changed is drawn.
+    fn show_code(&self) {
+        self.panes.view.set_code(self.code_now());
     }
 
     /// What the selected entry has, and what to do with it: straight to setting up a code when
@@ -3235,46 +2526,35 @@ impl Window {
         )
     }
 
-    /// Fill the attachment list for `row`, keeping the selection when the
-    /// same row is shown again (a resize or refresh repeats this).
-    fn show_attachments(&self, row: Option<&EntrySummary>, list: Vec<AttachmentInfo>) {
-        let kept = self.attach_list.message(LB_GETCURSEL, 0, 0);
-        let same = list.len() == self.attachments.borrow().len() && kept >= 0;
-        self.attach_list.reset();
-        for a in &list {
-            self.attach_list.add(&attachments::describe(a));
-        }
-        if !list.is_empty() {
-            let at = if same { kept as usize } else { 0 };
-            self.attach_list.message(LB_SETCURSEL, at.min(list.len() - 1), 0);
-        }
-        let writable = row.is_some_and(|r| !r.in_recycle_bin);
-        self.attach_add.enable(writable);
-        self.attach_save.enable(!list.is_empty());
-        self.attach_remove.enable(writable && !list.is_empty());
-        *self.attachments.borrow_mut() = list;
-    }
-
-    /// The two commands for the selected entry in the File menu: off when it cannot be changed,
-    /// and the second one says what it would do.
+    /// Duplicate and favorite: off when the entry cannot be changed, and the second one says what
+    /// it would do.
     fn entry_menu(&self) {
         let row = self
             .rows
             .get(self.entries.index())
             .filter(|r| !r.in_recycle_bin && !self.file_read_only && self.ready());
-        let text = if row.is_some_and(|r| fields::is_favorite(&r.tags)) {
-            w!("Remove from &favorites")
+        let favorite = row.is_some_and(|r| fields::is_favorite(&r.tags));
+        self.menus.name(
+            FAVORITE,
+            if favorite {
+                "Remove from &favorites"
+            } else {
+                "Add to &favorites"
+            },
+        );
+        self.star.set(if favorite {
+            "Remove from favorites"
         } else {
-            w!("Add to &favorites")
-        };
-        let state = if row.is_some() { MF_ENABLED } else { MF_GRAYED };
-        // SAFETY: the menu of this window, or none; the text is static.
-        unsafe {
-            let menu = GetMenu(self.root);
-            ModifyMenuW(menu, FAVORITE as u32, MF_BYCOMMAND | MF_STRING, FAVORITE, text);
-            EnableMenuItem(menu, FAVORITE as u32, state);
-            EnableMenuItem(menu, DUPLICATE as u32, state);
-        }
+            "Add to favorites"
+        });
+        theme::set_glyph(
+            self.star.0,
+            if favorite { theme::STAR_FULL } else { theme::STAR },
+            favorite,
+        );
+        self.star.enable(row.is_some());
+        self.menus.enable(FAVORITE, row.is_some());
+        self.menus.enable(DUPLICATE, row.is_some());
         self.detail_buttons();
     }
 
@@ -3498,16 +2778,11 @@ impl Window {
                 self.pending_key = hardware;
                 self.recovering = false;
                 self.wipe_pass();
-                self.file
-                    .set(&path.file_name().unwrap_or_default().to_string_lossy());
+                self.show_file(&path);
                 self.remember(&path);
                 self.set_path(Some(path));
-                self.key.set(if key.is_some() {
-                    "Remove key file"
-                } else {
-                    "Add key file…"
-                });
                 self.key_path = key;
+                self.show_key_file();
                 self.status.set(if self.pending_key.is_some() {
                     "Creating the database… Touch your key if it blinks."
                 } else {
@@ -3924,16 +3199,21 @@ impl Window {
         let Some((_, input)) = self.fields.get(3) else {
             return;
         };
+        let mut level = None;
         let text = match input.input() {
             None => "Cannot read the password box.".to_owned(),
             Some(typed) if typed.is_empty() => {
                 passgen::empty_text(matches!(self.editing, Some(Target::Existing(_)))).to_owned()
             }
-            Some(typed) => passgen::strength_text(&kpz_ffi::estimate_strength(SecretBytes::new(
-                typed.as_bytes().to_vec(),
-            ))),
+            Some(typed) => {
+                let e = kpz_ffi::estimate_strength(SecretBytes::new(typed.as_bytes().to_vec()));
+                level = Some(e.rating as u8);
+                passgen::strength_text(&e)
+            }
         };
+        self.panes.strength.set(level);
         self.strength.set(&text);
+        self.strength.redraw();
     }
 
     /// Open the generator and put the chosen password in the masked box.
@@ -3971,8 +3251,12 @@ impl Window {
             .get(self.entries.index())
             .cloned()
             .ok_or("Select an entry first.")?;
-        let at = usize::try_from(self.attach_list.message(LB_GETCURSEL, 0, 0))
-            .map_err(|_| "Select an attachment first.")?;
+        // The chosen row of the details; when there is only one file, that one.
+        let at = match self.detail_row().map(|r| r.kind) {
+            Some(details::Kind::File(at)) => at,
+            _ if self.attachments.borrow().len() == 1 => 0,
+            _ => return Err("Select a file in the details first."),
+        };
         let info = self
             .attachments
             .borrow()
@@ -4093,6 +3377,10 @@ impl Window {
         if !self.custom.is_empty() {
             self.cf_list
                 .message(LB_SETCURSEL, select.min(self.custom.len() - 1), 0);
+        }
+        // The list and its buttons are only there for fields.
+        if self.page() == Page::Edit && self.panes.page.get() == Page::Edit {
+            self.layout();
         }
     }
 
@@ -4397,6 +3685,9 @@ impl Window {
                 COPY_SITE => "URL".to_owned(),
                 COPY_VALUE => {
                     let line = self.detail_row()?;
+                    if line.kind == details::Kind::Code {
+                        return self.copy(CODE);
+                    }
                     let Some(field) = line.field else {
                         return self.clipboard.copy(self.root, line.value.as_deref()?);
                     };
@@ -4424,7 +3715,8 @@ impl Window {
         self.stored_tags.clear();
         self.show_expiry(None);
         self.strength.set("");
-        self.title.set("KeePassZero");
+        self.title.set("");
+        self.turn_eye(false);
         self.upgrade = false;
     }
 
@@ -4500,7 +3792,7 @@ impl Window {
             let caption = match name {
                 "UserName" => "Username",
                 "URL" => "Website",
-                "Password" => "New password",
+                "Password" if !new => "New password",
                 _ => name,
             };
             *blocked = name != "Password" && field.is_some_and(|f| f.sensitive);
@@ -4533,18 +3825,15 @@ impl Window {
         self.show_expiry(entry.as_ref().and_then(|e| e.expires_at));
         self.layout();
         self.update_strength();
-        self.status.set(if new {
-            "Save creates the entry. Lock keeps an unfinished draft in Recover."
-        } else {
-            "Leave the new password blank to keep the current one. Lock keeps an unfinished draft in Recover."
-        });
+        self.status.set("A lock keeps an unfinished edit under Recover.");
         if let Some((_, input)) = self.fields.first() {
             input.focus();
         }
         Ok(())
     }
 
-    fn submit(&mut self, draft_only: bool) -> saving::Result<()> {
+    /// What the form changes in the entry.
+    fn edits(&self) -> saving::Result<Vec<EntryEdit>> {
         let mut changes = Vec::new();
         for (((_, input), name), blocked) in self.fields.iter().zip(FIELDS).zip(self.blocked) {
             if blocked || input.message(EM_GETMODIFY, 0, 0) == 0 {
@@ -4586,6 +3875,18 @@ impl Window {
                 });
             }
         }
+        Ok(changes)
+    }
+
+    fn drop_edit(&mut self) {
+        self.clear_editor();
+        self.layout();
+        self.status.set("Edit cancelled.");
+        self.entries.focus();
+    }
+
+    fn submit(&mut self, draft_only: bool) -> saving::Result<()> {
+        let changes = self.edits()?;
         if changes.is_empty() {
             if !draft_only {
                 self.status.set("No changes to save.");
@@ -4942,8 +4243,7 @@ impl Window {
             Ok(()) => {
                 self.emergency = None;
                 self.finish_lock();
-                self.file
-                    .set(&destination.file_name().unwrap_or_default().to_string_lossy());
+                self.show_file(&destination);
                 self.set_path(Some(destination));
                 self.recovering = false;
                 self.status
@@ -5031,6 +4331,14 @@ impl Window {
                 self.open_generator();
                 return;
             }
+            MENU => {
+                self.open_menu(self.menus.main, self.menu_button);
+                return;
+            }
+            EYE | EYE_FORM => {
+                self.turn_eye(self.eyes.get().is_none());
+                return;
+            }
             STORE_GUIDE if edition::packaged() => {
                 self.show_store_guide();
                 return;
@@ -5070,10 +4378,13 @@ impl Window {
                     }
                 }
                 DISCARD => {
-                    self.clear_editor();
-                    self.layout();
-                    self.status.set("Edit cancelled.");
-                    self.entries.focus();
+                    // A form that cannot be read has something in it, too.
+                    let changed = self.edits().map_or(true, |c| !c.is_empty());
+                    if !changed
+                        || self.confirm("Discard what you changed in this entry?", w!("Unsaved changes"))
+                    {
+                        self.drop_edit();
+                    }
                 }
                 _ => {}
             }
@@ -5081,6 +4392,10 @@ impl Window {
         }
         if self.vault.is_some() {
             match id {
+                OPEN => self.open_elsewhere(),
+                MORE => self.open_menu(self.menus.entry, self.more),
+                GROUP_MORE => self.open_menu(self.menus.group, self.group_more),
+                SORT_MENU => self.open_menu(self.menus.sort, self.sort),
                 NEW | EDIT if !self.recovering => {
                     if let Err(message) = self.begin_edit(id == NEW) {
                         self.status.set(message);
@@ -5134,7 +4449,6 @@ impl Window {
                         self.status.set(message);
                     }
                 }
-                ATTACH => {}
                 HISTORY => {
                     if let Err(message) = self.history_command() {
                         self.status.set(message);
@@ -5160,15 +4474,23 @@ impl Window {
                 }
                 SORT..=SORT_REVERSED => self.sort_command(id),
                 USER | PASSWORD | CODE | COPY_SITE | COPY_VALUE => {
-                    let copied = self.copy(id).is_some();
-                    self.status.set(&if copied {
-                        format!(
-                            "Copied. Clears in {} seconds or on lock.",
+                    let what = match id {
+                        USER => "Username".to_owned(),
+                        PASSWORD => "Password".to_owned(),
+                        CODE => "One-time code".to_owned(),
+                        COPY_SITE => "Website".to_owned(),
+                        _ => self.detail_row().map(|r| r.label).unwrap_or_default(),
+                    };
+                    if self.copy(id).is_some() {
+                        let text = format!(
+                            "{what} copied. Clears in {} seconds.",
                             session::clipboard().as_secs()
-                        )
+                        );
+                        *self.panes.done.borrow_mut() = text.encode_utf16().collect();
+                        self.status.set(&text);
                     } else {
-                        "Cannot copy this value.".to_owned()
-                    });
+                        self.status.set("Cannot copy this value.");
+                    }
                 }
                 _ => {}
             }
@@ -5198,6 +4520,7 @@ impl Window {
                         self.choose_path(path, recovering);
                     }
                 }
+                BACK => self.leave(),
                 RECENT => self.pick_recent(),
                 RECENT_CLEAR => self.clear_recent(),
                 KEY if self.path.is_some() => {
@@ -5206,11 +4529,7 @@ impl Window {
                     } else {
                         self.key_path = pick(self.root, true, None, false);
                     }
-                    self.key.set(if self.key_path.is_some() {
-                        "Remove key file"
-                    } else {
-                        "Add key file…"
-                    });
+                    self.show_key_file();
                     self.pass.focus();
                 }
                 UNLOCK => self.start(),
@@ -5223,6 +4542,90 @@ impl Window {
                 HELLO_FORGET => self.forget_hello(),
                 _ => {}
             }
+        }
+    }
+
+    /// Open a menu under the button for it.
+    fn open_menu(&self, menu: HMENU, button: Control) {
+        let mut r = RECT::default();
+        // SAFETY: a plain query of a control of this window.
+        unsafe { GetWindowRect(button.0, &mut r) };
+        let gap = px(4);
+        self.menus.open(
+            menu,
+            self.root,
+            POINT {
+                x: r.right,
+                y: r.bottom + gap,
+            },
+            true,
+        );
+    }
+
+    /// A right click or the menu key in a list: the menu of the chosen line.
+    fn context(&mut self, list: usize, place: Option<(i32, i32)>) {
+        if self.page() != Page::Browse || self.writing.is_some() {
+            return;
+        }
+        let (menu, list) = match list {
+            GROUP => (self.menus.group, self.groups),
+            ENTRY => (self.menus.entry, self.entries),
+            _ => (self.menus.entry, self.details),
+        };
+        if menu == self.menus.entry && self.rows.get(self.entries.index()).is_none() {
+            return;
+        }
+        let at = place.map_or_else(
+            || {
+                // Beside the chosen line.
+                let mut r = RECT::default();
+                list.message(LB_GETITEMRECT, list.index(), (&raw mut r) as isize);
+                let mut at = POINT {
+                    x: r.left + px(48),
+                    y: r.bottom - px(8),
+                };
+                // SAFETY: a plain query of a control of this window.
+                unsafe { ClientToScreen(list.0, &mut at) };
+                at
+            },
+            |(x, y)| POINT { x, y },
+        );
+        self.menus.open(menu, self.root, at, false);
+        self.count_input();
+    }
+
+    /// Menu > Open database, while one is open here: the other one gets a window of its own.
+    fn open_elsewhere(&mut self) {
+        let Some(path) = pick(self.root, false, None, false) else {
+            return;
+        };
+        match HELD.with_borrow(|open| open.holder(&path, 0)) {
+            Some(other) => {
+                raise(other as HWND);
+                self.status.set(instances::ALREADY_OPEN);
+            }
+            None => REQUESTS.with_borrow_mut(|r| r.push_back(Request::Open(path))),
+        }
+    }
+
+    /// Windows changed its colours: every control takes the new ones.
+    fn follow_look(&self) {
+        theme::reload();
+        // Each window for itself: another one may have read the new colours already.
+        if self.look.replace(theme::look()) == theme::look() {
+            return;
+        }
+        theme::dress_frame(self.root, theme::look().chrome);
+        theme::dress_children(self.root);
+        theme::dress_control(self.panes.tips);
+        // SAFETY: draws this window and everything in it again.
+        unsafe {
+            RedrawWindow(
+                self.root,
+                std::ptr::null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
+            );
         }
     }
 
@@ -5263,7 +4666,7 @@ impl Window {
                 VK_F if self.vault.is_some() && self.editing.is_none() && self.writing.is_none() => {
                     self.find.focus()
                 }
-                VK_O if self.vault.is_none() => self.command(OPEN),
+                VK_O if self.editing.is_none() => self.command(OPEN),
                 VK_OEM_COMMA => self.command(SETTINGS),
                 VK_D if down(VK_SHIFT) => self.command(NEW_DB),
                 _ => return false,
@@ -5296,7 +4699,15 @@ impl Window {
             // Escape closes the calendar first.
             return false;
         } else if key == VK_ESCAPE {
-            self.lock();
+            // One step back, and never a lock: that is Ctrl+L.
+            if self.editing.is_some() {
+                self.command(DISCARD);
+            } else if self.page() == Page::Browse && self.find.input().is_some_and(|q| !q.is_empty()) {
+                self.find.set("");
+                self.entries.focus();
+            } else {
+                return false;
+            }
         } else {
             return false;
         }
@@ -5320,7 +4731,7 @@ impl Drop for Window {
         if HELD.with_borrow(|open| open.count()) > 0 && !SHUTTING_DOWN.get() {
             record_open_databases();
         }
-        // SAFETY: controls belong to root. Destroy before releasing their fonts.
+        // SAFETY: controls belong to root. The lists go before what draws them.
         unsafe {
             KillTimer(self.root, 1);
             WTSUnRegisterSessionNotification(self.root);
@@ -5328,8 +4739,6 @@ impl Drop for Window {
             if !self.icon.is_null() {
                 DestroyIcon(self.icon);
             }
-            DeleteObject(self.font);
-            DeleteObject(self.heading);
         }
         // Events still queued for this window must not reach a later one that reuses the handle.
         QUEUE.with_borrow_mut(|q| q.retain(|e| e.window != self.root));
@@ -5405,6 +4814,8 @@ fn step(windows: &mut Vec<Window>) -> bool {
             if let Some(w) = windows.iter_mut().find(|w| w.root == window) {
                 match action {
                     Action::Command(id) => w.command(id),
+                    Action::Context(list, place) => w.context(list, place),
+                    Action::Look => w.follow_look(),
                     Action::Resize => w.layout(),
                     Action::Tick => w.tick(),
                     Action::Close => {
@@ -5417,15 +4828,18 @@ fn step(windows: &mut Vec<Window>) -> bool {
         // Every lock that was queued has run: open dialogs need not close for it any more.
         modal::clear();
         let mut more = false;
-        while let Some(Request::NewWindow) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
+        while let Some(request) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
             more = true;
             match Window::create() {
-                Some(w) => {
+                Some(mut w) => {
                     // SAFETY: the window was created on this thread.
                     unsafe {
                         ShowWindow(w.root, SW_SHOW);
                     }
                     w.open.focus();
+                    if let Request::Open(path) = request {
+                        w.choose_path(path, false);
+                    }
                     windows.push(w);
                 }
                 None => unsafe {
@@ -5516,6 +4930,7 @@ pub fn run() {
             windows.append(&mut more);
         }
         let mut msg = MSG::default();
+        let mut click = (0u32, POINT::default());
         loop {
             if !step(&mut windows) {
                 browser_ui::shutdown();
@@ -5542,6 +4957,18 @@ pub fn run() {
                 modal::touch();
                 window.link.touch();
             }
+            if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                let (time, at) = std::mem::replace(&mut click, (msg.time, msg.pt));
+                let quick = GetDoubleClickTime();
+                let near = (at.x - msg.pt.x).abs() < px(8) && (at.y - msg.pt.y).abs() < px(8);
+                let turned = window
+                    .turned
+                    .get()
+                    .is_some_and(|t| t.elapsed().as_millis() < u128::from(quick));
+                if near && turned && msg.time.wrapping_sub(time) < quick {
+                    continue;
+                }
+            }
             if window.keyboard(&msg) || IsDialogMessageW(window.root, &msg) != 0 {
                 continue;
             }
@@ -5555,6 +4982,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use windows_sys::Win32::UI::Controls::EM_GETPASSWORDCHAR;
 
     const FAVORITES_LINE: usize = 1;
 
@@ -5583,10 +5011,37 @@ mod tests {
 
     /// Whether a menu item can be chosen, and whether it is ticked.
     fn item(window: &Window, id: usize) -> (bool, bool) {
-        // SAFETY: a query of this window's menu.
-        let state = unsafe { GetMenuState(GetMenu(window.root), id as u32, MF_BYCOMMAND) };
-        assert!(state != u32::MAX, "the menu has the item");
+        // SAFETY: queries of this window's menus.
+        let state = window
+            .menus
+            .all()
+            .map(|menu| unsafe { GetMenuState(menu, id as u32, MF_BYCOMMAND) })
+            .into_iter()
+            .find(|state| *state != u32::MAX);
+        assert!(state.is_some(), "a menu has the item");
+        let state = state.unwrap_or(MF_GRAYED);
         (state & MF_GRAYED == 0, state & MF_CHECKED != 0)
+    }
+
+    /// The words of a menu item, without its shortcut.
+    fn item_text(window: &Window, id: usize) -> String {
+        let mut text = [0u16; 64];
+        for menu in window.menus.all() {
+            // SAFETY: a query of this window's menu; the buffer has the length passed.
+            let n = unsafe { GetMenuStringW(menu, id as u32, text.as_mut_ptr(), 64, MF_BYCOMMAND) };
+            if n > 0 {
+                let text = String::from_utf16_lossy(text.get(..n as usize).unwrap_or(&[]));
+                return text.split('\t').next().unwrap_or("").replace('&', "");
+            }
+        }
+        String::new()
+    }
+
+    /// The one-time code on screen and the seconds it has left; nothing without one.
+    fn code_shown(window: &Window) -> String {
+        let code = window.panes.view.code.borrow();
+        code.as_ref()
+            .map_or_else(String::new, |c| format!("{} {}", c.text.as_str(), c.left))
     }
 
     fn status(window: &Window) -> String {
@@ -5653,7 +5108,6 @@ mod tests {
         )?;
         let text = detail_text(&w);
         for line in [
-            "Title: Shown",
             "Username: demo",
             "Password: ••••••••",
             "Path: a",
@@ -5669,30 +5123,24 @@ mod tests {
         assert!(text.lines().filter(|l| l.contains("word word")).count() > 2);
         // Show starts on the password, whatever line is chosen, and hides it again.
         choose_line(&mut w, "Username: ")?;
-        assert_eq!(
-            w.show.input().as_deref().map(String::as_str),
-            Some("Show password")
-        );
+        assert_eq!(item_text(&w, SHOW), "Show password");
         w.command(SHOW);
         assert!(detail_text(&w).contains("Password: test-Pa55-value"));
-        assert_eq!(
-            w.show.input().as_deref().map(String::as_str),
-            Some("Hide password")
-        );
+        assert_eq!(item_text(&w, SHOW), "Hide password");
         w.command(SHOW);
         assert!(!detail_text(&w).contains("test-"));
         // A protected custom field, and a second one hides the first.
         w.command(SHOW);
         choose_line(&mut w, "Pin: ")?;
-        assert_eq!(w.show.input().as_deref().map(String::as_str), Some("Show value"));
+        assert_eq!(item_text(&w, SHOW), "Show value");
         w.command(SHOW);
         assert!(detail_text(&w).contains("Pin: test-pin-1") && !detail_text(&w).contains("Pa55"));
         w.command(COPY_VALUE);
-        assert!(status(&w).starts_with("Copied."));
+        assert!(status(&w).starts_with("Pin copied. Clears in"), "{}", status(&w));
         // It stays over a resize, and goes after a while.
         w.layout();
         assert!(detail_text(&w).contains("test-pin-1"));
-        if let Some(shown) = w.view.shown.borrow_mut().as_mut() {
+        if let Some(shown) = w.panes.view.shown.borrow_mut().as_mut() {
             shown.since = Instant::now().checked_sub(REVEAL).ok_or("clock")?;
         }
         w.tick();
@@ -5707,27 +5155,27 @@ mod tests {
         w.command(SHOW);
         assert!(detail_text(&w).contains("test-"));
         choose(&mut w, other);
-        assert!(w.view.shown.borrow().is_none());
+        assert!(w.panes.view.shown.borrow().is_none());
         choose(&mut w, mine);
         assert!(!detail_text(&w).contains("test-"));
         w.command(SHOW);
         w.command(EDIT);
-        assert!(w.view.shown.borrow().is_none() && !item(&w, SHOW).0);
+        assert!(w.panes.view.shown.borrow().is_none() && !item(&w, SHOW).0);
         w.command(SHOW);
-        assert!(w.view.shown.borrow().is_none(), "the editor is open");
-        w.command(DISCARD);
+        assert!(w.panes.view.shown.borrow().is_none(), "the editor is open");
+        w.drop_edit();
         w.command(SHOW);
-        assert!(w.view.shown.borrow().is_some());
+        assert!(w.panes.view.shown.borrow().is_some());
         // SAFETY: this test's own window, which never takes the focus.
         unsafe { ShowWindow(w.root, SW_SHOWMINNOACTIVE) };
         // At once, also when the window is not to lock then.
         assert!(!detail_text(&w).contains("test-"));
-        assert!(w.view.shown.borrow().is_none());
+        assert!(w.panes.view.shown.borrow().is_none());
         // SAFETY: as above.
         unsafe { ShowWindow(w.root, SW_HIDE) };
         w.layout();
         w.command(SHOW);
-        assert!(w.view.shown.borrow().is_some());
+        assert!(w.panes.view.shown.borrow().is_some());
         w.lock();
         assert_locked(&w);
         assert!(!item(&w, SHOW).0 && !item(&w, COPY_SITE).0);
@@ -5743,12 +5191,12 @@ mod tests {
             &mut w,
             &[("Title", "A", false), ("URL", "https://example.com/a", false)],
         )?;
-        assert!(item(&w, OPEN_SITE).0 && enabled(w.open_site));
+        assert!(item(&w, OPEN_SITE).0);
         w.command(OPEN_SITE);
         assert_eq!(OPENED.take(), ["https://example.com/a"]);
         assert_eq!(status(&w), "Opened in your browser.");
         w.command(COPY_SITE);
-        assert!(status(&w).starts_with("Copied."));
+        assert!(status(&w).starts_with("Website copied."));
         add_entry(
             &mut w,
             &[
@@ -5760,12 +5208,12 @@ mod tests {
         assert_eq!(OPENED.take(), ["https://example.com/a"]);
         // One without a scheme opens as https.
         add_entry(&mut w, &[("Title", "D", false), ("URL", "example.com/b", false)])?;
-        assert!(item(&w, OPEN_SITE).0 && enabled(w.open_site));
+        assert!(item(&w, OPEN_SITE).0);
         w.command(OPEN_SITE);
         assert_eq!(OPENED.take(), ["https://example.com/b"]);
         for address in ["file:///C:/Windows/notepad.exe", "mailto:a@example.com"] {
             add_entry(&mut w, &[("Title", "C", false), ("URL", address, false)])?;
-            assert!(!item(&w, OPEN_SITE).0 && !enabled(w.open_site) && item(&w, COPY_SITE).0);
+            assert!(!item(&w, OPEN_SITE).0 && item(&w, COPY_SITE).0);
             w.command(OPEN_SITE);
             assert!(OPENED.take().is_empty() && status(&w).starts_with("Cannot open"));
         }
@@ -5940,11 +5388,11 @@ mod tests {
         // From the recycle bin the move command is a restore.
         w.save_structure(Change::DeleteEntry { id: id.clone() }, "Deleted.", false)?;
         wait(&mut w)?;
-        let label = |w: &Window| w.move_entry.input().map(|t| t.to_string()).unwrap_or_default();
         let bin = w.folders.iter().position(|g| g.is_recycle_bin).ok_or("bin")?;
         w.groups.message(LB_SETCURSEL, bin + FIRST_GROUP, 0);
         w.command(GROUP);
-        assert_eq!(label(&w), "Restore entry…");
+        assert_eq!(item_text(&w, MOVE_ENTRY), "Restore…");
+        assert!(w.head.get() == Head::Binned && enabled(w.restore));
         let answer = std::thread::spawn(|| {
             let list = dialog::wait_open("Restore entry").unwrap_or(null_mut());
             // SAFETY: messages to a dialog of this process.
@@ -6258,7 +5706,9 @@ mod tests {
             let mut sent = Vec::new();
             // SAFETY: queries of this window's menu and children.
             unsafe {
-                menu_ids(GetMenu(w.root), &mut sent);
+                for menu in w.menus.all() {
+                    menu_ids(menu, &mut sent);
+                }
                 assert!(sent.contains(&STORE_GUIDE) && sent.contains(&UNDO) && sent.contains(&SORT_REVERSED));
                 let mut sent: Vec<(usize, HWND)> = sent.into_iter().map(|id| (id, null_mut())).collect();
                 let menus = sent.len();
@@ -6272,7 +5722,7 @@ mod tests {
                     }
                     child = GetWindow(child, GW_HWNDNEXT);
                 }
-                assert!(sent.len() > menus + 30, "the buttons were found");
+                assert!(sent.len() > menus + 25, "the buttons were found");
                 for (id, control) in sent {
                     QUEUE.with_borrow_mut(VecDeque::clear);
                     SendMessageW(w.root, WM_COMMAND, id, control as isize);
@@ -6374,7 +5824,7 @@ mod tests {
         first.command(PASSWORD);
         assert!(first.clipboard.holds() && clipboard::tests::waits());
         for w in &windows {
-            if let Some(shown) = w.view.shown.borrow_mut().as_mut() {
+            if let Some(shown) = w.panes.view.shown.borrow_mut().as_mut() {
                 shown.since = Instant::now().checked_sub(REVEAL).ok_or("clock")?;
             }
         }
@@ -6401,14 +5851,11 @@ mod tests {
         modal::message_box(first.root, w!("Wait"), w!("Behind this box"), MB_OK, IDOK);
         assert!(driver.join().unwrap_or(false), "hidden while the box was open");
         assert!(!clipboard::tests::waits());
-        assert!(windows.iter().all(|w| w.view.shown.borrow().is_none()));
+        assert!(windows.iter().all(|w| w.panes.view.shown.borrow().is_none()));
         assert!(step(&mut windows));
         for w in &mut windows {
-            assert!(w.vault.is_some() && !w.view.hidden.get());
-            assert_eq!(
-                w.show.input().as_deref().map(String::as_str),
-                Some("Show password")
-            );
+            assert!(w.vault.is_some() && !w.panes.view.hidden.get());
+            assert_eq!(item_text(w, SHOW), "Show password");
             // The same line is still chosen, and it can be shown again.
             w.command(SHOW);
             assert!(detail_text(w).contains("Password: test-behind"));
@@ -6456,10 +5903,7 @@ mod tests {
 
     fn has_store_item(window: &Window) -> bool {
         // SAFETY: the window and its menu belong to this thread.
-        unsafe {
-            let file = GetSubMenu(GetMenu(window.root), 0);
-            GetMenuState(file, STORE_GUIDE as u32, MF_BYCOMMAND) != u32::MAX
-        }
+        unsafe { GetMenuState(window.menus.main, STORE_GUIDE as u32, MF_BYCOMMAND) != u32::MAX }
     }
 
     #[test]
@@ -6557,7 +6001,8 @@ mod tests {
         let vault = window.vault.clone().ok_or("fixture failed")?;
         assert!(!window.rows.is_empty());
         assert!(window.rows.iter().any(|r| r.has_otp));
-        assert!(detail_text(&window).contains("Title: "));
+        assert!(detail_text(&window).contains("Created: "));
+        assert!(window.detail_label.input().is_some_and(|t| !t.is_empty()));
         window.find.set("no-match-unique-query");
         window.command(FIND);
         assert!(window.rows.is_empty());
@@ -6612,7 +6057,7 @@ mod tests {
         assert!(window.vault.is_none() && window.editing.is_none() && window.identity.is_none());
         assert!(window.rows.is_empty() && window.folders.is_empty() && window.tag_lines.is_empty());
         assert!(window.details.message(LB_GETCOUNT, 0, 0) == 0);
-        assert!(window.view.shown.borrow().is_none() && window.view.rows.borrow().is_empty());
+        assert!(window.panes.view.shown.borrow().is_none() && window.panes.view.rows.borrow().is_empty());
         for control in window
             .fields
             .iter()
@@ -6721,7 +6166,7 @@ mod tests {
                 window.command(SAVE);
                 assert!(window.writing.is_none() && window.editing.is_some());
                 assert!(status_has(&window, "too long"));
-                window.command(DISCARD);
+                window.drop_edit();
                 window.lock();
                 assert_locked(&window);
                 continue;
@@ -6866,7 +6311,7 @@ mod tests {
                 .is_some_and(|v| *v == "still typing")
         );
         assert!(kpz_store::identity(&path)? == incoming);
-        window.command(DISCARD);
+        window.drop_edit();
         for lock in [false, true] {
             if lock {
                 std::fs::copy(&fixture, &path)?;
@@ -6992,7 +6437,7 @@ mod tests {
         let initial = kpz_store::identity(&path)?;
         window.command(EDIT);
         type_field(&window, 1, "cancelled")?;
-        window.command(DISCARD);
+        window.drop_edit();
         assert!(initial == kpz_store::identity(&path)?);
         window.command(EDIT);
         type_field(&window, 1, "saved")?;
@@ -7316,8 +6761,14 @@ mod tests {
         window.command(SAVE);
         wait(&mut window)?;
         let id = window.rows.get(window.entries.index()).ok_or("entry")?.id.clone();
-        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
-        // Add: the list shows name and size, and the file survives a relock.
+        // Each file is a line of the details.
+        let files = |w: &Window| {
+            let lines = detail_text(w).lines().filter(|l| l.contains("note.bin")).count();
+            assert_eq!(lines, w.attachments.borrow().len());
+            lines
+        };
+        assert_eq!(files(&window), 0);
+        // Add: the line shows name and size, and the file survives a relock.
         let payload = vec![0xA5u8; 3000];
         window.save_attachment_edit(
             id.clone(),
@@ -7330,7 +6781,7 @@ mod tests {
             false,
         )?;
         wait(&mut window)?;
-        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 1);
+        assert_eq!(files(&window), 1);
         assert_eq!(
             window.attachments.borrow().first().map(|a| a.size),
             Some(Some(3000))
@@ -7342,14 +6793,14 @@ mod tests {
                 .is_some_and(|s| s.starts_with("Attachment added."))
         );
         window.lock();
-        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
+        assert_eq!(files(&window), 0);
         window.pass.set("demopass");
         window.command(UNLOCK);
         wait(&mut window)?;
         let i = window.rows.iter().position(|r| r.id == id).ok_or("row")?;
         window.entries.message(LB_SETCURSEL, i, 0);
         window.command(ENTRY);
-        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 1);
+        assert_eq!(files(&window), 1);
         // Save as writes the exact bytes through a temporary file.
         let (row, info) = window.chosen_attachment()?;
         let vault = window.vault.clone().ok_or("session")?;
@@ -7380,7 +6831,7 @@ mod tests {
             false,
         )?;
         wait(&mut window)?;
-        assert_eq!(window.attach_list.message(LB_GETCOUNT, 0, 0), 0);
+        assert_eq!(files(&window), 0);
         assert!(window.vault.is_some() && window.writing.is_none());
         Ok(())
     }
@@ -7516,6 +6967,8 @@ mod tests {
                 .ok_or("event for a missing window")?;
             match action {
                 Action::Command(id) => w.command(id),
+                Action::Context(list, place) => w.context(list, place),
+                Action::Look => w.follow_look(),
                 Action::Resize => w.layout(),
                 Action::Tick => w.tick(),
                 Action::Close => {
@@ -7636,7 +7089,7 @@ mod tests {
         let a = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "a.kdbx")?;
         let mut windows = vec![a];
         let a_root = windows[0].root;
-        // File > New window opens a second, independent window.
+        // New window opens a second, independent window.
         send(a_root, Action::Command(NEW_WINDOW));
         assert!(step(&mut windows));
         assert_eq!(windows.len(), 2);
@@ -7663,6 +7116,56 @@ mod tests {
         assert!(!step(&mut windows));
         assert!(windows.is_empty());
         assert!(QUEUE.with_borrow(VecDeque::is_empty));
+        Ok(())
+    }
+
+    /// The dark has drawing of its own, which the other tests never reach on a PC in the light.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn every_page_is_drawn_in_the_dark() -> Result<(), Box<dyn std::error::Error>> {
+        fn paint(w: &Window) {
+            // SAFETY: draws the live window and its controls now, shown for that without the focus.
+            unsafe {
+                ShowWindow(w.root, SW_SHOWNA);
+                let how = RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE | RDW_UPDATENOW;
+                assert_ne!(RedrawWindow(w.root, std::ptr::null(), null_mut(), how), 0);
+            }
+        }
+        theme::pretend_dark();
+        let dir = scratch()?;
+        let mut windows = vec![window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "one.kdbx")?];
+        paint(&windows[0]);
+        wait_all(&mut windows)?;
+        let w = &mut windows[0];
+        paint(w);
+        w.find.set("a");
+        paint(w);
+        w.find.set("");
+        paint(w);
+        w.command(EDIT);
+        assert!(w.page() == Page::Edit);
+        paint(w);
+        w.lock();
+        paint(w);
+        assert!(theme::look().dark);
+        Ok(())
+    }
+
+    /// Open, while a database is open here, leaves this one alone.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn another_database_opens_in_a_window_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut windows = vec![window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "one.kdbx")?];
+        wait_all(&mut windows)?;
+        let other = dir.0.join("two.kdbx");
+        std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), &other)?;
+        REQUESTS.with_borrow_mut(|r| r.push_back(Request::Open(other.clone())));
+        assert!(step(&mut windows));
+        assert_eq!(windows.len(), 2);
+        assert!(windows[0].vault.is_some() && windows[1].vault.is_none());
+        assert_eq!(windows[1].path.as_deref(), Some(other.as_path()));
+        assert!(windows[1].page() == Page::Unlock);
         Ok(())
     }
 
@@ -7693,10 +7196,7 @@ mod tests {
             Zeta shop,https://shop.example,demo,password1,\n\
             Zeta bank,https://bank.example,demo,vK7#qLz9!mWx2$RtB4,\n";
         let status = |w: &Window| w.status.input().map(|t| t.to_string()).unwrap_or_default();
-        let on = |w: &Window, id: usize| {
-            // SAFETY: a query of this window's menu.
-            unsafe { GetMenuState(GetMenu(w.root), id as u32, MF_BYCOMMAND) & MF_GRAYED == 0 }
-        };
+        let on = |w: &Window, id: usize| item(w, id).0;
         let dir = scratch()?;
         let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "jobs.kdbx")?;
         for id in [HEALTH, IMPORT, EXPORT_CSV] {
@@ -7794,17 +7294,11 @@ mod tests {
         let status = |w: &Window| w.status.input().map(|t| t.to_string()).unwrap_or_default();
         // The label of the toggle, or `None` while both commands are grey.
         let menu = |w: &Window| {
-            let mut text = [0u16; 64];
-            // SAFETY: queries of this window's menu; the buffer has the length passed.
-            unsafe {
-                let menu = GetMenu(w.root);
-                let n = GetMenuStringW(menu, FAVORITE as u32, text.as_mut_ptr(), 64, MF_BYCOMMAND);
-                let off = |id: usize| GetMenuState(menu, id as u32, MF_BYCOMMAND) & MF_GRAYED != 0;
-                assert_eq!(off(FAVORITE), off(DUPLICATE));
-                (!off(FAVORITE)).then(|| String::from_utf16_lossy(text.get(..n as usize).unwrap_or(&[])))
-            }
+            let on = item(w, FAVORITE).0;
+            assert_eq!(on, item(w, DUPLICATE).0);
+            on.then(|| item_text(w, FAVORITE))
         };
-        let (add, remove) = ("Add to &favorites", "Remove from &favorites");
+        let (add, remove) = ("Add to favorites", "Remove from favorites");
         let dir = scratch()?;
         let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "favorites.kdbx")?;
         assert_eq!(menu(&w), None, "off while it unlocks");
@@ -7833,12 +7327,7 @@ mod tests {
         w.groups.message(LB_SETCURSEL, FAVORITES_LINE, 0);
         w.command(GROUP);
         assert!(w.rows.is_empty() && w.selected_group().is_none() && menu(&w).is_none());
-        // SAFETY: queries of this window's own buttons.
-        assert!(unsafe {
-            IsWindowEnabled(w.rename_group.0) == 0
-                && IsWindowEnabled(w.delete_group.0) == 0
-                && IsWindowEnabled(w.new_group.0) != 0
-        });
+        assert!(!item(&w, RENAME_GROUP).0 && !item(&w, DELETE_GROUP).0 && enabled(w.new_group));
         w.command(DUPLICATE);
         w.command(FAVORITE);
         assert!(w.writing.is_none());
@@ -7870,7 +7359,7 @@ mod tests {
         w.command(NEW);
         assert!(matches!(&w.editing, Some(Target::New(group)) if *group == root));
         assert_eq!(menu(&w), None, "off while editing");
-        w.command(DISCARD);
+        w.drop_edit();
         // An entry in the recycle bin, a recovered copy and a read-only file: off.
         w.save_structure(Change::DeleteEntry { id: copy.id.clone() }, "Deleted.", false)?;
         wait(&mut w)?;
@@ -8003,7 +7492,7 @@ mod tests {
         let dir = scratch()?;
         let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "codes.kdbx")?;
         wait(&mut window)?;
-        let shown = |w: &Window| w.code_line.input().map(|s| s.to_string()).unwrap_or_default();
+        let shown = code_shown;
         assert_eq!(shown(&window), "");
         // Something else pasted by mistake changes nothing.
         let driver = answer_setup("not a link".into(), None);
@@ -8038,7 +7527,11 @@ mod tests {
             window.entries.message(LB_SETCURSEL, at, 0);
             window.command(ENTRY);
             let start = shown(&window);
-            assert!(start.starts_with("One-time code: "), "a code is shown");
+            assert!(
+                start.chars().filter(char::is_ascii_digit).count() > 6,
+                "a code is shown"
+            );
+            assert!(detail_text(&window).contains("One-time code: "));
             tick_for(&mut window, 5, |w| shown(w) != start)?;
         }
         window.command(NEW);
@@ -8176,11 +7669,102 @@ mod tests {
             assert!(!press(&mut window, &[VK_CONTROL, VK_MENU], key), "{key}");
         }
         assert!(window.vault.is_some() && window.editing.is_some());
-        window.command(DISCARD);
+        window.drop_edit();
         assert!(press(&mut window, &[VK_CONTROL], VK_B));
-        assert!(status_has(&window, "Copied.") || status_has(&window, "Cannot copy"));
+        assert!(status_has(&window, "Username copied.") || status_has(&window, "Cannot copy"));
         assert!(press(&mut window, &[VK_CONTROL], VK_L));
         assert_locked(&window);
+        Ok(())
+    }
+
+    /// Escape goes one step back and never locks: that is Ctrl+L.
+    #[test]
+    fn escape_cancels_the_edit_then_clears_the_search_and_never_locks() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "escape.kdbx")?;
+        wait(&mut w)?;
+        let escape = |w: &mut Window| {
+            w.keyboard(&MSG {
+                hwnd: w.find.0,
+                message: WM_KEYDOWN,
+                wParam: usize::from(VK_ESCAPE),
+                ..Default::default()
+            })
+        };
+        let all = w.rows.len();
+        w.find.set("no-match-unique-query");
+        w.command(FIND);
+        assert!(w.rows.is_empty() && all > 0);
+        w.command(NEW);
+        type_field(&w, 0, "typed")?;
+        // Typed text is a question first, and No keeps it.
+        let answer = |button: i32| {
+            std::thread::spawn(move || {
+                let dialog = dialog::wait_open("Unsaved changes")? as usize;
+                // SAFETY: a posted message to a dialog of this process.
+                let sent = unsafe { PostMessageW(dialog as HWND, WM_COMMAND, button as usize, 0) };
+                (sent != 0).then_some(())
+            })
+        };
+        let no = answer(IDNO);
+        assert!(escape(&mut w) && w.editing.is_some());
+        assert_eq!(no.join().ok().flatten(), Some(()));
+        assert!(w.fields[0].1.input().is_some_and(|t| t.as_str() == "typed"));
+        let yes = answer(IDYES);
+        assert!(escape(&mut w) && w.editing.is_none() && w.vault.is_some());
+        assert_eq!(yes.join().ok().flatten(), Some(()));
+        assert_eq!(status(&w), "Edit cancelled.");
+        // An untouched form goes without one.
+        w.command(NEW);
+        assert!(escape(&mut w) && w.editing.is_none());
+        assert!(w.rows.is_empty(), "the search is still there");
+        assert!(escape(&mut w));
+        w.command(FIND);
+        assert!(w.find.input().is_some_and(|q| q.is_empty()) && w.rows.len() == all);
+        // Nothing left to go back from.
+        assert!(!escape(&mut w) && w.vault.is_some());
+        w.lock();
+        assert!(!escape(&mut w));
+        Ok(())
+    }
+
+    #[test]
+    fn another_database_goes_back_to_the_start_and_keeps_nothing_typed() -> Result<(), Failed> {
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        assert!(w.page() == Page::Start && !shown(w.pass) && shown(w.open));
+        w.choose_path(fixture("k40_aeskdf10_aes_pw.kdbx"), false);
+        assert!(w.page() == Page::Unlock && shown(w.pass) && !shown(w.open));
+        w.pass.set("typed");
+        w.command(EYE);
+        assert_eq!(w.pass.message(EM_GETPASSWORDCHAR, 0, 0), 0, "shown as text");
+        w.command(BACK);
+        assert!(w.page() == Page::Start && w.path.is_none() && shown(w.open));
+        assert!(w.pass.input().is_some_and(|t| t.is_empty()));
+        assert!(w.pass.message(EM_GETPASSWORDCHAR, 0, 0) != 0, "dots again");
+        Ok(())
+    }
+
+    #[test]
+    fn a_password_shown_while_typing_is_hidden_again_after_a_while() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "eye.kdbx")?;
+        wait(&mut w)?;
+        let dots = |w: &Window| {
+            w.fields
+                .get(3)
+                .map(|f| f.1.message(EM_GETPASSWORDCHAR, 0, 0) != 0)
+        };
+        w.command(NEW);
+        assert_eq!(dots(&w), Some(true));
+        w.command(EYE_FORM);
+        assert_eq!(dots(&w), Some(false));
+        w.eyes.set(Instant::now().checked_sub(REVEAL));
+        w.tick();
+        assert_eq!(dots(&w), Some(true));
+        // Leaving the form hides it too.
+        w.command(EYE_FORM);
+        w.drop_edit();
+        assert_eq!(dots(&w), Some(true));
         Ok(())
     }
 
@@ -8195,17 +7779,14 @@ mod tests {
         let expected = [
             title,
             user,
-            site,
             password,
+            window.form_eye,
             window.generate,
+            site,
             notes,
             window.tags,
             window.expires,
-            window.cf_list,
             window.cf_add,
-            window.cf_edit,
-            window.cf_remove,
-            window.cf_protect,
             window.discard,
             window.save,
         ];
@@ -8215,7 +7796,7 @@ mod tests {
             // SAFETY: a query on live controls of this thread.
             at = unsafe { GetNextDlgTabItem(window.root, at, 0) };
         }
-        window.command(DISCARD);
+        window.drop_edit();
         window.lock();
         Ok(())
     }
@@ -8258,7 +7839,7 @@ mod tests {
         let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "small.kdbx")?;
         wait(&mut window)?;
         let check = |window: &Window, what: &str| {
-            for height in [MIN_CLIENT.1, 640, TIGHT, 900] {
+            for height in [MIN_CLIENT.1, 640, 700, 900] {
                 // SAFETY: resizes and measures a window of this thread.
                 let client = unsafe {
                     let (width, tall) = min_window();
@@ -8280,11 +7861,15 @@ mod tests {
                 let all = places(window);
                 assert!(all.len() > 5, "{what}: controls are shown");
                 for (control, place) in &all {
-                    let mut ideal = SIZE::default();
-                    // SAFETY: BCM_GETIDEALSIZE fills a SIZE; other controls do not know it.
-                    unsafe { SendMessageW(*control, 0x1601, 0, (&raw mut ideal) as isize) };
+                    let mut class = [0u16; 32];
+                    // SAFETY: a query with a buffer of the length passed.
+                    let n = unsafe { GetClassNameW(*control, class.as_mut_ptr(), 32) };
+                    let class = String::from_utf16_lossy(class.get(..n as usize).unwrap_or(&[]));
+                    if !class.eq_ignore_ascii_case("BUTTON") {
+                        continue;
+                    }
                     assert!(
-                        ideal.cx <= place.right - place.left,
+                        theme::button_width(*control) <= place.right - place.left,
                         "{what}: the text of a button is cut off: {:?}",
                         Control(*control).input().map(|s| s.to_string())
                     );
@@ -8320,7 +7905,7 @@ mod tests {
         check(&window, "browsing");
         window.command(NEW);
         check(&window, "editing");
-        window.command(DISCARD);
+        window.drop_edit();
         window.lock();
         check(&window, "locked");
         window.hw_check.set_checked(true);
@@ -8328,7 +7913,7 @@ mod tests {
         window.hw_check.set_checked(false);
         window.hello_offer = true;
         check(&window, "locked with Windows Hello");
-        // An entry with a one-time code: its line takes room from the details, and gives it back.
+        // An entry with a one-time code has a line for it.
         let mut coded = window_on(&dir, "gen_k41_chacha20_argon2id_pw_otp_refs.kdbx", "coded.kdbx")?;
         coded.command(CANCEL);
         coded.pass.set("fixturepass");
@@ -8338,8 +7923,7 @@ mod tests {
             let at = coded.rows.iter().position(|r| r.has_otp == has_code);
             coded.entries.message(LB_SETCURSEL, at.ok_or("fixture entry")?, 0);
             coded.command(ENTRY);
-            assert_eq!(coded.has_code.get(), has_code);
-            assert_eq!(coded.code_line.input().is_some_and(|t| !t.is_empty()), has_code);
+            assert_eq!(!code_shown(&coded).is_empty(), has_code);
             check(&coded, if has_code { "with a code" } else { "without a code" });
         }
         Ok(())

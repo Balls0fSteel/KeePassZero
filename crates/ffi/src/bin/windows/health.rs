@@ -82,7 +82,7 @@ fn fill(dialog: HWND, state: &State) {
     let list = control(dialog, LIST);
     let style = LVS_EX_FULLROWSELECT as usize;
     message(list, LVM_SETEXTENDEDLISTVIEWSTYLE, style, style as isize);
-    for (i, name) in ["Title", "User name", "Problem"].into_iter().enumerate() {
+    for (i, name) in ["Title", "Username", "Problem"].into_iter().enumerate() {
         let mut text = wide(name);
         let column = LVCOLUMNW {
             mask: LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM,

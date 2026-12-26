@@ -21,7 +21,7 @@ column describes the planned edition for the stable release.
 
 You can install both. Each keeps its own settings and its own Windows Hello setup, and both
 can open and save the same database safely. The Store version shows a short guide the first
-time it starts; File > **About the Store version…** shows it again.
+time it starts; Menu > **About the Store version…** shows it again.
 
 **Check a portable download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
 download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
@@ -31,6 +31,16 @@ alone cannot verify the publisher. If you are unsure where the file came from,
 do not run it. The release also has `LICENSE.md` and
 `THIRD-PARTY-NOTICES.md`.
 
+## The window
+
+Until you choose a database the window offers **Open database…**, **New database…** and the
+recent ones. An open database has three parts: lists, groups and tags on the left, the entries in
+the middle, and the chosen entry on the right. The bar above has **New entry**, the search box,
+undo and redo, the lock, and the **…** button (or F10, or Alt) for the menu, which this guide calls
+**Menu**. The **…** beside an entry's star, or a right click on the entry, opens the menu of that
+entry; the **…** under the groups, or a right click on one, that of the group. Colours follow the
+light or dark mode of Windows, and its contrast themes.
+
 ## Open and unlock
 
 Use **Open with** on a local `.kdbx` file in Explorer or choose the portable
@@ -38,68 +48,73 @@ executable as its handler. After authentication, recent databases return to
 the saved group and entry. Clearing the recent list clears those positions.
 To reopen the files themselves at launch, choose **At start** in Settings.
 
-1. Choose **Open database…** (Ctrl+O) and select a KDBX file, or pick one from **Recent
-   databases** (double-click, or Enter).
+1. Choose **Open database…** (Ctrl+O) and select a KDBX file, or pick one under
+   **Recent** (a click, or Enter).
 2. Type the master password under **Master password**. If the database needs a key file,
-   choose **Add key file…**. A blank password with a key file means key-file-only access.
+   choose **Add a key file…**. A blank password with a key file means key-file-only access.
 3. Choose **Unlock**, or press Enter in the password box. **Cancel** stops waiting.
+   The eye shows what you typed, for 30 seconds at most. **Another database** goes back.
 
 If a database asks for unusually much memory or work to unlock, KeePassZero asks before it goes on.
 Choose **Yes** only if you know the file. The answer holds until you quit the program.
 
 Keep a safe copy of any key file somewhere else: without it the database cannot be opened.
-**Clear recent list** (also in the File menu) empties the recent list. The list shows where
+**Clear list** (also in Menu) empties the recent list. The list shows where
 your databases are stored, so you can switch it off in Settings.
 
-**Several windows.** File > **New window** (Ctrl+Shift+N) opens another window. Each window
-holds one database and has its own lock, edits and idle timer. Opening a database that
+**Several windows.** Menu > **New window** (Ctrl+Shift+N) opens another window. Each window
+holds one database and has its own lock, edits and idle timer. **Open database…** while one is
+open uses a new window too. Opening a database that
 another window already has brings that window forward. Closing the last window ends the
 program. Locking the Windows session, disconnecting or suspending locks every window.
 
 ## Browse, search and copy
 
-Choose a line under **Groups**. **All entries** shows everything, and **Favorites**, **One-time
+Choose a line on the left. **All entries** shows everything, and **Favorites**, **One-time
 codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
-groups follow (a group shows its own entries, not those of its subgroups), then your tags. The **View** menu sorts the
-**Entries** list by title, username, website or last change, and **Reverse order** turns it
-around; the choice is remembered. Type under **Search** (Ctrl+F) to find entries by title, user name,
+groups follow (a group shows its own entries, not those of its subgroups), then your tags. The button with
+the two arrows above the entries sorts them by title, username, website or last change, and **Reverse order** turns it
+around; the choice is remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
 website, tags, custom field names and the values of unprotected fields. A search covers the whole
 database except the recycle bin, whatever line is chosen; to search the recycle bin, choose it first.
-Clear the text to go back to the chosen line. **Details** lists what
-the selected entry holds: username, password, website, custom fields, notes, tags, expiry
-date, group, and when it was created and changed.
+Clear the text, or press Escape, to go back to the chosen line. On the right is what the selected
+entry holds: its group and title, then username, password, one-time code, website, custom fields,
+notes, files, tags, expiry date, and when it was changed and created. Signs at the end of a line
+copy, show, open or save it.
 
-- **Show password** (Ctrl+Shift+R) shows the password; **Hide password** hides it. To see a
-  protected custom field, choose it in **Details** first. A shown value is hidden again after 30
+- The eye beside a password (Ctrl+Shift+R) shows and hides it. So it does for a protected custom
+  field; for the keys, choose its line first. A shown value is hidden again after 30
   seconds, when you choose another entry, and when the window locks or is minimized.
-- **Copy value** copies the line you chose in **Details**, all of it even if it takes several
+- The copy sign copies the value of its line, all of it even if it takes several
   lines. A double-click, Enter or Ctrl+C in that list does the same.
-- **Open website** (Ctrl+Shift+U) opens the address in your browser. It works for addresses that
+- **Open website** (Ctrl+Shift+U, or the sign beside the address) opens it in your browser. It works for addresses that
   start with `http://` or `https://`, and for ones without either, such as `example.com`, which open
-  with `https://`. Edit > **Copy website** (Ctrl+U) copies it.
-
-- **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy code** (Ctrl+T) put the
+  with `https://`. **Copy website** (Ctrl+U) copies it.
+- **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy one-time code** (Ctrl+T) put the
   value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
   KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
   history and cloud sync, but other clipboard tools may still capture it.
 - An entry with a one-time code shows the code and the seconds left. An entry with a passkey
   says so; to sign in with it, use the Mac, iPhone or Android app.
-- **Code, passkey…** adds a one-time code. Paste the setup link or type the key the website shows
+- **One-time code and passkey…**, in the entry's menu, adds a one-time code. Paste the setup link or type the key the website shows
   (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
   For an entry that has a code or a passkey, it first asks whether to replace or remove it. Before
   you remove one, make sure that you can still sign in to the website.
-- **Lock** (Ctrl+L, or Escape) locks the window. It also locks when it is minimized (a
+- **Lock** (Ctrl+L) locks the window. It also locks when it is minimized (a
   setting), when the Windows session locks, disconnects or suspends, and after minutes
   without input (a setting).
+
+Escape goes one step back: it closes a dialog, cancels an edit, or clears the search. It does not lock.
 
 Unlock again to see changes made elsewhere.
 
 ## Entries, groups and more
 
-**New entry** (Ctrl+N) and **Edit entry** (Ctrl+E) open the editor: **Title**, **Username**,
-**Website**, **New password**, **Notes**, **Tags**, **Expires**, **Custom fields**. Leave the password
-box blank to keep the current password. A line under it rates what you type. **Save**
-(Ctrl+S) saves; **Cancel edit** drops the changes. If something cannot be saved, the form stays
+**New entry** (Ctrl+N) and **Edit** (Ctrl+E) open the editor: **Title**, **Username**,
+**New password** (or **Password**), **Website**, **Notes**, **Tags**, **Expires**, **Custom fields**. Leave the password
+box blank to keep the current password. The eye shows what you type, and a line below rates it. **Save**
+(Ctrl+S) saves; **Cancel** (or Escape) leaves the form,
+and asks first when something was changed. If something cannot be saved, the form stays
 open and the line at the bottom says why.
 
 - **Generate…** (Ctrl+G) opens **Generate password**. **Characters** has a length (1 to
@@ -107,7 +122,7 @@ open and the line at the bottom says why.
   characters. **Passphrase** has a word count (1 to 64), a separator, Capitalize words and
   Add a digit. A fresh candidate and its strength show at once; **Generate again** makes
   another and **Use** puts it in the password box (save the entry to keep it).
-  File > **Password generator…** (Ctrl+G outside the editor) opens it by itself, also while no database is
+  Menu > **Password generator…** (Ctrl+G outside the editor) opens it by itself, also while no database is
   open; there **Copy** puts the password on the clipboard, which is cleared as after any copy.
 - **Tags** are separated by commas or semicolons. **Custom fields** have **Add…**,
   **Edit…**, **Remove** and **Protect on/off**. A protected value shows as "protected" and
@@ -115,32 +130,33 @@ open and the line at the bottom says why.
   fields are not listed, so an edit cannot break them.
 - **Expires**: tick the box and set the date and time, for example for a card or a password that
   must be changed. Untick it to remove the date. An expired entry still works; it is only marked.
-- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) in the Edit menu take back your last saved changes, one
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), in the bar above, take back your last saved changes, one
   at a time, until the database locks. Each saves at once. If another program or device
   changed the file, nothing is undone, and what came before can no longer be undone.
-- **Attachments**: **Add…** (files up to 16 MiB), **Save as…** (a copy written to a folder
-  of your choice; the app warns first that the copy is not encrypted) and **Remove** (asks
-  first). They save at once.
-- **History…** lists an entry's earlier versions, newest first. **Compare with the current
+- **Files** are lines of the entry. In its menu are **Add a file…** (up to 16 MiB), **Save file
+  as…** (a copy written to a folder of your choice, also the sign on the line; the app warns first
+  that the copy is not encrypted) and **Remove file…** (asks first). They save at once. With several
+  files, choose the line first.
+- **Earlier versions…** lists an entry's earlier versions, newest first. **Compare with the current
   entry** lists which fields changed without showing values. **Show or copy its password** shows the
   password that version had, hidden until you choose **Show password**. **Restore this version** and
   **Delete this version** ask first and save at once.
-- **New group**, **Rename group** (F2) and **Delete group** are under the group list;
-  **Move entry to…** and **Delete entry** are below the entry buttons. Deleting sends items
-  to the recycle bin, where they stay recoverable: choose the entry there and **Restore entry…**, then the group it
+- **New group** is under the groups; **Rename…** (F2) and **Delete** (Del) are in the group's menu.
+  **Move to…** and **Delete** (Del) are in the entry's menu. Deleting sends items
+  to the recycle bin, where they stay recoverable: choose the entry there and **Restore…**, then the group it
   should go to. Deleting something already in the
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
   the default answer is Cancel.
-- File > **Duplicate entry** makes a copy of the selected entry beside it, without its history, and
-  selects the copy. File > **Add to favorites** puts the entry in the **Favorites** list, under **All
-  entries**; **Remove from favorites** takes it out. A favorite is an entry with the tag `Favorite`,
+- **Duplicate** in the entry's menu makes a copy of the selected entry beside it, without its history, and
+  selects the copy. The star puts the entry in the **Favorites** list, under **All
+  entries**; the star again takes it out. A favorite is an entry with the tag `Favorite`,
   so other KeePass apps show it as a tag. Both save at once.
 - A new entry starts with the **default user name** of **Database settings…**, if there is one.
-- **Database…** (top right) has **Change master key…**, **Database settings…**, **Empty the
+- Menu > **Master key and database settings…** has **Change master key…**, **Database settings…**, **Empty the
   recycle bin…**, **Move the selected group…**, and the three commands of the
   [next section](#password-health-import-and-export).
 
-**New database…** (Ctrl+Shift+D, also on the unlock screen) asks for a new `.kdbx` file
+**New database…** (Ctrl+Shift+D) asks for a new `.kdbx` file
 name, a database name, the master password twice, and a key file: **None**, **Use an
 existing key file** or **Create a new key file**. The file must not exist; nothing is ever
 overwritten. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
@@ -161,7 +177,7 @@ declining leaves the file untouched. Keep a copy in the old format if another ap
 
 ## Password health, import and export
 
-These are in the **File** menu and behind **Database…**. They are off while the database is
+These are in Menu. They are off while the database is
 locked, being saved or edited, and in a recovered copy.
 
 **Password health…** lists reused passwords (entries with the same set number share one), weak
@@ -202,10 +218,10 @@ silently. The status line says what happened:
 
 Files your sync provider names as conflicts (for example `Vault (conflicted copy 2026).kdbx`
 or `Vault-LAPTOP.kdbx` next to `Vault.kdbx`) are merged in too. For any other copy, use
-**Merge copy…** and pick the other file. Copies are never moved or deleted; keep them until
+Menu > **Merge a copy…** and pick the other file. Copies are never moved or deleted; keep them until
 you have checked the result.
 
-**Recover…** (when locked) opens the backup folder. It shows three kinds of encrypted
+**Recover…** (on the first page, and under a locked database when edits wait there) opens the backup folder. It shows three kinds of encrypted
 `.bak` files: **checkpoints** (the last version seen of each database), previous versions
 (`kpz-backup`, ten per database) and **pending** edits (kept from a conflict, a failed
 save, or an unfinished edit when you locked or closed). The button shows how many pending
@@ -235,8 +251,8 @@ unlocked database. It is off until you turn on **Browser support** in Settings, 
 Store edition does not have it.
 
 1. Keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder as the client.
-2. Turn on Browser support in File > **Settings…**.
-3. Choose File > **Browser integration…**, pick your **Browser** (Google Chrome, Chromium,
+2. Turn on Browser support in Menu > **Settings…**.
+3. Choose Menu > **Browser integration…**, pick your **Browser** (Google Chrome, Chromium,
    Microsoft Edge, Brave, Vivaldi or Firefox), set **Action** to **Install** and choose
    **Apply**. It replaces KeePassXC's registration for that browser, and asks first if
    KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
@@ -259,7 +275,7 @@ database whose key and other secrets are lost.
 
 - **Unlock.** Tick **Use a hardware key** on the unlock screen (it is off by default and the
   app does not look at USB devices until you tick it). Pick the key and the slot (slot 2 is
-  the usual one) and use **Refresh** after plugging in. Type the password if the database has
+  the usual one) and use the refresh button after plugging in. Type the password if the database has
   one, press Unlock and touch the key if it blinks. **Cancel key wait** ends the wait. The
   slot is remembered for that database (a path and a slot number only, and only while
   **Remember recent database files** is on). Windows Hello is not used with a hardware key.
@@ -275,7 +291,7 @@ database whose key and other secrets are lost.
 
 ## Settings
 
-File > **Settings…** (Ctrl+,) applies to every open window at once:
+Menu > **Settings…** (Ctrl+,) applies to every open window at once:
 
 - **Lock after this many minutes without input (1 to 720)**, and **Never lock because of
   inactivity (not recommended)**.
