@@ -77,7 +77,7 @@ the two arrows above the entries sorts them by title, username, website or last 
 around; the choice is remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
 website, tags, custom field names and the values of unprotected fields. A search covers the whole
 database except the recycle bin, whatever line is chosen; to search the recycle bin, choose it first.
-Clear the text, or press Escape, to go back to the chosen line. On the right is what the selected
+The Down arrow or Enter goes on to the entries. Clear the text, or press Escape, to go back to the chosen line. On the right is what the selected
 entry holds: its group and title, then username, password, one-time code, website, custom fields,
 notes, files, tags, expiry date, and when it was changed and created. Signs at the end of a line
 copy, show, open or save it.

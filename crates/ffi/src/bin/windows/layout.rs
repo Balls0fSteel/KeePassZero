@@ -547,10 +547,9 @@ impl Window {
                     How::Search => theme::place_edit(control.0, &frame, px(22), 0),
                 }
                 ShowWindow(control.0, SW_SHOWNA);
-                // Lines are shortened to the width, so what was drawn for another one is stale.
-                if how == How::Plain {
-                    InvalidateRect(control.0, std::ptr::null(), 0);
-                }
+                // Lines are shortened to the width, so what was drawn for another one is stale. And
+                // Windows moves the pixels of a control along, with those of a neighbour in them.
+                InvalidateRect(control.0, std::ptr::null(), 0);
             }
             InvalidateRect(self.root, std::ptr::null(), 0);
         }

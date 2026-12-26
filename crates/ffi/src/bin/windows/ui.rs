@@ -4687,6 +4687,13 @@ impl Window {
         } else if key == VK_F2 && msg.hwnd == self.groups.0 && self.vault.is_some() && self.editing.is_none()
         {
             self.command(RENAME_GROUP);
+        } else if matches!(key, VK_DOWN | VK_RETURN)
+            && msg.hwnd == self.find.0
+            && self.page() == Page::Browse
+            && !self.rows.is_empty()
+        {
+            // From the search on to what it found.
+            self.entries.focus();
         } else if key == VK_RETURN && msg.hwnd == self.pass.0 {
             // Windows Hello is the default action while nothing is typed.
             let empty = unsafe { GetWindowTextLengthW(self.pass.0) } == 0;
@@ -7729,6 +7736,33 @@ mod tests {
         assert!(!escape(&mut w) && w.vault.is_some());
         w.lock();
         assert!(!escape(&mut w));
+        Ok(())
+    }
+
+    #[test]
+    fn down_and_enter_go_from_the_search_to_the_entries() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "down.kdbx")?;
+        wait(&mut w)?;
+        let press = |w: &mut Window, key: u16| {
+            w.keyboard(&MSG {
+                hwnd: w.find.0,
+                message: WM_KEYDOWN,
+                wParam: usize::from(key),
+                ..Default::default()
+            })
+        };
+        for key in [VK_DOWN, VK_RETURN] {
+            w.find.focus();
+            assert!(press(&mut w, key));
+            assert_eq!(unsafe { GetFocus() }, w.entries.0);
+        }
+        // Nothing to go to.
+        w.find.set("no-match-unique-query");
+        w.command(FIND);
+        w.find.focus();
+        assert!(!press(&mut w, VK_DOWN));
+        assert_eq!(unsafe { GetFocus() }, w.find.0);
         Ok(())
     }
 
