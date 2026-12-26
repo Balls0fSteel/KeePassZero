@@ -28,7 +28,8 @@ What every app has in common is in [the design pass](docs/work/done/design-pass.
 - **Android:** an entry picked by hand for an app or site can be remembered for it.
 - **Unlock errors** say what is wrong, and name a key file only when it can matter. On Windows and Linux every failure had one text.
 - **Fixed (Windows):** a password shown with the eye was copied by Ctrl+C past the program's own copy, so it stayed on the clipboard and in its history. A
-  background change could move the choice from the second attachment to the first; the question before removing one now names it.
+  background change could move the choice from the second attachment to the first; the question before removing one now names it. When another
+  program held the clipboard at a lock, a made or cut password stayed there for its full time.
 - **Fixed before any build had it:** a pairing revoked in Windows during a save came back; a second kept edit on Android could replace the first; an edit whose save was still waiting for another one was lost at a lock without a word; an unlock right after the lock could
   miss the kept edit; the draft could go before a copy on the device had it.
 
