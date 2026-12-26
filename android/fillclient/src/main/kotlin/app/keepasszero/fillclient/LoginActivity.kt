@@ -50,8 +50,8 @@ class WebLoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val page = """<html><meta name="viewport" content="width=device-width"><body style="padding-top:120px">
-            <form><input type="text" autocomplete="username" name="user" placeholder="User"><br>
-            <input type="password" autocomplete="current-password" name="pw" placeholder="Password"></form>
+            <form><input id="first" type="text" autocomplete="username" name="user" placeholder="User"><br>
+            <input id="second" type="password" autocomplete="current-password" name="pw" placeholder="Password"></form>
             <p id="state"></p><script>
             setInterval(() => { const i = document.querySelectorAll('input');
               document.getElementById('state').textContent = 'state:' + i[0].value + '|' + i[1].value; }, 200);
@@ -61,7 +61,7 @@ class WebLoginActivity : Activity() {
         setContentView(view)
         val url = intent.getStringExtra("url")
         if (url == null) {
-            // Without an address in its history the web view does not name a site, as in some apps.
+            // Without an address in its history an older web view does not name a site, as in some apps. Version 159 names the base address.
             view.loadDataWithBaseURL("https://example.com/", page, "text/html", "utf-8", null)
             return
         }

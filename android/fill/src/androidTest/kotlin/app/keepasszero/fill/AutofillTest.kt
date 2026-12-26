@@ -15,6 +15,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.regex.Pattern
 
 /** Suggestions, fills and saves at the login forms of another app and of a web page. */
 class AutofillTest {
@@ -128,7 +129,8 @@ class AutofillTest {
         }
         phone.start("WebLoginActivity") { putExtra("url", url) }
         phone.find(By.textStartsWith("state:"))
-        suggest(search, By.clazz("android.widget.EditText").hint("User"), By.clazz("android.widget.EditText").hint("Password"))
+        // By the ids of the page: newer web views do not report the placeholder as a hint.
+        suggest(search, By.res("first"), By.res("second"))
     }
 
     @Test
@@ -153,7 +155,8 @@ class AutofillTest {
         openPage(null)
         assertFalse(phone.shows("Linked"))
         phone.tap(search)
-        phone.seePart("does not say which site this page is from")
+        // The web view decides which: older ones name no site here, newer ones the base address.
+        phone.find(By.text(Pattern.compile(".*(does not say which site this page is from|says this page is from example\\.com\\. KeePassZero cannot check that).*", Pattern.DOTALL)))
     }
 
     private fun typeAndSubmit(user: String, password: String) {
