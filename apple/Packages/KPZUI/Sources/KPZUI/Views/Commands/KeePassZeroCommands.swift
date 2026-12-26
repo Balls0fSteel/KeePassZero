@@ -184,8 +184,11 @@
                 DetailPositionPicker(settings: controller.app.settings)
                 Divider()
             }
-            SidebarCommands()
-            ToolbarCommands()
+            // Together, as the macOS 26 SDK takes ten commands in one block.
+            Group {
+                SidebarCommands()
+                ToolbarCommands()
+            }
         }
 
         /// The group selected in the sidebar of the key window's tab.

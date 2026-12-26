@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-26_230929_1798322969: the Apple packages build with the macOS 26 tools again
+
+The hosted Mac job had not passed in its last ten runs: usually no machine was free, and when one was, the job failed. Its compiler (macOS 26 SDK)
+is older than the one used here and refused three places: a variable named `open` that hid the system call, eleven command
+groups in one block, and the Mac's subscription sheet, which came with the 27.3 SDK. All three are changed; the app behaves
+as before. The four Swift packages pass with Swift 6.3 on macOS 26 and with the current Xcode. The interactive terminal test, which failed in
+the first hosted run of Beta 4, expected old texts; it passes now, on the hosted runner too.
+
 ## 2026-12-26_223621_1798320981 Beta 4 packages built and checked
 
 - The Windows, Android, Mac and iPhone packages of Beta 4 are built and passed their checks. Nothing is pushed, sent to Apple or published. See

@@ -31,6 +31,8 @@ After the packages were built only tests and documents changed.
   without one. Filling itself works there. The tests now fit old and new web views.
 - The first hosted run (`b27d82c`) failed in the interactive test of the terminal app, which had not been run here since the redesign. The
   app was right: the script expected old texts and could not read words with a style between them. It passes on Debian now.
+- The hosted Mac job compiles with the older macOS 26 SDK, which refused three places in the Swift code (Beta 3 had the first of them too).
+  Changed without a change in behaviour, so the Apple packages were not built again.
 - A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
 ## Before publishing (owner)

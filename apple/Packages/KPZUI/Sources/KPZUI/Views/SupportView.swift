@@ -38,7 +38,7 @@ struct SupportSettings: View {
                 Section {
                     Text(L("Thank you for supporting KeePassZero"))
                     Button(L("Manage subscription")) {
-                        if #available(macOS 27.3, iOS 27.3, *) {
+                        if ManageSubscriptions.isAvailable {
                             managing = true
                         } else if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
                             openURL(url)  // the App Store's own page, on the user's click
@@ -66,15 +66,27 @@ struct SupportSettings: View {
     }
 }
 
-/// The system's manage-subscriptions sheet where the OS has it.
+/// The system's manage-subscriptions sheet where the OS has it. The Mac's came with the
+/// macOS 27.3 SDK; a build with older tools goes without.
 private struct ManageSubscriptions: ViewModifier {
     @Binding var isPresented: Bool
 
+    static var isAvailable: Bool {
+        #if os(iOS) || compiler(>=6.4.4)
+            if #available(macOS 27.3, iOS 27.3, *) { return true }
+        #endif
+        return false
+    }
+
     func body(content: Content) -> some View {
-        if #available(macOS 27.3, iOS 27.3, *) {
-            content.manageSubscriptionsSheet(isPresented: $isPresented)
-        } else {
+        #if os(iOS) || compiler(>=6.4.4)
+            if #available(macOS 27.3, iOS 27.3, *) {
+                content.manageSubscriptionsSheet(isPresented: $isPresented)
+            } else {
+                content
+            }
+        #else
             content
-        }
+        #endif
     }
 }

@@ -208,8 +208,8 @@ public struct DatabaseFileWriter: Sendable {
             guard fd >= 0 else { throw PlatformError.writeFailed(.write) }
             return fd
         }
-        var open = true
-        defer { if open { close(fd) } }
+        var isOpen = true
+        defer { if isOpen { close(fd) } }
         try step(.write) { try Self.writeAll(data, to: fd) }
         try step(.sync) {
             // F_FULLFSYNC asks the drive to flush its cache too; fsync where unsupported.
@@ -217,7 +217,7 @@ public struct DatabaseFileWriter: Sendable {
                 throw PlatformError.writeFailed(.sync)
             }
         }
-        open = false
+        isOpen = false
         guard close(fd) == 0 else { throw PlatformError.writeFailed(.write) }
 
         let back = try step(.readBack) {
