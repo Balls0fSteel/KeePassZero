@@ -438,14 +438,15 @@ unsafe extern "system" fn question(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 /// `closing` is the answer when the window must lock meanwhile; Escape gives it too.
 pub fn ask(owner: HWND, text: &str, title: &str, flags: u32, closing: i32) -> i32 {
     let kind = flags & 0xF;
+    let sign = flags & MB_ICONWARNING == MB_ICONWARNING;
     let buttons: &[(i32, &str)] = match kind {
         MB_YESNO => &[(IDYES, "&Yes"), (IDNO, "&No")],
+        MB_OKCANCEL if sign => &[(IDOK, "C&ontinue"), (IDCANCEL, "Cancel")],
         MB_OKCANCEL => &[(IDOK, "OK"), (IDCANCEL, "Cancel")],
         _ => &[(IDOK, "OK")],
     };
     let at = usize::from(flags & MB_DEFBUTTON2 != 0);
     let first = buttons.get(at).map_or(IDOK, |b| b.0);
-    let sign = flags & MB_ICONWARNING == MB_ICONWARNING;
     let template = Template::build(title, [200, 80], |t| {
         t.item(0x0082, SS_NOPREFIX, TEXT_ID, [0; 4], text);
         if sign {

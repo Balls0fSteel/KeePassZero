@@ -16,7 +16,8 @@ const CHOSEN: &str = "97;100";
 const ACCENT: &str = "1;36";
 const KEY: &str = "1";
 const DIM: &str = "2";
-const WARN: &str = "1;33";
+/// Not yellow, which nobody can read on white.
+const WARN: &str = "1;35";
 const BOX: &str = "4";
 const NORMAL: &str = "0";
 /// Before the chosen row of a list.
@@ -482,7 +483,7 @@ pub(super) fn details(a: &App) -> Vec<(String, String)> {
     if !entry.tags.is_empty() {
         add("Tags", entry.tags.join(", "));
     }
-    if entry.has_otp {
+    if entry.has_otp && !matches!(a.reveal, Some((Reveal::Code, _))) {
         add("Time code", "t to show".into());
     }
     if entry.has_passkey {
@@ -987,12 +988,16 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
     let space = s.width - 2;
     let long = a.message.chars().count() > space;
     if long {
-        s.line(h - 3, WARN, &a.message.chars().take(space).collect::<String>());
+        s.line(
+            h - 3,
+            if a.failed { WARN } else { KEY },
+            &a.message.chars().take(space).collect::<String>(),
+        );
     } else {
         s.rule(h - 3);
     }
     let rest: String = a.message.chars().skip(if long { space } else { 0 }).collect();
-    s.line(h - 2, WARN, &rest);
+    s.line(h - 2, if a.failed { WARN } else { KEY }, &rest);
     s.keys(h - 1, footer);
     s.out.push_str("\x1b[0m");
     s.out

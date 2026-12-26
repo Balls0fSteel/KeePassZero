@@ -190,10 +190,13 @@ fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
                     Ok(secret) => match String::from_utf8(secret.as_bytes().to_vec()) {
                         Ok(value) => {
                             let value = Zeroizing::new(value);
-                            let rating = estimate_strength(secret);
+                            let mut rating = estimate_strength(secret);
+                            // Chance made it, so its size counts and not what a word list says.
+                            rating.bits = bits;
+                            rating.weaknesses.clear();
                             set_text(hwnd, CANDIDATE, &value);
                             state.candidate = Some(value);
-                            format!("About {bits:.0} bits. {}", passgen::strength_text(&rating))
+                            passgen::strength_text(&rating)
                         }
                         Err(_) => "Cannot generate a password.".to_owned(),
                     },

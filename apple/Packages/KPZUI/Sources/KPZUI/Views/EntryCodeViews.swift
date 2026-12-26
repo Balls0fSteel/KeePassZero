@@ -14,6 +14,7 @@ struct OneTimeCodeSection: View {
     @Bindable var model: EntryEditorModel
     @Environment(\.scanOneTimeCode) private var scan
     @State private var showKey = false
+    @State private var showDetails = false
 
     var body: some View {
         Section {
@@ -98,32 +99,6 @@ struct OneTimeCodeSection: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        Picker(selection: style) {
-            ForEach(styles(code), id: \.self) { style in Text(Self.name(style)).tag(style) }
-        } label: {
-            Text(L("Code"))
-        }
-        Picker(selection: algorithm) {
-            Text(verbatim: "SHA-1").tag(OneTimeCodeAlgorithm.sha1)
-            Text(verbatim: "SHA-256").tag(OneTimeCodeAlgorithm.sha256)
-            Text(verbatim: "SHA-512").tag(OneTimeCodeAlgorithm.sha512)
-        } label: {
-            Text(L("Algorithm"))
-        }
-        LabeledContent {
-            HStack(spacing: 4) {
-                TextField(value: period, format: .number.grouping(.never)) { Text(L("Seconds per code")) }
-                    .labelsHidden()
-                    .multilineTextAlignment(.trailing)
-                    .frame(maxWidth: 70)
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                Text(L("s"))
-            }
-        } label: {
-            Text(L("New code every"))
-        }
         if code.problem == nil, !code.isBlank {
             // To compare with the site or another device before saving.
             TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -143,6 +118,40 @@ struct OneTimeCodeSection: View {
                     .accessibilityAddTraits(.updatesFrequently)
                 }
             }
+        }
+        // Links and QR codes bring these along, and a typed key nearly always has the usual ones.
+        DisclosureGroup(isExpanded: Binding(
+            get: { showDetails || code.problem == .period },
+            set: { showDetails = $0 }
+        )) {
+            Picker(selection: style) {
+                ForEach(styles(code), id: \.self) { style in Text(Self.name(style)).tag(style) }
+            } label: {
+                Text(L("Code"))
+            }
+            Picker(selection: algorithm) {
+                Text(verbatim: "SHA-1").tag(OneTimeCodeAlgorithm.sha1)
+                Text(verbatim: "SHA-256").tag(OneTimeCodeAlgorithm.sha256)
+                Text(verbatim: "SHA-512").tag(OneTimeCodeAlgorithm.sha512)
+            } label: {
+                Text(L("Algorithm"))
+            }
+            LabeledContent {
+                HStack(spacing: 4) {
+                    TextField(value: period, format: .number.grouping(.never)) { Text(L("Seconds per code")) }
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 70)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                    Text(L("s"))
+                }
+            } label: {
+                Text(L("New code every"))
+            }
+        } label: {
+            Text(L("Code Settings"))
         }
     }
 

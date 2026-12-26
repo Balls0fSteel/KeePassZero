@@ -117,6 +117,12 @@ pub fn strength_text(e: &StrengthEstimate) -> String {
     let mut text = format!("Strength: {} (about {:.0} bits)", rating_name(e.rating), e.bits);
     if let Some(w) = e.weaknesses.first() {
         text.push_str(" • ");
+        // One that is not weak has more in it than that.
+        if *w == Weakness::CommonPassword
+            && !matches!(e.rating, StrengthRating::VeryWeak | StrengthRating::Weak)
+        {
+            text.push_str("contains ");
+        }
         text.push_str(weakness_name(*w));
     }
     text
