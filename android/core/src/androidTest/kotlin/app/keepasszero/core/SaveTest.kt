@@ -134,6 +134,28 @@ class SaveTest {
         assertFalse(bench.open(file.uri).hasDraft)
     }
 
+    /** The save goes on with its copy; the edit is in the draft only, and there for the next unlock. */
+    @Test
+    fun aDraftDoesNotWaitForASlowSaveNorGetIntoIt() = runBlocking {
+        val session = bench.open(file.uri)
+        session.unfinished = { { vault -> vault.add("Draft"); emptyList() } }
+        file.slow = 4_000
+        val save = async(Dispatchers.IO) { session.add("Saved") }
+        withTimeout(5_000) { while (waiting().isEmpty()) delay(20) }
+        // Merged by the save when it was still open, refused to it now.
+        file.bytes = changedElsewhere(file.bytes, "Theirs")
+        bench.sessions.lock()
+        waitForDraft()
+        assertTrue(save.isActive)
+        file.slow = 0
+        save.await()
+        assertFalse("Draft" in titles(file.bytes))
+        val again = bench.open(file.uri)
+        again.settled()
+        assertTrue(again.restoreDraft())
+        assertTrue(titles(file.bytes).containsAll(listOf("Saved", "Theirs", "Draft")))
+    }
+
     @Test
     fun aDraftGoesOnlyWhenACopyOnTheDeviceHasIt() = runBlocking {
         val session = withDraft()

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,11 +37,15 @@ import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
+import app.keepasszero.ui.NothingHere
+import app.keepasszero.ui.Onward
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.RevealAction
 import app.keepasszero.ui.SaveLine
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.dateTime
+import app.keepasszero.ui.panel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -66,14 +69,14 @@ class HistoryPage(app: AppModel, session: Session, private val entryId: String) 
     @Composable
     override fun Content() = PageFrame(stringResource(R.string.history), app::back, bottom = { SaveLine(app) }) { inner ->
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = inner) {
-            items(versions.orEmpty(), { it.index.toInt() }) { version ->
+            panel(versions.orEmpty(), { it.index.toInt() }) { version ->
                 Line(
                     version.entry.modified?.let(::dateTime) ?: stringResource(R.string.unknown_time),
                     Modifier.clickable { app.push(VersionPage(app, session, entryId, version.index)) }.testTag("version"),
-                    version.entry.title, icon = R.drawable.ic_history,
+                    version.entry.title, icon = R.drawable.ic_history, trailing = { Onward() },
                 )
             }
-            if (versions?.isEmpty() == true) item { Line(stringResource(R.string.no_history)) }
+            if (versions?.isEmpty() == true) item { NothingHere(R.drawable.ic_history, stringResource(R.string.no_history)) }
         }
     }
 }
@@ -125,25 +128,32 @@ class VersionPage(app: AppModel, session: Session, private val entryId: String, 
             bottom = { SaveLine(app) },
         ) {
             if (old == null) return@FormFrame
-            Button({ run(Command.RestoreHistory(entryId, index), R.string.version_restored) }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp)) {
+            Button({ run(Command.RestoreHistory(entryId, index), R.string.version_restored) }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)) {
                 Text(stringResource(R.string.restore_version))
             }
             val now = loaded!!.current.fields.filter { it.hasValue }.map { it.name }
             val fields = old.fields.filter { it.hasValue && (it.name == TITLE || it.name == NOTES) }.sortedByDescending { it.name } + shownFields(old.fields)
-            fields.forEach { field ->
-                Field(
-                    field,
-                    when {
-                        field.name !in now -> R.string.field_gone
-                        field.name in loaded!!.changedFields -> R.string.field_changed
-                        else -> null
-                    },
-                )
+            val changed = loaded!!.changedFields
+            Panel {
+                fields.forEach { field ->
+                    row {
+                        Field(
+                            field,
+                            when (field.name) {
+                                !in now -> R.string.field_gone
+                                in changed -> R.string.field_changed
+                                else -> null
+                            },
+                        )
+                    }
+                }
             }
-            if (old.hasOtp) Line(stringResource(R.string.one_time_code), icon = R.drawable.ic_clock)
-            if (old.hasPasskey) Line(stringResource(R.string.passkey), icon = R.drawable.ic_passkey)
-            old.attachments.forEach { Line(it.name, icon = R.drawable.ic_attach) }
-            if (old.tags.isNotEmpty()) Line(old.tags.joinToString(", "), icon = R.drawable.ic_tag)
+            Panel(modifier = Modifier.padding(top = 16.dp)) {
+                if (old.hasOtp) row { Line(stringResource(R.string.one_time_code), icon = R.drawable.ic_clock) }
+                if (old.hasPasskey) row { Line(stringResource(R.string.passkey), icon = R.drawable.ic_passkey) }
+                old.attachments.forEach { row { Line(it.name, icon = R.drawable.ic_attach) } }
+                if (old.tags.isNotEmpty()) row { Line(old.tags.joinToString(", "), icon = R.drawable.ic_tag) }
+            }
         }
         if (deletes) ConfirmDialog(
             stringResource(R.string.delete_version), stringResource(R.string.delete_version_text), stringResource(R.string.delete),

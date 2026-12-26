@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import app.keepasszero.AppModel
 import app.keepasszero.Page
 import app.keepasszero.R
@@ -44,15 +45,20 @@ import app.keepasszero.ui.Hint
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.MenuLine
+import app.keepasszero.ui.NothingHere
+import app.keepasszero.ui.Onward
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.Panel
+import app.keepasszero.ui.PanelRow
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.ago
+import app.keepasszero.ui.panel
 import app.keepasszero.ui.rememberNewFile
 import app.keepasszero.ui.rememberOpenFile
 import app.keepasszero.ui.words
-import androidx.lifecycle.viewModelScope
+import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -80,15 +86,19 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
         val create = rememberNewFile(app, onFile)
         PageFrame(stringResource(if (newName == null) R.string.places_open else R.string.places_new), app::back) { inner ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {
+                item {
+                    Panel(modifier = Modifier.padding(top = 8.dp, bottom = 16.dp)) {
+                        row {
+                            Line(
+                                stringResource(R.string.place_phone),
+                                Modifier.clickable { if (newName == null) open() else create(newName) },
+                                stringResource(R.string.place_phone_hint), R.drawable.ic_phone, trailing = { Onward() },
+                            )
+                        }
+                    }
+                }
                 app.core.clouds.forEach { cloud -> item(cloud.id) { Service(context, cloud) } }
                 item { Hint(stringResource(R.string.sign_in_hint)) }
-                item {
-                    Line(
-                        stringResource(R.string.place_phone),
-                        Modifier.clickable { if (newName == null) open() else create(newName) },
-                        stringResource(R.string.place_phone_hint), R.drawable.ic_phone,
-                    )
-                }
             }
         }
     }
@@ -106,22 +116,26 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
                 else app.push(CloudPage(app, cloud, now.account, null, newName, onFile))
             }
         }
-        androidx.compose.foundation.layout.Column {
+        Panel(modifier = Modifier.padding(bottom = 8.dp)) {
             accounts.forEach { account ->
+                row {
+                    Line(
+                        cloud.name, Modifier.clickable { app.push(CloudPage(app, cloud, account, null, newName, onFile)) },
+                        account.label, R.drawable.ic_cloud, trailing = { AccountMenu(cloud, account) },
+                    )
+                }
+            }
+            row {
                 Line(
-                    cloud.name, Modifier.clickable { app.push(CloudPage(app, cloud, account, null, newName, onFile)) },
-                    account.label, R.drawable.ic_server, trailing = { AccountMenu(cloud, account) },
+                    stringResource(R.string.sign_in_to, cloud.name), Modifier.clickable { app.signIn(context, cloud, cloud.picks && newName == null) },
+                    icon = if (accounts.isEmpty()) R.drawable.ic_cloud else R.drawable.ic_add,
                 )
             }
-            Line(
-                stringResource(R.string.sign_in_to, cloud.name), Modifier.clickable { app.signIn(context, cloud, cloud.picks && newName == null) },
-                icon = if (accounts.isEmpty()) R.drawable.ic_server else R.drawable.ic_add,
-            )
-            when (val now = state) {
-                SignInState.Running -> Hint(stringResource(R.string.signing_in))
-                is SignInState.Failed -> now.reason?.let { Warning(it.words().text()) }
-                else -> Unit
-            }
+        }
+        when (val now = state) {
+            SignInState.Running -> Hint(stringResource(R.string.signing_in))
+            is SignInState.Failed -> now.reason?.let { Warning(it.words().text()) }
+            else -> Unit
         }
     }
 
@@ -239,34 +253,36 @@ class CloudPage(
                     Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp)) }
                 }
                 if (cloud.picks && newName == null) item {
-                    Line(
-                        stringResource(R.string.cloud_pick, cloud.name),
-                        Modifier.clickable { app.signIn(context, cloud, true, account) },
-                        stringResource(R.string.cloud_pick_hint), R.drawable.ic_add,
-                    )
+                    PanelRow(isFirst = true, isLast = true) {
+                        Line(
+                            stringResource(R.string.cloud_pick, cloud.name),
+                            Modifier.clickable { app.signIn(context, cloud, true, account) },
+                            stringResource(R.string.cloud_pick_hint), R.drawable.ic_add,
+                        )
+                    }
                     (state as? SignInState.Failed)?.reason?.let { Warning(it.words().text()) }
                 }
                 if (found.isNotEmpty()) {
                     item { Section(stringResource(R.string.cloud_databases)) }
-                    items(found, { "found-" + it.id }) { File(it, it.place) }
+                    panel(found, { "found-" + it.id }) { File(it, it.place) }
                 }
                 val new = files.filter { file -> found.none { it.id == file.id } }
                 if (new.isNotEmpty()) {
                     item { Section(stringResource(if (cloud.picks) R.string.cloud_picked else R.string.cloud_files)) }
-                    items(new, { it.id }) { File(it, null) }
+                    panel(new, { it.id }) { File(it, null) }
                 }
                 if (folders.isNotEmpty()) {
                     item { Section(stringResource(R.string.cloud_folders)) }
-                    items(folders, { it.id }) {
+                    panel(folders, { it.id }) {
                         Line(
                             it.name,
                             Modifier.clickable { app.push(CloudPage(app, cloud, account, it, newName, onFile)) },
-                            icon = R.drawable.ic_folder,
+                            icon = R.drawable.ic_folder, trailing = { Onward() },
                         )
                     }
                 }
                 if (items != null && folders.isEmpty() && files.isEmpty() && found.isEmpty() && !cloud.picks) {
-                    item { Hint(stringResource(R.string.cloud_empty)) }
+                    item { NothingHere(R.drawable.ic_folder, stringResource(R.string.cloud_empty)) }
                 }
             }
         }

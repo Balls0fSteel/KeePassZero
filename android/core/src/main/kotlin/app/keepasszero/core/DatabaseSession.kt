@@ -8,6 +8,7 @@ import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -101,6 +102,9 @@ internal class DatabaseSession(
     private var closed = false
     private var unkept = 0
 
+    /** Held by what uses the vault once a lock may have come: a save after [saveNow]'s copy, and the draft. */
+    private val late = Any()
+
     // Reading
 
     override suspend fun <T> read(block: (Vault) -> T): T {
@@ -133,29 +137,40 @@ internal class DatabaseSession(
             if (build != null) unkept++
             if (unkept == 0) vault.lock()
         }
-        if (build != null) parts.scope.launch(Dispatchers.IO) { try { keepDraft(build) } finally { leave() } }
+        if (build != null) keeping = parts.scope.launch(Dispatchers.IO) { try { keepDraft(build) } finally { leave() } }
     }
 
+    /** Runs while an unfinished edit is being kept, for at most a few seconds after a lock. */
+    @Volatile
+    var keeping: Job? = null
+        private set
+
     /**
-     * Nothing else uses the vault any more once we have [files], so what is changed here is in no
-     * file but this copy. A save that waits for its service must not keep the vault open for long.
+     * Waits for changes that are only in memory, not for a save that waits for its service: that one
+     * has its copy, and [ifOpen] keeps it from the vault, so the edit is in no file but the draft.
      */
     private suspend fun keepDraft(build: (Vault) -> List<Command>) {
         val until = System.nanoTime() + DRAFT_WAIT
-        while (!files.tryLock()) {
+        while (synchronized(gate) { unkept > 1 }) {
             if (System.nanoTime() > until) return
             delay(50)
         }
         try {
-            vault.transact(now(), build)
-            // The same key as the file has: deriving another one would hold the lock up.
-            parts.copies.keepDraft(id, vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null))
+            synchronized(late) {
+                vault.transact(now(), build)
+                // The same key as the file has: deriving another one would hold the lock up.
+                parts.copies.keepDraft(id, vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null))
+            }
         } catch (_: Exception) {
-            // Refused, or no room: lost, as every edit was before.
+            // Refused, or no room: lost, and said so after the next unlock.
         } catch (_: OutOfMemoryError) {
-        } finally {
-            files.unlock()
         }
+    }
+
+    /** For a save that has its copy already: once locked, the vault is as good as wiped for it. */
+    private fun <T> ifOpen(use: () -> T): T = synchronized(late) {
+        if (synchronized(gate) { closed }) throw VaultException.Locked()
+        use()
     }
 
     override val hasDraft: Boolean get() = parts.copies.draft(id) != null
@@ -335,8 +350,8 @@ internal class DatabaseSession(
     /** Returns whether something from the file was merged in; throws when it is not saved. */
     private suspend fun writeUntilHeld(kept: () -> Unit): Boolean {
         var merged = false
-        repeat(ATTEMPTS) {
-            val copy = keepOwn()
+        repeat(ATTEMPTS) { attempt ->
+            val copy = if (attempt == 0) keepOwn() else ifOpen { keepOwn() }
             kept()
             val bytes = copy.bytes()
             val material = parts.quickUnlock.materialToKeep(id, vault)
@@ -351,8 +366,11 @@ internal class DatabaseSession(
                 if (kdbxMajor(file) == 3 && !allowUpgrade) throw StorageException(Failure.UPGRADE_NEEDED)
                 val broken = hash != base && isHalfWritten(file, parts.copies, id)
                 if (hash != base && !broken) {
-                    merged = mergeFile(file) || merged
-                    if (savedRevision == vault.revision().toLong()) {
+                    val isSaved = ifOpen {
+                        merged = mergeFile(file) || merged
+                        savedRevision == vault.revision().toLong()
+                    }
+                    if (isSaved) {
                         own = null
                         parts.copies.remove(id, copy)
                         dropAbsorbed()

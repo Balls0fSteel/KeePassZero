@@ -1,12 +1,14 @@
 package app.keepasszero.pages
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -21,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -35,13 +38,16 @@ import app.keepasszero.core.now
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.EntrySummary
 import app.keepasszero.ffi.SearchOptions
+import app.keepasszero.ui.EntryIcon
 import app.keepasszero.ui.Glyph
 import app.keepasszero.ui.Hint
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.PanelRow
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
+import app.keepasszero.ui.panel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -126,7 +132,7 @@ class CodeSetupPage(app: AppModel, session: Session) : VaultPage(app, session) {
         ) { inner ->
             LazyColumn(contentPadding = inner) {
                 item {
-                    link.name?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleLarge) }
+                    link.name?.let { Text(it, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge) }
                     if (link.issuer != null) link.account?.let { Hint(it) }
                     Hint(stringResource(R.string.choose_entry))
                     OutlinedTextField(
@@ -135,11 +141,11 @@ class CodeSetupPage(app: AppModel, session: Session) : VaultPage(app, session) {
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
                     )
                 }
-                item { Choice(NEW, stringResource(R.string.new_entry), null, false) }
+                item { PanelRow(isFirst = true, isLast = true) { Choice(NEW, stringResource(R.string.new_entry), null, null) } }
                 if (suggested.isNotEmpty()) item { Section(stringResource(R.string.suggested)) }
-                items(suggested, { it.id }) { Entry(it) }
+                panel(suggested, { it.id }) { Entry(it) }
                 if (others.isNotEmpty()) item { Section(stringResource(R.string.entries)) }
-                items(others, { it.id }) { Entry(it) }
+                panel(others, { it.id }) { Entry(it) }
             }
         }
     }
@@ -147,17 +153,25 @@ class CodeSetupPage(app: AppModel, session: Session) : VaultPage(app, session) {
     @Composable
     private fun Entry(entry: EntrySummary) = Choice(
         entry.id, entry.title.orEmpty().ifEmpty { stringResource(R.string.untitled) },
-        entry.userName.orEmpty().ifEmpty { entry.url }, entry.hasOtp,
+        entry.userName.orEmpty().ifEmpty { entry.url }, entry,
     )
 
     @Composable
-    private fun Choice(id: String, title: String, subtitle: String?, hasCode: Boolean) = Line(
+    private fun Choice(id: String, title: String, subtitle: String?, entry: EntrySummary?) = Line(
         title,
         Modifier.selectable(choice == id, role = Role.RadioButton) { choice = id }.testTag("choice"),
         subtitle,
-        leading = { RadioButton(choice == id, null) },
-        trailing = if (hasCode) ({ Glyph(R.drawable.ic_clock) }) else null,
-        maxLines = 1,
+        leading = {
+            if (entry == null) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Glyph(R.drawable.ic_add) }
+            else EntryIcon(app, entry.title, entry.iconId, entry.customIconId)
+        },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (entry?.hasOtp == true) Glyph(R.drawable.ic_clock, Modifier.padding(end = 12.dp).size(16.dp))
+                RadioButton(choice == id, null)
+            }
+        },
+        maxLines = 1, strong = entry != null,
     )
 
     private companion object {

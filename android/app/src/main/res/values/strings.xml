@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Common words -->
     <string name="ok">OK</string>
@@ -12,6 +12,8 @@
     <string name="choose">Choose</string>
     <string name="copy">Copy</string>
     <string name="edit">Edit</string>
+    <string name="change">Change</string>
+    <string name="remove">Remove</string>
     <string name="delete">Delete</string>
     <string name="restore">Restore</string>
     <string name="forget">Forget</string>
@@ -41,13 +43,12 @@
 
     <!-- Home -->
     <string name="welcome_title">Your passwords, in your own file</string>
-    <string name="welcome_text">KeePassZero opens KeePass databases (.kdbx). It works without an account and without the internet.</string>
-    <string name="open_hint">OneDrive and other cloud apps on this phone appear in the file picker.</string>
     <string name="open_database">Open database</string>
+    <string name="on_device">On this phone</string>
     <string name="new_database">New database</string>
     <string name="scan_code">Scan QR code</string>
     <string name="recent_databases">Recent databases</string>
-    <string name="provider_and_time">%1$s, %2$s</string>
+    <string name="provider_and_time">%1$s · %2$s</string>
     <string name="forget_database">Remove from list</string>
     <string name="forget_title">Remove this database from the list?</string>
     <string name="forget_text">The file stays where it is. Quick unlock for it is turned off.</string>
@@ -98,6 +99,7 @@
 
     <!-- Unlock -->
     <string name="unlock">Unlock</string>
+    <string name="unlock_title">Unlock %1$s</string>
     <string name="unlocking">Unlocking…</string>
     <string name="unlock_quick">Use fingerprint or face</string>
     <string name="pick_again">Choose the file again</string>
@@ -162,7 +164,6 @@
 
     <!-- Saving -->
     <string name="saving">Saving…</string>
-    <string name="save_nothing">No changes to save</string>
     <string name="saved">Saved</string>
     <string name="saved_to">Saved and handed to %1$s</string>
     <string name="save_kept">Your changes are kept, encrypted, on this phone.</string>
@@ -189,6 +190,7 @@
     <string name="one_time_codes">One-time codes</string>
     <string name="passkeys">Passkeys</string>
     <string name="expiring">Expiring</string>
+    <string name="recently_changed">Recently changed</string>
     <string name="recycle_bin">Recycle bin</string>
     <string name="untitled">Untitled</string>
     <string name="has_code">Has a one-time code</string>
@@ -196,6 +198,7 @@
     <string name="expired">Expired</string>
     <string name="nothing_found">No entries found.</string>
     <string name="empty_list">Nothing here.</string>
+    <string name="empty_favorites">No favorites yet. Tap the star on an entry to add it here.</string>
     <string name="empty_database">This database is empty. Tap + to add your first entry.</string>
     <string name="no_entry_chosen">Choose an entry</string>
     <string name="new_group">New group</string>
@@ -211,7 +214,6 @@
     <string name="empty_bin_confirm">Empty</string>
 
     <!-- One entry -->
-    <string name="entry">Entry</string>
     <string name="title">Title</string>
     <string name="user_name">User name</string>
     <string name="password">Password</string>
@@ -225,7 +227,8 @@
     <string name="code_changes">Changes in %1$d s</string>
     <string name="copy_field">Copy %1$s</string>
     <string name="copied">%1$s copied.</string>
-    <string name="copied_clears">%1$s copied. Cleared in %2$d s.</string>
+    <string name="copied_clears" tools:ignore="PluralsCandidate">%1$s copied. Clears in %2$d seconds.</string>
+    <string name="app">App</string>
     <string name="open_address">Open website</string>
     <string name="refresh">Refresh</string>
     <string name="no_browser">No app on this phone opens this address.</string>
@@ -245,7 +248,10 @@
 
     <!-- History -->
     <string name="history">Earlier versions</string>
-    <string name="history_count">Versions kept: %1$d</string>
+    <plurals name="history_count">
+        <item quantity="one">%1$d version kept</item>
+        <item quantity="other">%1$d versions kept</item>
+    </plurals>
     <string name="no_history">No earlier versions.</string>
     <string name="unknown_time">Unknown time</string>
     <string name="field_changed">changed since</string>
@@ -269,9 +275,21 @@
     <string name="keep_editing">Keep editing</string>
     <string name="entry_changed">This entry changed in the file while you were editing it. Copy what you need from here, discard, and edit the entry again.</string>
     <string name="passkey_kept">Stays as it is when you save.</string>
-    <string name="code_set">Set up</string>
+    <string name="code_set">One-time code is set up</string>
     <string name="code_new">New code, stored when you save</string>
+    <!-- 1: the number, 2: code_every -->
+    <plurals name="code_facts">
+        <item quantity="one">%1$d digit, %2$s</item>
+        <item quantity="other">%1$d digits, %2$s</item>
+    </plurals>
+    <plurals name="code_every">
+        <item quantity="one">every second</item>
+        <item quantity="other">every %1$d seconds</item>
+    </plurals>
+    <string name="code_scan_new">Scan a new QR code</string>
     <string name="passkey_remove">Remove passkey</string>
+    <string name="passkey_there">This entry has a passkey</string>
+    <string name="passkey_removed_title">The passkey goes</string>
     <string name="passkey_removed">Removed when you save. Make sure that you can sign in another way, and remove it in your account on the website too.</string>
     <string name="passkey_keep">Keep</string>
     <string name="apply">Apply</string>
@@ -301,8 +319,8 @@
     <string name="file_not_added">The file could not be added. It cannot be read or is larger than 32 MB.</string>
     <string name="file_exists">This entry already has a file with this name.</string>
     <string name="expiry">Expiry</string>
-    <string name="never_expires">Never expires</string>
     <string name="expiry_hint">Tap to choose a day.</string>
+    <string name="add_expiry">Set an expiry date</string>
     <string name="expiry_remove">Remove expiry</string>
 
     <!-- Password generator -->
@@ -341,6 +359,16 @@
     <string name="link_unsupported">This link sets up a kind of one-time code that KeePassZero does not support.</string>
     <string name="link_unreadable">This link does not hold a readable one-time code.</string>
 
+    <!-- The page of the open database -->
+    <string name="database">Database</string>
+    <string name="database_settings_hint">Name, recycle bin, encryption</string>
+    <string name="copies">Copies</string>
+    <string name="backups_line">Earlier states of the file, kept on this phone</string>
+    <string name="merge_line">Bring in another copy of this database</string>
+    <string name="other_apps">Other apps</string>
+    <string name="import_line">From a CSV, Bitwarden or 1Password file</string>
+    <string name="export_line">All passwords in a file that is not encrypted</string>
+
     <!-- Database settings -->
     <string name="database_settings">Database settings</string>
     <string name="description">Description</string>
@@ -353,13 +381,13 @@
     <string name="no_limit_hint">Leave a number empty for no limit.</string>
     <string name="protection">Protection</string>
     <string name="change_key">Change master password</string>
-    <string name="change_key_hint">Also sets or removes the key file.</string>
+    <string name="change_key_hint">And the key file, if you use one</string>
     <string name="new_master_password">New master password</string>
     <string name="change_key_text">The new password and key file replace the old ones. Backups on this phone still open with the old ones.</string>
     <string name="key_changed">Master password changed.</string>
     <string name="key_changed_waiting">The master password is changed, but the file could not be saved yet. Until it is, the file still opens with the old password, also on other devices. On this phone, the new password opens your changes.</string>
     <string name="key_changed_waiting_quick">The master password is changed, but the file could not be saved yet. Until it is, the file still opens with the old password, also on other devices. On this phone, the new password opens your changes.\n\nQuick unlock is off for this database.</string>
-    <string name="key_changed_quick">Master password changed. Quick unlock is off for this database; turn it on again in the menu.</string>
+    <string name="key_changed_quick">Master password changed. Quick unlock is off for this database; turn it on again under Database in the menu.</string>
     <string name="kdf">Key derivation</string>
     <string name="kdf_argon2id">Argon2id (recommended)</string>
     <string name="kdf_hint">Makes guessing the master password slow. Argon2id with 64 MB and 2 passes suits phones and computers. More takes longer at every unlock and save.</string>
@@ -489,8 +517,6 @@
     <string name="quick_for">Fingerprint or face for %1$s</string>
     <string name="quick_hint">Anyone whose fingerprint or face this phone accepts can then open it.</string>
     <string name="quick_days">Ask for the password after</string>
-    <string name="quick_turn_on">Turn on quick unlock</string>
-    <string name="quick_turn_off">Turn off quick unlock</string>
     <string name="quick_is_on">Quick unlock is on for this database.</string>
     <string name="quick_gone">Quick unlock is off because the fingerprints or faces on this phone changed, or its time is over. Enter the master password.</string>
     <string name="quick_not_on">Quick unlock was not turned on.</string>

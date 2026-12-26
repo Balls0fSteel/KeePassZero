@@ -79,7 +79,7 @@ private fun DatabaseList(databases: List<DatabaseRef>, modifier: Modifier, onPic
         item { SectionTitle(stringResource(R.string.fill_choose_database)) }
         items(databases, key = { it.id }) { database ->
             ListItem(
-                headlineContent = { Text(database.name) },
+                headlineContent = { Text(database.title) },
                 supportingContent = database.provider?.let { { Text(it) } },
                 leadingContent = { Icon(painterResource(R.drawable.fill_ic_lock), null) },
                 modifier = Modifier.clickable(role = Role.Button) { onPick(database) },

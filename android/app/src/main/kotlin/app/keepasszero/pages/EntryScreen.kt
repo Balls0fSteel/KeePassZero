@@ -1,27 +1,37 @@
 package app.keepasszero.pages
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,14 +39,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -52,13 +69,17 @@ import app.keepasszero.ui.GroupPicker
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.MenuLine
+import app.keepasszero.ui.Onward
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.RevealAction
 import app.keepasszero.ui.SaveLine
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.dateTime
+import app.keepasszero.ui.hidden
+import app.keepasszero.ui.passwordText
 import app.keepasszero.ui.rememberNewFile
 import app.keepasszero.ui.size
 
@@ -73,9 +94,14 @@ fun EntryScreen(page: EntryPage) {
     }
     LifecycleStartEffect(page.key) { onStopOrDispose { page.conceal() } }
 
+    val title = loaded?.entry?.title.orEmpty().ifEmpty { stringResource(R.string.untitled) }
+    // The page begins with the title; the bar takes over once that has scrolled away.
+    val header = with(LocalDensity.current) { 56.dp.roundToPx() }
+    val scrolled by remember(page, header) { derivedStateOf { page.scroll.value > header } }
     PageFrame(
-        stringResource(R.string.entry), app::back,
+        title, app::back,
         actions = {
+            if (loaded != null && !loaded.entry.inRecycleBin) Star(loaded.entry.tags.any(::isFavoriteTag), page::setFavorite)
             IconAction(R.drawable.ic_lock, stringResource(R.string.lock), onClick = app::lock)
             if (loaded != null) EntryMenu(page, loaded)
         },
@@ -85,154 +111,231 @@ fun EntryScreen(page: EntryPage) {
                 FloatingActionButton(page::edit) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit)) }
             }
         },
+        showsTitle = loaded != null && scrolled,
     ) { inner ->
         if (loaded != null) Column(
-            Modifier.padding(inner).verticalScroll(page.scroll).padding(bottom = 96.dp).testTag("entry_page"),
-        ) { Body(page, loaded) }
+            Modifier.padding(top = inner.calculateTopPadding()).fillMaxSize().verticalScroll(page.scroll)
+                .padding(bottom = inner.calculateBottomPadding() + 96.dp).testTag("entry_page"),
+        ) { Body(page, loaded, title) }
     }
 }
 
 @Composable
-private fun Body(page: EntryPage, loaded: EntryPage.Loaded) {
+private fun Star(isFavorite: Boolean, onChange: (Boolean) -> Unit) {
+    val label = stringResource(if (isFavorite) R.string.favorite_remove else R.string.favorite_add)
+    IconButton({ onChange(!isFavorite) }) {
+        Icon(
+            painterResource(if (isFavorite) R.drawable.ic_star else R.drawable.ic_star_outline), label,
+            tint = if (isFavorite) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        )
+    }
+}
+
+@Composable
+private fun Body(page: EntryPage, loaded: EntryPage.Loaded, title: String) {
     val entry = loaded.entry
     val context = LocalContext.current
-    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-        EntryIcon(page.app, entry.iconId, entry.customIconId, 56.dp)
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        EntryIcon(page.app, entry.title, entry.iconId, entry.customIconId, 56.dp)
         Spacer(Modifier.width(16.dp))
         Column {
-            Text(
-                entry.title.orEmpty().ifEmpty { stringResource(R.string.untitled) },
-                Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
-            )
-            Text(
-                entry.groupPath.joinToString(" / "), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+            // The top group is the database itself.
+            val path = entry.groupPath.drop(1)
+            if (path.isNotEmpty()) Text(
+                path.joinToString(" / "), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
     entry.expiresAt?.let {
-        if (it <= now()) Warning(stringResource(R.string.expired_on, dateTime(it)))
+        if (it <= now()) Warning(stringResource(R.string.expired_on, dateTime(it)), Modifier.padding(bottom = 8.dp))
     }
-    page.code?.let { CodeLine(it, entry.fields.any { f -> f.name.startsWith("HmacOtp-") }, page::copyCode) }
-    if (entry.hasPasskey) {
-        Line(
-            stringResource(R.string.passkey),
-            Modifier.testTag("passkey"),
-            if (loaded.passkeyUser.isEmpty()) loaded.passkeySite
-            else stringResource(R.string.passkey_for, loaded.passkeyUser, loaded.passkeySite),
-            icon = R.drawable.ic_passkey,
-        )
+    val fields = shownFields(entry.fields)
+    val (own, standard) = fields.partition { isCustomField(it.name) }
+    val (address, login) = standard.partition { it.name == URL }
+    Panel {
+        login.forEach { row { FieldLine(page, it) } }
+        page.code?.let { code -> row { CodeLine(page, code, entry.fields.any { f -> f.name.startsWith("HmacOtp-") }) } }
+        if (entry.hasPasskey) row {
+            Line(
+                stringResource(R.string.passkey),
+                Modifier.testTag("passkey"),
+                if (loaded.passkeyUser.isEmpty()) loaded.passkeySite
+                else stringResource(R.string.passkey_for, loaded.passkeyUser, loaded.passkeySite),
+                icon = R.drawable.ic_passkey,
+            )
+        }
+        address.forEach { row { FieldLine(page, it) } }
     }
-    shownFields(entry.fields).forEach { FieldLine(page, it) }
-    val notes = entry.fields.firstOrNull { it.name == NOTES && it.hasValue }
-    if (notes != null) {
-        if (notes.isConcealed) FieldLine(page, notes)
-        else {
-            Section(stringResource(R.string.notes))
-            SelectionContainer { Text(notes.value.orEmpty(), Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
+    Panel(title = stringResource(R.string.custom_fields)) { own.forEach { row { FieldLine(page, it) } } }
+    entry.fields.firstOrNull { it.name == NOTES && it.hasValue }?.let { notes ->
+        Panel(title = stringResource(R.string.notes)) {
+            row {
+                if (notes.isConcealed) FieldLine(page, notes)
+                else SelectionContainer {
+                    Text(notes.value.orEmpty(), Modifier.fillMaxWidth().padding(16.dp), style = MaterialTheme.typography.bodyLarge)
+                }
+            }
         }
     }
     if (entry.attachments.isNotEmpty()) {
-        Section(stringResource(R.string.attachments))
         val save = rememberNewFile(page.app) { page.export(context, it) }
-        entry.attachments.forEach { file ->
+        Panel(title = stringResource(R.string.attachments)) {
+            entry.attachments.forEach { file ->
+                row {
+                    Line(
+                        file.name,
+                        Modifier.clickable(!file.damaged, stringResource(R.string.save_as)) {
+                            page.exporting = file.name
+                            save(file.name)
+                        },
+                        if (file.damaged) stringResource(R.string.attachment_damaged) else file.size?.let { size(it.toLong()) },
+                        icon = R.drawable.ic_attach,
+                    )
+                }
+            }
+        }
+    }
+    // The star at the top says that one.
+    val tags = entry.tags.filterNot(::isFavoriteTag)
+    if (tags.isNotEmpty()) {
+        Section(stringResource(R.string.tags))
+        FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            tags.forEach { tag ->
+                SuggestionChip({ page.app.push(BrowsePage(page.app, page.session, Place.Tag(tag))) }, { Text(tag) })
+            }
+        }
+    }
+    Panel(modifier = Modifier.padding(top = 24.dp)) {
+        entry.expiresAt?.takeIf { it > now() }?.let { row { Line(stringResource(R.string.expires_on, dateTime(it)), icon = R.drawable.ic_clock) } }
+        if (entry.historyCount > 0u) row {
             Line(
-                file.name,
-                Modifier.clickable(!file.damaged, stringResource(R.string.save_as)) {
-                    page.exporting = file.name
-                    save(file.name)
-                },
-                if (file.damaged) stringResource(R.string.attachment_damaged) else file.size?.let { size(it.toLong()) },
-                icon = R.drawable.ic_attach,
+                stringResource(R.string.history), Modifier.clickable { page.app.push(HistoryPage(page.app, page.session, page.id)) },
+                pluralStringResource(R.plurals.history_count, entry.historyCount.toInt(), entry.historyCount.toInt()),
+                icon = R.drawable.ic_history, trailing = { Onward() },
             )
         }
     }
-    if (entry.tags.isNotEmpty()) Line(entry.tags.joinToString(", "), subtitle = stringResource(R.string.tags), icon = R.drawable.ic_tag)
-    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-    val times = listOfNotNull(
-        entry.expiresAt?.takeIf { it > now() }?.let { stringResource(R.string.expires_on, dateTime(it)) },
-        entry.modified?.let { stringResource(R.string.modified_on, dateTime(it)) },
-        entry.created?.let { stringResource(R.string.created_on, dateTime(it)) },
-    )
     Text(
-        times.joinToString("\n"), Modifier.padding(horizontal = 16.dp),
+        listOfNotNull(
+            entry.modified?.let { stringResource(R.string.modified_on, dateTime(it)) },
+            entry.created?.let { stringResource(R.string.created_on, dateTime(it)) },
+        ).joinToString("\n"),
+        Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
     )
-    if (entry.historyCount > 0u) {
-        Line(
-            stringResource(R.string.history), Modifier.clickable { page.app.push(HistoryPage(page.app, page.session, page.id)) },
-            stringResource(R.string.history_count, entry.historyCount.toInt()), icon = R.drawable.ic_history,
+}
+
+/** A value under its label. A tap anywhere copies, and the label then says so. */
+@Composable
+private fun ValueLine(
+    page: EntryPage, key: String, label: String, onCopy: () -> Unit, modifier: Modifier = Modifier,
+    actions: @Composable () -> Unit = {}, value: @Composable () -> Unit,
+) = Row(
+    modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.copy), onClick = onCopy)
+        .heightIn(min = 64.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    val isCopied = page.copied == key
+    Column(Modifier.weight(1f)) {
+        val seconds = remember(isCopied) { page.app.core.settings.current.value.clipboardSeconds }
+        Text(
+            when {
+                !isCopied -> label
+                seconds > 0 -> stringResource(R.string.copied_clears, label, seconds)
+                else -> stringResource(R.string.copied, label)
+            },
+            if (isCopied) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+            color = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelMedium,
+        )
+        value()
+    }
+    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) { actions() }
+    IconButton(onCopy) {
+        Icon(
+            painterResource(if (isCopied) R.drawable.ic_done else R.drawable.ic_copy), stringResource(R.string.copy_field, label),
+            tint = if (isCopied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
-/** A tap anywhere copies; the eye shows a hidden value. */
+/** The eye shows a hidden value. */
 @Composable
 private fun FieldLine(page: EntryPage, field: FieldInfo) {
     val context = LocalContext.current
-    val label = standardLabel(field.name)?.let { stringResource(it) } ?: field.name
+    val app = if (field.isConcealed) null else appId(field.value.orEmpty())
+    val label = if (app != null) stringResource(R.string.app) else standardLabel(field.name)?.let { stringResource(it) } ?: field.name
     val shown = page.shown[field.name]
     val value = if (field.isConcealed) shown else field.value.orEmpty()
     val link = if (field.name == URL && !field.isConcealed) webLink(value.orEmpty()) else null
     val hiddenText = stringResource(R.string.hidden_value)
-    Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.copy)) { page.copy(field.name, label) }
-            .testTag("field:${field.name}").heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ValueLine(
+        page, field.name, label, { page.copy(field.name, label) }, Modifier.testTag("field:${field.name}"),
+        actions = {
+            if (field.isConcealed) RevealAction(shown != null, label) { page.reveal(field.name) }
+            if (link != null) IconAction(R.drawable.ic_open, stringResource(R.string.open_address)) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+                } catch (_: ActivityNotFoundException) {
+                    page.app.problem = Words(R.string.no_browser)
+                }
+            }
+        },
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            if (value == null) {
-                Text(DOTS, Modifier.semantics { contentDescription = hiddenText }, style = MaterialTheme.typography.bodyLarge)
-            } else {
-                Text(
-                    value, style = MaterialTheme.typography.bodyLarge,
-                    fontFamily = if (field.isConcealed) FontFamily.Monospace else null,
-                )
-            }
+        if (value == null) {
+            Text(DOTS, Modifier.semantics { contentDescription = hiddenText }, style = MaterialTheme.typography.bodyLarge, letterSpacing = 2.sp)
+        } else if (field.isConcealed) {
+            Text(passwordText(value), style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
+        } else {
+            Text(if (app != null) remember(app) { appName(context, app) } else value, style = MaterialTheme.typography.bodyLarge)
         }
-        if (field.isConcealed) RevealAction(shown != null, label) { page.reveal(field.name) }
-        if (link != null) IconAction(R.drawable.ic_open, stringResource(R.string.open_address)) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
-            } catch (_: ActivityNotFoundException) {
-                page.app.problem = Words(R.string.no_browser)
-            }
-        }
-        IconAction(R.drawable.ic_copy, stringResource(R.string.copy_field, label)) { page.copy(field.name, label) }
     }
+}
+
+/** Its name, when it is installed and the system lets us see it. The address says which app it is in any case. */
+private fun appName(context: Context, id: String): String = try {
+    val packages = context.packageManager
+    packages.getApplicationLabel(packages.getApplicationInfo(id, 0)).toString().takeIf { it != id }?.let { "$it ($id)" } ?: id
+} catch (_: PackageManager.NameNotFoundException) {
+    id
 }
 
 const val DOTS = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
 
 @Composable
-private fun CodeLine(code: OtpCode, isCounter: Boolean, onCopy: (String) -> Unit) {
+private fun CodeLine(page: EntryPage, code: OtpCode, isCounter: Boolean) {
     val label = stringResource(R.string.one_time_code)
-    Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.copy)) { onCopy(label) }
-            .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ValueLine(
+        page, EntryPage.CODE, label, { page.copyCode(label) },
+        actions = { if (!isCounter && code.period > 0u) TimeLeft(code.remaining.toInt(), code.period.toInt()) },
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            Text(
-                grouped(code.code), Modifier.testTag("code"), color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.headlineMedium, fontFamily = FontFamily.Monospace,
-            )
-            if (!isCounter && code.period > 0u) {
-                LinearProgressIndicator(
-                    { code.remaining.toFloat() / code.period.toFloat() },
-                    Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
-                )
-                Text(
-                    stringResource(R.string.code_changes, code.remaining.toInt()), Modifier.testTag("countdown"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        IconAction(R.drawable.ic_copy, stringResource(R.string.copy_field, label)) { onCopy(label) }
+        Text(
+            grouped(code.code), Modifier.testTag("code"), color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium,
+        )
     }
 }
+
+/** A ring that empties, with the seconds in it. */
+@Composable
+private fun TimeLeft(seconds: Int, period: Int) = Box(Modifier.padding(horizontal = 6.dp).size(36.dp), contentAlignment = Alignment.Center) {
+    val spoken = stringResource(R.string.code_changes, seconds)
+    val color = if (seconds <= LAST_SECONDS) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    CircularProgressIndicator(
+        { seconds.toFloat() / period }, Modifier.fillMaxSize().clearAndSetSemantics { }, color,
+        strokeWidth = 3.dp, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest, gapSize = 0.dp,
+    )
+    // As large as the ring allows, whatever the text size of the phone is.
+    val size = with(LocalDensity.current) { 12.dp.toSp() }
+    Text(
+        seconds.toString(), Modifier.testTag("countdown").semantics { contentDescription = spoken },
+        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = size, lineHeight = size, fontWeight = FontWeight.Medium,
+    )
+}
+
+/** Too few to type the code in. */
+private const val LAST_SECONDS = 5
 
 /** "123456" as "123 456", "12345678" as "1234 5678". */
 fun grouped(code: String): String =
@@ -251,11 +354,6 @@ private fun EntryMenu(page: EntryPage, loaded: EntryPage.Loaded) {
             MenuLine(stringResource(if (inBin) R.string.restore else R.string.move_entry), R.drawable.ic_folder) {
                 open = false
                 doing = Doing.MOVE
-            }
-            val favorite = loaded.entry.tags.any(::isFavoriteTag)
-            if (!inBin) MenuLine(stringResource(if (favorite) R.string.favorite_remove else R.string.favorite_add), R.drawable.ic_star) {
-                open = false
-                page.setFavorite(!favorite)
             }
             if (!inBin) MenuLine(stringResource(R.string.duplicate), R.drawable.ic_copy) {
                 open = false

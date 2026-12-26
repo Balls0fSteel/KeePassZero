@@ -10,6 +10,7 @@ import app.keepasszero.ffi.Vault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -57,6 +58,9 @@ internal class SessionManager(
     }
 
     private fun filesOf(id: String) = synchronized(fileLocks) { fileLocks.getOrPut(id) { Mutex() } }
+
+    @Volatile
+    private var keeping: Job? = null
 
     override suspend fun unlock(database: DatabaseRef, input: UnlockInput) =
         attempt(database, input.password) { attempt ->
@@ -176,6 +180,8 @@ internal class SessionManager(
         }
         scope.launch(Dispatchers.IO) {
             val outcome = try {
+                // An edit that the last lock cut off is offered after this unlock.
+                keeping?.join()
                 // A save of the session before may still be writing this file.
                 val (session, recovered) = filesOf(database.id).withLock { work(attempt) }
                 publish(attempt, session, recovered)
@@ -245,7 +251,10 @@ internal class SessionManager(
                 }
             }
         } ?: return
-        (open.session as DatabaseSession).close()
+        (open.session as DatabaseSession).let {
+            it.close()
+            keeping = it.keeping
+        }
         watch.closed()
         onLock()
     }

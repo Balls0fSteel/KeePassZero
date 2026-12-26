@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -40,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
@@ -50,6 +50,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.AppModel
 import app.keepasszero.R
+import app.keepasszero.core.SaveState
+import app.keepasszero.fill.ui.AppTheme
 import app.keepasszero.pages.BrowsePage
 import app.keepasszero.pages.EntryPage
 import kotlinx.coroutines.CancellationException
@@ -138,7 +140,7 @@ private fun Pages(app: AppModel) = BoxWithConstraints {
         }
         if (top === list) Box(
             Modifier.align(Alignment.CenterEnd).fillMaxWidth(1 - LIST_PART).fillMaxHeight(), contentAlignment = Alignment.Center,
-        ) { Text(stringResource(R.string.no_entry_chosen), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        ) { NothingHere(R.drawable.ic_key, stringResource(R.string.no_entry_chosen)) }
     }
 }
 
@@ -159,7 +161,10 @@ private fun Notes(app: AppModel) {
         host.showSnackbar(note.text(context))
         if (app.note === note) app.note = null
     }
-    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
+    // Above the round button, and above the banner of a change that is not in the file.
+    val state = app.session?.saveState?.collectAsStateWithLifecycle()?.value
+    val room = if (state is SaveState.Pending) 110.dp + 100.dp * LocalDensity.current.fontScale else 80.dp
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = room), contentAlignment = Alignment.BottomCenter) {
         SnackbarHost(host)
     }
 }

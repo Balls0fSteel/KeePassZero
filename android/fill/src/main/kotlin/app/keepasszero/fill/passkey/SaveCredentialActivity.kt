@@ -201,7 +201,7 @@ internal class SaveCredentialActivity : SecureActivity() {
                 stringResource(R.string.fill_user_name),
                 job.options.userName.ifEmpty { stringResource(R.string.fill_no_user_name) },
             )
-            Fact(stringResource(R.string.fill_database), session.database.name)
+            Fact(stringResource(R.string.fill_database), session.database.title)
             val editable = !saver.busy && !saver.changed
             if (known.logins.isNotEmpty()) {
                 Column(Modifier.selectableGroup()) {

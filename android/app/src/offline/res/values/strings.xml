@@ -4,4 +4,5 @@
     <!-- In the system's lists of autofill and passkey apps. -->
     <string name="fill_app_name" tools:ignore="UnusedResources">KeePassZero Offline</string>
     <string name="no_network">KeePassZero has no permission to use the internet. Your cloud app moves the file, not KeePassZero.</string>
+    <string name="welcome_text">Open a KeePass database (.kdbx) from this phone or from a cloud app on it, or start a new one. KeePassZero itself never goes online.</string>
 </resources>

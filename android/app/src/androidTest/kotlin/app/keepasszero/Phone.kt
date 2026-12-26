@@ -147,6 +147,19 @@ class Phone {
         tap(what)
     }
 
+    /** Something of the ... menu of a list. */
+    fun menu(item: Int) {
+        press(R.string.more)
+        scrollAndTap(By.text(text(item)))
+    }
+
+    /** Something of the page about the whole database. */
+    fun databaseMenu(item: Int) {
+        menu(R.string.database)
+        find(By.text(text(R.string.database_settings_hint)))
+        scrollAndTap(By.text(text(item)))
+    }
+
     fun unlock(password: String) {
         type(R.string.master_password, password)
         // Below the keyboard with large text.

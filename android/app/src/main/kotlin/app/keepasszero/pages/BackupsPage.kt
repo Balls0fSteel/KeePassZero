@@ -2,7 +2,6 @@ package app.keepasszero.pages
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,16 +18,18 @@ import app.keepasszero.core.Failure
 import app.keepasszero.core.StorageException
 import app.keepasszero.ui.Hint
 import app.keepasszero.ui.Line
+import app.keepasszero.ui.NothingHere
 import app.keepasszero.ui.PageFrame
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.dateTime
+import app.keepasszero.ui.panel
 import app.keepasszero.ui.rememberNewFile
 import app.keepasszero.ui.size
 import app.keepasszero.ui.words
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Encrypted earlier versions of one file; no password is needed to save a copy of one. */
 class BackupsPage(app: AppModel, private val database: DatabaseRef) : Page(app) {
@@ -56,7 +57,7 @@ class BackupsPage(app: AppModel, private val database: DatabaseRef) : Page(app) 
         PageFrame(stringResource(R.string.backups), app::back) { inner ->
             LazyColumn(contentPadding = inner) {
                 item { Hint(stringResource(R.string.backups_hint)) }
-                items(backups.orEmpty(), { it.id }) { backup ->
+                panel(backups.orEmpty(), { it.id }) { backup ->
                     val bytes = size(backup.size)
                     Line(
                         dateTime(backup.time / 1000),
@@ -68,7 +69,7 @@ class BackupsPage(app: AppModel, private val database: DatabaseRef) : Page(app) 
                         icon = if (backup.unsaved) R.drawable.ic_warning else R.drawable.ic_history,
                     )
                 }
-                if (backups?.isEmpty() == true) item { Line(stringResource(R.string.no_backups)) }
+                if (backups?.isEmpty() == true) item { NothingHere(R.drawable.ic_history, stringResource(R.string.no_backups)) }
             }
         }
     }

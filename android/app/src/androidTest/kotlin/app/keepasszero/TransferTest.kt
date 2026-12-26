@@ -54,11 +54,6 @@ class TransferTest {
     private fun Vault.login(root: String, title: String, password: String, vararg more: EntryEdit) =
         addEntry(root, mapOf("Title" to title, "UserName" to "ann", "Password" to password), *more)
 
-    private fun menu(item: Int) = with(phone) {
-        press(R.string.more)
-        scrollAndTap(By.text(text(item)))
-    }
-
     private fun line(section: String, title: String): BySelector = By.res("health:$section").hasDescendant(By.text(title))
 
     private val saveButton = By.clazz("android.widget.Button").text(Pattern.compile("save", Pattern.CASE_INSENSITIVE))
@@ -145,7 +140,7 @@ class TransferTest {
         val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
         val csv = file("passwords.csv").apply { writeText(CSV) }
         open(file, "pw")
-        choosing(csv) { menu(R.string.import_file) }
+        choosing(csv) { databaseMenu(R.string.import_file) }
         find(counted(R.plurals.import_entries, 2))
         find(counted(R.plurals.import_codes, 1))
         // Nothing has changed yet, and leaving here changes nothing.
@@ -153,7 +148,7 @@ class TransferTest {
         find(By.res("entries"))
         inFile(file, "pw") { assertEquals(1, it.entries("", SearchOptions()).size) }
 
-        choosing(csv) { menu(R.string.import_file) }
+        choosing(csv) { databaseMenu(R.string.import_file) }
         tap(By.res("import"))
         find(counted(R.plurals.import_done, 2), Phone.LONG)
         find(By.text(text(R.string.import_delete_file)))
@@ -167,14 +162,14 @@ class TransferTest {
         find(By.text("Imported"))
 
         // The same file again: all of it is here.
-        choosing(csv) { menu(R.string.import_file) }
+        choosing(csv) { databaseMenu(R.string.import_file) }
         find(By.text(text(R.string.import_all_here)))
         assertFalse(find(By.res("import")).isEnabled)
         press(R.string.cancel)
 
         // And one new entry beside the known ones.
         csv.appendText("Station,https://station.example,ann,third secret,\n")
-        choosing(csv) { menu(R.string.import_file) }
+        choosing(csv) { databaseMenu(R.string.import_file) }
         find(counted(R.plurals.import_here, 2))
         tap(By.res("import"))
         find(counted(R.plurals.import_done, 1), Phone.LONG)
@@ -192,14 +187,14 @@ class TransferTest {
     fun aFileThatIsNoExportIsRefused() = with(phone) {
         val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
         open(file, "pw")
-        choosing(file("letter.txt").apply { writeText("Dear reader,\nnothing to see here.\n") }) { menu(R.string.import_file) }
+        choosing(file("letter.txt").apply { writeText("Dear reader,\nnothing to see here.\n") }) { databaseMenu(R.string.import_file) }
         find(By.text(text(R.string.import_not_recognized)))
         tap(R.string.ok)
         find(By.res("entries"))
-        choosing(file("locked.json").apply { writeText("{\"encrypted\": true}") }) { menu(R.string.import_file) }
+        choosing(file("locked.json").apply { writeText("{\"encrypted\": true}") }) { databaseMenu(R.string.import_file) }
         find(By.text(text(R.string.import_encrypted)))
         tap(R.string.ok)
-        choosing(file("gone.csv")) { menu(R.string.import_file) }
+        choosing(file("gone.csv")) { databaseMenu(R.string.import_file) }
         find(By.text(text(R.string.import_unreadable)))
         Unit
     }
@@ -208,7 +203,7 @@ class TransferTest {
     fun aLockEndsAnImport() = with(phone) {
         val file = create { vault, root -> vault.login(root, "Mail", STRONG) }
         open(file, "pw")
-        choosing(file("passwords.csv").apply { writeText(CSV) }) { menu(R.string.import_file) }
+        choosing(file("passwords.csv").apply { writeText(CSV) }) { databaseMenu(R.string.import_file) }
         find(By.res("import"))
         press(R.string.lock)
         find(field(R.string.master_password))
@@ -227,11 +222,12 @@ class TransferTest {
         }
         val theirs = copy.readBytes()
         open(file, "pw")
-        menu(R.string.merge_file)
+        databaseMenu(R.string.merge_file)
         find(By.text(text(R.string.merge_text)))
         tap(R.string.cancel)
+        press(R.string.back)
         fun merge(from: java.io.File) {
-            menu(R.string.merge_file)
+            databaseMenu(R.string.merge_file)
             choosing(from) { tap(R.string.merge_choose) }
         }
         merge(copy)
@@ -263,7 +259,7 @@ class TransferTest {
         find(field(R.string.master_password))
         unlock("pw")
         find(By.text(text(R.string.save_repairs)), Phone.LONG)
-        press(R.string.more)
+        menu(R.string.database)
         scrollTo(By.text(text(R.string.merge_file)))
         assertFalse(find(By.clickable(true).hasDescendant(By.text(text(R.string.merge_file)))).isEnabled)
     }
@@ -336,15 +332,16 @@ class TransferTest {
     @Test
     fun anExportIsWrittenOnlyAfterTheWarning() = with(phone) {
         open(create { vault, root -> vault.login(root, "Mail", "secret, with a comma") }, "pw")
-        menu(R.string.export_csv)
+        databaseMenu(R.string.export_csv)
         find(By.text(text(R.string.export_text)))
         tap(R.string.cancel)
         assertTrue(gone(By.text(text(R.string.export_text))))
         assertFalse(has(saveButton, 1_000))
+        press(R.string.back)
         find(By.res("entries"))
         assertEquals("", exports())
 
-        menu(R.string.export_csv)
+        databaseMenu(R.string.export_csv)
         tap(R.string.export_confirm)
         tap(saveButton)
         find(By.text(text(R.string.export_done)), Phone.LONG)
@@ -353,7 +350,7 @@ class TransferTest {
         val csv = shell("find /sdcard/Download -name KeePassZero*.csv -exec cat {} ;")
         assertTrue("Mail" in csv && "ann" in csv && "\"secret, with a comma\"" in csv)
 
-        menu(R.string.import_file)
+        databaseMenu(R.string.import_file)
         tap(By.textStartsWith("KeePassZero export").pkg(Pattern.compile(".*documentsui.*")))
         find(By.text(text(R.string.import_all_here)), Phone.LONG)
         assertFalse(isLocked)
@@ -364,10 +361,18 @@ class TransferTest {
     fun anExportSurvivesATurnFromTwoPanesToOne() = with(phone) {
         shell("wm size 1600x2560")
         shell("wm density 400")
-        device.setOrientationLeft()
+        // A turn can get lost while the new screen size settles.
+        repeat(5) {
+            if (device.displayWidth < device.displayHeight) device.setOrientationLeft()
+            Thread.sleep(1_000)
+        }
         open(create { vault, root -> vault.login(root, "Mail", STRONG) }, "pw")
         openEntry("Mail")
+        // The list is still there: two panes.
+        find(By.res("entries"))
+        device.waitForIdle()
         device.findObjects(By.desc(text(R.string.more))).minBy { it.visibleCenter.x }.click()
+        scrollAndTap(By.text(text(R.string.database)))
         scrollAndTap(By.text(text(R.string.export_csv)))
         tap(R.string.export_confirm)
         find(saveButton)

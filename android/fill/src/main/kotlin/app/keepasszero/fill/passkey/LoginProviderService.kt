@@ -81,7 +81,7 @@ class LoginProviderService : CredentialProviderService() {
         val databases = Fill.services(this).recents.items.value
         val entries = databases.map { database ->
             CreateEntry.Builder(
-                database.name.ifEmpty { getString(R.string.fill_app_name) },
+                database.title.ifEmpty { getString(R.string.fill_app_name) },
                 PageIntents.of(this, SaveCredentialActivity::class.java) { putExtra(PageIntents.DATABASE, database.id) },
             ).setLastUsedTime(java.time.Instant.ofEpochMilli(database.lastOpened)).build()
         }.ifEmpty {

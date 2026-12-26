@@ -30,13 +30,16 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   window until you pull the list down. A database tapped in the OneDrive app is lent for reading
   only, unless you chose the same file once in the file window. And when two devices save at
   once it makes a second file ending in " 1": unlock on the phone again to merge, bring in
-  the second file with **… → Merge another file…**, and look into both files before you delete one.
+  the second file with **… → Database → Merge another file…**, and look into both files before you delete one.
   Signing in to OneDrive in KeePassZero has none of these.
-- **If a save does not arrive**, the line at the bottom says so. The change is kept encrypted
-  on the phone and tried again. Earlier versions are under **… → Backups**.
+- **Saving** happens by itself after each change; the app says "Saved" for a moment.
+- **If a save does not arrive**, a red line at the bottom says so and stays until it does. The change is kept
+  encrypted on the phone and tried again. Earlier versions are under **… → Database → Backups**.
+- **… → Database** has all that concerns the file as a whole: its settings, the master password, quick unlock,
+  backups, merge, import and export.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
-  without use. Turn on **quick unlock** to open with a fingerprint or face for a few days. An entry you
-  were editing is kept, encrypted, and offered after the next unlock.
+  without use. Turn on **quick unlock** under **… → Database** to open with a fingerprint or face for a few days.
+  An entry you were editing is kept, encrypted, and offered after the next unlock.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
   to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. When you pick an
   entry that is not linked to the app or site, tick the box above the list to have it offered from then on. A new
@@ -44,12 +47,15 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **One-time codes and passkeys of an entry:** edit the entry to add a code by QR code, key or
   link, to change it, or to remove the code or the passkey. Make sure that you can still sign
   in before you remove one. The entry's history keeps the earlier version.
-- **Favorites** have a list of their own. **… → Add to favorites** on an entry gives it the tag `Favorite`, which
-  other KeePass apps show as a tag. **… → Sort by last change** in a list applies to all lists.
-- **Password health, import and export** are in the **…** menu of an open database. The check for reused, weak
-  and expired passwords runs on the phone. **Import…** reads CSV, Bitwarden JSON and 1Password 1PUX files, and
+- **Favorites:** the star at the top of an entry. They have a list of their own, and the first page shows some of them
+  with the entries changed last. In the file a favorite has the tag `Favorite`, which other KeePass apps show as
+  a tag; this app shows only the star. **… → Sort by last change** in a list applies to all lists.
+- **Copying:** tap a value or the button beside it, a code too.
+- **Long lists** have a handle at the right edge; drag it to move quickly. The letter beside it shows where you are.
+- **… → Password health** checks for reused, weak and expired passwords on the phone.
+- **Import and export** are under **… → Database**. **Import…** reads CSV, Bitwarden JSON and 1Password 1PUX files, and
   **Export as CSV…** writes a file that is not encrypted.
-- **A key file:** **Create a new key file**, for a new database or under **Database settings → Change master
+- **A key file:** **Create a new key file**, for a new database or under **… → Database → Change master
   password**, asks where to save the file, reads it back, and only then uses it. It never replaces a file.
   Without that file the database cannot be opened, so keep a copy of it apart from the database.
   A KeePass database is refused as a key file, because every save changes it. Leaving the password empty makes the
@@ -57,7 +63,7 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **Values that refer to another entry** (`{REF:…}`) are copied resolved, and a hidden value such as a password is also
   shown resolved. A user name, an address or notes show the text as stored, and so does the edit page.
 - **… → Password generator** makes a password and copies it without an entry. The copy is cleared like any other.
-- **… → Merge another file…** brings in another copy of the open database, such as one a cloud app made. The copy
+- **… → Database → Merge another file…** brings in another copy of the open database, such as one a cloud app made. The copy
   must have the same master key and is only read. This cannot be undone, but **Backups** keeps the file as it was.
   Another database, even with the same password, is refused.
 - **A passkey for another device:** choose "Use a phone or tablet" on the computer, then

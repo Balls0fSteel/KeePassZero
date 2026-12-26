@@ -103,11 +103,6 @@ class ScreensTest {
     }
 
     private fun walk(look: String) = with(phone) {
-        fun menu(item: Int) {
-            press(R.string.more)
-            find(By.text(text(item)))
-            scrollMenu(item)
-        }
         val file = demo()
         start()
         shot(look, "01-home-first-start")
@@ -158,7 +153,7 @@ class ScreensTest {
         shot(look, "12-edit")
         scrollTo(By.text(text(R.string.add_field)))
         shot(look, "13-edit-below")
-        scrollTo(By.text(text(R.string.expiry_hint)))
+        scrollTo(By.text(text(R.string.add_expiry)))
         shot(look, "14-edit-end")
         press(R.string.cancel)
         find(By.res("entry_page"))
@@ -185,11 +180,15 @@ class ScreensTest {
         shot(look, "18-passkey")
         press(R.string.back)
         find(By.res("entries"))
-        menu(R.string.database_settings)
+        menu(R.string.database)
+        find(By.text(text(R.string.database_settings_hint)))
+        shot(look, "38-database")
+        scrollAndTap(By.text(text(R.string.database_settings)))
         find(By.text(text(R.string.description)))
         shot(look, "19-database-settings")
-        scrollTo(By.text(text(R.string.change_key)))
+        scrollTo(By.text(text(R.string.kdf_memory)))
         shot(look, "20-protection")
+        press(R.string.back)
         scrollAndTap(By.text(text(R.string.change_key)))
         find(field(R.string.new_master_password))
         shot(look, "21-change-password")
@@ -198,9 +197,10 @@ class ScreensTest {
         find(By.text(text(R.string.change_key)))
         press(R.string.back)
         find(By.res("entries"))
-        menu(R.string.backups)
+        databaseMenu(R.string.backups)
         find(By.res("backup"))
         shot(look, "22-backups")
+        press(R.string.back)
         press(R.string.back)
         find(By.res("entries"))
         menu(R.string.settings)
@@ -222,22 +222,23 @@ class ScreensTest {
         shot(look, "30-health-below")
         press(R.string.back)
         find(By.res("entries"))
-        choosing(file("export.json").apply { writeText(EXPORT) }) { menu(R.string.import_file) }
+        choosing(file("export.json").apply { writeText(EXPORT) }) { databaseMenu(R.string.import_file) }
         find(By.res("import"))
         shot(look, "31-import")
         press(R.string.cancel)
         find(By.res("entries"))
-        menu(R.string.export_csv)
+        databaseMenu(R.string.export_csv)
         find(By.text(text(R.string.export_title)))
         shot(look, "32-export")
         tap(R.string.cancel)
+        press(R.string.back)
         find(By.res("entries"))
         menu(R.string.password_generator)
         find(By.res("generated"))
         shot(look, "35-password-generator")
         device.pressBack()
         find(By.res("entries"))
-        menu(R.string.merge_file)
+        databaseMenu(R.string.merge_file)
         find(By.text(text(R.string.merge_title)))
         shot(look, "36-merge")
         choosing(file) { tap(R.string.merge_choose) }
@@ -273,6 +274,4 @@ class ScreensTest {
             ]}
         """.trimIndent()
     }
-
-    private fun scrollMenu(item: Int) = phone.scrollAndTap(By.text(phone.text(item)))
 }

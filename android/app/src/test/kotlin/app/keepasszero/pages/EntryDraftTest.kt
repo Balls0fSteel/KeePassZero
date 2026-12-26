@@ -25,6 +25,16 @@ class EntryDraftTest {
     fun tagsWrittenAnotherWayAreNoChange() = assertTrue(old.copy(tags = "work;home ,").changes(old).isEmpty())
 
     @Test
+    fun theTagOfAFavoriteIsKeptUnseen() {
+        val favorite = old.copy(favoriteTags = listOf("Favorite"))
+        assertTrue(favorite.copy(title = "Post").changes(favorite).none { it is EntryEdit.SetTags })
+        assertEquals(listOf(EntryEdit.SetTags("work;Favorite")), favorite.copy(tags = "work").changes(favorite))
+        assertEquals(listOf(EntryEdit.SetTags("Favorite")), favorite.copy(tags = "").changes(favorite))
+        assertEquals(listOf(EntryEdit.SetTags("Favorite;home")), favorite.copy(tags = "Favorite, home").changes(favorite))
+        assertEquals(listOf(EntryEdit.SetTags(null)), old.copy(tags = "").changes(old))
+    }
+
+    @Test
     fun renamingAFieldRemovesTheOldNameFirst() {
         val new = old.copy(fields = listOf(old.fields[0].copy(name = "Card PIN"), old.fields[1]))
         assertEquals(
@@ -74,6 +84,13 @@ class EntryDraftTest {
     @Test
     fun touchedNamesTheFieldsAMergeCouldHaveChanged() =
         assertEquals(setOf(TITLE, "Hint"), old.copy(title = "Post", fields = old.fields.take(1)).touched(old))
+
+    @Test
+    fun appAddresses() {
+        assertEquals("com.example.shop", appId("androidapp://com.example.shop"))
+        assertNull(appId("https://example.com"))
+        assertNull(appId("androidapp://"))
+    }
 
     @Test
     fun webLinks() {

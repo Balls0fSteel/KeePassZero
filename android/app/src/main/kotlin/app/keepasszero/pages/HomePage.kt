@@ -6,18 +6,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledTonalButton
@@ -41,8 +38,8 @@ import app.keepasszero.AppModel
 import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.core.DatabaseRef
+import app.keepasszero.ui.ButtonLabel
 import app.keepasszero.ui.ConfirmDialog
-import app.keepasszero.ui.Glyph
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.LinkBanner
@@ -50,6 +47,8 @@ import app.keepasszero.ui.MenuLine
 import app.keepasszero.ui.PageFrame
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.ago
+import app.keepasszero.ui.panel
+import app.keepasszero.ui.place
 import app.keepasszero.ui.rememberOpenFile
 import kotlinx.coroutines.launch
 
@@ -60,9 +59,11 @@ class HomePage(app: AppModel) : Page(app) {
         PageFrame(
             stringResource(R.string.app_name), null,
             actions = {
+                // The first start has nothing yet that a scanned code could go into.
+                if (recents.isNotEmpty()) IconAction(R.drawable.ic_scan, stringResource(R.string.scan_code)) { app.scan() }
                 IconAction(R.drawable.ic_settings, stringResource(R.string.settings)) { app.push(SettingsPage(app)) }
             },
-            bottom = { Actions() },
+            bottom = { Actions(isFirstStart = recents.isEmpty()) },
         ) { inner ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {
                 item { LinkBanner(app) }
@@ -70,7 +71,7 @@ class HomePage(app: AppModel) : Page(app) {
                     item { Welcome() }
                 } else {
                     item { Section(stringResource(R.string.recent_databases)) }
-                    items(recents, { it.id }) { Recent(it) }
+                    panel(recents, { it.id }) { Recent(it) }
                 }
             }
         }
@@ -78,7 +79,7 @@ class HomePage(app: AppModel) : Page(app) {
 
     @Composable
     private fun Welcome() = Column(
-        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 56.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -86,41 +87,26 @@ class HomePage(app: AppModel) : Page(app) {
         Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Text(
             stringResource(R.string.welcome_text), textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge,
         )
     }
 
     /** At the bottom, where the thumb is. */
     @Composable
-    private fun Actions() {
+    private fun Actions(isFirstStart: Boolean) {
         val pick = rememberOpenFile(app) { app.open(it) }
         val open = { if (app.core.clouds.isEmpty()) pick() else app.push(PlacesPage(app) { app.open(it) }) }
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Surface {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())
-                    .navigationBarsPadding().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
             ) {
-                Text(
-                    stringResource(R.string.open_hint), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Button(open, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Label(R.drawable.ic_folder, R.string.open_database) }
-                FilledTonalButton({ app.push(NewDatabasePage(app)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Label(R.drawable.ic_add, R.string.new_database)
-                }
-                OutlinedButton({ app.scan() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Label(R.drawable.ic_scan, R.string.scan_code)
-                }
+                val wide = Modifier.widthIn(max = 480.dp).fillMaxWidth().heightIn(min = 52.dp)
+                val label = @Composable { ButtonLabel(R.drawable.ic_folder, R.string.open_database) }
+                // With a list above it, the list is what most people came for.
+                if (isFirstStart) Button(open, wide) { label() } else FilledTonalButton(open, wide) { label() }
+                OutlinedButton({ app.push(NewDatabasePage(app)) }, wide) { ButtonLabel(R.drawable.ic_add, R.string.new_database) }
             }
         }
-    }
-
-    @Composable
-    private fun Label(icon: Int, text: Int) {
-        Glyph(icon, Modifier.size(20.dp), androidx.compose.material3.LocalContentColor.current)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(text))
     }
 
     @Composable
@@ -129,14 +115,14 @@ class HomePage(app: AppModel) : Page(app) {
         var forgets by remember { mutableStateOf(false) }
         val opened = ago(database.lastOpened)
         Line(
-            database.name,
+            database.title,
             Modifier.clickable { app.open(database) },
-            database.provider?.let { stringResource(R.string.provider_and_time, it, opened) } ?: opened,
-            icon = R.drawable.ic_database,
+            database.place()?.let { stringResource(R.string.provider_and_time, it, opened) } ?: opened,
+            icon = R.drawable.ic_database, strong = true,
             trailing = {
                 Row {
                     Box {
-                        IconAction(R.drawable.ic_more, stringResource(R.string.more_for, database.name)) { menu = true }
+                        IconAction(R.drawable.ic_more, stringResource(R.string.more_for, database.title)) { menu = true }
                         DropdownMenu(menu, { menu = false }) {
                             MenuLine(stringResource(R.string.backups), R.drawable.ic_history) {
                                 menu = false

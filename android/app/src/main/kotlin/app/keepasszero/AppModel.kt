@@ -42,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -55,8 +56,8 @@ class AppModel(
     var session by mutableStateOf<Session?>(null)
         private set
 
-    /** The open database was written since it was opened. */
-    var wasSaved by mutableStateOf(false)
+    /** For a moment after each save: the file holds what is on screen. */
+    var justSaved by mutableStateOf(false)
         private set
 
     /** The old format must be converted before anything can be saved: the question is on screen. */
@@ -166,7 +167,7 @@ class AppModel(
         if (opened === session) return
         leave()
         session = opened
-        wasSaved = false
+        justSaved = false
         asksUpgrade = false
         asksDraft = opened.hasDraft
         // No room for the copy, or the change was refused.
@@ -175,10 +176,14 @@ class AppModel(
         offersQuickUnlock = false
         watch = viewModelScope.launch {
             var saving = false
-            opened.saveState.collect { state ->
-                if (saving && state == SaveState.Clean) wasSaved = true
+            opened.saveState.collectLatest { state ->
                 if (state == SaveState.Pending(Failure.UPGRADE_NEEDED)) asksUpgrade = true
+                justSaved = saving && state == SaveState.Clean
                 saving = state == SaveState.Saving
+                if (justSaved) {
+                    delay(SAVED_SHOWN_MS)
+                    justSaved = false
+                }
             }
         }
         val back = spot?.takeIf { it.database == opened.database.id }
@@ -202,6 +207,7 @@ class AppModel(
         val closed = session ?: return
         session = null
         watch?.cancel()
+        justSaved = false
         asksUpgrade = false
         asksDraft = false
         icons.clear()
@@ -287,12 +293,12 @@ class AppModel(
         leave()
     }
 
-    /** Copies a secret, says so, and wipes [value]. */
-    fun copy(value: ByteArray, label: String) {
+    /** Copies a secret and wipes [value]. [says]: with a note, for a page that does not show it itself. */
+    fun copy(value: ByteArray, label: String, says: Boolean = true) {
         core.clipboard.copy(value)
         value.fill(0)
         // Android 13 and later show the copy themselves.
-        if (Build.VERSION.SDK_INT < 33) {
+        if (says && Build.VERSION.SDK_INT < 33) {
             val seconds = core.settings.current.value.clipboardSeconds
             note = if (seconds > 0) Words(R.string.copied_clears, listOf(label, seconds)) else Words(R.string.copied, label)
         }
@@ -404,6 +410,7 @@ class AppModel(
 
     private companion object {
         const val LINK_LIFETIME_MS = 600_000L
+        const val SAVED_SHOWN_MS = 4_000L
     }
 }
 

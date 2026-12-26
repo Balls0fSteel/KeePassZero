@@ -31,6 +31,8 @@ data class EntryDraft(
     val url: String = "",
     val notes: String = "",
     val tags: String = "",
+    /** The tags that make a favorite. The form does not show them, and a save keeps them. */
+    val favoriteTags: List<String> = emptyList(),
     val expiresAt: Long? = null,
     val iconId: Int = 0,
     val customIconId: String? = null,
@@ -83,7 +85,7 @@ data class EntryDraft(
         old.files.filter { it.name !in kept }.forEach { add(EntryEdit.RemoveAttachment(it.name)) }
         files.forEach { file -> file.data?.let { add(EntryEdit.SetAttachment(file.name, it, false)) } }
 
-        if (tagList != old.tagList) add(EntryEdit.SetTags(tagList.joinToString(";").ifEmpty { null }))
+        if (tagList != old.tagList) add(EntryEdit.SetTags((tagList + favoriteTags.filterNot { it in tagList }).joinToString(";").ifEmpty { null }))
         if (expiresAt != old.expiresAt) add(EntryEdit.SetExpiry(expiresAt))
         if (iconId != old.iconId || customIconId != old.customIconId) add(EntryEdit.SetIcon(iconId.toUInt(), customIconId))
     }
