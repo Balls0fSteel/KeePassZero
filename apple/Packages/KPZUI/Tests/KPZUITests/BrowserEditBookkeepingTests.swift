@@ -136,7 +136,7 @@ private func browserSave(_ vault: Vault, title: String) throws {
     let session = await t.unlocked()
     let editor = try #require(session.editor)
     func ask() async -> Int? {
-        await Task.detached {
+        await onThread {
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
             var address = sockaddr_un()
             address.sun_family = sa_family_t(AF_UNIX)

@@ -35,6 +35,8 @@ After the packages were built only tests and documents changed.
   Changed without a change in behaviour, so the Apple packages were not built again.
 - Once it compiled, seven interface tests failed on the hosted Mac: all 306 start together and share the main thread, so on that slow machine
   waits ran out. A slowed macOS 26 VM showed the same for one of them; one after another all seven pass there. The hosted job now runs that package that way.
+- One of the seven failed there for another reason: its four open browser questions each held one of the threads that tasks share, and that Mac has three
+  cores. The app gives each connection its own thread; the tests do so now. Seen and fixed on a macOS 26 VM with three cores.
 - A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
 ## Before publishing (owner)

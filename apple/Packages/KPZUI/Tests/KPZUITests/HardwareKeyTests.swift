@@ -701,10 +701,10 @@ private func openPlain(_ k: KeyApp) async throws -> (DatabaseSession, URL) {
     let first = HardwareKeyDevice(key: key, slot: 2, gate: gate, cancel: { key.cancel() })
     let second = HardwareKeyDevice(key: key, slot: 2, gate: gate, cancel: { key.cancel() })
     let challenge = Data(repeating: 2, count: 32)
-    let running = Task.detached { try? first.respond(challenge: challenge) }
+    let running = onThread { try? first.respond(challenge: challenge) }
     let started = await waitFor { @MainActor in key.isWaiting ? true : nil }
     #expect(started == true)
-    let queued = Task.detached { () -> Bool in
+    let queued = onThread { () -> Bool in
         do { _ = try second.respond(challenge: challenge) } catch HardwareKeyError.Cancelled { return true } catch {}
         return false
     }

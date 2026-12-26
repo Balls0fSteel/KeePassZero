@@ -110,7 +110,7 @@
         let sessionID = UUID()
 
         // Allowed once by the user.
-        let first = Task.detached {
+        let first = onThread {
             bridge.ask(sessionID, .consent(.fill, site: "https://example.test", association: "laptop"))
         }
         let prompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
@@ -120,7 +120,7 @@
         #expect(bridge.prompts.isEmpty)
 
         // Allowed for the site until the lock.
-        let lasting = Task.detached {
+        let lasting = onThread {
             bridge.ask(sessionID, .consent(.fill, site: "https://example.test", association: "laptop"))
         }
         let lastingPrompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
@@ -128,13 +128,13 @@
         #expect(await lasting.value == .allowedUntilLocked)
 
         // A pairing carries the name the user typed.
-        let pairing = Task.detached { bridge.ask(sessionID, .pairing(fingerprint: "ab12 cd34")) }
+        let pairing = onThread { bridge.ask(sessionID, .pairing(fingerprint: "ab12 cd34")) }
         let pairPrompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
         bridge.answer(pairPrompt, allow: true, name: "Work laptop")
         #expect(await pairing.value == .allowed(name: "Work laptop"))
 
         // Turning the support off refuses what is waiting.
-        let waiting = Task.detached {
+        let waiting = onThread {
             bridge.ask(sessionID, .consent(.save, site: "https://example.test", association: "laptop"))
         }
         _ = try #require(await waitFor { bridge.prompt(for: sessionID) })
@@ -151,7 +151,7 @@
         defer { t.app.settings.browserSupportEnabled = false }
         let bridge = t.app.browser
         bridge.promptTimeout = 0.2
-        let answer = await Task.detached {
+        let answer = await onThread {
             bridge.ask(UUID(), .consent(.totp, site: "", association: "laptop"))
         }.value
         #expect(answer == .denied)
@@ -221,7 +221,7 @@
         let bridge = t.app.browser
         let client = BrowserClient(process: "Some Browser", gate: BrowserGate())
         let sessionID = UUID()
-        let asking = Task.detached {
+        let asking = onThread {
             bridge.ask(sessionID, .consent(.fill, site: "https://example.test", association: "x"), client: client)
         }
         let prompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
@@ -247,9 +247,9 @@
 
         // A connection that asks again while its question is open is dropped, both refused.
         let greedy = BrowserClient(process: "A", gate: BrowserGate())
-        let first = Task.detached { bridge.ask(sessionID, site, client: greedy) }
+        let first = onThread { bridge.ask(sessionID, site, client: greedy) }
         _ = try #require(await waitFor { bridge.prompt(for: sessionID) })
-        let second = Task.detached { bridge.ask(sessionID, site, client: greedy) }
+        let second = onThread { bridge.ask(sessionID, site, client: greedy) }
         #expect(await second.value == .denied)
         #expect(await first.value == .denied)
         #expect(greedy.dropped)
@@ -260,12 +260,12 @@
         var open: [Task<BrowserAnswer, Never>] = []
         for _ in 0..<BrowserBridge.maxOpenPrompts {
             let c = BrowserClient(process: "B", gate: BrowserGate())
-            open.append(Task.detached { bridge.ask(sessionID, site, client: c) })
+            open.append(onThread { bridge.ask(sessionID, site, client: c) })
             let count = open.count
             _ = try #require(await waitFor { bridge.prompts.count == count ? true : nil })
         }
         let extra = BrowserClient(process: "C", gate: BrowserGate())
-        let refused = Task.detached { bridge.ask(sessionID, site, client: extra) }
+        let refused = onThread { bridge.ask(sessionID, site, client: extra) }
         #expect(await refused.value == .denied)
         #expect(bridge.prompts.count == BrowserBridge.maxOpenPrompts)
         #expect(attention == 1)  // the app came forward once, not once per question
@@ -280,6 +280,6 @@
 
     /// Runs blocking socket code off the main actor.
     private func off<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        await Task.detached { body() }.value
+        await onThread { body() }.value
     }
 #endif

@@ -187,6 +187,17 @@ func waitFor<T>(_ value: @MainActor () -> T?) async -> T? {
     return value()
 }
 
+/// Runs code that blocks, such as a browser question waiting for its answer, on a thread of
+/// its own, as the app does. A task would hold one of the few threads all tasks share, and a
+/// Mac with three cores has only three.
+func onThread<T: Sendable>(_ body: @escaping @Sendable () -> T) -> Task<T, Never> {
+    Task.detached {
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: body()) }
+        }
+    }
+}
+
 /// A clock tests move by hand.
 final class TestClock: Sendable {
     private let time: Mutex<Date>
