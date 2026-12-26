@@ -52,6 +52,8 @@ public struct AutoFillView: View {
         case .unlocked:
             if model.mode == .passkeyRegistration {
                 AutoFillRegistrationForm(model: model)
+            } else if model.mode == .passwordSaving {
+                AutoFillLoginForm(model: model)
             } else {
                 AutoFillEntryList(model: model)
             }
@@ -470,9 +472,21 @@ struct AutoFillRegistrationForm: View {
                     }
                 }
             }
-            Picker(L("Group"), selection: $model.groupID) {
-                ForEach(model.groups) { group in
-                    Text(group.path).tag(Optional(group.id))
+            Group {
+                if !model.updatable.isEmpty {
+                    Picker(L("Save in"), selection: $model.updateID) {
+                        ForEach(model.updatable) { entry in
+                            Text(verbatim: label(entry)).tag(Optional(entry.id))
+                        }
+                        Text(L("A new entry")).tag(String?.none)
+                    }
+                }
+                if model.updateID == nil {
+                    Picker(L("Group"), selection: $model.groupID) {
+                        ForEach(model.groups) { group in
+                            Text(group.path).tag(Optional(group.id))
+                        }
+                    }
                 }
             }
             .disabled(model.isSaving || model.createdEntryID != nil)
@@ -491,11 +505,16 @@ struct AutoFillRegistrationForm: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .disabled(model.isSaving || model.groups.isEmpty)
+                .disabled(model.isSaving || (model.updateID == nil && model.groups.isEmpty))
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func label(_ entry: AutoFillEntry) -> String {
+        let title = entry.title.isEmpty ? entry.url : entry.title
+        return entry.userName.isEmpty ? title : "\(title) (\(entry.userName))"
     }
 }
 
@@ -506,10 +525,11 @@ struct AutoFillRefusal: View {
     var body: some View {
         ContentUnavailableView {
             Label(
-                model.mode == .passkeyRegistration ? L("Cannot Save Passkey") : L("Cannot Continue"),
+                model.mode == .passkeyRegistration ? L("Cannot Save Passkey")
+                    : model.mode == .passwordSaving ? L("Cannot Save Login") : L("Cannot Continue"),
                 systemImage: "exclamationmark.triangle")
         } description: {
-            Text(model.failure?.message ?? "")
+            Text((model.mode == .passwordSaving ? model.failure?.loginMessage : model.failure?.message) ?? "")
         }
     }
 }

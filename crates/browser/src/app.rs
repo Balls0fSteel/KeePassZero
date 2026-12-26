@@ -44,8 +44,8 @@ pub enum ConsentKind {
 
 /// Asked once per request. `site` is `scheme://host[:port]`, lower case, parsed with the
 /// URL matcher's rules (also for [`ConsentKind::Totp`], which names the page's site and an
-/// entry that must match it). The app decides, usually
-/// by asking the user and remembering the answer for that site; it must not allow by default.
+/// entry that must match it). The app decides by asking the user, or by an answer the user
+/// gave for that site until the database locks; it must not allow by default.
 #[derive(Debug, Clone, Copy)]
 pub struct ConsentRequest<'a> {
     pub kind: ConsentKind,
@@ -92,6 +92,11 @@ pub trait BrowserApp {
     fn store_association(&mut self, name: &str, id_key: [u8; KEY_LEN]) -> Result<(), AppError>;
 
     fn consent(&mut self, request: &ConsentRequest<'_>) -> Consent;
+
+    /// Whether [`BrowserApp::find_logins`] would return anything. Extensions ask on every page
+    /// with a form, so the user is only asked when there is something to hand over. The paired
+    /// extension learns that this site has no login, nothing else.
+    fn has_logins(&self, url: &str) -> Result<bool, AppError>;
 
     /// Logins for `url`, best match first. The app uses `kpz-core`'s URL matcher at the
     /// strictest useful level (same host, and port when both give one), the level the

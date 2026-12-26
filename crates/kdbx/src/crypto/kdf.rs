@@ -231,6 +231,17 @@ impl Kdf {
         Ok(())
     }
 
+    /// Whether `other` asks for the same work and differs in the seed at most.
+    pub fn same_settings(&self, other: &Kdf) -> bool {
+        let mut like = other.clone();
+        match (&mut like, self) {
+            (Kdf::Aes { seed, .. }, Kdf::Aes { seed: own, .. }) => *seed = *own,
+            (Kdf::Argon2 { salt, .. }, Kdf::Argon2 { salt: own, .. }) => salt.clone_from(own),
+            _ => return false,
+        }
+        like.fingerprint() == self.fingerprint()
+    }
+
     /// The `KdfParameters` dictionary for a KDBX 4 header.
     ///
     /// With `base`, the dictionary this KDF was read from (same KDF family), every item is
@@ -1151,6 +1162,16 @@ mod tests {
     #[test]
     fn cancelled_error_is_static_text() {
         assert_eq!(Error::Cancelled.to_string(), "cancelled");
+    }
+
+    #[test]
+    fn the_same_settings_are_all_but_the_seed() {
+        let one = Kdf::new_aes(10).unwrap();
+        let mut two = one.clone();
+        two.renew_seed().unwrap();
+        assert!(one.same_settings(&two) && one.fingerprint() != two.fingerprint());
+        assert!(!one.same_settings(&Kdf::new_aes(11).unwrap()));
+        assert!(!one.same_settings(&Kdf::new_argon2id(1 << 20, 2, 1).unwrap()));
     }
 
     #[test]

@@ -86,6 +86,13 @@ class EntryDraftTest {
         assertEquals(setOf(TITLE, "Hint"), old.copy(title = "Post", fields = old.fields.take(1)).touched(old))
 
     @Test
+    fun appAddresses() {
+        assertEquals("com.example.shop", appId("androidapp://com.example.shop"))
+        assertNull(appId("https://example.com"))
+        assertNull(appId("androidapp://"))
+    }
+
+    @Test
     fun webLinks() {
         assertEquals("https://example.com", webLink("example.com"))
         assertEquals("https://example.com:8443/a?b", webLink(" example.com:8443/a?b "))

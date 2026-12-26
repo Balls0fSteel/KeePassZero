@@ -1,7 +1,9 @@
 package app.keepasszero.pages
 
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -262,7 +264,8 @@ private fun ValueLine(
 @Composable
 private fun FieldLine(page: EntryPage, field: FieldInfo) {
     val context = LocalContext.current
-    val label = standardLabel(field.name)?.let { stringResource(it) } ?: field.name
+    val app = if (field.isConcealed) null else appId(field.value.orEmpty())
+    val label = if (app != null) stringResource(R.string.app) else standardLabel(field.name)?.let { stringResource(it) } ?: field.name
     val shown = page.shown[field.name]
     val value = if (field.isConcealed) shown else field.value.orEmpty()
     val link = if (field.name == URL && !field.isConcealed) webLink(value.orEmpty()) else null
@@ -285,9 +288,17 @@ private fun FieldLine(page: EntryPage, field: FieldInfo) {
         } else if (field.isConcealed) {
             Text(passwordText(value), style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
         } else {
-            Text(value, style = MaterialTheme.typography.bodyLarge)
+            Text(if (app != null) remember(app) { appName(context, app) } else value, style = MaterialTheme.typography.bodyLarge)
         }
     }
+}
+
+/** Its name, when it is installed and the system lets us see it. The address says which app it is in any case. */
+private fun appName(context: Context, id: String): String = try {
+    val packages = context.packageManager
+    packages.getApplicationLabel(packages.getApplicationInfo(id, 0)).toString().takeIf { it != id }?.let { "$it ($id)" } ?: id
+} catch (_: PackageManager.NameNotFoundException) {
+    id
 }
 
 const val DOTS = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"

@@ -77,6 +77,7 @@ private class Parts(app: Application, val clouds: List<Cloud>) {
         costs.forget(database.id)
         sessions.withFile(database.id) {
             copies.removeCheckpoint(database.id)
+            copies.dropDraft(database.id)
             val waiting = copies.unsaved(database.id)
             if (waiting.isEmpty()) return@withFile
             // Without the key only identical bytes prove that nothing would be lost.

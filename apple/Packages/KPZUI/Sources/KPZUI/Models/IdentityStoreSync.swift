@@ -245,7 +245,7 @@ final class IdentityStoreSync {
     }
 }
 
-/// The AutoFill extension's one write to the identity store: a passkey it just saved, so
+/// The AutoFill extension's write to the identity store: a passkey or login it just saved, so
 /// the system offers it before the app next unlocks that database. Only while the app's
 /// settings (shared defaults) have the identity store and the recent list on; checked
 /// again when the system answers, since the user may have turned it off meanwhile. The
@@ -277,8 +277,29 @@ public enum ExtensionIdentityStore {
     public nonisolated static func add(
         _ record: PasskeyIdentityRecord, allowed: @escaping @Sendable () -> Bool
     ) {
+        add(identity(record), allowed: allowed)
+    }
+
+    /// Adds a login that was just saved, under the same rules.
+    public nonisolated static func add(
+        _ record: PasswordIdentityRecord, allowed: @escaping @Sendable () -> Bool
+    ) {
+        add(identity(record), allowed: allowed)
+    }
+
+    /// The system identity of a saved login: its site, user name and record, no password.
+    nonisolated static func identity(_ record: PasswordIdentityRecord) -> ASPasswordCredentialIdentity {
+        ASPasswordCredentialIdentity(
+            serviceIdentifier: ASCredentialServiceIdentifier(
+                identifier: record.site.identifier, type: record.site.isURL ? .URL : .domain),
+            user: record.userName, recordIdentifier: record.record.string)
+    }
+
+    private nonisolated static func add(
+        _ identity: any ASCredentialIdentity, allowed: @escaping @Sendable () -> Bool
+    ) {
         guard allowed() else { return }
-        let identity = identity(record)
+        nonisolated(unsafe) let identity = identity
         ASCredentialIdentityStore.shared.getState { state in
             guard state.isEnabled, allowed() else { return }
             ASCredentialIdentityStore.shared.saveCredentialIdentities([identity]) { _, _ in }

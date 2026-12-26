@@ -57,9 +57,8 @@ on your Mac. Never enter real credentials in the test vault.
   locking the phone and after five idle minutes with a detail open.
 - [ ] Under **Settings → Locking** set **Lock after inactivity** to 1 min: the database locks by itself after a minute.
   With **Never** it stays open, but switching apps still locks it. Set **Clear copied passwords after** to 10 s and check that too.
-- [ ] Check that locking clears a copied test value, while someone else's
-  newer clipboard item survives. Switching apps locks immediately, so use
-  AutoFill to enter credentials in another app.
+- [ ] Copy a test password, switch to another app and paste it. Wait until its time is up: pasting gives nothing.
+  Copy again and let the app lock itself by the idle time: the value is gone at once, while someone else's newer clipboard item survives.
 
 ## Editing and saving
 
@@ -104,7 +103,7 @@ on your Mac. Never enter real credentials in the test vault.
   Face ID and change the password: the app says that it cannot tell whether a key file is in use.
 
 - [ ] Choose **Password Generator** on the home screen and in **…** of an open database. Change the kind and the length, tap
-  **Copy** and paste into an entry's notes. Switch apps with it open: on return it is closed and the copied password is gone.
+  **Copy** and paste into an entry's notes. Switch apps with it open: the copied password can be pasted there until its time is up, and on return the generator is closed.
 - [ ] Copy a throwaway database, add an entry to the copy in a desktop app, then choose **… → Merge Another File…** and that copy.
   A question comes first. The entry appears, the top of the list says what was merged, and Undo is off. Choose the same
   file again: there is nothing to merge. A database with another password is refused and changes nothing.
@@ -246,6 +245,9 @@ see the example beside it.
   Repeat the registration with the Camera app.
 - [ ] Register and use a passkey in Safari on the phone itself. Cancel once: the site must
   report a failure and the database must stay as it was.
+- [ ] Saving a login (iOS 26.2 or later): type a made-up user name and password on a test page in Safari and send the form. When iOS offers
+  to save it in KeePassZero, unlock and save. The entry has the site's address and fills the next time. Send the form with another
+  password: the entry is proposed for an update and keeps the old one in its history. Cancel once: nothing is saved.
 - [ ] Switch away while the provider is unlocked. It must not return an old
   credential on resume. Test a larger synthetic vault. Record any extension
   termination or memory refusal and try again with Quick Unlock enabled.

@@ -183,7 +183,12 @@ impl Form {
                 stored = e.fields;
                 tags = e.tags;
             }
-            fields.push(Field::new("Tags", &fields::tags_text(&tags), false, Kind::Tags));
+            fields.push(Field::new(
+                "Tags",
+                &fields::tags_text(&fields::shown_tags(&tags)),
+                false,
+                Kind::Tags,
+            ));
             fields.push(Field::new("Expires", &time(expires), false, Kind::Expires));
             for c in Custom::list(&stored) {
                 let known = c.value.is_some();

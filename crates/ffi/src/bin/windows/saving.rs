@@ -668,7 +668,7 @@ impl Write {
             return Err(Failure::Stored(DRAFT));
         }
         // One save is one step to undo, however many commands it took.
-        let _ = vault.join_undo(applied);
+        let _ = vault.join_undo(u32::try_from(applied).unwrap_or(u32::MAX));
         Revision {
             path: self.path,
             folder: self.folder,

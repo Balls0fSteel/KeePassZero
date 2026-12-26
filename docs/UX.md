@@ -36,8 +36,8 @@ beside a one-time code, it moves below the digits and copy button.
 
 Three columns in a split view:
 
-1. **Sidebar:** the group tree; below it smart lists (All Entries, One-Time Codes, Passkeys,
-   Expiring, Recycle Bin) and tags. Groups accept drops of entries and groups
+1. **Sidebar:** smart lists (All Entries, Favorites, One-Time Codes, Passkeys,
+   Expiring, Recycle Bin), the group tree and tags. Groups accept drops of entries and groups
    from the same unlocked tab. A drag expires on lock.
    Each shows how many entries it holds. The first opening expands the groups (only the top
    level of a big tree). The `Favorite` tag is not among the tags: Favorites lists it.

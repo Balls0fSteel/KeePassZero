@@ -15,7 +15,7 @@ internal class Copy(
     val base: String?,
     private val memory: ByteArray? = null,
 ) {
-    enum class Kind { BACKUP, UNSAVED, CHECKPOINT }
+    enum class Kind { BACKUP, UNSAVED, CHECKPOINT, DRAFT }
 
     val unsaved get() = kind == Kind.UNSAVED
 
@@ -28,6 +28,8 @@ internal class Copy(
 /**
  * Earlier versions and unsaved changes of each database (`<root>/<id>/`), encrypted as they
  * are. Nothing secret is in the names: a time, and hashes of encrypted bytes.
+ * `draft-<time>.kdbx` is a change that a lock cut off. There are more of them only while an
+ * earlier one could not be made.
  * `backup-<time>.kdbx` rotate; `unsaved-<time>-<base>-<random>.kdbx` never do;
  * `checkpoint-<time>-<random>.kdbx` is the last version saved or wholly read, so that a
  * provider that later goes back to an older one is noticed.
@@ -44,6 +46,7 @@ internal class CopyStore(private val root: File, private val keep: () -> Int) : 
         when (parts[0]) {
             BACKUP -> Copy(file, time, Copy.Kind.BACKUP, null)
             CHECKPOINT -> Copy(file, time, Copy.Kind.CHECKPOINT, null)
+            DRAFT -> Copy(file, time, Copy.Kind.DRAFT, null)
             // Whether an earlier process began to write it is not known.
             UNSAVED -> Copy(file, time, Copy.Kind.UNSAVED, parts.getOrNull(2)).apply { attempted = true }
             else -> null
@@ -121,6 +124,20 @@ internal class CopyStore(private val root: File, private val keep: () -> Int) : 
     fun removeCheckpoint(id: String) =
         files(id).filter { it.kind == Copy.Kind.CHECKPOINT }.forEach { it.file.delete() }
 
+    @Synchronized
+    /** Oldest first. */
+    fun drafts(id: String): List<Copy> = files(id).filter { it.kind == Copy.Kind.DRAFT }.reversed()
+
+    /** Throws when storage refuses. The drafts [within] this one go when it is on disk. */
+    @Synchronized
+    fun keepDraft(id: String, bytes: ByteArray, within: List<Copy>) {
+        writeDurably(File(dir(id), "$DRAFT-${nextTime(id)}$SUFFIX"), bytes)
+        within.forEach { it.file.delete() }
+    }
+
+    @Synchronized
+    fun dropDraft(id: String) = files(id).filter { it.kind == Copy.Kind.DRAFT }.forEach { it.file.delete() }
+
     /** Throws when the copy could not be made: the caller must not touch the original then. */
     @Synchronized
     fun backUp(id: String, bytes: ByteArray) {
@@ -179,5 +196,6 @@ internal class CopyStore(private val root: File, private val keep: () -> Int) : 
         const val BACKUP = "backup"
         const val UNSAVED = "unsaved"
         const val CHECKPOINT = "checkpoint"
+        const val DRAFT = "draft"
     }
 }

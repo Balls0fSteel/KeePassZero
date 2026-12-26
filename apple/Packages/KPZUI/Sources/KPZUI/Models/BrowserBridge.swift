@@ -84,6 +84,8 @@
     enum BrowserAnswer: Sendable, Equatable {
         case denied
         case allowed(name: String)
+        /// This kind of request from this browser and site, until the database locks (D44).
+        case allowedUntilLocked
     }
 
     /// A thread waiting for the user's answer.
@@ -316,9 +318,11 @@
         }
 
         /// The user answered. `name` is the pairing's name (pairing only).
-        public func answer(_ prompt: BrowserPrompt, allow: Bool, name: String = "") {
+        public func answer(
+            _ prompt: BrowserPrompt, allow: Bool, name: String = "", untilLocked: Bool = false
+        ) {
             guard let ticket = tickets[prompt.id] else { return }
-            ticket.resolve(allow ? .allowed(name: name) : .denied)
+            ticket.resolve(!allow ? .denied : untilLocked ? .allowedUntilLocked : .allowed(name: name))
             remove(prompt.id)
         }
 
@@ -429,21 +433,27 @@
             guard let bridge else { return nil }
             switch bridge.ask(sessionID, .pairing(fingerprint: fingerprint), client: client) {
             case .allowed(let name): return name
-            case .denied: return nil
+            case .denied, .allowedUntilLocked: return nil
             }
         }
 
-        func consent(kind: BrowserConsentKind, site: String, association: String) throws -> Bool {
-            guard let bridge else { return false }
+        func consent(
+            kind: BrowserConsentKind, site: String, association: String
+        ) throws -> BrowserConsent {
+            guard let bridge else { return .deny }
             let mapped: BrowserRequestKind =
                 switch kind {
                 case .fill: .fill
                 case .save: .save
                 case .totp: .totp
                 }
-            return bridge.ask(
+            switch bridge.ask(
                 sessionID, .consent(mapped, site: site, association: association), client: client)
-                != .denied
+            {
+            case .denied: return .deny
+            case .allowed: return .once
+            case .allowedUntilLocked: return .untilLocked
+            }
         }
 
         func saveNeeded() {

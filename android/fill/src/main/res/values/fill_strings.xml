@@ -52,6 +52,9 @@
     <string name="fill_confirm_passkey">The app %1$s wants to sign in to %2$s with your passkey. Go on only if you trust this app with that account.</string>
 
     <!-- Saving -->
+    <string name="fill_remember_for">Offer the entry I pick for %1$s from now on</string>
+    <string name="fill_add_to_entry">Add to “%1$s”</string>
+    <string name="fill_add_to_entry_of">Add to “%1$s” (%2$s)</string>
     <string name="fill_save_passkey">Save passkey</string>
     <string name="fill_save_passkey_for">Save a passkey for %1$s</string>
     <string name="fill_save_login">Save login</string>

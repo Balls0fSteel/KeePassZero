@@ -49,6 +49,9 @@ public struct EntryPane: View {
             }
         }
         .onChange(of: library.editingEntryID, initial: true) { syncDraft() }
+        #if os(macOS)
+            .onChange(of: library.newEntryGroupID, initial: true) { openNewEntry() }
+        #endif
         .onChange(of: library.selectedEntryID) { old, new in selectionChanged(from: old, to: new) }
         .onDisappear {
             draft?.discard()
@@ -196,7 +199,7 @@ public struct EntryPane: View {
     private enum Pending: Equatable {
         /// Another entry was selected.
         case select(EntryRow.ID?)
-        /// Another entry was opened for editing (New Entry); `editingEntryID` holds it.
+        /// Another entry was opened for editing; `editingEntryID` holds it.
         case edit
     }
 
@@ -211,6 +214,17 @@ public struct EntryPane: View {
             syncInlineDraft()
         #endif
     }
+
+    #if os(macOS)
+        private func openNewEntry() {
+            guard let group = library.newEntryGroupID, let editor else { return }
+            library.newEntryGroupID = nil
+            let item = library.entryWindows.newEntry(in: group, editor: editor) { [actions] id, group in
+                actions?.showNewEntry(id, in: group)
+            }
+            item?.window.makeKeyAndOrderFront(nil)
+        }
+    #endif
 
     private func syncInlineDraft() {
         guard let id = library.editingEntryID, let editor else {

@@ -133,9 +133,7 @@ impl Generator {
                 self.current.replace(text);
                 // Chance made it, so its size counts and not what a word list says.
                 rating.bits = bits;
-                if choices.passphrase {
-                    rating.weaknesses.clear();
-                }
+                rating.weaknesses.clear();
                 self.info.rate(&rating);
                 CHOICES.set(choices);
             }

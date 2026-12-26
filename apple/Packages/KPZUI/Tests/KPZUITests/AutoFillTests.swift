@@ -245,6 +245,8 @@ struct AutoFillHarness {
     await harness.unlock(password: "nope")
     #expect(harness.model.phase == .locked)
     #expect(harness.model.unlockForm.failure == .wrongKey)
+    // There is nothing to choose a key file with here.
+    #expect(harness.model.unlockForm.errorMessage == "Wrong password or key file.")
     #expect(harness.model.unlockForm.password.isEmpty)
 }
 

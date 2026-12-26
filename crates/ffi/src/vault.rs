@@ -129,6 +129,8 @@ pub(crate) struct State {
     history: History,
     /// Set for a database protected by a hardware key.
     hw: Option<HwState>,
+    /// What the user allowed browsers until the lock, which drops it with everything else.
+    pub(crate) browser_grants: crate::browser::Grants,
 }
 
 impl State {
@@ -150,6 +152,7 @@ impl State {
             unlock,
             history: History::default(),
             hw: None,
+            browser_grants: Default::default(),
         }
     }
 
@@ -421,6 +424,7 @@ impl Vault {
             }
             let fp = disk.key.kdf().fingerprint();
             let mut state = State::opened(disk, &key, UnlockPath::Credentials);
+            state.browser_grants = s.browser_grants.clone();
             if s.hw.is_some() {
                 // `key` opens the incoming file, so it is the composite key of that KDF.
                 state.carry_hw(s);
@@ -477,6 +481,7 @@ impl Vault {
             }
             let mut state = State::new(s.vault.clone(), &s.composite(), UnlockPath::Credentials);
             state.history = s.history.clone();
+            state.browser_grants = s.browser_grants.clone();
             if s.hw.is_some() {
                 state.carry_hw(s);
                 // What the key-less no-renew save reuses: the kept transformed keys.
@@ -490,16 +495,6 @@ impl Vault {
                 }
             }
             Ok(Self::new(state))
-        })
-    }
-
-    /// Undo the last `count` commands together from now on: one edit of the user that took
-    /// several commands.
-    #[cfg(feature = "desktop-edit")]
-    pub fn join_undo(&self, count: usize) -> Result<(), VaultError> {
-        self.with_mut(|s| {
-            s.history.join(count);
-            Ok(())
         })
     }
 
@@ -692,7 +687,10 @@ impl Vault {
         f(guard.as_ref().ok_or(VaultError::Locked)?)
     }
 
-    fn with_mut<T>(&self, f: impl FnOnce(&mut State) -> Result<T, VaultError>) -> Result<T, VaultError> {
+    pub(crate) fn with_mut<T>(
+        &self,
+        f: impl FnOnce(&mut State) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
         let mut guard = self.guard()?;
         f(guard.as_mut().ok_or(VaultError::Locked)?)
     }
@@ -796,6 +794,9 @@ impl Vault {
             let mut kdf = s.vault.header().kdf.clone();
             if options.renew_kdf_seed {
                 kdf.renew_seed()?;
+            } else if let Some(file) = s.file_kdf.as_ref().filter(|f| f.same_settings(&kdf)) {
+                // The header has the seed of the opening; a save since then has written another.
+                kdf = file.clone();
             }
             kdf.check()?;
             let file_fits = s
@@ -809,7 +810,8 @@ impl Vault {
                 Some((file, s.keys.get(Slot::File)))
             };
             Ok(SavePlan {
-                reuse: (file_fits && s.composite_checked).then(|| s.keys.get(Slot::File)),
+                // With `check`, the save proves this key before it writes with it.
+                reuse: file_fits.then(|| s.keys.get(Slot::File)),
                 kdf,
                 composite: s.keys.get(Slot::Composite),
                 check,
@@ -1266,6 +1268,15 @@ impl Vault {
     pub fn apply(&self, command: Command, now_unix: i64) -> Result<ApplyResult, VaultError> {
         let now = timestamp(now_unix)?;
         self.change(command.kind(), |s| perform(s, command, now))
+    }
+
+    /// Undo the last `count` commands together from now on: one edit of the user that took
+    /// several commands.
+    pub fn join_undo(&self, count: u32) -> Result<(), VaultError> {
+        self.with_mut(|s| {
+            s.history.join(count as usize);
+            Ok(())
+        })
     }
 
     /// Revert the last undoable command; returns the new revision (an undo is a change).

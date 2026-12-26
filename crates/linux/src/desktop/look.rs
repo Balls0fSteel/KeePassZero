@@ -540,23 +540,7 @@ impl Strength {
     }
 }
 
-/// `123456` as `123 456`: people read and type codes in groups.
-pub(super) fn grouped(code: &str) -> String {
-    let count = code.chars().count();
-    if count < 6 || !code.chars().all(|c| c.is_ascii_digit()) {
-        return code.to_owned();
-    }
-    let part = if count.is_multiple_of(4) { 4 } else { 3 };
-    let mut text = String::with_capacity(count + 3);
-    for (i, c) in code.chars().enumerate() {
-        // What does not divide goes to the last group.
-        if i > 0 && i % part == 0 && count - i >= part {
-            text.push(' ');
-        }
-        text.push(c);
-    }
-    text
-}
+pub(super) use kpz_ffi::desktop::otpsetup::grouped;
 
 /// What a copy says: what it was and how long it stays.
 pub(super) fn copied(what: &str, seconds: u32) -> String {

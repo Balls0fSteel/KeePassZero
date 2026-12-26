@@ -166,14 +166,19 @@ public final class EntryEditorModel {
         self.original = loaded.draft
         self.draft = loaded.draft
         self.inRecycleBin = loaded.inRecycleBin
-        var seen = Set<String>()
-        customIcons = ((try? editor.vault.customIcons()) ?? []).filter {
-            $0.size > 0 && $0.size <= 256 * 1024 && seen.insert($0.id).inserted
-        }
+        customIcons = Self.usableIcons(editor.vault)
         updateStrength()
     }
 
-    private var destination: String?
+    private static func usableIcons(_ vault: Vault) -> [CustomIconInfo] {
+        var seen = Set<String>()
+        return ((try? vault.customIcons()) ?? []).filter {
+            $0.size > 0 && $0.size <= 256 * 1024 && seen.insert($0.id).inserted
+        }
+    }
+
+    /// The group a new entry goes to; the one it went to after saving.
+    public private(set) var destination: String?
     public var isNew: Bool { destination != nil }
     public private(set) var createdID: String?
 
@@ -183,7 +188,16 @@ public final class EntryEditorModel {
         draft.userName = (try? editor.vault.databaseSettings().defaultUserName) ?? ""
         self.init(entryID: "", draft: draft)
         self.editor = editor
+        customIcons = Self.usableIcons(editor.vault)
         destination = group
+    }
+
+    /// `group`, or the root when it was deleted since the form opened: an entry must not
+    /// go into the recycle bin unseen, nor be refused for good.
+    private static func openGroup(_ group: String, vault: Vault) throws -> String {
+        let groups = try vault.groups()
+        if groups.contains(where: { $0.id == group && !$0.isRecycleBin && !$0.inRecycleBin }) { return group }
+        return groups.first { $0.parentId == nil }?.id ?? group
     }
 
     /// A draft over fixed values (previews, snapshots). Saving only closes it.
@@ -265,7 +279,8 @@ public final class EntryEditorModel {
     }
 
     public private(set) var importingFiles = false
-    public var canSave: Bool { !isClosed && !importingFiles && isValid }
+    /// A new entry that nobody has filled in is nothing to save.
+    public var canSave: Bool { !isClosed && !importingFiles && isValid && (!isNew || isDirty) }
 
     // MARK: Custom fields
 
@@ -310,7 +325,7 @@ public final class EntryEditorModel {
     /// Whether the database would store a field of this name protected.
     func defaultProtection(for name: String) -> Bool {
         guard !name.isEmpty else { return false }
-        if let vault = editor?.vault, let protect = try? vault.shouldProtect(id: entryID, field: name) {
+        if let vault = editor?.vault, let protect = try? vault.shouldProtect(id: destination ?? entryID, field: name) {
             return protect
         }
         return false
@@ -491,7 +506,9 @@ public final class EntryEditorModel {
         if let destination, let editor {
             guard isDirty, !edits.isEmpty else { return false }
             do {
-                guard let id = try editor.apply(.addEntry(groupId: destination)).createdId
+                let group = try Self.openGroup(destination, vault: editor.vault)
+                let added = try editor.apply(.addEntry(groupId: group))
+                guard let id = added.createdId
                 else { failed = true; return false }
                 // Both commands run synchronously on the main actor. Roll back
                 // the insertion if the core refuses a field or attachment.
@@ -501,7 +518,10 @@ public final class EntryEditorModel {
                     try editor.undo()
                     throw error
                 }
+                // One step for Undo, which would else leave the entry behind, empty.
+                editor.joinUndo(2, from: added.revision - 1)
                 createdID = id
+                self.destination = group
             } catch {
                 failed = true
                 return false

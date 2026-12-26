@@ -42,6 +42,7 @@ final class PhoneTests: XCTestCase {
         let attributes = info?["NSExtensionAttributes"] as? [String: Any]
         let capabilities = attributes?["ASCredentialProviderExtensionCapabilities"] as? [String: Any]
         XCTAssertEqual(capabilities?["ProvidesPasskeys"] as? Bool, true)
+        XCTAssertEqual(capabilities?["SupportsSavePasswordCredentials"] as? Bool, true)
         XCTAssertNotNil(app.infoDictionary?["NSCameraUsageDescription"])
     }
 
@@ -234,6 +235,62 @@ final class PhoneTests: XCTestCase {
             XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
             XCTAssertTrue(index.read().items.isEmpty)
             XCTAssertFalse(index.read().enabled)
+        }
+    }
+
+    /// D43: a copy is for another app, so the lock that leaving brings must not take it.
+    func testACopyOutlivesLeavingTheAppButNotALockInside() async throws {
+        try await exercise { phone, _, _ in
+            let board = UIPasteboard.general
+            defer { board.items = [] }
+            phone.app.clipboard.copy(secret: "leaving", clearAfter: .seconds(2))
+            phone.lock(leaving: true)
+            XCTAssertEqual(board.string, "leaving")
+            // The system takes it at its time, without the app.
+            try await Task.sleep(for: .seconds(4))
+            XCTAssertFalse(board.hasStrings)
+
+            phone.app.clipboard.copy(secret: "inside", clearAfter: .seconds(60))
+            phone.lock()
+            XCTAssertFalse(board.hasStrings)
+        }
+    }
+
+    func testAutoFillSavesALoginAndFillsIt() async throws {
+        try await exercise { phone, _, store in
+            let local = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".kdbx")
+            try FileManager.default.copyItem(at: fixture(fast), to: local)
+            defer { try? FileManager.default.removeItem(at: local) }
+            let index = PhoneAutoFillIndex(account: UUID().uuidString)
+            defer { index.clear() }
+            phone.open(local)
+            let recent = try XCTUnwrap(phone.app.recents.items.first)
+            phone.close()
+            XCTAssertTrue(index.publish(phone.app.recents, settings: phone.app.settings))
+            let backups = try BackupStore.standard()
+            defer { try? FileManager.default.removeItem(at: backups.root.appending(path: recent.id.uuidString)) }
+
+            var saved = false
+            let maker = AutoFillModel(index: index.read(), quickUnlock: store)
+            maker.onComplete = { if case .passwordSaved = $0 { saved = true } }
+            maker.beginPasswordSaving(PasswordSaveRequest(
+                site: AutoFillService(identifier: "https://shop.example/join", isURL: true),
+                userName: "erin", password: "made-up-pw"))
+            maker.unlockForm.password = "demopass"
+            await maker.unlock()
+            await maker.saveLogin()
+            XCTAssertNil(maker.failure)
+            XCTAssertTrue(saved)
+
+            var filled: AutoFillResult?
+            let user = AutoFillModel(index: index.read(), quickUnlock: store)
+            user.onComplete = { filled = $0 }
+            user.begin(mode: .password, services: [AutoFillService(identifier: "shop.example", isURL: false)])
+            user.unlockForm.password = "demopass"
+            await user.unlock()
+            XCTAssertEqual(user.suggested.count, 1)
+            XCTAssertTrue(user.chooseFirst())
+            XCTAssertEqual(filled, .password(user: "erin", password: "made-up-pw"))
         }
     }
 

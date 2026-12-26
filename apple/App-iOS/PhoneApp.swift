@@ -139,7 +139,7 @@ struct PhoneRoot: View {
         .onChange(of: phase) { _, phase in
             if phase == .background {
                 pendingQuickUnlock = true
-                phone.lock()
+                phone.lock(leaving: true)
             } else if phase == .active {
                 offerIfReady()
             }
@@ -323,7 +323,7 @@ struct PhoneGenerator: View {
         NavigationStack {
             GeneratorView(model: model)
                 .safeAreaInset(edge: .bottom) {
-                    Text("Leaving the app clears a copied password. To use one in another app, save it in an entry and fill it with AutoFill.")
+                    Text("A copied password stays on the clipboard for the time set in Settings. Save it in an entry as well, so you do not lose it.")
                         .font(.footnote).foregroundStyle(.secondary)
                         .padding(.horizontal, 20)
                         .padding(.vertical, 8)
@@ -351,7 +351,7 @@ private struct PhoneSettings: View {
                 } header: {
                     Text("Locking")
                 } footer: {
-                    Text("Leaving the app always locks and clears a copied password.")
+                    Text("Leaving the app always locks. A copied password stays until its time is up, so you can paste it.")
                 }
                 Section {
                     Stepper("Keep \(settings.backupCount) per database", value: $settings.backupCount, in: 1...100)

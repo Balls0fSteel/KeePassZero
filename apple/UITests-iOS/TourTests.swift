@@ -51,15 +51,21 @@ final class TourTests: XCTestCase {
         item.tap()
         let field = app.secureTextFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6))
+        // Ready for typing without a tap, also after a wrong password.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "the password field has the focus")
         shot("04-unlock")
-        field.tap()
-        field.typeText("wrong\n")
-        Thread.sleep(forTimeInterval: 2)
+        app.typeText("wrong\n")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Wrong password'")).firstMatch
+            .waitForExistence(timeout: 8))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "and has it again after an error")
+        Thread.sleep(forTimeInterval: 1)
         shot("05-unlock-wrong")
-        field.tap()
-        field.typeText("demo")
+        app.typeText("demo")
         app.buttons["Unlock"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Lock"].waitForExistence(timeout: 10))
+        // The app goes on where the last tour ended.
+        if app.navigationBars["Entry"].exists { back() }
         shot("06-library")
         if tapIfThere(any("All Entries")) { shot("07-groups"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
         if tapIfThere(app.buttons["Database Options"].firstMatch) {

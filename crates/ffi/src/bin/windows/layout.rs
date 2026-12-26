@@ -257,6 +257,11 @@ impl Window {
             };
             let panes = Rc::new(Panes::new(root, view, [groups, entries, recent], ids, png));
             panes.attach();
+            // Both can show what is typed.
+            guard_copy(pass.0);
+            if let Some((_, password)) = fields.get(3) {
+                guard_copy(password.0);
+            }
             let window = Self {
                 icon,
                 root,
@@ -335,6 +340,7 @@ impl Window {
                 stored_fields: Vec::new(),
                 stored_tags: Vec::new(),
                 detail_entry: RefCell::default(),
+                shown_files: RefCell::default(),
                 head: Cell::new(Head::None),
                 expires_label,
                 expires,
@@ -547,10 +553,9 @@ impl Window {
                     How::Search => theme::place_edit(control.0, &frame, px(22), 0),
                 }
                 ShowWindow(control.0, SW_SHOWNA);
-                // Lines are shortened to the width, so what was drawn for another one is stale.
-                if how == How::Plain {
-                    InvalidateRect(control.0, std::ptr::null(), 0);
-                }
+                // Lines are shortened to the width, so what was drawn for another one is stale. And
+                // Windows moves the pixels of a control along, with those of a neighbour in them.
+                InvalidateRect(control.0, std::ptr::null(), 0);
             }
             InvalidateRect(self.root, std::ptr::null(), 0);
         }

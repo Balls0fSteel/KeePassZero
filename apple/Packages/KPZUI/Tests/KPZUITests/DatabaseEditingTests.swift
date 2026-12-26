@@ -120,25 +120,45 @@ private func reopen(_ url: URL, password: String = fastPassword) throws -> Vault
 }
 
 @MainActor
-@Test func newEntryOpensTheEditorAndDeleteGoesToTheBinThenAway() async throws {
+@Test func aNewEntryIsAddedWhenItIsSavedAndDeleteGoesToTheBinThenAway() async throws {
     let t = TestApp()
     let (session, actions, url) = try await editing(t)
     let library = actions.library
     library.selection = .smart(.oneTimeCodes)  // a list the new entry would not be in
-    let id = try #require(actions.newEntry())
-    #expect(library.editingEntryID == id)
-    #expect(library.selection == .group(try #require(actions.rootGroupID)))
+    let editor = try #require(session.editor)
+    let root = try #require(actions.rootGroupID)
+    actions.newEntry()
+    #expect(library.newEntryGroupID == root)
+    let before = try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count
+    var made: [String] = []
+    let windows = library.entryWindows
+    // Cancelled: nothing stays behind.
+    let cancelled = try #require(windows.newEntry(in: root, editor: editor) { id, _ in made.append(id) })
+    #expect(cancelled.model.isNew && !cancelled.model.canSave)
+    // Asked for again: the same empty window. A filled one gets company.
+    #expect(windows.newEntry(in: root, editor: editor) { id, _ in made.append(id) } === cancelled)
+    cancelled.model.draft.title = "Not Kept"
+    let window = try #require(windows.newEntry(in: root, editor: editor) { id, _ in made.append(id) })
+    #expect(window !== cancelled && windows.unsaved.count == 1)
+    cancelled.window.close()
+    #expect(made.isEmpty)
+    #expect(try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count == before)
+    window.model.draft.title = "Made"
+    #expect(window.save())
+    let id = try #require(made.first)
+    actions.showNewEntry(id, in: root)
+    #expect(library.selection == .group(root))
     #expect(await waitFor { library.selectedEntryID == id ? true : nil } == true)
+    #expect(library.entryToShow == id)
 
     actions.deleteSelectedEntry()
     if let pending = actions.ui.confirmation {
         // A database without a recycle bin asks first.
-        #expect(pending == .deleteEntry(id: id, title: ""))
+        #expect(pending == .deleteEntry(id: id, title: "Made"))
         actions.confirm(pending)
     }
     #expect(library.editingEntryID == nil)
     library.selection = .smart(.recycleBin)
-    let editor = try #require(session.editor)
     if (try editor.vault.info().recycleBinEnabled) {
         #expect(await waitFor { library.visibleEntries.contains { $0.id == id } ? true : nil } == true)
         #expect(actions.hasRecycleBin)
@@ -315,4 +335,39 @@ private func reopen(_ url: URL, password: String = fastPassword) throws -> Vault
     #expect(CommandRouting.undoRoute(textEditing: false, databaseCan: false) == .system)
     #expect(CommandRouting.deleteRoute(textEditing: true) == .text)
     #expect(CommandRouting.deleteRoute(textEditing: false) == .entry)
+}
+
+@MainActor
+@Test func aNewEntryOutlivesItsGroupAndIsOneUndo() async throws {
+    let t = TestApp()
+    let (session, actions, _) = try await editing(t)
+    let library = actions.library
+    let editor = try #require(session.editor)
+    let root = try #require(actions.rootGroupID)
+    let form = try DatabaseSettingsModel(editor: editor)
+    form.recycleBinEnabled = true
+    try editor.apply(.setDatabaseSettings(settings: form.databaseSettings))
+    let group = try #require(actions.newGroup())
+    var made: (id: String, group: String)?
+    let window = try #require(
+        library.entryWindows.newEntry(in: group, editor: editor) { made = ($0, $1) })
+    window.model.draft.title = "Late"
+    // The names that look secret start protected here as in any entry.
+    let field = window.model.addField()
+    window.model.setName("password", of: field)
+    #expect(window.model.draft.fields[0].isProtected)
+    // Deleted meanwhile: into the bin, where nobody would look for the new entry.
+    try editor.apply(.deleteGroup(groupId: group))
+    let before = try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count
+    #expect(window.save())
+    let entry = try #require(made)
+    #expect(entry.group == root)
+    #expect(try !editor.vault.entry(id: entry.id).inRecycleBin)
+    // One Undo takes the whole entry back, not only its text.
+    try editor.undo()
+    #expect(try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count == before)
+    #expect((try? editor.vault.entry(id: entry.id)) == nil)
+    try editor.redo()
+    #expect(try editor.vault.entry(id: entry.id).title == "Late")
+    session.lock()
 }

@@ -24,6 +24,8 @@
 				<true/>
 				<key>ShowsConfigurationUI</key>
 				<false/>
+				<key>SupportsSavePasswordCredentials</key>
+				<true/>
 			</dict>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>

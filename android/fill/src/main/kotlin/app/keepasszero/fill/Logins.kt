@@ -68,6 +68,17 @@ internal object Logins {
         }.map { row(vault, it) }
     }
 
+    /**
+     * Logins of the site that can take a passkey for [userName]: an entry holds one at most.
+     * Those with that user name come first.
+     */
+    fun withoutPasskey(vault: Vault, rpId: String, userName: String): List<Login> {
+        val free = summaries(vault, "", Wanted.PASSWORD).filter { !it.hasPasskey }.associateBy { it.id }
+        return vault.matchUrl("https://$rpId", MatchOptions()).mapNotNull { free[it.entryId] }
+            .map { row(vault, it) }
+            .sortedByDescending { userName.isNotEmpty() && it.userName.equals(userName, ignoreCase = true) }
+    }
+
     /** Entries found by the user's own search, by title. */
     fun search(vault: Vault, query: String, wanted: Wanted): List<Login> =
         summaries(vault, query, wanted).map { row(vault, it) }.sortedBy { it.title.lowercase() }

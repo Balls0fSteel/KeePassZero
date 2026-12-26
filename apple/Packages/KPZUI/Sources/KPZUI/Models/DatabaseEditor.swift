@@ -273,6 +273,14 @@ public final class DatabaseEditor {
         changed()
     }
 
+    /// The last `count` commands were one edit of the user: one Undo takes them all back.
+    /// Left apart when a browser changed the vault since revision `start`, before them.
+    func joinUndo(_ count: UInt32, from start: UInt64) {
+        guard currentRevision == start + UInt64(count) else { return }
+        try? vault.joinUndo(count: count)
+        undoState = (try? vault.undoState()) ?? undoState
+    }
+
     public func redo() throws {
         guard !isClosing, !discarded else { throw EditorError.closing }
         _ = try vault.redo()
@@ -723,6 +731,22 @@ public final class DatabaseEditor {
         } }
         if !kept { resumeAfterRefusedLock() }
         return kept
+    }
+
+    /// A Mac locking by itself may have entry windows with unsaved edits. Everything else is
+    /// in the file by now. The edits go into an encrypted recovery copy, offered after the next
+    /// unlock, and never into the file: nobody pressed Save. The lock goes on in any case, also
+    /// when a form is not valid or the copy cannot be written.
+    func keepDrafts(_ drafts: [EntryEditorModel]) async {
+        await serialized { [weak self] in
+            guard let self, !self.discarded else { return }
+            self.isClosing = false
+            let applied = drafts.filter { $0.save() }
+            self.beginClosing()
+            guard !applied.isEmpty else { return }
+            self.recoveryOnly = true
+            _ = await self.keepUnsaved()
+        }
     }
 
     // If even local storage failed, retry the checkpoint without ever

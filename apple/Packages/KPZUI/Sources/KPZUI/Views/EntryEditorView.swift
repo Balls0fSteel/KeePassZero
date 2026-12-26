@@ -48,8 +48,14 @@ public struct EntryEditorView: View {
         }
         .formStyle(.grouped)
         #if os(macOS)
-            // Else the keys go to the button that deletes the entry.
-            .task { titleFocused = true }
+            // Else the keys go to the button that deletes the entry. The window picks its first
+            // control when it becomes the key window, which can be after the task has run.
+            .defaultFocus($titleFocused, true)
+            .task {
+                titleFocused = true
+                try? await Task.sleep(for: .milliseconds(200))
+                if !titleFocused { titleFocused = true }
+            }
         #else
             .task { if model.isNew { titleFocused = true } }
         #endif
@@ -334,16 +340,18 @@ public struct EntryEditorView: View {
 
     private var bottomBar: some View {
         HStack {
-            Button(role: .destructive) {
-                if model.deletesPermanently {
-                    confirmDelete = true
-                } else if model.delete() != nil {
-                    close()
+            if !model.isNew {
+                Button(role: .destructive) {
+                    if model.deletesPermanently {
+                        confirmDelete = true
+                    } else if model.delete() != nil {
+                        close()
+                    }
+                } label: {
+                    Text(model.inRecycleBin ? L("Delete") : L("Move to Recycle Bin"))
                 }
-            } label: {
-                Text(model.inRecycleBin ? L("Delete") : L("Move to Recycle Bin"))
+                .fixedSize()
             }
-            .fixedSize()
             if model.failed {
                 Label(L("The entry could not be saved."), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)

@@ -40,8 +40,10 @@ follows from it.
 ## State
 
 - [x] Core: `entry_badge`
-- [ ] Windows
-- [ ] Mac and iPhone
-- [ ] Linux and the terminal app
-- [ ] Android
-- [ ] Second outside review of the new screens
+- [x] Windows
+- [x] Mac and iPhone
+- [x] Linux and the terminal app
+- [x] Android
+- [x] Second outside review of the new screens
+
+Finished 2026-12-26. The second review had no severe finding left; what it named and we left for later is in the [backlog](../../BACKLOG.md).

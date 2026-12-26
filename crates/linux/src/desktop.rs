@@ -370,7 +370,7 @@ impl Desktop {
     /// Pick a database to open, or with `row` the key file for the unlock form.
     fn choose(self: &Rc<Self>, row: Option<&gtk::Box>) {
         let Some(row) = row.map(|r| r.downgrade()) else {
-            self.lock();
+            // The open database stays open until there is another file: Cancel changes nothing.
             let kind = Some(("KeePass databases", "kdbx"));
             self.pick("Open KeePass Database", None, kind, |ui, path| ui.open(path));
             return;
@@ -459,7 +459,8 @@ impl Desktop {
         page.set_margin_start(24);
         page.set_margin_end(24);
         look::clamp(&page, 340);
-        let menu = library::start_menu();
+        let recover = self.recover_text();
+        let menu = library::start_menu(&recover);
         match &path {
             Some(path) => {
                 win.set_title(Some(&if self.recovery_path(path) {
@@ -486,7 +487,7 @@ impl Desktop {
         messages.append(&notice);
         let password = path.map(|path| self.unlock_form(&page, path, &messages));
         if password.is_none() {
-            self.start_page(&page, &messages);
+            self.start_page(&page, &messages, &recover);
         }
         if let Some(text) = self.late.take() {
             self.report(text);
@@ -497,7 +498,7 @@ impl Desktop {
         }
     }
 
-    fn start_page(self: &Rc<Self>, page: &gtk::Box, messages: &gtk::Box) {
+    fn start_page(self: &Rc<Self>, page: &gtk::Box, messages: &gtk::Box, recover: &str) {
         page.append(&look::app_icon(104));
         let title = look::centred("KeePassZero", "title-1");
         title.set_margin_top(10);
@@ -517,7 +518,7 @@ impl Desktop {
         messages.set_margin_top(12);
         page.append(messages);
         self.recent_files(page);
-        let recover = action_button("Recover a Backup…", "win.recover");
+        let recover = action_button(recover, "win.recover");
         recover.add_css_class("flat");
         recover.set_halign(gtk::Align::Center);
         recover.set_margin_top(16);

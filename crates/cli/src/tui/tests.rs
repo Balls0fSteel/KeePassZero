@@ -58,6 +58,14 @@ fn a_terminal_without_colours_still_shows_the_choice() {
         }
     }
     // Every line of the help page can be reached.
+    // At any width: the last lines of the page show at the end of the scrolling.
+    a.page = Page::Help;
+    for width in 28..160 {
+        a.scroll = usize::MAX;
+        let end = view::draw_with(&a, width, 24, true);
+        a.scroll = view::help_length(width) - 1;
+        assert!(*view::draw_with(&a, width, 24, true) == *end, "{width}");
+    }
     assert!(view::help_length(28) > view::help_length(80) && view::help_length(80) > view::help_length(120));
 }
 

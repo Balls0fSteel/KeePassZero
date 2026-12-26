@@ -57,7 +57,13 @@ final class LaunchTests: XCTestCase {
         picker.lifetime = .keepAlways
         add(picker)
         XCTAssertEqual(Self.keysLeftBehind(), 1, "the file waits for its place, and no older one is left")
-        app.navigationBars.containing(.button, identifier: "DOCPicker.actionButton").buttons["Cancel"].tap()
+        // Inside a folder, where the file window opens after an earlier run, Cancel is in no bar.
+        let bar = app.navigationBars.containing(.button, identifier: "DOCPicker.actionButton")
+        let cancel = bar.buttons["Cancel"]
+        for _ in 0..<4 where !cancel.waitForExistence(timeout: 2) {
+            bar.buttons["BackButton"].firstMatch.tap()
+        }
+        cancel.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
         XCTAssertEqual(Self.keysLeftBehind(), 0, "a cancelled key file is not left behind")
         XCTAssertFalse(saved.exists)

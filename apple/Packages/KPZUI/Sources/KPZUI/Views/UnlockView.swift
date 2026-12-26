@@ -56,14 +56,11 @@ public struct UnlockView: View {
         // The field with the text is another view than the one with the dots.
         .onChange(of: showPassword) { passwordFocused = true }
         .onChange(of: form.isBusy) { _, busy in
-            if busy { showPassword = false } else if form.failure != nil { passwordFocused = true }
+            if busy { showPassword = false } else if form.failure != nil { Task { await focusPassword() } }
         }
         .task {
             guard !form.canQuickUnlock else { return }
-            passwordFocused = true
-            // A window that has just opened gives the focus away once more.
-            try? await Task.sleep(for: .milliseconds(150))
-            if !passwordFocused { passwordFocused = true }
+            await focusPassword()
         }
         .alert(
             Text(L("Unlock with an unusual key derivation?")),
@@ -117,6 +114,22 @@ public struct UnlockView: View {
         .frame(minHeight: 52)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
         #endif
+    }
+
+    /// A window that has just opened gives the focus away once more. On the iPhone a field that is
+    /// still coming in, or was off until now, does not take it at all.
+    private func focusPassword() async {
+        #if os(iOS)
+            let pauses = [50, 250, 400, 600]
+        #else
+            let pauses = [0, 150]
+        #endif
+        for pause in pauses {
+            try? await Task.sleep(for: .milliseconds(pause))
+            // Once it has the focus, where that goes next is up to the user.
+            guard !Task.isCancelled, !session.unlockForm.isBusy, !isPickingKeyFile, !passwordFocused else { return }
+            passwordFocused = true
+        }
     }
 
     /// The wide button; while the key is derived, what happens and Cancel in the same room.

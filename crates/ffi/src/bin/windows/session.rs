@@ -60,7 +60,8 @@ pub fn unlock_error(error: &VaultError) -> &'static str {
         VaultError::Unsupported => {
             "A KDBX 3.1 database cannot use a hardware key. Unlock it without one, or upgrade it first."
         }
-        _ => "Cannot unlock. Check the password, key file, hardware key and slot, and the database.",
+        VaultError::WrongKey => "Cannot unlock. Check the password, key file, hardware key and slot.",
+        _ => kpz_ffi::desktop::keys::unlock_error(error, false),
     }
 }
 
@@ -78,12 +79,13 @@ fn unlock(
     if token.is_cancelled() {
         return Err("Cancelled.");
     }
+    let has_key_file = key_file.is_some();
     let credentials = Credentials { password, key_file };
     let vault = match hardware {
         Some(device) => Vault::open_with_hardware_key(bytes, credentials, device, Some(token))
             .map_err(|e| unlock_error(&e))?,
         None => Vault::open(bytes, credentials, Some(token))
-            .map_err(|_| "Cannot unlock. Check the password, key file and database.")?,
+            .map_err(|e| kpz_ffi::desktop::keys::unlock_error(&e, has_key_file))?,
     };
     Ok(Opened { vault, identity })
 }

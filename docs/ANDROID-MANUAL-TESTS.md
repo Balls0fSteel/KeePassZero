@@ -50,6 +50,8 @@ What the emulators cover is in [android.md](work/android.md).
   phone no longer offers it, and the entry's history still has it.
 - [ ] Fill a user name, password and one-time code in a browser and in an app, with the
   database locked and unlocked. Save a new login from a browser.
+- [ ] In an app without a linked entry, choose **Search in KeePassZero**, tick the box, pick an entry. Next time it is
+  offered at once.
 
 ## Locking and screen
 
@@ -57,4 +59,6 @@ What the emulators cover is in [android.md](work/android.md).
   the phone: the app asks for the password again.
 - [ ] Switch the screen off and on: the database is locked. A copied password is gone from the
   clipboard after 30 seconds, also when the app is in the background.
+- [ ] Change a password in the entry form, leave for another app until the database locks, come back and unlock.
+  The app asks whether to save the edit; the file has it only after a yes.
 - [ ] TalkBack reads every button, and says the title of an entry without its letter tile. Largest text, dark theme and rotation keep everything usable.

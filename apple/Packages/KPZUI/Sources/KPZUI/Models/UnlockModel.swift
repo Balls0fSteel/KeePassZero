@@ -38,7 +38,12 @@ public final class UnlockModel {
     /// True while the hardware key is being asked (the user may need to touch it).
     public internal(set) var isWaitingForKey = false
 
-    public init(hardwareKeys: HardwareKeyService? = nil) {
+    /// The form lets the user choose a key file (and a hardware key on the Mac). AutoFill's does
+    /// not: it uses the key file remembered in the app.
+    private let choosesKeys: Bool
+
+    public init(hardwareKeys: HardwareKeyService? = nil, choosesKeys: Bool = true) {
+        self.choosesKeys = choosesKeys
         hardwareKey = HardwareKeyChoice(service: hardwareKeys)
     }
 
@@ -60,7 +65,18 @@ public final class UnlockModel {
     /// Shows `failure` (nil clears the message).
     func show(_ failure: UnlockFailure?) {
         self.failure = failure
-        errorMessage = failure?.message
+        // Most databases have no key file: name one only when it was part of the attempt.
+        guard failure == .wrongKey, choosesKeys, keyFileURL == nil, !hardwareKey.isOn else {
+            errorMessage = failure?.message
+            return
+        }
+        #if os(macOS)
+            errorMessage = String(
+                localized: "Wrong password. If this database needs a key file or a hardware key, choose it below.", bundle: .module)
+        #else
+            errorMessage = String(
+                localized: "Wrong password. If this database needs a key file, choose it below.", bundle: .module)
+        #endif
     }
 
     /// Cancels a running unlock.

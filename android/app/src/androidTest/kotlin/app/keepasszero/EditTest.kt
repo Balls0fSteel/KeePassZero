@@ -5,11 +5,15 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import app.keepasszero.core.Core
 import app.keepasszero.core.SaveState
+import app.keepasszero.core.SessionState
 import app.keepasszero.ffi.CipherKind
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.ffi.KdfSettings
 import app.keepasszero.ffi.SearchOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -57,6 +61,55 @@ class EditTest {
         find(By.text(text(R.string.version_restored)))
         waitSaved()
         inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    @Test
+    fun anAddressOfAnAppNamesTheApp() = with(phone) {
+        open(simple { v, root -> v.addEntry(root, mapOf("Title" to "Shop", "URL" to "androidapp://com.example.shop")) }, "pw")
+        openEntry("Shop")
+        find(By.text("com.example.shop"))
+        find(By.text(text(R.string.app)))
+        assertFalse(has(By.textContains("androidapp"), 500))
+    }
+
+    /** Save was tapped, but something else held the file: the edit was in nothing yet. */
+    @Test
+    fun aSaveThatALockOvertakesIsOfferedAfterUnlocking() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "second one")
+        val session = (Core.sessions.state.value as SessionState.Open).session
+        CoroutineScope(Dispatchers.IO).launch { session.edit { Thread.sleep(2_500); emptyList() } }
+        Thread.sleep(300)
+        tap(R.string.save)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { Core.sessions.lock() }
+        find(By.text(text(R.string.edit_waits)))
+        unlock("pw")
+        find(By.text(text(R.string.edit_waits_title)), Phone.LONG)
+        tap(R.string.edit_waits_save)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("second one", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    @Test
+    fun anEditCutOffByALockIsOfferedAfterUnlocking() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "second one")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { Core.sessions.lock() }
+        find(By.text(text(R.string.edit_waits)))
+        unlock("pw")
+        find(By.text(text(R.string.edit_waits_title)), Phone.LONG)
+        inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+        tap(R.string.edit_waits_save)
+        val end = System.currentTimeMillis() + Phone.LONG
+        while (session().hasDraft && System.currentTimeMillis() < end) Thread.sleep(50)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("second one", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
     }
 
     @Test

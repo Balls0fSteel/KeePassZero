@@ -637,3 +637,45 @@ Most entries carry KeePass's default key icon, so a list was a column of equal k
 - **An icon the user chose wins:** a custom image as it is, a standard icon in the tile's colours.
 - **The colours are fixed.** People learn them, so a new version must not reshuffle them. Each pair has a contrast of at least 4.5 to 1.
 - **Colour says nothing by itself.** The title is always beside it.
+
+## D43 · Work in progress survives a lock, and a copy survives leaving the phone app
+
+Changes the clipboard part of D12 for the iPhone. Locking stays as strict as before.
+
+- **iPhone: a copy outlives leaving the app.** Leaving locks at once, and the lock used to clear the clipboard, so a copied password could never
+  reach the app it was copied for. Now the system removes it when its time is up (30 seconds unless changed), also while our app does not run. It stays
+  on this device. With clearing set to **Never** it stays, as the setting says. A lock inside the app (idle time, the Lock button) still clears it.
+- **iPhone: saving logins** typed in apps and on web pages, from iOS 26.2 through the system's own question. The user unlocks, sees where the login goes, and
+  confirms. An entry with the same site and user name is proposed for an update; its old password goes to the history. The address keeps
+  scheme and host only, since a page's path can carry a token. The system hears of success once the file holds the login. macOS has no such request.
+- **Mac: a lock by itself keeps the edits of open entry windows** in an encrypted recovery copy, offered after the next unlock. They never go
+  into the file unasked. A form that is not valid, or a copy that cannot be written, does not hold the lock up: those edits are lost, as all were before.
+- **Android does the same** for its one form. People make a password there, go to the site, and are away for longer than the minute after
+  which the app locks. After the unlock the app asks whether to save the edit. It is merged like a version of the file. When the same entry changed elsewhere
+  meanwhile, the edit wins as the newer one and the other version is in the history. The question says so.
+- **Android: an entry picked by hand can be remembered** for that app or site. A box above the list of other entries adds the address to the picked
+  entry. It is off until ticked, and not there for a page in an app we do not know as a browser. An app gets an `androidapp://` address, as a saved login does.
+
+## D44 · Browser questions: only when there is something to give, and once per site if the user likes
+
+Changes the "asks every time" of D16 and D24 for Mac, Windows and Linux.
+
+The extension asks for logins on every page with a form, so the app came to the front again and again, also for sites it knew nothing about.
+People who are asked all the time stop reading the question.
+
+- **No login, no question.** The extension hears "none". It can tell that way which sites have a login, and nothing more about it.
+- **Allow until locked** is a third answer for fills and one-time codes: this browser, this site, this kind of request, and the entries that
+  match now. A new match asks again. The answer is kept in memory and goes with the lock. **Deny** stays the default, and a save always asks.
+- **No "always".** An answer stored in the database would outlive the reason for it, and travel to other devices.
+- **`www.example.com` and `example.com` are one site.** Whoever holds the domain holds both. Other subdomains stay apart.
+
+## D45 · One account, one entry: a new passkey joins the login
+
+On the phones and the Mac a new passkey always made a new entry, so an account ended up as two.
+
+- **The site's login with the same user name is proposed** for a new passkey, and **A new entry** stays a choice. Another login of the site can be
+  picked, since sites often show a different name for an account. An entry that already holds a passkey is never offered: it can hold one.
+- **The entry keeps its fields,** and its earlier state goes to the history.
+- **When the site is told that saving failed,** the new passkey is taken out again. An entry that was there before is never deleted for it.
+  When the database locks or the system closes the sheet during that save, the passkey can stay without the site knowing it. The user removes it from
+  the entry; until then a new one for the site gets an entry of its own.

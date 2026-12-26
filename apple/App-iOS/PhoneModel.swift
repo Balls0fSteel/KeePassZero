@@ -22,12 +22,20 @@ final class PhoneClipboard: ClipboardService {
         board.setItems([[UTType.utf8PlainText.identifier: secret, "org.nspasteboard.ConcealedType": Data()]],
                        options: options)
         owned = board.changeCount
-        // Without a time it goes at the next lock, which leaving the app brings.
         guard let clearAfter else { return }
         timer = Task { [weak self] in
             do { try await Task.sleep(for: clearAfter) } catch { return }
             self?.clearIfOurs()
         }
+    }
+
+    /// The app goes to the background, usually to paste this copy elsewhere (D43): the lock
+    /// that follows leaves it alone, and the system removes it when its time is up. Without a
+    /// time the user asked to keep it.
+    func leaveToSystem() {
+        timer?.cancel()
+        timer = nil
+        owned = nil
     }
 
     func clearIfOurs() {
@@ -190,11 +198,13 @@ final class PhoneModel {
         app.settings.idleLockAfter.map { idle >= $0 } ?? false
     }
 
-    func lock(closeAfter: Bool = false) {
+    /// `leaving`: the app goes to the background, so a copy stays for the app it is meant for.
+    func lock(closeAfter: Bool = false, leaving: Bool = false) {
         authentication?.invalidate()
         authentication = nil
         // Also without a database: the generator shows and copies passwords then, too.
         generator = nil
+        if leaving { (app.clipboard as? PhoneClipboard)?.leaveToSystem() }
         app.clipboard.clearIfOurs()
         // The picker goes with the library, but perhaps only once the app is in front again.
         PhoneExport.clearFromDatabase()

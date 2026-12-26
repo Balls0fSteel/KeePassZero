@@ -30,7 +30,7 @@ use super::form;
 use super::modal;
 use kpz_ffi::desktop::browser_gate::{self as rules, Candidate, Gate};
 use kpz_ffi::desktop::browser_manifest::{self as manifest, Browser, Registration};
-use kpz_ffi::{BrowserConsentKind, Vault};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io;
@@ -549,7 +549,10 @@ pub enum Ask {
 pub enum Answer {
     /// Pair under this name.
     Pair(String),
+    /// This request only.
     Allow,
+    /// This kind of request from this browser and site, until the database locks (D44).
+    AllowUntilLocked,
     Deny,
 }
 
@@ -601,7 +604,11 @@ pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Nex
                 association,
             };
             let answer = present(owner, &ask, &|| !gate.is_open() || abort());
-            let _ = reply.send(answer == Answer::Allow);
+            let _ = reply.send(match answer {
+                Answer::Allow => BrowserConsent::Once,
+                Answer::AllowUntilLocked => BrowserConsent::UntilLocked,
+                Answer::Pair(_) | Answer::Deny => BrowserConsent::Deny,
+            });
             Next::Nothing
         }
         BrowserEvent::SaveNeeded { .. } => Next::Save,
@@ -666,6 +673,7 @@ pub fn describe(ask: &Ask) -> (&'static str, String) {
 
 const ALLOW: u16 = 2001;
 const NAME: u16 = 2002;
+const UNTIL_LOCKED: u16 = 2003;
 const TIMER: usize = 1;
 const COLUMNS: usize = 56;
 
@@ -675,6 +683,7 @@ struct Ctx<'a> {
     pairing: bool,
     name: &'a str,
     allowed: Cell<bool>,
+    lasting: Cell<bool>,
     out: std::cell::RefCell<String>,
 }
 
@@ -721,8 +730,19 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             ALLOW,
             [width - 112, button_y, 50, 14],
-            if pairing { "Pair" } else { "Allow" },
+            if pairing { "Pair" } else { "Allow once" },
         );
+        // A change is confirmed every time.
+        if matches!(ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save) {
+            t.item(
+                0x0080,
+                BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                UNTIL_LOCKED,
+                [width - 204, button_y, 86, 14],
+                "Allow until locked",
+            );
+            count += 1;
+        }
         // Deny is the default button and has the focus: Enter and Escape both refuse.
         t.item(
             0x0080,
@@ -739,6 +759,7 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
         pairing,
         name: &name,
         allowed: Cell::new(false),
+        lasting: Cell::new(false),
         out: std::cell::RefCell::new(String::new()),
     };
     let aligned = template.aligned();
@@ -757,6 +778,8 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
         Answer::Deny
     } else if pairing {
         Answer::Pair(ctx.out.take())
+    } else if ctx.lasting.get() {
+        Answer::AllowUntilLocked
     } else {
         Answer::Allow
     }
@@ -803,8 +826,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_COMMAND => {
             let id = (wp & 0xffff) as u16;
-            if id == ALLOW {
+            if id == ALLOW || id == UNTIL_LOCKED {
                 if let Some(c) = ctx(hwnd) {
+                    c.lasting.set(id == UNTIL_LOCKED);
                     if c.pairing {
                         // SAFETY: reads the name box of this dialog.
                         let typed = unsafe {
@@ -904,8 +928,10 @@ const OTHER_WARNING: &str = "Another program is registered for this browser, mos
      KeePassXC's settings.\n\nReplace it?";
 
 /// The Browser integration dialog: install or remove the registration per browser, and say
-/// what is registered now. Repeats until Cancel.
-pub fn integrate(owner: HWND) {
+/// what is registered now. Repeats until Cancel. `vault` is the open database, whose pairings
+/// can be revoked here; the window saves it like after any browser change.
+/// `saving`: the database is being saved, and its pairings stay as they are until that is done.
+pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
     if super::edition::packaged() {
         message(owner, super::edition::BROWSER_UNAVAILABLE);
         return;
@@ -935,7 +961,30 @@ pub fn integrate(owner: HWND) {
                 "\n\nkeepasszero-proxy.exe is missing next to this program: Install is not possible.",
             );
         }
-        note.push_str("\n\nApply runs the action for the chosen browser. Cancel closes this window.");
+        let paired = vault
+            .and_then(|v| v.browser_associations().ok())
+            .unwrap_or_default();
+        if vault.is_some() {
+            note.push_str("\n\nPaired with the open database: ");
+            note.push_str(&if paired.is_empty() {
+                "no browser".into()
+            } else {
+                paired.join(", ")
+            });
+            if saving && !paired.is_empty() {
+                note.push_str(
+                    "\nThe database is being saved. Open this window again after that to revoke a pairing.",
+                );
+            }
+        }
+        note.push_str("\n\nApply runs the action, for the chosen browser where it needs one. Cancel closes this window.");
+        let mut actions = vec!["Install".to_owned(), "Remove".to_owned()];
+        actions.extend(
+            paired
+                .iter()
+                .filter(|_| !saving)
+                .map(|name| format!("Revoke the pairing “{name}”")),
+        );
         let items = vec![
             form::Item::Note(note),
             form::Item::Combo {
@@ -945,7 +994,7 @@ pub fn integrate(owner: HWND) {
             },
             form::Item::Combo {
                 label: "Action".into(),
-                items: vec!["Install".into(), "Remove".into()],
+                items: actions,
                 selected: 0,
             },
         ];
@@ -955,6 +1004,18 @@ pub fn integrate(owner: HWND) {
         let Some(browser) = Browser::ALL.get(answers.choice(1)).copied() else {
             return;
         };
+        if let (Some(vault), Some(name)) = (
+            vault,
+            answers.choice(2).checked_sub(2).and_then(|i| paired.get(i)),
+        ) {
+            if ask_yes_no(
+                owner,
+                &format!("“{name}” can no longer use this database until you pair it again.\n\nRevoke it?"),
+            ) {
+                message(owner, revoke(vault, name));
+            }
+            continue;
+        }
         let action = if answers.choice(2) == 1 {
             Action::Remove
         } else {
@@ -964,6 +1025,21 @@ pub fn integrate(owner: HWND) {
             ask_yes_no(owner, OTHER_WARNING)
         });
         message(owner, result.unwrap_or_else(|e| e));
+    }
+}
+
+fn revoke(vault: &Arc<Vault>, name: &str) -> &'static str {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return "The pairing could not be revoked: check the clock of this PC.";
+    };
+    let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
+    match vault.revoke_browser_association(name.to_owned(), now) {
+        Ok(_) if vault.info().is_ok_and(|i| i.needs_upgrade) => {
+            "Revoked until the database is locked. This older file has to be upgraded to KDBX 4 to keep it: \
+             edit an entry to save."
+        }
+        Ok(_) => "Revoked.",
+        Err(_) => "The pairing could not be revoked.",
     }
 }
 
@@ -1209,6 +1285,19 @@ mod tests {
     }
 
     #[test]
+    fn a_revoked_pairing_is_gone_and_waits_to_be_saved() {
+        let mut link = Link::new(Hub::new());
+        let v = vault();
+        v.set_database_custom_data("KPXC_BROWSER_laptop", Some("k"), NOW)
+            .unwrap();
+        link.attach(&v);
+        assert_eq!(v.browser_associations().unwrap(), ["laptop"]);
+        assert_eq!(revoke(&v, "laptop"), "Revoked.");
+        assert!(v.browser_associations().unwrap().is_empty());
+        assert!(link.is_dirty(Some(&v)) && link.needs_flush(&v));
+    }
+
+    #[test]
     fn dirty_is_read_from_the_live_revision_and_a_snapshot_covers_what_it_held() {
         let hub = Hub::new();
         let mut link = Link::new(hub.clone());
@@ -1362,15 +1451,16 @@ mod tests {
         let gb = b.gate().unwrap();
         let (rtx_a, rrx_a) = mpsc::channel();
         let (rtx_b, rrx_b) = mpsc::channel();
-        let consent = |gate: &Arc<Gate>, vault: &Arc<Vault>, reply: Sender<bool>| BrowserEvent::Consent {
-            database: vault.clone(),
-            gate: gate.clone(),
-            asked_by: "t".into(),
-            kind: BrowserConsentKind::Fill,
-            site: "https://example.com".into(),
-            association: "x".into(),
-            reply,
-        };
+        let consent =
+            |gate: &Arc<Gate>, vault: &Arc<Vault>, reply: Sender<BrowserConsent>| BrowserEvent::Consent {
+                database: vault.clone(),
+                gate: gate.clone(),
+                asked_by: "t".into(),
+                kind: BrowserConsentKind::Fill,
+                site: "https://example.com".into(),
+                association: "x".into(),
+                reply,
+            };
         tx.send(consent(&ga, &va, rtx_a)).unwrap();
         tx.send(consent(&gb, &vb, rtx_b)).unwrap();
         tx.send(BrowserEvent::SaveNeeded {
@@ -1629,6 +1719,26 @@ mod tests {
             true
         });
         assert_eq!(present(null_mut(), &ask(), &|| false), Answer::Allow);
+        assert!(driver.join().unwrap());
+        let driver = drive("Browser request", |d| unsafe {
+            PostMessageW(d, WM_COMMAND, UNTIL_LOCKED as usize, 0);
+            true
+        });
+        assert_eq!(present(null_mut(), &ask(), &|| false), Answer::AllowUntilLocked);
+        assert!(driver.join().unwrap());
+        // A change is confirmed every time: no lasting answer is offered.
+        let save = Ask::Consent {
+            asked_by: "tester".into(),
+            kind: BrowserConsentKind::Save,
+            site: "https://example.com".into(),
+            association: "laptop".into(),
+        };
+        let driver = drive("Browser request", |d| unsafe {
+            let offered = !GetDlgItem(d, i32::from(UNTIL_LOCKED)).is_null();
+            PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0);
+            !offered
+        });
+        assert_eq!(present(null_mut(), &save, &|| false), Answer::Deny);
         assert!(driver.join().unwrap());
         let driver = drive("Browser request", |d| unsafe {
             PostMessageW(d, WM_CLOSE, 0, 0);

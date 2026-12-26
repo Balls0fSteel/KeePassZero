@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
 use kpz_ffi::desktop::browser_gate::{Gate, NOT_OPENED};
-use kpz_ffi::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::{BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     LocalFree,
@@ -95,7 +95,7 @@ pub enum BrowserEvent {
         fingerprint: String,
         reply: Sender<Option<String>>,
     },
-    /// Allow this request? `site` is `scheme://host[:port]`. Answer `true` to allow.
+    /// Allow this request? `site` is `scheme://host[:port]`.
     Consent {
         database: Arc<Vault>,
         gate: Arc<Gate>,
@@ -103,7 +103,7 @@ pub enum BrowserEvent {
         kind: BrowserConsentKind,
         site: String,
         association: String,
-        reply: Sender<bool>,
+        reply: Sender<BrowserConsent>,
     },
     /// The browser changed the database (a pairing or a saved login): save it.
     SaveNeeded { database: Arc<Vault>, gate: Arc<Gate> },
@@ -623,7 +623,7 @@ impl BrowserHost for PromptHost {
         kind: BrowserConsentKind,
         site: String,
         association: String,
-    ) -> Result<bool, BrowserHostError> {
+    ) -> Result<BrowserConsent, BrowserHostError> {
         Ok(self
             .ask(|reply| BrowserEvent::Consent {
                 database: self.vault.clone(),
@@ -634,7 +634,7 @@ impl BrowserHost for PromptHost {
                 association,
                 reply,
             })
-            .unwrap_or(false))
+            .unwrap_or(BrowserConsent::Deny))
     }
 
     fn save_needed(&self) {
@@ -1250,6 +1250,7 @@ mod tests {
     fn consent(h: &PromptHost) -> bool {
         h.consent(BrowserConsentKind::Fill, "https://example.com".into(), "a".into())
             .unwrap()
+            != BrowserConsent::Deny
     }
 
     #[test]
@@ -1270,7 +1271,7 @@ mod tests {
             } => {
                 assert_eq!(asked_by, "Test browser");
                 assert_eq!(site, "https://example.com");
-                reply.send(true).unwrap();
+                reply.send(BrowserConsent::Once).unwrap();
             }
             _ => panic!("wrong event"),
         }
@@ -1334,7 +1335,7 @@ mod tests {
         );
         for ev in events {
             if let BrowserEvent::Consent { reply, .. } = ev {
-                reply.send(true).unwrap();
+                reply.send(BrowserConsent::Once).unwrap();
             }
         }
         for t in waiting {

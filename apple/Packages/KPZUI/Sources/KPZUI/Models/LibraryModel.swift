@@ -185,9 +185,14 @@ public final class LibraryModel {
     #endif
     /// An edit request. The Mac opens the window and clears this immediately.
     public var editingEntryID: EntryRow.ID?
+    /// A request for a new entry in this group. The Mac opens the window and clears this
+    /// immediately; the entry is added when it is saved.
+    public var newEntryGroupID: String?
     /// An entry to select as soon as the table shows it (a new entry appears only after
     /// the library reloads).
     @ObservationIgnored var pendingEntrySelection: EntryRow.ID?
+    /// That entry once it is selected: the table scrolls to it and clears this.
+    var entryToShow: EntryRow.ID?
     /// Every entry, recycle bin included (snapshots, no secrets).
     @ObservationIgnored private var allRows: [EntryRow]
     /// Ids matching `searchText`; nil while the search field is empty.
@@ -362,6 +367,7 @@ public final class LibraryModel {
         if let pending = pendingEntrySelection, visibleEntries.contains(where: { $0.id == pending }) {
             pendingEntrySelection = nil
             selectedEntryID = pending
+            entryToShow = pending
         }
         // The detail (and its copy and reveal actions) only for an entry still shown.
         if let selected = selectedEntryID, !visibleEntries.contains(where: { $0.id == selected }) {
@@ -414,7 +420,9 @@ public final class LibraryModel {
         counts = LibraryCounts()
         selectedEntryID = nil
         pendingEntrySelection = nil
+        entryToShow = nil
         editingEntryID = nil
+        newEntryGroupID = nil
         vault = nil
         services = nil
     }

@@ -21,7 +21,30 @@
                 existing.window.close()
             }
             guard let model = EntryEditorModel(editor: editor, entryID: id) else { return nil }
-            let item = EntryWindow(model: model, owner: self)
+            return place(EntryWindow(model: model, key: id, owner: self), editor: editor)
+        }
+
+        /// A window for an entry that exists only once it is saved; `made` hears its ID and
+        /// its group then.
+        func newEntry(in group: String, editor: DatabaseEditor, made: @escaping (String, String) -> Void) -> EntryWindow? {
+            guard !editor.isClosing, !editor.vault.isLocked() else { return nil }
+            let key = "new in " + group
+            if let existing = windows[key] {
+                if !existing.model.isDirty {
+                    if existing.window.isMiniaturized { existing.window.deminiaturize(nil) }
+                    return existing
+                }
+                // Filled in: it keeps its window and makes room for one more.
+                existing.key = UUID().uuidString
+                windows[existing.key] = existing
+            }
+            let model = EntryEditorModel(editor: editor, newIn: group)
+            let item = EntryWindow(model: model, key: key, owner: self)
+            item.made = made
+            return place(item, editor: editor)
+        }
+
+        private func place(_ item: EntryWindow, editor: DatabaseEditor) -> EntryWindow {
             ScreenCapture.setBlocked(editor.sessionServices.settings.blockScreenCapture, for: item.window)
             if let previous = windows.values.first(where: { $0.window.isVisible })?.window {
                 let frame = previous.frame
@@ -33,13 +56,13 @@
             } else {
                 item.window.center()
             }
-            windows[id] = item
+            windows[item.key] = item
             return item
         }
 
         func remove(_ item: EntryWindow) {
             if focused === item { focused = nil }
-            windows[item.model.entryID] = nil
+            windows[item.key] = nil
         }
 
         func applyScreenCapture(_ blocked: Bool) {
@@ -56,6 +79,9 @@
             return true
         }
 
+        /// The edits an automatic lock keeps in a recovery copy.
+        var unsaved: [EntryEditorModel] { windows.values.map(\.model).filter(\.isDirty) }
+
         /// Synchronous, including when a sheet is up or the editor is minimized.
         func discardAll() {
             for item in Array(windows.values) { item.window.close() }
@@ -66,10 +92,14 @@
     final class EntryWindow: NSObject, NSWindowDelegate {
         let model: EntryEditorModel
         let window: NSWindow
+        /// What its owner finds it by.
+        fileprivate(set) var key: String
+        fileprivate var made: ((String, String) -> Void)?
         private weak var owner: EntryWindows?
 
-        init(model: EntryEditorModel, owner: EntryWindows) {
+        init(model: EntryEditorModel, key: String, owner: EntryWindows) {
             self.model = model
+            self.key = key
             self.owner = owner
             window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 540, height: 600),
@@ -79,7 +109,9 @@
             window.isReleasedWhenClosed = false
             window.isRestorable = false
             window.tabbingMode = .disallowed
-            window.title = String(localized: "Edit Entry", bundle: .module)
+            window.title =
+                model.isNew
+                ? String(localized: "New Entry", bundle: .module) : String(localized: "Edit Entry", bundle: .module)
             window.delegate = self
             let content = EntryEditorView(model: model) { [weak window] in window?.close() }
                 .onChange(of: model.isDirty) { [weak window] _, dirty in
@@ -126,6 +158,8 @@
         }
 
         func windowWillClose(_ notification: Notification) {
+            if let id = model.createdID, let group = model.destination { made?(id, group) }
+            made = nil
             model.discard()
             for sheet in window.sheets { window.endSheet(sheet, returnCode: .cancel) }
             window.contentView = nil

@@ -12,6 +12,9 @@ import app.keepasszero.core.QuickUnlock
 import app.keepasszero.core.Sessions
 import app.keepasszero.core.UnlockInput
 import app.keepasszero.core.UnlockOutcome
+import app.keepasszero.core.now
+import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.fill.passkey.Caller
 import app.keepasszero.fill.passkey.base64Url
 import app.keepasszero.fill.passkey.fromBase64Url
@@ -287,6 +290,50 @@ class PasskeyTest {
             session.save()
         }
         assertEquals(emptyList<String>(), savedPasskeys())
+    }
+
+    /** A login for the site of the test request, made before. */
+    private fun addLogin(user: String): String = runBlocking {
+        phone.session().edit { vault ->
+            val id = vault.apply(Command.AddEntry(vault.info().rootGroupId), now()).createdId!!
+            val fields = listOf("Title" to "My account", "UserName" to user, "Password" to "pw", "URL" to "https://www.example.com")
+            listOf(Command.EditEntry(id, fields.map { (name, value) -> EntryEdit.SetField(name, value, null) }))
+        }.createdId!!
+    }
+
+    @Test
+    fun aPasskeyJoinsTheLoginOfItsAccount() {
+        phone.unlock()
+        val login = addLogin("anna@example.com")
+        askToCreate()
+        phone.seePart("Add to “My account”")
+        phone.tapButton("Save passkey")
+        phone.answer().json()
+        phone.saved { vault ->
+            assertEquals(listOf(login), vault.passkeys("example.com").map { it.entryId })
+            assertEquals("My account", vault.entry(login).fields.first { it.name == "Title" }.value)
+        }
+    }
+
+    @Test
+    fun aPasskeyTheSiteNeverGotLeavesItsLogin() {
+        val session = phone.unlock()
+        val login = addLogin("anna@example.com")
+        askToCreate()
+        TestFiles.refuseWrites = true
+        phone.tapButton("Save passkey")
+        phone.seePart("The site does not have the passkey yet.")
+        phone.tap(By.desc("Close"))
+        assertTrue(phone.answer().getString("error")!!.contains("USER_CANCELED"))
+        TestFiles.refuseWrites = false
+        runBlocking {
+            repeat(50) {
+                if (session.read { it.passkeys("example.com") }.isNotEmpty()) kotlinx.coroutines.delay(100)
+            }
+            session.save()
+        }
+        assertEquals(emptyList<String>(), savedPasskeys())
+        phone.saved { vault -> assertTrue(vault.entry(login).fields.any { it.name == "Password" && it.hasValue }) }
     }
 
     @Test

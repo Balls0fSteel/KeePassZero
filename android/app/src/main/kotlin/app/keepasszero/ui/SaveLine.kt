@@ -41,6 +41,7 @@ import app.keepasszero.R
 import app.keepasszero.core.Failure
 import app.keepasszero.core.SaveState
 import app.keepasszero.core.SignInState
+import app.keepasszero.pages.BackupsPage
 import app.keepasszero.pages.signIn
 
 /**
@@ -132,6 +133,11 @@ private fun Pending(app: AppModel, reason: Failure, signIn: (() -> Unit)?) = Sur
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 val ink = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
+                // Trying again does not help until the file may be changed. The kept copy is there.
+                val database = app.session?.database
+                if (reason == Failure.READ_ONLY && database != null && app.pages.lastOrNull() !is BackupsPage) {
+                    TextButton({ app.push(BackupsPage(app, database)) }, colors = ink) { Text(stringResource(R.string.backups)) }
+                }
                 when {
                     reason == Failure.UPGRADE_NEEDED -> TextButton({ app.asksUpgrade = true }, colors = ink) { Text(stringResource(R.string.upgrade)) }
                     reason == Failure.SIGN_IN && signIn != null -> TextButton(signIn, colors = ink) { Text(stringResource(R.string.sign_in)) }

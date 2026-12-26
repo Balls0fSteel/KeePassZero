@@ -46,6 +46,10 @@ fun standardLabel(name: String): Int? = when (name) {
     else -> null
 }
 
+/** The package name in the address of an Android app, or null when it is none. */
+fun appId(address: String): String? =
+    address.trim().takeIf { it.startsWith("androidapp://", ignoreCase = true) }?.substringAfter("://")?.trim('/')?.ifEmpty { null }
+
 /** The address as a web link, or null when it is none. "example.com" counts as one. */
 fun webLink(text: String): String? {
     val address = text.trim()

@@ -184,6 +184,16 @@ private fun Questions(app: AppModel) {
             { app.asksUpgrade = false }, dismiss = stringResource(R.string.not_now), onConfirm = app::upgrade,
         )
     }
+    if (app.asksDraft) {
+        // A tap beside it answers nothing: the edit would wait unseen.
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(stringResource(R.string.edit_waits_title)) },
+            text = { Text(stringResource(R.string.edit_waits_text)) },
+            confirmButton = { TextButton({ app.answerDraft(keep = true) }) { Text(stringResource(R.string.edit_waits_save)) } },
+            dismissButton = { TextButton({ app.answerDraft(keep = false) }) { Text(stringResource(R.string.discard)) } },
+        )
+    }
 }
 
 /**

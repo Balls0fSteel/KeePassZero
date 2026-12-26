@@ -54,6 +54,14 @@ public struct EntryTableView: View {
             .onChange(of: library.selectedEntryID) { _, id in
                 if let id, library.canNavigateMatches { proxy.scrollTo(id) }
             }
+            .task(id: library.entryToShow) {
+                guard let id = library.entryToShow else { return }
+                // The table takes the new row in first.
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled else { return }
+                if !library.visibleEntries.prefix(5).contains(where: { $0.id == id }) { proxy.scrollTo(id) }
+                library.entryToShow = nil
+            }
         }
         .accessibilityLabel(Text(L("Entries")))
         .overlay { emptyMessage }

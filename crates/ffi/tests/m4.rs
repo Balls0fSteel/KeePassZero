@@ -269,6 +269,23 @@ fn keeping_the_seed_reuses_the_key() {
     );
 }
 
+/// Also after a save with a new seed, which the header read at the opening does not have.
+#[test]
+fn keeping_the_seed_means_the_one_of_the_last_save() {
+    let v = Vault::open(fixture(FAST), password(PASSWORD), None).unwrap();
+    let saved = v.save(SaveOptions::default(), None).unwrap();
+    v.verify_saved(saved, None).unwrap();
+    let before = runs();
+    let keep = SaveOptions {
+        allow_upgrade: false,
+        renew_kdf_seed: false,
+    };
+    let again = v.save(keep, None).unwrap();
+    v.verify_saved(again.clone(), None).unwrap();
+    assert_eq!(runs(), before);
+    Vault::open(again, password(PASSWORD), None).unwrap();
+}
+
 #[test]
 fn key_memory_is_locked() {
     let v = Vault::open(fixture(FAST), password(PASSWORD), None).unwrap();

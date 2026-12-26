@@ -49,8 +49,8 @@ as a tag. Control-click a group to rename, move or delete it.
 
 **Save** or Command-Return applies that draft to the database. Command-S also
 writes the database to disk. Closing a changed editor with Command-W lets you
-save, discard or go back. **Save before leaving your Mac.** An automatic lock
-clears unsubmitted drafts. If a newer version prevents saving, copy any edits
+save, discard or go back. When the database locks by itself, unfinished edits go into
+an encrypted recovery copy and are offered after the next unlock; the database file stays as it was. If a newer version prevents saving, copy any edits
 you need before cancelling and reopening the entry.
 
 Settings → General → Saving has **Save changes automatically** and **Backups to keep**
@@ -176,8 +176,9 @@ Settings → Browser. Then:
    Restart the browser.
 3. In the KeePassXC-Browser extension press Connect. KeePassZero asks to pair: check the
    key fingerprint, name the browser, press **Pair** (or **Refuse**).
-4. Every fill, save and one-time code asks again: **Allow Once** or **Deny**. Nothing is
-   allowed by default and there is no "always".
+4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
+   Until Locked** or **Deny**. Until locked means this browser, this site and the entries that
+   match now. Saving a login asks every time. Nothing is allowed by default.
 5. Revoke a browser in Settings → Browser, under Paired browsers, with **Revoke** (the
    database is then saved like after an edit).
 

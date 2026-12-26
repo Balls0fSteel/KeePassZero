@@ -2,7 +2,7 @@
 //! can emit ANSI. Untrusted text (including paths and pasted text) goes through put.
 use super::input::{Field, Kind};
 use super::{App, Input, LISTS, Page, Reveal, Target, list, now, sheet::Cell};
-use kpz_ffi::desktop::{fields, history, passgen};
+use kpz_ffi::desktop::{fields, history, otpsetup, passgen};
 use std::fmt::Write;
 use unicode_width::UnicodeWidthChar;
 use zeroize::Zeroizing;
@@ -16,7 +16,8 @@ const CHOSEN: &str = "97;100";
 const ACCENT: &str = "1;36";
 const KEY: &str = "1";
 const DIM: &str = "2";
-const WARN: &str = "1;33";
+/// Not yellow, which nobody can read on white.
+const WARN: &str = "1;35";
 const BOX: &str = "4";
 const NORMAL: &str = "0";
 /// Before the chosen row of a list.
@@ -362,8 +363,14 @@ fn help(width: usize) -> Vec<Line> {
     lines
 }
 
+/// How many columns are drawn in a terminal of `width`: a full last one would wrap.
+fn drawn(width: usize) -> usize {
+    width.saturating_sub(1).min(500)
+}
+
+/// The lines of the help page in a terminal of `width` columns.
 pub(super) fn help_length(width: usize) -> usize {
-    help(width).len()
+    help(drawn(width)).len()
 }
 
 fn draw_help(s: &mut Screen, scroll: usize) {
@@ -397,7 +404,8 @@ fn revealed(a: &App, what: &Reveal) -> Option<Zeroizing<String>> {
         Reveal::Version(index) => vault.reveal_history(id, *index, "Password".to_owned()),
         Reveal::Code => {
             let code = vault.totp(id, now()).ok()??;
-            return (code.period > 0).then(|| Zeroizing::new(code.code));
+            let code = (code.period, Zeroizing::new(code.code));
+            return (code.0 > 0).then(|| Zeroizing::new(otpsetup::grouped(&code.1)));
         }
     }
     .ok()?;
@@ -479,10 +487,14 @@ pub(super) fn details(a: &App) -> Vec<(String, String)> {
         .collect();
     let mut add = |name: &str, value: String| lines.push((name.to_owned(), value));
     add("Group", entry.group_path.join(" / "));
-    if !entry.tags.is_empty() {
-        add("Tags", entry.tags.join(", "));
+    if fields::is_favorite(&entry.tags) {
+        add("Favorite", "Yes".to_owned());
     }
-    if entry.has_otp {
+    let tags = fields::shown_tags(&entry.tags);
+    if !tags.is_empty() {
+        add("Tags", tags.join(", "));
+    }
+    if entry.has_otp && !matches!(a.reveal, Some((Reveal::Code, _))) {
         add("Time code", "t to show".into());
     }
     if entry.has_passkey {
@@ -809,7 +821,7 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
     use Page::*;
     let mut s = Screen {
         out: Zeroizing::new(String::with_capacity(8192)),
-        width: width.saturating_sub(1).min(500),
+        width: drawn(width),
         height: height.min(200),
         plain,
     };
@@ -868,13 +880,13 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
             library(&mut s, a);
             match a.page {
                 Search => "Enter Apply   Esc Clear   Ctrl+U Clear text",
-                Detail => "? All keys   Esc Back   p Password   t Code   c Copy   e Edit   ↑↓ Scroll",
+                Detail => "? All keys   Esc Back   p Show   t Code   c Copy…   e Edit   ↑↓ Scroll",
                 Groups => "? All keys   Tab Entries   g Add group   r Rename   m Move   d Delete",
                 _ if a.recovery => {
-                    "? All keys   x Restore to a new file   / Search   Enter Details   c Copy   q Quit"
+                    "? All keys   x Restore to a new file   / Search   Enter Details   c Copy…   q Quit"
                 }
                 _ => {
-                    "? All keys   / Search   Enter Details   c Copy   e Edit   n New   Tab Groups   q Quit   Ctrl+L Lock"
+                    "? All keys   / Search   Enter Details   c Copy…   e Edit   n New   Tab Groups   q Quit   Ctrl+L Lock"
                 }
             }
         }
@@ -987,12 +999,16 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
     let space = s.width - 2;
     let long = a.message.chars().count() > space;
     if long {
-        s.line(h - 3, WARN, &a.message.chars().take(space).collect::<String>());
+        s.line(
+            h - 3,
+            if a.failed { WARN } else { KEY },
+            &a.message.chars().take(space).collect::<String>(),
+        );
     } else {
         s.rule(h - 3);
     }
     let rest: String = a.message.chars().skip(if long { space } else { 0 }).collect();
-    s.line(h - 2, WARN, &rest);
+    s.line(h - 2, if a.failed { WARN } else { KEY }, &rest);
     s.keys(h - 1, footer);
     s.out.push_str("\x1b[0m");
     s.out

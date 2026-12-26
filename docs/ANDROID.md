@@ -39,8 +39,11 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   backups, merge, import and export.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
   without use. Turn on **quick unlock** under **… → Database** to open with a fingerprint or face for a few days.
+  An entry you were editing is kept, encrypted, and offered after the next unlock.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
-  to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there.
+  to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. When you pick an
+  entry that is not linked to the app or site, tick the box above the list to have it offered from then on. A new
+  passkey can go into the login you already have for the site.
 - **One-time codes and passkeys of an entry:** edit the entry to add a code by QR code, key or
   link, to change it, or to remove the code or the passkey. Make sure that you can still sign
   in before you remove one. The entry's history keeps the earlier version.

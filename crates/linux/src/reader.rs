@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::saving::Source;
-use kpz_ffi::desktop::{DB_LIMIT, cost};
+use kpz_ffi::desktop::{DB_LIMIT, cost, keys};
 const KEY_LIMIT: u64 = 16 << 20;
 const READ_ERROR: &str = "Cannot read the database. Check access, size and offline availability.";
 const KEY_ERROR: &str = "Cannot read the key file. Check access and size.";
@@ -81,15 +81,17 @@ impl Reader {
         cost::check(&loaded.bytes)?;
         let key_file = key.map(read_key).transpose()?;
         let password = (!password.is_empty() || (key_file.is_none() && device.is_none())).then_some(password);
+        let has_key_file = key_file.is_some();
         let credentials = Credentials { password, key_file };
         let vault = match device {
-            None => Vault::open(loaded.bytes, credentials, Some(token.clone())).map_err(|_| UNLOCK_ERROR)?,
+            None => Vault::open(loaded.bytes, credentials, Some(token.clone()))
+                .map_err(|e| keys::unlock_error(&e, has_key_file))?,
             Some(device) => {
                 Vault::open_with_hardware_key(loaded.bytes, credentials, device, Some(token.clone()))
                     .map_err(|e| match e {
                         VaultError::Unsupported => "A KDBX 3.1 database cannot use a hardware key.",
                         VaultError::WrongKey => KEYED_ERROR,
-                        _ => hwkey::describe(&e).unwrap_or(UNLOCK_ERROR),
+                        _ => hwkey::describe(&e).unwrap_or(keys::unlock_error(&e, false)),
                     })?
             }
         };
@@ -148,6 +150,7 @@ pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     pub const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
+    #[cfg(feature = "linux-ui")]
     pub const OTP: &str = "k40_argon2d64m_aes_pw_totp.kdbx";
 
     pub fn fixture(name: &str) -> PathBuf {
@@ -225,7 +228,7 @@ pub(crate) mod tests {
 
     #[test]
     fn rejects_invalid_and_cancelled_input() {
-        assert!(matches!(open(FAST, None, b"wrong"), Err(UNLOCK_ERROR)));
+        assert!(matches!(open(FAST, None, b"wrong"), Err(e) if e.starts_with("Wrong password.")));
         assert!(matches!(open(FAST, Some("missing"), b""), Err(KEY_ERROR)));
         assert!(matches!(open("", None, b""), Err(READ_ERROR)));
         assert!(open("gen_keyfile_raw32.key", None, b"").is_err());

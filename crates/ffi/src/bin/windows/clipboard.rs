@@ -156,6 +156,10 @@ impl Clipboard {
         }
         if empty(owner, number) {
             self.0 = None;
+        } else {
+            // Another program holds the clipboard. A lock must not leave this for its full
+            // time: without a database the next tick tries again.
+            self.1 &= !force;
         }
     }
 }
@@ -219,6 +223,35 @@ pub mod tests {
             GlobalUnlock(h);
             Some(v)
         }
+    }
+
+    #[test]
+    fn a_lock_that_finds_the_clipboard_busy_tries_again() {
+        let window = owner();
+        let mut clipboard = Clipboard::default();
+        assert!(clipboard.copy_generated(window, "test-secret").is_some());
+        assert!(!clipboard.needs_database());
+        // Another thread's window has it open, as another program would.
+        let (held, is_held) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            let window = owner();
+            let guard = Open::acquire(window).expect("open clipboard");
+            held.send(()).unwrap();
+            let _ = released.recv();
+            drop(guard);
+            // SAFETY: the window was created above and is destroyed once.
+            unsafe { DestroyWindow(window) };
+        });
+        is_held.recv().unwrap();
+        clipboard.clear(window, true);
+        let (kept, retried) = (clipboard.holds(), clipboard.needs_database());
+        release.send(()).unwrap();
+        other.join().unwrap();
+        assert!(kept && retried);
+        clipboard.clear(window, true);
+        // SAFETY: the window was created above and is destroyed once.
+        unsafe { DestroyWindow(window) };
     }
 
     #[test]

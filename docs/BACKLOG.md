@@ -52,7 +52,6 @@ and for other providers.
 ### Smaller items
 
 - Favourites: which tag or convention other apps use (KDBX.md).
-- Demo database for screenshots and first-run trials: contents and generator script.
 - App icon and artwork.
 - Whether `kpz` ships to users or stays a test tool.
 - User documentation: in the repo's wiki, a site, or in-app help only.
@@ -68,7 +67,7 @@ and for other providers.
   between several YubiKeys, signing in with passkeys.
 - **Linux GTK app, missing against Windows:** locking when the window is minimized (not every Wayland desktop tells an app),
   reopening the last databases at start, a time of day for expiry, a new entry from a one-time code link, any number of
-  minutes or seconds in the preferences, a count of waiting copies on Recover.
+  minutes or seconds in the preferences.
 - **Linux and Windows, missing against the Mac:** choosing an entry's icon, how many backups to keep, searching protected fields.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
@@ -80,6 +79,8 @@ and for other providers.
   emptied here. On the Mac, iPhone and Android, and when conflict copies are merged, a deletion wins over an earlier change, as in other
   KeePass apps.
 - **Counter-based one-time codes** (HOTP): the apps show the code, but none advances the counter afterwards.
+- **Details of the look, later:** digits and symbols of a shown password in their own colours, a slider for the length and a strength bar in the
+  Windows generator, the health report grouped by problem on Windows, counts beside its groups, the preview of an entry beside the list in a wide terminal.
 - **Limits that differ between apps:** attachments up to 32 MiB on Android and 16 MiB on Windows and Linux; the time until
   an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
 - **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac, iPhone and Android; Copy resolves them.
@@ -100,8 +101,8 @@ and for other providers.
   and Android. [Windows](WINDOWS.md) reconciles copies on unlock and while open.
   Independent provider trials and localized naming patterns remain open.
 - **Apple Watch and Vision** only if there is a clear use.
-- **Android app, later:** hardware keys (USB and NFC), remembering an app for an entry, a
+- **Android app, later:** hardware keys (USB and NFC), a
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
 - **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
-  packaged app), dark mode, sharp text when moving between displays with different scaling.
+  packaged app), sharp text when moving between displays with different scaling.

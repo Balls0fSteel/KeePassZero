@@ -264,10 +264,7 @@ private func write(_ text: String, beside url: URL, as name: String = "export.cs
     let form = try DatabaseSettingsModel(editor: editor)
     form.defaultUserName = "robin"
     try editor.apply(.setDatabaseSettings(settings: form.databaseSettings))
-    // The Mac's new entry.
-    let id = try #require(actions.newEntry())
-    #expect(try editor.vault.entry(id: id).userName == "robin")
-    // The phone's draft: untouched it is nothing to save.
+    // Untouched it is nothing to save.
     let draft = EntryEditorModel(editor: editor, newIn: root)
     #expect(draft.draft.userName == "robin")
     #expect(!draft.isDirty)

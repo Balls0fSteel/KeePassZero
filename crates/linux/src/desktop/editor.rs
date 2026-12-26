@@ -447,10 +447,6 @@ impl Row {
     }
 }
 
-fn starred(tag: &String) -> bool {
-    fields::is_favorite(std::slice::from_ref(tag))
-}
-
 fn reveal(vault: &Vault, id: &str, name: &str) -> Option<Zeroizing<String>> {
     let bytes = Zeroizing::new(vault.reveal(id.into(), name.into()).ok()?);
     std::str::from_utf8(&bytes)
@@ -481,7 +477,7 @@ impl Extra {
         form.append(&part);
         let stored_tags = entry.map(|e| e.tags.clone()).unwrap_or_default();
         // The star is a tag in the file. Here it has its own button and is no text to edit.
-        let shown: Vec<_> = stored_tags.iter().filter(|t| !starred(t)).cloned().collect();
+        let shown = fields::shown_tags(&stored_tags);
         let tags = gtk::Entry::builder().placeholder_text("work, travel").build();
         tags.set_enable_undo(false);
         tags.set_text(&fields::tags_text(&shown));
@@ -536,12 +532,7 @@ impl Extra {
         let tags = if tags == self.shown_tags {
             Ok(None)
         } else {
-            let star = self.stored_tags.iter().filter(|t| starred(t));
-            let all: Vec<&str> = [tags.as_str()]
-                .into_iter()
-                .chain(star.map(String::as_str))
-                .collect();
-            fields::tag_edit(&self.stored_tags, &all.join(";"))
+            fields::tag_edit(&self.stored_tags, &tags)
         };
         for edit in [tags, self.expiry.edit()] {
             match edit {
@@ -1343,6 +1334,7 @@ pub(super) mod tests {
             until(|| ui.editors.borrow().is_empty() && drafts() == count + more);
             assert!(read(&s.db)?.source.identity == before.source.identity);
         }
+        assert!(ui.recover_text().contains("unsaved edit"));
         let e = open("new")?;
         assert!(
             e.change(ui.library.borrow().as_ref().ok_or("locked")?)

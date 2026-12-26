@@ -2,7 +2,9 @@ package app.keepasszero.fill.passkey
 
 import android.content.Intent
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,12 +30,16 @@ import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCreden
 import androidx.credentials.provider.PendingIntentHandler
 import app.keepasszero.core.Session
 import app.keepasszero.ffi.Command
+import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.ffi.VaultException
 import app.keepasszero.fill.Fill
 import app.keepasszero.fill.FillTarget
+import app.keepasszero.fill.Login
+import app.keepasszero.fill.Logins
 import app.keepasszero.fill.NewLogin
 import app.keepasszero.fill.PageIntents
 import app.keepasszero.fill.R
+import app.keepasszero.fill.ui.Choice
 import app.keepasszero.fill.ui.Fact
 import app.keepasszero.fill.ui.FormColumn
 import app.keepasszero.fill.ui.GroupChoice
@@ -56,8 +62,8 @@ import kotlinx.coroutines.launch
 internal class SaveCredentialActivity : SecureActivity() {
     private class PasskeyJob(val rpId: String, val options: PasskeyCreation, val suppliedHash: ByteArray?)
 
-    /** What was made in which database, to undo it when the site never hears of it. */
-    private class Made(val session: Session, val entryId: String)
+    /** What was made in which database, to undo it when the site never hears of it. [joined]: the entry was there before, and only the passkey in it is ours. */
+    private class Made(val session: Session, val entryId: String, val joined: Boolean)
 
     private lateinit var caller: Caller
     private var passkey: PasskeyJob? = null
@@ -135,12 +141,13 @@ internal class SaveCredentialActivity : SecureActivity() {
         }
     }
 
-    private class Place(val refusal: Int?, val groups: List<GroupChoice>)
+    private class Place(val refusal: Int?, val groups: List<GroupChoice>, val logins: List<Login>)
 
     @Composable
     private fun PasskeyForm(session: Session, job: PasskeyJob, saver: Saver, modifier: Modifier) {
         var place by remember(session) { mutableStateOf<Place?>(null) }
         var group by remember(session) { mutableStateOf<GroupChoice?>(null) }
+        var login by remember(session) { mutableStateOf<Login?>(null) }
         LaunchedEffect(session) {
             place = try {
                 session.read { vault ->
@@ -148,7 +155,7 @@ internal class SaveCredentialActivity : SecureActivity() {
                     val earlier = made?.entryId
                     // Locked and opened again after a save that failed: go on with that passkey.
                     if (earlier != null && existing.any { it.entryId == earlier }) {
-                        made = Made(session, earlier)
+                        made = Made(session, earlier, made?.joined ?: true)
                         saver.resume()
                     }
                     val excluded = existing.any { have -> job.options.excluded.any { it.contentEquals(have.credentialId) } }
@@ -159,9 +166,15 @@ internal class SaveCredentialActivity : SecureActivity() {
                             else -> null
                         },
                         groupChoices(vault),
+                        Logins.withoutPasskey(vault, job.rpId, job.options.userName),
                     )
                 }.also {
                     group = it.groups.firstOrNull()
+                    // One account, one entry (D45). Another name is the user's choice.
+                    login = it.logins.firstOrNull()
+                        ?.takeIf { first ->
+                            job.options.userName.isNotEmpty() && first.userName.equals(job.options.userName, ignoreCase = true)
+                        }
                     failure = if (it.refusal == R.string.fill_excluded_passkey) {
                         CreatePublicKeyCredentialDomException(InvalidStateError())
                     } else {
@@ -189,25 +202,44 @@ internal class SaveCredentialActivity : SecureActivity() {
                 job.options.userName.ifEmpty { stringResource(R.string.fill_no_user_name) },
             )
             Fact(stringResource(R.string.fill_database), session.database.title)
-            GroupPicker(known.groups, group, !saver.busy && !saver.changed) { group = it }
+            val editable = !saver.busy && !saver.changed
+            if (known.logins.isNotEmpty()) {
+                Column(Modifier.selectableGroup()) {
+                    known.logins.forEach { entry ->
+                        val text = if (entry.userName.isEmpty()) {
+                            stringResource(R.string.fill_add_to_entry, entry.title)
+                        } else {
+                            stringResource(R.string.fill_add_to_entry_of, entry.title, entry.userName)
+                        }
+                        Choice(text, login == entry, editable) { login = entry }
+                    }
+                    Choice(stringResource(R.string.fill_new_entry), login == null, editable) { login = null }
+                }
+            }
+            if (login == null) GroupPicker(known.groups, group, editable) { group = it }
             SaveStatus(saver, stringResource(R.string.fill_passkey_not_used))
             Button(
-                { group?.let { create(session, job, saver, it.id) } },
+                { create(session, job, saver, login?.id, group?.id) },
                 Modifier.fillMaxWidth(),
-                enabled = !saver.busy && group != null,
+                enabled = !saver.busy && (login != null || group != null),
             ) { Text(stringResource(if (saver.changed) R.string.fill_try_again else R.string.fill_save_passkey)) }
         }
     }
 
-    private fun create(session: Session, job: PasskeyJob, saver: Saver, groupId: String) {
+    private fun create(session: Session, job: PasskeyJob, saver: Saver, loginId: String?, groupId: String?) {
         // Outlives the page, so that a passkey made too late can be taken out again.
         Fill.scope.launch {
             val saved = saver.run {
                 edit {
                     listOf(
-                        Command.CreatePasskey(groupId, null, job.rpId, job.options.userName, job.options.userHandle),
+                        Command.CreatePasskey(
+                            groupId.takeIf { loginId == null }, loginId,
+                            job.rpId, job.options.userName, job.options.userHandle,
+                        ),
                     )
-                }.also { outcome -> outcome.createdId?.let { made = Made(session, it) } }
+                }.also { outcome ->
+                    (loginId ?: outcome.createdId)?.let { made = Made(session, it, joined = loginId != null) }
+                }
             }
             if (isFinishing || isDestroyed) {
                 made?.let { removeUnused(it) }
@@ -236,9 +268,17 @@ internal class SaveCredentialActivity : SecureActivity() {
     private suspend fun removeUnused(unused: Made) {
         made = null
         try {
-            unused.session.edit { listOf(Command.DeleteEntry(unused.entryId)) }
+            unused.session.edit {
+                listOf(
+                    if (unused.joined) {
+                        Command.EditEntry(unused.entryId, listOf(EntryEdit.RemovePasskey))
+                    } else {
+                        Command.DeleteEntry(unused.entryId)
+                    },
+                )
+            }
         } catch (_: VaultException) {
-            // Locked meanwhile: the passkey stays, and does no harm.
+            // Locked meanwhile: the passkey stays until it is removed by hand (D45).
         }
     }
 

@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
 use kpz_ffi::{
-    BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Command, Credentials, EntryEdit,
-    MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
+    BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Command,
+    Credentials, EntryEdit, MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
 };
 use serde_json::{Value, json};
 
@@ -32,6 +32,7 @@ const UNKNOWN_KEY: &str = "SOME_OTHER_PLUGIN_SETTING";
 struct HostState {
     pairing: Option<String>,
     allow: bool,
+    until_locked: bool,
     consents: Vec<(BrowserConsentKind, String, String)>,
     pairing_asks: usize,
     saves: usize,
@@ -64,10 +65,14 @@ impl BrowserHost for Host {
         kind: BrowserConsentKind,
         site: String,
         association: String,
-    ) -> Result<bool, BrowserHostError> {
+    ) -> Result<BrowserConsent, BrowserHostError> {
         let mut s = self.0.lock().unwrap();
         s.consents.push((kind, site, association));
-        Ok(s.allow)
+        Ok(match (s.allow, s.until_locked) {
+            (false, _) => BrowserConsent::Deny,
+            (true, false) => BrowserConsent::Once,
+            (true, true) => BrowserConsent::UntilLocked,
+        })
     }
     fn save_needed(&self) {
         self.0.lock().unwrap().saves += 1;
@@ -329,6 +334,8 @@ fn pair_test_associate_and_get_logins_skip_recycle_bin_expired_and_other_sites()
     assert_eq!(g.unwrap()["entries"][0]["login"], "mallory");
     let (_, g) = get_logins(&mut c2, &conn2, "https://nothing.invalid/");
     assert_eq!(g.unwrap()["count"], "0");
+    // Nobody is asked about a site without a login.
+    assert_eq!(host.0.lock().unwrap().consents.len(), 2);
 
     // The core matcher sees the recycle-bin entry too, so the exclusion is ours to prove.
     let with_bin = v
@@ -749,4 +756,116 @@ fn a_code_is_bound_to_the_site_and_the_entry() {
         json!({"uuid": bank, "url": "https://bank.example.com/x"}),
     );
     assert_eq!(t.unwrap()["totp"].as_str().unwrap().len(), 6);
+}
+
+#[test]
+fn an_answer_until_locked_covers_one_site_one_browser_and_the_entries_it_was_given_for() {
+    let (v, _) = setup_vault();
+    add_login(&v, "blog.example.com", "blogger", "blog-pw", vec![]);
+    let (host, conn, mut c) = paired(&v);
+    let asked = || host.0.lock().unwrap().consents.len();
+    host.0.lock().unwrap().until_locked = true;
+
+    let count = |g: Option<Value>| g.unwrap()["count"].as_str().unwrap().to_owned();
+    assert_eq!(
+        count(get_logins(&mut c, &conn, "https://blog.example.com/a").1),
+        "1"
+    );
+    assert_eq!(
+        count(get_logins(&mut c, &conn, "https://blog.example.com/b?c").1),
+        "1"
+    );
+    assert_eq!(asked(), 1);
+    // The browser restarts its helper often: the answer belongs to the open database.
+    let conn = connect(&v, &host);
+    c.key_exchange(&conn);
+    assert_eq!(
+        count(get_logins(&mut c, &conn, "https://blog.example.com/").1),
+        "1"
+    );
+    assert_eq!(asked(), 1);
+    // A desktop save or merge puts another vault in the place of this one; that is no lock.
+    #[cfg(feature = "desktop-edit")]
+    {
+        let next = v.edit_snapshot().unwrap();
+        let conn = connect(&next, &host);
+        c.key_exchange(&conn);
+        assert_eq!(
+            count(get_logins(&mut c, &conn, "https://blog.example.com/").1),
+            "1"
+        );
+        let disk = next.save(Default::default(), None).unwrap();
+        let (merged, _) = next.merged_for_save(&disk, 1_800_000_000).unwrap();
+        let conn = connect(&merged, &host);
+        c.key_exchange(&conn);
+        assert_eq!(
+            count(get_logins(&mut c, &conn, "https://blog.example.com/").1),
+            "1"
+        );
+        assert_eq!(asked(), 1);
+    }
+    let conn = connect(&v, &host);
+    c.key_exchange(&conn);
+
+    // Another site, another port, and another kind of request ask.
+    host.0.lock().unwrap().until_locked = false;
+    get_logins(&mut c, &conn, "https://example.com/");
+    assert_eq!(asked(), 2);
+    get_logins(&mut c, &conn, "https://blog.example.com:444/");
+    assert_eq!(asked(), 3);
+    host.0.lock().unwrap().until_locked = true;
+    let save = json!({"url": "https://blog.example.com/", "id": "laptop", "login": "new",
+                      "password": "pw", "group": "", "groupUuid": "", "uuid": ""});
+    // Every save asks, and the entry it made was not part of the answer above.
+    c.call(&conn, "set-login", save.clone());
+    assert_eq!(asked(), 4);
+    host.0.lock().unwrap().allow = false;
+    let (outer, _) = c.call(&conn, "set-login", save);
+    assert_eq!(outer["errorCode"], 15);
+    assert_eq!(asked(), 5);
+    let keys = c.keys("laptop");
+    let (outer, _) = c.call(
+        &conn,
+        "get-logins",
+        json!({"url": "https://blog.example.com/", "keys": keys}),
+    );
+    assert_eq!(outer["errorCode"], 15);
+    assert_eq!(asked(), 6);
+
+    // Revoking the pairing takes its answers along, also for a pairing of the same name.
+    host.0.lock().unwrap().allow = true;
+    get_logins(&mut c, &conn, "https://blog.example.com/");
+    get_logins(&mut c, &conn, "https://blog.example.com/");
+    assert_eq!(asked(), 7);
+    assert!(v.revoke_browser_association("laptop".into(), 1).unwrap());
+    assert_eq!(c.associate(&conn)["success"], "true");
+    get_logins(&mut c, &conn, "https://blog.example.com/");
+    assert_eq!(asked(), 8);
+}
+
+#[test]
+fn a_login_saved_with_or_without_www_fills_on_both() {
+    let (v, _) = setup_vault();
+    add_login(&v, "https://www.shop.test/", "with", "pw1", vec![]);
+    add_login(&v, "https://bare.test/", "without", "pw2", vec![]);
+    add_login(&v, "https://github.io/", "shared", "pw3", vec![]);
+    add_login(&v, "https://app.bare.test/", "sub", "pw4", vec![]);
+    let (host, conn, mut c) = paired(&v);
+    let mut logins = |url: &str| -> Vec<String> {
+        let (_, g) = get_logins(&mut c, &conn, url);
+        let g = g.unwrap();
+        let entries = g["entries"].as_array().unwrap();
+        entries
+            .iter()
+            .map(|e| e["login"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(logins("https://shop.test/a"), ["with"]);
+    assert_eq!(logins("https://www.bare.test/"), ["without"]);
+    // The question names the page the browser is on.
+    assert_eq!(host.0.lock().unwrap().consents[1].1, "https://www.bare.test");
+    // Other subdomains stay apart, and so does a name under a shared suffix.
+    assert_eq!(logins("https://app.bare.test/"), ["sub"]);
+    assert!(logins("https://other.bare.test/").is_empty());
+    assert!(logins("https://www.github.io/").is_empty());
 }

@@ -379,7 +379,7 @@ extension SmartList {
     }
 }
 
-/// Group tree, smart lists, tags.
+/// Smart lists, group tree, tags.
 public struct SidebarView: View {
     @Bindable var library: LibraryModel
     /// Editing; nil for a read-only library.
@@ -392,14 +392,9 @@ public struct SidebarView: View {
 
     public var body: some View {
         List(selection: $library.selection) {
-            // A phone shows this instead of the entries, so what is chosen most comes first.
-            #if os(iOS)
-                smartLists
-                groups
-            #else
-                groups
-                smartLists
-            #endif
+            // What is chosen most comes first, however many groups there are.
+            smartLists
+            groups
             if !library.tags.isEmpty {
                 Section(L("Tags")) {
                     ForEach(library.tags, id: \.self) { tag in

@@ -32,7 +32,12 @@ import app.keepasszero.fill.Logins
 import app.keepasszero.fill.R
 import app.keepasszero.fill.Wanted
 
-private class Rows(val suggested: List<Login>, val others: List<Login>, val passkeys: List<PasskeyInfo>)
+private class Rows(
+    val suggested: List<Login>,
+    val others: List<Login>,
+    val passkeys: List<PasskeyInfo>,
+    val canSave: Boolean,
+)
 
 /** The entries for [target] first, then all others, with a search. */
 @Composable
@@ -45,6 +50,9 @@ internal fun EntryPicker(
     modifier: Modifier,
     passkeys: (Vault) -> List<PasskeyInfo> = { emptyList() },
     onPasskey: (PasskeyInfo) -> Unit = {},
+    /** Asks, above the other entries, whether the picked one is to be offered from now on. */
+    remember: (@Composable () -> Unit)? = null,
+    onOther: ((Login) -> Unit)? = null,
     onLogin: (Login) -> Unit,
 ) {
     // Not saved with the page: it is the name of something in the database.
@@ -63,6 +71,7 @@ internal fun EntryPicker(
                     suggested.filter { query.isBlank() || it.id in foundIds },
                     found.filter { it.id !in known },
                     passkeys(vault),
+                    session.allowUpgrade || !vault.info().needsUpgrade,
                 )
             }
         } catch (_: VaultException) {
@@ -103,7 +112,8 @@ internal fun EntryPicker(
                         )
                     }
                 }
-                items(shown.others, key = { it.id }) { Row(it) { onLogin(it) } }
+                if (remember != null && shown.canSave) item { remember() }
+                items(shown.others, key = { it.id }) { Row(it) { (onOther ?: onLogin)(it) } }
             }
             if (shown.passkeys.isEmpty() && shown.suggested.isEmpty() && shown.others.isEmpty()) {
                 item { Text(stringResource(R.string.fill_nothing_found), Modifier.padding(16.dp)) }

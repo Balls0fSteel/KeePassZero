@@ -119,6 +119,14 @@
         #expect(await first.value == .allowed(name: ""))
         #expect(bridge.prompts.isEmpty)
 
+        // Allowed for the site until the lock.
+        let lasting = Task.detached {
+            bridge.ask(sessionID, .consent(.fill, site: "https://example.test", association: "laptop"))
+        }
+        let lastingPrompt = try #require(await waitFor { bridge.prompt(for: sessionID) })
+        bridge.answer(lastingPrompt, allow: true, untilLocked: true)
+        #expect(await lasting.value == .allowedUntilLocked)
+
         // A pairing carries the name the user typed.
         let pairing = Task.detached { bridge.ask(sessionID, .pairing(fingerprint: "ab12 cd34")) }
         let pairPrompt = try #require(await waitFor { bridge.prompt(for: sessionID) })

@@ -49,6 +49,24 @@ class LoginsTest {
     }
 
     @Test
+    fun aRememberedAppKeepsTheEntrysOwnAddresses() {
+        phone.unlock()
+        add("Shop", "https://example.com")
+        val app = FillTarget.App("com.example.shop")
+        val id = runBlocking { phone.session().read { Logins.search(it, "Shop", Wanted.PASSWORD) }.single().id }
+        runBlocking { remember(phone.session(), id, app) }
+        runBlocking { remember(phone.session(), id, FillTarget.Site("https://shop.test/login?x=1")) }
+        assertEquals(listOf("Shop"), offered(app))
+        assertEquals(listOf("Shop"), offered(FillTarget.Site("https://shop.test")))
+        assertEquals(listOf("Shop"), offered(FillTarget.Site("https://example.com")))
+        val urls = runBlocking { phone.session().read { it.entry(id) } }.fields.filter { "URL" in it.name }
+        assertEquals(
+            mapOf("URL" to "https://example.com", "KP2A_URL" to "androidapp://com.example.shop", "KP2A_URL_1" to "https://shop.test"),
+            urls.associate { it.name to it.value },
+        )
+    }
+
+    @Test
     fun anAppGetsOnlyLoginsWithItsExactName() {
         phone.unlock()
         add("Mine", "androidapp://com.example.shop")
