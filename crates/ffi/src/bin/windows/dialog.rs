@@ -1,10 +1,16 @@
-//! Two small modal prompts built from an in-memory dialog template: one line
-//! of text, and a choice from a list. Both are named for screen readers by
+//! Small modal prompts built from an in-memory dialog template: one line of
+//! text, a choice from a list, and a question or message with its buttons. Both are named for screen readers by
 //! the label that precedes the control. Only the UI thread calls them, and
 //! window callbacks only read thread-local state, as `ui.rs` requires.
+use crate::{
+    control::Control,
+    draw,
+    theme::{self, Face, Tone, px},
+};
 use std::{cell::RefCell, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Gdi::{DT_NOPREFIX, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT, EM_SETSEL},
@@ -29,7 +35,7 @@ pub(super) fn wide(text: &str) -> Vec<u16> {
 }
 
 /// A dialog template, built as 16-bit words and kept 32-bit aligned.
-pub(super) struct Template(Vec<u16>);
+pub(super) struct Template(Vec<u16>, u16);
 impl Template {
     fn align(&mut self) {
         if self.0.len() % 2 == 1 {
@@ -48,6 +54,7 @@ impl Template {
         self.control(&wide(class), style, id, rect, text);
     }
     fn control(&mut self, class: &[u16], style: u32, id: u16, rect: [i16; 4], text: &str) {
+        self.1 += 1;
         self.align();
         self.dword(style | WS_CHILD | WS_VISIBLE);
         self.dword(0);
@@ -80,9 +87,15 @@ impl Template {
         words
     }
     pub(super) fn build(title: &str, size: [i16; 2], items: impl FnOnce(&mut Template) -> u16) -> Self {
-        let mut t = Template(Vec::new());
+        let mut t = Template(Vec::new(), 0);
         t.dword(
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | DS_MODALFRAME as u32 | DS_CENTER as u32 | DS_SETFONT as u32,
+            WS_POPUP
+                | WS_CAPTION
+                | WS_SYSMENU
+                | WS_CLIPCHILDREN
+                | DS_MODALFRAME as u32
+                | DS_CENTER as u32
+                | DS_SETFONT as u32,
         );
         t.dword(0);
         let count_at = t.0.len();
@@ -90,9 +103,12 @@ impl Template {
         t.0.extend([0, 0, size[0] as u16, size[1] as u16]);
         t.0.extend([0, 0]);
         t.0.extend(wide(title));
-        t.0.push(9);
-        t.0.extend(wide("Segoe UI"));
+        let (font, points) = theme::dialog_font();
+        t.0.push(points);
+        t.0.extend(wide(font));
         let count = items(&mut t);
+        // Windows leaves out what is above the count.
+        debug_assert_eq!(count, t.1);
         if let Some(slot) = t.0.get_mut(count_at) {
             *slot = count;
         }
@@ -269,9 +285,11 @@ pub fn choose(owner: HWND, title: &str, label: &str, items: Vec<String>) -> Opti
         t.item(0x0082, 0, 0xFFFF, [7, 7, 206, 10], label);
         t.item(
             0x0083,
-            WS_TABSTOP | WS_BORDER | WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+            WS_TABSTOP
+                | WS_VSCROLL
+                | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32,
             LIST_ID,
-            [7, 20, 206, 110],
+            [10, 22, 200, 108],
             "",
         );
         buttons(t, 138, 220);
@@ -289,6 +307,188 @@ pub fn choose(owner: HWND, title: &str, label: &str, items: Vec<String>) -> Opti
     )
     .and_then(|s| s.choice)
 }
+
+/// The room around what a dialog of ours holds, in 96ths of an inch.
+pub const MARGIN: i32 = 24;
+
+/// Give a dialog this size inside its frame, and put it in the middle of its owner, or of the
+/// screen, without leaving the screen.
+pub fn resize(dialog: HWND, width: i32, height: i32) {
+    // SAFETY: plain queries and a move of a dialog of this thread.
+    unsafe {
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        GetWindowRect(dialog, &mut outer);
+        GetClientRect(dialog, &mut inner);
+        let w = width + outer.right - outer.left - inner.right;
+        let h = height + outer.bottom - outer.top - inner.bottom;
+        let owner = GetWindow(dialog, GW_OWNER);
+        let near = if owner.is_null() { dialog } else { owner };
+        let mut screen = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(MonitorFromWindow(near, MONITOR_DEFAULTTONEAREST), &mut screen);
+        let work = screen.rcWork;
+        let mut over = work;
+        if !owner.is_null() && IsIconic(owner) == 0 {
+            GetWindowRect(owner, &mut over);
+        }
+        let x = (over.left + over.right - w) / 2;
+        let y = (over.top + over.bottom - h) / 2;
+        SetWindowPos(
+            dialog,
+            null_mut(),
+            x.min(work.right - w).max(work.left),
+            y.min(work.bottom - h).max(work.top),
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// How high the working area of the screen under this window is.
+pub fn room(window: HWND) -> i32 {
+    let mut screen = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: a plain query.
+    unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen) };
+    screen.rcWork.bottom - screen.rcWork.top
+}
+
+/// What a question answers when it is closed, or left with Escape.
+struct Question {
+    escape: i32,
+    /// The button that Enter presses.
+    first: i32,
+}
+
+const TEXT_ID: u16 = 1003;
+const SIGN_ID: u16 = 1004;
+
+unsafe extern "system" fn question(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
+    // SAFETY: the pointer that `ask` passes, alive for as long as the dialog; null before
+    // WM_INITDIALOG.
+    let q = unsafe {
+        if msg == WM_INITDIALOG {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
+        }
+        (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Question).as_ref()
+    };
+    let Some(q) = q else { return 0 };
+    match msg {
+        WM_INITDIALOG => {
+            super::modal::arm(hwnd);
+            // SAFETY: controls of this dialog, on its thread.
+            unsafe {
+                let child = |id: i32| Control(GetDlgItem(hwnd, id));
+                let text = child(i32::from(TEXT_ID));
+                theme::style_text(text.0, Face::Body, Tone::Plain, true);
+                let words = text.input().unwrap_or_default();
+                let units: Vec<u16> = words.encode_utf16().collect();
+                let sign = child(i32::from(SIGN_ID));
+                let mut left = px(MARGIN);
+                if !sign.0.is_null() {
+                    theme::style_sign(sign.0);
+                    MoveWindow(sign.0, left, px(MARGIN - 4), px(32), px(32), 0);
+                    left += px(32 + 14);
+                }
+                let widest = draw::measure(&units, Face::Body, Some(px(400)), DT_NOPREFIX);
+                let (w, h) = (widest.cx.max(px(260)), widest.cy.max(px(24)));
+                MoveWindow(text.0, left, px(MARGIN), w + px(2), h, 0);
+                let (width, top) = (left + w + px(MARGIN), px(MARGIN) + h + px(24));
+                let mut x = width - px(MARGIN);
+                for id in [IDCANCEL, IDNO, IDOK, IDYES] {
+                    let button = child(id);
+                    if !button.0.is_null() {
+                        x -= px(96);
+                        MoveWindow(button.0, x, top, px(96), px(34), 0);
+                        x -= px(8);
+                    }
+                }
+                resize(hwnd, width, top + px(34) + px(20));
+                SetFocus(GetDlgItem(hwnd, q.first));
+            }
+            0 // focus was set above
+        }
+        WM_TIMER if super::modal::on_timer(hwnd, wp) => {
+            // SAFETY: closes this dialog.
+            unsafe { EndDialog(hwnd, q.escape as isize) };
+            1
+        }
+        WM_COMMAND => {
+            super::modal::touch();
+            let id = (wp & 0xffff) as i32;
+            let answer = match id {
+                IDCANCEL => q.escape,
+                IDOK | IDYES | IDNO => id,
+                _ => return 0,
+            };
+            // SAFETY: closes this dialog.
+            unsafe { EndDialog(hwnd, answer as isize) };
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// A question or a message, with the flags and answers of `MessageBoxW` that this app uses.
+/// `closing` is the answer when the window must lock meanwhile; Escape gives it too.
+pub fn ask(owner: HWND, text: &str, title: &str, flags: u32, closing: i32) -> i32 {
+    let kind = flags & 0xF;
+    let buttons: &[(i32, &str)] = match kind {
+        MB_YESNO => &[(IDYES, "&Yes"), (IDNO, "&No")],
+        MB_OKCANCEL => &[(IDOK, "OK"), (IDCANCEL, "Cancel")],
+        _ => &[(IDOK, "OK")],
+    };
+    let at = usize::from(flags & MB_DEFBUTTON2 != 0);
+    let first = buttons.get(at).map_or(IDOK, |b| b.0);
+    let sign = flags & MB_ICONWARNING == MB_ICONWARNING;
+    let template = Template::build(title, [200, 80], |t| {
+        t.item(0x0082, SS_NOPREFIX, TEXT_ID, [0; 4], text);
+        if sign {
+            t.item(
+                0x0082,
+                SS_CENTER | SS_CENTERIMAGE,
+                SIGN_ID,
+                [0; 4],
+                theme::WARNING_TEXT,
+            );
+        }
+        for (id, name) in buttons {
+            let style = if *id == first {
+                BS_DEFPUSHBUTTON
+            } else {
+                BS_PUSHBUTTON
+            };
+            t.item(0x0080, style as u32 | WS_TABSTOP, *id as u16, [0; 4], name);
+        }
+        1 + u16::from(sign) + buttons.len() as u16
+    });
+    let q = Question {
+        escape: if kind == MB_OK { IDOK } else { closing },
+        first,
+    };
+    let aligned = template.aligned();
+    // SAFETY: the template and the question outlive the call.
+    let answer = unsafe {
+        DialogBoxIndirectParamW(
+            GetModuleHandleW(null_mut()),
+            aligned.as_ptr().cast(),
+            owner,
+            Some(question),
+            &raw const q as isize,
+        )
+    };
+    if answer <= 0 { closing } else { answer as i32 }
+}
+
+/// Styles of a STATIC, as in winuser.h.
+const SS_CENTER: u32 = 0x1;
+const SS_NOPREFIX: u32 = 0x80;
+const SS_CENTERIMAGE: u32 = 0x200;
 
 /// For tests that drive a dialog from another thread: the open dialog with this title. Only of
 /// this process, because tests run side by side, and only once it is visible: before that its

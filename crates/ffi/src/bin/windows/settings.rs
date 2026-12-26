@@ -845,13 +845,23 @@ mod dialog {
     use crate::form::{self, Answers, Item};
     use windows_sys::Win32::Foundation::HWND;
 
+    /// Where each setting is among the items of the form.
+    const IDLE: usize = 1;
+    const NEVER: usize = 2;
+    const MINIMIZE: usize = 3;
+    const CLEAR: usize = 5;
+    const HELLO: usize = 7;
+    const RECENT: usize = 8;
+    const AT_START: usize = 9;
+    const BROWSER: usize = 11;
+
     /// The Browser support switch; in the Store edition a greyed-out line that says why.
     pub(crate) fn browser_item(packaged: bool, initial: bool) -> Item {
         if packaged {
             Item::Unavailable(crate::edition::BROWSER_UNAVAILABLE.into())
         } else {
             Item::Check {
-                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see File > Browser integration)"
+                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see Menu > Browser integration)"
                     .into(),
                 initial,
             }
@@ -879,10 +889,10 @@ mod dialog {
     }
 
     fn check(a: &Answers) -> Result<(), String> {
-        if !a.check(2) {
-            parse_idle(a.text(1))?;
+        if !a.check(NEVER) {
+            parse_idle(a.text(IDLE))?;
         }
-        parse_clipboard(a.text(3)).map(|_| ())
+        parse_clipboard(a.text(CLEAR)).map(|_| ())
     }
 
     /// The Settings form. `Some` is the new values (the recent list is kept
@@ -895,56 +905,56 @@ mod dialog {
             "The settings file could not be read. Changes apply to the open windows only and are not \
              saved. Restart to try again."
         } else {
-            "Changes apply to every open window. Locking when the Windows session locks, \
-             disconnects or suspends is always on."
+            "Settings apply to every open window. Windows locking, disconnecting or going to sleep \
+             always locks every database."
         };
         let items = vec![
-            Item::Note(note.into()),
-            Item::Edit {
+            Item::Heading("Locking"),
+            Item::Number {
                 label: "Lock after this many minutes without input (1 to 720)".into(),
                 initial: now.idle_minutes.unwrap_or(super::IDLE_DEFAULT).to_string(),
-                masked: false,
-                browse: None,
             },
             Item::Check {
                 label: "Never lock because of inactivity (not recommended)".into(),
                 initial: now.idle_minutes.is_none(),
             },
-            Item::Edit {
-                label: "Clear a copied value after this many seconds (5 to 600)".into(),
-                initial: now.clipboard_seconds.to_string(),
-                masked: false,
-                browse: None,
-            },
             Item::Check {
                 label: "Lock when the window is minimized".into(),
                 initial: now.lock_on_minimize,
             },
-            Item::Check {
-                label: "Remember recent database files (their locations are kept in settings.json)".into(),
-                initial: now.remember_recent,
+            Item::Heading("Copied values"),
+            Item::Number {
+                label: "Clear a copied value after this many seconds (5 to 600)".into(),
+                initial: now.clipboard_seconds.to_string(),
             },
-            browser_item(crate::edition::packaged(), now.browser_support),
+            Item::Heading("Opening"),
             Item::Check {
                 label: "Unlock with Windows Hello after a password unlock (kept on this PC for 7 days)"
                     .into(),
                 initial: now.windows_hello,
             },
+            Item::Check {
+                label: "Remember recent database files (their locations are kept in settings.json)".into(),
+                initial: now.remember_recent,
+            },
             at_start_item(now),
+            Item::Heading("Browser"),
+            browser_item(crate::edition::packaged(), now.browser_support),
+            Item::Note(note.into()),
         ];
         let answers = form::run(owner, "Settings", items, "Save", check)?;
         let mut next = now.clone();
-        next.idle_minutes = if answers.check(2) {
+        next.idle_minutes = if answers.check(NEVER) {
             None
         } else {
-            parse_idle(answers.text(1)).ok()
+            parse_idle(answers.text(IDLE)).ok()
         };
-        next.clipboard_seconds = parse_clipboard(answers.text(3)).ok()?;
-        next.lock_on_minimize = answers.check(4);
-        next.set_remember_recent(answers.check(5));
-        next.browser_support = !crate::edition::packaged() && answers.check(6);
-        next.windows_hello = answers.check(7);
-        next.set_at_start(if now.can_reopen() && answers.choice(8) == 1 {
+        next.clipboard_seconds = parse_clipboard(answers.text(CLEAR)).ok()?;
+        next.lock_on_minimize = answers.check(MINIMIZE);
+        next.set_remember_recent(answers.check(RECENT));
+        next.browser_support = !crate::edition::packaged() && answers.check(BROWSER);
+        next.windows_hello = answers.check(HELLO);
+        next.set_at_start(if now.can_reopen() && answers.choice(AT_START) == 1 {
             AtStart::Reopen
         } else {
             AtStart::Recent

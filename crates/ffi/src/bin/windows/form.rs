@@ -4,10 +4,15 @@
 //! precedes it. A checking function runs on OK; its message is shown inside
 //! the form and the form stays open. Only the UI thread calls this, and the
 //! window procedure only reads thread-local state, as `ui.rs` requires.
-use super::dialog::{Template, wide};
+use super::dialog::{self, Template, wide};
+use super::{
+    draw,
+    theme::{self, Face, Tone, px},
+};
 use std::{cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Gdi::{DT_NOPREFIX, InvalidateRect},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{
@@ -27,7 +32,8 @@ use zeroize::{Zeroize, Zeroizing};
 const EDIT_BASE: u16 = 2000;
 const BROWSE_BASE: u16 = 3000;
 const ERROR_ID: u16 = 1500;
-const WIDTH: i16 = 300;
+/// An ampersand is only itself. From winuser.h.
+const SS_NOPREFIX: u32 = 0x80;
 const BOX_TEXT_LIMIT: usize = 4096;
 
 /// Which file dialog a Browse button opens.
@@ -43,6 +49,13 @@ pub enum Browse {
 pub enum Item {
     /// Static text that wraps.
     Note(String),
+    /// The name of the items that follow it.
+    Heading(&'static str),
+    /// A number of up to four digits, in a small box beside its label.
+    Number {
+        label: String,
+        initial: String,
+    },
     Edit {
         label: String,
         initial: String,
@@ -124,7 +137,7 @@ fn collect(dialog: HWND, items: &[Item]) -> Answers {
         // SAFETY: reads of this dialog's own controls.
         unsafe {
             match item {
-                Item::Edit { .. } => {
+                Item::Edit { .. } | Item::Number { .. } => {
                     if let Some(slot) = answers.texts.get_mut(i) {
                         *slot = read_text(control(dialog, id));
                     }
@@ -140,7 +153,7 @@ fn collect(dialog: HWND, items: &[Item]) -> Answers {
                         *slot = usize::try_from(chosen).unwrap_or(0);
                     }
                 }
-                Item::Note(_) | Item::Unavailable(_) => {}
+                Item::Note(_) | Item::Heading(_) | Item::Unavailable(_) => {}
             }
         }
     }
@@ -178,7 +191,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     unsafe {
                         let c = control(hwnd, id);
                         match item {
-                            Item::Edit { initial, .. } => {
+                            Item::Edit { initial, .. } | Item::Number { initial, .. } => {
                                 SendMessageW(c, EM_SETLIMITTEXT, BOX_TEXT_LIMIT, 0);
                                 SetWindowTextW(c, wide(initial).as_ptr());
                                 first.get_or_insert(c);
@@ -194,7 +207,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                                 SendMessageW(c, CB_SETCURSEL, *selected, 0);
                                 first.get_or_insert(c);
                             }
-                            Item::Note(_) | Item::Unavailable(_) => {}
+                            Item::Note(_) | Item::Heading(_) | Item::Unavailable(_) => {}
                         }
                     }
                 }
@@ -204,6 +217,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 unsafe { SetFocus(c) };
             }
             super::modal::arm(hwnd);
+            STATE.with_borrow(|s| {
+                if let Some(s) = s {
+                    arrange(hwnd, &s.items);
+                }
+            });
             0 // focus was set above
         }
         WM_TIMER => {
@@ -367,37 +385,139 @@ fn wide_filter(parts: &[&str]) -> Vec<u16> {
     out
 }
 
-/// Rough number of text lines `text` takes in a box of `columns` characters.
-fn lines(text: &str, columns: usize) -> i16 {
-    text.split('\n')
-        .map(|line| line.chars().count().div_ceil(columns).max(1))
-        .sum::<usize>()
-        .min(12) as i16
+/// Put every item in its place, as high as its text needs at this width, and give the form the
+/// size of it all. In a form that would be higher than the screen the labels go beside the boxes.
+fn arrange(dialog: HWND, items: &[Item]) {
+    let room = dialog::room(dialog) - px(60);
+    if place(dialog, items, px(480), 0) > room {
+        place(dialog, items, px(640), px(200));
+    }
 }
 
-fn build(title: &str, items: &[Item], ok: &str) -> Template {
-    let mut rows = 7i16;
-    for item in items {
-        rows += match item {
-            Item::Note(text) => lines(text, 58) * 9 + 5,
-            Item::Edit { .. } | Item::Combo { .. } => 29,
-            Item::Check { .. } => 16,
-            Item::Unavailable(text) => lines(text, 58) * 9 + 7,
+/// `column`: the width of the labels when they are beside their boxes, or 0.
+fn place(dialog: HWND, items: &[Item], width: i32, column: i32) -> i32 {
+    let left = px(dialog::MARGIN);
+    let wide = width - 2 * left;
+    let tall = |text: &str, face: Face, width: i32, flags: u32| {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        draw::measure(&text, face, Some(width), flags).cy
+    };
+    let put = |c: HWND, x: i32, y: i32, w: i32, h: i32| {
+        // SAFETY: a control of this dialog.
+        unsafe { MoveWindow(c, x, y, w, h, 0) };
+    };
+    // The label of a box is the control just before it, for screen readers too.
+    // SAFETY: a plain query.
+    let before = |c: HWND| unsafe { GetWindow(c, GW_HWNDPREV) };
+    let line = theme::line_height(Face::Body);
+    let mut y = px(20);
+    let mut headed = false;
+    for (i, item) in items.iter().enumerate() {
+        let c = control(dialog, EDIT_BASE + i as u16);
+        let label = |y: i32, text: &str| {
+            let label = before(c);
+            theme::style_text(label, Face::Body, Tone::Plain, true);
+            if column > 0 {
+                let h = tall(text, Face::Body, column - px(12), 0);
+                put(label, left, y + ((px(36) - h) / 2).max(0), column - px(12), h);
+                return y;
+            }
+            let h = tall(text, Face::Body, wide, 0);
+            put(label, left, y, wide, h);
+            y + h + px(5)
         };
+        let between = if column > 0 { px(8) } else { px(14) };
+        match item {
+            Item::Note(text) => {
+                theme::style_text(c, Face::Body, Tone::Quiet, true);
+                let h = tall(text, Face::Body, wide, DT_NOPREFIX);
+                put(c, left, y, wide, h);
+                y += h + px(14);
+            }
+            Item::Heading(text) => {
+                if headed {
+                    y += px(8);
+                }
+                headed = true;
+                theme::style_text(c, Face::Strong, Tone::Plain, true);
+                let h = tall(text, Face::Strong, wide, DT_NOPREFIX);
+                put(c, left, y, wide, h);
+                y += h + px(8);
+            }
+            Item::Number { label, .. } => {
+                let (text, small) = (before(c), px(72));
+                theme::style_text(text, Face::Body, Tone::Plain, true);
+                let room = wide - small - px(16);
+                let h = tall(label, Face::Body, room, 0);
+                let row = h.max(px(34));
+                put(text, left, y + (row - h) / 2, room, h);
+                let frame = draw::rect(left + wide - small, y + (row - px(34)) / 2, small, px(34));
+                theme::place_edit(c, &frame, 0, 0);
+                y += row + px(8);
+            }
+            Item::Edit {
+                label: text, browse, ..
+            } => {
+                y = label(y, text);
+                let button = if browse.is_some() { px(96 + 8) } else { 0 };
+                let frame = draw::rect(left + column, y, wide - column - button, px(36));
+                theme::place_edit(c, &frame, 0, 0);
+                if browse.is_some() {
+                    let b = control(dialog, BROWSE_BASE + i as u16);
+                    put(b, left + wide - px(96), y, px(96), px(36));
+                }
+                y += px(36) + between;
+            }
+            Item::Check { label: text, .. } | Item::Unavailable(text) => {
+                let h = tall(text, Face::Body, wide - px(27), 0).max(line) + px(6);
+                put(c, left, y, wide, h);
+                y += h + px(5);
+            }
+            Item::Combo { label: text, .. } => {
+                y = label(y, text);
+                // The height of the open list.
+                put(c, left + column, y + px(2), wide - column, px(260));
+                y += px(36) + between;
+            }
+        }
     }
-    let error_y = rows;
-    let button_y = rows + 24;
-    Template::build(title, [WIDTH, button_y + 21], |t| {
+    let error = control(dialog, ERROR_ID);
+    theme::style_text(error, Face::Body, Tone::Danger, true);
+    put(error, left, y, wide, 2 * line);
+    y += 2 * line + px(8);
+    for (id, x) in [(IDCANCEL, 104), (IDOK, 104 + 8 + 104)] {
+        let button = control(dialog, id as u16);
+        put(button, left + wide - px(x), y, px(104), px(34));
+    }
+    let height = y + px(34) + px(20);
+    dialog::resize(dialog, width, height);
+    // SAFETY: draws the frames of the boxes where they are now.
+    unsafe { InvalidateRect(dialog, std::ptr::null(), 1) };
+    height
+}
+
+/// The controls of the form. Their places are set by [`arrange`], in pixels.
+fn build(title: &str, items: &[Item], ok: &str) -> Template {
+    const TEXT: u16 = 0x0082;
+    const PLACE: [i16; 4] = [0; 4];
+    Template::build(title, [200, 100], |t| {
         let mut count = 0u16;
-        let mut y = 7i16;
         for (i, item) in items.iter().enumerate() {
             let id = EDIT_BASE + i as u16;
-            match item {
+            let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
+            count += match item {
                 Item::Note(text) => {
-                    let height = lines(text, 58) * 9;
-                    t.item(0x0082, 0, 0xFFFF, [7, y, WIDTH - 14, height], text);
-                    y += height + 5;
-                    count += 1;
+                    t.item(TEXT, SS_NOPREFIX, id, PLACE, text);
+                    1
+                }
+                Item::Heading(text) => {
+                    t.item(TEXT, SS_NOPREFIX, id, PLACE, text);
+                    1
+                }
+                Item::Number { label, .. } => {
+                    t.item(TEXT, 0, 0xFFFF, PLACE, label);
+                    t.item(0x0081, edit, id, PLACE, "");
+                    2
                 }
                 Item::Edit {
                     label,
@@ -405,81 +525,55 @@ fn build(title: &str, items: &[Item], ok: &str) -> Template {
                     browse,
                     ..
                 } => {
-                    t.item(0x0082, 0, 0xFFFF, [7, y, WIDTH - 14, 10], label);
-                    let width = if browse.is_some() { WIDTH - 85 } else { WIDTH - 14 };
-                    t.item(
-                        0x0081,
-                        WS_TABSTOP
-                            | WS_BORDER
-                            | ES_AUTOHSCROLL as u32
-                            | if *masked { ES_PASSWORD as u32 } else { 0 },
-                        id,
-                        [7, y + 11, width, 14],
-                        "",
-                    );
-                    count += 2;
+                    t.item(TEXT, 0, 0xFFFF, PLACE, label);
+                    let masked = if *masked { ES_PASSWORD as u32 } else { 0 };
+                    t.item(0x0081, edit | masked, id, PLACE, "");
                     if browse.is_some() {
                         t.item(
                             0x0080,
                             BS_PUSHBUTTON as u32 | WS_TABSTOP,
                             BROWSE_BASE + i as u16,
-                            [WIDTH - 72, y + 11, 65, 14],
+                            PLACE,
                             "Browse…",
                         );
-                        count += 1;
                     }
-                    y += 29;
+                    2 + u16::from(browse.is_some())
                 }
                 Item::Check { label, .. } => {
-                    t.item(
-                        0x0080,
-                        BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
-                        id,
-                        [7, y, WIDTH - 14, 12],
-                        label,
-                    );
-                    y += 16;
-                    count += 1;
+                    t.item(0x0080, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, id, PLACE, label);
+                    1
                 }
                 Item::Unavailable(label) => {
-                    t.item(
-                        0x0080,
-                        BS_AUTOCHECKBOX as u32 | WS_DISABLED,
-                        id,
-                        [7, y, WIDTH - 14, lines(label, 58) * 9 + 3],
-                        label,
-                    );
-                    y += lines(label, 58) * 9 + 7;
-                    count += 1;
+                    t.item(0x0080, BS_AUTOCHECKBOX as u32 | WS_DISABLED, id, PLACE, label);
+                    1
                 }
                 Item::Combo { label, .. } => {
-                    t.item(0x0082, 0, 0xFFFF, [7, y, WIDTH - 14, 10], label);
+                    t.item(TEXT, 0, 0xFFFF, PLACE, label);
                     t.item(
                         0x0085,
                         WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
                         id,
-                        [7, y + 11, WIDTH - 14, 90],
+                        PLACE,
                         "",
                     );
-                    y += 29;
-                    count += 2;
+                    2
                 }
-            }
+            };
         }
         // The message shown when a check fails; read by screen readers as text.
-        t.item(0x0082, 0, ERROR_ID, [7, error_y, WIDTH - 14, 20], "");
+        t.item(TEXT, SS_NOPREFIX, ERROR_ID, PLACE, "");
         t.item(
             0x0080,
             BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
             IDOK as u16,
-            [WIDTH - 112, button_y, 50, 14],
+            PLACE,
             ok,
         );
         t.item(
             0x0080,
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             IDCANCEL as u16,
-            [WIDTH - 56, button_y, 50, 14],
+            PLACE,
             "Cancel",
         );
         count + 3

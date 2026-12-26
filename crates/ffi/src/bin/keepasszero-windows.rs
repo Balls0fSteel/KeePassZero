@@ -17,6 +17,9 @@ mod browser_ui;
 #[cfg(windows)]
 #[path = "windows/clipboard.rs"]
 mod clipboard;
+#[cfg(windows)]
+#[path = "windows/control.rs"]
+mod control;
 #[cfg(any(windows, test))]
 #[path = "windows/dbsettings.rs"]
 mod dbsettings;
@@ -26,6 +29,9 @@ mod details;
 #[cfg(windows)]
 #[path = "windows/dialog.rs"]
 mod dialog;
+#[cfg(windows)]
+#[path = "windows/draw.rs"]
+mod draw;
 #[cfg(any(windows, test))]
 #[path = "windows/edition.rs"]
 mod edition;
@@ -35,6 +41,9 @@ mod form;
 #[cfg(windows)]
 #[path = "windows/genbox.rs"]
 mod genbox;
+#[cfg(any(windows, test))]
+#[path = "windows/glyphs.rs"]
+mod glyphs;
 #[cfg(any(windows, test))]
 #[path = "windows/hello.rs"]
 mod hello;
@@ -59,6 +68,9 @@ mod newdb;
 #[cfg(windows)]
 #[path = "windows/oldpass.rs"]
 mod oldpass;
+#[cfg(windows)]
+#[path = "windows/panes.rs"]
+mod panes;
 #[cfg(any(windows, test))]
 #[path = "windows/retry.rs"]
 mod retry;
@@ -74,6 +86,9 @@ mod settings;
 #[cfg(any(windows, test))]
 #[path = "windows/sync.rs"]
 mod sync;
+#[cfg(windows)]
+#[path = "windows/theme.rs"]
+mod theme;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
