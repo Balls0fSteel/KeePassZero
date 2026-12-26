@@ -37,9 +37,9 @@ import Testing
     settings.idleLockMinutes = 3
     settings.blockScreenCapture = true
     settings.clipboardSeconds = 0
-    settings.detailPosition = .below
+    settings.detailPosition = .table
     let reread = AppSettings(defaults: defaults)
-    #expect(reread.detailPosition == .below)
+    #expect(reread.detailPosition == .table)
     #expect(reread.idleLockMinutes == 3)
     #expect(reread.blockScreenCapture)
     #expect(reread.clipboardClearAfter == nil)

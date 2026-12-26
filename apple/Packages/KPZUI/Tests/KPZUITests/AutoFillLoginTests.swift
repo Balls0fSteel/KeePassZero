@@ -4,6 +4,7 @@
 import Foundation
 import KPZCore
 import KPZPlatform
+import SwiftUI
 import Testing
 
 @testable import KPZUI
@@ -201,4 +202,19 @@ private func text(_ vault: Vault, _ id: String, _ field: String) throws -> Strin
     let port = PasswordSaveRequest(
         site: AutoFillService(identifier: "http://localhost:8080/a?b=c", isURL: true), userName: "", password: "x")
     #expect(port.url == "http://localhost:8080")
+}
+
+/// The two pages people see on the iPhone when they keep a login, at a phone's width.
+@MainActor
+@Test func theLoginFormDraws() async throws {
+    for (user, name) in [("bob", "new"), ("alice", "update")] {
+        let harness = try LoginHarness()
+        await harness.start(user: user, password: "changed")
+        for scheme in [ColorScheme.light, .dark] {
+            _ = try Snapshot.write(
+                AutoFillLoginForm(model: harness.model),
+                name: "autofill-login-\(name)-\(scheme == .dark ? "dark" : "light")",
+                size: CGSize(width: 400, height: 520), colorScheme: scheme, mode: .hostingView)
+        }
+    }
 }

@@ -55,6 +55,8 @@ public struct EntryDraft: Sendable, Equatable {
     public var notes = ""
     /// Tags as typed, separated by commas or semicolons.
     public var tagsText = ""
+    /// The tag that marks a favorite, as the entry spells it: the star shows and changes it.
+    var favoriteTags: [String] = []
     /// Expiry time; nil when the entry does not expire.
     public var expires: Date?
     /// A standard icon, 0 to 68.
@@ -91,10 +93,12 @@ public struct EntryDraft: Sendable, Equatable {
     }
 
     /// The tags as a list: split at commas and semicolons, trimmed, empty ones left out.
+    /// The favorite's tag follows unless it was typed too.
     public var tags: [String] {
-        tagsText.split(whereSeparator: { $0 == "," || $0 == ";" })
+        let typed = tagsText.split(whereSeparator: { $0 == "," || $0 == ";" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        return typed + favoriteTags.filter { !typed.contains($0) }
     }
 
     /// Empties every string (Swift strings cannot be wiped; this drops our references).
@@ -219,7 +223,8 @@ public final class EntryEditorModel {
                         name: field.name, value: try value(field), isProtected: field.protected))
             }
         }
-        draft.tagsText = entry.tags.joined(separator: ", ")
+        draft.tagsText = entry.tags.filter { !EntryRow.isFavoriteTag($0) }.joined(separator: ", ")
+        draft.favoriteTags = entry.tags.filter(EntryRow.isFavoriteTag)
         draft.expires = entry.expiresAt.map(Date.init(unixSeconds:))
         draft.iconID = Int(entry.iconId ?? 0)
         draft.customIconID = entry.customIconId

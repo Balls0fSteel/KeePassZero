@@ -229,9 +229,14 @@ public struct SessionActions {
 
     @discardableResult
     public func deleteEntry(_ id: String) -> Bool {
+        #if os(macOS)
+            let next = library.neighbour(of: id)
+        #else
+            let next: String? = nil  // The phone goes back to the list.
+        #endif
         guard run(.deleteEntry(entryId: id)) != nil else { return false }
         if library.editingEntryID == id { library.editingEntryID = nil }
-        if library.selectedEntryID == id { library.selectedEntryID = nil }
+        if library.selectedEntryID == id { library.selectedEntryID = next }
         return true
     }
 

@@ -12,6 +12,7 @@ public struct EntryEditorView: View {
     var close: () -> Void
 
     @State private var showPassword = false
+    @FocusState private var titleFocused: Bool
     @State private var showGenerator = false
     /// Made when the popover first opens (a model draws a password when created).
     @State private var generator: GeneratorModel?
@@ -46,6 +47,12 @@ public struct EntryEditorView: View {
             #endif
         }
         .formStyle(.grouped)
+        #if os(macOS)
+            // Else the keys go to the button that deletes the entry.
+            .task { titleFocused = true }
+        #else
+            .task { if model.isNew { titleFocused = true } }
+        #endif
         .safeAreaInset(edge: .top, spacing: 0) {
             if model.entryChanged {
                 Label(L("This entry changed or was removed. Copy any edits you need before reopening it."),
@@ -58,16 +65,22 @@ public struct EntryEditorView: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack {
-                if model.failed || !model.isValid {
-                    Text(model.failed ? "Could not apply this edit." : "Check the marked fields.")
-                        .foregroundStyle(.red)
+            if model.failed || !model.isValid || model.isDirty {
+                VStack {
+                    if model.failed || !model.isValid {
+                        Text(model.failed ? "Could not apply this edit." : "Check the marked fields.")
+                            .foregroundStyle(.red)
+                    }
+                    if model.isDirty {
+                        Text("Locking keeps valid unfinished edits in encrypted recovery.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
-                if model.isDirty {
-                    Text("Locking keeps valid unfinished edits in encrypted recovery.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }.padding(.horizontal).background(.bar)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
@@ -111,18 +124,22 @@ public struct EntryEditorView: View {
 
     @ViewBuilder private var mainSection: some View {
         Section {
-            LabeledContent {
-                HStack {
-                    TextField(text: $model.draft.title, prompt: Text(L("Title"))) {
-                        Text(L("Title"))
-                    }
-                    .labelsHidden()
-                    iconButton
+            HStack(spacing: 10) {
+                iconButton
+                TextField(text: $model.draft.title, prompt: Text(L("Title"))) {
+                    Text(L("Title"))
                 }
-            } label: {
-                Text(L("Title"))
+                .labelsHidden()
+                .font(.title3.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .focused($titleFocused)
             }
-            TextField(text: $model.draft.userName) { Text(L("User Name")) }
+            EditorRow(L("User Name")) {
+                TextField(text: $model.draft.userName) { Text(L("User Name")) }
+                    #if os(iOS)
+                        .keyboardType(.emailAddress)
+                    #endif
+            }
             passwordRow
             if !model.draft.password.isEmpty {
                 LabeledContent {
@@ -131,13 +148,18 @@ public struct EntryEditorView: View {
                     Text(L("Strength"))
                 }
             }
-            TextField(text: $model.draft.url) { Text(L("URL")) }
+            EditorRow(L("Website")) {
+                TextField(text: $model.draft.url) { Text(L("Website")) }
+                    #if os(iOS)
+                        .keyboardType(.URL)
+                    #endif
+            }
         }
     }
 
     private var passwordRow: some View {
-        LabeledContent {
-            HStack(spacing: 6) {
+        EditorRow(L("Password")) {
+            HStack(spacing: Self.buttonSpacing) {
                 Group {
                     if showPassword {
                         // Editable text: the value is visible only while the toggle is on.
@@ -175,20 +197,27 @@ public struct EntryEditorView: View {
                     }
                 }
             }
-        } label: {
-            Text(L("Password"))
         }
     }
+
+    /// A finger needs more room between two buttons than a pointer.
+    #if os(macOS)
+        private static let buttonSpacing: CGFloat = 6
+    #else
+        private static let buttonSpacing: CGFloat = 18
+    #endif
 
     private var iconButton: some View {
         Button {
             showIcons = true
         } label: {
             if let id = model.draft.customIconID {
-                DatabaseIcon(model: model, id: id).frame(width: 20, height: 20)
+                DatabaseIcon(model: model, id: id).frame(width: 32, height: 32)
+                    .clipShape(.rect(cornerRadius: 7, style: .continuous))
             } else {
-                Image(systemName: StandardIcon.symbol(model.draft.iconID))
-                    .frame(width: 20)
+                EntryIcon(
+                    iconID: model.draft.iconID, customIconID: nil, title: model.draft.title,
+                    images: nil, size: 32)
             }
         }
         .buttonStyle(.borderless)
@@ -208,8 +237,10 @@ public struct EntryEditorView: View {
     }
 
     @ViewBuilder private var tagsAndExpiry: some View {
-        TextField(text: $model.draft.tagsText, prompt: Text(L("Separate tags with commas"))) {
-            Text(L("Tags"))
+        EditorRow(L("Tags")) {
+            TextField(text: $model.draft.tagsText, prompt: Text(L("Separate tags with commas"))) {
+                Text(L("Tags"))
+            }
         }
         Toggle(
             isOn: Binding(
@@ -345,6 +376,32 @@ public struct EntryEditorView: View {
     }
 }
 
+/// A field with its name: beside it on the Mac, above it on a phone, where a filled field
+/// would otherwise not say what it is.
+private struct EditorRow<Content: View>: View {
+    let title: LocalizedStringResource
+    let content: Content
+
+    init(_ title: LocalizedStringResource, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(macOS)
+            LabeledContent { content.labelsHidden() } label: { Text(title) }
+        #else
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                content.labelsHidden()
+            }
+        #endif
+    }
+}
+
 /// One custom field: name, value (concealed when protected), protect, reveal, remove.
 struct CustomFieldEditorRow: View {
     let model: EntryEditorModel
@@ -354,49 +411,7 @@ struct CustomFieldEditorRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                TextField(
-                    text: Binding(get: { field.name }, set: { model.setName($0, of: field.id) }),
-                    prompt: Text(L("Name"))
-                ) {
-                    Text(L("Field Name"))
-                }
-                .labelsHidden()
-                .frame(maxWidth: 160)
-                .accessibilityLabel(Text(L("Field Name")))
-                valueField
-                    .labelsHidden()
-                    .autocorrectionDisabled()
-                if field.isProtected {
-                    Button {
-                        model.toggleReveal(field.id)
-                    } label: {
-                        Image(systemName: isRevealed ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(Text(isRevealed ? L("Hide Value") : L("Show Value")))
-                    .help(Text(isRevealed ? L("Hide") : L("Show")))
-                }
-                Toggle(
-                    isOn: Binding(
-                        get: { field.isProtected },
-                        set: { model.setProtected($0, of: field.id) })
-                ) {
-                    Image(systemName: field.isProtected ? "lock.fill" : "lock.open")
-                }
-                .toggleStyle(.button)
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(L("Protect Value")))
-                .help(Text(L("Protect Value")))
-                Button {
-                    model.removeField(field.id)
-                } label: {
-                    Image(systemName: "minus.circle")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(L("Remove Field")))
-                .help(Text(L("Remove")))
-            }
+            fields
             if let problem = model.problem(for: field.id) {
                 Text(Self.message(problem))
                     .font(.caption)
@@ -404,6 +419,74 @@ struct CustomFieldEditorRow: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    #if os(macOS)
+        private var fields: some View {
+            HStack(spacing: 6) {
+                name.frame(maxWidth: 160)
+                valueField
+                    .labelsHidden()
+                    .autocorrectionDisabled()
+                buttons
+            }
+        }
+    #else
+        /// Under each other: a phone is too narrow for both.
+        private var fields: some View {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 3) {
+                    name.font(.caption).foregroundStyle(.secondary)
+                    valueField
+                        .labelsHidden()
+                        .autocorrectionDisabled()
+                }
+                buttons
+            }
+        }
+    #endif
+
+    private var name: some View {
+        TextField(
+            text: Binding(get: { field.name }, set: { model.setName($0, of: field.id) }),
+            prompt: Text(L("Name"))
+        ) {
+            Text(L("Field Name"))
+        }
+        .labelsHidden()
+        .accessibilityLabel(Text(L("Field Name")))
+    }
+
+    @ViewBuilder private var buttons: some View {
+        if field.isProtected {
+            Button {
+                model.toggleReveal(field.id)
+            } label: {
+                Image(systemName: isRevealed ? "eye.slash" : "eye")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(Text(isRevealed ? L("Hide Value") : L("Show Value")))
+            .help(Text(isRevealed ? L("Hide") : L("Show")))
+        }
+        Toggle(
+            isOn: Binding(
+                get: { field.isProtected },
+                set: { model.setProtected($0, of: field.id) })
+        ) {
+            Image(systemName: field.isProtected ? "lock.fill" : "lock.open")
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(L("Protect Value")))
+        .help(Text(L("Protect Value")))
+        Button {
+            model.removeField(field.id)
+        } label: {
+            Image(systemName: "minus.circle")
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(L("Remove Field")))
+        .help(Text(L("Remove")))
     }
 
     @ViewBuilder private var valueField: some View {

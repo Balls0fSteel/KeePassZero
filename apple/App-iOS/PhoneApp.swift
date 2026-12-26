@@ -1,3 +1,4 @@
+import AuthenticationServices
 import KPZPlatform
 import KPZUI
 import SwiftUI
@@ -12,7 +13,6 @@ struct PhoneApp: App {
 
 struct PhoneRoot: View {
     @Environment(\.scenePhase) private var phase
-    @Environment(\.colorScheme) private var scheme
     @State private var phone: PhoneModel
     @State private var browsing = false
     @State private var recovering = false
@@ -22,6 +22,8 @@ struct PhoneRoot: View {
     @State private var creating = false
     @State private var activity = ContinuousClock.now
     @State private var pendingQuickUnlock = false
+    /// True until the system says otherwise: the hint must not flash at every start.
+    @State private var autoFillIsOn = true
 
     init(phone: PhoneModel? = nil) { _phone = State(wrappedValue: phone ?? PhoneModel()) }
 
@@ -47,14 +49,19 @@ struct PhoneRoot: View {
                         PhoneLibrary(library: library, session: session, phone: phone, activity: $activity,
                                      remembered: phone.app.recents.contains(id: session.id))
                     } else {
-                        ScrollView {
-                            PhoneCloudNotice(session: session, phone: phone).padding(.horizontal)
-                            UnlockView(session: session)
+                        // From the top, so that the form keeps its place when the keyboard comes.
+                        ZStack(alignment: .top) {
+                            Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                            ScrollView {
+                                PhoneCloudNotice(session: session, phone: phone).padding(.horizontal)
+                                UnlockView(session: session)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                            .scrollDismissesKeyboard(.interactively)
                         }
-                        .defaultScrollAnchor(.center, for: .alignment)
                     }
                 }
-                .navigationTitle(session.displayName)
+                .navigationTitle(session.state == .unlocked ? session.displayName : "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -76,7 +83,6 @@ struct PhoneRoot: View {
         }
         // Remove a pushed detail and any sheets when their library locks.
         .id(phone.visibleLibraryID)
-        .tint(scheme == .dark ? .teal : Color(red: 0.02, green: 0.40, blue: 0.46))
         .sheet(isPresented: $recovering) {
             BackupRecoveryView(recents: phone.app.recents.items).privacyShield()
         }
@@ -142,6 +148,8 @@ struct PhoneRoot: View {
             phone.lock()
         }
         .privacyShield()
+        // Around the sheets, so that they have it too.
+        .tint(.brand)
         // The root stays mounted while a detail is pushed or a sheet is open.
         .task(id: phone.visibleLibraryID) {
             guard phone.visibleLibraryID != nil, let session = phone.current, let library = session.library else { return }
@@ -186,86 +194,124 @@ struct PhoneRoot: View {
 
     private var home: some View {
         List {
+            let recents = phone.app.recents.items
+            if recents.isEmpty {
+                VStack(spacing: 10) {
+                    AppLogo(size: 76)
+                    Text("Your passwords in a KeePass file that stays yours.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .listRowBackground(Color.clear)
+            } else {
+                Section("Recent Databases") {
+                    ForEach(recents) { recentRow($0) }
+                }
+            }
             Section {
                 Button { picking = true } label: {
-                    HStack(spacing: 16) {
-                        Image(systemName: "folder.badge.plus")
-                            .font(.title2).foregroundStyle(.white)
-                            .frame(width: 48, height: 48)
-                            .background(.teal.gradient, in: .rect(cornerRadius: 14))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Open Database").font(.headline)
-                            Text("Choose a KeePass file in Files").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                    HomeRow("Open Database", detail: "From Files, iCloud Drive or another app", symbol: "folder.fill", prominent: true)
+                }
+                if let cloud = phone.cloud {
+                    Button { browsing = true } label: {
+                        HomeRow("Open from Cloud Storage", detail: "Sign in to \(cloud.serviceNames)", symbol: "cloud.fill")
                     }
-                    .padding(.vertical, 8)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-            } footer: {
-                Text("Choose On My iPhone, iCloud Drive or a provider such as OneDrive. Saves keep encrypted backups on this iPhone.")
+                Button { creating = true } label: { HomeRow("New Database", symbol: "plus") }
             }
-            Section {
-                Button("New Database", systemImage: "plus.square.on.square") { creating = true }
-            } footer: {
-                Text("Make an empty KeePass database and choose where to keep it in Files.")
-            }
-            if let cloud = phone.cloud {
-                Section {
-                    Button("Open from Cloud Storage", systemImage: "cloud") { browsing = true }
-                } footer: {
-                    Text("Sign in to \(cloud.serviceNames) here. KeePassZero then opens and saves there directly, without the service’s app.")
+            Section("Tools") {
+                Button { scanning = true } label: { HomeRow("Scan QR Code", symbol: "qrcode.viewfinder") }
+                Button { phone.generator = GeneratorModel(app: phone.app) } label: {
+                    HomeRow("Password Generator", symbol: "dice.fill")
                 }
-            }
-            Section {
-                Button("Scan QR Code", systemImage: "qrcode.viewfinder") { scanning = true }
-            } footer: {
-                Text("Save a passkey that another device offers as a QR code, or set up a one-time code.")
-            }
-            Section {
-                Button("Password Generator", systemImage: "dice") { phone.generator = GeneratorModel(app: phone.app) }
-            }
-            Section {
-                Button("Recover a Backup", systemImage: "clock.arrow.circlepath") { recovering = true }
+                Button { recovering = true } label: {
+                    HomeRow("Recover a Backup", symbol: "clock.arrow.circlepath")
+                }
             }
             if phone.indexFailed {
                 Text("AutoFill could not update its database list. Reopen KeePassZero after unlocking your phone.")
                     .foregroundStyle(.orange)
             }
-            if !phone.app.recents.items.isEmpty {
-                Section("Recent Databases") {
-                    ForEach(phone.app.recents.items) { recent in
-                        Button {
-                            phone.open(recent)
-                            requestOffer()
-                        } label: {
-                            Label {
-                                Text(recent.displayName)
-                                if let service = PhoneCloud.service(of: recent) {
-                                    Text(service.name).font(.subheadline).foregroundStyle(Color.secondary)
-                                }
-                            } icon: {
-                                Image(systemName: PhoneCloud.service(of: recent) == nil ? "lock.rectangle.stack" : "cloud")
-                            }
-                        }
-                        .swipeActions {
-                            Button("Forget", role: .destructive) { phone.forget(recent) }
-                        }
+            if !autoFillIsOn {
+                Section {
+                    Button("Turn On in Settings") {
+                        Task { try? await ASSettingsHelper.openCredentialProviderAppSettings() }
                     }
+                } header: {
+                    Text("AutoFill")
+                } footer: {
+                    Text("Fills passwords, passkeys and codes in Safari and other apps from the databases you opened here.")
                 }
             }
-            Section {
-                Label("Passwords and Passkeys", systemImage: "key.viewfinder").font(.headline)
-                Text("Open a database here, then enable KeePassZero in Settings → General → AutoFill & Passwords.")
-                    .foregroundStyle(.secondary)
-            }
         }
+        .buttonStyle(.borderless)
         .navigationTitle("KeePassZero")
         .toolbar {
             Button("Settings", systemImage: "gearshape") { settings = true }
         }
+        // The answer changes while the user is in Settings.
+        .task(id: phase) {
+            autoFillIsOn = await ASCredentialIdentityStore.shared.state().isEnabled
+        }
+    }
+
+    private func recentRow(_ recent: RecentDatabase) -> some View {
+        let service = PhoneCloud.service(of: recent)
+        let opened = recent.lastOpened.formatted(.relative(presentation: .named))
+        return Button {
+            phone.open(recent)
+            requestOffer()
+        } label: {
+            HomeRow(
+                recent.displayName, detail: service.map { "\($0.name) · \(opened)" } ?? opened,
+                symbol: service == nil ? "lock.fill" : "cloud.fill")
+        }
+        .swipeActions {
+            Button("Forget", role: .destructive) { phone.forget(recent) }
+        }
+        .contextMenu {
+            Button("Forget", systemImage: "trash", role: .destructive) { phone.forget(recent) }
+        }
+    }
+}
+
+/// A row of the first page: a symbol on a tile, a name and what it is about.
+private struct HomeRow: View {
+    let title: String
+    let detail: String?
+    let symbol: String
+    let prominent: Bool
+    @ScaledMetric private var side: CGFloat = 34
+
+    init(_ title: String, detail: String? = nil, symbol: String, prominent: Bool = false) {
+        self.title = title
+        self.detail = detail
+        self.symbol = symbol
+        self.prominent = prominent
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .imageScale(.medium)
+                .fontWeight(.medium)
+                .foregroundStyle(prominent ? Color.onBrand : .brand)
+                .frame(width: side, height: side)
+                .background(prominent ? Color.brand : .brand.opacity(0.13), in: .rect(cornerRadius: side * 0.24))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Color.primary)
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(Color.secondary)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 }
 
@@ -279,7 +325,10 @@ struct PhoneGenerator: View {
                 .safeAreaInset(edge: .bottom) {
                     Text("A copied password stays on the clipboard for the time set in Settings. Save it in an entry as well, so you do not lose it.")
                         .font(.footnote).foregroundStyle(.secondary)
-                        .padding(.horizontal)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
                 }
                 .navigationTitle("Password Generator")
                 .navigationBarTitleDisplayMode(.inline)
@@ -296,37 +345,47 @@ private struct PhoneSettings: View {
         @Bindable var settings = phone.app.settings
         NavigationStack {
             Form {
-                Section("Locking") {
+                Section {
                     IdleLockPicker(settings: settings)
                     ClipboardPicker(settings: settings)
-                    Text("Leaving the app or locking the phone always locks the database. A copied password stays for the app you paste it in, until its time is up.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                } header: {
+                    Text("Locking")
+                } footer: {
+                    Text("Leaving the app always locks. A copied password stays until its time is up, so you can paste it.")
                 }
-                Section("Backups") {
+                Section {
                     Stepper("Keep \(settings.backupCount) per database", value: $settings.backupCount, in: 1...100)
-                    Text("Each save backs up the previous encrypted database locally. Recovery copies of unsaved changes are kept separately.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                } header: {
+                    Text("Backups")
+                } footer: {
+                    Text("Each save keeps the version before it on this device, still encrypted.")
                 }
-                Section("Quick Unlock") {
+                Section {
                     Picker("Require password after", selection: $settings.quickUnlockDays) {
                         ForEach([1, 3, 7, 14, 30], id: \.self) { days in
                             Text(days == 1 ? "1 day" : "\(days) days").tag(days)
                         }
                     }
-                    Text("To enable Face ID or Touch ID, unlock a database and open its options menu.")
-                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("Quick Unlock")
+                } footer: {
+                    Text("Turn on Face ID or Touch ID in the menu of an open database.")
                 }
-                Section("AutoFill") {
+                Section {
                     Toggle("Suggest matching logins", isOn: $settings.identityStoreEnabled)
-                    Text("When enabled, site names, usernames and passkey IDs are shared with iOS for suggestions the next time you unlock. iOS needs this to offer your passkeys. You can also choose KeePassZero manually.")
-                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("AutoFill")
+                } footer: {
+                    Text("Gives iOS your website names, user names and passkey names, never passwords or codes. iOS needs them to offer your passkeys.")
                 }
-                Section("Privacy") {
+                Section {
                     Toggle("Remember databases", isOn: Binding(
                         get: { settings.recentListEnabled },
                         set: phone.setRemembered))
-                    Text("Turning this off clears recent databases and Quick Unlock. AutoFill needs remembered databases.")
-                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("Privacy")
+                } footer: {
+                    Text("AutoFill and Quick Unlock need this. Turning it off forgets the databases, not the files.")
                 }
             }
             .navigationTitle("Settings")

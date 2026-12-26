@@ -62,7 +62,6 @@ struct AutoFillLoginForm: View {
                     Task { await model.saveLogin() }
                 } label: {
                     HStack {
-                        Spacer()
                         if model.isSaving {
                             ProgressView().accessibilityHidden(true)
                             Text(L("Saving…"))
@@ -71,10 +70,17 @@ struct AutoFillLoginForm: View {
                         } else {
                             Text(model.updateID == nil ? L("Save") : L("Update Password"))
                         }
-                        Spacer()
                     }
                     .fontWeight(.semibold)
+                    .frame(maxWidth: .infinity)
+                    #if os(iOS)
+                        .foregroundStyle(Color.onBrand)
+                    #endif
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.isSaving || (model.updateID == nil && model.groups.isEmpty))
             }

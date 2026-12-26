@@ -29,14 +29,22 @@ public struct EntryPane: View {
         return library.editingEntryID == selected && draft.entryID == selected
     }
 
+    private var showVersions: (() -> Void)? {
+        guard editor != nil else { return nil }
+        return { openHistory() }
+    }
+
     public var body: some View {
         Group {
             if isEditing, let draft {
                 EntryEditorView(model: draft, close: closeEditor)
+            } else if library.detail == nil, library.visibleEntries.isEmpty {
+                // The empty list says it.
+                EntryDetailView.pageColor
             } else {
-                EntryDetailView(detail: library.detail)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if editor != nil, library.detail != nil { detailBar }
+                EntryDetailView(detail: library.detail, showVersions: showVersions)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if editor != nil, library.detail != nil { detailBar.background(EntryDetailView.pageColor) }
                     }
             }
         }
@@ -91,64 +99,71 @@ public struct EntryPane: View {
 
     // MARK: Detail actions
 
+    /// Above the page and always in sight: where the entry is, and what can be done with it.
     private var detailBar: some View {
         let inBin = library.detail?.inRecycleBin == true
-        return HStack {
-            Menu {
-                if !inBin {
-                    Button {
-                        duplicateSelected()
-                    } label: {
-                        Text(L("Duplicate"))
-                    }
-                    if actions != nil {
-                        Button(L("Move to…"), action: moveSelected)
-                    }
-                }
-                Button(role: .destructive) {
-                    guard let editor, let id = library.selectedEntryID else { return }
-                    if EntryActions.deletesPermanently(id, editor: editor) {
-                        confirmDelete = true
-                    } else {
-                        deleteSelected()
-                    }
-                } label: {
-                    Text(L("Delete"))
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .accessibilityLabel(Text(L("More Actions")))
-            .help(Text(L("More Actions")))
-            Button {
-                openHistory()
-            } label: {
-                Label(L("History"), systemImage: "clock.arrow.circlepath")
-            }
-            .help(Text(L("Earlier versions of this entry")))
+        return HStack(spacing: 10) {
+            Text(verbatim: (library.detail?.groupPath ?? []).joined(separator: " › "))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.head)
+                .accessibilityLabel(Text(L("Group")))
+                .accessibilityValue(Text(verbatim: library.detail?.groupPath.last ?? ""))
+            Spacer(minLength: 0)
             if inBin, actions != nil {
-                Button(action: moveSelected) {
-                    Label(L("Restore…"), systemImage: "arrow.uturn.backward")
+                Button(L("Restore…"), action: moveSelected)
+                    .help(Text(L("Move this entry out of the recycle bin")))
+            } else if let actions, let id = library.selectedEntryID {
+                let favorite = library.detail?.isFavorite == true
+                Button {
+                    actions.toggleFavorite(id)
+                } label: {
+                    Image(systemName: favorite ? "star.fill" : "star")
+                        .foregroundStyle(favorite ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
                 }
-                .help(Text(L("Move this entry out of the recycle bin")))
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(favorite ? L("Remove from Favorites") : L("Add to Favorites")))
+                .help(Text(favorite ? L("Remove from Favorites") : L("Add to Favorites")))
             }
-            Spacer()
-            Button {
-                library.editingEntryID = library.selectedEntryID
-            } label: {
-                #if os(macOS)
-                    Label(L("Edit"), systemImage: "macwindow.badge.plus")
-                #else
-                    Text(L("Edit"))
-                #endif
-            }
-            .keyboardShortcut("e", modifiers: .command)
+            Button(L("Edit")) { library.editingEntryID = library.selectedEntryID }
+                .keyboardShortcut("e", modifiers: .command)
+                .help(Text(L("Edit this entry in its own window")))
+            moreMenu(inBin: inBin)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.bar)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func moreMenu(inBin: Bool) -> some View {
+        Menu {
+            if !inBin {
+                Button(L("Duplicate"), action: duplicateSelected)
+                if actions != nil {
+                    Button(L("Move to…"), action: moveSelected)
+                }
+            }
+            Button(L("Earlier Versions…"), action: openHistory)
+            Divider()
+            Button(role: .destructive) {
+                guard let editor, let id = library.selectedEntryID else { return }
+                if EntryActions.deletesPermanently(id, editor: editor) {
+                    confirmDelete = true
+                } else {
+                    deleteSelected()
+                }
+            } label: {
+                Text(L("Delete"))
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text(L("More Actions")))
+        .help(Text(L("More Actions")))
     }
 
     private func openHistory() {
@@ -170,8 +185,9 @@ public struct EntryPane: View {
 
     private func deleteSelected() {
         guard let editor, let id = library.selectedEntryID else { return }
-        _ = try? EntryActions.delete(id, editor: editor)
-        library.select(entry: nil)
+        let next = library.neighbour(of: id)
+        guard (try? EntryActions.delete(id, editor: editor)) != nil else { return }
+        library.select(entry: next)
     }
 
     // MARK: Draft lifetime

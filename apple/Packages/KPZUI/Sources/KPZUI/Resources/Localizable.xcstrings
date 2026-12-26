@@ -36,8 +36,6 @@
     "Passkey User Name": {},
     "Passkey ID": {},
     "Add Code": {},
-    "Details Below the List": {},
-    "Details on the Right": {},
     "Layout": {},
     "No Other Logins": {},
     "Replace Code": {},
@@ -66,7 +64,6 @@
     "The App Store is not available right now.": {},
     "KeePassZero is free and nothing in it is locked. These purchases unlock nothing; they only help its development.": {},
     "%@ copied.": {},
-    "%@ copied. Clears in %lld s.": {},
     "%lld bits": {},
     "%lld days": {
       "extractionState": "manual",
@@ -201,7 +198,6 @@
         }
       }
     },
-    "(no title)": {},
     "(no user name)": {},
     "A file with this name already exists there. Choose another name; existing files are never replaced.": {},
     "Add Field": {},
@@ -343,7 +339,6 @@
       }
     },
     "Copy Password": {},
-    "Copy URL": {},
     "Copy User Name": {},
     "Changed since this version": {},
     "Selected version": {},
@@ -382,9 +377,7 @@
     "Dismiss": {},
     "Done": {},
     "Duplicate": {},
-    "Each save first keeps the previous version of the file, encrypted as it is, in the app's own folder.": {},
     "Each saved edit keeps the previous version here.": {},
-    "Earlier versions of this entry": {},
     "Edit": {},
     "Edit Entry": {},
     "Edit in New Window": {},
@@ -534,7 +527,6 @@
         }
       }
     },
-    "History": {},
     "Icon": {},
     "Icon %lld": {},
     "Includes passwords and other protected values when searching.": {},
@@ -733,18 +725,6 @@
         }
       }
     },
-    "Open URL": {},
-    "Open a KeePass database to begin.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open a KeePass database to begin."
-          }
-        }
-      }
-    },
     "Open a database in KeePassZero first. AutoFill offers the databases in its recent list.": {},
     "Open in New Tab…": {},
     "Opens this database.": {
@@ -759,17 +739,6 @@
       }
     },
     "Open…": {},
-    "Optional": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Optional"
-          }
-        }
-      }
-    },
     "Optional. Picks a key file to unlock with.": {},
     "Other Database": {},
     "Other Entries": {},
@@ -951,17 +920,6 @@
       }
     },
     "Search to see other logins in this database.": {},
-    "Seconds left": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Seconds left"
-          }
-        }
-      }
-    },
     "Security": {
       "extractionState": "manual",
       "localizations": {
@@ -987,7 +945,6 @@
     },
     "Separate tags with commas": {},
     "Separator": {},
-    "Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them.": {},
     "Show": {
       "extractionState": "manual",
       "localizations": {
@@ -1012,8 +969,6 @@
     },
     "Show Password": {},
     "Show Value": {},
-    "Show logins in AutoFill suggestions before unlocking": {},
-    "Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list.": {},
     "Shown on the welcome screen; open tabs come back at launch. Turning this off clears the list.": {},
     "Sign in to %@": {},
     "Site": {},
@@ -1069,7 +1024,6 @@
     "The passkey could not be made.": {},
     "The passkey could not be saved. The database file is unchanged.": {},
     "The passkey was not saved.": {},
-    "The password cannot be recovered if you forget it. Use a long passphrase you can remember, or keep a copy somewhere safe.": {},
     "The passwords do not match.": {},
     "The settings could not be changed.": {},
     "The settings could not be read.": {},
@@ -1080,17 +1034,6 @@
     "This database asks for %@ of memory and %lld passes to unlock. That can take minutes and slow down this Mac. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
     "This database asks for %lld rounds of key derivation to unlock. That can take minutes. A database you made yourself may use such settings; a file from someone else may be trying to stall the app.": {},
     "This database has no passkey or password for this site. Search to find another login, or choose another database.": {},
-    "This database is locked.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This database is locked."
-          }
-        }
-      }
-    },
     "This database is too large to open.": {},
     "This database must be saved in the newer format first.": {},
     "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or enable Quick Unlock for it there.": {},
@@ -1517,7 +1460,6 @@
     "Restore…": {},
     "Move this entry out of the recycle bin": {},
     "Expired on %@": {},
-    "Expires on %@": {},
     "Changed on %@": {},
     "Created on %@": {},
     "Damaged": {},
@@ -1548,6 +1490,30 @@
     "Stop Using the Key File": {},
     "Go On Without": {},
     "Another file in this entry has the same name. Only the first one can be saved.": {},
-    "The database locked before the other file was merged. Nothing of that file was added. Choose Merge Another File… again.": {}
+    "The database locked before the other file was merged. Nothing of that file was added. Choose Merge Another File… again.": {},
+    "Add your first login, or import passwords from another app.": {},
+    "AutoFill and reopening tabs at launch need this list. Turning it off clears it.": {},
+    "Copy Website": {},
+    "Create New Key File…": {},
+    "Each save keeps the version before it, still encrypted.": {},
+    "Earlier Versions…": {},
+    "Earlier file versions": {},
+    "Edit this entry in its own window": {},
+    "Gives macOS your website names, user names and passkey names. Never passwords or codes.": {},
+    "Has a passkey": {},
+    "Key File": {},
+    "Last Changed": {},
+    "List with Details on the Right": {},
+    "No Entries Yet": {},
+    "Nobody can recover a forgotten master password. Use a long passphrase you can remember, and keep a copy somewhere safe.": {},
+    "Open Website": {},
+    "Sort By": {},
+    "Suggest logins before unlocking": {},
+    "Table with Details Below": {},
+    "Table with Details on the Right": {},
+    "Website": {},
+    "Your passwords in a KeePass file that stays yours.": {},
+    "%@ copied. Clears in ^[%lld second](inflect: true).": {},
+    "%lld found": {}
   }
 }

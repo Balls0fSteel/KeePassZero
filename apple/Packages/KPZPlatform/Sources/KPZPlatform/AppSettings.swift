@@ -5,9 +5,11 @@ import Observation
 
 /// Where a database window shows the selected entry (UX.md, Main layout).
 public enum DetailPosition: String, CaseIterable, Sendable {
-    /// A third column beside the entry list.
+    /// A third column beside a list of two-line rows.
     case right
-    /// Below the entry list, which then gets the full width.
+    /// A third column beside the table with its sortable columns.
+    case table
+    /// Below the table, which then gets the full width.
     case below
 }
 

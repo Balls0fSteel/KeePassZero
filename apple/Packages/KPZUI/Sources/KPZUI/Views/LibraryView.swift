@@ -19,6 +19,8 @@ public struct LibraryView: View {
     /// The selected entry beside the list or below it.
     let detailPosition: DetailPosition
     @FocusState private var localSearch: Bool
+    @FocusState private var listFocused: Bool
+    @AppStorage("entryListSort") private var sort = EntryListSort.title
 
     public init(
         library: LibraryModel, editor: DatabaseEditor? = nil, ui: SessionUIState = SessionUIState(),
@@ -40,6 +42,12 @@ public struct LibraryView: View {
     public var body: some View {
         columns
         .toolbar {
+            // Only when there is something to say, and first, so that the others stay in place.
+            if let editor, editor.isSaving || editor.hasUnsavedChanges || editor.lastFailure != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    SaveStateButton(editor: editor)
+                }
+            }
             if let actions {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -48,11 +56,6 @@ public struct LibraryView: View {
                         Label(L("New Entry"), systemImage: "plus")
                     }
                     .help(Text(L("Add an entry to the selected group")))
-                }
-            }
-            if let editor {
-                ToolbarItem(placement: .primaryAction) {
-                    SaveStateButton(editor: editor)
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -65,6 +68,17 @@ public struct LibraryView: View {
                 .disabled(onLock == nil)
             }
         }
+        #if os(macOS)
+            // Keys and copy commands work right after an unlock, and on the best hit of a search.
+            .onAppear {
+                library.selectFirstIfNone()
+                focusList()
+            }
+            .onChange(of: library.selection) { library.selectFirstIfNone() }
+            .onChange(of: library.visibleEntries.first?.id) { library.selectFirstIfNone() }
+            .onChange(of: library.selectedEntryID == nil) { library.selectFirstIfNone() }
+            .onChange(of: detailPosition) { focusList() }
+        #endif
         .sheet(item: $ui.sheet) { sheet in
             if let editor {
                 switch sheet {
@@ -90,32 +104,33 @@ public struct LibraryView: View {
                 sidebar
             } content: {
                 entryList
-                    .navigationSplitViewColumnWidth(min: 340, ideal: 520)
+                    .navigationSplitViewColumnWidth(min: 260, ideal: 330, max: 520)
             } detail: {
-                VStack(spacing: 0) {
-                    searchField
-                        .padding(10)
-                    Divider()
-                    entryPane
-                }
-                .navigationSplitViewColumnWidth(min: 280, ideal: 360)
-                .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
+                sidePane
+            }
+        case .table:
+            NavigationSplitView {
+                sidebar
+            } content: {
+                entryList
+                    .navigationSplitViewColumnWidth(min: 340, ideal: 550)
+            } detail: {
+                sidePane
             }
         case .below:
             NavigationSplitView {
                 sidebar
             } detail: {
-                VStack(spacing: 0) {
-                    searchField
-                        .frame(maxWidth: 360)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(10)
-                    Divider()
-                    stackedPanes
-                }
+                stackedPanes
                 .frame(minWidth: 440, minHeight: 0, maxHeight: .infinity)
             }
         }
+    }
+
+    private var sidePane: some View {
+        entryPane
+            .navigationSplitViewColumnWidth(min: 280, ideal: 420)
+            .frame(minWidth: 280, minHeight: 0, maxHeight: .infinity)
     }
 
     @ViewBuilder private var stackedPanes: some View {
@@ -138,14 +153,55 @@ public struct LibraryView: View {
 
     private var sidebar: some View {
         SidebarView(library: library, actions: actions)
-            .navigationSplitViewColumnWidth(min: 160, ideal: 210, max: 320)
+            .navigationSplitViewColumnWidth(min: 160, ideal: 230, max: 320)
     }
 
     private var entryList: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                searchField
+                    .frame(maxWidth: detailPosition == .below ? 420 : .infinity)
+                if detailPosition == .right { sortMenu }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
             if let editor { EditorStatusBanners(editor: editor) }
-            EntryTableView(library: library, actions: actions)
+            EntryTableView(library: library, actions: actions, isList: detailPosition == .right)
+                .focused($listFocused)
         }
+        #if os(macOS)
+            .navigationSubtitle(subtitle)
+        #endif
+    }
+
+    private var subtitle: Text {
+        let count = library.visibleEntries.count
+        if !library.searchText.isEmpty { return Text(L("\(count) found")) }
+        return Text(library.selectionTitle) + Text(verbatim: " – \(count.formatted())")
+    }
+
+    /// The list has no column headers to click.
+    private var sortMenu: some View {
+        Menu {
+            Picker(L("Sort By"), selection: $sort) {
+                ForEach(EntryListSort.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel(Text(L("Sort By")))
+        .help(Text(L("Sort By")))
+        .onChange(of: sort, initial: true) { library.sortOrder = sort.comparators }
+    }
+
+    /// In the next turn: a new list is not in the window yet.
+    private func focusList() {
+        Task { @MainActor in listFocused = true }
     }
 
     private var entryPane: some View {
@@ -153,7 +209,7 @@ public struct LibraryView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Inside a pane, never in the toolbar: there the split view's tracking separator
+    /// Above the entries, never in the toolbar: there the split view's tracking separator
     /// draws through it, and the field can start left of the divider.
     private var searchField: some View {
         HStack {
@@ -162,7 +218,15 @@ public struct LibraryView: View {
                 .textFieldStyle(.plain)
                 .focused(searchFocused ?? $localSearch)
                 #if os(macOS)
-                    .onExitCommand { library.searchText = "" }
+                    .onExitCommand {
+                        if library.searchText.isEmpty { listFocused = true } else { library.searchText = "" }
+                    }
+                    .onSubmit { listFocused = true }
+                    .onKeyPress(.downArrow) {
+                        library.selectFirstIfNone()
+                        listFocused = true
+                        return .handled
+                    }
                 #endif
             if !library.searchText.isEmpty {
                 Button { library.searchText = "" } label: {
@@ -183,8 +247,9 @@ struct DetailPositionPicker: View {
 
     var body: some View {
         Picker(L("Layout"), selection: $settings.detailPosition) {
-            Label(L("Details on the Right"), systemImage: "rectangle.split.3x1").tag(DetailPosition.right)
-            Label(L("Details Below the List"), systemImage: "rectangle.split.1x2").tag(DetailPosition.below)
+            Label(L("List with Details on the Right"), systemImage: "list.bullet").tag(DetailPosition.right)
+            Label(L("Table with Details on the Right"), systemImage: "rectangle.split.3x1").tag(DetailPosition.table)
+            Label(L("Table with Details Below"), systemImage: "rectangle.split.1x2").tag(DetailPosition.below)
         }
         .pickerStyle(.inline)
     }
@@ -277,6 +342,19 @@ private struct ImportSheet: View {
     var body: some View { ImportView(model: model) }
 }
 
+extension LibraryModel {
+    /// The name of the chosen list or group.
+    public var selectionTitle: String {
+        switch selection {
+        case .group(let id):
+            GroupNode.find(id, in: groups)?.name ?? String(localized: L("Groups"))
+        case .tag(let name): name
+        case .smart(let list): String(localized: list.title)
+        case nil: String(localized: SmartList.allEntries.title)
+        }
+    }
+}
+
 extension SmartList {
     fileprivate var title: LocalizedStringResource {
         switch self {
@@ -314,27 +392,19 @@ public struct SidebarView: View {
 
     public var body: some View {
         List(selection: $library.selection) {
-            if !library.groups.isEmpty {
-                Section(L("Groups")) {
-                    GroupTree(nodes: library.groups, library: library, actions: actions)
-                }
-            }
-            Section(L("Smart Lists")) {
-                ForEach(SmartList.allCases, id: \.self) { list in
-                    Label(list.title, systemImage: list.symbol)
-                        .tag(SidebarItem.smart(list))
-                        .contextMenu {
-                            if list == .recycleBin, let actions {
-                                Button(L("Empty Recycle Bin…")) { actions.requestEmptyRecycleBin() }
-                                    .disabled(!actions.hasRecycleBin)
-                            }
-                        }
-                }
-            }
+            // A phone shows this instead of the entries, so what is chosen most comes first.
+            #if os(iOS)
+                smartLists
+                groups
+            #else
+                groups
+                smartLists
+            #endif
             if !library.tags.isEmpty {
                 Section(L("Tags")) {
                     ForEach(library.tags, id: \.self) { tag in
                         Label(tag, systemImage: "tag")
+                            .badge(library.tagCounts[tag] ?? 0)
                             .tag(SidebarItem.tag(tag))
                     }
                 }
@@ -342,6 +412,30 @@ public struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .accessibilityLabel(Text(L("Groups, smart lists and tags")))
+    }
+
+    @ViewBuilder private var groups: some View {
+        if !library.groups.isEmpty {
+            Section(L("Groups")) {
+                GroupTree(nodes: library.groups, library: library, actions: actions)
+            }
+        }
+    }
+
+    private var smartLists: some View {
+        Section(L("Smart Lists")) {
+            ForEach(SmartList.allCases, id: \.self) { list in
+                Label(list.title, systemImage: list.symbol)
+                    .badge(library.counts.lists[list] ?? 0)
+                    .tag(SidebarItem.smart(list))
+                    .contextMenu {
+                        if list == .recycleBin, let actions {
+                            Button(L("Empty Recycle Bin…")) { actions.requestEmptyRecycleBin() }
+                                .disabled(!actions.hasRecycleBin)
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -353,6 +447,7 @@ private struct GroupTree: View {
     var body: some View {
         ForEach(nodes) { group in
             let row = GroupRow(group: group, actions: actions)
+                .badge(library.counts.groups[group.id] ?? 0)
             if let children = group.children, !children.isEmpty {
                 DisclosureGroup(isExpanded: Binding(
                     get: { library.expandedGroups.contains(group.id) },

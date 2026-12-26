@@ -60,6 +60,9 @@ public final class EntryDetailModel {
     public private(set) var revealed: Set<FieldRow.ID> = []
     /// The entry's tags.
     public private(set) var tags: [String]
+    /// Without the tag that marks a favorite: the star says that.
+    var shownTags: [String] { tags.filter { !EntryRow.isFavoriteTag($0) } }
+    var isFavorite: Bool { tags.contains(where: EntryRow.isFavoriteTag) }
     /// Group names from the root down to the entry's group.
     public private(set) var groupPath: [String] = []
     public private(set) var attachments: [AttachmentInfo] = []
@@ -143,7 +146,7 @@ public final class EntryDetailModel {
     static let standardLabels: [(key: String, label: String)] = [
         ("UserName", String(localized: "User Name", bundle: .module)),
         ("Password", String(localized: "Password", bundle: .module)),
-        ("URL", String(localized: "URL", bundle: .module)),
+        ("URL", String(localized: "Website", bundle: .module)),
     ]
 
     /// Rows for the detail column: user name, password, URL, then custom fields in file
@@ -269,6 +272,12 @@ public final class EntryDetailModel {
         if let clearAfter {
             noticeTimer = Task { [weak self] in
                 try? await Task.sleep(for: clearAfter)
+                guard !Task.isCancelled else { return }
+                self?.lastCopy = nil
+            }
+        } else {
+            noticeTimer = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
                 guard !Task.isCancelled else { return }
                 self?.lastCopy = nil
             }

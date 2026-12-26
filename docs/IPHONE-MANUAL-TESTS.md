@@ -46,6 +46,9 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Try `k40_argon2d_aes_pw_keyfile_xmlv2.kdbx` with `demopass`. Without
   the key file it must stay locked. Select `keyfile_xmlv2_a.keyx` and try again.
   Test remembering and removing the key file.
+- [ ] Tap the name above the list to choose another list or group. Swipe an entry to
+  either side, and hold it: user name, password and one-time code can be copied from there,
+  and a message says when the clipboard is cleared.
 - [ ] Search, clear search, expand a group, select an entry, reveal and hide
   its password. Check a narrow screen, rotation, larger text and VoiceOver.
   Lock, unlock and confirm the group and entry return with secrets hidden.
@@ -217,6 +220,8 @@ see the example beside it.
 
 ## AutoFill on the device
 
+- [ ] While AutoFill is off, the home screen offers **Turn On in Settings**. It opens the
+  system's page; once KeePassZero is on, the offer is gone.
 - [ ] Enable KeePassZero under **Settings → General → AutoFill & Passwords**.
   With the main app closed, invoke KeePassZero from a sign-in field in Safari
   and in another app. Test password unlock, then Face ID. Confirm the right

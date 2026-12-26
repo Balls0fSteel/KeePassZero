@@ -16,53 +16,92 @@ public struct GeneratorView: View {
         self.use = use
     }
 
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Picker(selection: $model.mode) {
-                Text(L("Characters")).tag(GeneratorModel.Mode.characters)
-                Text(L("Passphrase")).tag(GeneratorModel.Mode.passphrase)
-            } label: {
-                Text(L("Kind"))
+    #if os(macOS)
+        public var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                kind
+                candidate
+                    .padding(10)
+                    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
+                StrengthMeter(estimate: model.strength)
+                Form { controls }
+                    .formStyle(.grouped)
+                    .scrollDisabled(true)
+                HStack {
+                    againButton
+                    Spacer()
+                    copyButton
+                    if use != nil { useButton.keyboardShortcut(.defaultAction) }
+                }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-
-            candidate
-            StrengthMeter(estimate: model.strength)
-
+            .padding()
+            .frame(minWidth: 380)
+        }
+    #else
+        public var body: some View {
             Form {
-                switch model.mode {
-                case .characters: characterControls
-                case .passphrase: passphraseControls
+                Section {
+                    candidate
+                    StrengthMeter(estimate: model.strength)
+                    againButton
+                    copyButton
+                    if use != nil { useButton.fontWeight(.semibold) }
+                } header: {
+                    kind.textCase(nil).padding(.bottom, 10)
                 }
-            }
-            .formStyle(.grouped)
-            #if os(macOS)
-            .scrollDisabled(true)
-            #endif
-
-            HStack {
-                Button(action: model.regenerate) {
-                    Label(L("Generate Again"), systemImage: "arrow.clockwise")
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                Spacer()
-                Button(action: model.copy) { Text(L("Copy")) }
-                    .disabled(model.password.isEmpty)
-                if let use {
-                    Button {
-                        model.rememberProfile()
-                        use(model.password)
-                    } label: { Text(L("Use Password")) }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(model.password.isEmpty)
-                }
+                Section { controls }
             }
         }
-        .padding()
-        #if os(macOS)
-        .frame(minWidth: 380)
-        #endif
+    #endif
+
+    private var kind: some View {
+        Picker(selection: $model.mode) {
+            Text(L("Characters")).tag(GeneratorModel.Mode.characters)
+            Text(L("Passphrase")).tag(GeneratorModel.Mode.passphrase)
+        } label: {
+            Text(L("Kind"))
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    @ViewBuilder private var controls: some View {
+        switch model.mode {
+        case .characters: characterControls
+        case .passphrase: passphraseControls
+        }
+    }
+
+    private var againButton: some View {
+        Button(action: model.regenerate) {
+            Label(L("Generate Again"), systemImage: "arrow.clockwise")
+        }
+        .keyboardShortcut("r", modifiers: .command)
+    }
+
+    private var copyButton: some View {
+        Button(action: model.copy) {
+            #if os(macOS)
+                Text(L("Copy"))
+            #else
+                Label(L("Copy"), systemImage: "doc.on.doc")
+            #endif
+        }
+        .disabled(model.password.isEmpty)
+    }
+
+    private var useButton: some View {
+        Button {
+            model.rememberProfile()
+            use?(model.password)
+        } label: {
+            #if os(macOS)
+                Text(L("Use Password"))
+            #else
+                Label(L("Use Password"), systemImage: "checkmark")
+            #endif
+        }
+        .disabled(model.password.isEmpty)
     }
 
     private var candidate: some View {
@@ -80,8 +119,6 @@ public struct GeneratorView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 8))
     }
 
     @ViewBuilder private var characterControls: some View {
@@ -190,6 +227,8 @@ public struct PasswordGeneratorWindow: View {
     public var body: some View {
         GeneratorView(model: model)
         #if os(macOS)
+            // Every control in sight: the form does not scroll.
+            .frame(width: 440, height: 500)
             // The candidate is a secret: the screen-capture block applies here too (D12).
             .background(
                 WindowAccessor { [blocked = settings.blockScreenCapture] window in

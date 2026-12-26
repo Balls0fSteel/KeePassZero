@@ -258,11 +258,14 @@ public struct AutoFillEntry: Sendable, Equatable, Identifiable {
     public var title: String
     public var userName: String
     public var url: String
+    /// A standard icon (`StandardIcon`).
+    public var iconID = 0
     /// How well the entry matches the request; nil for no match.
     public var match: MatchLevel?
 
-    public init(id: String, title: String, userName: String, url: String, match: MatchLevel?) {
+    public init(id: String, title: String, userName: String, url: String, iconID: Int = 0, match: MatchLevel?) {
         self.id = id
+        self.iconID = iconID
         self.title = title
         self.userName = userName
         self.url = url
@@ -1298,7 +1301,7 @@ public final class AutoFillModel {
         let rows = summaries.filter { mode == .oneTimeCode ? $0.hasOtp : $0.hasPassword }.map {
             AutoFillEntry(
                 id: $0.id, title: $0.title ?? "", userName: $0.userName ?? "", url: $0.url ?? "",
-                match: matchLevels[$0.id])
+                iconID: Int($0.iconId ?? 0), match: matchLevels[$0.id])
         }
         (suggested, others) = AutoFillRanking.split(rows)
         guard mode == .passkey else {

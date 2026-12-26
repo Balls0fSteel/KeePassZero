@@ -125,14 +125,14 @@
                 Button(L("Copy User Name")) { detail?.copyUserName() }
                     .keyboardShortcut("b")
                     .disabled(!CommandRouting.canCopy("UserName", in: detail))
-                Button(L("Copy URL")) { detail?.copyURL() }
+                Button(L("Copy Website")) { detail?.copyURL() }
                     .keyboardShortcut("u")
                     .disabled(!CommandRouting.canCopy("URL", in: detail))
                 Button(L("Copy One-Time Code")) { detail?.copyOneTimeCode() }
                     .keyboardShortcut("c", modifiers: [.command, .option])
                     .disabled(!CommandRouting.canCopyOneTimeCode(in: detail))
                 Divider()
-                Button(L("Open URL")) {
+                Button(L("Open Website")) {
                     if let url = CommandRouting.webURL(in: detail) { NSWorkspace.shared.open(url) }
                 }
                 .keyboardShortcut("u", modifiers: [.command, .shift])

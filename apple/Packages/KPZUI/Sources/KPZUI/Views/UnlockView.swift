@@ -17,109 +17,53 @@ public struct UnlockView: View {
         self.onQuickUnlock = onQuickUnlock
     }
 
+    @State private var showPassword = false
+
     public var body: some View {
         @Bindable var form = session.unlockForm
-        VStack(spacing: 20) {
-            VStack(spacing: 6) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                Text(session.displayName)
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Text(L("This database is locked."))
-                    .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            AppLogo(size: 72)
+            Text(verbatim: session.displayName)
+                .font(.title2.weight(.semibold))
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.top, 12)
+                .padding(.bottom, 20)
+
+            passwordField(form: form)
+            unlockRow(form: form)
+                .padding(.top, 12)
+            message(form: form)
+            if form.canQuickUnlock, !form.hardwareKey.isOn {
+                quickUnlockButton(form: form)
+                    .padding(.bottom, 14)
             }
-
-            VStack(alignment: .leading, spacing: 12) {
-                SecureField(L("Password"), text: $form.password)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($passwordFocused)
-                    .disabled(form.isBusy)
-                    .onSubmit(unlock)
-                    .accessibilityLabel(Text(L("Password")))
-
-                keyFileRow(form: form)
-
-                #if os(macOS)
-                HardwareKeyControl(choice: form.hardwareKey, isLocked: form.isBusy)
-                if form.hardwareKey.isOn {
-                    Text(L("Touch ID is not used with a hardware key: the key is asked at every unlock."))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                #endif
-
-                if form.canQuickUnlock, !form.hardwareKey.isOn {
-                    Button {
-                        if let onQuickUnlock {
-                            onQuickUnlock()
-                        } else {
-                            Task { await session.quickUnlock() }
-                        }
-                    } label: {
-                        Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
-                    }
-                    .disabled(form.isBusy)
-                    .help(Text(BiometricLabel.unlock))
-                }
-            }
-
-            if let message = form.errorMessage {
-                Label {
-                    Text(message)
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .accessibilityLabel(Text(L("Error")))
-                }
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-
-            HStack(spacing: 12) {
-                if form.isBusy {
-                    // One element for VoiceOver: the text says what the spinner shows.
-                    if form.isWaitingForKey {
-                        Image(systemName: "key.radiowaves.forward")
-                            .foregroundStyle(.blue)
-                            .accessibilityHidden(true)
-                        Text(L("Touch your key if it blinks."))
-                            .foregroundStyle(.secondary)
-                            .accessibilityAddTraits(.updatesFrequently)
-                    } else {
-                        ProgressView()
-                            .controlSize(.small)
-                            .accessibilityHidden(true)
-                        Text(L("Unlocking…"))
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L("Cancel")) {
-                        session.cancelUnlock()
-                    }
-                    .keyboardShortcut(.cancelAction)
-                } else {
-                    Spacer()
-                    Button(L("Unlock"), action: unlock)
-                        .keyboardShortcut(.defaultAction)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                }
-            }
+            others(form: form)
         }
         #if os(macOS)
-        .frame(width: 340)
-        .padding(40)
-        #else
-        .frame(maxWidth: 380)
-        .padding(22)
-        #endif
+        .frame(width: 320)
+        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            passwordFocused = !form.canQuickUnlock
+        #else
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 20)
+        .padding(.top, 24)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity)
+        #endif
+        // The field with the text is another view than the one with the dots.
+        .onChange(of: showPassword) { passwordFocused = true }
+        .onChange(of: form.isBusy) { _, busy in
+            if busy { showPassword = false } else if form.failure != nil { passwordFocused = true }
+        }
+        .task {
+            guard !form.canQuickUnlock else { return }
+            passwordFocused = true
+            // A window that has just opened gives the focus away once more.
+            try? await Task.sleep(for: .milliseconds(150))
+            if !passwordFocused { passwordFocused = true }
         }
         .alert(
             Text(L("Unlock with an unusual key derivation?")),
@@ -143,34 +87,189 @@ public struct UnlockView: View {
         }
     }
 
+    private func passwordField(form: UnlockModel) -> some View {
+        @Bindable var form = form
+        return HStack(spacing: 6) {
+            PasswordInput(title: L("Password"), text: $form.password, isShown: showPassword)
+                .textFieldStyle(.plain)
+                .focused($passwordFocused)
+                .onSubmit(unlock)
+                .submitLabel(.go)
+                .accessibilityLabel(Text(L("Password")))
+            RevealButton(isShown: $showPassword)
+                .foregroundStyle(.secondary)
+        }
+        .disabled(form.isBusy)
+        #if os(macOS)
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .frame(height: 32)
+        .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(
+                    passwordFocused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator),
+                    lineWidth: passwordFocused ? 2 : 1)
+        }
+        #else
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .frame(minHeight: 52)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        #endif
+    }
+
+    /// The wide button; while the key is derived, what happens and Cancel in the same room.
+    private func unlockRow(form: UnlockModel) -> some View {
+        Group {
+            if form.isBusy {
+                HStack(spacing: 10) {
+                    // One element for VoiceOver: the text says what the spinner shows.
+                    if form.isWaitingForKey {
+                        Image(systemName: "key.radiowaves.forward")
+                            .foregroundStyle(.blue)
+                            .accessibilityHidden(true)
+                        Text(L("Touch your key if it blinks."))
+                            .accessibilityAddTraits(.updatesFrequently)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                        Text(L("Unlocking…"))
+                    }
+                    Spacer()
+                    Button(L("Cancel")) { session.cancelUnlock() }
+                        .keyboardShortcut(.cancelAction)
+                }
+                .foregroundStyle(.secondary)
+            } else {
+                Button(action: unlock) {
+                    Text(L("Unlock"))
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        #if os(iOS)
+                            .foregroundStyle(Color.onBrand)
+                            .frame(minHeight: 36)
+                        #endif
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        #if os(macOS)
+        .frame(height: 32)
+        #else
+        .frame(minHeight: 50)
+        #endif
+    }
+
+    /// Two lines are kept free, so that nothing moves when an error comes.
+    private func message(form: UnlockModel) -> some View {
+        ZStack(alignment: .top) {
+            Text(verbatim: " \n ").hidden().accessibilityHidden(true)
+            if let message = form.errorMessage {
+                Label {
+                    Text(verbatim: message)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .accessibilityLabel(Text(L("Error")))
+                }
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .font(.callout)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+    }
+
+    private func quickUnlockButton(form: UnlockModel) -> some View {
+        Button {
+            if let onQuickUnlock {
+                onQuickUnlock()
+            } else {
+                Task { await session.quickUnlock() }
+            }
+        } label: {
+            Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
+                .frame(maxWidth: .infinity)
+                #if os(iOS)
+                    .frame(minHeight: 36)
+                #endif
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .disabled(form.isBusy)
+        .help(Text(BiometricLabel.unlock))
+    }
+
+    /// Key file and hardware key: most databases need neither.
+    private func others(form: UnlockModel) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            keyFileRow(form: form)
+            #if os(macOS)
+                Divider()
+                HardwareKeyControl(choice: form.hardwareKey, isLocked: form.isBusy)
+                if form.hardwareKey.isOn {
+                    Text(L("Touch ID is not used with a hardware key: the key is asked at every unlock."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            #endif
+        }
+        #if os(macOS)
+        .padding(12)
+        .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 10))
+        #else
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+        #endif
+    }
+
     @ViewBuilder
     private func keyFileRow(form: UnlockModel) -> some View {
         @Bindable var form = form
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if let url = form.keyFileURL {
-                    Label(url.lastPathComponent, systemImage: "key")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .accessibilityLabel(Text(L("Key file: \(url.lastPathComponent)")))
-                    Spacer()
-                    Button(L("Remove")) { form.keyFileURL = nil }
-                        .disabled(form.isBusy)
-                        .accessibilityLabel(Text(L("Remove key file")))
-                } else {
-                    Button(L("Choose Key File…")) { isPickingKeyFile = true }
-                        .disabled(form.isBusy)
-                        .accessibilityHint(Text(L("Optional. Picks a key file to unlock with.")))
-                    Spacer()
-                    Text(L("Optional"))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)  // in the button's hint
+        HStack(spacing: 8) {
+            Label {
+                Text(L("Key File"))
+            } icon: {
+                Image(systemName: "key").foregroundStyle(.secondary)
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            if let url = form.keyFileURL {
+                Text(verbatim: url.lastPathComponent)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityLabel(Text(L("Key file: \(url.lastPathComponent)")))
+                Button {
+                    form.keyFileURL = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
-            }
-            if form.keyFileURL != nil {
-                Toggle(L("Remember this key file"), isOn: $form.rememberKeyFile)
+                .buttonStyle(.borderless)
+                .disabled(form.isBusy)
+                .accessibilityLabel(Text(L("Remove key file")))
+                .help(Text(L("Remove key file")))
+            } else {
+                Button(L("Choose…")) { isPickingKeyFile = true }
                     .disabled(form.isBusy)
+                    .accessibilityLabel(Text(L("Choose Key File…")))
+                    .accessibilityHint(Text(L("Optional. Picks a key file to unlock with.")))
             }
+        }
+        #if os(iOS)
+        .frame(minHeight: 34)
+        #endif
+        if form.keyFileURL != nil {
+            Toggle(L("Remember this key file"), isOn: $form.rememberKeyFile)
+                .disabled(form.isBusy)
         }
     }
 

@@ -68,7 +68,7 @@
             defer { window.orderOut(nil) }
             _ = await waitFor { searchField(window) }
 
-            for position in [DetailPosition.right, .below, .right, .below] {
+            for position in [DetailPosition.right, .below, .table, .right, .below] {
                 t.app.settings.detailPosition = position
                 let switched = await waitFor {
                     (horizontalSplit(window) != nil) == (position == .below) && searchField(window) != nil

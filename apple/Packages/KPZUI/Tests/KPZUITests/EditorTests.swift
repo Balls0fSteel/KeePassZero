@@ -381,3 +381,19 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
     #expect(!fresh.model.isDirty && fresh.model.matchesCurrentEntry())
     #expect(fresh.windowShouldClose(fresh.window))
 }
+
+/// The star says that an entry is a favorite: its tag is not in the field, and an edit keeps it.
+@MainActor
+@Test func editorKeepsTheFavoriteTagOutOfTheField() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let first = try #require(EntryEditorModel(editor: editor, entryID: id))
+    first.draft.tagsText = "Favourite, home"
+    #expect(first.save())
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(model.draft.tagsText == "home")
+    #expect(!model.isDirty)
+    model.draft.tagsText = "work"
+    #expect(model.save())
+    #expect(try editor.vault.entry(id: id).tags == ["work", "Favourite"])
+}

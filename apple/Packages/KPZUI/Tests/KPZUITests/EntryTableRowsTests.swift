@@ -27,7 +27,7 @@
             typealias Begin = @convention(c) (NSTableView, Selector) -> Void
             let oldBegin = unsafeBitCast(method_getImplementation(begin), to: Begin.self)
             let newBegin: @convention(block) (NSTableView) -> Void = { table in
-                isUpdating = table.numberOfColumns >= 4
+                isUpdating = table.style != .sourceList
                 oldBegin(table, #selector(NSTableView.beginUpdates))
                 isUpdating = false
             }
@@ -75,20 +75,22 @@
             return url
         }
 
-        /// The entry table (the sidebar's outline has one column).
+        /// The entry list or table, not the sidebar.
         private func entryTable(in window: NSWindow) -> NSTableView? {
             var queue = [window.contentView].compactMap { $0 }
             while let view = queue.popLast() {
-                if let table = view as? NSTableView, table.numberOfColumns >= 4 { return table }
+                if let table = view as? NSTableView, table.style != .sourceList { return table }
                 queue += view.subviews
             }
             return nil
         }
 
-        @Test func aLongerListDoesNotStallTheApp() async throws {
+        @Test(arguments: [DetailPosition.right, .table])
+        func aLongerListDoesNotStallTheApp(position: DetailPosition) async throws {
             let url = try databaseFile()
             defer { try? FileManager.default.removeItem(at: url) }
             let t = TestApp()
+            t.app.settings.detailPosition = position
             let session = t.app.open(url: url)
             let controller = AppController(app: t.app, defaults: t.defaults)
             let window = NSWindow(
@@ -152,20 +154,22 @@
             }
             _ = try await search("", rows: all)
             #expect(MidUpdateQuestions.count == 0)
+            #expect((table.numberOfColumns == 1) == (position == .right))
             #expect(table.usesAutomaticRowHeights)
 
             // Every row, long and two-line titles too, fits the one height.
             _ = try await search("ovh", rows: 90...90)
+            let height = position == .right ? EntryTableView.listRowHeight : table.rowHeight
             var checked = 0
             table.enumerateAvailableRowViews { rowView, row in
-                #expect(rowView.frame.height == table.rowHeight + table.intercellSpacing.height)
+                #expect(rowView.frame.height == height + table.intercellSpacing.height)
                 for column in 0..<table.numberOfColumns {
                     guard let cell = rowView.view(atColumn: column) as? NSView else { continue }
                     #expect(cell.fittingSize.height <= rowView.frame.height, "row \(row)")
                     checked += 1
                 }
             }
-            #expect(checked > 20)
+            #expect(checked > (position == .right ? 8 : 20))
         }
     }
 #endif
