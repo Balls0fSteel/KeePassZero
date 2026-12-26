@@ -109,6 +109,7 @@
     <string name="hidden_value">Hidden</string>
 
     <!-- What went wrong and what to do -->
+    <string name="failure_wrong_password">Wrong password. If this database needs a key file, choose it below.</string>
     <string name="failure_wrong_credentials">Wrong password or key file. Check both and try again.</string>
     <string name="failure_not_a_database">This file is not a KeePass database. Choose a .kdbx file.</string>
     <string name="failure_damaged">This file is damaged or incomplete. Check that your cloud app has finished downloading it, or restore a backup.</string>

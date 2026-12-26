@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -96,7 +97,8 @@ fun BrowseScreen(page: BrowsePage) {
                 ) { if (listing != null) rows(page, listing) }
                 if (listing != null && listing.entries.size >= LONG_LIST) {
                     FastScroller(page.list, Modifier.align(Alignment.TopEnd).padding(bottom = inner.calculateBottomPadding() + 88.dp)) { index ->
-                        if (listing.newestFirst) null else listing.entries.getOrNull(index - listing.groups.size)?.title?.trim()?.take(1)?.uppercase()
+                        if (listing.newestFirst) null
+                        else listing.entries.getOrNull(index - entriesFrom(page, listing))?.title?.trim()?.take(1)?.uppercase()
                     }
                 }
             }
@@ -107,11 +109,18 @@ fun BrowseScreen(page: BrowsePage) {
 /** From here on flicking through takes too long. */
 private const val LONG_LIST = 60
 
+private fun isFront(page: BrowsePage, listing: Listing) = page.place == Place.Root && listing.query.isEmpty()
+
+private fun hasGap(listing: Listing) = listing.groups.isNotEmpty() && listing.entries.isNotEmpty()
+
+/** How many rows stand above the entries. */
+private fun entriesFrom(page: BrowsePage, listing: Listing) =
+    listing.groups.size + (if (isFront(page, listing)) 1 else 0) + (if (hasGap(listing)) 1 else 0)
+
 private fun LazyListScope.rows(page: BrowsePage, listing: Listing) {
-    val isFront = page.place == Place.Root && listing.query.isEmpty()
-    if (isFront) item(key = "lists") { Lists(page, listing) }
+    if (isFront(page, listing)) item(key = "lists") { Lists(page, listing) }
     panel(listing.groups, { it.id }, "group") { group -> GroupLine(group) { page.go(Place.Group(group.id)) } }
-    if (listing.groups.isNotEmpty() && listing.entries.isNotEmpty()) item(key = "gap") { Spacer(Modifier.height(16.dp)) }
+    if (hasGap(listing)) item(key = "gap") { Spacer(Modifier.height(16.dp)) }
     panel(listing.entries, { it.id }, "entry") { EntryLine(page, it) }
     if (listing.entries.isEmpty() && (listing.groups.isEmpty() || listing.isEmptyDatabase)) item(key = "empty") { Empty(page, listing) }
     if (listing.favorites.isNotEmpty()) item(key = "favorites") { Section(stringResource(R.string.favorites)) }
@@ -207,9 +216,13 @@ private fun EntryLine(page: BrowsePage, entry: EntrySummary, tag: String = "entr
         (R.drawable.ic_passkey to stringResource(R.string.has_passkey)).takeIf { entry.hasPasskey },
         (R.drawable.ic_warning to stringResource(R.string.expired)).takeIf { expired },
     )
+    // Seen beside the entry on a wide screen.
+    val isOpen = (page.app.pages.lastOrNull() as? EntryPage)?.id == entry.id
     Line(
         entry.title.orEmpty().ifEmpty { stringResource(R.string.untitled) },
-        Modifier.clickable { page.open(entry) }.testTag(tag),
+        Modifier.background(if (isOpen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .semantics { if (isOpen) selected = true }
+            .clickable { page.open(entry) }.testTag(tag),
         entry.userName.orEmpty().ifEmpty { entry.url },
         leading = { EntryIcon(page.app, entry.title, entry.iconId, entry.customIconId) },
         trailing = if (marks.isEmpty()) null else ({

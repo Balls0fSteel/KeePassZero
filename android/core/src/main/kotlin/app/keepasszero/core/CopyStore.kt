@@ -28,7 +28,8 @@ internal class Copy(
 /**
  * Earlier versions and unsaved changes of each database (`<root>/<id>/`), encrypted as they
  * are. Nothing secret is in the names: a time, and hashes of encrypted bytes.
- * `draft-<time>.kdbx` is the change a lock cut off, one at most.
+ * `draft-<time>.kdbx` is a change that a lock cut off. There are more of them only while an
+ * earlier one could not be made.
  * `backup-<time>.kdbx` rotate; `unsaved-<time>-<base>-<random>.kdbx` never do;
  * `checkpoint-<time>-<random>.kdbx` is the last version saved or wholly read, so that a
  * provider that later goes back to an older one is noticed.
@@ -124,14 +125,14 @@ internal class CopyStore(private val root: File, private val keep: () -> Int) : 
         files(id).filter { it.kind == Copy.Kind.CHECKPOINT }.forEach { it.file.delete() }
 
     @Synchronized
-    fun draft(id: String): Copy? = files(id).firstOrNull { it.kind == Copy.Kind.DRAFT }
+    /** Oldest first. */
+    fun drafts(id: String): List<Copy> = files(id).filter { it.kind == Copy.Kind.DRAFT }.reversed()
 
-    /** Throws when storage refuses. An older draft goes only when this one is on disk. */
+    /** Throws when storage refuses. The drafts [within] this one go when it is on disk. */
     @Synchronized
-    fun keepDraft(id: String, bytes: ByteArray) {
-        val older = files(id).filter { it.kind == Copy.Kind.DRAFT }
+    fun keepDraft(id: String, bytes: ByteArray, within: List<Copy>) {
         writeDurably(File(dir(id), "$DRAFT-${nextTime(id)}$SUFFIX"), bytes)
-        older.forEach { it.file.delete() }
+        within.forEach { it.file.delete() }
     }
 
     @Synchronized

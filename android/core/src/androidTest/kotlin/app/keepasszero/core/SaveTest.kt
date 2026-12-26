@@ -72,7 +72,9 @@ class SaveTest {
     }
 
     /** Until the copy is there; the lock does not wait for it. */
-    private suspend fun waitForDraft() = withTimeout(10_000) { while (bench.copies.draft(id()) == null) delay(20) }
+    private suspend fun waitForDraft() = withTimeout(10_000) { while (drafts() == 0) delay(20) }
+
+    private suspend fun drafts() = bench.copies.drafts(id()).size
 
     @Test
     fun anEditALockCutOffWaitsApartFromTheFile() = runBlocking {
@@ -166,6 +168,30 @@ class SaveTest {
         file.offline = false
         assertEquals(saved, session.save())
         assertTrue("Draft" in titles(file.bytes))
+    }
+
+    /** The first edit was not made yet, so the second does not have it. */
+    @Test
+    fun aDraftNotMadeYetOutlivesTheNextOne() = runBlocking {
+        val session = withDraft()
+        session.unfinished = { { vault -> vault.add("Second"); emptyList() } }
+        bench.sessions.lock()
+        withTimeout(5_000) { while (drafts() < 2) delay(20) }
+        val again = bench.open(file.uri)
+        assertTrue(again.restoreDraft())
+        assertFalse(again.hasDraft)
+        assertTrue(titles(file.bytes).containsAll(listOf("Draft", "Second")))
+    }
+
+    /** Once made, it is in the next one as well: only that is offered. */
+    @Test
+    fun aDraftThatWasMadeIsPartOfTheNextOne() = runBlocking {
+        val session = withDraft()
+        assertTrue(session.restoreDraft())
+        session.unfinished = { { vault -> vault.add("Second"); emptyList() } }
+        bench.sessions.lock()
+        waitForDraft()
+        assertEquals(1, drafts())
     }
 
     // Providers that behave badly

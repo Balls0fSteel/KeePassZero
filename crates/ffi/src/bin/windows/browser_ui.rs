@@ -930,7 +930,8 @@ const OTHER_WARNING: &str = "Another program is registered for this browser, mos
 /// The Browser integration dialog: install or remove the registration per browser, and say
 /// what is registered now. Repeats until Cancel. `vault` is the open database, whose pairings
 /// can be revoked here; the window saves it like after any browser change.
-pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>) {
+/// `saving`: the database is being saved, and its pairings stay as they are until that is done.
+pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
     if super::edition::packaged() {
         message(owner, super::edition::BROWSER_UNAVAILABLE);
         return;
@@ -970,10 +971,20 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>) {
             } else {
                 paired.join(", ")
             });
+            if saving && !paired.is_empty() {
+                note.push_str(
+                    "\nThe database is being saved. Open this window again after that to revoke a pairing.",
+                );
+            }
         }
         note.push_str("\n\nApply runs the action, for the chosen browser where it needs one. Cancel closes this window.");
         let mut actions = vec!["Install".to_owned(), "Remove".to_owned()];
-        actions.extend(paired.iter().map(|name| format!("Revoke the pairing “{name}”")));
+        actions.extend(
+            paired
+                .iter()
+                .filter(|_| !saving)
+                .map(|name| format!("Revoke the pairing “{name}”")),
+        );
         let items = vec![
             form::Item::Note(note),
             form::Item::Combo {
@@ -1023,6 +1034,10 @@ fn revoke(vault: &Arc<Vault>, name: &str) -> &'static str {
     };
     let now = i64::try_from(now.as_secs()).unwrap_or(i64::MAX);
     match vault.revoke_browser_association(name.to_owned(), now) {
+        Ok(_) if vault.info().is_ok_and(|i| i.needs_upgrade) => {
+            "Revoked until the database is locked. This older file has to be upgraded to KDBX 4 to keep it: \
+             edit an entry to save."
+        }
         Ok(_) => "Revoked.",
         Err(_) => "The pairing could not be revoked.",
     }

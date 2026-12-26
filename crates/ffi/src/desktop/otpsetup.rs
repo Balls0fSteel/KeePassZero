@@ -71,6 +71,24 @@ pub fn line(code: Option<&OtpCode>) -> Zeroizing<String> {
     Zeroizing::new(format!("One-time code: {a} {b}   ({} s left)", code.remaining))
 }
 
+/// `123456` as `123 456`: people read and type codes in groups.
+pub fn grouped(code: &str) -> String {
+    let count = code.chars().count();
+    if count < 6 || !code.chars().all(|c| c.is_ascii_digit()) {
+        return code.to_owned();
+    }
+    let part = if count.is_multiple_of(4) { 4 } else { 3 };
+    let mut text = String::with_capacity(count + 3);
+    for (i, c) in code.chars().enumerate() {
+        // What does not divide goes to the last group.
+        if i > 0 && i % part == 0 && count - i >= part {
+            text.push(' ');
+        }
+        text.push(c);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

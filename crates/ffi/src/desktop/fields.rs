@@ -153,9 +153,18 @@ pub fn check_tags(tags: &[String]) -> Result<(), &'static str> {
     }
 }
 
-/// The change for the tags box, or `None` when the tag set did not change.
+/// The tags to show: a star says that an entry is a favorite.
+pub fn shown_tags(tags: &[String]) -> Vec<String> {
+    tags.iter().filter(|t| !is_favorite_tag(t)).cloned().collect()
+}
+
+/// The change for the tags box, or `None` when the tag set did not change. The box holds
+/// [`shown_tags`], so the tag of a favorite stays whatever is typed.
 pub fn tag_edit(original: &[String], raw: &str) -> Result<Option<EntryEdit>, &'static str> {
-    let tags = parse_tags(raw);
+    let mut tags = parse_tags(raw);
+    if !is_favorite(&tags) {
+        tags.extend(original.iter().filter(|t| is_favorite_tag(t)).cloned());
+    }
     check_tags(&tags)?;
     let same = |a: &[String], b: &[String]| {
         let key = |l: &[String]| {
@@ -364,6 +373,13 @@ mod tests {
             Some(EntryEdit::SetTags { tags: None })
         ));
         assert!(tag_edit(&[], "")?.is_none());
+        let starred = vec!["work".to_owned(), "Favorite".to_owned()];
+        assert_eq!(shown_tags(&starred), ["work"]);
+        assert!(tag_edit(&starred, "work")?.is_none());
+        assert!(matches!(
+            tag_edit(&starred, "home")?,
+            Some(EntryEdit::SetTags { tags: Some(t) }) if t == "home;Favorite"
+        ));
         Ok(())
     }
 }

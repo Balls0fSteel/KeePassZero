@@ -120,7 +120,7 @@ class ScreensTest {
         find(field(R.string.master_password))
         shot(look, "03-unlock")
         unlock("wrong")
-        find(By.text(text(R.string.failure_wrong_credentials)))
+        find(By.text(text(R.string.failure_wrong_password)))
         shot(look, "04-wrong-password")
         unlock("demo")
         find(By.res("entries"), Phone.LONG)

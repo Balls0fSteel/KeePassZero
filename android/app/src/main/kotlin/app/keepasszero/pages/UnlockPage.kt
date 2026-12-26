@@ -176,7 +176,12 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
                 MasterPasswordField(
                     password, stringResource(R.string.master_password), Modifier.focusRequester(focus), enabled = !working,
                     // The line is there before it is needed, so that nothing moves when the error comes.
-                    error = if (isWrong) problem?.text() else null, keepsLine = true,
+                    error = when {
+                        !isWrong -> null
+                        keyFile == null -> stringResource(R.string.failure_wrong_password)
+                        else -> problem?.text()
+                    },
+                    keepsLine = true,
                     imeAction = ImeAction.Go, onAction = { unlock() },
                 )
                 Go(activity)

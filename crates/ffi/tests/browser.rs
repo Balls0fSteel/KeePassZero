@@ -784,6 +784,28 @@ fn an_answer_until_locked_covers_one_site_one_browser_and_the_entries_it_was_giv
         "1"
     );
     assert_eq!(asked(), 1);
+    // A desktop save or merge puts another vault in the place of this one; that is no lock.
+    #[cfg(feature = "desktop-edit")]
+    {
+        let next = v.edit_snapshot().unwrap();
+        let conn = connect(&next, &host);
+        c.key_exchange(&conn);
+        assert_eq!(
+            count(get_logins(&mut c, &conn, "https://blog.example.com/").1),
+            "1"
+        );
+        let disk = next.save(Default::default(), None).unwrap();
+        let (merged, _) = next.merged_for_save(&disk, 1_800_000_000).unwrap();
+        let conn = connect(&merged, &host);
+        c.key_exchange(&conn);
+        assert_eq!(
+            count(get_logins(&mut c, &conn, "https://blog.example.com/").1),
+            "1"
+        );
+        assert_eq!(asked(), 1);
+    }
+    let conn = connect(&v, &host);
+    c.key_exchange(&conn);
 
     // Another site, another port, and another kind of request ask.
     host.0.lock().unwrap().until_locked = false;

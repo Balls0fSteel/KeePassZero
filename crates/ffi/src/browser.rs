@@ -60,10 +60,12 @@ pub enum BrowserConsent {
     UntilLocked,
 }
 
-/// Answers "until locked" (D44). In memory only, inside the open database.
-#[derive(Default)]
+/// Answers "until locked" (D44). In memory only, inside the open database; a desktop save or
+/// merge hands them on to the vault that takes its place.
+#[derive(Clone, Default)]
 pub(crate) struct Grants(Vec<Grant>);
 
+#[derive(Clone)]
 struct Grant {
     kind: BrowserConsentKind,
     site: String,

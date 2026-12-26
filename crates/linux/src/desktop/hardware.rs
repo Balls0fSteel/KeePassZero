@@ -142,7 +142,7 @@ pub(super) mod tests {
         // Not chosen: the password alone does not open it.
         assert!(!choice()?.is_active() && !slots()?.is_visible());
         unlock();
-        assert!(ui.library.borrow().is_none() && shows("Cannot unlock"));
+        assert!(ui.library.borrow().is_none() && shows("Wrong password"));
         choice()?.set_active(true);
         assert!(slots()?.is_visible() && slots()?.selected() == 0);
         slots()?.set_selected(1);

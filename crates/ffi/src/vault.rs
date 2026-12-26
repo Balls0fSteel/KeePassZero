@@ -424,6 +424,7 @@ impl Vault {
             }
             let fp = disk.key.kdf().fingerprint();
             let mut state = State::opened(disk, &key, UnlockPath::Credentials);
+            state.browser_grants = s.browser_grants.clone();
             if s.hw.is_some() {
                 // `key` opens the incoming file, so it is the composite key of that KDF.
                 state.carry_hw(s);
@@ -480,6 +481,7 @@ impl Vault {
             }
             let mut state = State::new(s.vault.clone(), &s.composite(), UnlockPath::Credentials);
             state.history = s.history.clone();
+            state.browser_grants = s.browser_grants.clone();
             if s.hw.is_some() {
                 state.carry_hw(s);
                 // What the key-less no-renew save reuses: the kept transformed keys.
@@ -802,6 +804,9 @@ impl Vault {
             let mut kdf = s.vault.header().kdf.clone();
             if options.renew_kdf_seed {
                 kdf.renew_seed()?;
+            } else if let Some(file) = s.file_kdf.as_ref().filter(|f| f.same_settings(&kdf)) {
+                // The header has the seed of the opening; a save since then has written another.
+                kdf = file.clone();
             }
             kdf.check()?;
             let file_fits = s
@@ -815,7 +820,8 @@ impl Vault {
                 Some((file, s.keys.get(Slot::File)))
             };
             Ok(SavePlan {
-                reuse: (file_fits && s.composite_checked).then(|| s.keys.get(Slot::File)),
+                // With `check`, the save proves this key before it writes with it.
+                reuse: file_fits.then(|| s.keys.get(Slot::File)),
                 kdf,
                 composite: s.keys.get(Slot::Composite),
                 check,

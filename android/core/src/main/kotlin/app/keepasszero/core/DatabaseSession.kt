@@ -117,6 +117,10 @@ internal class DatabaseSession(
     override var unfinished: (() -> ((Vault) -> List<Command>)?)? = null
     private var draft: ((Vault) -> List<Command>)? = null
 
+    /** Drafts of earlier sessions that the vault holds now. */
+    @Volatile
+    private var restored: List<Copy> = emptyList()
+
     /** Asks the form for its text, before anybody hears of the lock and the form is gone. */
     fun closing() {
         draft = runCatching { unfinished?.invoke() }.getOrNull()
@@ -140,7 +144,7 @@ internal class DatabaseSession(
         if (build != null) keeping = parts.scope.launch(Dispatchers.IO) { try { keepDraft(build) } finally { leave() } }
     }
 
-    /** Runs while an unfinished edit is being kept, for at most a few seconds after a lock. */
+    /** Runs while an unfinished edit is being kept, usually for less than a second after a lock. */
     @Volatile
     var keeping: Job? = null
         private set
@@ -148,6 +152,7 @@ internal class DatabaseSession(
     /**
      * Waits for changes that are only in memory, not for a save that waits for its service: that one
      * has its copy, and [ifOpen] keeps it from the vault, so the edit is in no file but the draft.
+     * The vault cannot be wiped before those changes are encrypted anyway.
      */
     private suspend fun keepDraft(build: (Vault) -> List<Command>) {
         val until = System.nanoTime() + DRAFT_WAIT
@@ -159,7 +164,8 @@ internal class DatabaseSession(
             synchronized(late) {
                 vault.transact(now(), build)
                 // The same key as the file has: deriving another one would hold the lock up.
-                parts.copies.keepDraft(id, vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null))
+                val bytes = vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null)
+                parts.copies.keepDraft(id, bytes, restored)
             }
         } catch (_: Exception) {
             // Refused, or no room: lost, and said so after the next unlock.
@@ -173,20 +179,30 @@ internal class DatabaseSession(
         use()
     }
 
-    override val hasDraft: Boolean get() = parts.copies.draft(id) != null
+    override val hasDraft: Boolean get() = parts.copies.drafts(id).isNotEmpty()
 
     override suspend fun restoreDraft(): Boolean = try {
         detached {
             holdingLock { kept ->
-                val copy = parts.copies.draft(id) ?: return@holdingLock false
-                if (vault.reconcileFile(copy.bytes(), now()).changed) published()
+                val copies = parts.copies.drafts(id)
+                // One that does not go in, such as under a password changed since, stays for itself.
+                val made = copies.filter { copy ->
+                    try {
+                        if (vault.reconcileFile(copy.bytes(), now()).changed) published()
+                        restored = restored + copy
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                if (made.isEmpty()) return@holdingLock false
                 val with = vault.revision().toLong()
                 val outcome = saveNow(kept)
                 // A lock may have wiped the vault by now. The file has the edit, or a copy on this
                 // device that is written later. Else the draft stays.
                 val isKept = outcome is SaveOutcome.Saved || own?.let { it.revision >= with && !it.copy.inMemory } == true
-                if (isKept) parts.copies.dropDraft(id)
-                isKept
+                if (isKept) made.forEach { parts.copies.remove(id, it) }
+                isKept && made.size == copies.size
             }
         }
     } catch (e: Exception) {
@@ -463,7 +479,7 @@ internal class DatabaseSession(
 
     private companion object {
         const val ATTEMPTS = 4
-        const val DRAFT_WAIT = 3_000_000_000L
+        const val DRAFT_WAIT = 60_000_000_000L
         val EMPTY = sha256(ByteArray(0))
     }
 }

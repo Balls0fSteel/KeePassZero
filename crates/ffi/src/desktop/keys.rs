@@ -1,11 +1,30 @@
 //! The master key choices of the desktop clients: a password, an existing key file or a new
 //! one, checked before anything is written. A new key file never replaces anything: it goes
 //! through the store's create-only write after a read-back check.
-use crate::{Credentials, SecretBytes};
+use crate::{Credentials, SecretBytes, VaultError};
 use kpz_store::StoreError;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// What an unlock without a hardware key says when it fails.
+pub fn unlock_error(error: &VaultError, has_key_file: bool) -> &'static str {
+    match error {
+        VaultError::WrongKey if has_key_file => {
+            "Wrong password or key file. If this database needs a hardware key, choose it too."
+        }
+        VaultError::WrongKey => {
+            "Wrong password. If this database needs a key file or a hardware key, choose it too."
+        }
+        VaultError::NoCredentials => "Enter the password or choose a key file.",
+        VaultError::NotKdbx => "This is not a KeePass database.",
+        VaultError::Damaged => "This file is damaged.",
+        VaultError::Unsupported => "This format is not supported.",
+        VaultError::TooLarge => "This database is too large to open.",
+        VaultError::InvalidKeyFile => "This key file cannot be used.",
+        _ => "Cannot unlock. Check the password, key file and database.",
+    }
+}
 
 pub const NAME_LIMIT: usize = 256;
 pub const KEY_LIMIT: u64 = 16 << 20;

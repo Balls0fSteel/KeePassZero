@@ -124,6 +124,15 @@ public struct EntryDetailView: View {
             .lineLimit(4)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
+            #if os(iOS)
+                // The Mac has the star button above.
+                if detail.isFavorite {
+                    Image(systemName: "star.fill")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel(Text(L("Favorite")))
+                }
+            #endif
         }
         .padding(.horizontal, 2)
         .padding(.vertical, 4)

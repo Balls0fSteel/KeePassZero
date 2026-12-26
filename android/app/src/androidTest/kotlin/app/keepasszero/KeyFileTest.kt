@@ -83,7 +83,7 @@ class KeyFileTest {
         // A failed try without it does not make the app forget it.
         scrollAndTap(By.desc(text(R.string.key_file_remove)))
         unlock("a guess")
-        find(By.text(text(R.string.failure_wrong_credentials)), Phone.LONG)
+        find(By.text(text(R.string.failure_wrong_password)), Phone.LONG)
         assertEquals(key.name, Core.recents.items.value.first().keyFile?.lastPathSegment)
         choosing(key) { scrollAndTap(By.text(text(R.string.key_file))) }
 
@@ -224,7 +224,7 @@ class KeyFileTest {
         find(field(R.string.master_password))
         scrollAndTap(By.desc(text(R.string.key_file_remove)))
         unlock("a guess")
-        find(By.text(text(R.string.failure_wrong_credentials)), Phone.LONG)
+        find(By.text(text(R.string.failure_wrong_password)), Phone.LONG)
         assertTrue(isLocked)
         shell("find /sdcard/Download -name Made* -delete")
         Unit

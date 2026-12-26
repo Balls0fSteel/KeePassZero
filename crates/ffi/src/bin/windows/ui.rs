@@ -53,10 +53,12 @@ use windows_sys::{
         UI::{
             Controls::{
                 DATETIMEPICK_CLASSW, DRAWITEMSTRUCT, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER,
-                EM_GETMODIFY, EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETPASSWORDCHAR,
+                EM_GETMODIFY, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY,
+                EM_SETPASSWORDCHAR,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::*,
+            Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::*,
         },
     },
@@ -179,6 +181,8 @@ enum Action {
     Command(usize),
     /// A right click, or the menu key, in the control with this number; where the mouse is.
     Context(usize, Option<(i32, i32)>),
+    /// Text of a shown password that Windows was asked to copy.
+    Copy(Zeroizing<String>),
     /// Windows changed between light and dark, or its colours.
     Look,
     Resize,
@@ -251,6 +255,51 @@ fn send(window: HWND, action: Action) {
 }
 fn key(window: HWND) -> isize {
     window as isize
+}
+
+/// A password box lets its text be copied while it is shown. Windows would leave that on the
+/// clipboard for good and in its history, so Copy and Cut go through the program's own copy.
+fn guard_copy(edit: HWND) {
+    // SAFETY: a live text box of this thread.
+    unsafe { SetWindowSubclass(edit, Some(guarded), 3, 0) };
+}
+
+unsafe extern "system" fn guarded(
+    window: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    const CTRL_C: usize = 3;
+    const CTRL_X: usize = 24;
+    let cuts = msg == WM_CUT || (msg == WM_CHAR && wp == CTRL_X);
+    let copies = cuts || msg == WM_COPY || (msg == WM_CHAR && wp == CTRL_C);
+    // SAFETY: the arguments of this message, for a control of this thread.
+    unsafe {
+        if msg == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(guarded), id);
+        }
+        if !copies || SendMessageW(window, EM_GETPASSWORDCHAR, 0, 0) != 0 {
+            return DefSubclassProc(window, msg, wp, lp);
+        }
+        let (mut from, mut to) = (0u32, 0u32);
+        SendMessageW(window, EM_GETSEL, &raw mut from as WPARAM, &raw mut to as LPARAM);
+        let length = GetWindowTextLengthW(window).max(0) as usize;
+        let mut text = Zeroizing::new(vec![0u16; length + 1]);
+        let got = GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32).max(0) as usize;
+        let chosen = text
+            .get(from as usize..(to as usize).min(got))
+            .unwrap_or_default();
+        if let Some(chosen) = String::from_utf16(chosen).ok().filter(|t| !t.is_empty()) {
+            send(GetAncestor(window, GA_ROOT), Action::Copy(Zeroizing::new(chosen)));
+            if cuts {
+                SendMessageW(window, WM_CLEAR, 0, 0);
+            }
+        }
+        0
+    }
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -607,6 +656,8 @@ struct Window {
     stored_tags: Vec<String>,
     /// The entry the details list shows.
     detail_entry: RefCell<String>,
+    /// The names of its files, as the details list numbers them.
+    shown_files: RefCell<Vec<String>>,
     /// What the layout made room for above the details.
     head: Cell<Head>,
     expires_label: Control,
@@ -857,6 +908,19 @@ impl Window {
         self.open.focus();
     }
 
+    /// Copy what was chosen in a shown password box; it goes like every copy.
+    fn copy_typed(&mut self, text: &str) {
+        let said = match self.clipboard.copy_generated(self.root, text) {
+            Some(()) => format!(
+                "Copied. Clears in {} seconds or on lock.",
+                session::clipboard().as_secs()
+            ),
+            None => "Cannot copy this text.".to_owned(),
+        };
+        self.status.set(&said);
+        self.last = Instant::now();
+    }
+
     /// Show the typed password as text, or as dots again.
     fn turn_eye(&self, on: bool) {
         let form = self.fields.get(3).map(|(_, input)| *input);
@@ -940,8 +1004,14 @@ impl Window {
                 .set("That file is no longer there. It was removed from the recent list.");
             return;
         }
-        let recovering = self.backups.as_ref().is_some_and(|p| path.starts_with(p));
+        let recovering = self.is_copy(&path);
         self.choose_path(path, recovering);
+    }
+
+    /// A backup, or a file that is not named as a database: only looked at, never changed.
+    fn is_copy(&self, path: &std::path::Path) -> bool {
+        path.extension().is_none_or(|s| !s.eq_ignore_ascii_case("kdbx"))
+            || self.backups.as_ref().is_some_and(|p| path.starts_with(p))
     }
 
     fn clear_recent(&mut self) {
@@ -2147,10 +2217,17 @@ impl Window {
             *self.panes.view.shown.borrow_mut() = None;
         }
         let same = *self.detail_entry.borrow() == id;
-        let kept = self
-            .detail_row()
-            .filter(|_| same)
-            .map(|row| (row.label, row.field));
+        let kept = self.detail_row().filter(|_| same).map(|row| {
+            // Files share a label, and a merge can change their order.
+            let file = match row.kind {
+                details::Kind::File(at) => self.shown_files.borrow().get(at).cloned(),
+                _ => None,
+            };
+            (row.label, row.field, file)
+        });
+        let files: Vec<String> = entry
+            .map(|e| e.attachments.iter().map(|a| a.name.clone()).collect())
+            .unwrap_or_default();
         let top = if same {
             self.details.message(LB_GETTOPINDEX, 0, 0)
         } else {
@@ -2160,9 +2237,18 @@ impl Window {
             .map(|e| details::rows(e, unix_now(), localtime::text))
             .unwrap_or_default();
         let at = kept
-            .and_then(|(label, field)| rows.iter().position(|r| r.label == label && r.field == field))
+            .and_then(|(label, field, file)| {
+                rows.iter().position(|r| {
+                    let named = match r.kind {
+                        details::Kind::File(at) => files.get(at),
+                        _ => None,
+                    };
+                    r.label == label && r.field == field && named == file.as_ref()
+                })
+            })
             .or_else(|| rows.iter().position(|r| r.field.as_deref() == Some("Password")))
             .unwrap_or(0);
+        *self.shown_files.borrow_mut() = files;
         *self.detail_entry.borrow_mut() = id;
         *self.panes.view.rows.borrow_mut() = rows;
         self.draw_details(at, top);
@@ -3331,7 +3417,8 @@ impl Window {
             )
         } else {
             let (_, chosen) = self.chosen_attachment()?;
-            if !self.confirm(attachments::confirm_remove(), w!("Remove attachment")) {
+            let question = format!("{}\n\n{}", chosen.name, attachments::confirm_remove());
+            if !self.confirm(&question, w!("Remove attachment")) {
                 return Ok(());
             }
             (
@@ -3819,13 +3906,15 @@ impl Window {
         self.stored_fields = entry.as_ref().map(|e| e.fields.clone()).unwrap_or_default();
         self.stored_tags = entry.as_ref().map(|e| e.tags.clone()).unwrap_or_default();
         self.custom = fields::Custom::list(&self.stored_fields);
-        self.tags.set(&fields::tags_text(&self.stored_tags));
+        self.tags
+            .set(&fields::tags_text(&fields::shown_tags(&self.stored_tags)));
         self.tags.message(EM_SETMODIFY, 0, 0);
         self.show_custom(0);
         self.show_expiry(entry.as_ref().and_then(|e| e.expires_at));
         self.layout();
         self.update_strength();
-        self.status.set("A lock keeps an unfinished edit under Recover.");
+        self.status
+            .set("If the app locks, your unsaved edit is kept under Recover.");
         if let Some((_, input)) = self.fields.first() {
             input.focus();
         }
@@ -4328,7 +4417,9 @@ impl Window {
             BROWSER => {
                 // A backup or recovery copy is only looked at.
                 let vault = self.vault.clone().filter(|_| !self.recovering);
-                browser_ui::integrate(self.root, vault.as_ref());
+                // A save that runs puts its own copy in place of this vault: a pairing revoked
+                // here meanwhile would come back.
+                browser_ui::integrate(self.root, vault.as_ref(), self.writing.is_some());
                 return;
             }
             GENERATOR => {
@@ -4518,9 +4609,7 @@ impl Window {
                         None
                     };
                     if let Some(path) = pick(self.root, false, dir, false) {
-                        let recovering = id == RECOVER
-                            || path.extension().is_none_or(|s| !s.eq_ignore_ascii_case("kdbx"))
-                            || self.backups.as_ref().is_some_and(|p| path.starts_with(p));
+                        let recovering = id == RECOVER || self.is_copy(&path);
                         self.choose_path(path, recovering);
                     }
                 }
@@ -4826,6 +4915,7 @@ fn step(windows: &mut Vec<Window>) -> bool {
                 match action {
                     Action::Command(id) => w.command(id),
                     Action::Context(list, place) => w.context(list, place),
+                    Action::Copy(text) => w.copy_typed(&text),
                     Action::Look => w.follow_look(),
                     Action::Resize => w.layout(),
                     Action::Tick => w.tick(),
@@ -4849,7 +4939,8 @@ fn step(windows: &mut Vec<Window>) -> bool {
                     }
                     w.open.focus();
                     if let Request::Open(path) = request {
-                        w.choose_path(path, false);
+                        let recovering = w.is_copy(&path);
+                        w.choose_path(path, recovering);
                     }
                     windows.push(w);
                 }
@@ -4929,7 +5020,8 @@ pub fn run() {
                 && let Some(path) =
                     settings::files_within(vec![path], std::time::Duration::from_secs(2)).pop()
             {
-                first.choose_path(path, false);
+                let recovering = first.is_copy(&path);
+                first.choose_path(path, recovering);
             } else {
                 first.status.set("Use Open to select a KeePass database.");
             }
@@ -4993,7 +5085,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use windows_sys::Win32::UI::Controls::EM_GETPASSWORDCHAR;
+    use windows_sys::Win32::UI::Controls::EM_SETSEL;
 
     const FAVORITES_LINE: usize = 1;
 
@@ -6979,6 +7071,7 @@ mod tests {
             match action {
                 Action::Command(id) => w.command(id),
                 Action::Context(list, place) => w.context(list, place),
+                Action::Copy(text) => w.copy_typed(&text),
                 Action::Look => w.follow_look(),
                 Action::Resize => w.layout(),
                 Action::Tick => w.tick(),
@@ -7803,6 +7896,41 @@ mod tests {
         w.command(EYE_FORM);
         w.drop_edit();
         assert_eq!(dots(&w), Some(true));
+        Ok(())
+    }
+
+    #[test]
+    fn a_shown_password_is_copied_the_programs_way() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "copyshown.kdbx")?;
+        wait(&mut w)?;
+        w.command(NEW);
+        type_field(&w, 3, "made-up typed")?;
+        let input = w.fields.get(3).ok_or("field")?.1;
+        let run = |w: Window| -> Result<Window, Failed> {
+            let mut windows = vec![w];
+            step(&mut windows);
+            Ok(windows.pop().ok_or("window")?)
+        };
+        // As dots, nothing leaves the box.
+        input.message(EM_SETSEL, 0, 7);
+        input.message(WM_COPY, 0, 0);
+        let mut w = run(w)?;
+        assert!(!w.clipboard.holds());
+        w.command(EYE_FORM);
+        input.message(WM_COPY, 0, 0);
+        let mut w = run(w)?;
+        assert!(w.clipboard.holds() && status(&w).starts_with("Copied. Clears in"));
+        assert_eq!(
+            input.input().as_deref().map(String::as_str),
+            Some("made-up typed")
+        );
+        input.message(EM_SETSEL, 0, 7);
+        input.message(WM_CUT, 0, 0);
+        assert_eq!(input.input().as_deref().map(String::as_str), Some(" typed"));
+        w.drop_edit();
+        w.lock();
+        assert!(!w.clipboard.holds());
         Ok(())
     }
 

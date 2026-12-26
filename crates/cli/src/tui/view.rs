@@ -2,7 +2,7 @@
 //! can emit ANSI. Untrusted text (including paths and pasted text) goes through put.
 use super::input::{Field, Kind};
 use super::{App, Input, LISTS, Page, Reveal, Target, list, now, sheet::Cell};
-use kpz_ffi::desktop::{fields, history, passgen};
+use kpz_ffi::desktop::{fields, history, otpsetup, passgen};
 use std::fmt::Write;
 use unicode_width::UnicodeWidthChar;
 use zeroize::Zeroizing;
@@ -363,8 +363,14 @@ fn help(width: usize) -> Vec<Line> {
     lines
 }
 
+/// How many columns are drawn in a terminal of `width`: a full last one would wrap.
+fn drawn(width: usize) -> usize {
+    width.saturating_sub(1).min(500)
+}
+
+/// The lines of the help page in a terminal of `width` columns.
 pub(super) fn help_length(width: usize) -> usize {
-    help(width).len()
+    help(drawn(width)).len()
 }
 
 fn draw_help(s: &mut Screen, scroll: usize) {
@@ -398,7 +404,8 @@ fn revealed(a: &App, what: &Reveal) -> Option<Zeroizing<String>> {
         Reveal::Version(index) => vault.reveal_history(id, *index, "Password".to_owned()),
         Reveal::Code => {
             let code = vault.totp(id, now()).ok()??;
-            return (code.period > 0).then(|| Zeroizing::new(code.code));
+            let code = (code.period, Zeroizing::new(code.code));
+            return (code.0 > 0).then(|| Zeroizing::new(otpsetup::grouped(&code.1)));
         }
     }
     .ok()?;
@@ -480,8 +487,12 @@ pub(super) fn details(a: &App) -> Vec<(String, String)> {
         .collect();
     let mut add = |name: &str, value: String| lines.push((name.to_owned(), value));
     add("Group", entry.group_path.join(" / "));
-    if !entry.tags.is_empty() {
-        add("Tags", entry.tags.join(", "));
+    if fields::is_favorite(&entry.tags) {
+        add("Favorite", "Yes".to_owned());
+    }
+    let tags = fields::shown_tags(&entry.tags);
+    if !tags.is_empty() {
+        add("Tags", tags.join(", "));
     }
     if entry.has_otp && !matches!(a.reveal, Some((Reveal::Code, _))) {
         add("Time code", "t to show".into());
@@ -810,7 +821,7 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
     use Page::*;
     let mut s = Screen {
         out: Zeroizing::new(String::with_capacity(8192)),
-        width: width.saturating_sub(1).min(500),
+        width: drawn(width),
         height: height.min(200),
         plain,
     };

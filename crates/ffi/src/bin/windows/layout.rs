@@ -257,6 +257,11 @@ impl Window {
             };
             let panes = Rc::new(Panes::new(root, view, [groups, entries, recent], ids, png));
             panes.attach();
+            // Both can show what is typed.
+            guard_copy(pass.0);
+            if let Some((_, password)) = fields.get(3) {
+                guard_copy(password.0);
+            }
             let window = Self {
                 icon,
                 root,
@@ -335,6 +340,7 @@ impl Window {
                 stored_fields: Vec::new(),
                 stored_tags: Vec::new(),
                 detail_entry: RefCell::default(),
+                shown_files: RefCell::default(),
                 head: Cell::new(Head::None),
                 expires_label,
                 expires,

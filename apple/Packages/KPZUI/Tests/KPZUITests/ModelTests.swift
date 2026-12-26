@@ -25,7 +25,8 @@ private func row(_ library: LibraryModel, titled title: String) throws -> EntryR
     #expect(session.library == nil)
     #expect(session.unlockForm.password.isEmpty)
     #expect(session.unlockForm.failure == .wrongKey)
-    #expect(session.unlockForm.errorMessage == "Wrong password or key file.")
+    let message = "Wrong password. If this database needs a key file or a hardware key, choose it below."
+    #expect(session.unlockForm.errorMessage == message)
     #expect(!session.unlockForm.isBusy)
 }
 
