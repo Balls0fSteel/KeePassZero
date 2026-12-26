@@ -2,9 +2,9 @@
 
 A free, native password manager for KeePass databases.
 
-## 1.0 Beta 3
+## 1.0 Beta 4
 
-[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.3) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real
@@ -17,8 +17,8 @@ The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
 See the [Mac test checklist](docs/MANUAL-TESTS.md).
 
 The [iPhone preview](docs/IPHONE-MANUAL-TESTS.md) edits KDBX files
-through Files, including providers such as OneDrive. The next build also creates databases and can sign in
-to OneDrive, Dropbox or Google Drive itself. It verifies saves, keeps
+through Files, including providers such as OneDrive. It also creates databases. Signing in
+to OneDrive, Dropbox or Google Drive in the app itself comes later. It verifies saves, keeps
 encrypted backups and offers recovery, Face ID Quick Unlock and AutoFill for
 passwords and one-time codes. Use disposable files during device testing.
 

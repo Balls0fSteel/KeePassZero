@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-26_164818_1798300098
+Updated: 2026-12-26_213641_1798317401
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -50,15 +50,14 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**Not in a published build yet** (2026-12-26): the new look of every app, kept drafts, "Allow until locked" for browsers, passkeys in existing logins and saving
-logins on the iPhone ([design pass](docs/work/done/design-pass.md)); password health, import, export and favorites; the whole Linux app as it is
-now (D41); expiry, undo and sorting on Windows. The newest [changelog](CHANGELOG.md) entries list it. Several fixes
-there protect data (undo with two devices, saves that take back a change) and Windows Hello has no working button in the betas: reasons for a Beta 4 soon. Before it:
+**1.0 Beta 4 is prepared, not published** ([state and steps](docs/work/beta-4.md)). It holds everything since Beta 3: the new look of every app, password health,
+import, export and favorites, the whole Linux app (D41), kept drafts, and fixes that protect data. Before it goes out:
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
-- look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10;
-- take new pictures for the website and the stores: the ones there show the old look.
+- look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10.
+
+The website and the store texts have no pictures of the apps yet. The stores need some before a submission.
 
 **Questions for the owner:**
 

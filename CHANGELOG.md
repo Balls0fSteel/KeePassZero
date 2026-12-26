@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-26_213641_1798317401 1.0 Beta 4 prepared
+
+- Version 1.0.0-beta.4 for all crates and both Android apps, and build 12 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new
+  and why every device should get the update. Nothing is published; [state and steps](docs/work/beta-4.md).
+- The website source names Beta 4 and no longer says that the iPhone app after 1.0 (11) signs in to cloud storage: build 12 holds no
+  registration for it.
+- **Correction:** the plan asked for new pictures for the website and the stores. There are none yet, old or new.
+
 ## 2026-12-26_164818_1798300098 A new look for every app, and fewer steps in daily use
 
 All six apps were judged on real screens by two outside reviewers and by us, changed, and judged again.

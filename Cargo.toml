@@ -4,7 +4,7 @@ members = ["crates/kdbx", "crates/core", "crates/store", "crates/hwkey", "crates
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 authors = ["Duke Corp 1996"]
 edition = "2024"
 rust-version = "1.100"

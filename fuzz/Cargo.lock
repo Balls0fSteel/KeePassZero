@@ -369,7 +369,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-core"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64",
  "flate2",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-kdbx"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "aes",
  "argon2",

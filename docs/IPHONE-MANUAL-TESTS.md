@@ -2,7 +2,7 @@
 
 ## Install the internal beta
 
-- [ ] In TestFlight, check that KeePassZero **1.0 (11)** is the iPhone build.
+- [ ] In TestFlight, check that KeePassZero **1.0 (12)** is the iPhone build.
   Install it on iOS 26 or newer. Keep a separate verified copy of every
   database elsewhere. Uninstalling the app can remove all local recovery files.
 - [ ] Use **only disposable databases** until the tests below pass, especially
@@ -12,7 +12,7 @@
 This version edits existing KDBX files one at a time. For files chosen in
 Files, Files handles downloads and synchronization. A successful write means the file passed local checks.
 Check the desktop copy separately to confirm the provider has uploaded it.
-New databases can be made on the phone (after 1.0 (11)). Phone AutoFill fills passwords and time-based
+New databases can be made on the phone (from 1.0 (12)). Phone AutoFill fills passwords and time-based
 codes. Passkeys and the QR scanner come with 1.0 (9). Hardware keys
 remain outside this version.
 
@@ -178,7 +178,7 @@ on your Mac. Never enter real credentials in the test vault.
 
 ## Cloud services
 
-Not in 1.0 (11). A build offers only the services whose ID it holds; without any, the home screen has no
+Not in 1.0 (12). A build offers only the services whose ID it holds; without any, the home screen has no
 **Open from Cloud Storage**. These checks need real accounts: the automatic tests use simulated services.
 
 ### Registering the iPhone app

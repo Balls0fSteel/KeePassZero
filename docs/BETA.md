@@ -1,6 +1,6 @@
-# KeePassZero 1.0 Beta 3
+# KeePassZero 1.0 Beta 4
 
-[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.3)
+[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -22,17 +22,34 @@ a cloud provider has finished uploading your changes.
   have separate version numbers. Independent Apple distribution continues
   through TestFlight. The GitHub release includes Apple source only.
 
-## New in Beta 3
+## New in Beta 4
 
-Edit an entry to change or remove its one-time code, or to remove its passkey. On Windows, use **Code, passkey…**.
-Please test this with disposable entries: compare a changed code with another authenticator, then check that the
-entry's history still has the earlier version. Before you remove a code or passkey from a real entry, make sure that
-you can sign in another way.
+- **A new look in every app**, with fewer steps to find, copy and edit an entry. Windows changed most: it has a dark
+  look, a start page, an unlock page and one **…** menu.
+- **Password health, import, export and favorites.** The apps list reused, weak and expired passwords and read exports of
+  browsers and other password managers. An export as CSV is **not encrypted**: delete it after use.
+- **Linux** has caught up with the other apps: new databases, groups, attachments, history, browser integration and YubiKeys.
+- **An unfinished edit survives a lock** on the Mac and Android. It waits encrypted and is offered after the unlock.
+- **Browsers:** no question when no login matches, and **Allow until locked** beside Allow once.
+- **Passkeys:** a new passkey goes into the login of that account, not into a second entry.
+- **iPhone:** new databases, groups and database settings. A copied password outlives leaving the app until its time is up.
+  From iOS 26.2 AutoFill also saves new logins.
 
-## Coming from Beta 1
+## Please update from an earlier beta
 
-Beta 1 wrote databases with the AES-KDF key derivation in a form that KeePassium refuses. No data is lost.
-Open and save such a file once with Beta 2 or later to repair it. Databases with Argon2, the default for new ones, are not affected.
+Beta 4 fixes errors that could cost data. Use it on **every** device that opens the same database.
+
+- Another device could take back an Undo, or delete an entry again that had been restored.
+- On Windows, a save could take back what another device had changed in the same entry, and a YubiKey swapped between two saves
+  could become the only one that opens the database.
+- A control character in pasted text made every later save fail.
+- When a change of the master key could not be saved, the app did not say that the file still had the old key.
+- On Windows, the button **Unlock with Windows Hello** did nothing.
+
+Earlier passwords of an entry are in its history. If a password seems to have gone back to an old one, look there first.
+
+Beta 1 also wrote databases with the AES-KDF key derivation in a form that KeePassium refuses. No data is lost.
+Open and save such a file once to repair it. Databases with Argon2, the default for new ones, are not affected.
 
 ## Check the Windows download
 
@@ -40,7 +57,7 @@ Download SHA256SUMS from the same release. In PowerShell, run the following
 in the download folder, substituting the exact filename you downloaded.
 
 ```powershell
-Get-FileHash .\keepasszero-windows-1.0.0-beta.3-x64.exe -Algorithm SHA256
+Get-FileHash .\keepasszero-windows-1.0.0-beta.4-x64.exe -Algorithm SHA256
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. Repeat for

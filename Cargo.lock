@@ -1327,7 +1327,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-browser"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64 0.23.1",
  "crypto_box",
@@ -1341,7 +1341,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-cli"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "crossterm",
  "getrandom",
@@ -1359,7 +1359,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-core"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64 0.23.1",
  "flate2",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-ffi"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64 0.23.1",
  "crypto_box",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-hwkey"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "hmac",
  "kpz-core",
@@ -1409,7 +1409,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-kdbx"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "aes",
  "argon2",
@@ -1429,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-linux"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "base64 0.23.1",
  "crypto_box",
@@ -1444,7 +1444,7 @@ dependencies = [
 
 [[package]]
 name = "kpz-store"
-version = "1.0.0-beta.3"
+version = "1.0.0-beta.4"
 dependencies = [
  "getrandom",
  "sha2",
