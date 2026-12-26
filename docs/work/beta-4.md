@@ -33,6 +33,8 @@ After the packages were built only tests and documents changed.
   app was right: the script expected old texts and could not read words with a style between them. It passes on Debian now.
 - The hosted Mac job compiles with the older macOS 26 SDK, which refused three places in the Swift code (Beta 3 had the first of them too).
   Changed without a change in behaviour, so the Apple packages were not built again.
+- Once it compiled, seven interface tests failed on the hosted Mac: all 306 start together and share the main thread, so on that slow machine
+  waits ran out. A slowed macOS 26 VM showed the same for one of them; one after another all seven pass there. The hosted job now runs that package that way.
 - A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
 ## Before publishing (owner)

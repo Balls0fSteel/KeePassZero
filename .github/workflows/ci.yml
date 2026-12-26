@@ -77,9 +77,12 @@ jobs:
         run: nice -n 19 tools/build-xcframework.sh --mac-only
       - name: Test Swift packages
         run: |
-          for package in KPZCore KPZPlatform KPZCloud KPZUI; do
+          for package in KPZCore KPZPlatform KPZCloud; do
             nice -n 19 swift test --package-path "apple/Packages/$package"
           done
+          # One at a time: the tests share the main thread, and on this small machine those
+          # that wait for the app would run out of time.
+          nice -n 19 swift test --no-parallel --package-path apple/Packages/KPZUI
       # A plain build retains local object paths in its debug map. Check
       # the stripped archive exactly as in the local release checklist.
       - name: Check universal Release archive and embedded AutoFill extension
