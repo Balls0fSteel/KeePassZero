@@ -4027,7 +4027,8 @@ impl Window {
                 } else if browser {
                     "Saved changes made from the browser. The previous version is in Recover."
                 } else if opening && saved.refreshed {
-                    "Unlocked. Monitoring changes and conflict copies."
+                    // Nothing to tell: the count of the entries stays.
+                    ""
                 } else if saved.refreshed {
                     "Updated from disk. No write needed."
                 } else if background {
@@ -4050,7 +4051,7 @@ impl Window {
                     }
                     saved.opened.vault.lock();
                     self.finish_lock();
-                    self.status.set(&format!("Locked. {message}"));
+                    self.status.set(format!("Locked. {message}").trim());
                     return;
                 }
                 let copied = structural == Some(DUPLICATED);
@@ -4133,9 +4134,12 @@ impl Window {
                     Some(notice) => format!("{notice} {text}"),
                     None => text.to_owned(),
                 };
-                match self.weak_kdf.take() {
-                    Some(warning) => self.status.set(&format!("{text} {warning}")),
-                    None => self.status.set(text),
+                let text = &match self.weak_kdf.take() {
+                    Some(warning) => format!("{text} {warning}"),
+                    None => text.to_owned(),
+                };
+                if !text.is_empty() {
+                    self.status.set(text.trim());
                 }
                 if let Some(at) = recheck {
                     self.start_health(at);
@@ -4215,7 +4219,7 @@ impl Window {
             // An undo that was refused after the window locked: there is no draft to lose.
             Err(Failure::Unstaged(message)) if matches!(structural, Some(UNDONE | REDONE)) => {
                 self.finish_lock();
-                self.status.set(&format!("Locked. {message}"));
+                self.status.set(format!("Locked. {message}").trim());
             }
             Err(Failure::Unstaged(message)) => self.unstaged(message),
         }

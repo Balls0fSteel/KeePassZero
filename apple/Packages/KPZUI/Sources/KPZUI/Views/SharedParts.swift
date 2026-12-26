@@ -95,6 +95,8 @@ private struct CopyMessage: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // What the notice covers can be scrolled out from under it.
+            .contentMargins(.bottom, detail?.lastCopy == nil ? nil : 64, for: .scrollContent)
             .overlay(alignment: .bottom) {
                 if let notice = detail?.lastCopy {
                     CopyNoticeView(notice: notice)
