@@ -274,7 +274,9 @@ public final class DatabaseEditor {
     }
 
     /// The last `count` commands were one edit of the user: one Undo takes them all back.
-    func joinUndo(_ count: UInt32) {
+    /// Left apart when a browser changed the vault since revision `start`, before them.
+    func joinUndo(_ count: UInt32, from start: UInt64) {
+        guard currentRevision == start + UInt64(count) else { return }
         try? vault.joinUndo(count: count)
         undoState = (try? vault.undoState()) ?? undoState
     }

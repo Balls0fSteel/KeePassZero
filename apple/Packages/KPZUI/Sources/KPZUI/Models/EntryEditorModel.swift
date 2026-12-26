@@ -507,7 +507,8 @@ public final class EntryEditorModel {
             guard isDirty, !edits.isEmpty else { return false }
             do {
                 let group = try Self.openGroup(destination, vault: editor.vault)
-                guard let id = try editor.apply(.addEntry(groupId: group)).createdId
+                let added = try editor.apply(.addEntry(groupId: group))
+                guard let id = added.createdId
                 else { failed = true; return false }
                 // Both commands run synchronously on the main actor. Roll back
                 // the insertion if the core refuses a field or attachment.
@@ -518,7 +519,7 @@ public final class EntryEditorModel {
                     throw error
                 }
                 // One step for Undo, which would else leave the entry behind, empty.
-                editor.joinUndo(2)
+                editor.joinUndo(2, from: added.revision - 1)
                 createdID = id
                 self.destination = group
             } catch {
