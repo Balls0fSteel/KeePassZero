@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-26_213641_1798317401
+Updated: 2026-12-26_223621_1798320981
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -57,7 +57,7 @@ import, export and favorites, the whole Linux app (D41), kept drafts, and fixes 
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
 - look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10.
 
-The website and the store texts have no pictures of the apps yet. The stores need some before a submission.
+The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
 
 **Questions for the owner:**
 

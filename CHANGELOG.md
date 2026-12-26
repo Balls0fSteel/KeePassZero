@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-26_223621_1798320981 Beta 4 packages built and checked
+
+- The Windows, Android, Mac and iPhone packages of Beta 4 are built and passed their checks. Nothing is pushed, sent to Apple or published. See
+  the [record](docs/work/beta-4.md) for results and the steps that are left.
+- **Tests fixed, no app change:** the Android app's unit tests compile again, the AutoFill web page tests work with new web views, and the
+  cancel test of the hardware keys no longer depends on timing.
+- The unit tests of the Android app had not compiled since the redesign, so they did not check it. All 125 Android unit tests pass now.
+
 ## 2026-12-26_213641_1798317401 1.0 Beta 4 prepared
 
 - Version 1.0.0-beta.4 for all crates and both Android apps, and build 12 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new

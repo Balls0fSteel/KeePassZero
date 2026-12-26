@@ -5,15 +5,31 @@ and iPhone from the same commit. Steps as for [Beta 3](done/beta-3.md).
 
 **Prepared, not published.** Pushing, the tag, the prerelease, TestFlight and the website each need the owner's word.
 
-## Done locally
+## Done locally (2026-12-26)
 
-- [ ] Every outgoing commit passes `tools/privacy-check.sh`; authors, dates and time zones checked.
-- [ ] Rust, Swift, Android, Windows and Linux tests pass on the release commit.
-- [ ] Dependency policy and notices checked.
-- [ ] Android packages signed and checked; they install over Beta 3.
-- [ ] Windows packages built on both architectures as a trial of the hosted packaging run.
-- [ ] Mac and iPhone 1.0 (12) signed, exported and checked.
-- [ ] Website builds with the new texts.
+- [x] Every outgoing commit passes `tools/privacy-check.sh`; one identity, all times in UTC.
+- [x] Rust: 737 tests and the nine slow fixtures, format and Clippy. Swift: 15, 93, 23 and 306. iPhone app tests on the simulator.
+- [x] Android 14, 16 and 16 with 16 KB pages: 302 device tests each, 125 unit tests, lint.
+- [x] Windows: 284 app tests on a logged-in desktop and all library tests. Debian: 47 desktop and 70 terminal tests, Clippy, the static ARM64 package.
+- [x] Android packages: signed with the key and IDs of Beta 3 and checked. Beta 4 installed over Beta 3 and started.
+- [x] Windows packages for x64 and ARM64, built in the VM: hashes and private paths checked; both apps opened the demo database. A trial:
+  the published files come from the hosted run.
+- [x] Mac and iPhone 1.0 (12): signed, exported, all package checks passed. Not sent to Apple, so Apple's validation is still open.
+- [x] Notices name every crate the apps ship; the third-party packages are those of Beta 3. `cargo deny` is not installed here: the
+  hosted run checks it.
+- [x] The website builds and its tests pass.
+
+Not built: the AppImage (the Linux VM lacks `mksquashfs`) and the x86-64 static package. Neither is part of the release.
+
+The release files, notes and checksums are in the untracked `target/beta-4/`, the Apple packages in `target/tf12.noindex/`.
+After the packages were built only tests and documents changed.
+
+### Findings
+
+- The unit tests of the Android app had not compiled since the redesign (one missing import), so the design pass had not run them.
+- With web view 159 three AutoFill device tests failed: it no longer reports a placeholder as a hint, and it names the base address of a page
+  without one. Filling itself works there. The tests now fit old and new web views.
+- A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
 ## Before publishing (owner)
 
