@@ -869,13 +869,13 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
             library(&mut s, a);
             match a.page {
                 Search => "Enter Apply   Esc Clear   Ctrl+U Clear text",
-                Detail => "? All keys   Esc Back   p Password   t Code   c Copy   e Edit   ↑↓ Scroll",
+                Detail => "? All keys   Esc Back   p Show   t Code   c Copy…   e Edit   ↑↓ Scroll",
                 Groups => "? All keys   Tab Entries   g Add group   r Rename   m Move   d Delete",
                 _ if a.recovery => {
-                    "? All keys   x Restore to a new file   / Search   Enter Details   c Copy   q Quit"
+                    "? All keys   x Restore to a new file   / Search   Enter Details   c Copy…   q Quit"
                 }
                 _ => {
-                    "? All keys   / Search   Enter Details   c Copy   e Edit   n New   Tab Groups   q Quit   Ctrl+L Lock"
+                    "? All keys   / Search   Enter Details   c Copy…   e Edit   n New   Tab Groups   q Quit   Ctrl+L Lock"
                 }
             }
         }
