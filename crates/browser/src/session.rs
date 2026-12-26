@@ -295,8 +295,13 @@ impl Session {
             .matching_key(app, inner)
             .ok_or(Failure(ErrorCode::AssociationFailed))?;
         let submit = str_of(inner, "submitUrl").filter(|s| !s.is_empty() && s.len() <= MAX_URL);
-        ask(app, ConsentKind::Fill, &site, &assoc)?;
-        let logins = app.find_logins(url, submit)?;
+        // Nothing to hand over: no question. (The entries are read again after the answer.)
+        let logins = if app.has_logins(url)? {
+            ask(app, ConsentKind::Fill, &site, &assoc)?;
+            app.find_logins(url, submit)?
+        } else {
+            Vec::new()
+        };
         let entries: Vec<Value> = logins
             .iter()
             .map(|l| {

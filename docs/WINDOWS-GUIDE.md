@@ -242,8 +242,9 @@ Store edition does not have it.
    KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
 4. In the extension press Connect. KeePassZero asks to pair: check the key fingerprint and
    choose **Pair**. The default button is **Deny**.
-5. Every fill, save and one-time code asks again; choose **Allow** or **Deny**. Nothing is
-   allowed by default, and the question is refused if you do nothing for two minutes or the
+5. When a site has a login, KeePassZero asks before it hands it over: **Allow once**, **Allow
+   until locked** or **Deny**. Until locked means this browser, this site and the entries that
+   match now. Saving a login asks every time. Nothing is allowed by default, and the question is refused if you do nothing for two minutes or the
    window locks.
 
 Browsers talk to the unlocked window you used last; a locked window never answers.

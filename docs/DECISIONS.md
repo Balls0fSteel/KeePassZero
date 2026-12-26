@@ -650,3 +650,25 @@ Changes the clipboard part of D12 for the iPhone. Locking stays as strict as bef
   scheme and host only, since a page's path can carry a token. The system hears of success once the file holds the login. macOS has no such request.
 - **Mac: a lock by itself keeps the edits of open entry windows** in an encrypted recovery copy, offered after the next unlock. They never go
   into the file unasked. A form that is not valid, or a copy that cannot be written, does not hold the lock up: those edits are lost, as all were before.
+
+## D44 · Browser questions: only when there is something to give, and once per site if the user likes
+
+Changes the "asks every time" of D16 and D24 for Mac, Windows and Linux.
+
+The extension asks for logins on every page with a form, so the app came to the front again and again, also for sites it knew nothing about.
+People who are asked all the time stop reading the question.
+
+- **No login, no question.** The extension hears "none". It can tell that way which sites have a login, and nothing more about it.
+- **Allow until locked** is a third answer for fills and one-time codes: this browser, this site, this kind of request, and the entries that
+  match now. A new match asks again. The answer is kept in memory and goes with the lock. **Deny** stays the default, and a save always asks.
+- **No "always".** An answer stored in the database would outlive the reason for it, and travel to other devices.
+- **`www.example.com` and `example.com` are one site.** Whoever holds the domain holds both. Other subdomains stay apart.
+
+## D45 · One account, one entry: a new passkey joins the login
+
+On the phones and the Mac a new passkey always made a new entry, so an account ended up as two.
+
+- **The site's login with the same user name is proposed** for a new passkey, and **A new entry** stays a choice. Another login of the site can be
+  picked, since sites often show a different name for an account. An entry that already holds a passkey is never offered: it can hold one.
+- **The entry keeps its fields,** and its earlier state goes to the history.
+- **When the site is told that saving failed,** the new passkey is taken out again. An entry that was there before is never deleted for it.

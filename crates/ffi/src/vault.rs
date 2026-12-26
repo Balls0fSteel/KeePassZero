@@ -129,6 +129,8 @@ pub(crate) struct State {
     history: History,
     /// Set for a database protected by a hardware key.
     hw: Option<HwState>,
+    /// What the user allowed browsers until the lock, which drops it with everything else.
+    pub(crate) browser_grants: crate::browser::Grants,
 }
 
 impl State {
@@ -150,6 +152,7 @@ impl State {
             unlock,
             history: History::default(),
             hw: None,
+            browser_grants: Default::default(),
         }
     }
 
@@ -692,7 +695,10 @@ impl Vault {
         f(guard.as_ref().ok_or(VaultError::Locked)?)
     }
 
-    fn with_mut<T>(&self, f: impl FnOnce(&mut State) -> Result<T, VaultError>) -> Result<T, VaultError> {
+    pub(crate) fn with_mut<T>(
+        &self,
+        f: impl FnOnce(&mut State) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
         let mut guard = self.guard()?;
         f(guard.as_mut().ok_or(VaultError::Locked)?)
     }

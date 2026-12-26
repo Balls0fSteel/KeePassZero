@@ -331,8 +331,10 @@ impl Desktop {
         pad(&page, 20);
         let (title, button) = match &ask {
             Ask::Pairing { .. } => ("Connect a Browser", "Pair"),
-            Ask::Consent { .. } => ("Browser Request", "Allow"),
+            Ask::Consent { .. } => ("Browser Request", "Allow Once"),
         };
+        // A change is confirmed every time.
+        let lasting = matches!(&ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save);
         let name = gtk::Entry::builder().max_length(64).build();
         let pairing = match &ask {
             Ask::Pairing { fingerprint } => {
@@ -371,6 +373,13 @@ impl Desktop {
         let allow = gtk::Button::with_label(button);
         bar.append(&deny);
         bar.append(&allow);
+        let until = gtk::Button::with_label("Allow Until Locked");
+        if lasting {
+            until.set_tooltip_text(Some(
+                "Stop asking for this site and browser until the database locks",
+            ));
+            bar.append(&until);
+        }
         page.append(&bar);
         let win = self.dialog(title, (440, 200), &page);
         // Enter and Space refuse: only a deliberate choice of the other button allows.
@@ -391,6 +400,13 @@ impl Desktop {
         };
         let end = close.clone();
         deny.connect_clicked(move |_| end());
+        let (end, answer) = (close.clone(), reply.clone());
+        until.connect_clicked(move |_| {
+            if let Some(reply) = answer.take() {
+                let _ = reply.send(Some(server::UNTIL_LOCKED.to_owned()));
+            }
+            end();
+        });
         let end = close.clone();
         let (answer, name) = (reply.clone(), name.downgrade());
         allow.connect_clicked(move |_| {

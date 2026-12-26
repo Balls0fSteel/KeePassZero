@@ -391,12 +391,18 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   message after the key exchange is encrypted and authenticated.
 - The socket lives in the app-group container and accepts only local connections; the app
   shows which browsers are paired and can revoke each.
-- Requests are answered only while the database is unlocked, and by default each new
-  site-to-entry match asks once before it is remembered.
+- Requests are answered only while the database is unlocked, and only after a question. For a
+  fill or a one-time code the user can answer for the site **until the database locks** (D44).
+  That answer holds for one kind of request, one paired browser, one scheme, host and port, and the
+  entries that matched when it was given: a new match asks again. It lives in memory with the
+  open database and goes with the lock or the pairing. A save asks every time.
+- A site without a login gets "none" without a question, so a paired extension can tell which
+  sites have one. It learns no name, user name or password that way.
 - **A consent covers one host.** Fills, saves-by-update and one-time codes match entries at
   the matcher's `Host` level (same host; same port when both name one), the level the prompt
   describes, never the whole registrable domain: consent for `blog.example.com` does not
-  release `bank.example.com`. The prompt's site is parsed by `kpz_core::site_of`, the same
+  release `bank.example.com`. The one exception is `www.example.com` and `example.com`, which count
+  as the same site unless the shorter name is a public suffix. The prompt's site is parsed by `kpz_core::site_of`, the same
   parser as the matcher (so `\` ends the authority in both).
 - **A one-time code names its site and entry.** `get-totp` needs the page's `url`; the entry
   must match it at that level, and the prompt names that site.

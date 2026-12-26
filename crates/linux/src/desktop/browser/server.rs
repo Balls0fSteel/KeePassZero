@@ -13,7 +13,7 @@
 use super::rules::{Gate, NOT_OPENED};
 use gtk4::{gio, prelude::*};
 use kpz_browser::framing;
-use kpz_ffi::{BrowserConnection, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::{BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use std::fs::{self, File};
 use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -53,7 +53,7 @@ pub enum Ask {
 }
 
 /// A question to the user. `None`, or dropping `reply`, refuses. A pairing takes its name from
-/// the answer.
+/// the answer; [`UNTIL_LOCKED`] is the lasting answer to a request.
 pub struct Question {
     pub gate: Arc<Gate>,
     pub asked_by: String,
@@ -62,6 +62,9 @@ pub struct Question {
     /// Gone once the browser's thread stopped waiting.
     pub waiting: Weak<()>,
 }
+
+/// The answer to a request that holds until the database locks (D44).
+pub const UNTIL_LOCKED: &str = "until locked";
 
 pub enum Event {
     Bind(Sender<Binding>),
@@ -359,14 +362,17 @@ impl BrowserHost for Host {
         kind: BrowserConsentKind,
         site: String,
         association: String,
-    ) -> Result<bool, BrowserHostError> {
-        Ok(self
-            .ask(Ask::Consent {
-                kind,
-                site,
-                association,
-            })
-            .is_some())
+    ) -> Result<BrowserConsent, BrowserHostError> {
+        let answer = self.ask(Ask::Consent {
+            kind,
+            site,
+            association,
+        });
+        Ok(match answer.as_deref() {
+            None => BrowserConsent::Deny,
+            Some(UNTIL_LOCKED) => BrowserConsent::UntilLocked,
+            Some(_) => BrowserConsent::Once,
+        })
     }
 
     /// The window sees the new revision by itself and saves.

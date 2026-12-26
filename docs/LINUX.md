@@ -209,6 +209,9 @@ extension. It is **off** until you turn it on. It opens no network connection.
 3. Unlock a KDBX 4 database and choose Connect in the extension. Compare the key
    fingerprint, name the connection and choose **Pair**. The pairing is saved
    in the database.
+4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
+   Until Locked** (this browser, this site and the entries that match now) or **Deny**. Saving a
+   login asks every time.
 
 - Chrome, Chromium, Brave, Edge, Vivaldi and Firefox are set up when their
   configuration folder exists. Firefox 147 and later can keep it in `~/.config/mozilla`. There

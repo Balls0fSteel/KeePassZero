@@ -56,6 +56,9 @@ impl BrowserApp for FakeApp {
             Consent::Deny
         }
     }
+    fn has_logins(&self, url: &str) -> Result<bool, AppError> {
+        Ok(!url.contains("nothing.example"))
+    }
     fn find_logins(&mut self, url: &str, _s: Option<&str>) -> Result<Vec<Login>, AppError> {
         assert!(url.starts_with("https://"));
         Ok(vec![Login {
@@ -743,4 +746,22 @@ fn consent_site_is_parsed_like_the_matcher() {
         .unwrap();
     assert_eq!(g["success"], "true");
     assert_eq!(app.consent_log[0].1, "https://good.com");
+}
+
+#[test]
+fn a_site_without_a_login_is_answered_without_a_question() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    let keys = c.keys("laptop");
+    let g = c
+        .call(
+            &mut s,
+            &mut app,
+            "get-logins",
+            json!({"url": "https://nothing.example/", "keys": keys}),
+        )
+        .1
+        .unwrap();
+    assert_eq!(g["count"], "0");
+    assert!(app.consent_log.is_empty());
 }

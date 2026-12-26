@@ -4,7 +4,7 @@
 //!
 //! - **The app decides.** [`BrowserHost`] is the callback interface the Mac app implements:
 //!   it asks the user to approve a pairing, asks for consent per request (fill, save, code)
-//!   and is told when the database changed and needs saving, and when the browser asks to lock it. Nothing is allowed by default:
+//!   (a user can answer for one site until the lock, D44) and is told when the database changed and needs saving, and when the browser asks to lock it. Nothing is allowed by default:
 //!   a callback that fails or throws counts as "no".
 //! - **Bytes only.** The app reads frames from its socket (`kpz-browser`'s framing is the
 //!   same on the socket as on the browser's stdio), hands each body to
@@ -48,6 +48,51 @@ pub enum BrowserConsentKind {
     Totp,
 }
 
+/// The user's answer to one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BrowserConsent {
+    Deny,
+    /// This request only.
+    Once,
+    /// This request and the same kind from the same browser and site, for the entries that
+    /// match now, until the database locks. A new entry for the site asks again. For `Save` this
+    /// means `Once`: a change is always confirmed.
+    UntilLocked,
+}
+
+/// Answers "until locked" (D44). In memory only, inside the open database.
+#[derive(Default)]
+pub(crate) struct Grants(Vec<Grant>);
+
+struct Grant {
+    kind: BrowserConsentKind,
+    site: String,
+    association: String,
+    entries: Vec<Uuid>,
+}
+
+impl Grants {
+    fn covers(&self, kind: BrowserConsentKind, request: &ConsentRequest<'_>, entries: &[Uuid]) -> bool {
+        self.0.iter().any(|g| {
+            g.kind == kind
+                && g.site == request.site
+                && g.association == request.association
+                && entries.iter().all(|e| g.entries.contains(e))
+        })
+    }
+
+    fn add(&mut self, kind: BrowserConsentKind, request: &ConsentRequest<'_>, entries: Vec<Uuid>) {
+        self.0
+            .retain(|g| g.kind != kind || g.site != request.site || g.association != request.association);
+        self.0.push(Grant {
+            kind,
+            site: request.site.to_owned(),
+            association: request.association.to_owned(),
+            entries,
+        });
+    }
+}
+
 /// A host callback failed (the Swift side threw). Treated as a refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Error)]
 pub enum BrowserHostError {
@@ -80,13 +125,14 @@ pub trait BrowserHost: Send + Sync {
     fn approve_pairing(&self, fingerprint: String) -> Result<Option<String>, BrowserHostError>;
 
     /// Allow this request? `site` is `scheme://host[:port]` (for `Totp` too: the page's site);
-    /// `association` is the pairing the request came in under.
+    /// `association` is the pairing the request came in under. Not called for a fill when no
+    /// entry matches, nor for what an earlier `UntilLocked` covers.
     fn consent(
         &self,
         kind: BrowserConsentKind,
         site: String,
         association: String,
-    ) -> Result<bool, BrowserHostError>;
+    ) -> Result<BrowserConsent, BrowserHostError>;
 
     /// The database changed (a pairing or a saved login): save it.
     fn save_needed(&self);
@@ -164,6 +210,10 @@ impl Vault {
     /// the caller saves like after an edit). The browser's next request is refused.
     pub fn revoke_browser_association(&self, name: String, now_unix: i64) -> Result<bool, VaultError> {
         let key = association_custom_data_key(&name);
+        self.with_mut(|s| {
+            s.browser_grants.0.retain(|g| g.association != name);
+            Ok(())
+        })?;
         self.set_database_custom_data(&key, None, now_unix)
     }
 }
@@ -235,9 +285,48 @@ fn site_options() -> MatchOptions {
     }
 }
 
+/// The same site under its other common name: `www.example.com` for `example.com` and back.
+/// Both belong to whoever holds the domain. `None` where the shorter name is no domain of its
+/// own (`www.github.io` is somebody's page, `github.io` is everybody's).
+fn www_sibling(url: &str) -> Option<String> {
+    let site = kpz_core::urlmatch::site_of(url)?;
+    let (scheme, rest) = site.split_once("://")?;
+    let host = kpz_core::urlmatch::host_of(&site)?;
+    let short = host.strip_prefix("www.").unwrap_or(&host);
+    kpz_core::urlmatch::registrable_domain(short)?;
+    let other = rest
+        .strip_prefix("www.")
+        .map_or_else(|| format!("www.{rest}"), str::to_owned);
+    Some(format!("{scheme}://{other}"))
+}
+
+/// Entries of the page's site, best match first, then those saved under its `www` twin.
+fn site_entries(v: &kpz_core::Vault, url: &str) -> Vec<Uuid> {
+    let mut found: Vec<Uuid> = Vec::new();
+    for url in std::iter::once(url.to_owned()).chain(www_sibling(url)) {
+        for m in v.match_url(&url, &site_options()) {
+            if !found.contains(&m.entry) {
+                found.push(m.entry);
+            }
+        }
+    }
+    found
+}
+
+/// The entries a fill for `url` hands over: they match and have not expired.
+fn fillable(v: &kpz_core::Vault, url: &str, at: Timestamp) -> Vec<Uuid> {
+    site_entries(v, url)
+        .into_iter()
+        .filter(|id| {
+            v.entry(id)
+                .is_some_and(|e| !e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at))
+        })
+        .collect()
+}
+
 /// An entry that exists, is not in the recycle bin, and matches `url` at [`site_options`].
 fn matching_entry(v: &kpz_core::Vault, id: &Uuid, url: &str) -> bool {
-    v.match_url(url, &site_options()).iter().any(|m| &m.entry == id)
+    site_entries(v, url).contains(id)
 }
 
 /// A field's value for the browser. Text with a `{REF:` placeholder comes back literally:
@@ -323,13 +412,43 @@ impl BrowserApp for VaultApp<'_> {
             ConsentKind::Save => BrowserConsentKind::Save,
             ConsentKind::Totp => BrowserConsentKind::Totp,
         };
+        // A request names a site, so the entries are those of the site whatever the page is.
+        let entries = self
+            .vault
+            .read_core(|v| fillable(v, request.site, now()))
+            .unwrap_or_default();
+        let lasting = kind != BrowserConsentKind::Save;
+        if lasting
+            && self
+                .vault
+                .with(|s| Ok(s.browser_grants.covers(kind, request, &entries)))
+                .unwrap_or(false)
+        {
+            return Consent::Allow;
+        }
         match self
             .host
             .consent(kind, request.site.to_owned(), request.association.to_owned())
         {
-            Ok(true) => Consent::Allow,
-            _ => Consent::Deny,
+            Ok(BrowserConsent::Once) => Consent::Allow,
+            Ok(BrowserConsent::UntilLocked) => {
+                if lasting {
+                    // The entries the user was asked about, not any that came since.
+                    let _ = self.vault.with_mut(|s| {
+                        s.browser_grants.add(kind, request, entries);
+                        Ok(())
+                    });
+                }
+                Consent::Allow
+            }
+            Ok(BrowserConsent::Deny) | Err(_) => Consent::Deny,
         }
+    }
+
+    fn has_logins(&self, url: &str) -> Result<bool, AppError> {
+        self.vault
+            .read_core(|v| !fillable(v, url, now()).is_empty())
+            .map_err(app_error)
     }
 
     fn find_logins(&mut self, url: &str, _submit_url: Option<&str>) -> Result<Vec<Login>, AppError> {
@@ -338,21 +457,17 @@ impl BrowserApp for VaultApp<'_> {
         let at = now();
         self.vault
             .read_core(|v| {
-                v.match_url(url, &site_options())
+                fillable(v, url, at)
                     .into_iter()
-                    .filter_map(|m| {
-                        let entry = v.entry(&m.entry)?;
-                        if entry.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at) {
-                            return None;
-                        }
-                        let text = |field: &str| browser_text(v, &m.entry, field);
-                        Some(Login {
-                            uuid: m.entry.to_string(),
+                    .map(|id| {
+                        let text = |field: &str| browser_text(v, &id, field);
+                        Login {
+                            uuid: id.to_string(),
                             name: text("Title").map(|t| (*t).clone()).unwrap_or_default(),
                             login: text("UserName").map(|t| (*t).clone()).unwrap_or_default(),
                             password: text("Password").unwrap_or_default(),
                             expired: false,
-                        })
+                        }
                     })
                     .collect()
             })

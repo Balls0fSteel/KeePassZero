@@ -1,6 +1,6 @@
 // Browser support views (M8, D16): the question sheet (pairing, consent per request) and the
 // Browser tab of the settings. Nothing is allowed by default: the safe button is the default
-// one, closing the sheet refuses, and there is no "always allow".
+// one, closing the sheet refuses, and the longest answer lasts until the database locks (D44).
 
 #if os(macOS)
     import AppKit
@@ -42,7 +42,7 @@
             VStack(alignment: .leading, spacing: 14) {
                 Label(L("A browser wants to pair"), systemImage: "link")
                     .font(.headline)
-                Text(L("Pair only a browser extension you started just now. A paired browser can ask for logins; you still approve every request."))
+                Text(L("Pair only a browser extension you started just now. A paired browser can ask for logins; you still decide which it gets."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent(L("Key fingerprint")) {
@@ -67,11 +67,9 @@
             VStack(alignment: .leading, spacing: 14) {
                 Label(Self.title(kind), systemImage: "globe")
                     .font(.headline)
-                if kind != .totp {
-                    Text(verbatim: site)
-                        .font(.system(.body, design: .monospaced))
-                        .textSelection(.enabled)
-                }
+                Text(verbatim: site)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
                 Text(Self.detail(kind, association: association))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,6 +77,12 @@
                     Spacer()
                     Button(L("Deny")) { bridge.answer(prompt, allow: false) }
                         .keyboardShortcut(.defaultAction)
+                    if kind != .save {
+                        Button(L("Allow Until Locked")) {
+                            bridge.answer(prompt, allow: true, untilLocked: true)
+                        }
+                        .help(Text(L("Stop asking for this site and browser until the database locks")))
+                    }
                     Button(L("Allow Once")) { bridge.answer(prompt, allow: true) }
                 }
             }
@@ -119,8 +123,8 @@
             Form {
                 Section {
                     Toggle(L("Allow browser extensions (KeePassXC-Browser)"), isOn: $settings.browserSupportEnabled)
-                        .accessibilityHint(Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you approve every request.")))
-                    Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you approve every request."))
+                        .accessibilityHint(Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you decide what it gets.")))
+                    Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you decide what it gets."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint

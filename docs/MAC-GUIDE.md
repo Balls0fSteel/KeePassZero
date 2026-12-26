@@ -169,8 +169,9 @@ Settings → Browser. Then:
    Restart the browser.
 3. In the KeePassXC-Browser extension press Connect. KeePassZero asks to pair: check the
    key fingerprint, name the browser, press **Pair** (or **Refuse**).
-4. Every fill, save and one-time code asks again: **Allow Once** or **Deny**. Nothing is
-   allowed by default and there is no "always".
+4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
+   Until Locked** or **Deny**. Until locked means this browser, this site and the entries that
+   match now. Saving a login asks every time. Nothing is allowed by default.
 5. Revoke a browser in Settings → Browser, under Paired browsers, with **Revoke** (the
    database is then saved like after an edit).
 

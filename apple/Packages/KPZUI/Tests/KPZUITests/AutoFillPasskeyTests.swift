@@ -662,3 +662,37 @@ private let smallArgon2 = KdfSettings.argon2id(memory: 1 << 20, iterations: 1, p
     defaults.set(false, forKey: AppSettings.Key.recentListEnabled.rawValue)
     #expect(!ExtensionIdentityStore.mayAdd(defaults: defaults))
 }
+
+@MainActor
+@Test func aNewPasskeyJoinsTheLoginOfTheSameAccount() async throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyRegistration(registration(rp: "example.com", user: "Alice"))
+    await harness.unlock()
+    // Only the entry with a password and no passkey can take it.
+    let login = harness.database.passwordEntry
+    #expect(harness.model.updatable.map(\.id) == [login])
+    #expect(harness.model.updateID == login)
+    let before = try harness.database.open().entries(matching: "", options: SearchOptions(hasOtp: false)).count
+    await harness.model.registerPasskey()
+    #expect(harness.results.count == 1)
+
+    let vault = try harness.database.open()
+    #expect(try vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count == before)
+    #expect(try vault.passkeys(rpId: "example.com").contains { $0.entryId == login })
+    let entry = try vault.entry(id: login)
+    #expect(entry.fields.first { $0.name == "Title" }?.value == "Example login")
+    #expect(entry.fields.first { $0.name == "UserName" }?.value == "alice")
+    #expect(try vault.resolve(id: login, field: "Password") == Data("sentinel-pk-pw".utf8))
+}
+
+@MainActor
+@Test func anotherAccountGetsItsOwnEntryUnlessTheUserPicksALogin() async throws {
+    let harness = try PasskeyHarness()
+    harness.model.beginPasskeyRegistration(registration(rp: "example.com", user: "zoe"))
+    await harness.unlock()
+    #expect(harness.model.updatable.count == 1)
+    #expect(harness.model.updateID == nil)
+    let before = try harness.database.open().entries(matching: "", options: SearchOptions(hasOtp: false)).count
+    await harness.model.registerPasskey()
+    #expect(try harness.database.open().entries(matching: "", options: SearchOptions(hasOtp: false)).count == before + 1)
+}

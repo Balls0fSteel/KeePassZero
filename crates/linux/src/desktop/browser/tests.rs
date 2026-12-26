@@ -340,7 +340,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
     };
     let (client, reply) = during(client, fill(url), &|| {
         assert!(shows("fill saved logins for"));
-        press("Allow")
+        press("Allow Once")
     })?;
     let first = reply
         .as_ref()
@@ -372,7 +372,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
         let inner = json!({"url": "https://new.example/", "id": NAME, "login": "me", "password": "made-up"});
         c.call("set-login", inner)
     });
-    let (client, reply) = during(client, save, &|| press("Allow"))?;
+    let (client, reply) = during(client, save, &|| press("Allow Once"))?;
     assert!(reply.is_some_and(|r| r.get("success") == Some(&json!("true"))));
     ui.lock();
     assert!(ui.library.borrow().is_none() && !socket.exists() && !listening());

@@ -30,7 +30,7 @@ use super::form;
 use super::modal;
 use kpz_ffi::desktop::browser_gate::{self as rules, Candidate, Gate};
 use kpz_ffi::desktop::browser_manifest::{self as manifest, Browser, Registration};
-use kpz_ffi::{BrowserConsentKind, Vault};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io;
@@ -549,7 +549,10 @@ pub enum Ask {
 pub enum Answer {
     /// Pair under this name.
     Pair(String),
+    /// This request only.
     Allow,
+    /// This kind of request from this browser and site, until the database locks (D44).
+    AllowUntilLocked,
     Deny,
 }
 
@@ -601,7 +604,11 @@ pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Nex
                 association,
             };
             let answer = present(owner, &ask, &|| !gate.is_open() || abort());
-            let _ = reply.send(answer == Answer::Allow);
+            let _ = reply.send(match answer {
+                Answer::Allow => BrowserConsent::Once,
+                Answer::AllowUntilLocked => BrowserConsent::UntilLocked,
+                Answer::Pair(_) | Answer::Deny => BrowserConsent::Deny,
+            });
             Next::Nothing
         }
         BrowserEvent::SaveNeeded { .. } => Next::Save,
@@ -666,6 +673,7 @@ pub fn describe(ask: &Ask) -> (&'static str, String) {
 
 const ALLOW: u16 = 2001;
 const NAME: u16 = 2002;
+const UNTIL_LOCKED: u16 = 2003;
 const TIMER: usize = 1;
 const COLUMNS: usize = 56;
 
@@ -675,6 +683,7 @@ struct Ctx<'a> {
     pairing: bool,
     name: &'a str,
     allowed: Cell<bool>,
+    lasting: Cell<bool>,
     out: std::cell::RefCell<String>,
 }
 
@@ -721,8 +730,19 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             ALLOW,
             [width - 112, button_y, 50, 14],
-            if pairing { "Pair" } else { "Allow" },
+            if pairing { "Pair" } else { "Allow once" },
         );
+        // A change is confirmed every time.
+        if matches!(ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save) {
+            t.item(
+                0x0080,
+                BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                UNTIL_LOCKED,
+                [width - 204, button_y, 86, 14],
+                "Allow until locked",
+            );
+            count += 1;
+        }
         // Deny is the default button and has the focus: Enter and Escape both refuse.
         t.item(
             0x0080,
@@ -739,6 +759,7 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
         pairing,
         name: &name,
         allowed: Cell::new(false),
+        lasting: Cell::new(false),
         out: std::cell::RefCell::new(String::new()),
     };
     let aligned = template.aligned();
@@ -757,6 +778,8 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
         Answer::Deny
     } else if pairing {
         Answer::Pair(ctx.out.take())
+    } else if ctx.lasting.get() {
+        Answer::AllowUntilLocked
     } else {
         Answer::Allow
     }
@@ -802,8 +825,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_COMMAND => {
             let id = (wp & 0xffff) as u16;
-            if id == ALLOW {
+            if id == ALLOW || id == UNTIL_LOCKED {
                 if let Some(c) = ctx(hwnd) {
+                    c.lasting.set(id == UNTIL_LOCKED);
                     if c.pairing {
                         // SAFETY: reads the name box of this dialog.
                         let typed = unsafe {
@@ -1361,15 +1385,16 @@ mod tests {
         let gb = b.gate().unwrap();
         let (rtx_a, rrx_a) = mpsc::channel();
         let (rtx_b, rrx_b) = mpsc::channel();
-        let consent = |gate: &Arc<Gate>, vault: &Arc<Vault>, reply: Sender<bool>| BrowserEvent::Consent {
-            database: vault.clone(),
-            gate: gate.clone(),
-            asked_by: "t".into(),
-            kind: BrowserConsentKind::Fill,
-            site: "https://example.com".into(),
-            association: "x".into(),
-            reply,
-        };
+        let consent =
+            |gate: &Arc<Gate>, vault: &Arc<Vault>, reply: Sender<BrowserConsent>| BrowserEvent::Consent {
+                database: vault.clone(),
+                gate: gate.clone(),
+                asked_by: "t".into(),
+                kind: BrowserConsentKind::Fill,
+                site: "https://example.com".into(),
+                association: "x".into(),
+                reply,
+            };
         tx.send(consent(&ga, &va, rtx_a)).unwrap();
         tx.send(consent(&gb, &vb, rtx_b)).unwrap();
         tx.send(BrowserEvent::SaveNeeded {
@@ -1628,6 +1653,26 @@ mod tests {
             true
         });
         assert_eq!(present(null_mut(), &ask(), &|| false), Answer::Allow);
+        assert!(driver.join().unwrap());
+        let driver = drive("Browser request", |d| unsafe {
+            PostMessageW(d, WM_COMMAND, UNTIL_LOCKED as usize, 0);
+            true
+        });
+        assert_eq!(present(null_mut(), &ask(), &|| false), Answer::AllowUntilLocked);
+        assert!(driver.join().unwrap());
+        // A change is confirmed every time: no lasting answer is offered.
+        let save = Ask::Consent {
+            asked_by: "tester".into(),
+            kind: BrowserConsentKind::Save,
+            site: "https://example.com".into(),
+            association: "laptop".into(),
+        };
+        let driver = drive("Browser request", |d| unsafe {
+            let offered = !GetDlgItem(d, i32::from(UNTIL_LOCKED)).is_null();
+            PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0);
+            !offered
+        });
+        assert_eq!(present(null_mut(), &save, &|| false), Answer::Deny);
         assert!(driver.join().unwrap());
         let driver = drive("Browser request", |d| unsafe {
             PostMessageW(d, WM_CLOSE, 0, 0);

@@ -377,9 +377,9 @@ public final class AutoFillModel {
     public private(set) var registration: PasskeyRegistrationRequest?
     /// The login being saved (`mode == .passwordSaving`).
     public private(set) var newLogin: PasswordSaveRequest?
-    /// Entries of that site with the same user name: the new password can go to one of them.
+    /// Entries of that site the new password or passkey can go to, the likeliest first.
     public private(set) var updatable: [AutoFillEntry] = []
-    /// The entry that gets the new password; nil makes a new entry.
+    /// The entry that gets the new password or passkey; nil makes a new entry.
     public var updateID: String?
     /// The login is in the open database, but not yet in the file (a failed save): where it
     /// goes can no longer be changed, and a retry saves that same change.
@@ -936,17 +936,18 @@ public final class AutoFillModel {
         if let created = createdEntryID {
             entryID = created
         } else {
-            guard let group = groupID ?? groups.first?.id else {
+            let group = updateID == nil ? groupID ?? groups.first?.id : nil
+            guard updateID != nil || group != nil else {
                 failure = .passkeyFailed
                 return
             }
             do {
                 let applied = try vault.apply(
                     .createPasskey(
-                        groupId: group, entryId: nil, rpId: request.relyingParty,
+                        groupId: group, entryId: updateID, rpId: request.relyingParty,
                         userName: request.userName, userHandle: request.userHandle),
                     now: now())
-                guard let created = applied.createdId else { throw VaultError.NotFound }
+                guard let created = updateID ?? applied.createdId else { throw VaultError.NotFound }
                 entryID = created
                 createdEntryID = created
             } catch {
@@ -1118,7 +1119,31 @@ public final class AutoFillModel {
             refuse(.excludedCredential)
             return
         }
+        listLogins(vault, for: request)
         listGroups(vault)
+    }
+
+    /// The site's logins that can take the passkey: an entry holds one at most. The login with
+    /// the same user name is proposed, so an account stays one entry; the others can be chosen
+    /// (a site may show another name for the account).
+    private func listLogins(_ vault: Vault, for request: PasskeyRegistrationRequest) {
+        let matches = (try? vault.matchUrl(
+            url: "https://\(request.relyingParty)", options: MatchOptions())) ?? []
+        matchLevels = AutoFillRanking.bestLevels([matches])
+        let summaries = (try? vault.entries(matching: "", options: SearchOptions(hasOtp: false))) ?? []
+        let logins = summaries.filter { matchLevels[$0.id] != nil && $0.hasPassword && !$0.hasPasskey }
+            .map {
+                AutoFillEntry(
+                    id: $0.id, title: $0.title ?? "", userName: $0.userName ?? "", url: $0.url ?? "",
+                    match: matchLevels[$0.id])
+            }
+        let sameUser = { (entry: AutoFillEntry) in
+            !request.userName.isEmpty
+                && entry.userName.caseInsensitiveCompare(request.userName) == .orderedSame
+        }
+        let ranked = AutoFillRanking.split(logins).suggested
+        updatable = ranked.filter(sameUser) + ranked.filter { !sameUser($0) }
+        updateID = updatable.first(where: sameUser)?.id
     }
 
     /// False when a file's key derivation is not to be run in the extension (an unusual
