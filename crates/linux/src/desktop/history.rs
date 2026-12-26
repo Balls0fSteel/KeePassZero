@@ -115,10 +115,12 @@ impl History {
     }
 
     fn copy(&self) {
-        let done = self.password().is_some_and(|(lib, text)| lib.copy(&text));
+        let done = self
+            .password()
+            .is_some_and(|(lib, text)| lib.copy("Old password", &text));
         let seconds = (self.ui.upgrade()).map_or(0, |ui| ui.settings.borrow().clipboard);
         self.note.set_text(&if done {
-            format!("Copied · clears in {seconds} seconds")
+            look::copied("Old password", seconds)
         } else {
             "Could not copy".to_owned()
         });
@@ -183,55 +185,66 @@ impl Desktop {
             self.say("This entry has no earlier versions.");
             return;
         }
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        pad(&page, 20);
-        page.append(&label("Earlier versions, newest first", "heading"));
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        form.set_vexpand(true);
+        pad(&form, 20);
+        page.append(&form);
         let list = gtk::ListBox::new();
         list.add_css_class("sidebar");
         for v in &versions {
-            let text = label(&history::row_text(&v.entry, &when(v.entry.modified)), "body");
-            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            pad(&text, 8);
-            list.append(&text);
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let at = label(&when(v.entry.modified), "body");
+            at.add_css_class("numeric");
+            line.append(&at);
+            let names = [v.entry.title.as_deref(), v.entry.user_name.as_deref()];
+            let names: Vec<_> = names.into_iter().flatten().filter(|s| !s.is_empty()).collect();
+            let names = label(&names.join(" · ").replace('\n', " "), "dim-label");
+            names.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            line.append(&names);
+            list.append(&line);
         }
         let pane = scroll(&list);
-        pane.set_min_content_height(150);
-        page.append(&pane);
-        page.append(&label("Changed since this version", "heading"));
+        pane.set_vexpand(false);
+        pane.set_propagate_natural_height(true);
+        pane.set_max_content_height(160);
+        look::section(&form, "Earlier versions, newest first").append(&pane);
         let changes = message("body");
         changes.set_yalign(0.);
+        changes.add_css_class("row");
         let pane = scroll(&changes);
-        pane.set_min_content_height(100);
-        page.append(&pane);
-        page.append(&label("Password of this version", "heading"));
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        pane.set_vexpand(false);
+        pane.set_propagate_natural_height(true);
+        pane.set_max_content_height(130);
+        look::section(&form, "Changed since this version").append(&pane);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        line.add_css_class("row");
         let value = message("body");
         value.set_wrap_mode(gtk::pango::WrapMode::Char);
+        look::no_hyphens(&value);
         value.set_hexpand(true);
         let show = gtk::ToggleButton::builder()
             .icon_name("view-reveal-symbolic")
             .valign(gtk::Align::Center)
             .build();
+        show.add_css_class("flat");
         show.set_tooltip_text(Some("Show or hide the old password"));
-        let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
-        copy.set_valign(gtk::Align::Center);
-        copy.set_tooltip_text(Some("Copy the old password"));
+        let copy = look::icon_button("edit-copy-symbolic", "Copy the old password");
         line.append(&value);
         line.append(&show);
         line.append(&copy);
-        page.append(&line);
+        look::section(&form, "Password of this version").append(&line);
         let note = message("dim-label");
-        page.append(&note);
+        form.append(&note);
         let delete = gtk::Button::with_label("Delete…");
         delete.add_css_class("destructive-action");
-        let close = gtk::Button::with_label("Close");
         let restore = gtk::Button::with_label("Restore…");
         restore.add_css_class("suggested-action");
         // To look at only: a recovery copy, or an entry in the recycle bin.
         let live = !lib.recovery && lib.reader.vault.entry(id.into()).is_ok_and(|e| !e.in_recycle_bin);
         delete.set_sensitive(live);
         restore.set_sensitive(live);
-        page.append(&footer(&[&delete], &[&close, &restore]));
+        page.append(&footer(&delete, Some(&restore)));
         let win = self.dialog("Entry History", (560, 560), &page);
         let state = Rc::new(History {
             ui: Rc::downgrade(self),
@@ -274,14 +287,9 @@ impl Desktop {
         restore.connect_clicked(move |_| act());
         let act = on(|s| s.change(false));
         delete.connect_clicked(move |_| act());
-        let act = on(|s| {
-            if let Some(ui) = s.ui.upgrade() {
-                ui.close_dialog(&s.win);
-            }
-        });
-        close.connect_clicked(move |_| act());
         // Showing the window may have selected the first row before anyone listened.
         state.list.select_row(state.list.row_at_index(0).as_ref());
+        state.list.grab_focus();
         state.compare();
     }
 }

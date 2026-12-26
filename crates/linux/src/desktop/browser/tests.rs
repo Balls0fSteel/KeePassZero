@@ -264,7 +264,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
     };
     let toggle = |on: bool| -> Outcome<()> {
         win.lookup_action("browser").ok_or("no action")?.activate(None);
-        let switch = find::<gtk::CheckButton>(dialog()?.upcast_ref(), &|_| true).ok_or("no switch")?;
+        let switch = find::<gtk::Switch>(dialog()?.upcast_ref(), &|_| true).ok_or("no switch")?;
         assert!(switch.is_active() != on);
         switch.set_active(on);
         until(|| {

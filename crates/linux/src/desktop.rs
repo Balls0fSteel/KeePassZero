@@ -18,6 +18,7 @@ mod hardware;
 mod health;
 mod history;
 mod library;
+mod look;
 mod newdb;
 mod otp;
 mod passgen;
@@ -76,6 +77,11 @@ fn scroll(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 
 struct Desktop {
     window: glib::WeakRef<gtk::ApplicationWindow>,
+    /// The bar at the top. Every page puts its own things in it.
+    header: gtk::HeaderBar,
+    packed: RefCell<Vec<gtk::Widget>>,
+    /// Where the user left the dividers between the columns.
+    columns: Cell<(i32, i32)>,
     path: RefCell<Option<PathBuf>>,
     key: RefCell<Option<PathBuf>>,
     /// The key file and the slot of the hardware key that open the database once the running
@@ -127,12 +133,18 @@ impl Desktop {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
             .title("KeePassZero")
-            .default_width(1060)
-            .default_height(640)
+            .default_width(1120)
+            .default_height(700)
             .build();
-        window.set_size_request(810, 420);
+        window.set_size_request(760, 420);
+        window.add_css_class("kpz");
+        let header = gtk::HeaderBar::new();
+        window.set_titlebar(Some(&header));
         let ui = Rc::new(Self {
             window: window.downgrade(),
+            header,
+            packed: RefCell::default(),
+            columns: Cell::new((210, 340)),
             path: RefCell::new(path),
             key: RefCell::default(),
             next_key: RefCell::default(),
@@ -154,13 +166,7 @@ impl Desktop {
             last_event: Cell::new(Instant::now()),
             subscriptions: RefCell::default(),
         });
-        let provider = gtk::CssProvider::new();
-        provider.load_from_data(include_str!("desktop/style.css"));
-        gtk::style_context_add_provider_for_display(
-            &gtk::prelude::WidgetExt::display(&window),
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+        look::install(&gtk::prelude::WidgetExt::display(&window));
         browser::register(&ui);
         ui.install_controls(app, &window);
         ui.lock();
@@ -385,14 +391,41 @@ impl Desktop {
         self.lock();
     }
 
+    /// Fill the bar at the top. Without `title` it shows the title of the window.
+    fn fill_header(&self, title: Option<&gtk::Widget>, start: &[&gtk::Widget], end: &[&gtk::Widget]) {
+        for old in self.packed.take() {
+            self.header.remove(&old);
+        }
+        self.header.set_title_widget(title);
+        for part in start {
+            self.header.pack_start(*part);
+        }
+        for part in end.iter().rev() {
+            self.header.pack_end(*part);
+        }
+        let all = start.iter().chain(end).map(|w| (*w).clone());
+        self.packed.replace(all.collect());
+    }
+
     // Refresh only the key controls so changing a key file preserves the typed
     // password without keeping a second copy or retaining a form across locks.
     fn key_controls(self: &Rc<Self>, row: &gtk::Box) {
         while let Some(child) = row.first_child() {
             row.remove(&child);
         }
-        let choose = gtk::Button::new();
-        choose.set_hexpand(true);
+        let key = self.key.borrow().clone();
+        let text = label(
+            &key.as_deref().map_or("Key file".to_owned(), basename),
+            if key.is_some() { "body" } else { "dim-label" },
+        );
+        text.set_hexpand(true);
+        text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        text.set_max_width_chars(27);
+        row.append(&text);
+        let choose = gtk::Button::with_label(if key.is_some() { "Change…" } else { "Choose…" });
+        choose.add_css_class("flat");
+        choose.set_valign(gtk::Align::Center);
+        choose.set_tooltip_text(Some("Choose the key file"));
         let weak = Rc::downgrade(self);
         choose.connect_clicked(move |b| {
             if let (Some(ui), Some(row)) = (weak.upgrade(), b.parent().and_downcast::<gtk::Box>()) {
@@ -400,14 +433,8 @@ impl Desktop {
             }
         });
         row.append(&choose);
-        if let Some(key) = self.key.borrow().as_ref() {
-            let text = label(&format!("Key file · {}", basename(key)), "body");
-            text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            text.set_max_width_chars(27);
-            choose.set_child(Some(&text));
-            choose.set_tooltip_text(Some("Change key file"));
-            let remove = gtk::Button::from_icon_name("edit-clear-symbolic");
-            remove.set_tooltip_text(Some("Remove key file"));
+        if key.is_some() {
+            let remove = look::icon_button("edit-clear-symbolic", "Remove key file");
             let weak = Rc::downgrade(self);
             remove.connect_clicked(move |b| {
                 if let (Some(ui), Some(row)) = (weak.upgrade(), b.parent().and_downcast::<gtk::Box>()) {
@@ -416,125 +443,180 @@ impl Desktop {
                 }
             });
             row.append(&remove);
-        } else {
-            choose.set_label("Choose Key File…");
         }
     }
 
+    /// The page without an open database: the unlock form, or the start.
     fn show_form(self: &Rc<Self>, message: &str) {
         let Some(win) = self.window.upgrade() else { return };
         actions::lock_actions(&win);
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        header.add_css_class("toolbar");
-        let open = gtk::Button::with_label("Open…");
-        open.set_action_name(Some("win.open"));
-        header.append(&open);
-        header.append(&action_button("New…", "win.new-database"));
-        header.append(&action_button("Recover…", "win.recover"));
-        let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        space.set_hexpand(true);
-        header.append(&space);
-        header.append(&action_button("Preferences…", "win.preferences"));
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        page.append(&header);
-        let card = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        card.set_valign(gtk::Align::Center);
-        card.set_halign(gtk::Align::Center);
-        card.set_width_request(330);
-        pad(&card, 24);
-        let icon = gtk::Image::from_icon_name("changes-prevent-symbolic");
-        icon.set_pixel_size(44);
-        card.append(&icon);
-        let title = label("KeePassZero", "title-1");
-        title.set_halign(gtk::Align::Center);
-        card.append(&title);
-        let subtitle = label(
-            if self.path.borrow().as_ref().is_some_and(|p| self.recovery_path(p)) {
-                "RECOVERY COPY · READ ONLY"
-            } else {
-                "LINUX PREVIEW"
-            },
-            "eyebrow",
-        );
-        subtitle.set_halign(gtk::Align::Center);
-        card.append(&subtitle);
         let path = self.path.borrow().clone();
-        let password = gtk::PasswordEntry::builder()
-            .placeholder_text("Database password")
-            .build();
-        if let Some(path) = path {
-            let name = label(&basename(&path), "heading");
-            name.set_max_width_chars(36);
-            name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            name.set_halign(gtk::Align::Center);
-            card.append(&name);
-            if self.pending.borrow().is_some() {
-                let spinner = gtk::Spinner::new();
-                spinner.start();
-                card.append(&spinner);
-                if self.device.borrow().is_some() {
-                    let touch = label(hwkey::TOUCH, "body");
-                    touch.set_halign(gtk::Align::Center);
-                    card.append(&touch);
-                }
-                let cancel = gtk::Button::with_label("Cancel Unlock");
-                cancel.set_action_name(Some("win.lock"));
-                card.append(&cancel);
-            } else {
-                let key_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-                self.key_controls(&key_row);
-                card.append(&key_row);
-                card.append(&password);
-                card.append(&self.hardware_key(&path));
-                let button = gtk::Button::with_label("Unlock");
-                button.add_css_class("suggested-action");
-                let weak = Rc::downgrade(self);
-                let entry = password.clone();
-                button.connect_clicked(move |_| {
-                    if let Some(ui) = weak.upgrade() {
-                        let bytes = SecretBytes::new(entry.text().as_bytes().to_vec());
-                        entry.set_text("");
-                        ui.unlock(path.clone(), bytes);
-                    }
-                });
-                let trigger = button.downgrade();
-                password.connect_activate(move |_| {
-                    if let Some(b) = trigger.upgrade() {
-                        b.emit_clicked();
-                    }
-                });
-                card.append(&button);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        page.set_valign(gtk::Align::Center);
+        page.set_vexpand(true);
+        page.set_margin_top(24);
+        page.set_margin_bottom(24);
+        page.set_margin_start(24);
+        page.set_margin_end(24);
+        look::clamp(&page, 340);
+        let menu = library::start_menu();
+        match &path {
+            Some(path) => {
+                win.set_title(Some(&if self.recovery_path(path) {
+                    "Recovery copy".to_owned()
+                } else {
+                    stem(path)
+                }));
+                let open = self.open_menu();
+                self.fill_header(None, &[open.upcast_ref()], &[menu.upcast_ref()]);
             }
-        } else {
-            let button = action_button("Open Database…", "win.open");
-            button.add_css_class("suggested-action");
-            card.append(&button);
-            card.append(&action_button("New Database…", "win.new-database"));
-            card.append(&label("Open a local KDBX file or a synced copy.", "dim-label"));
+            None => {
+                win.set_title(Some("KeePassZero"));
+                self.fill_header(None, &[], &[menu.upcast_ref()]);
+            }
         }
-        if self.pending.borrow().is_none() {
-            self.recent_files(&card);
-        }
-        if !message.is_empty() {
-            let error = label(message, "error");
-            error.set_wrap(true);
-            error.set_max_width_chars(38);
-            card.append(&error);
-        }
-        let notice = label("", "dim-label");
-        notice.set_max_width_chars(40);
-        notice.set_wrap(true);
+        let error = look::centred(message, "error");
+        error.set_visible(!message.is_empty());
+        let notice = look::centred("", "dim-label");
         notice.set_visible(false);
         self.notice.set(Some(&notice));
-        card.append(&notice);
+        // Room for two lines is there from the start, so that nothing moves when they come.
+        let messages = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        messages.append(&error);
+        messages.append(&notice);
+        let password = path.map(|path| self.unlock_form(&page, path, &messages));
+        if password.is_none() {
+            self.start_page(&page, &messages);
+        }
         if let Some(text) = self.late.take() {
             self.report(text);
         }
-        page.append(&scroll(&card));
-        win.set_child(Some(&page));
-        if password.parent().is_some() {
+        win.set_child(Some(&scroll(&page)));
+        if let Some(password) = password {
             password.grab_focus();
         }
+    }
+
+    fn start_page(self: &Rc<Self>, page: &gtk::Box, messages: &gtk::Box) {
+        page.append(&look::app_icon(104));
+        let title = look::centred("KeePassZero", "title-1");
+        title.set_margin_top(10);
+        page.append(&title);
+        let about = look::centred("A password manager for KeePass databases", "dim-label");
+        about.set_margin_top(4);
+        about.set_margin_bottom(24);
+        page.append(&about);
+        let open = action_button("Open Database…", "win.open");
+        open.add_css_class("suggested-action");
+        open.add_css_class("big");
+        page.append(&open);
+        let new = action_button("New Database…", "win.new-database");
+        new.add_css_class("big");
+        new.set_margin_top(10);
+        page.append(&new);
+        messages.set_margin_top(12);
+        page.append(messages);
+        self.recent_files(page);
+        let recover = action_button("Recover a Backup…", "win.recover");
+        recover.add_css_class("flat");
+        recover.set_halign(gtk::Align::Center);
+        recover.set_margin_top(16);
+        page.append(&recover);
+    }
+
+    fn unlock_form(
+        self: &Rc<Self>,
+        page: &gtk::Box,
+        path: PathBuf,
+        messages: &gtk::Box,
+    ) -> gtk::PasswordEntry {
+        let busy = self.pending.borrow().is_some();
+        let recovery = self.recovery_path(&path);
+        page.append(&look::app_icon(88));
+        let title = if recovery {
+            "Recovery copy".to_owned()
+        } else {
+            stem(&path)
+        };
+        let name = look::centred(&title, "title-2");
+        name.set_wrap(false);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        name.set_margin_top(10);
+        page.append(&name);
+        let place = look::centred(
+            &if recovery {
+                "Read only".to_owned()
+            } else {
+                look::folder(&path)
+            },
+            "dim-label",
+        );
+        place.set_wrap(false);
+        place.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        place.set_tooltip_text(path.to_str());
+        place.set_margin_top(3);
+        place.set_margin_bottom(20);
+        page.append(&place);
+        let password = gtk::PasswordEntry::builder()
+            .placeholder_text(if busy { "Unlocking…" } else { "Password" })
+            .show_peek_icon(true)
+            .sensitive(!busy)
+            .build();
+        password.add_css_class("big");
+        page.append(&password);
+        let button = if busy {
+            action_button("Cancel Unlock", "win.lock")
+        } else {
+            gtk::Button::with_label("Unlock")
+        };
+        button.add_css_class("big");
+        button.set_margin_top(10);
+        page.append(&button);
+        messages.set_margin_top(10);
+        messages.set_margin_bottom(10);
+        messages.set_size_request(-1, 34);
+        if busy {
+            let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            line.set_halign(gtk::Align::Center);
+            let spinner = gtk::Spinner::new();
+            spinner.start();
+            line.append(&spinner);
+            if self.device.borrow().is_some() {
+                line.append(&label(hwkey::TOUCH, "body"));
+            }
+            messages.append(&line);
+        }
+        page.append(messages);
+        let card = look::card();
+        let key_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        key_row.add_css_class("row");
+        self.key_controls(&key_row);
+        card.append(&key_row);
+        let hardware = self.hardware_key(&path);
+        hardware.add_css_class("row");
+        card.append(&hardware);
+        card.set_sensitive(!busy);
+        page.append(&card);
+        if busy {
+            return password;
+        }
+        button.add_css_class("suggested-action");
+        let weak = Rc::downgrade(self);
+        let entry = password.downgrade();
+        button.connect_clicked(move |_| {
+            if let (Some(ui), Some(entry)) = (weak.upgrade(), entry.upgrade()) {
+                let bytes = SecretBytes::new(entry.text().as_bytes().to_vec());
+                entry.set_text("");
+                ui.unlock(path.clone(), bytes);
+            }
+        });
+        let trigger = button.downgrade();
+        password.connect_activate(move |_| {
+            if let Some(b) = trigger.upgrade() {
+                b.emit_clicked();
+            }
+        });
+        password
     }
 
     fn notify_locked(&self, message: &str) {
@@ -658,6 +740,14 @@ impl Desktop {
             }
         });
     }
+}
+
+/// The name of a database file without its ending.
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn basename(path: &std::path::Path) -> String {

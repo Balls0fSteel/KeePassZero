@@ -1,6 +1,6 @@
 # KeePassZero for Linux
 
-The GTK 4 preview makes, opens and edits local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
+The GTK 4 app makes, opens and edits local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
 Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). The 1.0 beta provides Linux source for local builds.
 
 For a terminal or a system without GTK, use the [static CLI and TUI](LINUX-TERMINAL.md).
@@ -16,7 +16,7 @@ app="KeePassZero-1.0.0-beta.3-$(uname -m).AppImage"
 sha256sum -c "$app.sha256" && chmod +x "$app" && "./$app"
 ```
 
-These previews need a graphical desktop with **system GTK 4.10 or later** and
+These builds need a graphical desktop with **system GTK 4.10 or later** and
 compatible GNU/Linux libraries. GTK is dynamically linked and isn't bundled.
 The builds were made on Debian 13. When FUSE mounting is unavailable, try
 `APPIMAGE_EXTRACT_AND_RUN=1 "./$app"`. This still requires the system libraries.
@@ -24,7 +24,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 
 ## Open and browse
 
-- Open a file with **Ctrl+O** or pass local files when launching. Each
+- Open a file with **Ctrl+O**, the start page or **Open** at the top left, whose menu also has the
+  files opened last. Or pass local files when launching. Each
   distinct path opens a window. With desktop integration, you can also use
   **Open With** on a KDBX file. Choosing
   another database locks the current one immediately, even if you cancel.
@@ -40,7 +41,7 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - Minimizing a window does not lock it. Use **Ctrl+L**, or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
-  The preview limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
+  The app limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
   that needs more than 1 GiB of memory or unusually much work: a file from someone else may be
   made to freeze your computer. The answer holds for that cost until you quit.
 - The side bar lists all entries, favorites, one-time codes, passkeys, groups, tags, entries that
@@ -48,10 +49,12 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   **Ctrl+F** searches the whole database outside the recycle bin, whatever is chosen on the left:
   titles, usernames, websites, notes, tags and custom fields that are not protected. Choose the
   recycle bin first to search in it.
-  **Sort By** in the main menu orders every list.
+  The button above the entries orders every list. The numbers are the entries of each list.
+  Drag the lines between the three columns to change their widths.
 - Use the copy button beside a field, or the shortcuts. **Ctrl+?** lists them all. Passwords
   and protected fields stay masked until you show them. Time-based codes
-  update every second. Clipboard clearing only applies
+  update every second, with the time they have left. A message says what was copied and when it is
+  cleared. Clipboard clearing only applies
   while the app owns the copied item. A save does not shorten the time, a lock clears at once.
   Clipboard history tools may retain copies.
 - **Ctrl+L** locks. The app also locks when it was not used for a while and
@@ -59,8 +62,9 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   Desktop support varies. Lock manually before leaving. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
 - **Preferences** (**Ctrl+,**) sets the time until locking (5 minutes at first) and until the clipboard
-  is cleared, light or dark, and whether recent files are remembered. The appearance follows
-  the desktop through its portal. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
+  is cleared, light or dark, and whether recent files are remembered. The appearance and the accent
+  colour follow the desktop through its portal. A GTK theme of your own, also one with high
+  contrast, keeps its colours. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
   file paths while recent files are on, never passwords or key files.
 - Use a fully downloaded local copy in a synced folder. The provider handles
   transfers. The app works on local files without signing in to any service.
@@ -71,11 +75,13 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 Double-click an entry or use **Ctrl+E**. Open different entries in separate
 windows. Use **Ctrl+N** for a new entry and **Ctrl+Shift+N** for a subgroup.
 Select a group first or the new item goes in the root. **F2** renames the
-selected group. The menus beside an entry and below the groups move, duplicate, restore and delete.
+selected group. The menu above the details and a right-click on an entry or a group (**Menu** or
+**Shift+F10** on the keyboard) move, duplicate, restore and delete. **Group** in the main menu has
+the same for the selected group.
 
 The editor holds the standard fields, tags, expiry and custom fields. Passwords and other protected
-fields start blank. Leave these untouched to keep their values, type a replacement or explicitly
-select **Clear existing value**. **Generate…** makes a password or passphrase and shows its
+fields start blank. Leave these untouched to keep their values, type a replacement or
+select **Remove the password**. Separate tags with commas or semicolons. **Generate…** makes a password or passphrase and shows its
 strength. **Ctrl+G** opens the generator alone. **Delete** (**Ctrl+Delete**) moves an entry
 to the recycle bin at once, and **Undo** (**Ctrl+Z**) brings it back. While you type in the search
 field these keys edit its text instead. The app asks first when the deletion is for good.
@@ -87,7 +93,7 @@ An entry's menu also has:
 - **History…**: see what changed since a version, show or copy its password, restore or delete it.
   In the recycle bin and in a recovery copy it is for reading only.
 
-The main menu has:
+The main menu has the following, some of it under **Database**:
 
 - **Undo** and **Redo** of saved changes, until the database is locked or merged.
 - **Password Health…**: reused, weak and expired passwords, checked on this computer.
@@ -98,7 +104,8 @@ The main menu has:
 - **Database Settings…**: name, history limits, recycle bin, cipher and key derivation.
   **Change Master Key…**: password, key file and hardware key. It asks before the password or the key file goes.
 
-**Ctrl+S** or **Save** submits one editor. Saving a 3.1 file requires explicit
+**Ctrl+S** or **Save** submits one editor. **Cancel** or **Esc** closes it, and asks first when you
+changed something: go on editing, keep an encrypted draft in **Recover**, or discard. Saving a 3.1 file requires explicit
 approval for conversion to 4.1. The previous format remains in the backup.
 When the editor reports weak derivation settings, saving retains them.
 

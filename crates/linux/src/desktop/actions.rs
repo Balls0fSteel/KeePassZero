@@ -49,6 +49,13 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("preferences", "<Control>comma", "Preferences"),
     ("shortcuts", "<Control>question", "Keyboard shortcuts"),
 ];
+/// The parts of the shortcuts window and the action each begins with.
+const PARTS: [(&str, &str); 4] = [
+    ("open", "Databases"),
+    ("new", "Entries"),
+    ("group", "Groups"),
+    ("undo", "Changes and tools"),
+];
 /// Shortcuts that also edit text. In a text field they are for the text.
 const TEXT: [&str; 3] = ["delete", "undo", "redo"];
 /// What works without an open database.
@@ -94,6 +101,14 @@ fn prefers_dark(value: &glib::Variant) -> Option<bool> {
     }
 }
 
+/// The `accent-color` of the portal, wrapped like the other value.
+fn accent_colour(value: &glib::Variant) -> Option<(f64, f64, f64)> {
+    if value.is_type(glib::VariantTy::VARIANT) {
+        return accent_colour(&value.child_value(0));
+    }
+    value.get()
+}
+
 impl Desktop {
     pub(super) fn install_actions(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
         for &(name, shortcut, _) in ACTIONS {
@@ -133,6 +148,14 @@ impl Desktop {
                 if let Some(entry) = entry {
                     lib.select(&entry.id);
                 }
+            }
+        });
+        win.add_action(&action);
+        let action = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |_, path| {
+            if let (Some(ui), Some(path)) = (weak.upgrade(), path.and_then(glib::Variant::str)) {
+                ui.open(path.into());
             }
         });
         win.add_action(&action);
@@ -317,41 +340,36 @@ impl Desktop {
             self.say("There is no other group.");
             return;
         }
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let list = gtk::ListBox::new();
         list.add_css_class("sidebar");
         for (_, name) in &targets {
-            let text = label(name, "body");
-            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            pad(&text, 9);
-            list.append(&text);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            row.append(&gtk::Image::from_icon_name("folder-symbolic"));
+            // The names come indented with spaces, one level each two.
+            let text = name.trim_start();
+            let depth = (name.len() - text.len()) / 2;
+            row.set_margin_start(14 * depth.min(5) as i32);
+            let text = label(text, "body");
+            text.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+            text.set_tooltip_text(Some(name));
+            row.append(&text);
+            list.append(&row);
         }
         list.select_row(list.row_at_index(0).as_ref());
-        page.append(&scroll(&list));
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        pad(&bar, 12);
-        bar.set_halign(gtk::Align::End);
-        let cancel = gtk::Button::with_label("Cancel");
-        let ok = gtk::Button::with_label(if title.starts_with("Restore") {
-            "Restore"
-        } else {
-            "Move"
-        });
-        ok.add_css_class("suggested-action");
-        bar.append(&cancel);
-        bar.append(&ok);
-        page.append(&bar);
-        let win = self.dialog(title, (380, 440), &page);
+        let win = self.dialog(title, (400, 460), &scroll(&list));
+        let ok = self.decide(
+            &win,
+            if title.starts_with("Restore") {
+                "Restore"
+            } else {
+                "Move"
+            },
+        );
+        list.grab_focus();
         let button = ok.downgrade();
         list.connect_row_activated(move |_, _| {
             if let Some(b) = button.upgrade() {
                 b.emit_clicked();
-            }
-        });
-        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
-        cancel.connect_clicked(move |_| {
-            if let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) {
-                ui.close_dialog(&win);
             }
         });
         let (ui, weak) = (Rc::downgrade(self), win.downgrade());
@@ -388,6 +406,7 @@ impl Desktop {
     pub(super) fn follow_system_theme(self: &Rc<Self>) {
         const SPACE: &str = "org.freedesktop.appearance";
         const KEY: &str = "color-scheme";
+        const ACCENT: &str = "accent-color";
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let portal = gio::DBusProxy::for_bus_future(
@@ -400,28 +419,32 @@ impl Desktop {
             )
             .await;
             let Ok(portal) = portal else { return };
-            let now = portal
-                .call_future(
-                    "Read",
-                    Some(&(SPACE, KEY).to_variant()),
-                    gio::DBusCallFlags::NONE,
-                    2_000,
-                )
-                .await;
+            let read = |key: &str| {
+                let what = (SPACE, key).to_variant();
+                portal.call_future("Read", Some(&what), gio::DBusCallFlags::NONE, 2_000)
+            };
+            let (now, accent) = (read(KEY).await, read(ACCENT).await);
             let Some(ui) = weak.upgrade() else { return };
             if let Ok(value) = now {
                 ui.system_theme(&value.child_value(0));
+            }
+            if let Ok(value) = accent {
+                look::set_accent(accent_colour(&value.child_value(0)));
             }
             let changed = Rc::downgrade(&ui);
             portal.connect_local("g-signal", false, move |values| {
                 let name = values.get(2)?.get::<String>().ok()?;
                 let args = values.get(3)?.get::<glib::Variant>().ok()?;
-                if name == "SettingChanged"
-                    && args.n_children() == 3
-                    && args.child_value(0).str() == Some(SPACE)
-                    && args.child_value(1).str() == Some(KEY)
+                if name != "SettingChanged"
+                    || args.n_children() != 3
+                    || args.child_value(0).str() != Some(SPACE)
                 {
-                    changed.upgrade()?.system_theme(&args.child_value(2));
+                    return None;
+                }
+                match args.child_value(1).str()? {
+                    KEY => changed.upgrade()?.system_theme(&args.child_value(2)),
+                    ACCENT => look::set_accent(accent_colour(&args.child_value(2))),
+                    _ => {}
                 }
                 None
             });
@@ -435,19 +458,19 @@ impl Desktop {
     }
 
     pub(super) fn preferences(self: &Rc<Self>) {
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 20);
         pad(&form, 20);
         let saved = label("", "error");
-        let drop_down = |title: &str, names: Vec<String>, at: usize| {
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            let text = label(title, "body");
-            text.set_hexpand(true);
-            line.append(&text);
+        saved.set_wrap(true);
+        saved.set_visible(false);
+        let security = look::section(&form, "Security");
+        let general = look::section(&form, "General");
+        form.append(&saved);
+        let drop_down = |card: &gtk::Box, title: &str, detail: &str, names: Vec<String>, at: usize| {
             let names: Vec<_> = names.iter().map(String::as_str).collect();
             let list = gtk::DropDown::from_strings(&names);
             list.set_selected(at as u32);
-            line.append(&list);
-            form.append(&line);
+            look::setting(card, title, detail, Some(list.upcast_ref()));
             list
         };
         let (idle, clip, theme, remember) = {
@@ -469,30 +492,36 @@ impl Desktop {
             let at = idle.map_or(minutes.len(), |n| {
                 minutes.iter().position(|m| *m == n).unwrap_or(0)
             });
-            let a = drop_down("Lock when not used for", names, at);
+            let a = drop_down(
+                &security,
+                "Lock when not used for",
+                "The app also locks with the screen, on sleep and when you switch users.",
+                names,
+                at,
+            );
             let b = drop_down(
+                &security,
                 "Clear the clipboard after",
+                "Only what was copied from here.",
                 seconds.iter().map(|n| format!("{n} seconds")).collect(),
                 seconds.iter().position(|n| *n == s.clipboard).unwrap_or(0),
             );
             let c = drop_down(
+                &general,
                 "Appearance",
+                "",
                 settings::THEMES.iter().map(|t| t.1.to_owned()).collect(),
                 settings::THEMES.iter().position(|t| t.0 == s.theme).unwrap_or(0),
             );
-            let d = gtk::CheckButton::with_label("Remember recent files");
-            d.set_active(s.remember);
-            form.append(&d);
+            let d = gtk::Switch::builder().active(s.remember).build();
+            look::setting(
+                &general,
+                "Remember recent files",
+                "Where they are, never a password or key file.",
+                Some(d.upcast_ref()),
+            );
             ((a, minutes), (b, seconds), c, d)
         };
-        let note = label(
-            "The app always locks with the screen, on sleep and when you switch users.",
-            "dim-label",
-        );
-        note.set_wrap(true);
-        note.set_max_width_chars(44);
-        form.append(&note);
-        form.append(&saved);
         let update = {
             let ui = Rc::downgrade(self);
             let (idle, clip, theme, remember) = (idle.clone(), clip.clone(), theme.clone(), remember.clone());
@@ -516,11 +545,14 @@ impl Desktop {
                         other.apply_theme();
                     }
                 }
-                saved.set_text(if kept {
-                    ""
-                } else {
-                    "Could not save the preferences. They count until you quit."
-                });
+                newdb::say(
+                    &saved,
+                    if kept {
+                        ""
+                    } else {
+                        "Could not save the preferences. They count until you quit."
+                    },
+                );
                 ui.apply_theme();
                 if ui.library.borrow().is_none() && ui.pending.borrow().is_none() {
                     ui.show_form("");
@@ -531,46 +563,104 @@ impl Desktop {
             let update = update.clone();
             list.connect_selected_notify(move |_| update());
         }
-        remember.connect_toggled(move |_| update());
-        self.dialog("Preferences", (460, 280), &form);
+        remember.connect_active_notify(move |_| update());
+        self.dialog("Preferences", (520, 440), &scroll(&form));
     }
 
     fn shortcuts(self: &Rc<Self>) {
-        let grid = gtk::Grid::builder().column_spacing(24).row_spacing(8).build();
-        pad(&grid, 20);
-        let shown = ACTIONS.iter().filter(|a| !a.1.is_empty());
-        for (row, (_, keys, text)) in shown.enumerate() {
-            let name = gtk::accelerator_parse(*keys)
-                .map(|(key, mods)| gtk::accelerator_get_label(key, mods).to_string())
-                .unwrap_or_default();
-            grid.attach(&label(&name, "heading"), 0, row as i32, 1, 1);
-            grid.attach(&label(text, "body"), 1, row as i32, 1, 1);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 20);
+        pad(&form, 20);
+        let mut card = None;
+        for (name, keys, text) in ACTIONS {
+            if let Some((_, title)) = PARTS.iter().find(|p| p.0 == *name) {
+                card = Some(look::section(&form, title));
+            }
+            let keys = (!keys.is_empty())
+                .then(|| gtk::accelerator_parse(*keys))
+                .flatten();
+            let (Some(card), Some((key, mods))) = (&card, keys) else {
+                continue;
+            };
+            let caps = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+            for (held, name) in [
+                (gdk::ModifierType::CONTROL_MASK, "Ctrl"),
+                (gdk::ModifierType::SHIFT_MASK, "Shift"),
+            ] {
+                if mods.contains(held) {
+                    caps.append(&label(name, "keycap"));
+                }
+            }
+            let key = gtk::accelerator_get_label(key, gdk::ModifierType::empty());
+            caps.append(&label(&key, "keycap"));
+            look::setting(card, text, "", Some(caps.upcast_ref()));
         }
-        self.dialog("Keyboard Shortcuts", (460, 560), &scroll(&grid));
+        self.dialog("Keyboard Shortcuts", (520, 620), &scroll(&form));
     }
 
-    /// The databases opened last, below the unlock form.
-    pub(super) fn recent_files(self: &Rc<Self>, card: &gtk::Box) {
+    /// The databases opened last, without the one that is open or about to be.
+    fn recent(&self) -> Vec<PathBuf> {
         let current = self.path.borrow().clone();
-        let recent: Vec<_> = self
-            .settings
+        self.settings
             .borrow()
             .recent
             .iter()
             .filter(|p| Some(*p) != current.as_ref())
             .take(5)
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    /// Open, with the files that were open lately.
+    pub(super) fn open_menu(&self) -> gtk::MenuButton {
+        let menu = gio::Menu::new();
+        let files = gio::Menu::new();
+        for path in self.recent() {
+            // The action takes text. A name that is none stays in the file dialog.
+            let Some(full) = path.to_str() else { continue };
+            // An underscore would mark the letter after it.
+            let name = format!("{} · {}", stem(&path), look::folder(&path)).replace('_', "__");
+            let item = gio::MenuItem::new(Some(&name), None);
+            item.set_action_and_target_value(Some("win.open-recent"), Some(&full.to_variant()));
+            files.append_item(&item);
+        }
+        if files.n_items() > 0 {
+            menu.append_section(Some("Recent"), &files);
+        }
+        let more = gio::Menu::new();
+        more.append(Some("Open File…"), Some("win.open"));
+        more.append(Some("New Database…"), Some("win.new-database"));
+        menu.append_section(None, &more);
+        gtk::MenuButton::builder()
+            .label("Open")
+            .always_show_arrow(true)
+            .menu_model(&menu)
+            .valign(gtk::Align::Center)
+            .build()
+    }
+
+    /// The same files on the start page.
+    pub(super) fn recent_files(self: &Rc<Self>, page: &gtk::Box) {
+        let recent = self.recent();
         if recent.is_empty() {
             return;
         }
-        card.append(&label("RECENT FILES", "eyebrow"));
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let card = look::section(page, "Recent");
         for path in recent {
-            let text = label(&basename(&path), "body");
-            text.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-            text.set_max_width_chars(34);
-            let button = gtk::Button::builder().child(&text).has_frame(false).build();
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            row.append(&look::icon(&[
+                "channel-secure-symbolic",
+                "changes-prevent-symbolic",
+            ]));
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            for (line, style) in [(stem(&path), "heading"), (look::folder(&path), "caption")] {
+                let line = label(&line, style);
+                line.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                line.set_max_width_chars(34);
+                text.append(&line);
+            }
+            row.append(&text);
+            let button = gtk::Button::builder().child(&row).build();
+            button.add_css_class("row");
             button.set_tooltip_text(path.to_str());
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
@@ -578,9 +668,8 @@ impl Desktop {
                     ui.open(path.clone());
                 }
             });
-            list.append(&button);
+            card.append(&button);
         }
-        card.append(&list);
     }
 }
 

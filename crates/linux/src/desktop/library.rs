@@ -3,14 +3,18 @@ use super::*;
 use crate::saving::Change;
 use kpz_ffi::{
     EntryDetail, EntrySummary, GroupInfo, SearchOptions,
-    desktop::{attachments, dbsettings, fields, groups, health, history},
+    desktop::{FIELDS, attachments, dbsettings, fields, groups, health, history},
 };
+use std::collections::HashMap;
 use zeroize::Zeroizing;
 
 /// How long a revealed value stays readable.
 const REVEAL_TIME: Duration = Duration::from_secs(30);
 const HIDDEN: &str = "••••••••";
-const COPIED: &str = "Copied";
+/// How long a message about something that worked stays.
+const TOLD: Duration = Duration::from_secs(5);
+/// A code about to change is marked, and by then it is too late to type it.
+const ENDING: u32 = 5;
 
 /// What was copied and when.
 pub(super) type Copied = Option<(glib::WeakRef<gdk::ContentProvider>, Instant)>;
@@ -38,29 +42,46 @@ pub(super) struct Library {
     window: glib::WeakRef<gtk::ApplicationWindow>,
     sidebar: gtk::ListBox,
     places: Vec<Place>,
+    /// The words of the sidebar rows.
+    names: Vec<String>,
     rows: RefCell<Vec<EntrySummary>>,
     titles: gtk::StringList,
     selection: gtk::SingleSelection,
     /// The search the list shows.
     filtered: RefCell<Zeroizing<String>>,
+    /// The pictures of entries, by the number of their icon. `None`: not one we can show.
+    pictures: RefCell<HashMap<String, Option<gdk::Texture>>>,
+    /// The entries, or why there are none.
+    pages: gtk::Stack,
+    heading: gtk::Label,
+    actions: gtk::Box,
     detail: gtk::Box,
     pub(super) status: gtk::Label,
     count: gtk::Label,
     otp: gtk::Label,
     remaining: gtk::Label,
+    left: gtk::ProgressBar,
     copied: RefCell<Copied>,
     /// Shown secrets and when they were shown; hidden again by `tick`.
     revealed: RefCell<Vec<(glib::WeakRef<gtk::ToggleButton>, Instant)>>,
 }
 
-fn place_row(name: &str, icon: &str, depth: u32) -> gtk::Box {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    pad(&row, 7);
-    row.set_margin_start(9 + 12 * depth.min(5) as i32);
+fn place_row(name: &str, icon: &str, depth: u32, count: usize) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    row.set_margin_start(14 * depth.min(5) as i32);
     row.append(&gtk::Image::from_icon_name(icon));
     let text = label(name, "body");
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    text.set_hexpand(true);
+    if name.chars().count() > 16 {
+        text.set_tooltip_text(Some(name));
+    }
     row.append(&text);
+    if count > 0 {
+        let count = label(&count.to_string(), "count");
+        count.add_css_class("numeric");
+        row.append(&count);
+    }
     row
 }
 
@@ -70,85 +91,164 @@ fn fields_label(value: &str, style: &str) -> gtk::Label {
     text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     text.set_max_width_chars(36);
     text.set_hexpand(true);
+    look::no_hyphens(&text);
     text
+}
+
+/// Show a menu on a row, at the pointer or below its start.
+fn pop_up(row: &gtk::Widget, menu: &gio::Menu, at: Option<(f64, f64)>) {
+    let popover = gtk::PopoverMenu::from_model(Some(menu));
+    popover.set_has_arrow(false);
+    popover.set_halign(gtk::Align::Start);
+    let (x, y) = at.unwrap_or((24., f64::from(row.height())));
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    popover.set_parent(row);
+    popover.connect_closed(|p| {
+        // The chosen action still needs its place in the window.
+        let p = p.clone();
+        glib::idle_add_local_once(move || p.unparent());
+    });
+    popover.popup();
 }
 
 /// Show a menu where a row was clicked with the second button.
 fn context_menu(row: &gtk::Box, build: impl Fn() -> Option<gio::Menu> + 'static) {
     let click = gtk::GestureClick::builder().button(3).build();
     click.connect_pressed(move |click, _, x, y| {
-        let (Some(row), Some(menu)) = (click.widget(), build()) else {
-            return;
-        };
-        let popover = gtk::PopoverMenu::from_model(Some(&menu));
-        popover.set_has_arrow(false);
-        popover.set_halign(gtk::Align::Start);
-        popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        popover.set_parent(&row);
-        popover.connect_closed(|p| {
-            // The chosen action still needs its place in the window.
-            let p = p.clone();
-            glib::idle_add_local_once(move || p.unparent());
-        });
-        popover.popup();
+        if let (Some(row), Some(menu)) = (click.widget(), build()) {
+            pop_up(&row, &menu, Some((x, y)));
+        }
     });
     row.add_controller(click);
 }
+
+/// The same menu for the keyboard, on the row that has the focus.
+fn menu_key(list: &impl IsA<gtk::Widget>, build: impl Fn() -> Option<gio::Menu> + 'static) {
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(move |keys, key, _, state| {
+        let wanted =
+            key == gdk::Key::Menu || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK));
+        let row = keys
+            .widget()
+            .filter(|_| wanted)
+            .and_then(|list| list.focus_child())
+            .and_then(|row| row.first_child());
+        let (Some(row), Some(menu)) = (row, build()) else {
+            return glib::Propagation::Proceed;
+        };
+        pop_up(&row, &menu, None);
+        glib::Propagation::Stop
+    });
+    list.add_controller(keys);
+}
+
+/// The small signs at the end of an entry row: what the entry is or has.
+const MARKS: [(&[&str], &str); 3] = [
+    (&["starred-symbolic"], "Favorite"),
+    (CODE_ICON, "Has a one-time code"),
+    (PASSKEY_ICON, "Has a passkey"),
+];
+const CODE_ICON: &[&str] = &["alarm-symbolic"];
+const PASSKEY_ICON: &[&str] = &["auth-fingerprint-symbolic", "dialog-password-symbolic"];
 
 fn entries(lib: &Rc<Library>) -> gtk::ListView {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(lib);
     factory.connect_setup(move |_, object| {
         if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            let stack = gtk::Box::new(gtk::Orientation::Vertical, 3);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 11);
+            row.append(&look::Tile::new(36).root);
+            let stack = gtk::Box::new(gtk::Orientation::Vertical, 1);
             stack.set_hexpand(true);
-            for class in ["heading", "dim-label"] {
+            stack.set_valign(gtk::Align::Center);
+            for class in ["title", "sub"] {
                 let text = label("", class);
                 text.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 stack.append(&text);
             }
             row.append(&stack);
-            let star = gtk::Image::from_icon_name("starred-symbolic");
-            star.set_tooltip_text(Some("Favorite"));
-            row.append(&star);
-            pad(&row, 10);
+            let marks = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+            for (names, hint) in MARKS {
+                let mark = look::icon(names);
+                mark.add_css_class("mark");
+                mark.set_tooltip_text(Some(hint));
+                marks.append(&mark);
+            }
+            row.append(&marks);
             let (item_weak, weak) = (item.downgrade(), weak.clone());
             context_menu(&row, move || {
                 let (item, lib) = (item_weak.upgrade()?, weak.upgrade()?);
                 lib.selection.set_selected(item.position());
-                let row = lib.row()?;
-                Some(if lib.recovery {
-                    sections(&[copy_menu(), menu(&[("History…", "history")])])
-                } else {
-                    entry_menu(row.in_recycle_bin, true)
-                })
+                lib.row_menu()
             });
             item.set_child(Some(&row));
         }
     });
-    factory.connect_bind(|_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        if let (Some(value), Some(row)) = (
-            item.item().and_downcast::<gtk::StringObject>(),
-            item.child().and_downcast::<gtk::Box>(),
-        ) && let Some(stack) = row.first_child().and_downcast::<gtk::Box>()
-            && let Some(star) = row.last_child()
-            && let Some(title) = stack.first_child().and_downcast::<gtk::Label>()
-            && let Some(sub) = stack.last_child().and_downcast::<gtk::Label>()
+    let weak = Rc::downgrade(lib);
+    factory.connect_bind(move |_, object| {
+        if let Some(item) = object.downcast_ref::<gtk::ListItem>()
+            && let Some(row) = item.child().and_downcast::<gtk::Box>()
+            && let Some(lib) = weak.upgrade()
         {
-            let value = value.string();
-            let mut lines = value.split('\n');
-            title.set_text(lines.next().unwrap_or_default());
-            let subtitle = lines.next().unwrap_or_default();
-            sub.set_text(subtitle);
-            sub.set_visible(!subtitle.is_empty());
-            star.set_visible(lines.next().is_some());
+            lib.bind(item.position() as usize, &row);
         }
     });
-    gtk::ListView::new(Some(lib.selection.clone()), Some(factory))
+    let view = gtk::ListView::new(Some(lib.selection.clone()), Some(factory));
+    view.add_css_class("entries");
+    let weak = Rc::downgrade(lib);
+    menu_key(&view, move || weak.upgrade()?.row_menu());
+    view
+}
+
+/// The bar of messages over the lower edge of the window. It shows what `status` says. What
+/// only tells that something worked goes by itself, the rest stays until it is closed.
+fn toast(status: &gtk::Label) -> gtk::Box {
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    bar.add_css_class("toast");
+    bar.set_halign(gtk::Align::Center);
+    bar.set_valign(gtk::Align::End);
+    bar.set_margin_bottom(20);
+    bar.set_margin_start(20);
+    bar.set_margin_end(20);
+    bar.set_visible(false);
+    status.set_wrap(true);
+    status.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    status.set_max_width_chars(60);
+    bar.append(status);
+    let close = look::icon_button("window-close-symbolic", "Close the message");
+    bar.append(&close);
+    let weak = bar.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(bar) = weak.upgrade() {
+            bar.set_visible(false);
+        }
+    });
+    let (weak, turn) = (bar.downgrade(), Rc::new(Cell::new(0u32)));
+    status.connect_label_notify(move |status| {
+        let Some(bar) = weak.upgrade() else { return };
+        let text = status.text();
+        bar.set_visible(!text.is_empty());
+        let now = turn.get().wrapping_add(1);
+        turn.set(now);
+        if passing(&text) {
+            let (weak, turn) = (bar.downgrade(), turn.clone());
+            glib::timeout_add_local_once(TOLD, move || {
+                if let Some(bar) = weak.upgrade().filter(|_| turn.get() == now) {
+                    bar.set_visible(false);
+                }
+            });
+        }
+    });
+    bar
+}
+
+/// News that nobody has to act on.
+fn passing(text: &str) -> bool {
+    text == "Saved and verified" || is_copy(text) || text == "Attachment added."
+}
+
+fn is_copy(text: &str) -> bool {
+    text.contains(" copied. Clears in ")
 }
 
 fn menu(items: &[(&str, &str)]) -> gio::Menu {
@@ -224,45 +324,79 @@ fn group_menu(in_bin: bool) -> gio::Menu {
     ])
 }
 
+/// What there is to do without an open database.
+pub(super) fn start_menu() -> gtk::MenuButton {
+    let all = sections(&[
+        menu(&[
+            ("New Window", "new-window"),
+            ("New Database…", "new-database"),
+            ("Open…", "open"),
+            ("Recover a Backup…", "recover"),
+        ]),
+        menu(&[("Password Generator…", "generator")]),
+        app_menu(),
+    ]);
+    let button = menu_button("open-menu-symbolic", "Main menu", &all);
+    button.set_primary(true);
+    button
+}
+
+fn app_menu() -> gio::Menu {
+    menu(&[
+        ("Browser Integration…", "browser"),
+        ("Preferences…", "preferences"),
+        ("Keyboard Shortcuts", "shortcuts"),
+    ])
+}
+
 fn main_menu(recovery: bool) -> gio::Menu {
+    let tools = menu(&[
+        ("Password Health…", "health"),
+        ("Password Generator…", "generator"),
+    ]);
+    let file = menu(&[("New Window", "new-window"), ("Recover a Backup…", "recover")]);
+    if recovery {
+        return sections(&[
+            file,
+            tools,
+            menu(&[("Export Passwords…", "export-csv")]),
+            app_menu(),
+        ]);
+    }
+    let database = gio::Menu::new();
+    database.append_submenu(Some("Group"), &group_menu(false));
+    database.append_submenu(
+        Some("Database"),
+        &sections(&[
+            menu(&[
+                ("Database Settings…", "database"),
+                ("Change Master Key…", "master-key"),
+            ]),
+            menu(&[
+                ("Import Passwords…", "import"),
+                ("Export Passwords…", "export-csv"),
+                ("Merge Another File…", "merge"),
+            ]),
+            menu(&[("Empty Recycle Bin…", "empty-bin")]),
+        ]),
+    );
+    sections(&[
+        file,
+        menu(&[("Undo", "undo"), ("Redo", "redo")]),
+        tools,
+        database,
+        app_menu(),
+    ])
+}
+
+fn sort_menu() -> gio::Menu {
     let sort = gio::Menu::new();
     for (id, title) in settings::SORTS {
         sort.append(Some(title), Some(&format!("win.sort::{id}")));
     }
-    let view = menu(&[
-        ("Password Health…", "health"),
-        ("Password Generator…", "generator"),
-    ]);
-    view.append_submenu(Some("Sort By"), &sort);
-    let file = menu(&[
-        ("New Window", "new-window"),
-        ("New Database…", "new-database"),
-        ("Open…", "open"),
-        ("Recover…", "recover"),
-    ]);
-    let app = menu(&[
-        ("Browser Integration…", "browser"),
-        ("Preferences…", "preferences"),
-        ("Keyboard Shortcuts", "shortcuts"),
-    ]);
-    if recovery {
-        return sections(&[file, view, menu(&[("Export Passwords…", "export-csv")]), app]);
-    }
-    sections(&[
-        file,
-        menu(&[("Undo", "undo"), ("Redo", "redo")]),
-        view,
-        menu(&[
-            ("Import Passwords…", "import"),
-            ("Export Passwords…", "export-csv"),
-            ("Merge Another File…", "merge"),
-        ]),
-        menu(&[
-            ("Database Settings…", "database"),
-            ("Change Master Key…", "master-key"),
-        ]),
-        app,
-    ])
+    let all = gio::Menu::new();
+    all.append_section(Some("Sort by"), &sort);
+    all
 }
 
 fn menu_button(icon: &str, hint: &str, model: &gio::Menu) -> gtk::MenuButton {
@@ -271,7 +405,9 @@ fn menu_button(icon: &str, hint: &str, model: &gio::Menu) -> gtk::MenuButton {
         .menu_model(model)
         .valign(gtk::Align::Center)
         .build();
+    b.add_css_class("flat");
     b.set_tooltip_text(Some(hint));
+    b.update_property(&[gtk::accessible::Property::Label(hint)]);
     b
 }
 
@@ -313,7 +449,7 @@ impl Library {
         let titles = gtk::StringList::new(&[]);
         let sidebar = gtk::ListBox::new();
         sidebar.add_css_class("sidebar");
-        let places = fill(&sidebar, &reader);
+        let (places, names) = fill(&sidebar, &reader, recovery);
         let lib = Rc::new(Self {
             link: browser::Link::new(&reader.vault),
             reader,
@@ -323,40 +459,31 @@ impl Library {
             window: win.downgrade(),
             sidebar,
             places,
+            names,
             rows: RefCell::default(),
             selection: gtk::SingleSelection::new(Some(titles.clone())),
             filtered: RefCell::default(),
             titles,
+            pictures: RefCell::default(),
+            pages: gtk::Stack::new(),
+            heading: label("", "heading"),
+            actions: gtk::Box::new(gtk::Orientation::Horizontal, 4),
             detail: gtk::Box::new(gtk::Orientation::Vertical, 18),
-            status: label("", "dim-label"),
-            count: label("", "dim-label"),
+            status: gtk::Label::builder()
+                .xalign(0.)
+                .accessible_role(gtk::AccessibleRole::Status)
+                .build(),
+            count: label("", "caption"),
             otp: label("", "otp"),
-            remaining: label("", "dim-label"),
+            remaining: label("", "caption"),
+            left: gtk::ProgressBar::new(),
             copied: RefCell::default(),
             revealed: RefCell::default(),
         });
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        page.append(&lib.toolbar());
-        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-
-        let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        let pane = scroll(&lib.sidebar);
-        pane.set_width_request(195);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        column.append(&pane);
-        if !recovery {
-            let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-            pad(&buttons, 6);
-            buttons.append(&action_button("+ Group", "win.group"));
-            buttons.append(&menu_button(
-                "view-more-symbolic",
-                "Group actions",
-                &group_menu(false),
-            ));
-            column.append(&buttons);
-        }
-        body.append(&column);
-        body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        lib.toolbar(ui, win);
+        let side = scroll(&lib.sidebar);
+        side.add_css_class("side");
+        side.set_width_request(170);
         let rows = entries(&lib);
         if !recovery {
             let weak = lib.selection.downgrade();
@@ -367,22 +494,30 @@ impl Library {
                 }
             });
         }
-        let list = scroll(&rows);
-        list.set_width_request(225);
-        list.set_hexpand(true);
-        body.append(&list);
-        body.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        pad(&lib.detail, 22);
-        let detail = scroll(&lib.detail);
-        detail.set_width_request(340);
-        detail.set_hexpand(true);
-        body.append(&detail);
-        page.append(&body);
-        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        pad(&footer, 9);
-        lib.count.set_hexpand(true);
-        footer.append(&lib.count);
+        let list = lib.list_pane(&rows);
+        let detail = lib.detail_pane();
+        // The list and the details share what a wider window gives. The sidebar stays.
+        let inner = columns(&list, &detail);
+        inner.set_resize_start_child(true);
+        let outer = columns(&side, &inner);
+        let (first, second) = ui.columns.get();
+        outer.set_position(first);
+        inner.set_position(second);
+        let weak = Rc::downgrade(ui);
+        outer.connect_position_notify(move |p| {
+            if let Some(ui) = weak.upgrade() {
+                ui.columns.set((p.position(), ui.columns.get().1));
+            }
+        });
+        let weak = Rc::downgrade(ui);
+        inner.connect_position_notify(move |p| {
+            if let Some(ui) = weak.upgrade() {
+                ui.columns.set((ui.columns.get().0, p.position()));
+            }
+        });
+        let page = gtk::Overlay::new();
+        page.set_child(Some(&outer));
+        page.add_overlay(&toast(&lib.status));
         let warning = lib
             .reader
             .vault
@@ -392,10 +527,6 @@ impl Library {
         if let Some(text) = lib.reader.notice.map(str::to_owned).or(warning) {
             lib.status.set_text(&text);
         }
-        lib.status.set_wrap(true);
-        lib.status.set_max_width_chars(64);
-        footer.append(&lib.status);
-        page.append(&footer);
         lib.connect();
         win.set_child(Some(&page));
         lib.filter();
@@ -410,40 +541,157 @@ impl Library {
         lib
     }
 
-    fn toolbar(&self) -> gtk::Box {
-        let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        toolbar.add_css_class("toolbar");
-        toolbar.append(&action_button("Open…", "win.open"));
-        if self.recovery {
-            toolbar.append(&label("READ ONLY", "eyebrow"));
-            let export = action_button("Save a Copy…", "win.export");
-            export.add_css_class("suggested-action");
-            toolbar.append(&export);
+    /// Put the name of the database in the title and our controls in the bar at the top.
+    fn toolbar(&self, ui: &Rc<Desktop>, win: &gtk::ApplicationWindow) {
+        let path = &self.reader.source.requested;
+        let info = self.reader.vault.info().ok();
+        let name = info.and_then(|i| i.name).filter(|n| !n.trim().is_empty());
+        win.set_title(Some(&if self.recovery {
+            "Recovery copy (read only)".to_owned()
         } else {
-            let new = action_button("New Entry", "win.new");
-            new.add_css_class("suggested-action");
-            toolbar.append(&new);
-        }
-        self.search.set_hexpand(true);
+            name.unwrap_or_else(|| stem(path)).replace(['\n', '\r'], " ")
+        }));
+        self.search.set_placeholder_text(Some("Search"));
         self.search
-            .set_placeholder_text(Some("Search titles, usernames, websites, notes and tags"));
-        toolbar.append(&self.search);
-        if !self.recovery {
-            for (icon, hint, action) in [
-                ("edit-undo-symbolic", "Undo", "win.undo"),
-                ("edit-redo-symbolic", "Redo", "win.redo"),
-            ] {
-                let b = gtk::Button::from_icon_name(icon);
-                b.set_tooltip_text(Some(hint));
-                b.set_action_name(Some(action));
-                toolbar.append(&b);
-            }
-        }
-        toolbar.append(&action_button("Lock", "win.lock"));
+            .set_tooltip_text(Some("Titles, usernames, websites, notes, tags and custom fields"));
+        self.search.set_valign(gtk::Align::Center);
+        self.search.set_max_width_chars(44);
+        let lock = look::icon_button("changes-prevent-symbolic", "Lock");
+        lock.set_action_name(Some("win.lock"));
         let menu = menu_button("open-menu-symbolic", "Main menu", &main_menu(self.recovery));
         menu.set_primary(true);
-        toolbar.append(&menu);
-        toolbar
+        let open = ui.open_menu();
+        if self.recovery {
+            let export = action_button("Save a Copy…", "win.export");
+            export.add_css_class("suggested-action");
+            export.set_valign(gtk::Align::Center);
+            ui.fill_header(
+                Some(self.search.upcast_ref()),
+                &[open.upcast_ref(), export.upcast_ref()],
+                &[lock.upcast_ref(), menu.upcast_ref()],
+            );
+            return;
+        }
+        let inside = gtk::Box::new(gtk::Orientation::Horizontal, 7);
+        inside.append(&gtk::Image::from_icon_name("list-add-symbolic"));
+        inside.append(&gtk::Label::new(Some("New Entry")));
+        let new = gtk::Button::builder()
+            .child(&inside)
+            .action_name("win.new")
+            .valign(gtk::Align::Center)
+            .build();
+        let undo = look::icon_button("edit-undo-symbolic", "Undo the last saved change");
+        undo.set_action_name(Some("win.undo"));
+        let redo = look::icon_button("edit-redo-symbolic", "Redo");
+        redo.set_action_name(Some("win.redo"));
+        ui.fill_header(
+            Some(self.search.upcast_ref()),
+            &[open.upcast_ref(), new.upcast_ref()],
+            &[
+                undo.upcast_ref(),
+                redo.upcast_ref(),
+                lock.upcast_ref(),
+                menu.upcast_ref(),
+            ],
+        );
+    }
+
+    fn list_pane(&self, rows: &gtk::ListView) -> gtk::Box {
+        let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pane.add_css_class("list");
+        pane.set_width_request(230);
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.add_css_class("pane-bar");
+        self.heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        bar.append(&self.heading);
+        self.count.set_hexpand(true);
+        self.count.add_css_class("numeric");
+        bar.append(&self.count);
+        bar.append(&menu_button(
+            "view-sort-descending-symbolic",
+            "Sort by",
+            &sort_menu(),
+        ));
+        pane.append(&bar);
+        self.pages.add_named(&scroll(rows), Some("rows"));
+        pane.append(&self.pages);
+        pane
+    }
+
+    fn detail_pane(&self) -> gtk::Box {
+        let pane = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pane.add_css_class("detail");
+        pane.set_width_request(310);
+        self.actions.add_css_class("pane-bar");
+        self.actions.set_halign(gtk::Align::End);
+        pane.append(&self.actions);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        page.set_margin_start(22);
+        page.set_margin_end(22);
+        page.set_margin_top(4);
+        page.set_margin_bottom(64);
+        self.detail.set_vexpand(true);
+        page.append(&self.detail);
+        look::clamp(&page, 600);
+        pane.append(&scroll(&page));
+        pane
+    }
+
+    /// The menu of the selected entry.
+    fn row_menu(&self) -> Option<gio::Menu> {
+        let row = self.row()?;
+        Some(if self.recovery {
+            sections(&[copy_menu(), menu(&[("History…", "history")])])
+        } else {
+            entry_menu(row.in_recycle_bin, true)
+        })
+    }
+
+    /// Fill a row of the list with the entry at this place.
+    fn bind(&self, at: usize, row: &gtk::Box) {
+        let rows = self.rows.borrow();
+        let Some(entry) = rows.get(at) else { return };
+        let line = |s: &str| s.replace(['\n', '\r'], " ");
+        let title = entry.title.as_deref().unwrap_or_default();
+        if let Some(tile) = look::Tile::of(row) {
+            let picture = self.picture(entry.custom_icon_id.as_deref());
+            tile.set(title, entry.icon_id, picture.as_ref());
+        }
+        let stack = row.first_child().and_then(|t| t.next_sibling());
+        if let Some(name) = stack.as_ref().and_then(|s| s.first_child())
+            && let Some(sub) = stack.as_ref().and_then(|s| s.last_child())
+            && let (Some(name), Some(sub)) = (
+                name.downcast_ref::<gtk::Label>(),
+                sub.downcast_ref::<gtk::Label>(),
+            )
+        {
+            name.set_text(&line(if title.is_empty() { "Untitled" } else { title }));
+            let second = [&entry.user_name, &entry.url]
+                .into_iter()
+                .flatten()
+                .find(|s| !s.is_empty());
+            sub.set_text(&line(second.map_or("", |s| s)));
+            sub.set_visible(second.is_some());
+        }
+        let on = [fields::is_favorite(&entry.tags), entry.has_otp, entry.has_passkey];
+        let mut mark = row.last_child().and_then(|m| m.first_child());
+        for on in on {
+            let Some(shown) = mark else { break };
+            shown.set_visible(on);
+            mark = shown.next_sibling();
+        }
+    }
+
+    /// The picture that the database holds for an entry.
+    fn picture(&self, id: Option<&str>) -> Option<gdk::Texture> {
+        let id = id?;
+        if let Some(known) = self.pictures.borrow().get(id) {
+            return known.clone();
+        }
+        let data = self.reader.vault.custom_icon(id.to_owned()).ok();
+        let picture = data.and_then(|data| look::icon_picture(&data));
+        self.pictures.borrow_mut().insert(id.to_owned(), picture.clone());
+        picture
     }
 
     fn connect(self: &Rc<Self>) {
@@ -463,6 +711,26 @@ impl Library {
                 lib.filter();
             }
         });
+        self.search.connect_stop_search(|search| search.set_text(""));
+        // From the search into its results.
+        let weak = Rc::downgrade(self);
+        let into_list = move || {
+            let list = weak.upgrade().and_then(|lib| lib.pages.child_by_name("rows"));
+            if let Some(list) = list.and_then(|pane| pane.first_child()) {
+                focus_selected(&list);
+            }
+        };
+        let enter = into_list.clone();
+        self.search.connect_activate(move |_| enter());
+        let keys = gtk::EventControllerKey::new();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key != gdk::Key::Down {
+                return glib::Propagation::Proceed;
+            }
+            into_list();
+            glib::Propagation::Stop
+        });
+        self.search.add_controller(keys);
         let weak = Rc::downgrade(self);
         self.selection.connect_selected_notify(move |_| {
             if let Some(lib) = weak.upgrade() {
@@ -472,6 +740,12 @@ impl Library {
         if self.recovery {
             return;
         }
+        let weak = Rc::downgrade(self);
+        menu_key(&self.sidebar, move || match weak.upgrade()?.place() {
+            Place::Group(_) => Some(group_menu(false)),
+            Place::Bin(_) => Some(group_menu(true)),
+            _ => None,
+        });
         for (i, place) in self.places.iter().enumerate() {
             let in_bin = match place {
                 Place::Group(_) => false,
@@ -675,28 +949,87 @@ impl Library {
             "changed" => rows.sort_by_key(|e| std::cmp::Reverse(e.modified)),
             _ => {}
         }
-        let line = |s: &str| s.replace(['\n', '\r'], " ");
-        let titles: Vec<_> = rows
-            .iter()
-            .map(|e| {
-                let title = e.title.as_deref().filter(|s| !s.is_empty()).unwrap_or("Untitled");
-                let sub = [&e.user_name, &e.url]
-                    .into_iter()
-                    .flatten()
-                    .find(|s| !s.is_empty());
-                let star = if fields::is_favorite(&e.tags) { "\n*" } else { "" };
-                format!("{}\n{}{star}", line(title), line(sub.map_or("", |s| s)))
-            })
-            .collect();
+        let titles: Vec<_> = rows.iter().map(|e| e.title.clone().unwrap_or_default()).collect();
         self.count.set_text(&match rows.len() {
             1 => "1 entry".to_owned(),
             n => format!("{n} entries"),
         });
+        self.heading.set_text(&self.place_name(searching));
+        if rows.is_empty() {
+            self.explain(searching);
+        } else {
+            self.pages.set_visible_child_name("rows");
+        }
         self.rows.replace(rows);
         let strings = titles.iter().map(String::as_str).collect::<Vec<_>>();
         self.titles.splice(0, self.titles.n_items(), &strings);
         self.selection.set_selected(0);
         self.details();
+    }
+
+    /// What the list shows, in words.
+    fn place_name(&self, searching: bool) -> String {
+        match (searching, self.place()) {
+            (true, Place::Bin(_)) => "In the recycle bin".to_owned(),
+            (true, _) => "Search results".to_owned(),
+            (_, place) => {
+                let at = self.places.iter().position(|p| *p == place);
+                at.and_then(|at| self.names.get(at)).cloned().unwrap_or_default()
+            }
+        }
+    }
+
+    /// In place of an empty list: why it is empty, and what to do about it.
+    fn explain(&self, searching: bool) {
+        let (icon, title, text) = if searching {
+            (
+                "edit-find-symbolic",
+                "Nothing found",
+                "Try fewer or other words. Passwords are not searched.",
+            )
+        } else {
+            match self.place() {
+                Place::Favorites => (
+                    "starred-symbolic",
+                    "No favorites",
+                    "The star of an entry puts it here.",
+                ),
+                Place::Codes => (
+                    "alarm-symbolic",
+                    "No one-time codes",
+                    "Set one up in the menu of an entry.",
+                ),
+                Place::Passkeys => (
+                    "dialog-password-symbolic",
+                    "No passkeys",
+                    "Entries with a passkey are listed here.",
+                ),
+                Place::Expiring => (
+                    "x-office-calendar-symbolic",
+                    "Nothing expires soon",
+                    "Entries are listed here when their expiry date comes near.",
+                ),
+                Place::Bin(_) => (
+                    "user-trash-symbolic",
+                    "Empty",
+                    "Deleted entries wait here until you empty the recycle bin.",
+                ),
+                _ => ("view-list-symbolic", "No entries yet", ""),
+            }
+        };
+        let page = look::empty(icon, title, text);
+        let fill = !searching && matches!(self.place(), Place::All | Place::Group(_));
+        if fill && !self.recovery {
+            let new = action_button("New Entry", "win.new");
+            new.set_halign(gtk::Align::Center);
+            new.set_margin_top(8);
+            page.append(&new);
+        }
+        if let Some(old) = self.pages.child_by_name("empty") {
+            self.pages.remove(&old);
+        }
+        self.pages.add_named(&page, Some("empty"));
+        self.pages.set_visible_child_name("empty");
     }
 
     fn select_none(&self) {
@@ -817,155 +1150,287 @@ impl Library {
         self.otp.set_text("");
         self.remaining.set_text("");
         self.revealed.take();
-        if let Some(parent) = self.otp.parent().and_downcast::<gtk::Box>() {
-            parent.remove(&self.otp);
-            parent.remove(&self.remaining);
+        for part in [
+            self.otp.upcast_ref::<gtk::Widget>(),
+            self.remaining.upcast_ref(),
+            self.left.upcast_ref(),
+        ] {
+            if let Some(parent) = part.parent().and_downcast::<gtk::Box>() {
+                parent.remove(part);
+            }
         }
-        while let Some(child) = self.detail.first_child() {
-            shell::wipe(&child);
-            self.detail.remove(&child);
+        for pane in [&self.detail, &self.actions] {
+            while let Some(child) = pane.first_child() {
+                shell::wipe(&child);
+                pane.remove(&child);
+            }
         }
+        // It keeps its height when there is nothing to do.
+        self.actions
+            .append(&gtk::Box::builder().height_request(34).build());
         let Some(row) = self.row() else {
-            self.detail.append(&label("No matching entries", "heading"));
+            if !self.rows.borrow().is_empty() {
+                self.detail
+                    .append(&look::empty("view-list-symbolic", "No entry selected", ""));
+            }
             return;
         };
         let Ok(entry) = self.reader.vault.entry(row.id.clone()) else {
             self.detail.append(&label("Entry unavailable", "error"));
             return;
         };
-        self.heading(&entry);
-        if let Some(end) = entry.expires_at {
-            let expired = end <= glib::real_time() / 1_000_000;
-            self.detail.append(&if expired {
-                label(&format!("Expired {}", date(end)), "warning")
-            } else {
-                label(&format!("Expires {}", date(end)), "dim-label")
-            });
-        }
-        for name in ["UserName", "Password", "URL"] {
-            if let Some(field) = entry.fields.iter().find(|f| f.name == name && f.has_value) {
-                self.field(&row.id, field);
+        self.commands(&entry);
+        self.title(&entry);
+        let stored = |name: &str| entry.fields.iter().find(|f| f.name == name && f.has_value);
+        let login = look::card();
+        for name in ["UserName", "Password"] {
+            if let Some(field) = stored(name) {
+                self.field(&login, &row.id, field);
             }
         }
         if row.has_otp {
-            let code = gtk::Box::new(gtk::Orientation::Vertical, 4);
-            code.set_hexpand(true);
-            code.append(&label("One-time code", "dim-label"));
-            if self.update_code(false) {
-                code.append(&self.otp);
-                code.append(&self.remaining);
-                let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                line.append(&code);
-                line.append(&self.copy_button("one-time code", Self::copy_code));
-                self.detail.append(&line);
-            } else {
-                code.append(&fields_label("Only time-based codes are available.", "dim-label"));
-                self.detail.append(&code);
-            }
+            self.code(&login);
         }
-        for f in &entry.fields {
-            if !matches!(f.name.as_str(), "Title" | "UserName" | "Password" | "URL")
-                && !fields::is_managed(&f.name)
-                && f.has_value
-            {
-                self.field(&row.id, f);
-            }
+        if let Some(field) = stored("URL") {
+            self.field(&login, &row.id, field);
         }
         if row.has_passkey {
-            self.passkey(&row.id);
+            self.passkey(&login, &entry);
         }
+        let own = look::card();
+        for f in &entry.fields {
+            if !FIELDS.contains(&f.name.as_str()) && !fields::is_managed(&f.name) && f.has_value {
+                self.field(&own, &row.id, f);
+            }
+        }
+        let notes = look::card();
+        if let Some(field) = stored("Notes") {
+            self.field(&notes, &row.id, field);
+        }
+        let files = look::card();
         for a in &entry.attachments {
-            self.attachment(&row.id, a);
+            self.attachment(&files, &row.id, a);
         }
-        let tags: Vec<_> = entry
+        for card in [login, own, notes, files] {
+            if card.first_child().is_some() {
+                self.detail.append(&card);
+            }
+        }
+        self.tags(&entry);
+        self.dates(&entry);
+    }
+
+    /// What can be done with the entry, above it.
+    fn commands(&self, entry: &EntryDetail) {
+        let add = |part: &gtk::Widget| {
+            part.set_valign(gtk::Align::Center);
+            self.actions.append(part);
+        };
+        if self.recovery {
+            let mark = label("Recovery copy, read only", "pill");
+            mark.add_css_class("notice");
+            add(mark.upcast_ref());
+            return;
+        }
+        if entry.in_recycle_bin {
+            add(action_button("Restore to…", "win.move").upcast_ref());
+            let delete = action_button("Delete for Good…", "win.delete");
+            delete.add_css_class("destructive-action");
+            add(delete.upcast_ref());
+            return;
+        }
+        let on = fields::is_favorite(&entry.tags);
+        let star = look::icon_button(
+            if on {
+                "starred-symbolic"
+            } else {
+                "non-starred-symbolic"
+            },
+            if on {
+                "Remove from favorites"
+            } else {
+                "Add to favorites"
+            },
+        );
+        star.set_action_name(Some("win.favorite"));
+        add(star.upcast_ref());
+        add(menu_button("view-more-symbolic", "More actions", &entry_menu(false, false)).upcast_ref());
+        let edit = action_button("Edit", "win.edit");
+        edit.set_margin_start(4);
+        add(edit.upcast_ref());
+    }
+
+    fn title(&self, entry: &EntryDetail) {
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        let title = entry.title.as_deref().unwrap_or_default();
+        let tile = look::Tile::new(56);
+        let picture = self.picture(entry.custom_icon_id.as_deref());
+        tile.set(title, entry.icon_id, picture.as_ref());
+        tile.root.set_valign(gtk::Align::Start);
+        head.append(&tile.root);
+        let text = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        text.set_valign(gtk::Align::Center);
+        let name = fields_label(if title.is_empty() { "Untitled" } else { title }, "title-1");
+        // A very long one must not push the fields out of the window.
+        name.set_lines(3);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.set_max_width_chars(24);
+        text.append(&name);
+        text.append(&fields_label(&entry.group_path.join(" / "), "dim-label"));
+        if let Some(end) = entry.expires_at {
+            let expired = end <= glib::real_time() / 1_000_000;
+            if expired || end <= soon() {
+                let what = if expired { "Expired" } else { "Expires" };
+                let mark = label(&format!("{what} {}", date(end)), "pill");
+                mark.add_css_class("notice");
+                mark.set_halign(gtk::Align::Start);
+                mark.set_margin_top(4);
+                text.append(&mark);
+            }
+        }
+        head.append(&text);
+        self.detail.append(&head);
+    }
+
+    /// The code in groups, how long it stays, and the button that copies it.
+    fn code(self: &Rc<Self>, card: &gtk::Box) {
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 3);
+        stack.set_hexpand(true);
+        stack.append(&label("One-time code", "field-name"));
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        row.add_css_class("row");
+        row.append(&stack);
+        if self.update_code(false) {
+            stack.append(&self.otp);
+            let time = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            self.left.add_css_class("thin");
+            self.left.set_valign(gtk::Align::Center);
+            self.left.set_size_request(110, -1);
+            self.left.update_state(&[gtk::accessible::State::Hidden(true)]);
+            self.remaining.add_css_class("numeric");
+            time.append(&self.left);
+            time.append(&self.remaining);
+            stack.append(&time);
+            row.append(&self.copy_button("one-time code", Self::copy_code));
+        } else {
+            stack.append(&fields_label("Only time-based codes are available.", "dim-label"));
+        }
+        card.append(&row);
+    }
+
+    /// The tags as buttons that list the entries that have them.
+    fn tags(self: &Rc<Self>, entry: &EntryDetail) {
+        /// About what fits side by side. GTK has no box that wraps by width.
+        const LINE: usize = 38;
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        part.append(&label("Tags", "section"));
+        let mut used = LINE;
+        let mut line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        for tag in entry
             .tags
             .iter()
             .filter(|t| !fields::is_favorite(std::slice::from_ref(t)))
-            .cloned()
-            .collect();
-        if !tags.is_empty() {
-            self.detail.append(&fields_label(&tags.join(" · "), "dim-label"));
+        {
+            let size = tag.chars().count().min(LINE) + 4;
+            if used + size > LINE {
+                line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                part.append(&line);
+                used = 0;
+            }
+            used += size;
+            let text = label(tag, "body");
+            text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            text.set_max_width_chars(LINE as i32);
+            let pill = gtk::Button::builder().child(&text).build();
+            pill.add_css_class("pill");
+            pill.set_tooltip_text(Some("Show the entries with this tag"));
+            let (weak, tag) = (Rc::downgrade(self), tag.clone());
+            pill.connect_clicked(move |_| {
+                // The button goes away with the entry it is on.
+                let (weak, tag) = (weak.clone(), tag.clone());
+                glib::idle_add_local_once(move || {
+                    if let Some(lib) = weak.upgrade() {
+                        lib.search.set_text("");
+                        lib.go_to_tag(&tag);
+                    }
+                });
+            });
+            line.append(&pill);
         }
+        if line.parent().is_some() {
+            self.detail.append(&part);
+        }
+    }
+
+    /// The sidebar has one spelling of a tag, an entry may have another.
+    fn go_to_tag(&self, tag: &str) {
+        let tag = tag.to_lowercase();
+        let place = self
+            .places
+            .iter()
+            .find(|p| matches!(p, Place::Tag(t) if t.to_lowercase() == tag));
+        if let Some(place) = place.cloned() {
+            self.go(&place);
+        }
+    }
+
+    fn dates(&self, entry: &EntryDetail) {
         let mut dates = Vec::new();
-        for (what, at) in [("Changed", entry.modified), ("Created", entry.created)] {
+        for (what, at) in [
+            ("Expires", entry.expires_at),
+            ("Changed", entry.modified),
+            ("Created", entry.created),
+        ] {
             if let Some(at) = at {
                 dates.push(format!("{what} {}", date(at)));
             }
         }
-        self.detail.append(&fields_label(&dates.join("\n"), "dim-label"));
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let text = fields_label(&dates.join("\n"), "caption");
+        text.add_css_class("numeric");
+        text.set_valign(gtk::Align::Center);
+        line.append(&text);
+        if entry.history_count > 0 {
+            let count = entry.history_count;
+            let text = format!("{count} earlier version{}", if count == 1 { "" } else { "s" });
+            let history = action_button(&text, "win.history");
+            history.add_css_class("flat");
+            history.set_valign(gtk::Align::Center);
+            line.append(&history);
+        }
+        self.detail.append(&line);
     }
 
-    fn heading(self: &Rc<Self>, entry: &EntryDetail) {
-        self.detail
-            .append(&fields_label(&entry.group_path.join("  /  "), "dim-label"));
-        self.detail.append(&fields_label(
-            entry
-                .title
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Untitled"),
-            "title-1",
-        ));
-        if self.recovery {
-            return;
-        }
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        if entry.in_recycle_bin {
-            bar.append(&action_button("Restore to…", "win.move"));
-            bar.append(&action_button("Delete for Good…", "win.delete"));
-        } else {
-            bar.append(&action_button("Edit", "win.edit"));
-            let on = fields::is_favorite(&entry.tags);
-            let star = gtk::Button::from_icon_name(if on {
-                "starred-symbolic"
-            } else {
-                "non-starred-symbolic"
-            });
-            star.set_tooltip_text(Some(if on {
-                "Remove from favorites"
-            } else {
-                "Add to favorites"
-            }));
-            star.set_action_name(Some("win.favorite"));
-            bar.append(&star);
-            bar.append(&menu_button(
-                "view-more-symbolic",
-                "More actions",
-                &entry_menu(false, false),
-            ));
-        }
-        self.detail.append(&bar);
-    }
-
-    fn field(self: &Rc<Self>, id: &str, f: &kpz_ffi::FieldInfo) {
-        let stack = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    fn field(self: &Rc<Self>, card: &gtk::Box, id: &str, f: &kpz_ffi::FieldInfo) {
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 2);
         let name = match f.name.as_str() {
             "UserName" => "Username",
             "URL" => "Website",
             name => name,
         };
-        stack.append(&fields_label(name, "dim-label"));
+        stack.append(&fields_label(name, "field-name"));
         let secret = f.value.is_none();
         let value = fields_label(f.value.as_deref().unwrap_or(HIDDEN), "body");
         value.set_selectable(!secret);
         // Selectable labels take the focus and would select all their text with it.
         value.set_focusable(false);
         stack.append(&value);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        row.add_css_class("row");
         row.append(&stack);
         if secret {
             row.append(&self.reveal_button(id, name, &f.name, &value));
         }
         if f.name == "URL" {
-            let open = gtk::Button::from_icon_name("send-to-symbolic");
+            let open = action_button("Open", "win.open-url");
+            open.add_css_class("flat");
             open.set_valign(gtk::Align::Center);
-            open.set_tooltip_text(Some("Open website"));
-            open.set_action_name(Some("win.open-url"));
+            open.set_tooltip_text(Some("Open the website in the browser"));
             row.append(&open);
         }
         let field = f.name.clone();
-        row.append(&self.copy_button(&f.name, move |lib| lib.copy_field(&field)));
-        self.detail.append(&row);
+        row.append(&self.copy_button(name, move |lib| lib.copy_field(&field)));
+        card.append(&row);
     }
 
     fn reveal_button(
@@ -979,6 +1444,7 @@ impl Library {
             .icon_name("view-reveal-symbolic")
             .valign(gtk::Align::Center)
             .build();
+        button.add_css_class("flat");
         button.set_tooltip_text(Some(&format!("Show {name}")));
         let (weak, value) = (Rc::downgrade(self), value.downgrade());
         let (id, field) = (id.to_owned(), field.to_owned());
@@ -1001,9 +1467,7 @@ impl Library {
     }
 
     fn copy_button(self: &Rc<Self>, name: &str, copy: impl Fn(&Self) -> bool + 'static) -> gtk::Button {
-        let button = gtk::Button::from_icon_name("edit-copy-symbolic");
-        button.set_valign(gtk::Align::Center);
-        button.set_tooltip_text(Some(&format!("Copy {name}")));
+        let button = look::icon_button("edit-copy-symbolic", &format!("Copy {name}"));
         let weak = Rc::downgrade(self);
         button.connect_clicked(move |_| {
             if let Some(lib) = weak.upgrade()
@@ -1015,15 +1479,16 @@ impl Library {
         button
     }
 
-    fn passkey(self: &Rc<Self>, id: &str) {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let stack = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        stack.append(&fields_label("Passkey", "dim-label"));
-        let entry = self.reader.vault.entry(id.into()).ok();
+    fn passkey(self: &Rc<Self>, card: &gtk::Box, entry: &EntryDetail) {
+        let id = entry.id.as_str();
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        line.add_css_class("row");
+        let stack = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        stack.append(&fields_label("Passkey", "field-name"));
         let known: Vec<_> = ["KPEX_PASSKEY_RELYING_PARTY", "KPEX_PASSKEY_USERNAME"]
             .iter()
             .filter_map(|name| {
-                let field = entry.as_ref()?.fields.iter().find(|f| f.name == *name)?;
+                let field = entry.fields.iter().find(|f| f.name == *name)?;
                 field.value.clone().filter(|v| !v.is_empty())
             })
             .collect();
@@ -1037,9 +1502,7 @@ impl Library {
         ));
         line.append(&stack);
         if !self.recovery {
-            let remove = gtk::Button::from_icon_name("user-trash-symbolic");
-            remove.set_valign(gtk::Align::Center);
-            remove.set_tooltip_text(Some("Remove passkey"));
+            let remove = look::icon_button("user-trash-symbolic", "Remove passkey");
             let (ui, id) = (self.ui.clone(), id.to_owned());
             remove.connect_clicked(move |_| {
                 let Some(ui) = ui.upgrade() else { return };
@@ -1053,16 +1516,15 @@ impl Library {
             });
             line.append(&remove);
         }
-        self.detail.append(&line);
+        card.append(&line);
     }
 
-    fn attachment(self: &Rc<Self>, id: &str, a: &kpz_ffi::AttachmentInfo) {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    fn attachment(self: &Rc<Self>, card: &gtk::Box, id: &str, a: &kpz_ffi::AttachmentInfo) {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        line.add_css_class("row");
         line.append(&gtk::Image::from_icon_name("mail-attachment-symbolic"));
         line.append(&fields_label(&attachments::describe(a), "body"));
-        let save = gtk::Button::from_icon_name("document-save-symbolic");
-        save.set_valign(gtk::Align::Center);
-        save.set_tooltip_text(Some("Save attachment…"));
+        let save = look::icon_button("document-save-symbolic", "Save attachment…");
         save.set_sensitive(!a.damaged);
         let (ui, id, name) = (self.ui.clone(), id.to_owned(), a.name.clone());
         save.connect_clicked(move |_| {
@@ -1071,7 +1533,7 @@ impl Library {
             }
         });
         line.append(&save);
-        self.detail.append(&line);
+        card.append(&line);
     }
 
     /// A field's text with its references to other entries followed.
@@ -1084,7 +1546,14 @@ impl Library {
 
     pub(super) fn copy_field(&self, field: &str) -> bool {
         let text = self.row().and_then(|row| self.read(&row.id, field));
-        text.is_some_and(|text| self.copy(&text))
+        text.is_some_and(|text| {
+            let what = match field {
+                "UserName" => "Username",
+                "URL" => "Website",
+                name => name,
+            };
+            self.copy(what, &text)
+        })
     }
 
     pub(super) fn copy_code(&self) -> bool {
@@ -1118,10 +1587,16 @@ impl Library {
         if let Ok(Some(value)) = self.reader.vault.totp(row.id, now) {
             let code = Zeroizing::new(value.code);
             if value.period != 0 {
-                self.otp.set_text(&code);
-                self.remaining
-                    .set_text(&format!("Refreshes in {} s", value.remaining));
-                return !copy || self.copy(&code);
+                self.otp.set_text(&Zeroizing::new(look::grouped(&code)));
+                self.remaining.set_text(&format!("{} s", value.remaining));
+                let part = f64::from(value.remaining) / f64::from(value.period);
+                self.left.set_fraction(part.clamp(0., 1.));
+                if value.remaining <= ENDING {
+                    self.left.add_css_class("fair");
+                } else {
+                    self.left.remove_css_class("fair");
+                }
+                return !copy || self.copy("One-time code", &code);
             }
         }
         self.otp.set_text("");
@@ -1135,7 +1610,8 @@ impl Library {
     }
 
     /// Copy a secret; it leaves the clipboard after the chosen time and on lock.
-    pub(super) fn copy(&self, text: &str) -> bool {
+    /// `what` it is goes into the message, the secret does not.
+    pub(super) fn copy(&self, what: &str, text: &str) -> bool {
         let provider = gdk::ContentProvider::new_union(&[
             gdk::ContentProvider::for_value(&text.to_value()),
             gdk::ContentProvider::for_bytes(
@@ -1145,10 +1621,10 @@ impl Library {
         ]);
         if self.search.clipboard().set_content(Some(&provider)).is_ok() {
             self.copied.replace(Some((provider.downgrade(), Instant::now())));
-            self.status.set_text(&format!(
-                "{COPIED} · clears in {} seconds",
-                self.clear_after().as_secs()
-            ));
+            // Said again when the same thing is copied twice.
+            self.status.set_text("");
+            let seconds = self.clear_after().as_secs() as u32;
+            self.status.set_text(&look::copied(what, seconds));
             return true;
         }
         false
@@ -1188,7 +1664,7 @@ impl Library {
         }
         self.copied.take();
         // Something else may be said there by now.
-        if self.status.text().starts_with(COPIED) {
+        if is_copy(&self.status.text()) {
             self.status.set_text("");
         }
     }
@@ -1217,6 +1693,7 @@ impl Library {
         self.otp.set_text("");
         self.revealed.take();
         shell::wipe(self.detail.upcast_ref());
+        self.pictures.take();
         self.reader.vault.lock();
     }
 }
@@ -1238,43 +1715,83 @@ pub(super) fn focus_selected(list: &gtk::Widget) {
     });
 }
 
+const GROUPS: &str = "Groups";
+
 fn soon() -> i64 {
     glib::real_time() / 1_000_000 + i64::from(health::SOON_DAYS) * 86400
 }
 
-/// Fill the sidebar: the lists, the groups, the tags and the recycle bin.
-fn fill(sidebar: &gtk::ListBox, reader: &Reader) -> Vec<Place> {
-    let any = |o: SearchOptions| {
-        reader
-            .vault
-            .entries(String::new(), o)
-            .is_ok_and(|e| !e.is_empty())
+/// Two parts side by side with a divider that can be moved.
+fn columns(start: &impl IsA<gtk::Widget>, end: &impl IsA<gtk::Widget>) -> gtk::Paned {
+    gtk::Paned::builder()
+        .start_child(start)
+        .end_child(end)
+        .resize_start_child(false)
+        .shrink_start_child(false)
+        .shrink_end_child(false)
+        .build()
+}
+
+/// Fill the sidebar: the lists, the recycle bin, the groups and the tags. Returns what the
+/// rows are and what they are called.
+fn fill(sidebar: &gtk::ListBox, reader: &Reader, recovery: bool) -> (Vec<Place>, Vec<String>) {
+    let live = |test: &dyn Fn(&EntrySummary) -> bool| {
+        let entries = reader.entries.iter();
+        entries.filter(|e| !e.in_recycle_bin && test(e)).count()
     };
-    let mut places = Vec::new();
+    let soon = soon();
+    let (mut places, mut names) = (Vec::new(), Vec::new());
     let mut titles: Vec<(usize, &str)> = Vec::new();
-    let mut add = |place: Place, name: &str, icon: &str, depth: u32| {
-        sidebar.append(&place_row(name, icon, depth));
+    let mut add = |place: Place, name: &str, icon: &str, depth: u32, count: usize| {
+        sidebar.append(&place_row(name, icon, depth, count));
         places.push(place);
+        names.push(name.to_owned());
         places.len()
     };
-    add(Place::All, "All entries", "view-list-symbolic", 0);
-    add(Place::Favorites, "Favorites", "starred-symbolic", 0);
-    let mut n = add(Place::Codes, "One-time codes", "alarm-symbolic", 0);
-    if any(SearchOptions {
-        has_passkey: true,
-        ..Default::default()
-    }) {
-        n = add(Place::Passkeys, "Passkeys", "dialog-password-symbolic", 0);
+    add(
+        Place::All,
+        "All entries",
+        "view-list-symbolic",
+        0,
+        live(&|_| true),
+    );
+    let count = live(&|e| fields::is_favorite(&e.tags));
+    add(Place::Favorites, "Favorites", "starred-symbolic", 0, count);
+    let count = live(&|e| e.has_otp);
+    add(Place::Codes, "One-time codes", "alarm-symbolic", 0, count);
+    let count = live(&|e| e.has_passkey);
+    add(Place::Passkeys, "Passkeys", "dialog-password-symbolic", 0, count);
+    let count = live(&|e| e.expires_at.is_some_and(|at| at <= soon));
+    let mut n = add(
+        Place::Expiring,
+        "Expiring",
+        "x-office-calendar-symbolic",
+        0,
+        count,
+    );
+    if let Some(bin) = reader.all.iter().find(|g| g.is_recycle_bin) {
+        let own = |g: &GroupInfo| g.entry_count as usize;
+        n = add(
+            Place::Bin(bin.id.clone()),
+            "Recycle bin",
+            "user-trash-symbolic",
+            0,
+            own(bin),
+        );
+        for g in reader
+            .all
+            .iter()
+            .filter(|g| g.in_recycle_bin && !g.is_recycle_bin)
+        {
+            let depth = g.depth.saturating_sub(bin.depth);
+            let place = Place::Bin(g.id.clone());
+            n = add(place, &g.name, "folder-symbolic", depth, own(g));
+        }
     }
-    if any(SearchOptions {
-        expires_before_unix: Some(soon()),
-        ..Default::default()
-    }) {
-        n = add(Place::Expiring, "Expiring", "x-office-calendar-symbolic", 0);
-    }
-    titles.push((n, "GROUPS"));
+    titles.push((n, GROUPS));
     for g in &reader.groups {
-        n = add(Place::Group(g.id.clone()), &g.name, "folder-symbolic", g.depth);
+        let place = Place::Group(g.id.clone());
+        n = add(place, &g.name, "folder-symbolic", g.depth, g.entry_count as usize);
     }
     let tags: Vec<_> = reader
         .vault
@@ -1284,44 +1801,50 @@ fn fill(sidebar: &gtk::ListBox, reader: &Reader) -> Vec<Place> {
         .filter(|t| !fields::is_favorite(std::slice::from_ref(&t.name)))
         .collect();
     if !tags.is_empty() {
-        titles.push((n, "TAGS"));
+        titles.push((n, "Tags"));
     }
     for t in tags {
-        n = add(Place::Tag(t.name.clone()), &t.name, "user-bookmarks-symbolic", 0);
-    }
-    let bin = reader.all.iter().find(|g| g.is_recycle_bin);
-    if let Some(bin) = bin {
-        titles.push((n, ""));
+        let place = Place::Tag(t.name.clone());
         add(
-            Place::Bin(bin.id.clone()),
-            "Recycle Bin",
-            "user-trash-symbolic",
+            place,
+            &t.name,
+            "user-bookmarks-symbolic",
             0,
+            t.entry_count as usize,
         );
-        for g in reader
-            .all
-            .iter()
-            .filter(|g| g.in_recycle_bin && !g.is_recycle_bin)
-        {
-            let depth = g.depth.saturating_sub(bin.depth);
-            add(Place::Bin(g.id.clone()), &g.name, "folder-symbolic", depth);
-        }
     }
     sidebar.set_header_func(move |row, _| {
         let title = titles.iter().find(|t| t.0 as i32 == row.index()).map(|t| t.1);
         if let (Some(title), None) = (title, row.header()) {
-            let head = label(title, "eyebrow");
-            pad(&head, 8);
-            head.set_margin_start(14);
-            row.set_header(Some(&head));
+            let part = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            part.add_css_class("part");
+            let name = label(title, "section");
+            name.set_hexpand(true);
+            part.append(&name);
+            if title == GROUPS && !recovery {
+                let new = look::icon_button("list-add-symbolic", "New group");
+                new.set_action_name(Some("win.group"));
+                part.append(&new);
+            }
+            row.set_header(Some(&part));
         }
     });
     sidebar.select_row(sidebar.row_at_index(0).as_ref());
-    places
+    (places, names)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_good_news_goes_away_by_itself() {
+        let copied = super::look::copied("Password", 30);
+        assert!(super::passing(&copied) && super::is_copy(&copied));
+        assert!(super::passing("Saved and verified"));
+        for text in [super::saving::LOST, super::saving::DRAFT, super::saving::ENCRYPT] {
+            assert!(!super::passing(text) && !super::is_copy(text));
+        }
+    }
+
     use super::*;
     use crate::reader::tests::{FAST, OTP, fixture};
 
@@ -1471,7 +1994,7 @@ mod tests {
         ui.recover();
         let pending = || {
             find::<gtk::Button>(win.upcast_ref(), &|b| {
-                b.label().is_some_and(|l| l.contains("Pending edit"))
+                find::<gtk::Label>(b.upcast_ref(), &|l| l.text().contains("Pending edit")).is_some()
             })
         };
         until(|| pending().is_some());
@@ -1720,7 +2243,9 @@ mod tests {
         lib.tick();
         assert!(lib.otp.parent().is_some() && !lib.otp.text().is_empty());
         click("Copy one-time code")?;
-        assert!(read().is_some_and(|s| s == lib.otp.text()));
+        // Shown in groups, copied without them.
+        assert!(lib.otp.text().contains(' '));
+        assert!(read().is_some_and(|s| s == lib.otp.text().replace(' ', "")));
         ui.last_event.set(Instant::now() - Duration::from_secs(300));
         until(|| ui.library.borrow().is_none());
         assert!(lib.reader.vault.is_locked() && lib.otp.text().is_empty());
@@ -1779,7 +2304,7 @@ mod tests {
         submit("")?;
         until(|| ui.pending.borrow().is_none());
         let key_lib = ui.library.borrow().clone().ok_or("key-only unlock failed")?;
-        key_lib.copy("temporary");
+        key_lib.copy("Something", "temporary");
         assert!(cb.is_local());
         win.close();
         assert!(key_lib.reader.vault.is_locked() && cb.content().is_none());

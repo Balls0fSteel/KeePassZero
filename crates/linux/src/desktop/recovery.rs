@@ -14,20 +14,16 @@ impl Desktop {
             .as_ref()
             .map(|l| l.reader.source.digest.clone());
         self.clear();
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
-        pad(&page, 20);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        bar.append(&action_button("Back", "win.lock"));
-        bar.append(&label("Recover a database", "title-1"));
-        bar.append(&action_button("Refresh", "win.recover"));
-        page.append(&bar);
-        page.append(&label(
-            "Unlock a copy to inspect it. Save a Copy creates a new file.",
-            "dim-label",
-        ));
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        page.append(&scroll(&list));
-        win.set_child(Some(&page));
+        let back = look::icon_button("go-previous-symbolic", "Back");
+        back.set_action_name(Some("win.lock"));
+        let refresh = look::icon_button("view-refresh-symbolic", "Refresh");
+        refresh.set_action_name(Some("win.recover"));
+        win.set_title(Some("Recover a Backup"));
+        self.fill_header(None, &[back.upcast_ref()], &[refresh.upcast_ref()]);
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        pad(&list, 24);
+        look::clamp(&list, 620);
+        win.set_child(Some(&scroll(&list)));
         let weak = Rc::downgrade(self);
         let root = self.root.clone();
         let job = gio::spawn_blocking(move || saving::copies(&root));
@@ -37,11 +33,21 @@ impl Desktop {
                 return;
             };
             if items.is_empty() {
-                list.append(&label("No encrypted copies yet.", "heading"));
+                list.append(&look::empty(
+                    "document-open-recent-symbolic",
+                    "No encrypted copies yet",
+                    "Every save keeps the file as it was before. Those copies are listed here.",
+                ));
+                return;
             }
+            let about = "These copies are encrypted. Unlock one with the password it had then, look at it, and use Save a Copy to get it back as a new file.";
+            let about = newdb::note(about);
+            about.set_max_width_chars(70);
+            list.append(&about);
+            let card = look::section(&list, "Newest first");
             for item in items {
                 let date = glib::DateTime::from_unix_local(item.modified)
-                    .and_then(|d| d.format("%Y-%m-%d  %H:%M:%S"))
+                    .and_then(|d| d.format("%Y-%m-%d %H:%M:%S"))
                     .unwrap_or_default();
                 let kind = if item.pending {
                     "Pending edit"
@@ -51,14 +57,27 @@ impl Desktop {
                     "Backup"
                 };
                 let id = if current.as_ref() == Some(&item.database) {
-                    "Current database"
+                    "Current database".to_owned()
                 } else {
-                    item.database.get(..10).unwrap_or_default()
+                    format!("Database {}", item.database.get(..10).unwrap_or_default())
                 };
-                let button = gtk::Button::with_label(&format!(
-                    "{date}      {kind}      {id}      {} KiB",
-                    item.size.div_ceil(1024)
-                ));
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                row.append(&gtk::Image::from_icon_name(if item.pending {
+                    "document-edit-symbolic"
+                } else {
+                    "document-open-recent-symbolic"
+                }));
+                let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
+                text.set_hexpand(true);
+                let name = label(&date, "heading");
+                name.add_css_class("numeric");
+                text.append(&name);
+                text.append(&label(&id, "caption"));
+                row.append(&text);
+                let size = item.size.div_ceil(1024);
+                row.append(&label(&format!("{kind} · {size} KiB"), "caption"));
+                let button = gtk::Button::builder().child(&row).build();
+                button.add_css_class("row");
                 let weak = weak.clone();
                 button.connect_clicked(move |b| {
                     let Some(ui) = weak.upgrade() else { return };
@@ -69,7 +88,7 @@ impl Desktop {
                     ui.key.take();
                     ui.lock();
                 });
-                list.append(&button);
+                card.append(&button);
             }
         });
     }

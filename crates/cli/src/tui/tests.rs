@@ -44,6 +44,24 @@ fn encryption_failure_drops_the_editor_and_locks_the_vault() -> Result<(), &'sta
 }
 
 #[test]
+fn a_terminal_without_colours_still_shows_the_choice() {
+    let mut a = App::new(PathBuf::new(), "demo.kdbx", "");
+    for page in [Page::Login, Page::Help, Page::Recovery] {
+        a.page = page;
+        for (w, h) in [(28, 9), (80, 24), (120, 40)] {
+            let frame = view::draw_with(&a, w, h, true);
+            for style in frame.split("\x1b[0;").skip(1) {
+                let style = style.split('m').next().unwrap_or_default();
+                // Bold, faint, underlined and reversed, and nothing with a colour.
+                assert!(style.split(';').all(|s| ["0", "1", "2", "4", "7"].contains(&s)));
+            }
+        }
+    }
+    // Every line of the help page can be reached.
+    assert!(view::help_length(28) > view::help_length(80) && view::help_length(80) > view::help_length(120));
+}
+
+#[test]
 fn rendering_masks_input_and_replaces_terminal_controls() {
     let mut a = App::new(PathBuf::new(), "x\x1b]52;bad\x07\u{202e}", "key");
     a.input(None, Some("not-for-display"));

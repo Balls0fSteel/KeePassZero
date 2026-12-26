@@ -27,8 +27,8 @@ checks in both the AppImage and the static terminal editor.
       Then replace the password. Reopen after every save in KeePassZero and
       an independent KeePass reader. Compare the changed fields, history,
       protected custom fields, attachments, tags, references and one-time codes.
-- [ ] Try an explicit **Clear existing value** and check it persists. Try
-      **Discard** after a different change and verify nothing was written.
+- [ ] Try an explicit **Remove the password** and check it persists. Try
+      **Cancel** and **Discard** after a different change and verify nothing was written.
       Create a subgroup, rename it with **F2**, add an entry with **Ctrl+N**
       and check the parent. Cancel a deletion, then confirm one. Check the
       recycle bin in a second reader when it is enabled.
@@ -41,8 +41,8 @@ checks in both the AppImage and the static terminal editor.
       existing disposable filename. Even after any system overwrite prompt
       the existing file must remain untouched. Pick a fresh name, open it in a
       second reader and compare with the baseline. Verify the source is unchanged.
-- [ ] Make an unsaved change and close the editor with its title-bar close
-      button. Repeat with **Ctrl+L**, idle lock and quitting the main window.
+- [ ] Make an unsaved change and close the editor with **Cancel** and **Keep a
+      Draft**. Repeat with **Alt+F4**, **Ctrl+L**, idle lock and quitting the main window.
       Reopen **Recover**, refresh if necessary and inspect each pending draft.
       The original should be unchanged. Multiple editors produce separate
       drafts. Verify ordinary backup rotation leaves pending drafts alone.

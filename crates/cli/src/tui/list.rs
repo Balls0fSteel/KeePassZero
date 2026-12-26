@@ -95,8 +95,10 @@ impl App {
                     .into_iter()
                     .map(|f| {
                         let text = match &f.value {
-                            Some(value) if !f.sensitive => format!("{}: {value}", f.name),
-                            _ => format!("{}: ********", f.name),
+                            Some(value) if !f.sensitive => {
+                                format!("{}: {value}", super::view::spoken(&f.name))
+                            }
+                            _ => format!("{}: ********", super::view::spoken(&f.name)),
                         };
                         Item::new(&f.name, text)
                     })

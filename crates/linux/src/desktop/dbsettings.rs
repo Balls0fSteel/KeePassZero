@@ -1,5 +1,5 @@
 //! Database settings: name, recycle bin, history limits, cipher and key derivation.
-use super::newdb::{BUSY, input, named, note, say};
+use super::newdb::{BUSY, heading, input, named, note, say};
 use super::*;
 use crate::saving::Change;
 use kpz_ffi::KdfSettings;
@@ -31,10 +31,11 @@ impl Form {
     fn new(form: &gtk::Box, current: Current) -> Rc<Self> {
         let s = &current.settings;
         let numbers = kdf_text(&current.kdf);
-        form.append(&note("Changes are saved at once. Blank limits mean no limit."));
+        form.append(&label("Database", "section"));
         let name = input(form, "Database name", &s.name);
         let description = input(form, "Description", &s.description);
         let user_name = input(form, "Default username for new entries", &s.default_user_name);
+        heading(form, "Recycle bin and history");
         let recycle_bin = gtk::CheckButton::with_label("Move deleted entries to the recycle bin");
         recycle_bin.set_active(s.recycle_bin_enabled);
         form.append(&recycle_bin);
@@ -46,6 +47,8 @@ impl Form {
         let history_items = input(form, "Versions kept per entry", &items);
         let size = history_size_text(s.history_max_size);
         let history_size = input(form, "History size per entry (MiB)", &size);
+        form.append(&note("Leave a limit blank for no limit."));
+        heading(form, "Encryption");
         let cipher = gtk::DropDown::from_strings(&CIPHER_NAMES);
         cipher.set_selected(cipher_index(current.cipher) as u32);
         named(form, "Encryption cipher", &cipher);

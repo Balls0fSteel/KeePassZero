@@ -36,6 +36,7 @@ use std::process::ExitCode;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, RecvTimeoutError},
 };
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -150,6 +151,7 @@ fn interact(app: &mut App) -> io::Result<()> {
     }
     flag::register(SIGTSTP, suspend.clone())?;
     let mut terminal = Terminal::enter()?;
+    let events = read_events();
     let mut dirty = true;
     let mut too_small = false;
     let mut frame = Instant::now();
@@ -208,10 +210,12 @@ fn interact(app: &mut App) -> io::Result<()> {
             dirty = false;
             frame = Instant::now();
         }
-        if !event::poll(Duration::from_millis(100))? {
-            continue;
-        }
-        match event::read()? {
+        let event = match events.recv_timeout(Duration::from_millis(100)) {
+            Ok(event) => event?,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::UnexpectedEof.into()),
+        };
+        match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if ctrl(key, 'c') {
                     break;
@@ -245,6 +249,22 @@ fn interact(app: &mut App) -> io::Result<()> {
         dirty = true;
     }
     Ok(())
+}
+
+/// Keys and pastes, read by a thread of their own. When the terminal is closed, crossterm
+/// never comes back from reading it. The loop must still see the signal, lock and end.
+fn read_events() -> Receiver<io::Result<Event>> {
+    let (send, events) = mpsc::sync_channel(16);
+    std::thread::spawn(move || {
+        loop {
+            let event = event::read();
+            let failed = event.is_err();
+            if send.send(event).is_err() || failed {
+                return;
+            }
+        }
+    });
+    events
 }
 
 fn ctrl(k: KeyEvent, ch: char) -> bool {
@@ -1151,7 +1171,8 @@ impl App {
             }
             Help => match k.code {
                 Up | Down | PageUp | PageDown | Home | End | Char('j' | 'k') => {
-                    navigate(k.code, &mut self.scroll, view::HELP.len());
+                    let width = terminal::size().map_or(80, |s| usize::from(s.0));
+                    navigate(k.code, &mut self.scroll, view::help_length(width));
                 }
                 _ => self.page = self.back,
             },

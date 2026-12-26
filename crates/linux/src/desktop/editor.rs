@@ -1,10 +1,12 @@
 use super::*;
 use crate::saving::{Change, Write};
-use kpz_ffi::desktop::{FIELDS, fields, groups, passgen as strength};
+use kpz_ffi::desktop::{fields, groups, passgen as strength};
 use kpz_ffi::{EntryDetail, EntryEdit, FieldInfo, SecretString, Vault};
 use passgen::{inner, message, show_button};
 use zeroize::Zeroizing;
 
+/// The fields every entry has, in the order people fill them in.
+const ORDER: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
 /// What still fits a single-line box, which cuts longer texts.
 const LINE_LIMIT: usize = 60000;
 
@@ -31,6 +33,7 @@ fn lines(text: &str) -> (gtk::ScrolledWindow, gtk::TextBuffer) {
     buffer.set_text(text);
     let pane = scroll(&view);
     pane.set_min_content_height(100);
+    pane.add_css_class("field");
     (pane, buffer)
 }
 
@@ -54,16 +57,20 @@ impl Field {
             "URL" => "Website",
             name => name,
         };
-        let caption = label(title, "heading");
-        form.append(&caption);
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+        let caption = label(title, "field-name");
+        part.append(&caption);
+        form.append(&part);
+        let form = &part;
         let mut generate = None;
         let input = if secret {
             let entry = gtk::PasswordEntry::new();
             entry.set_placeholder_text(Some(if existing {
-                "Leave blank to keep the current value"
+                "Leave blank to keep the password"
             } else {
-                "Enter a value"
+                ""
             }));
+            caption.set_mnemonic_widget(Some(&entry));
             entry.set_hexpand(true);
             let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             line.append(&entry);
@@ -74,7 +81,7 @@ impl Field {
                 generate = Some(button);
             }
             form.append(&line);
-            let clear = gtk::CheckButton::with_label("Clear existing value");
+            let clear = gtk::CheckButton::with_label("Remove the password");
             clear.set_visible(existing);
             let weak = entry.downgrade();
             clear.connect_toggled(move |c| {
@@ -89,12 +96,14 @@ impl Field {
             Input::Secret(entry, clear)
         } else if name == "Notes" || needs_lines(&original) {
             let (pane, buffer) = lines(&original);
+            caption.set_mnemonic_widget(pane.child().as_ref());
             form.append(&pane);
             Input::Notes(buffer)
         } else {
             let entry = gtk::Entry::new();
             entry.set_enable_undo(false);
             entry.set_text(&original);
+            caption.set_mnemonic_widget(Some(&entry));
             form.append(&entry);
             Input::Plain(entry)
         };
@@ -130,32 +139,32 @@ impl Field {
 }
 
 /// The line under the password box: how strong what is typed is.
-fn rate(entry: &gtk::PasswordEntry, clear: &gtk::CheckButton, existing: bool) -> gtk::Label {
-    let text = message("dim-label");
+fn rate(entry: &gtk::PasswordEntry, clear: &gtk::CheckButton, existing: bool) -> gtk::Box {
+    let line = look::Strength::new();
+    let root = line.root.clone();
     let show = {
-        let (entry, clear, text) = (entry.downgrade(), clear.downgrade(), text.downgrade());
+        let (entry, clear) = (entry.downgrade(), clear.downgrade());
         move || {
-            let (Some(entry), Some(clear), Some(text)) = (entry.upgrade(), clear.upgrade(), text.upgrade())
-            else {
+            let (Some(entry), Some(clear)) = (entry.upgrade(), clear.upgrade()) else {
                 return;
             };
             let typed = entry.text();
-            text.set_text(&if clear.is_active() {
-                "Saving removes the password.".to_owned()
+            if clear.is_active() {
+                line.say("Saving removes the password.");
             } else if typed.is_empty() {
-                strength::empty_text(existing).to_owned()
+                // The box itself says that a blank one keeps the password.
+                line.say(if existing { "" } else { strength::empty_text(false) });
             } else {
-                strength::strength_text(&kpz_ffi::estimate_strength(SecretBytes::new(
-                    typed.as_bytes().to_vec(),
-                )))
-            });
+                let typed = SecretBytes::new(typed.as_bytes().to_vec());
+                line.rate(&kpz_ffi::estimate_strength(typed));
+            }
         }
     };
     show();
     let again = show.clone();
     entry.connect_changed(move |_| again());
     clear.connect_toggled(move |_| show());
-    text
+    root
 }
 
 /// The local calendar day of a time.
@@ -188,7 +197,7 @@ struct Expiry {
 
 impl Expiry {
     fn new(form: &gtk::Box, stored: Option<i64>) -> Self {
-        form.append(&label("Expiry", "heading"));
+        form.append(&label("Expiry", "field-name"));
         let shown = stored.and_then(|t| Some((t, day(&glib::DateTime::from_unix_local(t).ok()?))));
         let fixed = stored.is_some() && shown.is_none();
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -238,6 +247,7 @@ impl Expiry {
             .icon_name("x-office-calendar-symbolic")
             .popover(&popover)
             .build();
+        button.add_css_class("flat");
         button.set_tooltip_text(Some("Choose a day"));
         button.set_create_popup_func(move |_| {
             if let (Some(calendar), Some(date)) = (weak.upgrade(), text.upgrade())
@@ -335,8 +345,7 @@ impl Row {
         let protect = gtk::CheckButton::with_label("Protected");
         protect.set_active(protected);
         protect.set_tooltip_text(Some("Hide the value like a password"));
-        let remove = gtk::Button::from_icon_name("user-trash-symbolic");
-        remove.set_tooltip_text(Some("Remove field"));
+        let remove = look::icon_button("user-trash-symbolic", "Remove field");
         top.append(&name);
         top.append(&protect);
         top.append(&remove);
@@ -345,7 +354,7 @@ impl Row {
         let line = gtk::PasswordEntry::new();
         line.set_hexpand(true);
         line.set_placeholder_text(Some(if hidden {
-            "Leave blank to keep the current value"
+            "Leave blank to keep the value"
         } else {
             "Value"
         }));
@@ -438,6 +447,10 @@ impl Row {
     }
 }
 
+fn starred(tag: &String) -> bool {
+    fields::is_favorite(std::slice::from_ref(tag))
+}
+
 fn reveal(vault: &Vault, id: &str, name: &str) -> Option<Zeroizing<String>> {
     let bytes = Zeroizing::new(vault.reveal(id.into(), name.into()).ok()?);
     std::str::from_utf8(&bytes)
@@ -462,19 +475,24 @@ struct Extra {
 
 impl Extra {
     fn new(form: &gtk::Box, entry: Option<&EntryDetail>) -> Self {
-        form.append(&label("Tags", "heading"));
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+        let caption = label("Tags", "field-name");
+        part.append(&caption);
+        form.append(&part);
         let stored_tags = entry.map(|e| e.tags.clone()).unwrap_or_default();
-        let tags = gtk::Entry::builder()
-            .placeholder_text("Separate tags with commas")
-            .build();
+        // The star is a tag in the file. Here it has its own button and is no text to edit.
+        let shown: Vec<_> = stored_tags.iter().filter(|t| !starred(t)).cloned().collect();
+        let tags = gtk::Entry::builder().placeholder_text("work, travel").build();
         tags.set_enable_undo(false);
-        tags.set_text(&fields::tags_text(&stored_tags));
-        form.append(&tags);
+        tags.set_text(&fields::tags_text(&shown));
+        caption.set_mnemonic_widget(Some(&tags));
+        part.append(&tags);
+        part.append(&label("Separate tags with commas or semicolons.", "caption"));
         let more = gtk::Box::new(gtk::Orientation::Vertical, 8);
         more.set_margin_top(8);
         let expires = entry.and_then(|e| e.expires_at);
         let expiry = Expiry::new(&more, expires);
-        more.append(&label("Custom fields", "heading"));
+        more.append(&label("Custom fields", "field-name"));
         let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
         more.append(&list);
         let add = gtk::Button::with_label("Add Field");
@@ -518,7 +536,12 @@ impl Extra {
         let tags = if tags == self.shown_tags {
             Ok(None)
         } else {
-            fields::tag_edit(&self.stored_tags, &tags)
+            let star = self.stored_tags.iter().filter(|t| starred(t));
+            let all: Vec<&str> = [tags.as_str()]
+                .into_iter()
+                .chain(star.map(String::as_str))
+                .collect();
+            fields::tag_edit(&self.stored_tags, &all.join(";"))
         };
         for edit in [tags, self.expiry.edit()] {
             match edit {
@@ -750,7 +773,7 @@ impl Editor {
     fn submit(self: &Rc<Self>, ui: &Rc<Desktop>, delete: bool) {
         if self.stale.get() {
             self.status
-                .set_text("This entry changed. Close to keep a draft, then reopen.");
+                .set_text("This entry changed elsewhere. Cancel, keep a draft, then open it again.");
             return;
         }
         if ui.busy.get() {
@@ -833,17 +856,32 @@ impl Desktop {
             Target::Group(_) => ("Rename Group", true),
             Target::NewGroup(_) => ("New Group", true),
         };
+        let height = look::fit(Some(&parent), if group { 200 } else { 700 });
         let win = gtk::Window::builder()
             .title(title)
             .transient_for(&parent)
-            .default_width(490)
-            .default_height(if group { 320 } else { 680 })
+            .default_width(500)
+            .default_height(height)
             .build();
+        win.add_css_class("kpz");
         win.set_application(parent.application().as_ref());
         self.track_activity(&win);
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        pad(&form, 18);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        pad(&form, 20);
+        if kpz_ffi::kdf_settings_weakness(info.kdf).is_some() {
+            let weak = label("Weak key derivation settings. Saving preserves them.", "warning");
+            weak.set_wrap(true);
+            form.append(&weak);
+        }
+        let upgrade = info.needs_upgrade.then(|| {
+            let check = gtk::CheckButton::with_label("Upgrade this database from KDBX 3.1 to 4.1 on save");
+            if info.missing_header_hash {
+                form.append(&label("The old header could not be authenticated.", "warning"));
+            }
+            form.append(&check);
+            check
+        });
         let mut fields = Vec::new();
         let mut extra = None;
         if group {
@@ -874,7 +912,7 @@ impl Desktop {
                 location.set_ellipsize(gtk::pango::EllipsizeMode::Start);
                 form.append(&location);
             }
-            for name in FIELDS {
+            for name in ORDER {
                 let field = entry
                     .as_ref()
                     .and_then(|e| e.fields.iter().find(|f| f.name == name));
@@ -896,42 +934,28 @@ impl Desktop {
             }
             extra = Some(Extra::new(&form, entry.as_ref()));
         }
-        if kpz_ffi::kdf_settings_weakness(info.kdf).is_some() {
-            let weak = label("Weak key derivation settings. Saving preserves them.", "warning");
-            weak.set_wrap(true);
-            form.append(&weak);
-        }
-        let upgrade = info.needs_upgrade.then(|| {
-            let check = gtk::CheckButton::with_label("Upgrade this database from KDBX 3.1 to 4.1 on save");
-            if info.missing_header_hash {
-                form.append(&label("The old header could not be authenticated.", "warning"));
-            }
-            form.append(&check);
-            check
-        });
         page.append(&scroll(&form));
-        let status = label(
-            "Closing keeps changed fields in Recover. Discard drops them.",
-            "dim-label",
-        );
-        status.set_margin_start(16);
-        status.set_wrap(true);
-        status.set_max_width_chars(52);
+        let remove = matches!(target, Target::Entry(_)).then(|| {
+            let button = gtk::Button::with_label("Delete Entry…");
+            button.add_css_class("destructive-action");
+            button.set_halign(gtk::Align::Start);
+            button.set_margin_top(10);
+            form.append(&button);
+            button
+        });
+        // Shown only when there is something to say, and always in sight then.
+        let status = message("body");
+        status.add_css_class("foot");
+        status.set_visible(false);
+        status.connect_label_notify(|l| l.set_visible(!l.text().is_empty()));
         page.append(&status);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        pad(&bar, 12);
-        let discard = gtk::Button::with_label("Discard");
-        bar.append(&discard);
-        let remove = gtk::Button::with_label("Delete…");
-        remove.set_visible(matches!(target, Target::Entry(_)));
-        bar.append(&remove);
-        let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        space.set_hexpand(true);
-        bar.append(&space);
+        let bar = gtk::HeaderBar::builder().show_title_buttons(false).build();
+        let cancel = gtk::Button::with_label("Cancel");
         let save = gtk::Button::with_label("Save");
         save.add_css_class("suggested-action");
-        bar.append(&save);
-        page.append(&bar);
+        bar.pack_start(&cancel);
+        bar.pack_end(&save);
+        win.set_titlebar(Some(&bar));
         win.set_child(Some(&page));
         let editor = Rc::new(Editor {
             win,
@@ -984,32 +1008,47 @@ impl Desktop {
             }
         });
         let get = resolve.clone();
-        discard.connect_clicked(move |_| {
+        cancel.connect_clicked(move |_| {
             if let Some((ui, e)) = get() {
-                ui.dismiss(&e, false);
+                ui.discard(&e);
             }
         });
+        // Last, so that Escape first closes an open list or calendar.
+        let escape = gtk::EventControllerKey::new();
         let get = resolve.clone();
-        remove.connect_clicked(move |_| {
-            let Some((ui, e)) = get() else { return };
-            let detail = e.delete_text(&ui);
-            let dialog = gtk::AlertDialog::builder()
-                .message("Delete this entry?")
-                .detail(detail)
-                .buttons(["Cancel", "Delete"])
-                .cancel_button(0)
-                .default_button(0)
-                .modal(true)
-                .build();
-            let get = get.clone();
-            dialog.choose(Some(&e.win), gio::Cancellable::NONE, move |choice| {
-                if matches!(choice, Ok(1))
-                    && let Some((ui, e)) = get()
-                {
-                    e.submit(&ui, true);
-                }
-            });
+        escape.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape
+                && let Some((ui, e)) = get()
+            {
+                ui.discard(&e);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
         });
+        editor.win.add_controller(escape);
+        let get = resolve.clone();
+        if let Some(remove) = remove {
+            remove.connect_clicked(move |_| {
+                let Some((ui, e)) = get() else { return };
+                let detail = e.delete_text(&ui);
+                let dialog = gtk::AlertDialog::builder()
+                    .message("Delete this entry?")
+                    .detail(detail)
+                    .buttons(["Cancel", "Delete"])
+                    .cancel_button(0)
+                    .default_button(0)
+                    .modal(true)
+                    .build();
+                let get = get.clone();
+                dialog.choose(Some(&e.win), gio::Cancellable::NONE, move |choice| {
+                    if matches!(choice, Ok(1))
+                        && let Some((ui, e)) = get()
+                    {
+                        e.submit(&ui, true);
+                    }
+                });
+            });
+        }
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let get = resolve.clone();
@@ -1039,6 +1078,39 @@ impl Desktop {
         });
         self.editors.borrow_mut().push(editor.clone());
         editor.win.present();
+    }
+
+    /// Close a form without saving. What was typed is lost, so that is asked first.
+    fn discard(self: &Rc<Self>, editor: &Rc<Editor>) {
+        if editor.saving.get() {
+            return;
+        }
+        let lib = self.library.borrow().clone();
+        let touched = lib.is_some_and(|lib| {
+            let (change, problem) = editor.change(&lib);
+            change.is_some() || problem.is_some()
+        });
+        if !touched {
+            self.dismiss(editor, false);
+            return;
+        }
+        let dialog = gtk::AlertDialog::builder()
+            .message("Discard the changes?")
+            .detail("What you typed is not saved. A draft goes to Recover, encrypted.")
+            .buttons(["Keep Editing", "Keep a Draft", "Discard"])
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let (ui, weak) = (Rc::downgrade(self), Rc::downgrade(editor));
+        dialog.choose(Some(&editor.win), gio::Cancellable::NONE, move |choice| {
+            if let Ok(choice @ (1 | 2)) = choice
+                && let (Some(ui), Some(editor)) = (ui.upgrade(), weak.upgrade())
+                && !editor.saving.get()
+            {
+                ui.dismiss(&editor, choice == 1);
+            }
+        });
     }
 
     fn dismiss(self: &Rc<Self>, editor: &Rc<Editor>, keep: bool) {
@@ -1144,7 +1216,11 @@ pub(super) mod tests {
         let entry = password(&e)?;
         let hint =
             |text: &str| find::<gtk::Label>(e.win.upcast_ref(), &|l| l.text().contains(text)).is_some();
-        assert!(hint(strength::empty_text(true)));
+        assert!(
+            entry
+                .placeholder_text()
+                .is_some_and(|t| t.contains("keep the password"))
+        );
         entry.set_text("abc");
         assert!(hint("Strength: very weak"));
         let show = find::<gtk::ToggleButton>(e.win.upcast_ref(), &|_| true).ok_or("no Show")?;
@@ -1153,6 +1229,11 @@ pub(super) mod tests {
         press(&e.win, "Generate…")?;
         press(&top(&ui)?, "Use Password")?;
         assert!(entry.text().chars().count() == 20 && hint("Strength: very strong"));
+
+        // Cancel asks before it drops what was typed.
+        press(&e.win, "Cancel")?;
+        assert!(ui.editors.borrow().len() == 1);
+        passgen::tests::answer(&e.win, "Keep Editing")?;
 
         // Tags, custom fields and expiry.
         extra.tags.set_text("work; New, work");
@@ -1249,6 +1330,19 @@ pub(super) mod tests {
 
         // The rare parts are there for a new entry, too.
         unlock(&ui)?;
+        // Cancel can keep a draft, too, and can drop everything.
+        for (answer, more) in [("Keep a Draft", 1), ("Discard", 0)] {
+            let drafts = || saving::copies(&s.root).map_or(0, |c| c.iter().filter(|c| c.pending).count());
+            let (count, before) = (drafts(), read(&s.db)?);
+            let e = open("new")?;
+            find::<gtk::Entry>(e.win.upcast_ref(), &|_| true)
+                .ok_or("no title")?
+                .set_text("made up");
+            press(&e.win, "Cancel")?;
+            passgen::tests::answer(&e.win, answer)?;
+            until(|| ui.editors.borrow().is_empty() && drafts() == count + more);
+            assert!(read(&s.db)?.source.identity == before.source.identity);
+        }
         let e = open("new")?;
         assert!(
             e.change(ui.library.borrow().as_ref().ok_or("locked")?)
@@ -1257,6 +1351,21 @@ pub(super) mod tests {
         );
         password(&e)?.set_text("new");
         save(&ui, &e)?;
+        // A favorite stays one when its other tags change, and the box does not show the tag.
+        ui.act("favorite");
+        until(|| !ui.busy.get());
+        let e = open("edit")?;
+        let id = e.entry_id().ok_or("no id")?.to_owned();
+        let extra = e.extra.as_ref().ok_or("no extra")?;
+        assert!(fields::is_favorite(&extra.stored_tags) && !extra.tags.text().contains("Favorite"));
+        extra.tags.set_text("home");
+        save(&ui, &e)?;
+        let tags = stored(&id)?.tags;
+        assert!(fields::is_favorite(&tags) && tags.contains(&"home".to_owned()));
+        // Nothing typed: Cancel just closes.
+        let e = open("edit")?;
+        press(&e.win, "Cancel")?;
+        assert!(ui.editors.borrow().is_empty());
         ui.window.upgrade().ok_or("no window")?.close();
         Ok(())
     }

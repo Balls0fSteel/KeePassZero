@@ -54,7 +54,7 @@ impl Setup {
     /// Check what is in the box and show the code it gives.
     fn read(&self) {
         let typed = Zeroizing::new(self.paste.text().to_string());
-        self.preview.set_text("");
+        self.preview.set_text("No code yet");
         self.note.set_text("");
         self.checked.take();
         if !typed.trim().is_empty() {
@@ -136,48 +136,53 @@ impl Desktop {
             .as_ref()
             .map(|l| l.reader.vault.entry(id.into()));
         let Some(Ok(entry)) = entry else { return };
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        pad(&page, 20);
-        let current = entry.has_otp.then(|| {
-            page.append(&label("Code now", "heading"));
+        let mut remover = None;
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        form.set_vexpand(true);
+        pad(&form, 20);
+        page.append(&form);
+        let code = |title: &str| {
             let text = message("body");
-            page.append(&text);
+            text.add_css_class("row");
+            text.add_css_class("numeric");
+            look::section(&form, title).append(&text);
             text
-        });
-        page.append(&label(
+        };
+        let current = entry.has_otp.then(|| code("Code now"));
+        let part = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        part.append(&label(
             if entry.has_otp {
                 "Replace it with"
             } else {
                 "Setup link or key"
             },
-            "heading",
+            "section",
         ));
-        let hint = message("dim-label");
-        hint.set_text(
-            "Paste the setup link (otpauth://) or the setup key that the website shows beside the QR code.",
-        );
-        page.append(&hint);
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let paste = gtk::PasswordEntry::new();
         paste.set_hexpand(true);
         line.append(&paste);
         line.append(&show_button(&paste, "the setup key"));
-        page.append(&line);
-        page.append(&label("New code, to compare before you save", "heading"));
-        let preview = message("body");
-        page.append(&preview);
+        part.append(&line);
+        let hint = message("caption");
+        hint.set_max_width_chars(52);
+        hint.set_text(
+            "Paste the setup link (otpauth://) or the setup key that the website shows beside the QR code.",
+        );
+        part.append(&hint);
+        form.append(&part);
+        let preview = code("New code, to compare before you save");
         let note = message("dim-label");
-        note.set_vexpand(true);
-        note.set_yalign(0.);
-        page.append(&note);
-        let remove = gtk::Button::with_label("Remove…");
-        remove.add_css_class("destructive-action");
-        remove.set_visible(entry.has_otp);
-        let cancel = gtk::Button::with_label("Cancel");
-        let save = gtk::Button::with_label(if entry.has_otp { "Replace…" } else { "Save" });
-        save.add_css_class("suggested-action");
-        page.append(&footer(&[&remove], &[&cancel, &save]));
-        let win = self.dialog("One-Time Code", (460, 360), &page);
+        form.append(&note);
+        if entry.has_otp {
+            let remove = gtk::Button::with_label("Remove…");
+            remove.add_css_class("destructive-action");
+            page.append(&footer(&remove, None));
+            remover = Some(remove);
+        }
+        let win = self.dialog("One-Time Code", (480, 440), &page);
+        let save = self.decide(&win, if entry.has_otp { "Replace…" } else { "Save" });
         let state = Rc::new(Setup {
             ui: Rc::downgrade(self),
             win: win.clone(),
@@ -206,13 +211,9 @@ impl Desktop {
         let act = on(|s| s.store());
         state.save.connect_clicked(move |_| act());
         let act = on(|s| s.remove());
-        remove.connect_clicked(move |_| act());
-        let act = on(|s| {
-            if let Some(ui) = s.ui.upgrade() {
-                ui.close_dialog(&s.win);
-            }
-        });
-        cancel.connect_clicked(move |_| act());
+        if let Some(remove) = remover {
+            remove.connect_clicked(move |_| act());
+        }
         let weak = Rc::downgrade(&state);
         glib::timeout_add_local(Duration::from_secs(1), move || match weak.upgrade() {
             Some(state) => {
