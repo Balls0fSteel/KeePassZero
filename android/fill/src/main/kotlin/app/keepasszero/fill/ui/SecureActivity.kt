@@ -26,7 +26,7 @@ abstract class SecureActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(true)
         enableEdgeToEdge()
         onBackPressedDispatcher.addCallback(this) { close() }
-        if (prepare()) setContent { FillTheme { Page() } }
+        if (prepare()) setContent { AppTheme { Page() } }
     }
 
     /** Reads the request. False when it was answered or refused, and no page is needed. */

@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -41,10 +42,10 @@ import app.keepasszero.core.Failure
 import app.keepasszero.core.UnlockInput
 import app.keepasszero.core.UnlockOutcome
 import app.keepasszero.fill.R
+import java.nio.CharBuffer
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.CharBuffer
 
 /**
  * Password, key file and quick unlock for one database. Quick unlock starts by itself once.
@@ -123,7 +124,7 @@ fun UnlockForm(
     }
 
     FormColumn(modifier) {
-        Text(database.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        Text(database.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         request?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         OutlinedSecureTextField(
             state = password,
@@ -133,8 +134,26 @@ fun UnlockForm(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
             onKeyboardAction = { withPassword() },
         )
+        if (busy) {
+            Busy(stringResource(R.string.fill_unlocking))
+            OutlinedButton({ services.sessions.cancelUnlock() }, Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.fill_stop))
+            }
+        } else {
+            Button({ withPassword() }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.fill_unlock)) }
+            if (quick) {
+                OutlinedButton({ withQuickUnlock() }, Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.fill_quick_unlock))
+                }
+            }
+        }
+        failure?.let { ErrorText(stringResource(unlockText(it))) }
+        // Quieter, and below: most databases have none.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(if (keyFile == null) R.string.fill_no_key_file else R.string.fill_key_file_set))
+            Text(
+                stringResource(if (keyFile == null) R.string.fill_no_key_file else R.string.fill_key_file_set),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+            )
             TextButton(
                 {
                     services.sessions.expectReturn()
@@ -144,20 +163,6 @@ fun UnlockForm(
             ) { Text(stringResource(R.string.fill_choose_key_file)) }
             if (keyFile != null) {
                 TextButton({ keyFile = null }, enabled = !busy) { Text(stringResource(R.string.fill_remove_key_file)) }
-            }
-        }
-        failure?.let { ErrorText(stringResource(unlockText(it))) }
-        if (busy) {
-            Busy(stringResource(R.string.fill_unlocking))
-            OutlinedButton({ services.sessions.cancelUnlock() }, Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.fill_stop))
-            }
-        } else {
-            Button({ withPassword() }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.fill_unlock)) }
-            if (quick) {
-                OutlinedButton({ withQuickUnlock() }, Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.fill_quick_unlock))
-                }
             }
         }
     }

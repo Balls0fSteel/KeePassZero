@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fill_row_title">#E6E1E5</color>
-    <color name="fill_row_detail">#CAC4D0</color>
+    <color name="fill_row_title">#DDE4E5</color>
+    <color name="fill_row_detail">#BEC8CA</color>
 </resources>

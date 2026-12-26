@@ -72,7 +72,7 @@ class EditTest {
         scrollAndTap(By.text(text(R.string.code_type)))
         find(field(R.string.code_link_or_key)).text = "gezd gnbv gy3t qojq"
         tap(R.string.add)
-        find(By.text(text(R.string.code_new)))
+        find(By.text(text(R.string.code_new)), Phone.LONG)
         scrollAndTap(By.text(text(R.string.add_field)))
         type(R.string.field_name, "Security PIN")
         type(R.string.field_value, "4711")
@@ -139,24 +139,77 @@ class EditTest {
         }
         open(file, "pw")
         openEntry("Mail")
-        press(R.string.more)
-        tap(R.string.favorite_add)
-        find(By.text("work, Favorite"))
+        press(R.string.favorite_add)
+        find(By.desc(text(R.string.favorite_remove)))
         waitSaved()
         inFile(file, "pw") { assertEquals(listOf("work", "Favorite"), it.titled("Mail").tags) }
+        // The star says it; among the tags it would be said twice.
+        find(By.text("work"))
+        assertFalse(has(By.textContains("Favorite"), 500))
         press(R.string.back)
         tap(R.string.favorites)
         find(By.res("entry").hasDescendant(By.text("Mail")))
-        assertFalse(has(By.res("entry").hasDescendant(By.text("Attic")), 1_000))
+        assertTrue(gone(By.res("entry").hasDescendant(By.text("Attic"))))
         openEntry("Mail")
-        press(R.string.more)
-        tap(R.string.favorite_remove)
-        assertTrue(gone(By.text("work, Favorite")))
+        press(R.string.favorite_remove)
+        find(By.desc(text(R.string.favorite_add)))
         waitSaved()
         inFile(file, "pw") { assertEquals(listOf("work"), it.titled("Mail").tags) }
         press(R.string.back)
-        find(By.text(text(R.string.empty_list)))
+        find(By.text(text(R.string.empty_favorites)))
         Unit
+    }
+
+    /** The form does not show the tag that makes a favorite, and must not lose it. */
+    @Test
+    fun aFavoriteStaysOneWhenItsTagsAreEdited() = with(phone) {
+        val file = simple { v, root -> v.addEntry(root, mapOf("Title" to "Mail"), EntryEdit.SetTags("work;Favorite")) }
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        find(By.res("edit_title"))
+        assertFalse(has(By.textContains("Favorite"), 500))
+        type(R.string.tags, "work, post")
+        tap(R.string.save)
+        find(By.res("entry_page"), Phone.LONG)
+        waitSaved()
+        inFile(file, "pw") { assertEquals(setOf("work", "post", "Favorite"), it.titled("Mail").tags.toSet()) }
+        find(By.desc(text(R.string.favorite_remove)))
+        Unit
+    }
+
+    /** What lies in groups is one tap away, once: an entry the page lists anyway is not said again. */
+    @Test
+    fun theFirstPageShowsFavoritesAndRecentChangesOfTheGroups() = with(phone) {
+        val file = simple { v, root ->
+            val group = v.apply(Command.AddGroup(root, "Home"), AT).createdId!!
+            v.addEntry(group, mapOf("Title" to "Router"), EntryEdit.SetTags("Favorite"))
+            v.addEntry(group, mapOf("Title" to "Heating"))
+            v.addEntry(root, mapOf("Title" to "Mail"), EntryEdit.SetTags("Favorite"))
+        }
+        open(file, "pw")
+        find(By.text(text(R.string.recently_changed)))
+        // A favorite is not among the recent changes too, and Mail has its line above.
+        for ((title, kind) in listOf("Router" to "shortcut", "Heating" to "shortcut", "Mail" to "entry")) {
+            find(By.res(kind).hasDescendant(By.text(title)))
+            assertEquals(title, 1, device.findObjects(By.text(title)).size)
+        }
+        tap(By.res("shortcut").hasDescendant(By.text("Router")))
+        find(By.res("entry_page"))
+        press(R.string.back)
+        tap(By.text("Home"))
+        find(By.res("entry").hasDescendant(By.text("Heating")))
+        assertTrue(gone(By.text(text(R.string.recently_changed))))
+    }
+
+    @Test
+    fun aSaveIsSaidForAMomentAndThenThePageIsQuiet() = with(phone) {
+        open(simple(), "pw")
+        openEntry("Mail")
+        assertFalse(has(By.textContains(text(R.string.saved)), 500))
+        press(R.string.favorite_add)
+        find(By.textContains(text(R.string.saved)), Phone.LONG)
+        assertTrue(device.wait(Until.gone(By.textContains(text(R.string.saved))), 8_000) == true)
     }
 
     @Test
@@ -368,18 +421,17 @@ class EditTest {
     fun databaseSettingsAndTheMasterPasswordChange() = with(phone) {
         val file = simple()
         open(file, "pw")
-        press(R.string.more)
-        tap(R.string.database_settings)
+        databaseMenu(R.string.database_settings)
         find(By.text(text(R.string.name)))
         type(R.string.default_user_name, "ann@example.com")
         type(R.string.history_items, "4")
         scrollTo(By.text(text(R.string.kdf)))
         type(R.string.kdf_memory, "2")
-        find(By.text(text(R.string.kdf_low_memory)))
+        scrollTo(By.text(text(R.string.kdf_low_memory)))
         scrollAndTap(By.text(text(R.string.cipher)))
         tap(By.text("AES-256"))
         tap(R.string.save)
-        find(By.res("entries"), Phone.LONG)
+        find(By.text(text(R.string.merge_file)), Phone.LONG)
         waitSaved()
         inFile(file, "pw") {
             assertEquals("ann@example.com", it.databaseSettings().defaultUserName)
@@ -387,8 +439,6 @@ class EditTest {
             assertEquals(CipherKind.AES256, it.info().cipher)
             assertEquals(2uL shl 20, (it.info().kdf as KdfSettings.Argon2id).memory)
         }
-        press(R.string.more)
-        tap(R.string.database_settings)
         scrollAndTap(By.text(text(R.string.change_key)))
         type(R.string.new_master_password, "better one")
         type(R.string.repeat_password, "better one")
@@ -405,9 +455,7 @@ class EditTest {
         val before = file.readBytes()
         open(file, "pw")
         file.delete()
-        press(R.string.more)
-        tap(R.string.database_settings)
-        scrollAndTap(By.text(text(R.string.change_key)))
+        databaseMenu(R.string.change_key)
         type(R.string.new_master_password, "better one")
         type(R.string.repeat_password, "better one")
         tap(button(R.string.change_key))
@@ -426,9 +474,7 @@ class EditTest {
         val old = InstrumentationRegistry.getInstrumentation().context.assets.open("k3_aeskdf6000_salsa20_pw.kdbx").use { it.readBytes() }
         val file = file("Old.kdbx").apply { writeBytes(old) }
         open(file, "demopass")
-        press(R.string.more)
-        tap(R.string.database_settings)
-        scrollAndTap(By.text(text(R.string.change_key)))
+        databaseMenu(R.string.change_key)
         type(R.string.new_master_password, "better one")
         type(R.string.repeat_password, "better one")
         tap(button(R.string.change_key))
@@ -506,8 +552,7 @@ class EditTest {
     fun aBackupCanBeSavedAsAFile() = with(phone) {
         val file = simple()
         open(file, "pw")
-        press(R.string.more)
-        tap(R.string.backups)
+        databaseMenu(R.string.backups)
         tap(By.res("backup"))
         tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
         find(By.text(text(R.string.file_saved)), Phone.LONG)

@@ -36,9 +36,7 @@ class KeyFileTest {
 
     private fun toChangeKey(file: File) = with(phone) {
         open(file, "pw")
-        press(R.string.more)
-        scrollAndTap(By.text(text(R.string.database_settings)))
-        scrollAndTap(By.text(text(R.string.change_key)))
+        databaseMenu(R.string.change_key)
         find(field(R.string.new_master_password))
     }
 
@@ -94,9 +92,7 @@ class KeyFileTest {
         unlock("better one")
         find(By.res("entries"), Phone.LONG)
         assertEquals(null, Core.recents.items.value.first().keyFile)
-        press(R.string.more)
-        scrollAndTap(By.text(text(R.string.database_settings)))
-        scrollAndTap(By.text(text(R.string.change_key)))
+        databaseMenu(R.string.change_key)
         find(By.text(key.name))
         Unit
     }
@@ -272,9 +268,7 @@ class KeyFileTest {
         find(By.text(text(R.string.empty_database)), Phone.LONG)
         waitSaved()
         assertEquals(null, Core.recents.items.value.first().keyFile)
-        press(R.string.more)
-        scrollAndTap(By.text(text(R.string.database_settings)))
-        scrollAndTap(By.text(text(R.string.change_key)))
+        databaseMenu(R.string.change_key)
         type(R.string.new_master_password, "better one")
         type(R.string.repeat_password, "better one")
         scrollAndTap(button(R.string.change_key))

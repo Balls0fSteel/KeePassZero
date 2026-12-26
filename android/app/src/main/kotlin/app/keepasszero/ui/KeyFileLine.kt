@@ -3,6 +3,7 @@ package app.keepasszero.ui
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.ffi.VaultException
@@ -100,12 +102,16 @@ fun KeyFileForm(app: AppModel, choice: KeyFileChoice, newName: String, enabled: 
     var asks by remember { mutableStateOf(false) }
     val place = rememberNewFile(app) { choice.make(context.applicationContext, it) }
     val free = enabled && !choice.working
-    KeyFileLine(app, choice.file, free) { choice.choose(it) }
+    Panel(modifier = Modifier.padding(top = 8.dp)) {
+        row { KeyFileLine(app, choice.file, free) { choice.choose(it) } }
+        if (!choice.isNew) row {
+            Line(
+                stringResource(R.string.key_file_new), Modifier.clickable(free) { asks = true },
+                stringResource(if (choice.working) R.string.key_file_saving else R.string.key_file_new_hint), icon = R.drawable.ic_add,
+            )
+        }
+    }
     if (choice.isNew) Warning(stringResource(R.string.key_file_made))
-    else Line(
-        stringResource(R.string.key_file_new), Modifier.clickable(free) { asks = true },
-        stringResource(if (choice.working) R.string.key_file_saving else R.string.key_file_new_hint), icon = R.drawable.ic_add,
-    )
     if (asks) ConfirmDialog(
         stringResource(R.string.key_file_new_title), stringResource(R.string.key_file_new_text),
         stringResource(R.string.choose_place), { asks = false },

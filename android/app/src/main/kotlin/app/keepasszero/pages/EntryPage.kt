@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.VaultPage
@@ -19,6 +20,8 @@ import app.keepasszero.ffi.OtpCode
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.writeFile
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -40,6 +43,11 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
     val shown = mutableStateMapOf<String, String>()
     var code by mutableStateOf<OtpCode?>(null)
         private set
+
+    /** The field whose value was just copied: its row says so for a moment. */
+    var copied by mutableStateOf<String?>(null)
+        private set
+    private var copiedTimer: Job? = null
 
     /** The attachment the user is choosing a place for. */
     var exporting: String? = null
@@ -88,14 +96,20 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
     }
 
     /** References resolved. */
-    fun copy(field: String, label: String) = copy(label) { it.resolve(id, field) }
+    fun copy(field: String, label: String) = copy(field, label) { it.resolve(id, field) }
 
-    fun copyCode(label: String) = copy(label) { vault -> vault.totp(id, now())?.code?.encodeToByteArray() ?: ByteArray(0) }
+    fun copyCode(label: String) = copy(CODE, label) { vault -> vault.totp(id, now())?.code?.encodeToByteArray() ?: ByteArray(0) }
 
-    private fun copy(label: String, value: (Vault) -> ByteArray) {
+    private fun copy(field: String, label: String, value: (Vault) -> ByteArray) {
         scope.launch {
             val bytes = read(value) ?: return@launch
-            app.copy(bytes, label)
+            app.copy(bytes, label, says = false)
+            copied = field
+            copiedTimer?.cancel()
+            copiedTimer = launch {
+                delay(COPIED_SHOWN_MS)
+                copied = null
+            }
         }
     }
 
@@ -163,4 +177,10 @@ class EntryPage(app: AppModel, session: Session, val id: String) : VaultPage(app
 
     @Composable
     override fun Content() = EntryScreen(this)
+
+    companion object {
+        /** Stands for the one-time code in [copied]. */
+        const val CODE = "code"
+        private const val COPIED_SHOWN_MS = 4_000L
+    }
 }

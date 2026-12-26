@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.lifecycle.viewModelScope
 import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.VaultPage
@@ -27,7 +28,6 @@ import app.keepasszero.ui.Words
 import app.keepasszero.ui.mergeWords
 import app.keepasszero.ui.words
 import app.keepasszero.ui.writeFile
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -54,6 +54,9 @@ class Listing(
     val group: GroupInfo?,
     val groups: List<GroupInfo>,
     val entries: List<EntrySummary>,
+    /** For the first page of a database: what is wanted most, from every group. */
+    val favorites: List<EntrySummary>,
+    val recent: List<EntrySummary>,
     val tree: List<GroupInfo>,
     val tags: List<TagInfo>,
     val undo: UndoState,
@@ -119,6 +122,10 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
         var entries = vault.entries(text, options)
         // The core finds one spelling of a tag at a time.
         if (place == Place.Favorites && text.isEmpty()) entries = entries.filter { it.isFavorite }
+        // What the list shows already is not repeated below it.
+        val elsewhere = if (place != Place.Root || text.isNotEmpty()) emptyList()
+        else vault.entries("", SearchOptions()).filter { it.groupId != info.rootGroupId }
+        val favorites = elsewhere.filter { it.isFavorite }.inOrder(newestFirst = false).take(MAX_FAVORITES)
         return Listing(
             query = text,
             group = group,
@@ -126,6 +133,8 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
             else tree.filter { it.parentId == group.id }.sortedBy { it.isRecycleBin },
             // The file's order means little on a phone.
             entries = entries.inOrder(newestFirst),
+            favorites = favorites,
+            recent = elsewhere.filter { it.id !in favorites.map { one -> one.id } }.inOrder(newestFirst = true).take(MAX_RECENT),
             tree = tree,
             tags = if (place == Place.Root) vault.tags().filterNot { isFavoriteTag(it.name) } else emptyList(),
             undo = vault.undoState(),
@@ -216,6 +225,8 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
     override fun Content() = BrowseScreen(this)
 
     private companion object {
+        const val MAX_FAVORITES = 6
+        const val MAX_RECENT = 5
         const val EXPIRING_SECONDS = 30 * 86_400L
     }
 }

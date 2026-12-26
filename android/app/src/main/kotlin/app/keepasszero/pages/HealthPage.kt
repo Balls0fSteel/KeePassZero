@@ -5,14 +5,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,15 +40,18 @@ import app.keepasszero.ffi.HealthItem
 import app.keepasszero.ffi.HealthReport
 import app.keepasszero.ffi.PasswordExpiry
 import app.keepasszero.ui.EntryIcon
+import app.keepasszero.ui.Glyph
 import app.keepasszero.ui.Hint
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.MenuLine
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.SaveLine
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.dateTime
+import app.keepasszero.ui.panel
 import app.keepasszero.ui.words
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -105,25 +111,25 @@ class HealthPage(app: AppModel, session: Session) : VaultPage(app, session) {
     ) { inner ->
         val lists = lists
         if (lists == null) Working(stringResource(R.string.health_checking), Modifier.padding(inner))
-        else LazyColumn(Modifier.fillMaxSize().testTag("health"), list, contentPadding = inner) {
+        else LazyColumn(Modifier.fillMaxSize().testTag("health"), list, contentPadding = PaddingValues(top = inner.calculateTopPadding(), bottom = inner.calculateBottomPadding() + 32.dp)) {
             item("about") { About(lists) }
             section("reused", R.string.health_reused, lists.reused.isNotEmpty())
             lists.reused.forEach { group ->
                 item("shared:" + group.first().entry.id) {
                     Hint(pluralStringResource(R.plurals.health_shared, group.size, group.size), Modifier.padding(top = 8.dp))
                 }
-                items(group, { "reused:" + it.entry.id }) { Entry("reused", it.entry, checked = true) }
+                panel(group, { "reused:" + it.entry.id }) { Entry("reused", it.entry, checked = true) }
             }
             section("weak", R.string.health_weak, lists.weak.isNotEmpty())
-            items(lists.weak, { "weak:" + it.entry.id }) {
+            panel(lists.weak, { "weak:" + it.entry.id }) {
                 Entry("weak", it.entry, stringResource(it.weaknesses.firstOrNull()?.words() ?: R.string.weak_other), checked = true)
             }
             section("expired", R.string.expired, lists.expired.isNotEmpty())
-            items(lists.expired, { "expired:" + it.entry.id }) { Entry("expired", it.entry, day(it, R.string.expired_on)) }
+            panel(lists.expired, { "expired:" + it.entry.id }) { Entry("expired", it.entry, day(it, R.string.expired_on)) }
             section("soon", R.string.health_soon, lists.soon.isNotEmpty())
-            items(lists.soon, { "soon:" + it.entry.id }) { Entry("soon", it.entry, day(it, R.string.expires_on)) }
+            panel(lists.soon, { "soon:" + it.entry.id }) { Entry("soon", it.entry, day(it, R.string.expires_on)) }
             section("off", R.string.health_not_checked, lists.notChecked.isNotEmpty())
-            items(lists.notChecked, { "off:" + it.id }) { Entry("off", it, checked = false) }
+            panel(lists.notChecked, { "off:" + it.id }) { Entry("off", it, checked = false) }
         }
     }
 
@@ -137,8 +143,14 @@ class HealthPage(app: AppModel, session: Session) : VaultPage(app, session) {
     @Composable
     private fun About(lists: HealthLists) = Column {
         val checked = pluralStringResource(R.plurals.health_checked, lists.checked, lists.checked)
-        if (lists.hasNoProblems) Line(stringResource(R.string.health_none), subtitle = checked, icon = R.drawable.ic_done)
-        else Hint(checked)
+        if (lists.hasNoProblems) Panel {
+            row {
+                Line(
+                    stringResource(R.string.health_none), subtitle = checked,
+                    leading = { Glyph(R.drawable.ic_done, Modifier.size(28.dp), MaterialTheme.colorScheme.primary) },
+                )
+            }
+        } else Hint(checked)
         Hint(stringResource(R.string.health_local))
     }
 
@@ -149,10 +161,10 @@ class HealthPage(app: AppModel, session: Session) : VaultPage(app, session) {
         Line(
             title,
             Modifier.clickable { app.pushFrom(this, EntryPage(app, session, entry.id)) }.testTag("health:$section"),
-            listOfNotNull(reason, entry.userName.orEmpty().ifEmpty { entry.url }?.ifEmpty { null }).joinToString(" \u00b7 "),
-            leading = { EntryIcon(app, entry.iconId, entry.customIconId) },
+            listOfNotNull(reason, entry.userName.orEmpty().ifEmpty { entry.url }?.ifEmpty { null }).joinToString("\n"),
+            leading = { EntryIcon(app, entry.title, entry.iconId, entry.customIconId) },
             trailing = if (checked == null) null else ({ CheckMenu(title, checked) { setChecked(entry, !checked) } }),
-            maxLines = 2,
+            maxLines = 2, strong = true,
         )
     }
 

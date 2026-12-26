@@ -1,8 +1,8 @@
 package app.keepasszero.fill.autofill
 
 import android.annotation.SuppressLint
-import android.app.PendingIntent
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.autofill.Dataset
@@ -10,7 +10,6 @@ import android.service.autofill.FillResponse
 import android.service.autofill.InlinePresentation
 import android.service.autofill.SaveInfo
 import android.view.View
-import android.view.autofill.AutofillId
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
@@ -21,6 +20,7 @@ import app.keepasszero.fill.Login
 import app.keepasszero.fill.Logins
 import app.keepasszero.fill.PageIntents
 import app.keepasszero.fill.R
+import app.keepasszero.fill.ui.tileBitmap
 
 /**
  * Builds what Android shows at a login form. No suggestion carries a value: picking one opens
@@ -43,7 +43,7 @@ internal class Suggestions(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) putExtra(UnlockForFillActivity.INLINE, inline)
             }
             val title = context.getString(R.string.fill_unlock_app)
-            val inlineRow = inlineRow(title, "", last = true)
+            val inlineRow = inlineRow(title, "", null, last = true)
             val ids = fields.fillable.toTypedArray()
             if (inlineRow != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 @Suppress("DEPRECATION")
@@ -81,8 +81,8 @@ internal class Suggestions(
             if (entry != null) putExtra(PageIntents.ENTRY, entry)
         }
         @Suppress("DEPRECATION")
-        val dataset = Dataset.Builder(row(title, detail))
-        inlineRow(title, detail, last)?.let {
+        val dataset = Dataset.Builder(row(title, detail, title.takeIf { entry != null }))
+        inlineRow(title, detail, title.takeIf { entry != null }, last)?.let {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) dataset.setInlinePresentation(it)
         }
@@ -91,15 +91,17 @@ internal class Suggestions(
         return dataset.setAuthentication(page.intentSender).build()
     }
 
-    private fun row(title: String, detail: String) =
+    /** [tile]: the entry's title, for its letter tile; null shows the key. */
+    private fun row(title: String, detail: String, tile: String? = null) =
         RemoteViews(context.packageName, R.layout.fill_suggestion).apply {
             setTextViewText(R.id.fill_title, title)
+            if (tile != null) setImageViewBitmap(R.id.fill_picture, tileBitmap(context, tile))
             setTextViewText(R.id.fill_detail, detail)
             setViewVisibility(R.id.fill_detail, if (detail.isEmpty()) View.GONE else View.VISIBLE)
         }
 
     /** A chip in the keyboard's bar. One place stays free for the [last] one, the search. */
-    private fun inlineRow(title: String, detail: String, last: Boolean): InlinePresentation? {
+    private fun inlineRow(title: String, detail: String, tile: String?, last: Boolean): InlinePresentation? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || inline == null) return null
         val places = inline.maxSuggestionCount - if (last) 0 else 1
         val specs = inline.inlinePresentationSpecs
@@ -107,16 +109,19 @@ internal class Suggestions(
         val spec = specs[minOf(inlineUsed, specs.size - 1)]
         if (UiVersions.INLINE_UI_VERSION_1 !in UiVersions.getVersions(spec.style)) return null
         inlineUsed++
-        return InlinePresentation(chip(title, detail), spec, false)
+        return InlinePresentation(chip(title, detail, tile), spec, false)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
     @Suppress("DEPRECATION")
     @SuppressLint("RestrictedApi") // the slice is what the library makes for the system
-    private fun chip(title: String, detail: String): android.app.slice.Slice {
+    private fun chip(title: String, detail: String, tile: String?): android.app.slice.Slice {
         // Android asks for a page that tells about the source, for a long press.
         val about = PageIntents.of(context, AboutFillActivity::class.java)
-        val icon = Icon.createWithResource(context, R.drawable.fill_ic_key)
+        val icon =
+            if (tile == null) Icon.createWithResource(context, R.drawable.fill_ic_key)
+            // Without this the keyboard paints the whole tile in one colour.
+            else Icon.createWithBitmap(tileBitmap(context, tile)).setTintBlendMode(BlendMode.DST)
         return InlineSuggestionUi.newContentBuilder(about).apply {
             setTitle(title)
             if (detail.isNotEmpty()) setSubtitle(detail)

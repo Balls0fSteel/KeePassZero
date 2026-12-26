@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -45,9 +46,9 @@ import app.keepasszero.ffi.PassphraseProfile
 import app.keepasszero.ffi.PasswordProfile
 import app.keepasszero.ffi.VaultException
 import app.keepasszero.ffi.generatePassword
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 /** The choices only; a password made with them is never stored. */
 private data class Recipe(
@@ -120,9 +121,13 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
             // Room for two lines, so that the page does not jump.
             Row(Modifier.padding(horizontal = 16.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    if (LocalCovered.current) "" else made.ifEmpty { stringResource(R.string.generator_impossible) },
+                    when {
+                        LocalCovered.current -> AnnotatedString("")
+                        made.isEmpty() -> AnnotatedString(stringResource(R.string.generator_impossible))
+                        else -> passwordText(made)
+                    },
                     Modifier.weight(1f).testTag("generated"),
-                    style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace,
                 )
                 IconAction(R.drawable.ic_refresh, stringResource(R.string.generate_again)) { round++ }
             }

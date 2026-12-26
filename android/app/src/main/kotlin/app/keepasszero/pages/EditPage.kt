@@ -93,7 +93,8 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
             password = values[PASSWORD].orEmpty(),
             url = values[URL].orEmpty(),
             notes = values[NOTES].orEmpty(),
-            tags = entry.tags.joinToString(", "),
+            tags = entry.tags.filterNot(::isFavoriteTag).joinToString(", "),
+            favoriteTags = entry.tags.filter(::isFavoriteTag),
             expiresAt = entry.expiresAt,
             iconId = entry.iconId?.toInt() ?: 0,
             customIconId = entry.customIconId,
@@ -107,7 +108,14 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
         draft = draft?.let(change)
     }
 
-    fun addField() = update { it.copy(fields = it.fields + FieldDraft("", "", isProtected = false, isProtectionChosen = false)) }
+    /** The key of the field that was just added, which gets the keyboard once. */
+    var newField: Int? = null
+
+    fun addField() = update {
+        val field = FieldDraft("", "", isProtected = false, isProtectionChosen = false)
+        newField = field.key
+        it.copy(fields = it.fields + field)
+    }
 
     fun setField(field: FieldDraft) = update { d -> d.copy(fields = d.fields.map { if (it.key == field.key) field else it }) }
 

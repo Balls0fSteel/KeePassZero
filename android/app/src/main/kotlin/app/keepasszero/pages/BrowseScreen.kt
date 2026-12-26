@@ -1,19 +1,24 @@
 package app.keepasszero.pages
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -29,6 +34,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -36,25 +42,31 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.keepasszero.R
 import app.keepasszero.core.now
 import app.keepasszero.ffi.EntrySummary
 import app.keepasszero.ffi.GroupInfo
+import app.keepasszero.fill.ui.tileShape
 import app.keepasszero.ui.EntryIcon
+import app.keepasszero.ui.FastScroller
 import app.keepasszero.ui.Glyph
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
+import app.keepasszero.ui.NothingHere
 import app.keepasszero.ui.PageFrame
 import app.keepasszero.ui.SaveLine
+import app.keepasszero.ui.Section
+import app.keepasszero.ui.panel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun BrowseScreen(page: BrowsePage) {
     val app = page.app
     val listing = page.listing
     val isRoot = page.place == Place.Root
+    // The keyboard is up only for the search here: the button would cover what was found.
+    val isTyping = WindowInsets.isImeVisible
     PageFrame(
         title(page),
         onBack = if (isRoot) app::closeDatabase else ({ app.backFrom(page) }),
@@ -64,28 +76,27 @@ fun BrowseScreen(page: BrowsePage) {
             IconAction(R.drawable.ic_lock, stringResource(R.string.lock), onClick = app::lock)
             if (listing != null) BrowseMenu(page, listing)
         },
-        bottom = { SaveLine(app) },
+        // The entry beside the list has one, too.
+        bottom = { if (app.pages.lastOrNull() !is EntryPage) SaveLine(app) },
         floating = {
-            if (listing?.group?.let { it.isRecycleBin || it.inRecycleBin } != true) {
+            if (!isTyping && listing?.group?.let { it.isRecycleBin || it.inRecycleBin } != true) {
                 FloatingActionButton(page::newEntry) {
                     Icon(painterResource(R.drawable.ic_add), stringResource(R.string.new_entry))
                 }
             }
         },
     ) { inner ->
-        Column(Modifier.padding(inner)) {
+        Column(Modifier.padding(top = inner.calculateTopPadding())) {
             SearchField(page)
             PullToRefreshBox(page.refreshing, page::refresh, Modifier.fillMaxSize()) {
                 LazyColumn(
                     Modifier.fillMaxSize().testTag("entries"), page.list,
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                ) {
-                    if (listing == null) return@LazyColumn
-                    if (isRoot && listing.query.isEmpty()) item(key = "lists") { Lists(page, listing) }
-                    items(listing.groups, { it.id }, { "group" }) { group -> GroupLine(group) { page.go(Place.Group(group.id)) } }
-                    items(listing.entries, { it.id }, { "entry" }) { entry -> EntryLine(page, entry) }
-                    if (listing.entries.isEmpty() && (listing.groups.isEmpty() || listing.isEmptyDatabase)) {
-                        item(key = "empty") { Empty(listing) }
+                    // The last row can be scrolled clear of the round button.
+                    contentPadding = PaddingValues(top = 8.dp, bottom = inner.calculateBottomPadding() + 96.dp),
+                ) { if (listing != null) rows(page, listing) }
+                if (listing != null && listing.entries.size >= LONG_LIST) {
+                    FastScroller(page.list, Modifier.align(Alignment.TopEnd).padding(bottom = inner.calculateBottomPadding() + 88.dp)) { index ->
+                        if (listing.newestFirst) null else listing.entries.getOrNull(index - listing.groups.size)?.title?.trim()?.take(1)?.uppercase()
                     }
                 }
             }
@@ -93,10 +104,26 @@ fun BrowseScreen(page: BrowsePage) {
     }
 }
 
+/** From here on flicking through takes too long. */
+private const val LONG_LIST = 60
+
+private fun LazyListScope.rows(page: BrowsePage, listing: Listing) {
+    val isFront = page.place == Place.Root && listing.query.isEmpty()
+    if (isFront) item(key = "lists") { Lists(page, listing) }
+    panel(listing.groups, { it.id }, "group") { group -> GroupLine(group) { page.go(Place.Group(group.id)) } }
+    if (listing.groups.isNotEmpty() && listing.entries.isNotEmpty()) item(key = "gap") { Spacer(Modifier.height(16.dp)) }
+    panel(listing.entries, { it.id }, "entry") { EntryLine(page, it) }
+    if (listing.entries.isEmpty() && (listing.groups.isEmpty() || listing.isEmptyDatabase)) item(key = "empty") { Empty(page, listing) }
+    if (listing.favorites.isNotEmpty()) item(key = "favorites") { Section(stringResource(R.string.favorites)) }
+    panel(listing.favorites, { "favorite " + it.id }, "entry") { EntryLine(page, it, "shortcut") }
+    if (listing.recent.isNotEmpty()) item(key = "recent") { Section(stringResource(R.string.recently_changed)) }
+    panel(listing.recent, { "recent " + it.id }, "entry") { EntryLine(page, it, "shortcut") }
+}
+
 @Composable
 private fun title(page: BrowsePage): String = when (val place = page.place) {
-    Place.Root -> page.session.database.name
-    is Place.Group -> page.listing?.group?.name.orEmpty()
+    Place.Root -> page.session.database.title
+    is Place.Group -> page.listing?.group?.let { if (it.isRecycleBin) stringResource(R.string.recycle_bin) else it.name }.orEmpty()
     Place.All -> stringResource(R.string.all_entries)
     Place.Favorites -> stringResource(R.string.favorites)
     Place.Codes -> stringResource(R.string.one_time_codes)
@@ -127,7 +154,7 @@ private fun SearchField(page: BrowsePage) = TextField(
 /** The lists across groups, and the tags. */
 @Composable
 private fun Lists(page: BrowsePage, listing: Listing) = Row(
-    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     @Composable
@@ -148,14 +175,23 @@ private fun GroupLine(group: GroupInfo, onClick: () -> Unit) = Line(
     if (group.isRecycleBin) stringResource(R.string.recycle_bin) else group.name,
     Modifier.clickable(onClick = onClick),
     leading = {
-        Glyph(
-            if (group.isRecycleBin) R.drawable.ic_delete else R.drawable.ic_folder,
-            Modifier.padding(8.dp), MaterialTheme.colorScheme.primary,
-        )
+        // As wide as the tile of an entry, so that all titles stand in one line.
+        Box(
+            Modifier.size(40.dp).clip(tileShape(40.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(
+                if (group.isRecycleBin) R.drawable.ic_delete else R.drawable.ic_folder, Modifier.size(22.dp),
+                MaterialTheme.colorScheme.primary,
+            )
+        }
     },
     trailing = {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(group.totalEntryCount.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                group.totalEntryCount.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
             Glyph(R.drawable.ic_chevron_right)
         }
     },
@@ -163,7 +199,7 @@ private fun GroupLine(group: GroupInfo, onClick: () -> Unit) = Line(
 )
 
 @Composable
-private fun EntryLine(page: BrowsePage, entry: EntrySummary) {
+private fun EntryLine(page: BrowsePage, entry: EntrySummary, tag: String = "entry") {
     val expired = entry.expiresAt?.let { it <= now() } == true
     val marks = listOfNotNull(
         (R.drawable.ic_star to stringResource(R.string.favorite)).takeIf { entry.isFavorite },
@@ -173,30 +209,25 @@ private fun EntryLine(page: BrowsePage, entry: EntrySummary) {
     )
     Line(
         entry.title.orEmpty().ifEmpty { stringResource(R.string.untitled) },
-        Modifier.clickable { page.open(entry) }.testTag("entry"),
+        Modifier.clickable { page.open(entry) }.testTag(tag),
         entry.userName.orEmpty().ifEmpty { entry.url },
-        leading = { EntryIcon(page.app, entry.iconId, entry.customIconId) },
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                marks.forEach { (icon, label) ->
-                    Glyph(icon, Modifier.size(18.dp).semantics { contentDescription = label })
-                    Spacer(Modifier.width(4.dp))
-                }
+        leading = { EntryIcon(page.app, entry.title, entry.iconId, entry.customIconId) },
+        trailing = if (marks.isEmpty()) null else ({
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                marks.forEach { (icon, label) -> Glyph(icon, Modifier.size(16.dp).semantics { contentDescription = label }) }
             }
-        },
-        maxLines = 1,
+        }),
+        maxLines = 1, strong = true,
     )
 }
 
 @Composable
-private fun Empty(listing: Listing) = Text(
-    stringResource(
-        when {
-            listing.query.isNotEmpty() -> R.string.nothing_found
-            listing.isEmptyDatabase -> R.string.empty_database
-            else -> R.string.empty_list
-        }
-    ),
-    Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-)
+private fun Empty(page: BrowsePage, listing: Listing) {
+    val (icon, text) = when {
+        listing.query.isNotEmpty() -> R.drawable.ic_search to R.string.nothing_found
+        listing.isEmptyDatabase -> R.drawable.ic_key to R.string.empty_database
+        page.place == Place.Favorites -> R.drawable.ic_star to R.string.empty_favorites
+        else -> R.drawable.ic_folder to R.string.empty_list
+    }
+    NothingHere(icon, stringResource(text), Modifier.padding(top = 24.dp))
+}

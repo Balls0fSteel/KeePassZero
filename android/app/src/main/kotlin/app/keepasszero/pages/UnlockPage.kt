@@ -48,6 +48,7 @@ import app.keepasszero.core.DatabaseRef
 import app.keepasszero.core.Failure
 import app.keepasszero.core.UnlockInput
 import app.keepasszero.core.UnlockOutcome
+import app.keepasszero.ui.ButtonLabel
 import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.IconAction
@@ -55,9 +56,11 @@ import app.keepasszero.ui.KeyFileLine
 import app.keepasszero.ui.LinkBanner
 import app.keepasszero.ui.MasterPasswordField
 import app.keepasszero.ui.MenuLine
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.SwitchLine
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
+import app.keepasszero.ui.place
 import app.keepasszero.ui.rememberOpenFile
 import app.keepasszero.ui.utf8
 import app.keepasszero.ui.wipe
@@ -151,30 +154,34 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
             )
         }
         val again = rememberOpenFile(app) { app.open(it) }
-        FormFrame(stringResource(R.string.app_name), app::back, actions = { Menu() }) {
+        val isWrong = problem != null && reason == Failure.WRONG_CREDENTIALS
+        FormFrame(stringResource(R.string.unlock_title, database.title), app::back, actions = { Menu() }, showsTitle = false) {
             LinkBanner(app)
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Image(painterResource(R.drawable.ic_zero), null, Modifier.size(88.dp))
-                Spacer(Modifier.height(12.dp))
-                Text(database.name, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-                database.provider?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(database.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+                database.place()?.let {
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
+                Spacer(Modifier.height(24.dp))
                 val focus = remember { FocusRequester() }
                 // With quick unlock the keyboard would only be in the way.
                 LaunchedEffect(Unit) { if (!hasQuick) focus.requestFocus() }
                 // The field was off during the attempt and lost the keyboard.
-                LaunchedEffect(working) {
-                    if (!working && problem != null && reason == Failure.WRONG_CREDENTIALS) focus.requestFocus()
-                }
+                LaunchedEffect(working) { if (!working && isWrong) focus.requestFocus() }
                 MasterPasswordField(
                     password, stringResource(R.string.master_password), Modifier.focusRequester(focus), enabled = !working,
+                    // The line is there before it is needed, so that nothing moves when the error comes.
+                    error = if (isWrong) problem?.text() else null, keepsLine = true,
                     imeAction = ImeAction.Go, onAction = { unlock() },
                 )
+                Go(activity)
             }
-            problem?.let { Warning(it.text()) }
+            if (!isWrong) problem?.let { Warning(it.text(), Modifier.padding(top = 8.dp)) }
             if (reason == Failure.NO_ACCESS || reason == Failure.FILE_MISSING) {
                 TextButton(again, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.pick_again)) }
             }
@@ -189,34 +196,30 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
                 Warning(stringResource(R.string.lent_file, database.provider ?: stringResource(R.string.other_app)))
                 TextButton(again, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.lent_pick)) }
             }
-            KeyFileLine(app, keyFile, !working) { keyFile = it }
-            if (keyFile != null) {
-                SwitchLine(stringResource(R.string.key_file_remember), remembers, enabled = !working) { remembers = it }
-            }
-            Column(Modifier.padding(16.dp)) {
-                if (working) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(24.dp))
-                        Spacer(Modifier.width(16.dp))
-                        Text(stringResource(R.string.unlocking), Modifier.weight(1f))
-                        TextButton(app.core.sessions::cancelUnlock) { Text(stringResource(R.string.cancel)) }
-                    }
-                } else {
-                    Button(
-                        { unlock() }, Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                        enabled = password.text.isNotEmpty() || keyFile != null,
-                    ) { Text(stringResource(R.string.unlock)) }
-                    if (hasQuick) {
-                        FilledTonalButton(
-                            { activity?.let { quick(it) } },
-                            Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp),
-                        ) { Text(stringResource(R.string.unlock_quick)) }
-                    }
+            // Below the button: most databases have none.
+            Panel(modifier = Modifier.padding(top = 24.dp)) {
+                row { KeyFileLine(app, keyFile, !working) { keyFile = it } }
+                if (keyFile != null) row {
+                    SwitchLine(stringResource(R.string.key_file_remember), remembers, enabled = !working) { remembers = it }
                 }
             }
         }
+    }
+
+    /** The way in, and in the same place the way to stop. */
+    @Composable
+    private fun Go(activity: Activity?) = Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (working) Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.padding(start = 16.dp).size(24.dp))
+            Spacer(Modifier.width(16.dp))
+            Text(stringResource(R.string.unlocking), Modifier.weight(1f))
+            TextButton(app.core.sessions::cancelUnlock) { Text(stringResource(R.string.cancel)) }
+        } else Button(
+            { unlock() }, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled = password.text.isNotEmpty() || keyFile != null,
+        ) { Text(stringResource(R.string.unlock)) }
+        if (hasQuick) FilledTonalButton(
+            { activity?.let { quick(it) } }, Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp), enabled = !working,
+        ) { ButtonLabel(R.drawable.ic_fingerprint, R.string.unlock_quick) }
     }
 
     @Composable

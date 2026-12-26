@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import app.keepasszero.R
+import app.keepasszero.core.DatabaseRef
 import app.keepasszero.core.Failure
 import app.keepasszero.ffi.ImportException
 import app.keepasszero.ffi.ImportFormat
@@ -120,6 +121,10 @@ fun KdfWeakness.words(): Int = when (this) {
     KdfWeakness.FEW_ITERATIONS -> R.string.kdf_few_iterations
     KdfWeakness.FEW_ROUNDS -> R.string.kdf_few_rounds
 }
+
+/** Where the file is, in words that help; null when nobody can tell. */
+@Composable
+fun DatabaseRef.place(): String? = if (isOnDevice) stringResource(R.string.on_device) else provider
 
 fun dateTime(unix: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(unix * 1000))

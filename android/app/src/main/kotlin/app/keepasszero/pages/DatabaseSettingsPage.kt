@@ -1,6 +1,5 @@
 package app.keepasszero.pages
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -33,8 +31,7 @@ import app.keepasszero.ui.ChoiceLine
 import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.Hint
-import app.keepasszero.ui.Line
-import app.keepasszero.ui.Section
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.SwitchLine
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
@@ -154,28 +151,19 @@ class DatabaseSettingsPage(app: AppModel, session: Session) : VaultPage(app, ses
             TextLine(settings.description, R.string.description) { form = settings.copy(description = it) }
             TextLine(settings.defaultUserName, R.string.default_user_name) { form = settings.copy(defaultUserName = it) }
         }
-        Section(stringResource(R.string.bin_and_history))
-        SwitchLine(stringResource(R.string.use_recycle_bin), settings.recycleBinEnabled, stringResource(R.string.use_recycle_bin_hint)) {
-            form = settings.copy(recycleBinEnabled = it)
+        Panel(title = stringResource(R.string.bin_and_history)) {
+            row {
+                SwitchLine(stringResource(R.string.use_recycle_bin), settings.recycleBinEnabled, stringResource(R.string.use_recycle_bin_hint)) {
+                    form = settings.copy(recycleBinEnabled = it)
+                }
+            }
         }
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
             NumberLine(historyItems, R.string.history_items) { historyItems = it }
             NumberLine(historyMiB, R.string.history_size) { historyMiB = it }
         }
         Hint(stringResource(R.string.no_limit_hint))
-        Section(stringResource(R.string.protection))
-        Line(
-            stringResource(R.string.change_key), Modifier.clickable { app.push(ChangeKeyPage(app, session)) },
-            stringResource(R.string.change_key_hint), icon = R.drawable.ic_key,
-        )
         KdfPart()
-        ChoiceLine(
-            stringResource(R.string.cipher),
-            listOf(CipherKind.AES256 to "AES-256", CipherKind.CHA_CHA20 to "ChaCha20", CipherKind.TWOFISH to "Twofish"), cipher,
-        ) { cipher = it }
-        info?.let {
-            Hint(pluralStringResource(R.plurals.format_line, it.entryCount.toInt(), "KDBX ${it.versionMajor}.${it.versionMinor}", it.entryCount.toInt()))
-        }
         if (asksToLeave) ConfirmDialog(
             stringResource(R.string.discard_title), stringResource(R.string.discard_text), stringResource(R.string.discard),
             { asksToLeave = false }, dismiss = stringResource(R.string.keep_editing), dangerous = true,
@@ -185,14 +173,24 @@ class DatabaseSettingsPage(app: AppModel, session: Session) : VaultPage(app, ses
     @Composable
     private fun KdfPart() {
         val now = kdf ?: return
-        ChoiceLine(
-            stringResource(R.string.kdf),
-            listOf(
-                KdfFamily.ARGON2ID to stringResource(R.string.kdf_argon2id), KdfFamily.ARGON2D to "Argon2d", KdfFamily.AES_KDF to "AES-KDF",
-            ),
-            now.family,
-        ) { kdf = now.copy(family = it) }
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Panel(title = stringResource(R.string.protection)) {
+            row {
+                ChoiceLine(
+                    stringResource(R.string.cipher),
+                    listOf(CipherKind.AES256 to "AES-256", CipherKind.CHA_CHA20 to "ChaCha20", CipherKind.TWOFISH to "Twofish"), cipher,
+                ) { cipher = it }
+            }
+            row {
+                ChoiceLine(
+                    stringResource(R.string.kdf),
+                    listOf(
+                        KdfFamily.ARGON2ID to stringResource(R.string.kdf_argon2id), KdfFamily.ARGON2D to "Argon2d", KdfFamily.AES_KDF to "AES-KDF",
+                    ),
+                    now.family,
+                ) { kdf = now.copy(family = it) }
+            }
+        }
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)) {
             if (now.family == KdfFamily.AES_KDF) NumberLine(now.rounds, R.string.kdf_rounds) { kdf = now.copy(rounds = it) }
             else {
                 NumberLine(now.memoryMiB, R.string.kdf_memory) { kdf = now.copy(memoryMiB = it) }
@@ -200,11 +198,11 @@ class DatabaseSettingsPage(app: AppModel, session: Session) : VaultPage(app, ses
                 NumberLine(now.lanes, R.string.kdf_lanes) { kdf = now.copy(lanes = it) }
             }
         }
-        Hint(stringResource(R.string.kdf_hint))
         // An untouched setting is judged as the file has it.
         val settings = if (isKdfChanged) now.settings() else info?.kdf
         if (settings == null) Warning(stringResource(R.string.kdf_out_of_range))
         else kdfSettingsWeakness(settings)?.let { Warning(stringResource(it.words())) }
+        Hint(stringResource(R.string.kdf_hint))
     }
 
     @Composable

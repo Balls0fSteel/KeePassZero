@@ -93,7 +93,7 @@ internal fun SaveLoginPage(
             stringResource(R.string.fill_user_name),
             login.userName.ifEmpty { stringResource(R.string.fill_no_user_name) },
         )
-        Fact(stringResource(R.string.fill_database), session.database.name)
+        Fact(stringResource(R.string.fill_database), session.database.title)
         if (known.existing.isNotEmpty()) {
             Column(Modifier.selectableGroup()) {
                 known.existing.forEach { entry ->

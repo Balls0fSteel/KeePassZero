@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -19,9 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.keepasszero.core.Session
 import app.keepasszero.ffi.PasskeyInfo
@@ -86,7 +85,7 @@ internal fun EntryPicker(
             if (shown.passkeys.isNotEmpty()) {
                 item { SectionTitle(stringResource(R.string.fill_passkeys)) }
                 items(shown.passkeys, key = { "passkey " + it.entryId }) { passkey ->
-                    Row(passkey.userName, passkey.rpId) { onPasskey(passkey) }
+                    Row(passkey.userName, passkey.rpId, passkey.rpId) { onPasskey(passkey) }
                 }
             }
             if (shown.suggested.isNotEmpty()) {
@@ -115,14 +114,14 @@ internal fun EntryPicker(
 
 @Composable
 private fun Row(login: Login, onClick: () -> Unit) =
-    Row(login.title.ifEmpty { stringResource(R.string.fill_no_title) }, login.userName.ifEmpty { login.url }, onClick)
+    Row(login.title.ifEmpty { stringResource(R.string.fill_no_title) }, login.userName.ifEmpty { login.url }, login.title, onClick)
 
 @Composable
-private fun Row(title: String, detail: String, onClick: () -> Unit) {
+private fun Row(title: String, detail: String, tile: String, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(title.ifEmpty { stringResource(R.string.fill_no_user_name) }) },
-        supportingContent = { Text(detail) },
-        leadingContent = { Icon(painterResource(R.drawable.fill_ic_key), null) },
+        headlineContent = { Text(title.ifEmpty { stringResource(R.string.fill_no_user_name) }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = if (detail.isEmpty()) null else ({ Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }),
+        leadingContent = { LetterTile(tile) },
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
     )
 }

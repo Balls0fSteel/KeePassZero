@@ -3,8 +3,14 @@
 package app.keepasszero.ui
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,20 +18,26 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -37,20 +49,26 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.keepasszero.R
@@ -74,12 +92,18 @@ fun PageFrame(
     backLabel: String = stringResource(R.string.back),
     bottom: @Composable () -> Unit = {},
     floating: @Composable () -> Unit = {},
+    /** False while the page itself shows its title; screen readers hear it in any case. */
+    showsTitle: Boolean = true,
     content: @Composable (PaddingValues) -> Unit,
 ) = Scaffold(
     modifier = Modifier.semantics { paneTitle = title }.imePadding(),
     topBar = {
         TopAppBar(
-            title = { Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = {
+                AnimatedVisibility(showsTitle, enter = fadeIn(), exit = fadeOut()) {
+                    Text(title, Modifier.semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
             navigationIcon = { if (onBack != null) IconAction(backIcon, backLabel, onClick = onBack) },
             actions = actions,
         )
@@ -99,8 +123,9 @@ fun FormFrame(
     backLabel: String = stringResource(R.string.back),
     bottom: @Composable () -> Unit = {},
     scroll: ScrollState = rememberScrollState(),
+    showsTitle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
-) = PageFrame(title, onBack, actions, backIcon, backLabel, bottom) { inner ->
+) = PageFrame(title, onBack, actions, backIcon, backLabel, bottom, showsTitle = showsTitle) { inner ->
     Column(
         Modifier.padding(inner).fillMaxWidth().verticalScroll(scroll).padding(bottom = 32.dp),
         content = content,
@@ -110,28 +135,96 @@ fun FormFrame(
 @Composable
 fun Section(text: String) = Text(
     text,
-    Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
+    Modifier.padding(start = 20.dp, end = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
     color = MaterialTheme.colorScheme.primary,
     style = MaterialTheme.typography.titleSmall,
 )
 
+/** In the middle of a page that has nothing to show. */
+@Composable
+fun NothingHere(@DrawableRes icon: Int, text: String, modifier: Modifier = Modifier) = Column(
+    modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Box(
+        Modifier.size(72.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer), contentAlignment = Alignment.Center,
+    ) { Glyph(icon, Modifier.size(32.dp)) }
+    Spacer(Modifier.height(16.dp))
+    Text(
+        text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyLarge,
+    )
+}
+
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier) = Text(
     text,
-    modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    modifier.padding(horizontal = 20.dp, vertical = 8.dp),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
     style = MaterialTheme.typography.bodyMedium,
 )
 
 @Composable
 fun Warning(text: String, modifier: Modifier = Modifier) = Row(
-    modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(OUTER))
+        .background(MaterialTheme.colorScheme.errorContainer).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Glyph(R.drawable.ic_warning, tint = MaterialTheme.colorScheme.error)
+    val ink = MaterialTheme.colorScheme.onErrorContainer
+    Glyph(R.drawable.ic_warning, tint = ink)
     Spacer(Modifier.width(12.dp))
-    Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    Text(text, color = ink, style = MaterialTheme.typography.bodyMedium)
 }
+
+private val OUTER = 20.dp
+private val INNER = 4.dp
+
+/** One row of a quiet block; its neighbours sit close to it and the outer corners are round. */
+@Composable
+fun PanelRow(isFirst: Boolean, isLast: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val top = if (isFirst) OUTER else INNER
+    val bottom = if (isLast) OUTER else INNER
+    Box(
+        modifier.padding(start = 16.dp, end = 16.dp, top = if (isFirst) 0.dp else 2.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(top, top, bottom, bottom)).background(MaterialTheme.colorScheme.surfaceContainer),
+    ) { content() }
+}
+
+class PanelRows {
+    internal val all = mutableListOf<@Composable () -> Unit>()
+
+    fun row(content: @Composable () -> Unit) {
+        all += content
+    }
+}
+
+/** What belongs together, as one block. Without rows there is nothing, not even the title. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, title: String? = null, build: PanelRows.() -> Unit) {
+    val rows = PanelRows().apply(build).all
+    if (rows.isEmpty()) return
+    if (title != null) Section(title)
+    Column(modifier) {
+        rows.forEachIndexed { index, row -> PanelRow(index == 0, index == rows.lastIndex, content = row) }
+    }
+}
+
+/** The same block inside a long list. */
+fun <T> LazyListScope.panel(all: List<T>, key: (T) -> Any, type: Any? = null, row: @Composable (T) -> Unit) =
+    itemsIndexed(all, { _, one -> key(one) }, { _, _ -> type }) { index, one ->
+        PanelRow(index == 0, index == all.lastIndex) { row(one) }
+    }
+
+/** What a button says, after its picture. */
+@Composable
+fun ButtonLabel(@DrawableRes icon: Int, @StringRes text: Int) {
+    Glyph(icon, Modifier.size(20.dp), LocalContentColor.current)
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(text))
+}
+
+/** Leads to another page. */
+@Composable
+fun Onward() = Glyph(R.drawable.ic_chevron_right)
 
 /** One line of a list: a picture, a title, a second line and something at the end. */
 @Composable
@@ -143,6 +236,7 @@ fun Line(
     leading: (@Composable () -> Unit)? = icon?.let { { Glyph(it) } },
     trailing: (@Composable () -> Unit)? = null,
     maxLines: Int = Int.MAX_VALUE,
+    strong: Boolean = false,
 ) = Row(
     modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -152,7 +246,10 @@ fun Line(
         Spacer(Modifier.width(16.dp))
     }
     Column(Modifier.weight(1f)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        Text(
+            title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (strong) FontWeight.Medium else null,
+            maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+        )
         if (!subtitle.isNullOrEmpty()) {
             Text(
                 subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -167,11 +264,14 @@ fun Line(
 }
 
 @Composable
-fun SwitchLine(title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
+fun SwitchLine(
+    title: String, checked: Boolean, subtitle: String? = null, enabled: Boolean = true, @DrawableRes icon: Int? = null,
+    onChange: (Boolean) -> Unit,
+) =
     Line(
         title,
         Modifier.toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange),
-        subtitle,
+        subtitle, icon,
         trailing = { Switch(checked, null, enabled = enabled) },
     )
 

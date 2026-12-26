@@ -1,8 +1,9 @@
 package app.keepasszero.pages
 
-import android.app.Activity
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -11,8 +12,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.AppModel
@@ -25,10 +28,12 @@ import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.FormFrame
 import app.keepasszero.ui.Hint
 import app.keepasszero.ui.Line
+import app.keepasszero.ui.Onward
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.Section
 import app.keepasszero.ui.SwitchLine
 import app.keepasszero.ui.Words
-import kotlinx.coroutines.launch
+import app.keepasszero.ui.size
 
 class SettingsPage(app: AppModel) : Page(app) {
     private fun set(change: (Settings) -> Settings) = app.core.settings.update(change)
@@ -37,61 +42,78 @@ class SettingsPage(app: AppModel) : Page(app) {
     override fun Content() {
         val now by app.core.settings.current.collectAsStateWithLifecycle()
         FormFrame(stringResource(R.string.settings), app::back, scroll = scroll) {
-            Section(stringResource(R.string.locking))
-            ChoiceLine(stringResource(R.string.lock_after), withCurrent(listOf(0, 30, 60, 120, 300, 900), now.lockAfterSeconds, ::seconds), now.lockAfterSeconds) {
-                set { s -> s.copy(lockAfterSeconds = it) }
-            }
-            ChoiceLine(stringResource(R.string.lock_idle), withCurrent(listOf(1, 2, 5, 10, 30, 0), now.idleLockMinutes, ::idle), now.idleLockMinutes) {
-                set { s -> s.copy(idleLockMinutes = it) }
+            Panel(title = stringResource(R.string.locking)) {
+                row {
+                    ChoiceLine(stringResource(R.string.lock_after), withCurrent(listOf(0, 30, 60, 120, 300, 900), now.lockAfterSeconds) { seconds(it) }, now.lockAfterSeconds) {
+                        set { s -> s.copy(lockAfterSeconds = it) }
+                    }
+                }
+                row {
+                    ChoiceLine(stringResource(R.string.lock_idle), withCurrent(listOf(1, 2, 5, 10, 30, 0), now.idleLockMinutes) { idle(it) }, now.idleLockMinutes) {
+                        set { s -> s.copy(idleLockMinutes = it) }
+                    }
+                }
             }
             Hint(stringResource(R.string.lock_hint))
             QuickPart(now)
             FillPart()
-            Section(stringResource(R.string.privacy))
-            ChoiceLine(stringResource(R.string.clear_clipboard), withCurrent(listOf(10, 20, 30, 60, 120, 0), now.clipboardSeconds, ::clipboard), now.clipboardSeconds) {
-                set { s -> s.copy(clipboardSeconds = it) }
+            Panel(title = stringResource(R.string.privacy)) {
+                row {
+                    ChoiceLine(stringResource(R.string.clear_clipboard), withCurrent(listOf(10, 20, 30, 60, 120, 0), now.clipboardSeconds) { clipboard(it) }, now.clipboardSeconds) {
+                        set { s -> s.copy(clipboardSeconds = it) }
+                    }
+                }
+                row {
+                    SwitchLine(stringResource(R.string.block_screenshots), now.blockScreenshots, stringResource(R.string.block_screenshots_hint)) {
+                        set { s -> s.copy(blockScreenshots = it) }
+                    }
+                }
+                row { RememberPart(now) }
             }
-            SwitchLine(stringResource(R.string.block_screenshots), now.blockScreenshots, stringResource(R.string.block_screenshots_hint)) {
-                set { s -> s.copy(blockScreenshots = it) }
-            }
-            RememberPart(now)
             Hint(stringResource(R.string.no_network))
-            Section(stringResource(R.string.backups))
-            ChoiceLine(stringResource(R.string.backup_count), withCurrent(listOf(3, 5, 10, 20, 50), now.backupCount) { it.toString() }, now.backupCount) {
-                set { s -> s.copy(backupCount = it) }
+            Panel(title = stringResource(R.string.backups)) {
+                row {
+                    ChoiceLine(stringResource(R.string.backup_count), withCurrent(listOf(3, 5, 10, 20, 50), now.backupCount) { it.toString() }, now.backupCount) {
+                        set { s -> s.copy(backupCount = it) }
+                    }
+                }
             }
             Hint(stringResource(R.string.backup_count_hint))
-            Section(stringResource(R.string.about))
             val context = LocalContext.current
             val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-            Line(stringResource(R.string.app_name), subtitle = stringResource(R.string.version, version))
-            Line(
-                stringResource(R.string.notices), Modifier.clickable { app.push(NoticesPage(app)) },
-                stringResource(R.string.notices_hint), icon = R.drawable.ic_info,
-            )
+            Panel(title = stringResource(R.string.about)) {
+                row {
+                    Line(
+                        stringResource(R.string.app_name), subtitle = stringResource(R.string.version, version),
+                        leading = { Image(painterResource(R.drawable.ic_zero), null, Modifier.size(24.dp)) },
+                    )
+                }
+                row {
+                    Line(
+                        stringResource(R.string.notices), Modifier.clickable { app.push(NoticesPage(app)) },
+                        stringResource(R.string.notices_hint), icon = R.drawable.ic_info, trailing = { Onward() },
+                    )
+                }
+            }
         }
     }
 
     @Composable
     private fun QuickPart(now: Settings) {
-        val quick = app.core.quickUnlock
-        val activity = LocalActivity.current
-        Section(stringResource(R.string.quick_unlock))
-        if (!quick.isAvailable()) return Hint(stringResource(R.string.quick_unavailable))
         val session = app.session
-        if (session == null) Hint(stringResource(R.string.quick_needs_open))
-        else {
-            var on by remember { mutableStateOf(quick.isEnabled(session.database.id)) }
-            SwitchLine(stringResource(R.string.quick_for, session.database.name), on, stringResource(R.string.quick_hint)) { wanted ->
-                if (!wanted) {
-                    quick.disable(session.database.id)
-                    on = false
-                } else activity?.let { scope.launch { on = turnOnQuickUnlock(app, it, session) } }
+        if (!app.core.quickUnlock.isAvailable()) {
+            Section(stringResource(R.string.quick_unlock))
+            return Hint(stringResource(R.string.quick_unavailable))
+        }
+        Panel(title = stringResource(R.string.quick_unlock)) {
+            if (session != null) row { QuickUnlockSwitch(app, session, scope) }
+            row {
+                ChoiceLine(stringResource(R.string.quick_days), withCurrent(listOf(1, 3, 7, 14, 30), now.quickUnlockDays) { days(it) }, now.quickUnlockDays) {
+                    set { s -> s.copy(quickUnlockDays = it) }
+                }
             }
         }
-        ChoiceLine(stringResource(R.string.quick_days), withCurrent(listOf(1, 3, 7, 14, 30), now.quickUnlockDays, ::days), now.quickUnlockDays) {
-            set { s -> s.copy(quickUnlockDays = it) }
-        }
+        if (session == null) Hint(stringResource(R.string.quick_needs_open))
     }
 
     @Composable
@@ -108,9 +130,14 @@ class SettingsPage(app: AppModel) : Page(app) {
             if (FillStatus.autofillSupported(context)) onOrOff(FillStatus.autofillOn(context)) else null
         }
         val passkeys = remember(looked) { if (FillStatus.passkeysSupported) onOrOff(FillStatus.passkeysOn(context)) else null }
-        Section(stringResource(R.string.autofill))
-        Service(R.string.autofill_passwords, R.drawable.ic_edit, autofill, R.string.autofill_unsupported) { activity?.let(FillStatus::openAutofillSettings) }
-        Service(R.string.passkeys, R.drawable.ic_passkey, passkeys, R.string.passkeys_unsupported) { activity?.let(FillStatus::openPasskeySettings) }
+        Panel(title = stringResource(R.string.autofill)) {
+            row {
+                Service(R.string.autofill_passwords, R.drawable.ic_key, autofill, R.string.autofill_unsupported) { activity?.let(FillStatus::openAutofillSettings) }
+            }
+            row {
+                Service(R.string.passkeys, R.drawable.ic_passkey, passkeys, R.string.passkeys_unsupported) { activity?.let(FillStatus::openPasskeySettings) }
+            }
+        }
     }
 
     private fun onOrOff(isOn: Boolean?): Int = when (isOn) {

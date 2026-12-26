@@ -188,7 +188,7 @@ internal class SaveCredentialActivity : SecureActivity() {
                 stringResource(R.string.fill_user_name),
                 job.options.userName.ifEmpty { stringResource(R.string.fill_no_user_name) },
             )
-            Fact(stringResource(R.string.fill_database), session.database.name)
+            Fact(stringResource(R.string.fill_database), session.database.title)
             GroupPicker(known.groups, group, !saver.busy && !saver.changed) { group = it }
             SaveStatus(saver, stringResource(R.string.fill_passkey_not_used))
             Button(

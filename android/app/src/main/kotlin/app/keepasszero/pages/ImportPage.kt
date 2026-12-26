@@ -36,8 +36,8 @@ import app.keepasszero.ui.Hint
 import app.keepasszero.ui.IconAction
 import app.keepasszero.ui.Line
 import app.keepasszero.ui.PageFrame
+import app.keepasszero.ui.Panel
 import app.keepasszero.ui.SaveLine
-import app.keepasszero.ui.Section
 import app.keepasszero.ui.Warning
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.readBounded
@@ -177,24 +177,27 @@ class ImportPage(app: AppModel, session: Session, context: Context, uri: Uri) : 
 
     @Composable
     private fun Done(count: Int) {
-        Line(counted(R.plurals.import_done, count.toUInt()), icon = R.drawable.ic_done)
+        Panel(modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)) { row { Line(counted(R.plurals.import_done, count.toUInt()), icon = R.drawable.ic_done) } }
         Warning(stringResource(R.string.import_delete_file))
         Button(app::back, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp)) { Text(stringResource(R.string.done)) }
     }
 
     @Composable
     private fun Summary(sum: ImportSummary) {
-        Line(counted(R.plurals.import_entries, sum.entries), subtitle = stringResource(sum.format.words()), icon = R.drawable.ic_archive)
         val allHere = sum.alreadyHere >= sum.entries
-        if (sum.alreadyHere > 0u && !allHere) Line(counted(R.plurals.import_here, sum.alreadyHere), icon = R.drawable.ic_done)
-        if (sum.codes > 0u) Line(counted(R.plurals.import_codes, sum.codes), icon = R.drawable.ic_clock)
+        Panel(modifier = Modifier.padding(top = 8.dp)) {
+            row { Line(counted(R.plurals.import_entries, sum.entries), subtitle = stringResource(sum.format.words()), icon = R.drawable.ic_archive) }
+            if (sum.alreadyHere > 0u && !allHere) row { Line(counted(R.plurals.import_here, sum.alreadyHere), icon = R.drawable.ic_done) }
+            if (sum.codes > 0u) row { Line(counted(R.plurals.import_codes, sum.codes), icon = R.drawable.ic_clock) }
+        }
         val leftOut = listOf(
             Triple(R.plurals.import_passkeys, sum.leftOutPasskeys, R.drawable.ic_passkey),
             Triple(R.plurals.import_files, sum.leftOutFiles, R.drawable.ic_attach),
             Triple(R.plurals.import_old_passwords, sum.leftOutOldPasswords, R.drawable.ic_history),
         ).filter { it.second > 0u }
-        if (leftOut.isNotEmpty()) Section(stringResource(R.string.import_left_out))
-        leftOut.forEach { (text, count, icon) -> Line(counted(text, count), icon = icon) }
+        Panel(title = stringResource(R.string.import_left_out)) {
+            leftOut.forEach { (text, count, icon) -> row { Line(counted(text, count), icon = icon) } }
+        }
         Hint(stringResource(if (allHere) R.string.import_all_here else R.string.import_where), Modifier.padding(top = 16.dp))
     }
 

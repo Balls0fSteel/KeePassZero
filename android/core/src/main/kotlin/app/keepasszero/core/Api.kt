@@ -38,7 +38,21 @@ data class DatabaseRef(
     val provider: String?,
     val keyFile: Uri?,
     val lastOpened: Long,
-)
+) {
+    /** The name for people: every file here is a .kdbx. */
+    val title: String get() = titleOf(name)
+
+    /** In the storage of this device. Android then names a part of itself as the [provider], such as "Download Manager". */
+    val isOnDevice: Boolean
+        get() = when (uri.authority) {
+            "com.android.providers.downloads.documents", "com.android.providers.media.documents" -> true
+            // Memory cards and USB sticks have the same provider.
+            "com.android.externalstorage.documents" -> uri.lastPathSegment.orEmpty().startsWith("primary:")
+            else -> false
+        }
+}
+
+internal fun titleOf(name: String) = if (name.endsWith(".kdbx", ignoreCase = true)) name.dropLast(5).ifBlank { name } else name
 
 /** A larger key file is refused. */
 const val MAX_KEY_FILE = 16 shl 20
