@@ -2,7 +2,7 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
-## 2026-12-26_154553_1798296353 A new look for every app, and fewer steps in daily use
+## 2026-12-26_164818_1798300098 A new look for every app, and fewer steps in daily use
 
 All six apps were judged on real screens by two outside reviewers and by us, changed, and judged again.
 What every app has in common is in [the design pass](docs/work/done/design-pass.md) and D42.
@@ -13,7 +13,9 @@ What every app has in common is in [the design pass](docs/work/done/design-pass.
   menu bar. **Escape never locks.** Cancel or Escape in a changed entry asks first. A second database opens in a window of its own. The dialog for browsers
   lists what is paired and removes it.
 - **Mac:** search is on top of the entry list, the smart lists are above the groups, the two-line list is the default for everyone, and deleting an entry
-  selects the next one. **iPhone:** rare settings of a one-time code are folded away.
+  selects the next one. **Fixed: Cancel left an empty entry behind** when a new one was given up; it is added when it is saved now, and the list goes to it.
+- **iPhone:** the password can be typed at once when the unlock page opens and after a wrong one. An entry shows that it is a favorite. Rare settings of a
+  one-time code are folded away.
 - **Android:** one teal look, a page for everything about the database, favorites and recent changes first, a handle for long lists. An address of an app
   shows the app.
 - **Linux:** one header bar and three columns; the editor asks before it drops anything. **Terminal:** columns and colours, readable on white too, and it ends with its window.
@@ -23,7 +25,10 @@ What every app has in common is in [the design pass](docs/work/done/design-pass.
 - **Browsers (D44):** no question when no login matches, and **Allow until locked** beside Allow once. `www.` counts as the same site.
 - **Passkeys (D45):** a new passkey goes into the login of that account, not into a second entry.
 - **Android:** an entry picked by hand for an app or site can be remembered for it.
-- **Fixed before any build had it:** an edit whose save was still waiting for another one was lost at a lock without a word; an unlock right after the lock could
+- **Unlock errors** say what is wrong, and name a key file only when it can matter. On Windows and Linux every failure had one text.
+- **Fixed (Windows):** a password shown with the eye was copied by Ctrl+C past the program's own copy, so it stayed on the clipboard and in its history. A
+  background change could move the choice from the second attachment to the first; the question before removing one now names it.
+- **Fixed before any build had it:** a pairing revoked in Windows during a save came back; a second kept edit on Android could replace the first; an edit whose save was still waiting for another one was lost at a lock without a word; an unlock right after the lock could
   miss the kept edit; the draft could go before a copy on the device had it.
 
 ## 2026-12-25_031406_1798164846 Six reviews of all apps, and what they found
