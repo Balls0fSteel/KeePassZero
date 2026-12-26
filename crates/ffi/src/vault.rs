@@ -498,16 +498,6 @@ impl Vault {
         })
     }
 
-    /// Undo the last `count` commands together from now on: one edit of the user that took
-    /// several commands.
-    #[cfg(feature = "desktop-edit")]
-    pub fn join_undo(&self, count: usize) -> Result<(), VaultError> {
-        self.with_mut(|s| {
-            s.history.join(count);
-            Ok(())
-        })
-    }
-
     /// The key that opens `bytes` (a copy of this database), the kept transformed keys and
     /// the key epoch. For a hardware-key vault the composite key depends on the file's KDF
     /// seed: the stored one is used when it belongs to that KDF, else the device is asked
@@ -1278,6 +1268,15 @@ impl Vault {
     pub fn apply(&self, command: Command, now_unix: i64) -> Result<ApplyResult, VaultError> {
         let now = timestamp(now_unix)?;
         self.change(command.kind(), |s| perform(s, command, now))
+    }
+
+    /// Undo the last `count` commands together from now on: one edit of the user that took
+    /// several commands.
+    pub fn join_undo(&self, count: u32) -> Result<(), VaultError> {
+        self.with_mut(|s| {
+            s.history.join(count as usize);
+            Ok(())
+        })
     }
 
     /// Revert the last undoable command; returns the new revision (an undo is a change).

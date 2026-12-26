@@ -74,7 +74,6 @@ impl History {
     }
 
     /// Make the newest `count` undo steps one: the oldest of them, which goes back furthest.
-    #[cfg(feature = "desktop-edit")]
     pub(crate) fn join(&mut self, count: usize) {
         for _ in 1..count.min(self.undo.len()) {
             self.undo.pop_back();

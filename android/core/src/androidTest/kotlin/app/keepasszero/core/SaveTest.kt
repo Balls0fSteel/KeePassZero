@@ -918,6 +918,20 @@ class SaveTest {
     }
 
     @Test
+    fun aNewEntryIsOneUndo() = runBlocking {
+        val session = bench.open(file.uri)
+        session.add("Before")
+        val count = titles(file.bytes).size
+        session.edit { v -> v.add("Mine"); emptyList() }
+        session.undo()
+        // Neither an empty entry stays, nor does the edit before it go.
+        assertEquals(count, titles(file.bytes).size)
+        assertTrue("Before" in titles(file.bytes))
+        session.redo()
+        assertTrue("Mine" in titles(file.bytes))
+    }
+
+    @Test
     fun undoAndRedoAreSaved() = runBlocking {
         val session = bench.open(file.uri)
         session.edit { v -> listOf(Command.AddGroup(v.info().rootGroupId, "Undone")) }

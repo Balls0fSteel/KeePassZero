@@ -24,8 +24,9 @@
             return place(EntryWindow(model: model, key: id, owner: self), editor: editor)
         }
 
-        /// A window for an entry that exists only once it is saved; `made` hears its ID then.
-        func newEntry(in group: String, editor: DatabaseEditor, made: @escaping (String) -> Void) -> EntryWindow? {
+        /// A window for an entry that exists only once it is saved; `made` hears its ID and
+        /// its group then.
+        func newEntry(in group: String, editor: DatabaseEditor, made: @escaping (String, String) -> Void) -> EntryWindow? {
             guard !editor.isClosing, !editor.vault.isLocked() else { return nil }
             let key = "new in " + group
             if let existing = windows[key] {
@@ -93,7 +94,7 @@
         let window: NSWindow
         /// What its owner finds it by.
         fileprivate(set) var key: String
-        fileprivate var made: ((String) -> Void)?
+        fileprivate var made: ((String, String) -> Void)?
         private weak var owner: EntryWindows?
 
         init(model: EntryEditorModel, key: String, owner: EntryWindows) {
@@ -157,7 +158,7 @@
         }
 
         func windowWillClose(_ notification: Notification) {
-            if let id = model.createdID { made?(id) }
+            if let id = model.createdID, let group = model.destination { made?(id, group) }
             made = nil
             model.discard()
             for sheet in window.sheets { window.endSheet(sheet, returnCode: .cancel) }

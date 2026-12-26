@@ -55,7 +55,8 @@ private class RecordingVault(vault: Vault) : Vault(UniffiWithHandle, vault.uniff
 internal class Applied(val createdId: String?, val header: Boolean)
 
 /**
- * Runs [build] and applies the commands it returns, all or nothing. The core keeps 50 undo
+ * Runs [build] and applies the commands it returns, all or nothing, as one step to undo: a
+ * new entry is made and filled in by two commands. The core keeps 50 undo
  * steps, so of a longer edit that is refused the earliest steps may stay.
  */
 internal fun Vault.transact(now: Long, build: (Vault) -> List<Command>): Applied = RecordingVault(this).use { work ->
@@ -65,6 +66,7 @@ internal fun Vault.transact(now: Long, build: (Vault) -> List<Command>): Applied
         val header = commands.count { it.changesHeader() }
         if (header == 0) {
             commands.forEach { work.apply(it, now) }
+            if (work.steps > 1) joinUndo(work.steps.toUInt())
         } else {
             val mixed = header != commands.size || work.steps > 0
             if (mixed || commands.count { it is Command.ChangeCredentials } > 1) throw VaultException.InvalidArgument()

@@ -219,7 +219,7 @@ public struct EntryPane: View {
         private func openNewEntry() {
             guard let group = library.newEntryGroupID, let editor else { return }
             library.newEntryGroupID = nil
-            let item = library.entryWindows.newEntry(in: group, editor: editor) { [actions] id in
+            let item = library.entryWindows.newEntry(in: group, editor: editor) { [actions] id, group in
                 actions?.showNewEntry(id, in: group)
             }
             item?.window.makeKeyAndOrderFront(nil)

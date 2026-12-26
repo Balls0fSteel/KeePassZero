@@ -14,6 +14,7 @@ What every app has in common is in [the design pass](docs/work/done/design-pass.
   lists what is paired and removes it.
 - **Mac:** search is on top of the entry list, the smart lists are above the groups, the two-line list is the default for everyone, and deleting an entry
   selects the next one. **Fixed: Cancel left an empty entry behind** when a new one was given up; it is added when it is saved now, and the list goes to it.
+- **Mac, iPhone and Android: one Undo takes back a new entry.** It took two, and after the first an empty entry stayed.
 - **iPhone:** the password can be typed at once when the unlock page opens and after a wrong one. An entry shows that it is a favorite. Rare settings of a
   one-time code are folded away.
 - **Android:** one teal look, a page for everything about the database, favorites and recent changes first, a handle for long lists. An address of an app

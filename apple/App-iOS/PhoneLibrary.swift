@@ -109,7 +109,7 @@ struct PhoneLibrary: View {
                 NavigationStack {
                     EntryEditorView(model: draft) {
                         if draft.createdID != nil {
-                            if library.selection != .smart(.allEntries), let group = targetGroup {
+                            if library.selection != .smart(.allEntries), let group = draft.destination {
                                 library.selection = .group(group)
                             }
                             library.searchText = ""

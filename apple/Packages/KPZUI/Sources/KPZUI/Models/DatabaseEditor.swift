@@ -273,6 +273,12 @@ public final class DatabaseEditor {
         changed()
     }
 
+    /// The last `count` commands were one edit of the user: one Undo takes them all back.
+    func joinUndo(_ count: UInt32) {
+        try? vault.joinUndo(count: count)
+        undoState = (try? vault.undoState()) ?? undoState
+    }
+
     public func redo() throws {
         guard !isClosing, !discarded else { throw EditorError.closing }
         _ = try vault.redo()
