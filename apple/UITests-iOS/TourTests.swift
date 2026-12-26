@@ -60,6 +60,8 @@ final class TourTests: XCTestCase {
         field.typeText("demo")
         app.buttons["Unlock"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Lock"].waitForExistence(timeout: 10))
+        // The app goes on where the last tour ended.
+        if app.navigationBars["Entry"].exists { back() }
         shot("06-library")
         if tapIfThere(any("All Entries")) { shot("07-groups"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
         if tapIfThere(app.buttons["Database Options"].firstMatch) {
