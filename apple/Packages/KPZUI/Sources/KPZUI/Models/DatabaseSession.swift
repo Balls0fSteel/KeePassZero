@@ -237,11 +237,20 @@ public final class DatabaseSession: Identifiable {
         lockSoon()
     }
 
+    /// The entry windows with edits that nobody saved (Mac). An explicit lock has asked by now.
+    private var unsavedDrafts: [EntryEditorModel] {
+        #if os(macOS)
+            library?.entryWindows.unsaved ?? []
+        #else
+            []
+        #endif
+    }
+
     /// Locks now when nothing is unsaved, else after saving (`lockSavingFirst`).
     public func lockSoon() {
         guard let editor, state == .unlocked,
             // An import or a browser request may be inside the vault.
-            editor.isDirty || editor.isSaving || !editor.browserGate.isIdle
+            editor.isDirty || editor.isSaving || !editor.browserGate.isIdle || !unsavedDrafts.isEmpty
         else {
             lock()
             return
@@ -271,6 +280,11 @@ public final class DatabaseSession: Identifiable {
                     editor.resumeAfterRefusedLock()
                     return false
                 }
+            }
+            let drafts = unsavedDrafts
+            if !drafts.isEmpty {
+                await editor.keepDrafts(drafts)
+                guard self.editor === editor else { return true }
             }
         }
         lock()

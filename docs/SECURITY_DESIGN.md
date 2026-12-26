@@ -176,13 +176,15 @@ discards silently.
   the clipboard still holds what we put there.
 - The pasteboard item is marked concealed so well-behaved clipboard managers skip it, and
   restricted to this device so it does not travel through Universal Clipboard.
-- On iOS the same with the pasteboard's local-only and expiration options.
+- On iOS the same with the pasteboard's local-only and expiration options. The system removes the copy at its time, also
+  when the app is not running, so leaving the app does not clear it (D43).
 - On Windows each copy publishes `ExcludeClipboardContentFromMonitorProcessing` and
   `CanIncludeInClipboardHistory` and `CanUploadToCloudClipboard` (both DWORD 0) in the same
   open-empty-set sequence as the text, so Win+V history and cloud clipboard sync skip it. If
   one format cannot be published, the clipboard is emptied and the copy fails. Other
   clipboard utilities may still capture text.
-- The clipboard is also cleared on lock and on quit if it still holds our item.
+- The clipboard is also cleared on lock and on quit if it still holds our item, except for the lock that leaving the
+  iPhone app brings (D43).
 - "Still ours" is the pasteboard's change count plus a private marker type with a random
   value written with each copy, both checked before clearing.
 - Revealed passwords and other protected values cannot be selected as text, so they reach

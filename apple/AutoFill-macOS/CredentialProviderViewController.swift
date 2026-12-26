@@ -122,6 +122,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                     registration: registration),
                 completionHandler: nil)
             Self.addToIdentityStore(identity)
+        case .passwordSaved:
+            cancel(.failed)  // The Mac has no such request.
         }
     }
 

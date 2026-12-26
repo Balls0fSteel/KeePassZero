@@ -56,6 +56,9 @@
             return true
         }
 
+        /// The edits an automatic lock keeps in a recovery copy.
+        var unsaved: [EntryEditorModel] { windows.values.map(\.model).filter(\.isDirty) }
+
         /// Synchronous, including when a sheet is up or the editor is minimized.
         func discardAll() {
             for item in Array(windows.values) { item.window.close() }

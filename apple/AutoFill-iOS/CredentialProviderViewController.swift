@@ -48,6 +48,20 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         present { $0.beginPasskeyRegistration(request) }
     }
 
+    /// A login typed on a page or in an app. The database is locked here, so saving always asks.
+    /// A password the system just generated comes again when the form is sent: saved then.
+    @available(iOS 26.2, *)
+    override func performWithoutUserInteractionIfPossible(savePasswordRequest: ASSavePasswordRequest) {
+        cancel(savePasswordRequest.event == .generatedPasswordFilled ? .failed : .userInteractionRequired)
+    }
+
+    @available(iOS 26.2, *)
+    override func prepareInterface(for savePasswordRequest: ASSavePasswordRequest) {
+        let request = PasswordSaveRequest(savePasswordRequest)
+        guard !request.password.isEmpty else { cancel(.failed); return }
+        present { $0.beginPasswordSaving(request) }
+    }
+
     override func provideCredentialWithoutUserInteraction(for credentialRequest: any ASCredentialRequest) {
         cancel(.userInteractionRequired)
     }
@@ -111,6 +125,13 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                         relyingParty: relyingParty, clientDataHash: clientDataHash, registration: registration),
                     completionHandler: nil)
                 ExtensionIdentityStore.add(identity) { PhoneAutoFillIndex.identitiesAllowed() }
+            case .passwordSaved(let identity):
+                if #available(iOS 26.2, *) {
+                    extensionContext.completeSavePasswordRequest(completionHandler: nil)
+                }
+                if let identity {
+                    ExtensionIdentityStore.add(identity) { PhoneAutoFillIndex.identitiesAllowed() }
+                }
             }
         }
         start(model)

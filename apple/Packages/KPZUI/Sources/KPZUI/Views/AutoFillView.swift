@@ -50,6 +50,8 @@ public struct AutoFillView: View {
         case .unlocked:
             if model.mode == .passkeyRegistration {
                 AutoFillRegistrationForm(model: model)
+            } else if model.mode == .passwordSaving {
+                AutoFillLoginForm(model: model)
             } else {
                 AutoFillEntryList(model: model)
             }
@@ -494,10 +496,11 @@ struct AutoFillRefusal: View {
     var body: some View {
         ContentUnavailableView {
             Label(
-                model.mode == .passkeyRegistration ? L("Cannot Save Passkey") : L("Cannot Continue"),
+                model.mode == .passkeyRegistration ? L("Cannot Save Passkey")
+                    : model.mode == .passwordSaving ? L("Cannot Save Login") : L("Cannot Continue"),
                 systemImage: "exclamationmark.triangle")
         } description: {
-            Text(model.failure?.message ?? "")
+            Text((model.mode == .passwordSaving ? model.failure?.loginMessage : model.failure?.message) ?? "")
         }
     }
 }

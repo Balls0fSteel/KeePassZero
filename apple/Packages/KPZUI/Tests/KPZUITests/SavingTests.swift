@@ -358,3 +358,60 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(editor.lastFailure == .readOnly)
     session.lock()
 }
+
+/// A Mac that locks by itself: an open entry window's edits are not in the file, which nobody
+/// asked for, but come back after the next unlock (D43).
+@MainActor
+@Test func anAutomaticLockKeepsTheEditsOfOpenEntryWindows() async throws {
+    let (url, backups) = try scratchCopy()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    let editor = try #require(session.editor)
+    try addEntry(editor, title: "Second")
+    #expect(await editor.save())
+    let original = try Data(contentsOf: url)
+    let windows = try #require(session.library?.entryWindows)
+    let entries = try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false))
+    let ids = entries.prefix(2).map(\.id)
+    try #require(ids.count == 2)
+    let good = try #require(windows.window(for: ids[0], editor: editor))
+    let unfinished = try #require(windows.window(for: ids[1], editor: editor))
+    good.model.draft.title = "Typed Before Lunch"
+    _ = unfinished.model.addField()
+    #expect(!unfinished.model.canSave)
+
+    t.app.lockAll()
+    // A form that cannot be saved never keeps the database open.
+    for _ in 0..<200 where session.state != .locked { try await Task.sleep(for: .milliseconds(20)) }
+    #expect(session.state == .locked)
+    #expect(good.model.isClosed && unfinished.model.isClosed)
+    #expect(try Data(contentsOf: url) == original)
+
+    session.unlockForm.password = fastPassword
+    await session.unlock()
+    let again = try #require(session.editor)
+    #expect(again.keptChanges.count == 1)
+    #expect(!again.recoveryOnly)
+    await again.mergeKeptChanges()
+    #expect(try titles(in: url).contains("Typed Before Lunch"))
+    #expect(again.keptChanges.isEmpty)
+    session.lock()
+}
+
+@MainActor
+@Test func anAutomaticLockStillLocksWhenEditsCannotBeKept() async throws {
+    let (url, backups) = try scratchCopy()
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let original = try Data(contentsOf: url)
+    let t = TestApp()
+    let session = try await openCopy(t, url, backups: backups)
+    t.app.services.backupStore = { nil }
+    let editor = try #require(session.editor)
+    let id = try #require(try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).first?.id)
+    let window = try #require(session.library?.entryWindows.window(for: id, editor: editor))
+    window.model.draft.title = "Not Kept"
+    #expect(await session.lockSavingFirst())
+    #expect(session.state == .locked)
+    #expect(try Data(contentsOf: url) == original)
+}

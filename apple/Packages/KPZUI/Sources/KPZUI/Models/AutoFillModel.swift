@@ -18,6 +18,11 @@ public enum AutoFillMode: Sendable, Equatable {
     case passkey
     /// A new passkey to make and save (`PasskeyRegistrationRequest`).
     case passkeyRegistration
+    /// A login the user typed elsewhere, to save (`PasswordSaveRequest`).
+    case passwordSaving
+
+    /// The request writes to the database instead of filling from it.
+    var writes: Bool { self == .passkeyRegistration || self == .passwordSaving }
 }
 
 /// A passkey sign-in as the system asks for it. Not secret (the client-data hash is a
@@ -107,6 +112,30 @@ public enum AutoFillFailure: Sendable, Equatable {
         switch self {
         case .excludedCredential, .needsUpgrade, .saveFailed(.needsUpgrade), .kdfTooCostly: true
         default: false
+        }
+    }
+
+    /// The words while a login is being saved, where `message` speaks of a passkey.
+    public var loginMessage: String {
+        switch self {
+        case .kdfTooCostly:
+            String(localized: "Saving to this database needs more memory than AutoFill may use. Choose another database, or add the login in KeePassZero.", bundle: .module)
+        case .cancelled, .unsupportedAlgorithm, .excludedCredential, .passkeyFailed:
+            String(localized: "The login was not saved.", bundle: .module)
+        case .needsUpgrade, .saveFailed(.needsUpgrade):
+            message
+        case .saveFailed(.readOnly), .saveFailed(.noWriteAccess):
+            String(localized: "AutoFill cannot write to this database. Open the database file again in KeePassZero, then try again. The login was not saved.", bundle: .module)
+        case .saveFailed(.fileMissing):
+            String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The login was not saved.", bundle: .module)
+        case .saveFailed(.otherCredentials):
+            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The login was not saved.", bundle: .module)
+        case .saveFailed(.cannotMerge), .saveFailed(.keptWithOtherKey):
+            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The login was not saved.", bundle: .module)
+        case .saveFailed(.cloud(let problem)):
+            problem.message + " " + String(localized: "The login was not saved.", bundle: .module)
+        case .saveFailed(.writeFailed), .saveFailed(.hardwareKey):
+            String(localized: "The login could not be saved. The database file is unchanged.", bundle: .module)
         }
     }
 
@@ -214,6 +243,9 @@ public enum AutoFillResult: Sendable, Equatable, CustomStringConvertible,
     case passkeyRegistration(
         relyingParty: String, clientDataHash: Data, registration: PasskeyRegistration,
         identity: PasskeyIdentityRecord)
+    /// A login is in the file; `identity` for the system's identity store (opt-in), nil when
+    /// the login names no site.
+    case passwordSaved(identity: PasswordIdentityRecord?)
 
     public var description: String { "AutoFillResult(redacted)" }
     public var debugDescription: String { description }
@@ -343,7 +375,16 @@ public final class AutoFillModel {
     public private(set) var assertion: PasskeyAssertionRequest?
     /// The registration being answered (`mode == .passkeyRegistration`).
     public private(set) var registration: PasskeyRegistrationRequest?
-    /// Groups a new passkey can go to (registration, after unlock).
+    /// The login being saved (`mode == .passwordSaving`).
+    public private(set) var newLogin: PasswordSaveRequest?
+    /// Entries of that site with the same user name: the new password can go to one of them.
+    public private(set) var updatable: [AutoFillEntry] = []
+    /// The entry that gets the new password; nil makes a new entry.
+    public var updateID: String?
+    /// The login is in the open database, but not yet in the file (a failed save): where it
+    /// goes can no longer be changed, and a retry saves that same change.
+    public private(set) var loginApplied = false
+    /// Groups a new passkey or login can go to (after unlock).
     public private(set) var groups: [AutoFillGroup] = []
     /// The group the new passkey goes to; the root group unless the user picks another.
     public var groupID: String?
@@ -473,6 +514,9 @@ public final class AutoFillModel {
         case .oneTimeCode:
             guard let site = requestSite else { return nil }
             return String(localized: "One-time code for \(site)", bundle: .module)
+        case .passwordSaving:
+            guard let title = newLogin?.title, !title.isEmpty else { return nil }
+            return String(localized: "Save a login for \(title)", bundle: .module)
         }
     }
 
@@ -508,7 +552,7 @@ public final class AutoFillModel {
         failure = nil
         ended = false
         quickUnlockOffered = []
-        if isUnlocked {
+        if isUnlocked, !mode.writes {
             computeMatches()
             reloadEntries()
         } else if let target, let database = databases.first(where: { $0.id == target.database }) {
@@ -549,6 +593,15 @@ public final class AutoFillModel {
             services: [AutoFillService(identifier: request.relyingParty, isURL: false)])
     }
 
+    /// Starts saving a login: the user picks and unlocks a database, then a new entry or the
+    /// one to update. The system hears of success only once the file holds the login.
+    public func beginPasswordSaving(_ request: PasswordSaveRequest) {
+        newLogin = request
+        assertion = nil
+        registration = nil
+        begin(mode: .passwordSaving, services: request.site.map { [$0] } ?? [])
+    }
+
     /// The app remembers that `database` is opened with a hardware key (the flag lives in
     /// the shared settings; the extension never touches the key itself).
     public func needsHardwareKey(_ database: RecentDatabase) -> Bool {
@@ -561,10 +614,10 @@ public final class AutoFillModel {
         selected.map(needsHardwareKey) ?? false
     }
 
-    /// The databases the list offers: a new passkey cannot be saved into one that needs a
-    /// hardware key, so those are left out of a registration.
+    /// The databases the list offers: nothing can be saved into one that needs a
+    /// hardware key, so those are left out when the request writes.
     public var choosableDatabases: [RecentDatabase] {
-        mode == .passkeyRegistration ? databases.filter { !needsHardwareKey($0) } : databases
+        mode.writes ? databases.filter { !needsHardwareKey($0) } : databases
     }
 
     /// Shows the unlock form of `database`.
@@ -594,6 +647,7 @@ public final class AutoFillModel {
         guard !ended else { return }
         ended = true
         let failure: AutoFillFailure? = isSaving ? .cancelled : self.failure
+        newLogin = nil
         lock()
         if let failure {
             onFail?(failure)
@@ -674,9 +728,13 @@ public final class AutoFillModel {
         await withTaskCancellationHandler {
             do {
                 let reason =
-                    mode == .passkeyRegistration
-                    ? String(localized: "save a passkey in “\(database.displayName)”", bundle: .module)
-                    : String(localized: "fill from “\(database.displayName)”", bundle: .module)
+                    switch mode {
+                    case .passkeyRegistration:
+                        String(localized: "save a passkey in “\(database.displayName)”", bundle: .module)
+                    case .passwordSaving:
+                        String(localized: "save a login in “\(database.displayName)”", bundle: .module)
+                    default: String(localized: "fill from “\(database.displayName)”", bundle: .module)
+                    }
                 let blob = try await quickUnlockStore.load(for: database.id, reason: reason)
                 try checkCurrent(generation)
                 guard let envelope = QuickUnlockEnvelope(blob),
@@ -735,6 +793,9 @@ public final class AutoFillModel {
         fileIdentity = nil
         unlockedKdfCost = nil
         createdEntryID = nil
+        loginApplied = false
+        updatable = []
+        updateID = nil
         matchLevels = [:]
         suggested = []
         others = []
@@ -802,13 +863,14 @@ public final class AutoFillModel {
             guard let code = try? vault?.totp(id: entryID, at: now()) else { return nil }
             return .oneTimeCode(code.code)
         case .passkey: return passkeyResult(entryID)
-        case .passkeyRegistration: return nil
+        case .passkeyRegistration, .passwordSaving: return nil
         }
     }
 
     private func finish(with result: AutoFillResult) {
         guard !ended else { return }
         ended = true
+        newLogin = nil
         lock()
         onComplete?(result)
     }
@@ -900,20 +962,7 @@ public final class AutoFillModel {
             return
         }
 
-        let keep = settings.backupCount
-        var backups: BackupPolicy?
-        if keep > 0 {
-            // Backups are on but cannot be kept: no replace (as in the app).
-            guard let store = backupStore() else {
-                failure = .saveFailed(.writeFailed)
-                return
-            }
-            backups = BackupPolicy(store: store, key: database.id.uuidString, keep: keep)
-        }
-        let budget = argon2Budget()
-        let result = await AutoFillSaver.save(
-            vault: vault, identity: identity, reference: shared, files: files, backups: backups,
-            now: now(), mayMerge: { Self.mayRunKdf(of: $0, budget: budget) })
+        let result = await write(vault, identity: identity, database: database, reference: shared)
         // Locked or cancelled meanwhile (the sheet went away): nothing is handed over.
         guard self.vault === vault, phase == .unlocked, !ended else { return }
         switch result {
@@ -933,28 +982,143 @@ public final class AutoFillModel {
         }
     }
 
-    /// After unlocking for a registration: refuse what cannot be saved here, else list the
-    /// groups.
-    private func prepareRegistration(_ vault: Vault, request: PasskeyRegistrationRequest) {
-        if (try? vault.info().needsUpgrade) == true {
-            refuse(.needsUpgrade)
-            return
+    /// The safe save of what was changed in `vault`, with a backup of the file it replaces.
+    private func write(
+        _ vault: Vault, identity: FileIdentity, database: RecentDatabase,
+        reference: SharedFileReference
+    ) async -> Result<FileIdentity, SaveFailure> {
+        let keep = settings.backupCount
+        var backups: BackupPolicy?
+        if keep > 0 {
+            // Backups are on but cannot be kept: no replace (as in the app).
+            guard let store = backupStore() else { return .failure(.writeFailed) }
+            backups = BackupPolicy(store: store, key: database.id.uuidString, keep: keep)
         }
-        if !Self.mayRunKdf(unlockedKdfCost, budget: argon2Budget()) {
+        let budget = argon2Budget()
+        return await AutoFillSaver.save(
+            vault: vault, identity: identity, reference: reference, files: files, backups: backups,
+            now: now(), mayMerge: { Self.mayRunKdf(of: $0, budget: budget) })
+    }
+
+    // MARK: Saving a login
+
+    /// Puts the login into the open database, saves the file safely (D11) and, only once the
+    /// file holds it, tells the system. On a failure the file is unchanged, `failure` says
+    /// why, and the user can try again or close the sheet.
+    public func saveLogin() async {
+        guard mode == .passwordSaving, isUnlocked, !isSaving, !ended, let login = newLogin,
+            let vault, let database = selected, let shared = database.shared,
+            let identity = fileIdentity
+        else { return }
+        guard Self.mayRunKdf(unlockedKdfCost, budget: argon2Budget()) else {
             refuse(.kdfTooCostly)
             return
         }
-        let existing = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
-        if PasskeyFilter.holdsExcluded(existing, excluded: request.excludedCredentials) {
-            refuse(.excludedCredential)
+        isSaving = true
+        failure = nil
+        defer { isSaving = false }
+
+        let entryID: String
+        do {
+            if loginApplied, let done = updateID ?? createdEntryID {
+                entryID = done
+            } else if let update = updateID {
+                try vault.apply(.editEntry(entryId: update, changes: login.update), now: now())
+                entryID = update
+            } else {
+                if createdEntryID == nil {
+                    guard let group = groupID ?? groups.first?.id else { throw VaultError.NotFound }
+                    createdEntryID = try vault.apply(.addEntry(groupId: group), now: now()).createdId
+                }
+                guard let created = createdEntryID else { throw VaultError.NotFound }
+                try vault.apply(.editEntry(entryId: created, changes: login.newEntry), now: now())
+                entryID = created
+            }
+            loginApplied = true
+        } catch {
+            failure = .saveFailed(.writeFailed)
             return
         }
+        let result = await write(vault, identity: identity, database: database, reference: shared)
+        // Locked or cancelled meanwhile (the sheet went away): the system was told already.
+        guard self.vault === vault, phase == .unlocked, !ended else { return }
+        switch result {
+        case .failure(let saveFailure):
+            failure = .saveFailed(saveFailure)
+        case .success(let newIdentity):
+            fileIdentity = newIdentity
+            finish(with: .passwordSaved(identity: login.site.map {
+                PasswordIdentityRecord(
+                    record: CredentialRecordID(database: database.id, entry: entryID), site: $0,
+                    userName: login.userName)
+            }))
+        }
+    }
+
+    /// After unlocking to save a login: nothing to do when an entry already has it, else the
+    /// entries it may update (same site, same user name; the best match is proposed) and the
+    /// groups.
+    private func prepareSaving(_ vault: Vault, login: PasswordSaveRequest) {
+        guard canWrite(vault) else { return }
+        computeMatches()
+        let summaries = (try? vault.entries(matching: "", options: SearchOptions(hasOtp: false))) ?? []
+        let matching = summaries.filter {
+            matchLevels[$0.id] != nil
+                && ($0.userName ?? "").caseInsensitiveCompare(login.userName) == .orderedSame
+        }.map {
+            AutoFillEntry(
+                id: $0.id, title: $0.title ?? "", userName: $0.userName ?? "", url: $0.url ?? "",
+                match: matchLevels[$0.id])
+        }
+        // An entry with only a passkey can take the password, but never before one that has one.
+        let hasPassword = Set(summaries.filter(\.hasPassword).map(\.id))
+        let ranked = AutoFillRanking.split(matching).suggested
+        updatable = ranked.filter { hasPassword.contains($0.id) }
+            + ranked.filter { !hasPassword.contains($0.id) }
+        let known = updatable.contains {
+            (try? vault.resolve(id: $0.id, field: "Password")) == Data(login.password.utf8)
+        }
+        if known {
+            finish(with: .passwordSaved(identity: nil))
+            return
+        }
+        updateID = updatable.first?.id
+        listGroups(vault)
+    }
+
+    /// Refuses the request when this database cannot be written from here.
+    private func canWrite(_ vault: Vault) -> Bool {
+        if (try? vault.info().needsUpgrade) == true {
+            refuse(.needsUpgrade)
+            return false
+        }
+        // A save may derive the key once.
+        if !Self.mayRunKdf(unlockedKdfCost, budget: argon2Budget()) {
+            refuse(.kdfTooCostly)
+            return false
+        }
+        return true
+    }
+
+    private func listGroups(_ vault: Vault) {
         let all = (try? vault.groups()) ?? []
         groups = all.filter { !$0.isRecycleBin && !$0.inRecycleBin }.map {
             AutoFillGroup(id: $0.id, path: $0.path.joined(separator: " › "))
         }
         let root = try? vault.info().rootGroupId
         groupID = groups.first { $0.id == root }?.id ?? groups.first?.id
+    }
+
+    /// After unlocking for a registration: refuse what cannot be saved here, else list the
+    /// groups.
+    private func prepareRegistration(_ vault: Vault, request: PasskeyRegistrationRequest) {
+        guard canWrite(vault) else { return }
+        let existing = (try? vault.passkeys(rpId: request.relyingParty)) ?? []
+        if PasskeyFilter.holdsExcluded(existing, excluded: request.excludedCredentials) {
+            refuse(.excludedCredential)
+            return
+        }
+        listGroups(vault)
     }
 
     /// False when a file's key derivation is not to be run in the extension (an unusual
@@ -1027,6 +1191,10 @@ public final class AutoFillModel {
             prepareRegistration(vault, request: registration)
             return
         }
+        if mode == .passwordSaving, let newLogin {
+            prepareSaving(vault, login: newLogin)
+            return
+        }
         computeMatches()
         reloadEntries()
         fillTarget()
@@ -1093,7 +1261,7 @@ public final class AutoFillModel {
     }
 
     private func reloadEntries() {
-        guard let vault, mode != .passkeyRegistration else {
+        guard let vault, !mode.writes else {
             suggested = []
             others = []
             passkeys = []

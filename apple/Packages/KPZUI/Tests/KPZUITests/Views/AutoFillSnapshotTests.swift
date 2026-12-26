@@ -129,6 +129,18 @@ private let clientDataHash = Data(repeating: 7, count: 32)
     #expect(register.phase == .unlocked)
     try write(register, "autofill-registration-light")
 
+    // A login to save: the entry it updates, and a new one.
+    for (user, name) in [("demo-alice", "autofill-login-update-light"), ("demo-carol", "autofill-login-new-light")] {
+        let login = demoModel(recent)
+        login.beginPasswordSaving(PasswordSaveRequest(
+            site: AutoFillService(identifier: "https://example.test/join", isURL: true),
+            userName: user, password: "demo-new"))
+        login.unlockForm.password = demoPassword
+        await login.unlock()
+        #expect(login.phase == .unlocked)
+        try write(login, name)
+    }
+
     // A refusal for one database, with "Other Database".
     let refused = demoModel(recent, extra: [second])
     refused.beginPasskeyRegistration(

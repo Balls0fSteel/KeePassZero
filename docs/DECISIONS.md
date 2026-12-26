@@ -637,3 +637,16 @@ Most entries carry KeePass's default key icon, so a list was a column of equal k
 - **An icon the user chose wins:** a custom image as it is, a standard icon in the tile's colours.
 - **The colours are fixed.** People learn them, so a new version must not reshuffle them. Each pair has a contrast of at least 4.5 to 1.
 - **Colour says nothing by itself.** The title is always beside it.
+
+## D43 · Work in progress survives a lock, and a copy survives leaving the phone app
+
+Changes the clipboard part of D12 for the iPhone. Locking stays as strict as before.
+
+- **iPhone: a copy outlives leaving the app.** Leaving locks at once, and the lock used to clear the clipboard, so a copied password could never
+  reach the app it was copied for. Now the system removes it when its time is up (30 seconds unless changed), also while our app does not run. It stays
+  on this device. With clearing set to **Never** it stays, as the setting says. A lock inside the app (idle time, the Lock button) still clears it.
+- **iPhone: saving logins** typed in apps and on web pages, from iOS 26.2 through the system's own question. The user unlocks, sees where the login goes, and
+  confirms. An entry with the same site and user name is proposed for an update; its old password goes to the history. The address keeps
+  scheme and host only, since a page's path can carry a token. The system hears of success once the file holds the login. macOS has no such request.
+- **Mac: a lock by itself keeps the edits of open entry windows** in an encrypted recovery copy, offered after the next unlock. They never go
+  into the file unasked. A form that is not valid, or a copy that cannot be written, does not hold the lock up: those edits are lost, as all were before.
