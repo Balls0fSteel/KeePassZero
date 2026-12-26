@@ -39,22 +39,31 @@ Three columns in a split view:
 1. **Sidebar:** the group tree; below it smart lists (All Entries, One-Time Codes, Passkeys,
    Expiring, Recycle Bin) and tags. Groups accept drops of entries and groups
    from the same unlocked tab. A drag expires on lock.
-2. **Entry table:** columns Title, User Name, URL, Modified by default; Notes, Tags,
-   Created, Expires, Group, Attachments on request. Sortable, reorderable, resizable,
-   remembered per database. Multi-selection for move, tag and delete. A compact list style
-   is an option for narrow windows.
-3. **Detail:** the selected entry. Fields in rows with a copy button on hover; password
-   concealed with a reveal toggle and a strength bar; one-time code with its countdown;
-   passkey summary; URLs; notes; custom fields; attachments with Quick Look; tags; history.
+   Each shows how many entries it holds. The first opening expands the groups (only the top
+   level of a big tree). The `Favorite` tag is not among the tags: Favorites lists it.
+2. **Entry list:** two lines an entry, its tile (D42), title and user name (else the
+   website), with quiet marks for favorite, one-time code and passkey at the end. A menu
+   beside the search field sorts it by title, user name or last change.
+   **As a table** it has the columns Title, User Name, Website and Modified, sorted by a
+   click on a header. The title keeps most of the room; in a narrow window Modified goes
+   first, then Website.
+3. **Detail:** the selected entry. A bar that stays in sight holds the group path, the
+   favorite star, Edit and one More menu. Below it, in cards: user name, password,
+   one-time code with a ring and its seconds, website, passkey; custom fields; notes, files
+   and tags; then expiry, dates and earlier versions. What is empty is left out. Each value
+   has its actions beside it: copy always, reveal for a hidden one, open for a website.
+   An address without a scheme (`example.com`) opens with https; only http and https open.
 
-A second layout puts the detail below the table, which then takes the full width beside
-the sidebar. View > Details on the Right / Details Below the List switches every window
-(also in the toolbar's Database Options menu); the divider position is remembered.
+View > List with Details on the Right (the default), Table with Details on the Right and
+Table with Details Below switch every window (also in the toolbar's Database Options menu);
+the divider position is remembered.
 
-The toolbar holds the sidebar toggle, New Entry and Lock. Search never goes into the
-toolbar, where it can cross a column divider: it sits above the detail pane, or above
-the table at the right when the detail is below. After unlocking a recent database,
-restore expanded folders, the group or smart list and any still-visible entry.
+The toolbar holds the sidebar toggle, New Entry and Lock, and the save state only while a
+change is unsaved, being saved or not saved. Search never goes into the toolbar, where it
+can cross a column divider: it sits on top of the entry list, in the list's own column.
+After unlocking a recent database, restore expanded folders, the group or smart list and
+any still-visible entry; else the first entry is selected. The list has the keyboard, so
+the arrows and Command-C work at once.
 
 ## Codes and passkeys in the entry editor
 
@@ -69,8 +78,11 @@ restore expanded folders, the group or smart list and any still-visible entry.
 
 ## Unlock form
 
-- Password field (focused), optional key file (the choice can be remembered per database as
-  a bookmark, never the file's contents), hardware key picker when the database needs one.
+- App icon, name of the database, password field (focused, with an eye) and a wide Unlock
+  button right below. The rest is quieter: Touch ID, then the optional key file (the choice can be
+  remembered per database as a bookmark, never the file's contents) and the hardware key.
+  A message has its place kept, so nothing moves when it comes. On the iPhone the form
+  starts at the top and stays there when the keyboard comes.
 - Touch ID button when quick unlock is on, offered automatically when the tab gets focus.
 - Errors say what is known: "wrong password or key file" versus "this file is damaged"
   versus "this format is not supported".
@@ -137,8 +149,8 @@ restore expanded folders, the group or smart list and any still-visible entry.
   Reveal shows only the historical value. Restore and Delete act on the selection.
 - Undo and Redo (Command-Z, Shift-Command-Z) undo edits and moves in the database while no
   text field is being edited; in a text field they act on its text.
-- Status: the close button's dot marks unsaved changes; the toolbar shows Saved, Save,
-  Saving… or Not Saved; banners above the entry list report a merge from another app or
+- Status: the close button's dot marks unsaved changes; the toolbar shows Save, Saving… or
+  Not Saved, and nothing once all is saved; banners above the entry list report a merge from another app or
   device, a failed save (with what to do) and changes kept at an earlier lock.
 
 ## Search
@@ -146,6 +158,8 @@ restore expanded folders, the group or smart list and any still-visible entry.
 - The search field searches the current database as you type: title, user name, URL,
   notes, tags, custom field names and non-protected values. Protected values are searched
   only when a setting says so.
+- The first match is selected while typing. Return or Down goes to the list, Escape clears
+  the field.
 - A scope control switches to all unlocked databases.
 - Field prefixes (`user:`, `url:`, `tag:`) and exclusion come after the basics work.
 
@@ -154,7 +168,7 @@ restore expanded folders, the group or smart list and any still-visible entry.
 | Action | Shortcut |
 |---|---|
 | Copy password / user name / one-time code | Command-C / Command-B / Option-Command-C |
-| Copy URL / open URL | Command-U / Shift-Command-U |
+| Copy website / open website | Command-U / Shift-Command-U |
 | Reveal or hide the password | Shift-Command-R |
 | New entry / new group / new database | Command-N / Shift-Command-N / Option-Command-N |
 | Open database (in a new tab) | Command-O or Command-T |

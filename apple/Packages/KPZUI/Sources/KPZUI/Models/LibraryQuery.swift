@@ -70,6 +70,51 @@ extension EntryRow {
     }
 }
 
+/// How many entries each group and smart list shows, counted in one pass.
+struct LibraryCounts: Equatable {
+    var groups: [String: Int] = [:]
+    var lists: [SmartList: Int] = [:]
+
+    init() {}
+
+    init(_ rows: [EntryRow], now: Date) {
+        let limit = now.addingTimeInterval(LibraryFilter.expiringWindow)
+        for row in rows {
+            guard !row.inRecycleBin else {
+                lists[.recycleBin, default: 0] += 1
+                continue
+            }
+            groups[row.groupID, default: 0] += 1
+            lists[.allEntries, default: 0] += 1
+            if row.isFavorite { lists[.favorites, default: 0] += 1 }
+            if row.hasOneTimeCode { lists[.oneTimeCodes, default: 0] += 1 }
+            if row.hasPasskey { lists[.passkeys, default: 0] += 1 }
+            if let expires = row.expires, expires <= limit { lists[.expiring, default: 0] += 1 }
+        }
+    }
+}
+
+/// How a list without column headers is sorted.
+public enum EntryListSort: String, CaseIterable, Sendable {
+    case title, userName, modified
+
+    public var comparators: [KeyPathComparator<EntryRow>] {
+        switch self {
+        case .title: [KeyPathComparator(\.title)]
+        case .userName: [KeyPathComparator(\.userName), KeyPathComparator(\.title)]
+        case .modified: [KeyPathComparator(\.modified, order: .reverse), KeyPathComparator(\.title)]
+        }
+    }
+
+    public var title: LocalizedStringResource {
+        switch self {
+        case .title: L("Title")
+        case .userName: L("User Name")
+        case .modified: L("Last Changed")
+        }
+    }
+}
+
 /// Row selection rules.
 enum LibraryFilter {
     /// Entries that expire within this time, or have expired, are in "Expiring".

@@ -30,7 +30,7 @@ screenshots of personal data and actual databases out of reports.
   that the same branches, group and entry return with passwords masked.
   Open a second copy and verify it remembers its own selection.
 - [ ] **Search.** Press Command-F, type, drag both dividers and resize the
-  window. The field stays inside the right pane. Escape clears the text.
+  window. The field stays on top of the entry list. Down goes into the list, Escape clears the text.
 - [ ] **Window height.** On the next build, drag the bottom edge up and down
   on the welcome screen, while locked, after unlocking and with multiple tabs.
   Try a short window with hardware key options expanded. Scroll to Unlock.
@@ -111,7 +111,8 @@ from the app's local save. Follow the [full trial](work/mac-daily-use.md#provide
   from Safari's context menu. Try it with the app closed, locked, unlocked and with two
   databases open. Check that the site accepts the code, and that an entry with a code
   warns before it is replaced. Set the choice back afterwards.
-- [ ] Switch between **View → Details on the Right** and **Details Below the List**.
+- [ ] Switch between **View → List with Details on the Right**, **Table with Details on
+  the Right** and **Table with Details Below**.
   Drag the divider, resize the window, search, lock and relaunch. The search field
   stays inside its pane and the divider position comes back.
 - [ ] Register a disposable passkey in Safari and in a Chromium browser. The site must

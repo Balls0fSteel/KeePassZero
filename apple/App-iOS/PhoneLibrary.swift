@@ -26,22 +26,12 @@ struct PhoneLibrary: View {
     @State private var warnExport = false
     @State private var exporting: ExportedFile?
     @State private var history: EntryHistoryModel?
-    @AppStorage("phoneListOrder") private var order = ListOrder.title
+    @AppStorage("phoneListOrder") private var order = EntryListSort.title
     @State private var sheet: PhoneSheet?
     /// What the list, the entry page and the groups sheet each ask or move.
     @State private var listUI = SessionUIState()
     @State private var entryUI = SessionUIState()
     @State private var groupsUI = SessionUIState()
-
-    private enum ListOrder: String {
-        case title, modified
-        var comparators: [KeyPathComparator<EntryRow>] {
-            switch self {
-            case .title: [KeyPathComparator(\.title)]
-            case .modified: [KeyPathComparator(\.modified, order: .reverse), KeyPathComparator(\.title)]
-            }
-        }
-    }
 
     private enum PhoneSheet: String, Identifiable {
         case settings, masterKey
@@ -58,60 +48,18 @@ struct PhoneLibrary: View {
                     PhoneSaveStatus(editor: editor, phone: phone)
                 }
             }
-            Button { groups = true } label: {
-                HStack {
-                    Label(groupTitle, systemImage: "folder")
-                    Spacer()
-                    Text(library.visibleEntries.count, format: .number).foregroundStyle(.secondary)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
-            }
-            if library.selection == .smart(.recycleBin), !library.visibleEntries.isEmpty {
-                Button("Empty Recycle Bin…", systemImage: "trash", role: .destructive) {
-                    actions(listUI)?.requestEmptyRecycleBin()
-                }.disabled(!canEdit)
-            }
-            if library.visibleEntries.isEmpty {
-                ContentUnavailableView("No Entries", systemImage: "magnifyingglass")
-            }
-            ForEach(library.visibleEntries) { row in
-                Button {
-                    library.selectedEntryID = row.id
-                    showingEntry = true
-                } label: {
-                    HStack(spacing: 12) {
-                        EntryIcon(row: row, library: library, size: 20)
-                            .foregroundStyle(.tint).frame(width: 26)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(row.title.isEmpty ? "Untitled" : row.title).font(.headline)
-                            Text(row.userName.isEmpty ? row.url : row.userName)
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        .lineLimit(1)
-                        Spacer()
-                        if row.hasPasskey {
-                            Image(systemName: "person.badge.key").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityLabel("Has a passkey")
-                        }
-                        if row.hasOneTimeCode {
-                            Image(systemName: "timer").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityLabel("Has a one-time code")
-                        }
-                        if row.isFavorite {
-                            Image(systemName: "star.fill").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityLabel("Favorite")
-                        }
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            Section {
+                rows
+            } header: {
+                listTitle
             }
         }
+        .showsCopies(of: showingEntry || showingHealthEntry ? nil : library.detail)
         .sessionConfirmations(actions(listUI), ui: listUI)
         .choosesMergeFile(listUI)
         .searchable(text: $library.searchText, prompt: "Search entries")
+        // Rows end above the search field instead of showing through it.
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .onChange(of: library.searchText) { activity = .now }
@@ -221,7 +169,8 @@ struct PhoneLibrary: View {
                 SidebarView(library: library, actions: canEdit ? actions(groupsUI) : nil)
                     .sessionConfirmations(actions(groupsUI), ui: groupsUI)
                     .sheet(item: $groupsUI.moving) { move($0, groupsUI) }
-                    .navigationTitle("Groups")
+                    .navigationTitle("Lists and Groups")
+                    .navigationBarTitleDisplayMode(.inline)
                     .onChange(of: library.selection) {
                         library.searchText = ""
                         groups = false
@@ -270,8 +219,7 @@ struct PhoneLibrary: View {
                             .disabled(!canEdit)
                     }
                     Picker(selection: $order) {
-                        Text("Title").tag(ListOrder.title)
-                        Text("Last Changed").tag(ListOrder.modified)
+                        ForEach(EntryListSort.allCases, id: \.self) { Text($0.title).tag($0) }
                     } label: {
                         Label("Sort By", systemImage: "arrow.up.arrow.down")
                     }
@@ -304,8 +252,92 @@ struct PhoneLibrary: View {
         .simultaneousGesture(activityGesture)
     }
 
+    /// The name of the list, which opens the choice of lists and groups.
+    private var listTitle: some View {
+        Button { groups = true } label: {
+            HStack(spacing: 6) {
+                Text(library.searchText.isEmpty ? library.selectionTitle : "Search Results")
+                    .font(.title2.bold())
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.down.circle.fill")
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 8)
+                Text(library.visibleEntries.count, format: .number)
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(Color.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
+        .accessibilityHint("Shows lists and groups")
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder private var empty: some View {
+        if !library.searchText.isEmpty {
+            ContentUnavailableView.search(text: library.searchText)
+        } else {
+            ContentUnavailableView {
+                Label("No Entries", systemImage: "tray")
+            } description: {
+                Text(library.selection == .smart(.allEntries) ? "Tap + to add your first login." : "This list has no entries.")
+            }
+        }
+    }
+
+    /// The details hold the clipboard rules and the message.
+    private func detail(_ id: String) -> EntryDetailModel? {
+        library.selectedEntryID = id
+        return library.detail
+    }
+
+    @ViewBuilder private var rows: some View {
+            if library.selection == .smart(.recycleBin), !library.visibleEntries.isEmpty {
+                Button("Empty Recycle Bin…", systemImage: "trash", role: .destructive) {
+                    actions(listUI)?.requestEmptyRecycleBin()
+                }.disabled(!canEdit)
+            }
+            if library.visibleEntries.isEmpty {
+                empty
+            }
+            ForEach(library.visibleEntries) { row in
+                Button {
+                    library.selectedEntryID = row.id
+                    showingEntry = true
+                } label: {
+                    EntryRowLabel(row: row, library: library, tileSize: 36)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .trailing) {
+                    Button("Password", systemImage: "key.fill") { detail(row.id)?.copyPassword() }
+                        .tint(.brand)
+                        .accessibilityLabel("Copy Password")
+                }
+                .swipeActions(edge: .leading) {
+                    Button("User Name", systemImage: "person.fill") { detail(row.id)?.copyUserName() }
+                        .tint(.gray)
+                        .accessibilityLabel("Copy User Name")
+                }
+                .contextMenu {
+                    Button("Copy User Name", systemImage: "person") { detail(row.id)?.copyUserName() }
+                        .disabled(row.userName.isEmpty)
+                    Button("Copy Password", systemImage: "key") { detail(row.id)?.copyPassword() }
+                    if row.hasOneTimeCode {
+                        Button("Copy One-Time Code", systemImage: "timer") { detail(row.id)?.copyOneTimeCode() }
+                    }
+                }
+            }
+    }
+
     private var entryPage: some View {
-        EntryDetailView(detail: library.detail)
+        EntryDetailView(detail: library.detail, showVersions: canEdit ? { showHistory() } : nil)
             .navigationTitle("Entry")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -335,9 +367,14 @@ struct PhoneLibrary: View {
             .simultaneousGesture(activityGesture)
     }
 
+    private func showHistory() {
+        guard let id = library.selectedEntryID, let editor = session.editor else { return }
+        history = EntryHistoryModel(editor: editor, entryID: id)
+    }
+
     private var entryMenu: some View {
         Menu {
-            if let id = library.selectedEntryID, let editor = session.editor {
+            if let id = library.selectedEntryID {
                 if library.detail?.inRecycleBin == true {
                     Button("Restore…", systemImage: "arrow.uturn.backward") { entryUI.moving = .entry(id) }
                 } else {
@@ -352,7 +389,7 @@ struct PhoneLibrary: View {
                     Button("Move to…", systemImage: "folder") { entryUI.moving = .entry(id) }
                 }
                 Button("Earlier Versions", systemImage: "clock.arrow.circlepath") {
-                    history = EntryHistoryModel(editor: editor, entryID: id)
+                    showHistory()
                 }
                 Divider()
                 Button("Delete", systemImage: "trash", role: .destructive) {
@@ -443,26 +480,6 @@ struct PhoneLibrary: View {
         if enabled && (!quickEnabled || !session.unlockForm.canQuickUnlock) {
             quickEnabled = session.setQuickUnlockEnabled(false)
             quickFailure = true
-        }
-    }
-
-    private var groupTitle: String {
-        func title(in nodes: [GroupNode], id: String) -> String? {
-            for node in nodes {
-                if node.id == id { return node.name }
-                if let children = node.children, let name = title(in: children, id: id) { return name }
-            }
-            return nil
-        }
-        switch library.selection {
-        case .group(let id): return title(in: library.groups, id: id) ?? "Groups"
-        case .tag(let name): return name
-        case .smart(.favorites): return "Favorites"
-        case .smart(.oneTimeCodes): return "One-Time Codes"
-        case .smart(.passkeys): return "Passkeys"
-        case .smart(.expiring): return "Expiring"
-        case .smart(.recycleBin): return "Recycle Bin"
-        default: return "All Entries"
         }
     }
 }

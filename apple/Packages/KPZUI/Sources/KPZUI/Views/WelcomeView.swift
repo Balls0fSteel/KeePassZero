@@ -27,31 +27,30 @@ public struct WelcomeView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 24) {
-            VStack(spacing: 8) {
-                Image(systemName: "lock.shield")
-                    .font(.system(size: 56))
-                    .foregroundStyle(.tint)
-                    .accessibilityHidden(true)
+        VStack(spacing: 28) {
+            VStack(spacing: 6) {
+                AppLogo(size: 88)
+                    .padding(.bottom, 8)
                 Text(verbatim: "KeePassZero")
                     .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(L("Open a KeePass database to begin."))
+                Text(L("Your passwords in a KeePass file that stays yours."))
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
 
             HStack(spacing: 12) {
                 Button {
                     isImporting = true
                 } label: {
-                    Label(L("Open Database…"), systemImage: "folder")
+                    Text(L("Open Database…")).frame(minWidth: 130)
                 }
                 .keyboardShortcut("o")
                 .buttonStyle(.borderedProminent)
                 Button {
                     onNewDatabase?()
                 } label: {
-                    Label(L("New Database…"), systemImage: "plus.rectangle.on.folder")
+                    Text(L("New Database…")).frame(minWidth: 130)
                 }
                 .help(Text(L("Create an empty KeePass database")))
             }
@@ -88,25 +87,36 @@ struct RecentDatabasesList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L("Recent Databases"))
-                .font(.headline)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 10)
                 .accessibilityAddTraits(.isHeader)
-            List {
+            // The window scrolls: no list of its own height inside it.
+            VStack(spacing: 0) {
                 ForEach(items) { item in
+                    if item.id != items.first?.id { Divider().padding(.leading, 38) }
                     Button {
                         open(item)
                     } label: {
-                        HStack {
+                        HStack(spacing: 10) {
                             Image(systemName: "lock.doc")
                                 .foregroundStyle(.secondary)
+                                .frame(width: 18)
                                 .accessibilityHidden(true)
-                            Text(item.displayName)
-                            Spacer()
+                            Text(verbatim: item.displayName)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 12)
                             Text(item.lastOpened, format: .relative(presentation: .named))
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RecentRowStyle())
                     .accessibilityHint(Text(L("Opens this database.")))
                     .accessibilityAction(named: Text(L("Remove from Recent Databases"))) {
                         remove(item)
@@ -116,9 +126,20 @@ struct RecentDatabasesList: View {
                     }
                 }
             }
-            .frame(maxWidth: 420, minHeight: 80, maxHeight: 220)
-            .scrollContentBackground(.visible)
+            .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: 10))
         }
         .frame(maxWidth: 420)
+    }
+}
+
+/// A plain row that shows the pointer and the press.
+private struct RecentRowStyle: ButtonStyle {
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(.primary.opacity(configuration.isPressed ? 0.12 : isHovered ? 0.06 : 0))
+            .onHover { isHovered = $0 }
     }
 }

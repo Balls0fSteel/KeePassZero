@@ -33,13 +33,8 @@ public struct SettingsView: View {
             Tab(L("General"), systemImage: "gearshape") {
                 Form {
                     Toggle(L("Remember recently opened databases"), isOn: $settings.recentListEnabled)
-                        .accessibilityHint(Text(L("Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list.")))
-                    Text(L("Shown on the welcome screen and offered by AutoFill; open tabs come back at launch. Turning this off clears the list."))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)  // the toggle's hint
+                        .explained(L("AutoFill and reopening tabs at launch need this list. Turning it off clears it."))
                     Section(L("Saving")) {
-                        BackupRecoveryButton()
                         Toggle(L("Save changes automatically"), isOn: $settings.autoSave)
                         Picker(L("Backups to keep"), selection: $settings.backupCount) {
                             Text(L("None")).tag(0)
@@ -47,17 +42,16 @@ public struct SettingsView: View {
                                 Text(verbatim: "\(count)").tag(count)
                             }
                         }
-                        Text(L("Each save first keeps the previous version of the file, encrypted as it is, in the app's own folder."))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        LabeledContent {
+                            BackupRecoveryButton()
+                        } label: {
+                            Text(L("Earlier file versions"))
+                            Text(L("Each save keeps the version before it, still encrypted."))
+                        }
                     }
                     Section(L("AutoFill")) {
-                        Toggle(L("Show logins in AutoFill suggestions before unlocking"), isOn: $settings.identityStoreEnabled)
-                            .accessibilityHint(Text(L("Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them.")))
-                        Text(L("Shares website names, user names and which passkeys you have with macOS, so it can suggest them before you unlock. Passwords, one-time codes and passkey keys are never shared. Turning this off removes them."))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)  // the toggle's hint
+                        Toggle(L("Suggest logins before unlocking"), isOn: $settings.identityStoreEnabled)
+                            .explained(L("Gives macOS your website names, user names and passkey names. Never passwords or codes."))
                     }
                 }
                 .formStyle(.grouped)
@@ -79,6 +73,20 @@ public struct SettingsView: View {
             }
         }
         .frame(width: 480, height: 580)
+    }
+}
+
+extension View {
+    /// A short line under a control, read as its hint by VoiceOver.
+    fileprivate func explained(_ text: LocalizedStringResource) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            self.accessibilityHint(Text(text))
+            Text(text)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+        }
     }
 }
 

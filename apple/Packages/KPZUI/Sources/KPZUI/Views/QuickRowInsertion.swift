@@ -18,20 +18,28 @@
     import SwiftUI
 
     extension View {
-        /// For a table whose rows all have the standard height of one line. `rows` reads what
-        /// the table shows from an observable model of the main actor.
-        func quickRowInsertion<Row>(_ rows: @escaping @MainActor () -> [Row]) -> some View {
+        /// For a table whose rows all have one height: `rowHeight`, or nil for the standard
+        /// one of a line. `rows` reads what the table shows from an observable model of the
+        /// main actor.
+        func quickRowInsertion<Row>(
+            rowHeight: CGFloat? = nil, _ rows: @escaping @MainActor () -> [Row]
+        ) -> some View {
             background(
-                QuickRowInsertion(shown: rows(), rows: rows).accessibilityHidden(true))
+                QuickRowInsertion(shown: rows(), rowHeight: rowHeight, rows: rows).accessibilityHidden(true))
         }
     }
 
     private struct QuickRowInsertion<Row>: NSViewRepresentable {
         /// Makes SwiftUI update this view together with the table.
         let shown: [Row]
+        let rowHeight: CGFloat?
         let rows: @MainActor () -> [Row]
 
-        func makeNSView(context: Context) -> TableProbe { TableProbe() }
+        func makeNSView(context: Context) -> TableProbe {
+            let probe = TableProbe()
+            probe.rowHeight = rowHeight
+            return probe
+        }
         func updateNSView(_ view: TableProbe, context: Context) {
             view.rowsChanged { _ = rows() }
         }
@@ -39,6 +47,7 @@
 
     /// An empty view behind the table, from which it finds the table.
     private final class TableProbe: NSView {
+        var rowHeight: CGFloat?
         private weak var table: NSTableView?
         /// Counts the changes: only the last one turns the automatic heights on again.
         private var change = 0
@@ -74,6 +83,7 @@
             // Already off: an update may be under way, and the heights are known.
             guard let table, table.usesAutomaticRowHeights else { return }
             table.usesAutomaticRowHeights = false
+            if let rowHeight { table.rowHeight = rowHeight }
             table.tile()
         }
 

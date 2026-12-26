@@ -90,21 +90,30 @@ public struct HealthView: View {
     ) -> some View {
         HStack(spacing: 12) {
             Button { openEntry(entry.id) } label: {
-                HStack {
+                HStack(spacing: 10) {
+                    EntryIcon(
+                        iconID: Int(entry.iconId ?? 0), customIconID: nil, title: entry.title ?? "",
+                        images: nil, size: Self.tileSize)
                     VStack(alignment: .leading, spacing: 2) {
                         if let title = entry.title, !title.isEmpty {
-                            Text(verbatim: title)
+                            Text(verbatim: title).fontWeight(.medium)
                         } else {
                             Text(L("Untitled"))
                         }
                         if let user = entry.userName, !user.isEmpty {
                             Text(verbatim: user).font(.callout).foregroundStyle(.secondary)
                         }
+                        #if os(iOS)
+                            // Beside the names there is no room for it.
+                            note().font(.callout).foregroundStyle(.secondary)
+                        #endif
                     }
                     .lineLimit(1)
                     Spacer()
-                    note().font(.callout).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.trailing)
+                    #if os(macOS)
+                        note().font(.callout).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                    #endif
                 }
                 .contentShape(Rectangle())
             }
@@ -121,6 +130,12 @@ public struct HealthView: View {
         }
         .contextMenu { actions(entry, checked: checked) }
     }
+
+    #if os(macOS)
+        private static let tileSize: CGFloat = 26
+    #else
+        private static let tileSize: CGFloat = 32
+    #endif
 
     @ViewBuilder private func actions(_ entry: EntrySummary, checked: Bool) -> some View {
         Button(L("Show Entry"), systemImage: "arrow.forward.circle") { openEntry(entry.id) }

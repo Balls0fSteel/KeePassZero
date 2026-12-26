@@ -141,10 +141,19 @@ public final class LibraryModel {
         }
     }
 
-    /// Every tag used outside the recycle bin, sorted.
+    /// Opens the tree at the first unlock of a database: all of a small one, else the top level.
+    private func expandAtFirst() {
+        func nodes(_ list: [GroupNode]) -> [GroupNode] { list + list.flatMap { nodes($0.children ?? []) } }
+        let all = nodes(groups)
+        expandedGroups = Set((all.count <= 20 ? all : groups).filter { $0.children != nil }.map(\.id))
+    }
+
+    /// Every tag used outside the recycle bin, sorted, without the one that marks a favorite.
     public var tags: [String]
     /// How many entries carry each tag.
     public private(set) var tagCounts: [String: Int]
+    /// How many entries a group or a smart list shows.
+    private(set) var counts = LibraryCounts()
     public var selection: SidebarItem? = .smart(.allEntries) {
         didSet {
             guard selection != oldValue else { return }
@@ -203,6 +212,8 @@ public final class LibraryModel {
         self.vault = nil
         self.services = nil
         self.iconImages = CustomIconImages(vault: nil)
+        self.counts = LibraryCounts(entries, now: .now)
+        expandAtFirst()
         recompute()
     }
 
@@ -217,17 +228,36 @@ public final class LibraryModel {
         self.tagCounts = counts
         self.tags = Self.sortedTags(counts)
         self.visibleEntries = []
+        self.counts = LibraryCounts(snapshot.rows, now: services.now())
+        expandAtFirst()
         recompute()
     }
 
     private static func sortedTags(_ counts: [String: Int]) -> [String] {
-        counts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        counts.keys.filter { !EntryRow.isFavoriteTag($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// Selects the entry with `id` (and shows its detail).
     public func select(entry id: EntryRow.ID?) {
         selectedEntryID = id
     }
+
+    /// A list with entries always shows one of them (the Mac): keys and copy commands work at
+    /// once.
+    func selectFirstIfNone() {
+        guard selectedEntryID == nil, pendingEntrySelection == nil else { return }
+        selectedEntryID = visibleEntries.first?.id
+    }
+
+    /// The entry to select once `id` is gone: the next one, else the one before.
+    func neighbour(of id: EntryRow.ID) -> EntryRow.ID? {
+        guard let index = visibleEntries.firstIndex(where: { $0.id == id }) else { return nil }
+        if index + 1 < visibleEntries.count { return visibleEntries[index + 1].id }
+        return index > 0 ? visibleEntries[index - 1].id : nil
+    }
+
+    /// Nothing to show in any list but the recycle bin.
+    var hasNoEntries: Bool { counts.lists[.allEntries] == nil }
 
     /// Every entry outside the recycle bin, whatever the sidebar and the search show.
     var entriesInUse: [EntryRow] { allRows.filter { !$0.inRecycleBin } }
@@ -353,6 +383,7 @@ public final class LibraryModel {
         allRows = snapshot.rows
         let counts = LibraryFilter.tagCounts(snapshot.rows)
         tagCounts = counts
+        self.counts = LibraryCounts(snapshot.rows, now: services?.now() ?? .now)
         tags = Self.sortedTags(counts)
         if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             recompute()
@@ -380,6 +411,7 @@ public final class LibraryModel {
         expandedGroups = []
         tags = []
         tagCounts = [:]
+        counts = LibraryCounts()
         selectedEntryID = nil
         pendingEntrySelection = nil
         editingEntryID = nil

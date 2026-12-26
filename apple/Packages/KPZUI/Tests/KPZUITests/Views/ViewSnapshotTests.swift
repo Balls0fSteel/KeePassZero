@@ -197,12 +197,14 @@ private func snap(_ view: some View, _ name: String) throws {
         for code in ["123456", "12345678"] {
             let row = OneTimeCodeRow(code: code, secondsLeft: 18, copy: {}).padding(20)
             let host = NSHostingController(rootView: row)
-            let narrow = host.sizeThatFits(in: CGSize(width: 280, height: 240))
+            // As in the smallest detail column.
+            #expect(host.sizeThatFits(in: CGSize(width: 264, height: 240)).width <= 264)
+            let narrow = host.sizeThatFits(in: CGSize(width: 200, height: 240))
             let wide = host.sizeThatFits(in: CGSize(width: 480, height: 240))
-            #expect(narrow.width <= 280)
+            #expect(narrow.width <= 200)
             #expect(narrow.height > wide.height)
             _ = try Snapshot.write(
-                row, name: "OneTimeCode-narrow-\(code.count)", size: CGSize(width: 280, height: 124),
+                row, name: "OneTimeCode-narrow-\(code.count)", size: CGSize(width: 200, height: 124),
                 colorScheme: .light, mode: .hostingView)
         }
     }

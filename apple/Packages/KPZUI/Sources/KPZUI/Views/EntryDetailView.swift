@@ -15,6 +15,14 @@ public struct EntryDetailView: View {
         self.init(detail: detail, tags: tags, savingAttachment: nil)
     }
 
+    /// Opens the earlier versions; nil without a way to them.
+    var showVersions: (() -> Void)?
+
+    public init(detail: EntryDetailModel?, showVersions: (() -> Void)?) {
+        self.init(detail: detail, tags: [], savingAttachment: nil)
+        self.showVersions = showVersions
+    }
+
     /// Opens with the question about `savingAttachment` (tests).
     init(detail: EntryDetailModel?, tags: [String] = [], savingAttachment: String?) {
         self.detail = detail
@@ -40,22 +48,19 @@ public struct EntryDetailView: View {
         }
     }
 
+    /// The page behind the cards.
+    static var pageColor: Color {
+        #if os(macOS)
+            Color(nsColor: .windowBackgroundColor)
+        #else
+            Color(uiColor: .systemGroupedBackground)
+        #endif
+    }
+
     private func page(_ detail: EntryDetailModel) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    EntryIcon(
-                        iconID: detail.iconID, customIconID: detail.customIconID,
-                        images: detail.icons, size: 24)
-                        .foregroundStyle(.secondary)
-                        // Centred on the first line of the title.
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-                    Text(detail.title)
-                        .font(.title.weight(.semibold))
-                        .textSelection(.enabled)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .padding(.bottom, 16)
+            VStack(alignment: .leading, spacing: 14) {
+                header(detail)
                 if let expires = detail.expires, detail.isExpired {
                     Label {
                         Text(L("Expired on \(Self.dateTime(expires))"))
@@ -64,51 +69,15 @@ public struct EntryDetailView: View {
                             .foregroundStyle(.orange).accessibilityHidden(true)
                     }
                     .font(.body.weight(.medium))
-                    .padding(.bottom, 10)
-                    Divider()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.orange.opacity(0.12), in: .rect(cornerRadius: 12))
                 }
-                ForEach(detail.fields) { field in
-                    if field.id != "Title" {
-                        FieldRowView(detail: detail, field: field)
-                        Divider()
-                    }
-                }
-                if let code = detail.oneTimeCode {
-                    OneTimeCodeRow(
-                        code: code, secondsLeft: detail.secondsLeft,
-                        period: detail.oneTimeCodePeriod ?? 30,
-                        copy: { detail.copyOneTimeCode() })
-                    Divider()
-                } else if detail.hasOneTimeCode {
-                    Label(L("The one-time code cannot be read. Edit the entry to replace or remove it."),
-                          systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 10)
-                    Divider()
-                }
-                if let passkey = detail.passkey {
-                    PasskeyRow(passkey: passkey)
-                    Divider()
-                }
-                let shownTags = tags.isEmpty ? detail.tags : tags
-                if !shownTags.isEmpty {
-                    TagsRow(tags: shownTags)
-                    Divider()
-                }
-                if !detail.attachments.isEmpty {
-                    AttachmentsRow(attachments: detail.attachments) { savingAttachment = $0 }
-                    Divider()
-                }
-                if let expires = detail.expires, !detail.isExpired {
-                    Label {
-                        Text(L("Expires on \(Self.dateTime(expires))"))
-                    } icon: {
-                        Image(systemName: "calendar").foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.vertical, 10)
-                    Divider()
-                }
+                DetailCard(rows: login(detail))
+                DetailCard(rows: detail.fields
+                    .filter { !Self.loginFields.contains($0.id) && $0.id != "Title" && $0.id != "Notes" }
+                    .map { AnyView(FieldRowView(detail: detail, field: $0)) })
+                DetailCard(rows: more(detail))
                 VStack(alignment: .leading, spacing: 2) {
                     if let modified = detail.modified {
                         Text(L("Changed on \(Self.dateTime(modified))"))
@@ -116,36 +85,26 @@ public struct EntryDetailView: View {
                     if let created = detail.created {
                         Text(L("Created on \(Self.dateTime(created))"))
                     }
+                    if let showVersions {
+                        Button(L("Earlier Versions…"), action: showVersions)
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.tint)
+                            .padding(.top, 6)
+                    }
                 }
-                .font(.caption)
+                .font(.footnote)
                 .foregroundStyle(.secondary)
-                .padding(.vertical, 10)
+                .padding(.horizontal, 12)
             }
-            .padding(20)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 24)
             // Keeps the copy and reveal buttons near their values on a wide pane.
             .frame(maxWidth: 640, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        #if os(macOS)
-        .background(Color(nsColor: .textBackgroundColor))
-        #else
-        .background(Color(uiColor: .systemBackground))
-        #endif
-        .overlay(alignment: .bottom) {
-            if let notice = detail.lastCopy {
-                CopyNoticeView(notice: notice)
-                    .padding(.bottom, 16)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.default, value: detail.lastCopy)
-        .onChange(of: detail.lastCopy) {
-            // VoiceOver users do not see the notice: say it.
-            guard let notice = detail.lastCopy else { return }
-            AccessibilityNotification.Announcement(
-                String(localized: "\(notice.label) copied.", bundle: .module)
-            ).post()
-        }
+        .background(Self.pageColor)
+        .showsCopies(of: detail)
         // A new model per selected entry and per reload: the code timer runs only while
         // it is shown. Inside the `id`, so they run again for every model.
         .onAppear { detail.startOneTimeCodeUpdates() }
@@ -153,8 +112,121 @@ public struct EntryDetailView: View {
         .id(detail.viewID)
     }
 
+    private func header(_ detail: EntryDetailModel) -> some View {
+        HStack(spacing: 14) {
+            EntryIcon(
+                iconID: detail.iconID, customIconID: detail.customIconID, title: detail.title,
+                images: detail.icons, size: 48)
+            Group {
+                if detail.title.isEmpty { Text(L("Untitled")) } else { Text(verbatim: detail.title) }
+            }
+            .font(.title2.weight(.semibold))
+            .lineLimit(4)
+            .textSelection(.enabled)
+            .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 4)
+    }
+
+    private static let loginFields = ["UserName", "Password", "URL"]
+
+    /// What signs in: user name, password, one-time code, passkey, website.
+    private func login(_ detail: EntryDetailModel) -> [AnyView] {
+        func field(_ id: String) -> [AnyView] {
+            detail.fields.filter { $0.id == id }.map { AnyView(FieldRowView(detail: detail, field: $0)) }
+        }
+        var rows = field("UserName") + field("Password")
+        if let code = detail.oneTimeCode {
+            rows.append(AnyView(OneTimeCodeRow(
+                code: code, secondsLeft: detail.secondsLeft, period: detail.oneTimeCodePeriod ?? 30,
+                copy: { detail.copyOneTimeCode() })))
+        } else if detail.hasOneTimeCode {
+            rows.append(AnyView(
+                Label(L("The one-time code cannot be read. Edit the entry to replace or remove it."),
+                      systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 10)))
+        }
+        if let passkey = detail.passkey { rows.append(AnyView(PasskeyRow(passkey: passkey))) }
+        return rows + field("URL")
+    }
+
+    /// Notes, files, tags, expiry.
+    private func more(_ detail: EntryDetailModel) -> [AnyView] {
+        var rows = detail.fields.filter { $0.id == "Notes" }
+            .map { AnyView(FieldRowView(detail: detail, field: $0)) }
+        if !detail.attachments.isEmpty {
+            rows.append(AnyView(AttachmentsRow(attachments: detail.attachments) { savingAttachment = $0 }))
+        }
+        let shownTags = tags.isEmpty ? detail.shownTags : tags
+        if !shownTags.isEmpty { rows.append(AnyView(TagsRow(tags: shownTags))) }
+        if let expires = detail.expires, !detail.isExpired {
+            rows.append(AnyView(
+                VStack(alignment: .leading, spacing: 4) {
+                    RowCaption(L("Expires"))
+                    Text(Self.dateTime(expires))
+                }
+                .padding(.vertical, 10)
+                .accessibilityElement(children: .combine)))
+        }
+        return rows
+    }
+
     static func dateTime(_ date: Date) -> String {
         date.formatted(date: .long, time: .shortened)
+    }
+}
+
+/// Rows on one surface with lines between them; nothing without rows.
+struct DetailCard: View {
+    let rows: [AnyView]
+
+    var body: some View {
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider() }
+                    row.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 12)
+            #if os(macOS)
+                .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10))
+            #else
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: .rect(cornerRadius: 20))
+            #endif
+        }
+    }
+}
+
+/// The label over a value.
+struct RowCaption: View {
+    let text: LocalizedStringResource
+
+    init(_ text: LocalizedStringResource) { self.text = text }
+
+    var body: some View {
+        Text(text).font(rowCaptionFont).foregroundStyle(.secondary)
+    }
+}
+
+#if os(macOS)
+    private let rowCaptionFont = Font.subheadline
+#else
+    private let rowCaptionFont = Font.footnote
+#endif
+
+extension View {
+    /// A small action beside a value: one width, so that the actions of all rows line up, and
+    /// large enough for a finger.
+    func rowAction() -> some View {
+        buttonStyle(.borderless)
+        #if os(macOS)
+            .frame(width: 22, height: 20)
+        #else
+            .frame(width: 40, height: 40)
+        #endif
     }
 }
 
@@ -172,34 +244,61 @@ struct FieldRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(field.label)
-                .font(.caption)
+                .font(rowCaptionFont)
                 .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                valueView
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if field.isConcealed {
-                    Button {
-                        detail.reveal(field.id)
-                    } label: {
-                        Image(systemName: isRevealed ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel(
-                        Text(isRevealed ? LocalizedStringResource("Hide \(field.label)", bundle: packageBundle) : LocalizedStringResource("Show \(field.label)", bundle: packageBundle)))
-                    .help(Text(isRevealed ? L("Hide") : L("Show")))
-                }
-                Button {
-                    detail.copy(field.id)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(LocalizedStringResource("Copy \(field.label)", bundle: packageBundle)))
-                .help(Text(L("Copy")))
-            }
+            valueView
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.trailing, actionsWidth)
+        .overlay(alignment: isMultiline ? .topTrailing : .trailing) { actions }
         .padding(.vertical, 10)
         .accessibilityElement(children: .contain)
+    }
+
+    private var address: URL? {
+        field.id == "URL" ? field.value.flatMap(webAddress) : nil
+    }
+
+    private var actionsWidth: CGFloat {
+        #if os(macOS)
+            let one: CGFloat = 26
+        #else
+            let one: CGFloat = 40
+        #endif
+        return field.isConcealed || address != nil ? 2 * one : one
+    }
+
+    private var actions: some View {
+        HStack(spacing: 6) {
+            if field.isConcealed {
+                Button {
+                    detail.reveal(field.id)
+                } label: {
+                    Image(systemName: isRevealed ? "eye.slash" : "eye")
+                }
+                .rowAction()
+                .accessibilityLabel(
+                    Text(isRevealed ? LocalizedStringResource("Hide \(field.label)", bundle: packageBundle) : LocalizedStringResource("Show \(field.label)", bundle: packageBundle)))
+                .help(Text(isRevealed ? L("Hide") : L("Show")))
+            }
+            if let address {
+                Link(destination: address) { Image(systemName: "arrow.up.forward.square") }
+                    .rowAction()
+                    .accessibilityLabel(Text(L("Open Website")))
+                    .help(Text(L("Open Website")))
+            }
+            Button {
+                detail.copy(field.id)
+            } label: {
+                Image(systemName: "doc.on.doc")
+            }
+            .rowAction()
+            .accessibilityLabel(Text(LocalizedStringResource("Copy \(field.label)", bundle: packageBundle)))
+            .help(Text(L("Copy")))
+        }
+        #if os(iOS)
+            .offset(x: 8)
+        #endif
     }
 
     @ViewBuilder
@@ -216,8 +315,10 @@ struct FieldRowView: View {
                     .font(secretFont)
                     .accessibilityLabel(Text(L("Hidden")))
             }
-        } else if field.id == "URL", let value = field.value, let url = Self.webURL(value) {
-            Link(value, destination: url)
+        } else if address != nil, let value = field.value {
+            Text(verbatim: value)
+                .lineLimit(4)
+                .truncationMode(.middle)
                 .textSelection(.enabled)
         } else {
             Text(field.value ?? "")
@@ -226,13 +327,6 @@ struct FieldRowView: View {
         }
     }
 
-    /// Only web links are made clickable.
-    private static func webURL(_ text: String) -> URL? {
-        guard let url = URL(string: text), let scheme = url.scheme?.lowercased(),
-            scheme == "http" || scheme == "https"
-        else { return nil }
-        return url
-    }
 }
 
 /// The current one-time code and the seconds until it changes.
@@ -251,11 +345,9 @@ struct OneTimeCodeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(L("One-Time Code"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            RowCaption(L("One-Time Code"))
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     digits
                     countdown
                     Spacer(minLength: 0)
@@ -277,34 +369,43 @@ struct OneTimeCodeRow: View {
 
     private var digits: some View {
         Text(Self.grouped(code))
-            .font(.system(.title3, design: .monospaced))
+            .font(.system(.title2, design: .rounded).weight(.medium).monospacedDigit())
             .fixedSize()
             .textSelection(.disabled)
     }
 
     @ViewBuilder private var countdown: some View {
         if let left = secondsLeft {
-            HStack(spacing: 8) {
-                Gauge(value: Double(min(max(left, 0), period)), in: 0...Double(max(period, 1))) {
-                    Text(L("Seconds left"))
+            let part = Double(min(max(left, 0), period)) / Double(max(period, 1))
+            // Orange when a code typed now may come too late.
+            let color: Color = left <= 5 ? .orange : .accentColor
+            HStack(spacing: 6) {
+                ZStack {
+                    Circle().stroke(.quaternary, lineWidth: 2.5)
+                    Circle().trim(from: 0, to: part)
+                        .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
                 }
-                .gaugeStyle(.accessoryLinearCapacity)
-                .frame(width: 60)
-                .labelsHidden()
-                Text(LocalizedStringResource("Changes in \(left) s", bundle: packageBundle))
+                .frame(width: 15, height: 15)
+                Text(verbatim: "\(left) s")
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(LocalizedStringResource("Changes in \(left) s", bundle: packageBundle)))
+            .accessibilityAddTraits(.updatesFrequently)
         }
     }
 
     private var copyButton: some View {
         Button(action: copy) { Image(systemName: "doc.on.doc") }
-            .buttonStyle(.borderless)
-            .fixedSize()
+            .rowAction()
             .accessibilityLabel(Text(L("Copy One-Time Code")))
             .help(Text(L("Copy")))
+            #if os(iOS)
+                .offset(x: 8)
+            #endif
     }
 }
 
@@ -314,14 +415,59 @@ struct TagsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(L("Tags"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(tags.joined(separator: ", "))
-                .textSelection(.enabled)
+            RowCaption(L("Tags"))
+            FlowRow {
+                ForEach(tags, id: \.self) { tag in
+                    Text(verbatim: tag)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(.quaternary.opacity(0.6), in: .capsule)
+                }
+            }
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Left to right, on as many lines as it takes.
+struct FlowRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let places = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(
+            width: places.map(\.maxX).max() ?? 0, height: places.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+        for (view, place) in zip(subviews, arrange(subviews, width: bounds.width)) {
+            view.place(
+                at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY),
+                proposal: ProposedViewSize(place.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [CGRect] {
+        var places: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0
+        for view in subviews {
+            var size = view.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += line + spacing
+                line = 0
+            }
+            places.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+        return places
     }
 }
 
@@ -353,9 +499,7 @@ struct AttachmentsRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(L("Attachments"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            RowCaption(L("Attachments"))
             // Files of other apps may repeat a name.
             let repeated = repeatedNames(attachments.map(\.name))
             ForEach(Array(attachments.enumerated()), id: \.offset) { index, item in
@@ -379,7 +523,7 @@ struct AttachmentsRow: View {
                     Button { save(item.name) } label: {
                         Image(systemName: "square.and.arrow.down")
                     }
-                    .buttonStyle(.borderless)
+                    .rowAction()
                     .disabled(item.damaged || repeated.contains(index))
                     .accessibilityLabel(Text(L("Save \(item.name) As…")))
                     .help(Text(repeated.contains(index) ? repeatedNameMessage : L("Save As…")))
@@ -401,7 +545,8 @@ struct CopyNoticeView: View {
             Label {
                 if let clearsAt = notice.clearsAt {
                     let seconds = max(0, Int(clearsAt.timeIntervalSince(context.date).rounded(.up)))
-                    Text(L("\(notice.label) copied. Clears in \(seconds) s."))
+                    Text(L("\(notice.label) copied. Clears in ^[\(seconds) second](inflect: true)."))
+                        .monospacedDigit()
                 } else {
                     Text(L("\(notice.label) copied."))
                 }

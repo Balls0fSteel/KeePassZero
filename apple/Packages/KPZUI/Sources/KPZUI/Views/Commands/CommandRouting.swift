@@ -51,13 +51,9 @@ public enum CommandRouting {
         detail?.hasOneTimeCode == true || detail?.oneTimeCode != nil
     }
 
-    /// The entry's URL as a web link to open, or nil (only http and https are opened).
+    /// The entry's URL as a web link to open, or nil.
     public static func webURL(in detail: EntryDetailModel?) -> URL? {
-        guard let text = detail?.fields.first(where: { $0.id == "URL" })?.value,
-            let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
-        else { return nil }
-        return url
+        detail?.fields.first { $0.id == "URL" }?.value.flatMap(webAddress)
     }
 
     /// The password row is revealed in the detail.

@@ -154,12 +154,16 @@ public struct DatabaseSettingsView: View {
 /// New password twice with a strength meter, and an optional key file.
 struct CredentialsFields: View {
     @Bindable var form: CredentialsForm
-    @State private var pickingKeyFile = false
+    @State fileprivate var pickingKeyFile = false
+    @State private var showPassword = false
 
     var body: some View {
-        SecureField(text: $form.password) { Text(L("Password")) }
-            .textContentType(.newPassword)
-        SecureField(text: $form.confirmation) { Text(L("Repeat password")) }
+        HStack {
+            PasswordInput(title: L("Password"), text: $form.password, isShown: showPassword)
+                .textContentType(.newPassword)
+            RevealButton(isShown: $showPassword)
+        }
+        PasswordInput(title: L("Repeat password"), text: $form.confirmation, isShown: showPassword)
             .textContentType(.newPassword)
         if form.showsMismatch {
             Label {
@@ -173,29 +177,7 @@ struct CredentialsFields: View {
         if form.strength != nil {
             StrengthMeter(estimate: form.strength)
         }
-        LabeledContent {
-            HStack {
-                if let url = form.keyFileURL {
-                    // The file name only, never the path (rule 4).
-                    Text(verbatim: url.lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Button(L("Remove")) { form.keyFileURL = nil }
-                        .accessibilityLabel(Text(L("Remove key file")))
-                } else {
-                    Text(L("None")).foregroundStyle(.secondary)
-                }
-                Button(L("Choose…")) { pickingKeyFile = true }
-                    .accessibilityLabel(Text(L("Choose key file")))
-                if form.keyFileURL == nil { NewKeyFileButton(form: form) }
-            }
-            #if os(iOS)
-                // Else a tap on the row of the form presses every button in it.
-                .buttonStyle(.borderless)
-            #endif
-        } label: {
-            Text(L("Key file (optional)"))
-        }
+        keyFile
         .fileImporter(isPresented: $pickingKeyFile, allowedContentTypes: [.item]) { result in
             if case .success(let url) = result { form.keyFileURL = url }
         }
@@ -209,6 +191,65 @@ struct CredentialsFields: View {
             }
             .font(.callout)
         }
+    }
+}
+
+extension CredentialsFields {
+    #if os(macOS)
+        private var keyFile: some View {
+            LabeledContent {
+                HStack {
+                    keyFileName
+                    if form.keyFileURL != nil { removeButton }
+                    chooseButton
+                    if form.keyFileURL == nil { NewKeyFileButton(form: form) }
+                }
+            } label: {
+                Text(L("Key file (optional)"))
+            }
+        }
+    #else
+        /// A row for each: buttons side by side are too small for a finger.
+        private var keyFile: some View {
+            Group {
+                LabeledContent {
+                    keyFileName
+                } label: {
+                    Text(L("Key file (optional)"))
+                }
+                chooseButton
+                if form.keyFileURL == nil { NewKeyFileButton(form: form) } else { removeButton }
+            }
+        }
+    #endif
+
+    @ViewBuilder private var keyFileName: some View {
+        if let url = form.keyFileURL {
+            // The file name only, never the path (rule 4).
+            Text(verbatim: url.lastPathComponent)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        } else {
+            Text(L("None")).foregroundStyle(.secondary)
+        }
+    }
+
+    private var chooseButton: some View {
+        Button(Self.chooseTitle) { pickingKeyFile = true }
+            .accessibilityLabel(Text(L("Choose key file")))
+    }
+
+    private var removeButton: some View {
+        Button(L("Remove")) { form.keyFileURL = nil }
+            .accessibilityLabel(Text(L("Remove key file")))
+    }
+
+    private static var chooseTitle: LocalizedStringResource {
+        #if os(macOS)
+            L("Choose…")
+        #else
+            L("Choose Key File…")
+        #endif
     }
 }
 
@@ -349,9 +390,16 @@ public struct NewDatabaseFields: View {
         } header: {
             Text(L("Master Key"))
         } footer: {
-            Text(L("The password cannot be recovered if you forget it. Use a long passphrase you can remember, or keep a copy somewhere safe."))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Label {
+                Text(L("Nobody can recover a forgotten master password. Use a long passphrase you can remember, and keep a copy somewhere safe."))
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityHidden(true)
+            }
+            .font(.callout)
+            // A footer is grey by itself; this must be read.
+            .foregroundStyle(Color.primary)
         }
     }
 }

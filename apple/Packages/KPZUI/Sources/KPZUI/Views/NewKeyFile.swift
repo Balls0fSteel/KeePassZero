@@ -18,7 +18,7 @@ struct NewKeyFileButton: View {
     #endif
 
     var body: some View {
-        Button(L("Create…")) { asking = true }
+        Button(Self.title) { asking = true }
             .accessibilityLabel(Text(L("Create a new key file")))
             .alert(Text(L("Create a new key file?")), isPresented: $asking) {
                 Button(L("Cancel"), role: .cancel) {}
@@ -49,6 +49,14 @@ struct NewKeyFileButton: View {
                     Task { failure = await form.useNewKeyFile(url, holding: key) }
                 }
             #endif
+    }
+
+    private static var title: LocalizedStringResource {
+        #if os(macOS)
+            L("Create…")
+        #else
+            L("Create New Key File…")
+        #endif
     }
 
     private static var name: String {

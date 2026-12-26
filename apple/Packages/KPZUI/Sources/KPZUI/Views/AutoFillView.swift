@@ -35,6 +35,8 @@ public struct AutoFillView: View {
         }
         #if os(macOS)
         .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 440)
+        #else
+        .tint(.brand)
         #endif
     }
 
@@ -164,10 +166,7 @@ struct AutoFillUnlockForm: View {
         @Bindable var form = model.unlockForm
         VStack(spacing: 16) {
             VStack(spacing: 6) {
-                Image(systemName: "lock.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                AppLogo(size: 52)
                 Text(model.selected?.displayName ?? "")
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
@@ -175,21 +174,17 @@ struct AutoFillUnlockForm: View {
             }
             if !model.selectedNeedsHardwareKey {
                 SecureField(L("Password"), text: $form.password)
-                    .textFieldStyle(.roundedBorder)
                     .focused($passwordFocused)
                     .disabled(form.isBusy)
                     .onSubmit { Task { await model.unlock() } }
-            }
-            if form.canQuickUnlock {
-                Button {
-                    Task { await model.quickUnlock() }
-                } label: {
-                    Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
-                }
-                .disabled(form.isBusy)
-            }
-            if let message = form.errorMessage {
-                AutoFillErrorLine(message: message)
+                    #if os(macOS)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.large)
+                    #else
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 50)
+                        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 14))
+                    #endif
             }
             HStack {
                 if form.isBusy {
@@ -198,12 +193,28 @@ struct AutoFillUnlockForm: View {
                     Spacer()
                     Button(L("Stop")) { model.cancelUnlock() }
                 } else {
-                    Spacer()
-                    Button(L("Unlock")) { Task { await model.unlock() } }
+                    Button { Task { await model.unlock() } } label: {
+                        Text(L("Unlock")).fontWeight(.semibold).frame(maxWidth: .infinity)
+                            #if os(iOS)
+                                .foregroundStyle(Color.onBrand)
+                            #endif
+                    }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
                         .disabled(model.selectedNeedsHardwareKey)
                 }
+            }
+            if let message = form.errorMessage {
+                AutoFillErrorLine(message: message)
+            }
+            if form.canQuickUnlock {
+                Button {
+                    Task { await model.quickUnlock() }
+                } label: {
+                    Label(BiometricLabel.unlock, systemImage: BiometricLabel.icon)
+                }
+                .disabled(form.isBusy)
             }
         }
         .frame(maxWidth: 320)
@@ -229,6 +240,14 @@ struct AutoFillEntryList: View {
     @FocusState private var focus: Focus?
 
     private enum Focus: Hashable { case search, list }
+
+    // Letters and standard icons only: an extension has little memory for pictures.
+    #if os(macOS)
+        private static let tileSize: CGFloat = 28
+    #else
+        private static let tileSize: CGFloat = 36
+    #endif
+    private static let tileGap: CGFloat = 10
 
     var body: some View {
         VStack(spacing: 0) {
@@ -377,16 +396,13 @@ struct AutoFillEntryList: View {
         return Button {
             model.choose(passkey)
         } label: {
-            Label {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(user).lineLimit(1)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            } icon: {
-                Image(systemName: "person.badge.key").accessibilityHidden(true)
+            HStack(spacing: Self.tileGap) {
+                Image(systemName: "person.badge.key.fill")
+                    .foregroundStyle(.tint)
+                    .frame(width: Self.tileSize, height: Self.tileSize)
+                    .background(.tint.opacity(0.14), in: .rect(cornerRadius: Self.tileSize * 0.22))
+                    .accessibilityHidden(true)
+                EntryRowText(title: user, userName: detail, url: "")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
@@ -401,15 +417,11 @@ struct AutoFillEntryList: View {
         Button {
             model.choose(entry)
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Group {
-                    if entry.title.isEmpty { Text(L("(no title)")) } else { Text(entry.title) }
-                }
-                .lineLimit(1)
-                Text(entry.userName.isEmpty ? entry.url : entry.userName)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            HStack(spacing: Self.tileGap) {
+                EntryIcon(
+                    iconID: entry.iconID, customIconID: nil, title: entry.title, images: nil,
+                    size: Self.tileSize)
+                EntryRowText(title: entry.title, userName: entry.userName, url: entry.url)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

@@ -32,8 +32,16 @@ final class TourTests: XCTestCase {
         folder = URL(filePath: path)
         app.launch()
         shot("01-home")
-        if tapIfThere(app.buttons["New Database"].firstMatch) { shot("02-new-database"); _ = tapIfThere(app.buttons["Cancel"].firstMatch) }
-        if tapIfThere(app.buttons["Settings"].firstMatch) { shot("03-settings"); app.swipeUp(); shot("03-settings-2"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
+        if tapIfThere(app.buttons["New Database"].firstMatch) {
+            shot("02-new-database")
+            _ = tapIfThere(app.buttons["Cancel"].firstMatch)
+        }
+        if tapIfThere(app.buttons["Settings"].firstMatch) {
+            shot("03-settings")
+            app.swipeUp()
+            shot("03-settings-2")
+            _ = tapIfThere(app.buttons["Done"].firstMatch)
+        }
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Database'")).firstMatch.tap()
         let item = app.cells.matching(NSPredicate(format: "label CONTAINS 'Demo'")).firstMatch
         if !item.waitForExistence(timeout: 4), tapIfThere(any("Browse")) {
@@ -56,21 +64,47 @@ final class TourTests: XCTestCase {
         if tapIfThere(any("All Entries")) { shot("07-groups"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
         if tapIfThere(app.buttons["Database Options"].firstMatch) {
             shot("08-menu")
-            if tapIfThere(app.buttons["Password Health"].firstMatch) { shot("09-health"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
+            if tapIfThere(app.buttons["Password Health"].firstMatch) {
+                shot("09-health")
+                back()
+            }
         }
         let search = app.searchFields.firstMatch
         if !search.exists { app.swipeDown() }
         if tapIfThere(search) { search.typeText("north"); shot("10-search") }
-        _ = tapIfThere(any("Northwind Bank"))
+        XCTAssertTrue(tapIfThere(button("Northwind Bank")), "the result of the search")
+        XCTAssertTrue(app.navigationBars["Entry"].waitForExistence(timeout: 6))
         shot("11-entry")
+        if tapIfThere(app.buttons["Copy Password"].firstMatch) { shot("12-copied") }
         app.swipeUp()
-        shot("12-entry-2")
-        app.swipeDown()
+        shot("13-entry-2")
         if tapIfThere(app.buttons["Edit"].firstMatch) {
-            shot("13-edit")
+            shot("14-edit")
             app.swipeUp()
-            shot("14-edit-2")
+            shot("15-edit-2")
             _ = tapIfThere(app.buttons["Cancel"].firstMatch)
         }
+        back()
+        // The search hides the way back to the databases.
+        _ = tapIfThere(app.buttons["close"].firstMatch)
+        // The first page once it knows a database.
+        _ = tapIfThere(app.buttons["Databases"].firstMatch)
+        if tapIfThere(button("Password Generator")) {
+            shot("17-generator")
+            _ = tapIfThere(app.buttons["Done"].firstMatch)
+        }
+        shot("16-home-recent")
+    }
+
+    /// Back to the page before.
+    @MainActor
+    private func back() {
+        _ = tapIfThere(app.navigationBars.buttons.element(boundBy: 0))
+        Thread.sleep(forTimeInterval: 0.5)
+    }
+
+    @MainActor
+    private func button(_ text: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
     }
 }

@@ -218,9 +218,7 @@ struct PasskeyRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(L("Passkey"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            RowCaption(L("Passkey"))
             Label(passkey.text, systemImage: "person.badge.key")
         }
         .padding(.vertical, 10)

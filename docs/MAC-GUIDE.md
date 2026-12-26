@@ -13,7 +13,8 @@ app to switch back.
 
 Provide the password and any required key
 file. Keep a safe copy of that key file separately. Use Command-F to find an
-entry, Command-G and Shift-Command-G to move through matches, Command-C to copy
+entry: the search field is on top of the list, Down or Return moves into the list and
+Escape clears the search. Use Command-G and Shift-Command-G to move through matches, Command-C to copy
 its password and Command-L to lock the tab. Shift-Command-L locks all tabs.
 
 After you unlock, the app returns to your group or smart list, expanded
@@ -22,14 +23,20 @@ databases. Removing a recent database clears its saved position. With recents
 off, the position lasts only for the open tab. Searches, tag filters and
 revealed passwords are cleared on lock.
 
-Choose **View → Details Below the List** to show the selected entry under the
-list instead of beside it. The list then gets the full width. The same choice is
+The list shows each entry with its title and user name; the button beside the search
+field sorts it. Choose **View → Table with Details on the Right** for a table with
+columns instead, or **Table with Details Below** to show the selected entry under it.
+The table then gets the full width. The same choice is
 in the **Database Options** menu in the toolbar. It applies to every database, and
 the app remembers where you drag the divider.
 
 Double-click an entry or select it and press Return or Command-E. Its editor
 opens in a separate window. Open another entry to edit both side by side.
 Opening the same entry again brings its existing window forward.
+
+The buttons beside a value copy it, show a hidden one or open the website. An address
+opens also when it is only `example.com`. The star, **Edit** and the **More** menu are at the
+top of the entry page.
 
 The entry page lists attached files with their sizes. The button beside a file saves a copy, which is **not encrypted**:
 delete it when you no longer need it. When several files of an entry have the same name, only the first can be saved. The page also says when the entry expires or has expired, and when it was
@@ -131,8 +138,8 @@ backups live in app containers. Keep an independent copy before removing the app
 A team-signed build is required. Run the app, enable KeePassZero in System
 Settings → General → AutoFill & Passwords, then open the database once in the
 app to grant access. Keep the file available locally. Pre-unlock suggestions are
-optional and share site and account information with macOS. Turn off **Show logins in
-AutoFill suggestions before unlocking** in Settings → General if you prefer to search
+optional and share site and account information with macOS. Turn off **Suggest logins
+before unlocking** in Settings → General if you prefer to search
 after unlocking.
 
 **Passkeys.** KeePassZero lists only the saved passkeys a site accepts, and says so
