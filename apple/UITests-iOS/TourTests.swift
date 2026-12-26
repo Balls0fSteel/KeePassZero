@@ -1,0 +1,76 @@
+import XCTest
+
+/// Pictures of the app's main pages for a design review, with the demo database of
+/// `tools/demo-db.py` in On My iPhone as `Demo.kdbx`. Skips itself without that file.
+/// Set `TEST_RUNNER_KPZ_TOUR` to the folder for the pictures.
+final class TourTests: XCTestCase {
+    @MainActor private let app = XCUIApplication()
+    private var folder: URL?
+
+    @MainActor
+    private func shot(_ name: String) {
+        guard let folder else { return }
+        Thread.sleep(forTimeInterval: 0.6)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appending(path: "\(name).png"))
+    }
+
+    @MainActor
+    private func any(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    @MainActor
+    private func tapIfThere(_ element: XCUIElement, wait: TimeInterval = 4) -> Bool {
+        guard element.waitForExistence(timeout: wait) else { return false }
+        element.tap()
+        return true
+    }
+
+    @MainActor
+    func testTour() throws {
+        guard let path = ProcessInfo.processInfo.environment["KPZ_TOUR"] else { throw XCTSkip("no folder for pictures") }
+        folder = URL(filePath: path)
+        app.launch()
+        shot("01-home")
+        if tapIfThere(app.buttons["New Database"].firstMatch) { shot("02-new-database"); _ = tapIfThere(app.buttons["Cancel"].firstMatch) }
+        if tapIfThere(app.buttons["Settings"].firstMatch) { shot("03-settings"); app.swipeUp(); shot("03-settings-2"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Database'")).firstMatch.tap()
+        let item = app.cells.matching(NSPredicate(format: "label CONTAINS 'Demo'")).firstMatch
+        if !item.waitForExistence(timeout: 4), tapIfThere(any("Browse")) {
+            _ = tapIfThere(app.cells["DOC.sidebar.item.On My iPhone"], wait: 3)
+        }
+        guard item.waitForExistence(timeout: 6) else { throw XCTSkip("no demo database on this device") }
+        item.tap()
+        let field = app.secureTextFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        shot("04-unlock")
+        field.tap()
+        field.typeText("wrong\n")
+        Thread.sleep(forTimeInterval: 2)
+        shot("05-unlock-wrong")
+        field.tap()
+        field.typeText("demo")
+        app.buttons["Unlock"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Lock"].waitForExistence(timeout: 10))
+        shot("06-library")
+        if tapIfThere(any("All Entries")) { shot("07-groups"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
+        if tapIfThere(app.buttons["Database Options"].firstMatch) {
+            shot("08-menu")
+            if tapIfThere(app.buttons["Password Health"].firstMatch) { shot("09-health"); _ = tapIfThere(app.buttons["Done"].firstMatch) }
+        }
+        let search = app.searchFields.firstMatch
+        if !search.exists { app.swipeDown() }
+        if tapIfThere(search) { search.typeText("north"); shot("10-search") }
+        _ = tapIfThere(any("Northwind Bank"))
+        shot("11-entry")
+        app.swipeUp()
+        shot("12-entry-2")
+        app.swipeDown()
+        if tapIfThere(app.buttons["Edit"].firstMatch) {
+            shot("13-edit")
+            app.swipeUp()
+            shot("14-edit-2")
+            _ = tapIfThere(app.buttons["Cancel"].firstMatch)
+        }
+    }
+}

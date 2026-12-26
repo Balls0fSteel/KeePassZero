@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod badge;
 pub mod generator;
 pub mod health;
 pub mod import;
@@ -47,6 +48,7 @@ mod save_tests;
 #[cfg(test)]
 mod tests;
 
+pub use badge::{Badge, badge};
 pub use edit::{Deletion, EntryChange, MAX_ICON_ID, NewDatabase};
 pub use generator::Profile;
 pub use health::{Expiry, HealthItem, HealthReport, Weak};

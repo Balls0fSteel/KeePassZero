@@ -627,3 +627,13 @@ Extends D15 and D24 to Linux. The GTK app follows the Windows app, with the same
 - **A transport reports an unplugged key,** also when a key is back at once. The vault then asks again and checks that it is the same
   key. This holds for every platform: a silent reconnection could write the file with another key.
 - **Light and dark** come from the desktop portal over D-Bus, a local connection. It is not a network connection (D1).
+
+## D42 · One look for entries, made from the title
+
+Most entries carry KeePass's default key icon, so a list was a column of equal keys. Other password managers fetch the website's icon, which would need the network (D1).
+
+- **A letter tile** stands where the default key was: the first letter or digit of the title, in one of eight colour pairs chosen from the title. The core
+  makes it (`badge`), so an entry looks the same in every app. Nothing about it is saved in the database.
+- **An icon the user chose wins:** a custom image as it is, a standard icon in the tile's colours.
+- **The colours are fixed.** People learn them, so a new version must not reshuffle them. Each pair has a contrast of at least 4.5 to 1.
+- **Colour says nothing by itself.** The title is always beside it.

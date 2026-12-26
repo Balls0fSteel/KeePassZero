@@ -99,9 +99,9 @@ pub use records::{
     UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
 pub use tools::{
-    CharsetProfile, KdfCost, KdfFamily, KdfWeakness, OneTimeCodeAlgorithm, OneTimeCodeSettings,
+    CharsetProfile, EntryBadge, KdfCost, KdfFamily, KdfWeakness, OneTimeCodeAlgorithm, OneTimeCodeSettings,
     OneTimeCodeSetup, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,
-    UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness, estimate_strength,
+    UNUSUAL_AES_ROUNDS, UNUSUAL_ARGON2_MEMORY, UNUSUAL_ARGON2_WORK, Weakness, entry_badge, estimate_strength,
     generate_password, harden_process, kdf_cost, kdf_cost_slice, kdf_cost_weakness, kdf_settings_weakness,
     new_key_file, one_time_code_link, one_time_code_preview, one_time_code_setup, profile_entropy,
     quick_unlock_skips_kdf, read_one_time_code,

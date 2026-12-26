@@ -533,6 +533,26 @@ pub fn kdf_cost_weakness(cost: KdfCost) -> Option<KdfWeakness> {
     .map(Into::into)
 }
 
+/// The letter tile for an entry without an icon of its own. Colours are `0xRRGGBB`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EntryBadge {
+    /// Empty when the title has no letter or digit: show the key icon in these colours.
+    pub letter: String,
+    pub background: u32,
+    pub text: u32,
+}
+
+/// The tile of an entry with this title, the same in every app.
+#[uniffi::export]
+pub fn entry_badge(title: String, dark: bool) -> EntryBadge {
+    let badge = kpz_core::badge(&title, dark);
+    EntryBadge {
+        letter: badge.letter,
+        background: badge.background,
+        text: badge.text,
+    }
+}
+
 #[cfg(test)]
 mod floor_tests {
     use super::*;
