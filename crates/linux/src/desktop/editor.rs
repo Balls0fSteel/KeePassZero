@@ -1343,6 +1343,7 @@ pub(super) mod tests {
             until(|| ui.editors.borrow().is_empty() && drafts() == count + more);
             assert!(read(&s.db)?.source.identity == before.source.identity);
         }
+        assert!(ui.recover_text().contains("unsaved edit"));
         let e = open("new")?;
         assert!(
             e.change(ui.library.borrow().as_ref().ok_or("locked")?)

@@ -9,9 +9,11 @@ import app.keepasszero.ffi.VaultException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -107,15 +109,79 @@ internal class DatabaseSession(
         return withContext(Dispatchers.Default) { block(vault) }
     }
 
+    @Volatile
+    override var unfinished: (() -> ((Vault) -> List<Command>)?)? = null
+    private var draft: ((Vault) -> List<Command>)? = null
+
+    /** Asks the form for its text, before anybody hears of the lock and the form is gone. */
+    fun closing() {
+        draft = runCatching { unfinished?.invoke() }.getOrNull()
+    }
+
     /**
      * No call gets in any more, and the vault is wiped: now, or when a change that is only in
      * memory has been encrypted, usually within a second. A write that runs goes on with the
      * encrypted bytes.
      */
-    fun close() = synchronized(gate) {
-        closed = true
-        if (unkept == 0) vault.lock()
+    fun close() {
+        val build = draft
+        draft = null
+        unfinished = null
+        synchronized(gate) {
+            if (closed) return
+            closed = true
+            if (build != null) unkept++
+            if (unkept == 0) vault.lock()
+        }
+        if (build != null) parts.scope.launch(Dispatchers.IO) { try { keepDraft(build) } finally { leave() } }
     }
+
+    /**
+     * Nothing else uses the vault any more once we have [files], so what is changed here is in no
+     * file but this copy. A save that waits for its service must not keep the vault open for long.
+     */
+    private suspend fun keepDraft(build: (Vault) -> List<Command>) {
+        val until = System.nanoTime() + DRAFT_WAIT
+        while (!files.tryLock()) {
+            if (System.nanoTime() > until) return
+            delay(50)
+        }
+        try {
+            vault.transact(now(), build)
+            // The same key as the file has: deriving another one would hold the lock up.
+            parts.copies.keepDraft(id, vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null))
+        } catch (_: Exception) {
+            // Refused, or no room: lost, as every edit was before.
+        } catch (_: OutOfMemoryError) {
+        } finally {
+            files.unlock()
+        }
+    }
+
+    override val hasDraft: Boolean get() = parts.copies.draft(id) != null
+
+    override suspend fun restoreDraft(): Boolean = try {
+        detached {
+            holdingLock { kept ->
+                val copy = parts.copies.draft(id) ?: return@holdingLock false
+                if (vault.reconcileFile(copy.bytes(), now()).changed) {
+                    published()
+                    saveNow(kept)
+                }
+                // The file has it, or an unsaved copy that is written later. Else it stays.
+                val isKept = savedRevision == vault.revision().toLong() || own != null
+                if (isKept) parts.copies.dropDraft(id)
+                isKept
+            }
+        }
+    } catch (e: Exception) {
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        false
+    } catch (_: OutOfMemoryError) {
+        false
+    }
+
+    override suspend fun dropDraft() = withContext(Dispatchers.IO) { parts.copies.dropDraft(id) }
 
     private fun enter() = synchronized(gate) {
         if (closed) throw VaultException.Locked()
@@ -379,6 +445,7 @@ internal class DatabaseSession(
 
     private companion object {
         const val ATTEMPTS = 4
+        const val DRAFT_WAIT = 3_000_000_000L
         val EMPTY = sha256(ByteArray(0))
     }
 }

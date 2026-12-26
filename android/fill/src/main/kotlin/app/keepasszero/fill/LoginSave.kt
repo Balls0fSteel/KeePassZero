@@ -8,6 +8,28 @@ import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 
+/** The URL that makes an entry match [this] next time. */
+internal val FillTarget.address: String
+    get() = when (this) {
+        is FillTarget.Site -> hostOf(url)?.let { url.substringBefore("://") + "://" + it } ?: url
+        is FillTarget.App -> Logins.appUrl(packageName)
+        // The site, never the app: a browser would then get this login on every page.
+        is FillTarget.Claimed -> site?.let { "https://$it" } ?: ""
+    }
+
+/** Adds [target] to the addresses of an entry, so that it is offered there from now on. */
+internal suspend fun remember(session: Session, entryId: String, target: FillTarget): EditOutcome =
+    session.edit { vault ->
+        val fields = vault.entry(entryId).fields
+        val used = fields.map { it.name }.toSet()
+        val name = if (fields.none { it.name == "URL" && it.hasValue }) {
+            "URL"
+        } else {
+            generateSequence(0) { it + 1 }.map { if (it == 0) "KP2A_URL" else "KP2A_URL_$it" }.first { it !in used }
+        }
+        listOf(Command.EditEntry(entryId, listOf(EntryEdit.SetField(name, target.address, null))))
+    }
+
 /** A login an app or site wants kept. [password] is wiped with [wipe]. */
 internal class NewLogin(val target: FillTarget, val userName: String, val password: ByteArray) {
     fun wipe() = password.fill(0)
@@ -20,13 +42,7 @@ internal class NewLogin(val target: FillTarget, val userName: String, val passwo
         }
 
     /** What makes the entry match next time. */
-    private val url: String
-        get() = when (target) {
-            is FillTarget.Site -> hostOf(target.url)?.let { target.url.substringBefore("://") + "://" + it } ?: target.url
-            is FillTarget.App -> Logins.appUrl(target.packageName)
-            // The site, never the app: a browser would then get this login on every page.
-            is FillTarget.Claimed -> target.site?.let { "https://$it" } ?: ""
-        }
+    private val url: String get() = target.address
 
     /** The entries for this target that already have this user name. */
     fun existing(vault: Vault): List<Login> =

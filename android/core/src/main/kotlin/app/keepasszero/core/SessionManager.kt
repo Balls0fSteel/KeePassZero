@@ -236,6 +236,7 @@ internal class SessionManager(
 
     override fun lock() {
         cancelUnlock()
+        ((_state.value as? SessionState.Open)?.session as? DatabaseSession)?.closing()
         val open = synchronized(this) {
             (_state.value as? SessionState.Open).also {
                 if (it != null) {

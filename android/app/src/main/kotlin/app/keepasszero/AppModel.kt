@@ -62,6 +62,13 @@ class AppModel(
     /** The old format must be converted before anything can be saved: the question is on screen. */
     var asksUpgrade by mutableStateOf(false)
 
+    /** A lock cut an edit off: whether to make it now is on screen. */
+    var asksDraft by mutableStateOf(false)
+        private set
+
+    /** The database whose lock cut off an edit that was to be kept. */
+    private var draftOf: String? = null
+
     /** A short note at the bottom, and a problem that waits for the user. */
     var note by mutableStateOf<Words?>(null)
     var problem by mutableStateOf<Words?>(null)
@@ -161,6 +168,10 @@ class AppModel(
         session = opened
         wasSaved = false
         asksUpgrade = false
+        asksDraft = opened.hasDraft
+        // No room for the copy, or the change was refused.
+        if (!asksDraft && draftOf == opened.database.id) problem = Words(R.string.edit_lost)
+        if (draftOf == opened.database.id) draftOf = null
         offersQuickUnlock = false
         watch = viewModelScope.launch {
             var saving = false
@@ -192,15 +203,34 @@ class AppModel(
         session = null
         watch?.cancel()
         asksUpgrade = false
+        asksDraft = false
         icons.clear()
         spot = Spot(
             closed.database.id,
             pages.filterIsInstance<BrowsePage>().map { it.place }.filter { it != Place.Root },
             pages.filterIsInstance<EntryPage>().lastOrNull()?.id,
         )
-        val lost = pages.any { it is EditPage && it.isDirty }
+        val cutOff = pages.filterIsInstance<EditPage>().firstOrNull { it.isDirty && !it.working }
+        // Asked now: a page that is gone has no text any more.
+        val canWait = cutOff?.canWait == true
         show(listOf(HomePage(this), UnlockPage(this, asListed(closed.database))))
-        if (lost) problem = Words(R.string.edit_lost)
+        when {
+            cutOff == null -> Unit
+            canWait -> {
+                draftOf = closed.database.id
+                note = Words(R.string.edit_waits)
+            }
+            else -> problem = Words(R.string.edit_lost)
+        }
+    }
+
+    fun answerDraft(keep: Boolean) {
+        asksDraft = false
+        val on = session ?: return
+        saves.launch {
+            if (!keep) on.dropDraft()
+            else if (!on.restoreDraft() && session === on) problem = Words(R.string.edit_not_restored)
+        }
     }
 
     /** The app is in front again. A turned phone is no return. */

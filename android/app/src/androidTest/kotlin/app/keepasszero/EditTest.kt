@@ -60,6 +60,25 @@ class EditTest {
     }
 
     @Test
+    fun anEditCutOffByALockIsOfferedAfterUnlocking() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "second one")
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { Core.sessions.lock() }
+        find(By.text(text(R.string.edit_waits)))
+        unlock("pw")
+        find(By.text(text(R.string.edit_waits_title)), Phone.LONG)
+        inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+        tap(R.string.edit_waits_save)
+        val end = System.currentTimeMillis() + Phone.LONG
+        while (session().hasDraft && System.currentTimeMillis() < end) Thread.sleep(50)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("second one", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    @Test
     fun aNewEntryWithAFieldACodeAndAGeneratedPassword() = with(phone) {
         val file = simple()
         open(file, "pw")

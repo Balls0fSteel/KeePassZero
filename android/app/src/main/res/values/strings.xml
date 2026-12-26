@@ -153,6 +153,11 @@
     <string name="failure_internal">Something went wrong. Try again.</string>
     <string name="change_refused">The change could not be made. Nothing was changed.</string>
     <string name="finish_edit_first">Save or discard the entry you are editing first.</string>
+    <string name="edit_waits">Locked. Your edit is kept: unlock to go on.</string>
+    <string name="edit_waits_title">Finish your edit?</string>
+    <string name="edit_waits_text">The database locked while you were editing an entry. Save those changes now?</string>
+    <string name="edit_waits_save">Save changes</string>
+    <string name="edit_not_restored">Your changes could not be saved. They are still kept on this phone. Lock and unlock the database to try again.</string>
     <string name="edit_lost">The database locked while you were editing. The text you had not saved is gone.</string>
 
     <!-- Saving -->

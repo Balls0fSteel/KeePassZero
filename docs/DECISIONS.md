@@ -650,6 +650,11 @@ Changes the clipboard part of D12 for the iPhone. Locking stays as strict as bef
   scheme and host only, since a page's path can carry a token. The system hears of success once the file holds the login. macOS has no such request.
 - **Mac: a lock by itself keeps the edits of open entry windows** in an encrypted recovery copy, offered after the next unlock. They never go
   into the file unasked. A form that is not valid, or a copy that cannot be written, does not hold the lock up: those edits are lost, as all were before.
+- **Android does the same** for its one form. People make a password there, go to the site, and are away for longer than the minute after
+  which the app locks. After the unlock the app asks whether to save the edit. It is merged like a version of the file, so a change made elsewhere
+  meanwhile stays.
+- **Android: an entry picked by hand can be remembered** for that app or site. A box above the list of other entries adds the address to the picked
+  entry. It is off until ticked, and not there for a page in an app we do not know as a browser. An app gets an `androidapp://` address, as a saved login does.
 
 ## D44 · Browser questions: only when there is something to give, and once per site if the user likes
 

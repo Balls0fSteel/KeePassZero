@@ -111,7 +111,7 @@ internal fun SaveLoginPage(
 }
 
 @Composable
-private fun Choice(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+internal fun Choice(text: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().selectable(selected, enabled, Role.RadioButton, onClick = onClick)
             .padding(vertical = 12.dp),

@@ -28,7 +28,7 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   files opened last. Or pass local files when launching. Each
   distinct path opens a window. With desktop integration, you can also use
   **Open With** on a KDBX file. Choosing
-  another database locks the current one immediately, even if you cancel.
+  another database locks the current one. **Cancel** leaves it open.
 - After locking or quitting, open and unlock the same file to return to its
   group or one-time codes list and entry. GTK keeps only IDs in the private
   per-database state file named `view`. The search starts empty. Recovery

@@ -6,6 +6,16 @@ impl Desktop {
         saving::recovery_path(&self.root, path)
     }
 
+    /// The words for the way to the copies, with the edits that never reached their file.
+    pub(super) fn recover_text(&self) -> String {
+        let waiting = saving::copies(&self.root).map_or(0, |c| c.iter().filter(|c| c.pending).count());
+        match waiting {
+            0 => "Recover a Backup…".to_owned(),
+            1 => "Recover… (1 unsaved edit)".to_owned(),
+            n => format!("Recover… ({n} unsaved edits)"),
+        }
+    }
+
     pub(super) fn recover(self: &Rc<Self>) {
         let Some(win) = self.window.upgrade() else { return };
         let current = self

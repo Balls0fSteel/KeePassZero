@@ -71,6 +71,52 @@ class SaveTest {
         assertEquals(file.name, session.database.name)
     }
 
+    /** Until the copy is there; the lock does not wait for it. */
+    private suspend fun waitForDraft() = withTimeout(10_000) { while (bench.copies.draft(id()) == null) delay(20) }
+
+    @Test
+    fun anEditALockCutOffWaitsApartFromTheFile() = runBlocking {
+        val session = bench.open(file.uri)
+        val before = file.bytes
+        session.unfinished = { { vault -> vault.add("Draft"); emptyList() } }
+        bench.sessions.lock()
+        waitForDraft()
+        assertTrue(runCatching { session.read { it.info() } }.isFailure)
+        assertTrue(before.contentEquals(file.bytes))
+        assertTrue(waiting().isEmpty())
+        assertTrue(bench.copies.list(id()).none { "draft" in it.id })
+
+        // Also when the file was changed elsewhere meanwhile, and after a restart.
+        file.bytes = changedElsewhere(file.bytes, "Theirs")
+        val later = bench.restart()
+        val again = later.open(file.uri)
+        assertTrue(again.hasDraft)
+        assertFalse("Draft" in again.read { titles(it) })
+        assertTrue(again.restoreDraft())
+        assertFalse(again.hasDraft)
+        assertTrue(titles(file.bytes).containsAll(listOf("Draft", "Theirs")))
+    }
+
+    @Test
+    fun aDraftStaysUntilItIsKeptOrDropped() = runBlocking {
+        val session = bench.open(file.uri)
+        session.unfinished = { { vault -> vault.add("Draft"); emptyList() } }
+        bench.sessions.lock()
+        waitForDraft()
+        bench.open(file.uri)
+        bench.sessions.lock()
+        val again = bench.open(file.uri)
+        assertTrue(again.hasDraft)
+        again.dropDraft()
+        assertFalse(again.hasDraft)
+        assertFalse("Draft" in titles(file.bytes))
+        // Nothing to keep, nothing kept.
+        again.unfinished = { null }
+        bench.sessions.lock()
+        delay(300)
+        assertFalse(bench.open(file.uri).hasDraft)
+    }
+
     // Providers that behave badly
 
     @Test

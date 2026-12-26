@@ -325,13 +325,13 @@ fn group_menu(in_bin: bool) -> gio::Menu {
 }
 
 /// What there is to do without an open database.
-pub(super) fn start_menu() -> gtk::MenuButton {
+pub(super) fn start_menu(recover: &str) -> gtk::MenuButton {
     let all = sections(&[
         menu(&[
             ("New Window", "new-window"),
             ("New Database…", "new-database"),
             ("Open…", "open"),
-            ("Recover a Backup…", "recover"),
+            (recover, "recover"),
         ]),
         menu(&[("Password Generator…", "generator")]),
         app_menu(),

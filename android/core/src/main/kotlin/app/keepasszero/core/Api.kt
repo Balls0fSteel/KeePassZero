@@ -206,6 +206,22 @@ interface Session {
      * another key, CONFLICT for another database or changes that do not fit together.
      */
     suspend fun merge(from: Uri): MergeReport
+
+    /**
+     * The change on screen that is not made yet, asked for when the database locks: what [edit]
+     * would get, or null when there is nothing to keep. It goes into an encrypted private copy,
+     * never into the file by itself (D43).
+     */
+    var unfinished: (() -> ((Vault) -> List<Command>)?)?
+
+    /** A lock cut a change off, and it can still be made with [restoreDraft]. */
+    val hasDraft: Boolean
+
+    /** Makes that change now and saves it. False: it could not be made, and still waits. */
+    suspend fun restoreDraft(): Boolean
+
+    /** The user does not want it. */
+    suspend fun dropDraft()
 }
 
 /** The time commands take, in Unix seconds. */

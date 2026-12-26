@@ -68,7 +68,7 @@ and for other providers.
   between several YubiKeys, signing in with passkeys.
 - **Linux GTK app, missing against Windows:** locking when the window is minimized (not every Wayland desktop tells an app),
   reopening the last databases at start, a time of day for expiry, a new entry from a one-time code link, any number of
-  minutes or seconds in the preferences, a count of waiting copies on Recover.
+  minutes or seconds in the preferences.
 - **Linux and Windows, missing against the Mac:** choosing an entry's icon, how many backups to keep, searching protected fields.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
@@ -100,7 +100,7 @@ and for other providers.
   and Android. [Windows](WINDOWS.md) reconciles copies on unlock and while open.
   Independent provider trials and localized naming patterns remain open.
 - **Apple Watch and Vision** only if there is a clear use.
-- **Android app, later:** hardware keys (USB and NFC), remembering an app for an entry, a
+- **Android app, later:** hardware keys (USB and NFC), a
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
 - **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a

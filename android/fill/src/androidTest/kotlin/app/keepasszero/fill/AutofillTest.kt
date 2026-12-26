@@ -84,6 +84,29 @@ class AutofillTest {
     }
 
     @Test
+    fun remembersTheEntryPickedForAnApp() {
+        val session = phone.unlock()
+        openForm(search)
+        phone.tap(search)
+        phone.tap("Offer the entry I pick for Fill test client from now on")
+        phone.tap("test entry")
+        waitForState(Regex("state:jdoe\\|hunter2\\|"))
+        val link = "androidapp://${Phone.CLIENT}"
+        repeat(50) {
+            if (phone.saved { vault -> Logins.matching(vault, FillTarget.App(Phone.CLIENT), Wanted.PASSWORD) }.isEmpty()) {
+                Thread.sleep(100)
+            }
+        }
+        val entry = phone.saved { vault ->
+            vault.entry(Logins.matching(vault, FillTarget.App(Phone.CLIENT), Wanted.PASSWORD).single().id)
+        }
+        assertEquals("test entry", entry.fields.first { it.name == "Title" }.value)
+        // This entry had no address of its own.
+        assertEquals(link, entry.fields.first { it.name == "URL" }.value)
+        assertEquals(1, runBlocking { session.read { Logins.matching(it, FillTarget.App(Phone.CLIENT), Wanted.PASSWORD) } }.size)
+    }
+
+    @Test
     fun asksAgainWhenLockedSinceTheSuggestion() {
         phone.linkToClient(phone.unlock(), "Linked", "carl")
         openForm("Linked")
