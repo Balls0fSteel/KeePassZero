@@ -48,8 +48,14 @@ public struct EntryEditorView: View {
         }
         .formStyle(.grouped)
         #if os(macOS)
-            // Else the keys go to the button that deletes the entry.
-            .task { titleFocused = true }
+            // Else the keys go to the button that deletes the entry. The window picks its first
+            // control when it becomes the key window, which can be after the task has run.
+            .defaultFocus($titleFocused, true)
+            .task {
+                titleFocused = true
+                try? await Task.sleep(for: .milliseconds(200))
+                if !titleFocused { titleFocused = true }
+            }
         #else
             .task { if model.isNew { titleFocused = true } }
         #endif
