@@ -1,10 +1,77 @@
-.title-1 { font-size: 1.65em; font-weight: bold; }
-.heading { font-weight: bold; font-size: 1.08em; }
-.eyebrow { font-weight: bold; font-size: .84em; letter-spacing: 1px; opacity: .7; }
-.otp { font-family: monospace; font-weight: bold; font-size: 1.5em; letter-spacing: 2px; }
-.toolbar { padding: 8px 12px; }
-.sidebar row { border-radius: 7px; margin: 2px 6px; }
-.sidebar { padding-top: 6px; }
-/* Some themes dim the selection to pale grey while the search box has focus. */
-listview row:selected { background-color: #1d568e; color: white; }
-listview row:selected label { color: white; opacity: 1; }
+/* Sizes, spacing and surfaces of our own parts. The colours come from look.rs. */
+window.kpz { background: @kpz_window; color: @kpz_fg; }
+.title-1 { font-size: 1.7em; font-weight: 700; }
+.title-2 { font-size: 1.35em; font-weight: 700; }
+.heading { font-weight: 600; }
+.dim-label { opacity: .72; }
+.caption { font-size: .92em; opacity: .72; }
+.section { font-weight: 600; font-size: .95em; opacity: .8; }
+.field-name { font-size: .92em; opacity: .78; }
+.monospace { font-family: monospace; }
+.numeric { font-feature-settings: "tnum"; }
+.error { color: @kpz_error; opacity: 1; }
+.warning { color: @kpz_warn; opacity: 1; }
+
+/* The three columns. */
+.side { background: @kpz_side; }
+.list { background: @kpz_view; }
+.detail { background: @kpz_window; }
+.pane-bar { min-height: 36px; padding: 7px 10px 5px 16px; }
+paned > separator { background: alpha(@kpz_fg, .12); min-width: 1px; min-height: 1px; }
+
+.sidebar { background: transparent; padding: 6px 0 12px; }
+.sidebar > row { border-radius: 8px; margin: 1px 8px; padding: 0 10px; min-height: 34px; background: transparent; color: @kpz_fg; }
+.sidebar > row:hover { background: alpha(@kpz_fg, .06); }
+.sidebar .count { font-size: .9em; opacity: .62; }
+.sidebar .part { padding: 14px 10px 4px 18px; min-height: 26px; }
+
+listview.entries { background: transparent; padding: 0 0 12px; }
+listview.entries > row { border-radius: 10px; margin: 1px 8px; padding: 0 10px; min-height: 54px; background: transparent; color: @kpz_fg; }
+listview.entries > row:hover { background: alpha(@kpz_fg, .05); }
+listview.entries .mark { -gtk-icon-size: 14px; opacity: .55; }
+listview.entries .title { font-weight: 600; }
+listview.entries .sub { font-size: .94em; opacity: .7; }
+row:focus-visible { outline: 2px solid alpha(@kpz_accent, .8); outline-offset: -2px; }
+
+/* An entry's picture. */
+.tile.small { border-radius: 8px; }
+.tile.large { border-radius: 13px; }
+.tile label { font-weight: 700; }
+.tile.small label { font-size: 16px; }
+.tile.large label { font-size: 26px; }
+
+/* Rows on one surface. */
+.card { background: @kpz_card; border-radius: 12px; box-shadow: 0 0 0 1px alpha(@kpz_fg, .09); }
+.card > * { border-top: 1px solid alpha(@kpz_fg, .08); }
+.card > *:first-child { border-top: none; }
+.card .row { min-height: 34px; padding: 6px 10px 6px 16px; }
+.card button.row { border-radius: 0; margin: 0; font-weight: 400; background: transparent; }
+.card button.row:hover { background: alpha(@kpz_fg, .05); }
+.card button.row:first-child { border-radius: 12px 12px 0 0; }
+.card button.row:last-child { border-radius: 0 0 12px 12px; }
+.card button.row:only-child { border-radius: 12px; }
+.card > .sidebar { padding: 6px 0; }
+
+.otp { font-family: monospace; font-weight: 700; font-size: 1.55em; letter-spacing: 1px; color: @kpz_accent_text; }
+progressbar.thin > trough, progressbar.thin > trough > progress { min-height: 4px; border-radius: 2px; border: none; box-shadow: none; }
+progressbar.thin > trough { background: alpha(@kpz_fg, .12); }
+progressbar.thin > trough > progress { background: @kpz_accent; min-width: 4px; }
+progressbar.thin.bad > trough > progress { background: @kpz_error; }
+progressbar.thin.fair > trough > progress { background: @kpz_warn; }
+progressbar.thin.good > trough > progress { background: @kpz_good; }
+
+.pill { border-radius: 99px; padding: 2px 11px; min-height: 22px; font-size: .94em; font-weight: 500; }
+button.pill { background: alpha(@kpz_fg, .09); border: none; box-shadow: none; }
+button.pill:hover { background: alpha(@kpz_fg, .15); }
+.pill.notice { background: alpha(@kpz_warn, .16); color: @kpz_warn; }
+
+.keycap { background: alpha(@kpz_fg, .08); box-shadow: 0 1px 0 alpha(@kpz_fg, .22); border-radius: 6px; padding: 2px 8px; font-size: .92em; }
+
+.toast { background: #2f3036; color: #ffffff; border-radius: 12px; padding: 8px 8px 8px 18px; box-shadow: 0 3px 14px rgba(0,0,0,.32), 0 0 0 1px rgba(255,255,255,.08); }
+.toast button { color: #ffffff; }
+
+button.big { min-height: 28px; }
+passwordentry.big { min-height: 38px; }
+.password { font-size: 1.12em; }
+.link { font-weight: 500; }
+.foot { padding: 12px 16px; border-top: 1px solid alpha(@kpz_fg, .1); }

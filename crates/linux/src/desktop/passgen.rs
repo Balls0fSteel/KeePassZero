@@ -1,6 +1,6 @@
 //! The password generator, by itself and for the password field of an editor.
 use super::*;
-use kpz_ffi::desktop::passgen::{self, MAX_LENGTH, MAX_WORDS, Settings as Choices};
+use kpz_ffi::desktop::passgen::{MAX_LENGTH, MAX_WORDS, Settings as Choices};
 use kpz_ffi::{estimate_strength, generate_password, profile_entropy};
 use zeroize::Zeroizing;
 
@@ -16,17 +16,16 @@ pub(super) fn keep<T: 'static>(win: &gtk::Window, state: &Rc<T>) {
     win.connect_destroy(move |_| drop(state.take()));
 }
 
-/// The buttons at the bottom of a dialog: `left` and then, at the right end, the rest.
-pub(super) fn footer(left: &[&gtk::Button], right: &[&gtk::Button]) -> gtk::Box {
+/// The buttons at the bottom of a dialog: `left` and then, at the right end, `right`.
+pub(super) fn footer(left: &gtk::Button, right: Option<&gtk::Button>) -> gtk::Box {
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    for b in left {
-        bar.append(*b);
-    }
+    bar.add_css_class("foot");
+    bar.append(left);
     let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     space.set_hexpand(true);
     bar.append(&space);
-    for b in right {
-        bar.append(*b);
+    if let Some(right) = right {
+        bar.append(right);
     }
     bar
 }
@@ -53,6 +52,7 @@ pub(super) fn show_button(entry: &gtk::PasswordEntry, what: &str) -> gtk::Toggle
         .icon_name("view-reveal-symbolic")
         .valign(gtk::Align::Center)
         .build();
+    button.add_css_class("flat");
     button.set_tooltip_text(Some(&format!("Show or hide {what}")));
     if let Some(text) = inner(entry) {
         text.bind_property("visibility", &button, "active")
@@ -79,7 +79,7 @@ struct Generator {
     capitalize: gtk::CheckButton,
     add_digit: gtk::CheckButton,
     value: gtk::Label,
-    info: gtk::Label,
+    info: look::Strength,
     note: gtk::Label,
     take: gtk::Button,
     current: RefCell<Zeroizing<String>>,
@@ -128,19 +128,21 @@ impl Generator {
         });
         self.take.set_sensitive(made.is_ok());
         match made {
-            Ok((text, bits, rating)) => {
+            Ok((text, bits, mut rating)) => {
                 self.value.set_text(&text);
                 self.current.replace(text);
-                self.info.set_text(&format!(
-                    "About {bits:.0} bits. {}",
-                    passgen::strength_text(&rating)
-                ));
+                // Chance made it, so its size counts and not what a word list says.
+                rating.bits = bits;
+                if choices.passphrase {
+                    rating.weaknesses.clear();
+                }
+                self.info.rate(&rating);
                 CHOICES.set(choices);
             }
             Err(reason) => {
                 self.value.set_text("");
                 self.current.take();
-                self.info.set_text(reason);
+                self.info.say(reason);
             }
         }
     }
@@ -149,29 +151,25 @@ impl Generator {
         let Some(ui) = self.ui.upgrade() else { return };
         let text = self.current.borrow().clone();
         let lib = ui.library.borrow().clone();
-        let done = lib.map_or_else(|| ui.copy_without_database(&text), |lib| lib.copy(&text));
+        let done = lib.map_or_else(
+            || ui.copy_without_database(&text),
+            |lib| lib.copy("Password", &text),
+        );
         self.note.set_text(&if done {
             let seconds = ui.settings.borrow().clipboard;
-            format!("Copied · clears in {seconds} seconds")
+            look::copied("Password", seconds)
         } else {
             "Could not copy".to_owned()
         });
     }
 }
 
-fn line(form: &gtk::Box, title: &str, control: &impl IsA<gtk::Widget>) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    let text = label(title, "body");
-    text.set_hexpand(true);
-    row.append(&text);
-    row.append(control);
-    form.append(&row);
-}
-
-fn check(form: &gtk::Box, title: &str, on: bool) -> gtk::CheckButton {
+/// A choice as a row of a card.
+fn check(card: &gtk::Box, title: &str, on: bool) -> gtk::CheckButton {
     let button = gtk::CheckButton::with_label(title);
     button.set_active(on);
-    form.append(&button);
+    button.add_css_class("row");
+    card.append(&button);
     button
 }
 
@@ -194,30 +192,44 @@ impl Desktop {
 
     fn generate(self: &Rc<Self>, user: Option<(&gtk::Window, Take)>) {
         let old = CHOICES.with_borrow(Clone::clone);
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 14);
         pad(&page, 20);
+        let shown = look::card();
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        line.add_css_class("row");
         let value = label("", "monospace");
+        value.add_css_class("password");
         value.set_wrap(true);
         value.set_wrap_mode(gtk::pango::WrapMode::Char);
+        look::no_hyphens(&value);
         value.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
-        value.set_max_width_chars(36);
-        value.set_yalign(0.);
+        value.set_max_width_chars(30);
+        value.set_hexpand(true);
         let pane = scroll(&value);
-        pane.set_min_content_height(84);
-        page.append(&pane);
-        let info = message("dim-label");
-        page.append(&info);
+        pane.set_min_content_height(76);
+        line.append(&pane);
+        let again = look::icon_button("view-refresh-symbolic", "Generate Again");
+        line.append(&again);
+        shown.append(&line);
+        page.append(&shown);
+        let info = look::Strength::new();
+        page.append(&info.root);
 
-        let modes = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+        let modes = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+        modes.set_halign(gtk::Align::Center);
         let characters = check(&modes, "Characters", !old.passphrase);
         let phrase = check(&modes, "Words", old.passphrase);
+        for mode in [&characters, &phrase] {
+            mode.remove_css_class("row");
+        }
         phrase.set_group(Some(&characters));
         page.append(&modes);
         let pages = gtk::Stack::new();
         pages.set_vhomogeneous(true);
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let form = look::card();
+        form.set_valign(gtk::Align::Start);
         let length = number(MAX_LENGTH, old.length);
-        line(&form, "Length", &length);
+        look::setting(&form, "Length", "", Some(length.upcast_ref()));
         let kinds = [
             ("Lowercase a-z", old.lower),
             ("Uppercase A-Z", old.upper),
@@ -227,25 +239,36 @@ impl Desktop {
         ]
         .map(|(title, on)| check(&form, title, on));
         pages.add_named(&form, Some("characters"));
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let form = look::card();
+        form.set_valign(gtk::Align::Start);
         let words = number(MAX_WORDS, old.words);
-        line(&form, "Words", &words);
+        look::setting(&form, "Words", "", Some(words.upcast_ref()));
         let separator = gtk::Entry::builder().text(&old.separator).max_length(8).build();
         separator.set_width_chars(8);
-        line(&form, "Separator", &separator);
+        look::setting(&form, "Separator", "", Some(separator.upcast_ref()));
         let capitalize = check(&form, "Capitalize words", old.capitalize);
         let add_digit = check(&form, "Add a digit", old.add_digit);
         pages.add_named(&form, Some("words"));
         page.append(&pages);
         let note = message("dim-label");
         page.append(&note);
+        let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        outer.append(&scroll(&page));
 
-        let again = gtk::Button::with_label("Generate Again");
-        let close = gtk::Button::with_label(if user.is_some() { "Cancel" } else { "Close" });
-        let take = gtk::Button::with_label(if user.is_some() { "Use Password" } else { "Copy" });
-        take.add_css_class("suggested-action");
-        page.append(&footer(&[&again], &[&close, &take]));
-        let win = self.dialog("Password Generator", (440, 480), &page);
+        let win = self.dialog("Password Generator", (440, 650), &outer);
+        let take = if user.is_some() {
+            self.decide(&win, "Use Password")
+        } else {
+            let take = gtk::Button::with_label("Copy");
+            take.add_css_class("suggested-action");
+            take.add_css_class("big");
+            take.set_hexpand(true);
+            let foot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            foot.add_css_class("foot");
+            foot.append(&take);
+            outer.append(&foot);
+            take
+        };
         let state = Rc::new(Generator {
             ui: Rc::downgrade(self),
             win: win.clone(),
@@ -288,14 +311,6 @@ impl Desktop {
         let changed = refresh.clone();
         state.separator.connect_changed(move |_| changed());
         again.connect_clicked(move |_| refresh());
-        let weak = Rc::downgrade(&state);
-        close.connect_clicked(move |_| {
-            if let Some(state) = weak.upgrade()
-                && let Some(ui) = state.ui.upgrade()
-            {
-                ui.close_dialog(&state.win);
-            }
-        });
         let (parent, then) = user.unzip();
         if let Some(parent) = parent {
             win.set_transient_for(Some(parent));

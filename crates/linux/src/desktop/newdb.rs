@@ -15,7 +15,8 @@ const INTERRUPTED: &str = "Interrupted. Try again.";
 pub(super) const BUSY: &str = "Wait for the other save to finish.";
 const LOSS: &str = "Nobody, including KeePassZero, can open the database if the password or the key file is lost. Keep a copy of the key file apart from the database.";
 
-/// A dialog with a form that scrolls, a line for errors, and Cancel and the main button.
+/// A dialog with Cancel and the main button at the top, a form that scrolls and a line for
+/// errors.
 pub(super) struct Sheet {
     pub(super) win: gtk::Window,
     pub(super) status: gtk::Label,
@@ -48,6 +49,13 @@ pub(super) fn note(text: &str) -> gtk::Label {
     l
 }
 
+/// The name of a part of a form.
+pub(super) fn heading(form: &gtk::Box, title: &str) {
+    let heading = label(title, "section");
+    heading.set_margin_top(10);
+    form.append(&heading);
+}
+
 /// An entry under its name.
 pub(super) fn input(form: &gtk::Box, name: &str, text: &str) -> gtk::Entry {
     let entry = gtk::Entry::new();
@@ -59,8 +67,8 @@ pub(super) fn input(form: &gtk::Box, name: &str, text: &str) -> gtk::Entry {
 }
 
 pub(super) fn named(form: &gtk::Box, name: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let part = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    let title = label(name, "heading");
+    let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    let title = label(name, "field-name");
     title.set_mnemonic_widget(Some(widget));
     part.append(&title);
     part.append(widget);
@@ -85,7 +93,7 @@ struct KeyForm {
     password: gtk::Entry,
     repeat: gtk::Entry,
     show: gtk::CheckButton,
-    strength: gtk::Label,
+    strength: look::Strength,
     mode: gtk::DropDown,
     path: gtk::Entry,
 }
@@ -105,15 +113,14 @@ impl KeyForm {
             password: secret_entry(),
             repeat: secret_entry(),
             show: gtk::CheckButton::with_label("Show"),
-            strength: label(passgen::empty_text(false), "dim-label"),
+            strength: look::Strength::new(),
             mode: gtk::DropDown::from_strings(&["None", "Use an existing key file", "Create a new key file"]),
             path: gtk::Entry::new(),
         });
         named(form, new, &keys.password);
         named(form, "Repeat the password", &keys.repeat);
-        keys.strength.set_wrap(true);
-        keys.strength.set_max_width_chars(56);
-        form.append(&keys.strength);
+        keys.strength.say(passgen::empty_text(false));
+        form.append(&keys.strength.root);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         keys.show.set_hexpand(true);
         row.append(&keys.show);
@@ -131,16 +138,16 @@ impl KeyForm {
                 k.repeat.set_visibility(b.is_active());
             }
         });
-        let weak = keys.strength.downgrade();
+        let weak = Rc::downgrade(&keys);
         keys.password.connect_changed(move |e| {
-            let Some(strength) = weak.upgrade() else { return };
+            let Some(k) = weak.upgrade() else { return };
             let text = e.text();
-            strength.set_text(&if text.is_empty() {
-                passgen::empty_text(false).to_owned()
+            if text.is_empty() {
+                k.strength.say(passgen::empty_text(false));
             } else {
                 let bytes = SecretBytes::new(text.as_bytes().to_vec());
-                passgen::strength_text(&kpz_ffi::estimate_strength(bytes))
-            });
+                k.strength.rate(&kpz_ffi::estimate_strength(bytes));
+            }
         });
         let weak = Rc::downgrade(&keys);
         generate.connect_clicked(move |_| {
@@ -197,7 +204,7 @@ impl KeyForm {
             .and_then(|p| kpz_ffi::generate_password(p).ok());
         let text = made.as_ref().and_then(|b| std::str::from_utf8(b.as_bytes()).ok());
         let Some(text) = text else {
-            self.strength.set_text("Cannot generate a password.");
+            self.strength.say("Cannot generate a password.");
             return;
         };
         self.password.set_text(text);
@@ -206,7 +213,8 @@ impl KeyForm {
         // It is made of dictionary words on purpose: that is no weakness here.
         let mut strength = kpz_ffi::estimate_strength(SecretBytes::new(text.as_bytes().to_vec()));
         strength.weaknesses.clear();
-        self.strength.set_text(&format!(
+        self.strength.rate(&strength);
+        self.strength.text.set_text(&format!(
             "{}. Write it down before you go on.",
             passgen::strength_text(&strength)
         ));
@@ -394,33 +402,14 @@ impl Desktop {
         pad(form, 20);
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         page.append(&scroll(form));
-        page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let status = label("", "error");
         status.set_wrap(true);
         status.set_max_width_chars(56);
-        status.set_margin_top(12);
-        status.set_margin_start(20);
-        status.set_margin_end(20);
+        status.add_css_class("foot");
         status.set_visible(false);
         page.append(&status);
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        pad(&bar, 12);
-        bar.set_margin_end(20);
-        bar.set_halign(gtk::Align::End);
-        let cancel = gtk::Button::with_label("Cancel");
-        let ok = gtk::Button::with_label(button);
-        ok.add_css_class("suggested-action");
-        bar.append(&cancel);
-        bar.append(&ok);
-        page.append(&bar);
         let win = self.dialog(title, size, &page);
-        win.set_default_widget(Some(&ok));
-        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
-        cancel.connect_clicked(move |_| {
-            if let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) {
-                ui.close_dialog(&win);
-            }
-        });
+        let ok = self.decide(&win, button);
         Sheet { win, status, ok }
     }
 
@@ -481,7 +470,6 @@ impl Desktop {
 
     pub(super) fn new_database(self: &Rc<Self>) {
         let form = gtk::Box::new(gtk::Orientation::Vertical, 14);
-        form.append(&note(&format!("Creates a new KDBX 4.1 database. {LOSS}")));
         if self.library.borrow().is_some() {
             form.append(&note("The open database locks when the new one is ready."));
         }
@@ -491,6 +479,8 @@ impl Desktop {
         named(&form, "Database file", &row);
         let name = input(&form, "Database name", "");
         name.set_placeholder_text(Some("Blank: the file name"));
+        heading(&form, "Master key");
+        form.append(&note(LOSS));
         let keys = KeyForm::new(self, &form, "Master password", None);
         let hardware = Plan::choose(&form, None);
         let sheet = self.sheet("New Database", (520, 760), &form, "Create");

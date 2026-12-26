@@ -22,14 +22,15 @@ fn list(rows: Vec<Row>, open: impl Fn(&str) + 'static, check: Option<Check>) -> 
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(|_, object| {
         if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
-            let row = gtk::Box::new(gtk::Orientation::Vertical, 3);
-            for class in ["heading", "dim-label", "body"] {
+            let row = gtk::Box::new(gtk::Orientation::Vertical, 1);
+            for class in ["heading", "caption", "body"] {
                 let text = label("", class);
                 text.set_ellipsize(gtk::pango::EllipsizeMode::End);
                 row.append(&text);
             }
-            pad(&row, 10);
-            row.set_margin_start(16);
+            row.set_valign(gtk::Align::Center);
+            row.set_margin_top(8);
+            row.set_margin_bottom(8);
             item.set_child(Some(&row));
         }
     });
@@ -70,7 +71,6 @@ fn list(rows: Vec<Row>, open: impl Fn(&str) + 'static, check: Option<Check>) -> 
         let button = gtk::Button::new();
         button.add_css_class("flat");
         button.set_valign(gtk::Align::Center);
-        button.set_margin_end(12);
         let (weak, shown) = (item.downgrade(), shown.clone());
         button.connect_clicked(move |_| {
             let at = weak.upgrade().map(|i| i.position() as usize);
@@ -103,6 +103,7 @@ fn list(rows: Vec<Row>, open: impl Fn(&str) + 'static, check: Option<Check>) -> 
         }
     });
     let view = gtk::ListView::new(Some(model), Some(factory));
+    view.add_css_class("entries");
     view.set_single_click_activate(true);
     view.connect_activate(move |_, at| {
         if let Some(row) = rows.get(at as usize) {
@@ -119,7 +120,7 @@ impl Desktop {
         };
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 10);
-        pad(&top, 18);
+        pad(&top, 20);
         let spinner = gtk::Spinner::new();
         spinner.start();
         top.append(&spinner);
@@ -189,8 +190,9 @@ impl Desktop {
                 },
                 editable.then_some(check),
             );
-            page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-            page.append(&scroll(&view));
+            let pane = scroll(&view);
+            pane.add_css_class("list");
+            page.append(&pane);
             view.grab_focus();
         });
     }

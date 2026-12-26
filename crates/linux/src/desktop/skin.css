@@ -1,0 +1,69 @@
+/* A flat, quiet look for GTK's own theme. Another theme that the user chose keeps its own. */
+headerbar { background: @kpz_side; color: @kpz_fg; border: none; box-shadow: inset 0 -1px alpha(@kpz_fg, .1); min-height: 46px; padding: 0 8px; }
+headerbar:backdrop { background: @kpz_side; }
+headerbar .title { font-weight: 700; }
+
+button { background: alpha(@kpz_fg, .09); color: @kpz_fg; border: none; box-shadow: none; text-shadow: none; border-radius: 8px; min-height: 24px; padding: 5px 14px; font-weight: 600; outline-offset: 1px; transition: background 120ms; }
+button:hover { background: alpha(@kpz_fg, .14); }
+button:active, button:checked { background: alpha(@kpz_fg, .2); }
+button:disabled { color: alpha(@kpz_fg, .4); background: alpha(@kpz_fg, .05); }
+button.image-button { padding: 5px; min-width: 24px; }
+button.flat, headerbar button, menubutton.flat > button { background: transparent; }
+button.flat:hover, headerbar button:hover, menubutton.flat > button:hover { background: alpha(@kpz_fg, .09); }
+button.flat:active, button.flat:checked, headerbar button:active, headerbar button:checked, menubutton.flat > button:checked { background: alpha(@kpz_fg, .16); }
+button.flat:disabled, headerbar button:disabled { background: transparent; }
+button.suggested-action, headerbar button.suggested-action { background: @kpz_accent; color: @kpz_accent_fg; }
+button.suggested-action:hover { background: mix(@kpz_accent, @kpz_accent_fg, .1); }
+button.suggested-action:active { background: mix(@kpz_accent, black, .16); }
+button.suggested-action:disabled { background: alpha(@kpz_accent, .4); color: alpha(@kpz_accent_fg, .75); }
+button.destructive-action { background: alpha(@kpz_error, .13); color: @kpz_error; }
+button.destructive-action:hover { background: alpha(@kpz_error, .2); }
+button.destructive-action:disabled { background: alpha(@kpz_fg, .05); color: alpha(@kpz_fg, .4); }
+button:focus-visible, entry:focus-within, passwordentry:focus-within, spinbutton:focus-within, textview.field:focus-within { outline: 2px solid alpha(@kpz_accent, .75); }
+windowcontrols { border-spacing: 0; margin: 0 2px; }
+windowcontrols > button.minimize, windowcontrols > button.maximize, windowcontrols > button.close { background: transparent; min-width: 24px; min-height: 24px; padding: 0 4px; margin: 0; }
+windowcontrols > button.minimize > image, windowcontrols > button.maximize > image, windowcontrols > button.close > image { background: alpha(@kpz_fg, .09); border-radius: 99px; min-width: 16px; min-height: 16px; padding: 4px; margin: 0; }
+windowcontrols > button.minimize:hover > image, windowcontrols > button.maximize:hover > image, windowcontrols > button.close:hover > image { background: alpha(@kpz_fg, .18); }
+scrolledwindow > undershoot.top, scrolledwindow > undershoot.bottom, scrolledwindow > overshoot.top, scrolledwindow > overshoot.bottom { background: none; box-shadow: none; border: none; }
+
+entry, passwordentry, spinbutton { background: @kpz_field; color: @kpz_fg; border: none; border-radius: 8px; min-height: 34px; padding: 0 10px; box-shadow: inset 0 0 0 1px alpha(@kpz_fg, .16); outline-offset: -1px; }
+entry:disabled, passwordentry:disabled { background: alpha(@kpz_fg, .04); color: alpha(@kpz_fg, .5); }
+entry > text > placeholder, passwordentry > text > placeholder { color: @kpz_fg; opacity: .55; }
+/* GTK keeps the selection of a field that lost the keyboard, which then looks switched off. */
+entry:not(:focus-within) > text > selection, passwordentry:not(:focus-within) > text > selection { background: transparent; color: inherit; }
+headerbar entry { min-height: 32px; }
+spinbutton { padding: 0 0 0 10px; }
+spinbutton > button { background: transparent; border-radius: 0; border: none; padding: 0 8px; min-height: 34px; }
+spinbutton > button:last-child { border-radius: 0 8px 8px 0; }
+spinbutton > button:hover { background: alpha(@kpz_fg, .08); }
+scrolledwindow.field { background: @kpz_field; border-radius: 8px; box-shadow: inset 0 0 0 1px alpha(@kpz_fg, .16); border: none; }
+scrolledwindow.field:focus-within { outline: 2px solid alpha(@kpz_accent, .75); outline-offset: -1px; }
+scrolledwindow.field textview, scrolledwindow.field textview > text { background: transparent; color: @kpz_fg; }
+
+dropdown > button { font-weight: 500; }
+popover > contents { background: @kpz_popover; color: @kpz_fg; border: none; border-radius: 12px; box-shadow: 0 0 0 1px alpha(@kpz_fg, .1), 0 4px 18px rgba(0,0,0,.22); }
+popover > arrow { background: @kpz_popover; border: none; }
+popover.menu > contents { padding: 6px; }
+popover modelbutton { border-radius: 7px; min-height: 28px; padding: 1px 10px; }
+popover modelbutton:hover, popover modelbutton:selected { background: alpha(@kpz_fg, .09); color: @kpz_fg; }
+popover separator { background: alpha(@kpz_fg, .1); margin: 5px 4px; }
+popover listview { background: transparent; color: @kpz_fg; }
+popover listview > row { border-radius: 7px; padding: 6px 10px; }
+popover listview > row:hover, popover listview > row:selected { background: alpha(@kpz_fg, .09); color: @kpz_fg; }
+
+switch { border: none; box-shadow: none; border-radius: 99px; background: alpha(@kpz_fg, .24); padding: 3px; min-height: 18px; }
+switch:checked { background: @kpz_accent; }
+switch > slider { background: #ffffff; border: none; border-radius: 99px; min-width: 18px; min-height: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.3); margin: 0; }
+switch > image { color: transparent; }
+checkbutton { min-height: 28px; }
+checkbutton > check:checked, checkbutton > radio:checked { background: @kpz_accent; border-color: @kpz_accent; color: @kpz_accent_fg; }
+
+/* The questions that GTK draws. */
+window.dialog.message { background: @kpz_window; color: @kpz_fg; border-radius: 14px; }
+window.dialog.message .titlebar { background: transparent; box-shadow: none; border: none; min-height: 12px; padding: 0; }
+window.dialog.message .titlebar windowcontrols { opacity: 0; }
+window.dialog.message .dialog-vbox { margin-top: 10px; }
+window.dialog.message .dialog-action-area { padding: 4px 24px 22px; border-spacing: 10px; border: none; }
+window.dialog.message .dialog-action-area > button { border-radius: 8px; margin: 0; padding: 6px 14px; border: none; }
+
+scrollbar { background: transparent; border: none; }

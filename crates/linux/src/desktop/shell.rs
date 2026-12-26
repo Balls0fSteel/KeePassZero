@@ -85,9 +85,11 @@ impl Desktop {
             .title(title)
             .modal(true)
             .default_width(width)
-            .default_height(height)
+            .default_height(look::fit(self.window.upgrade().as_ref(), height))
             .child(child)
             .build();
+        win.add_css_class("kpz");
+        win.set_titlebar(Some(&gtk::HeaderBar::new()));
         if let Some(main) = self.window.upgrade() {
             win.set_application(main.application().as_ref());
             let over = self.dialogs.borrow().last().cloned();
@@ -124,6 +126,27 @@ impl Desktop {
         self.dialogs.borrow_mut().push(win.clone());
         win.present();
         win
+    }
+
+    /// Cancel and the main button of a dialog, at its top, where they stay in sight. Returns
+    /// the main button, which Enter presses too.
+    pub(super) fn decide(self: &Rc<Self>, win: &gtk::Window, title: &str) -> gtk::Button {
+        let cancel = gtk::Button::with_label("Cancel");
+        let ok = gtk::Button::with_label(title);
+        ok.add_css_class("suggested-action");
+        if let Some(bar) = win.titlebar().and_downcast::<gtk::HeaderBar>() {
+            bar.set_show_title_buttons(false);
+            bar.pack_start(&cancel);
+            bar.pack_end(&ok);
+        }
+        win.set_default_widget(Some(&ok));
+        let (ui, weak) = (Rc::downgrade(self), win.downgrade());
+        cancel.connect_clicked(move |_| {
+            if let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) {
+                ui.close_dialog(&win);
+            }
+        });
+        ok
     }
 
     pub(super) fn close_dialog(&self, win: &gtk::Window) {
@@ -421,7 +444,9 @@ impl Desktop {
             if !same && !other.stale.replace(true) {
                 // Even a remote deletion must leave a base for this draft.
                 other.prior.replace(old.reader.vault.edit_snapshot().ok());
-                other.status.set_text("Changed elsewhere. Close to keep a draft.");
+                other
+                    .status
+                    .set_text("Changed elsewhere. Cancel, then keep a draft.");
             }
         }
     }

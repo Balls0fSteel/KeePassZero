@@ -220,3 +220,54 @@ fn generate_and_strength() {
     );
     assert!(kpz(&["generate", "extra"], None).status.code() == Some(1));
 }
+
+/// A closed terminal window must not leave the app running with an open database.
+#[cfg(all(target_os = "linux", feature = "tui"))]
+#[test]
+fn the_terminal_app_ends_with_its_terminal() -> Result<(), std::io::Error> {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let dir = std::env::temp_dir().join(format!("kpz-hangup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("pid");
+    let shell = format!(
+        "echo $$ > '{}'; exec '{}' tui",
+        file.display(),
+        env!("CARGO_BIN_EXE_kpz")
+    );
+    // `script` gives it a terminal, which goes away with `script`.
+    let started = Command::new("script")
+        .args(["-qfc", &shell, "/dev/null"])
+        .env("XDG_STATE_HOME", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut window) = started else {
+        // No `script` command here, so there is nothing to try it with.
+        return std::fs::remove_dir_all(&dir);
+    };
+    let wait = |done: &dyn Fn() -> bool| {
+        let start = Instant::now();
+        while !done() && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        done()
+    };
+    let pid = || {
+        std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .trim()
+            .to_owned()
+    };
+    assert!(wait(&|| !pid().is_empty()));
+    let command = format!("/proc/{}/comm", pid());
+    let runs = || std::fs::read_to_string(&command).is_ok_and(|name| name.trim() == "kpz");
+    assert!(wait(&runs));
+    // It is reading keys by now.
+    std::thread::sleep(Duration::from_millis(500));
+    window.kill()?;
+    window.wait()?;
+    assert!(wait(&|| !runs()));
+    std::fs::remove_dir_all(&dir)
+}

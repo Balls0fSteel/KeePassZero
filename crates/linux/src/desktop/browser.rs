@@ -416,10 +416,10 @@ impl Desktop {
     /// The Browser Integration window.
     pub(super) fn browser(self: &Rc<Self>) {
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 16);
         pad(&content, 20);
         page.append(&scroll(&content));
-        self.dialog("Browser Integration", (520, 520), &page);
+        self.dialog("Browser Integration", (540, 620), &page);
         self.browser_page(&content, "");
     }
 
@@ -444,37 +444,27 @@ impl Desktop {
                 }
             }
         };
-        let switch = gtk::CheckButton::with_label("Let browsers use the open database");
-        switch.set_active(on);
-        content.append(&switch);
+        let switch = gtk::Switch::builder().active(on).build();
+        let card = look::section(content, "");
+        look::setting(
+            &card,
+            "Let browsers use the open database",
+            self.browser_status(on),
+            Some(switch.upcast_ref()),
+        );
         let toggled = act(Box::new(move |ui| ui.set_browser(!on)));
-        switch.connect_toggled(move |_| toggled());
-        content.append(&wrapped(self.browser_status(on), "dim-label"));
+        switch.connect_active_notify(move |_| toggled());
         if !message.is_empty() {
             content.append(&wrapped(message, "error"));
         }
-        let row = |title: &str, detail: &str, button: Option<&gtk::Button>| {
-            let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-            let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
-            text.set_hexpand(true);
-            let title = label(title, "body");
-            title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            text.append(&title);
-            if !detail.is_empty() {
-                text.append(&label(detail, "dim-label"));
-            }
-            line.append(&text);
-            if let Some(button) = button {
-                button.set_valign(gtk::Align::Center);
-                line.append(button);
-            }
-            content.append(&line);
+        let row = |card: &gtk::Box, title: &str, detail: &str, button: Option<&gtk::Button>| {
+            look::setting(card, title, detail, button.map(|b| b.upcast_ref()));
         };
-        content.append(&label("BROWSERS ON THIS COMPUTER", "eyebrow"));
+        let card = look::section(content, "Browsers on this computer");
         let browsers = places.browsers();
         if browsers.is_empty() {
-            let text = "No supported browser has been used here yet. Firefox, Chrome, Chromium, Brave, Edge and Vivaldi work.";
-            content.append(&wrapped(text, "dim-label"));
+            let text = "Firefox, Chrome, Chromium, Brave, Edge and Vivaldi work.";
+            row(&card, "None yet", text, None);
         }
         for browser in browsers {
             let title = browser.title();
@@ -509,7 +499,7 @@ impl Desktop {
                 });
                 button
             });
-            row(title, state, button.as_ref());
+            row(&card, title, state, button.as_ref());
         }
         let text = "Install the KeePassXC-Browser extension in your browser, restart the browser, and choose Connect in the extension.";
         content.append(&wrapped(text, "dim-label"));
@@ -517,14 +507,14 @@ impl Desktop {
         let Some(lib) = self.library.borrow().clone() else {
             return;
         };
-        content.append(&label("PAIRED WITH THIS DATABASE", "eyebrow"));
+        let card = look::section(content, "Paired with this database");
         let paired = lib.reader.vault.browser_associations().unwrap_or_default();
         if paired.is_empty() {
-            content.append(&wrapped("No browser is paired with it.", "dim-label"));
+            row(&card, "No browser is paired with it.", "", None);
         }
         for name in paired {
             let revoke = (!lib.recovery).then(|| gtk::Button::with_label("Revoke…"));
-            row(&name, "", revoke.as_ref());
+            row(&card, &name, "", revoke.as_ref());
             let Some(revoke) = revoke else { continue };
             let (ui, content) = (Rc::downgrade(self), content.downgrade());
             revoke.connect_clicked(move |_| {

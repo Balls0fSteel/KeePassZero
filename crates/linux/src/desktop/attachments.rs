@@ -5,7 +5,7 @@ use kpz_ffi::{
     AttachmentInfo, EntryEdit,
     desktop::attachments::{self, Protected},
 };
-use passgen::{footer, keep, message};
+use passgen::{keep, message};
 use std::path::Path;
 use zeroize::Zeroizing;
 
@@ -31,23 +31,28 @@ impl Attachments {
         let Some(ui) = self.ui.upgrade() else { return };
         let files = ui.attached(&self.id);
         if files.is_empty() {
-            self.list.append(&label("No attachments", "dim-label"));
+            self.list.append(&look::empty(
+                "mail-attachment-symbolic",
+                "No attachments",
+                "Files added here are encrypted with the database.",
+            ));
+            return;
         }
+        let card = look::section(&self.list, "");
         for file in files {
             let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            line.add_css_class("row");
             line.append(&gtk::Image::from_icon_name("mail-attachment-symbolic"));
             let text = message("body");
             text.set_text(&attachments::describe(&file));
             text.set_hexpand(true);
             line.append(&text);
-            let save = gtk::Button::with_label("Save…");
-            save.set_valign(gtk::Align::Center);
+            let save = look::icon_button("document-save-symbolic", "Save a copy…");
             save.set_sensitive(!file.damaged);
-            let remove = gtk::Button::with_label("Remove…");
-            remove.set_valign(gtk::Align::Center);
+            let remove = look::icon_button("user-trash-symbolic", "Remove…");
             line.append(&save);
             line.append(&remove);
-            self.list.append(&line);
+            card.append(&line);
             let (weak, name) = (Rc::downgrade(self), file.name.clone());
             save.connect_clicked(move |_| {
                 let Some((state, ui)) = weak.upgrade().and_then(|s| Some((s.clone(), s.ui.upgrade()?)))
@@ -160,10 +165,11 @@ impl Desktop {
         page.append(&scroll(&list));
         let note = message("dim-label");
         page.append(&note);
+        let win = self.dialog("Attachments", (500, 400), &page);
         let add = gtk::Button::with_label("Add…");
-        let close = gtk::Button::with_label("Close");
-        page.append(&footer(&[&add], &[&close]));
-        let win = self.dialog("Attachments", (500, 380), &page);
+        if let Some(bar) = win.titlebar().and_downcast::<gtk::HeaderBar>() {
+            bar.pack_start(&add);
+        }
         let state = Rc::new(Attachments {
             ui: Rc::downgrade(self),
             win: win.clone(),
@@ -183,14 +189,6 @@ impl Desktop {
                         state.add(path);
                     }
                 });
-            }
-        });
-        let weak = Rc::downgrade(&state);
-        close.connect_clicked(move |_| {
-            if let Some(state) = weak.upgrade()
-                && let Some(ui) = state.ui.upgrade()
-            {
-                ui.close_dialog(&state.win);
             }
         });
     }

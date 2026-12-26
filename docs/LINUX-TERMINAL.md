@@ -37,6 +37,10 @@ forced process stop, machine suspend or disconnected client.
 - **Ctrl+N** on the unlock page makes a new database with a password, a key
   file or both. It can also make the key file. It never replaces a file.
   It asks before it leaves out the password.
+- The keys that work now are in the last line, the most needed ones first, and **?** lists
+  all of them. From 70 columns the groups stand beside the entries, from 100 also the
+  details. The app uses the 16 basic colours of the terminal, and none when `NO_COLOR` is
+  set. A pointer marks the chosen row in both cases.
 - **Tab** switches between groups and entries. Choose All entries, One-time
   codes, Favorites, Recycle bin or a single group. Move with arrows, **j/k**,
   **Home/End** or page keys. **/** searches titles, usernames, URLs, notes,
@@ -49,7 +53,8 @@ forced process stop, machine suspend or disconnected client.
   Press the same key again to hide. **Esc** returns to the list. Long values
   may require resizing. Control characters are replaced for display.
 - Five minutes without input locks the vault. **Ctrl+Z** locks before job
-  suspension. **q** exits from the library, **Esc** from unlock, **Ctrl+C**
+  suspension. Closing the terminal window locks and ends the
+  app. **q** exits from the library, **Esc** from unlock, **Ctrl+C**
   from any screen. Terminal logging, screenshots and multiplexer history can still capture visible data.
   Use only trusted terminals and disable recording.
 

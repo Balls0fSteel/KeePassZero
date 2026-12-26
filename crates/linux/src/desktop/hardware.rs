@@ -14,9 +14,10 @@ impl Desktop {
         const SLOTS: [u8; 2] = [2, 1];
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let slot = self.slot(path);
-        let on = gtk::CheckButton::with_label("Use a hardware key");
+        let on = gtk::CheckButton::with_label("Hardware key");
         on.set_active(slot.is_some());
         on.set_hexpand(true);
+        on.set_tooltip_text(Some("Unlock with a YubiKey"));
         let list = gtk::DropDown::from_strings(&["Slot 2 (usual)", "Slot 1"]);
         list.set_tooltip_text(Some("The slot with the HMAC-SHA1 secret"));
         list.set_selected(u32::from(slot == Some(1)));
@@ -132,7 +133,7 @@ pub(super) mod tests {
         };
         let choice = || {
             find::<gtk::CheckButton>(win.upcast_ref(), &|b| {
-                b.label().as_deref() == Some("Use a hardware key")
+                b.label().as_deref() == Some("Hardware key")
             })
             .ok_or("no choice")
         };
