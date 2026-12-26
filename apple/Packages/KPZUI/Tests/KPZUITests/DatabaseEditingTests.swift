@@ -120,25 +120,45 @@ private func reopen(_ url: URL, password: String = fastPassword) throws -> Vault
 }
 
 @MainActor
-@Test func newEntryOpensTheEditorAndDeleteGoesToTheBinThenAway() async throws {
+@Test func aNewEntryIsAddedWhenItIsSavedAndDeleteGoesToTheBinThenAway() async throws {
     let t = TestApp()
     let (session, actions, url) = try await editing(t)
     let library = actions.library
     library.selection = .smart(.oneTimeCodes)  // a list the new entry would not be in
-    let id = try #require(actions.newEntry())
-    #expect(library.editingEntryID == id)
-    #expect(library.selection == .group(try #require(actions.rootGroupID)))
+    let editor = try #require(session.editor)
+    let root = try #require(actions.rootGroupID)
+    actions.newEntry()
+    #expect(library.newEntryGroupID == root)
+    let before = try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count
+    var made: [String] = []
+    let windows = library.entryWindows
+    // Cancelled: nothing stays behind.
+    let cancelled = try #require(windows.newEntry(in: root, editor: editor) { made.append($0) })
+    #expect(cancelled.model.isNew && !cancelled.model.canSave)
+    // Asked for again: the same empty window. A filled one gets company.
+    #expect(windows.newEntry(in: root, editor: editor) { made.append($0) } === cancelled)
+    cancelled.model.draft.title = "Not Kept"
+    let window = try #require(windows.newEntry(in: root, editor: editor) { made.append($0) })
+    #expect(window !== cancelled && windows.unsaved.count == 1)
+    cancelled.window.close()
+    #expect(made.isEmpty)
+    #expect(try editor.vault.entries(matching: "", options: SearchOptions(hasOtp: false)).count == before)
+    window.model.draft.title = "Made"
+    #expect(window.save())
+    let id = try #require(made.first)
+    actions.showNewEntry(id, in: root)
+    #expect(library.selection == .group(root))
     #expect(await waitFor { library.selectedEntryID == id ? true : nil } == true)
+    #expect(library.entryToShow == id)
 
     actions.deleteSelectedEntry()
     if let pending = actions.ui.confirmation {
         // A database without a recycle bin asks first.
-        #expect(pending == .deleteEntry(id: id, title: ""))
+        #expect(pending == .deleteEntry(id: id, title: "Made"))
         actions.confirm(pending)
     }
     #expect(library.editingEntryID == nil)
     library.selection = .smart(.recycleBin)
-    let editor = try #require(session.editor)
     if (try editor.vault.info().recycleBinEnabled) {
         #expect(await waitFor { library.visibleEntries.contains { $0.id == id } ? true : nil } == true)
         #expect(actions.hasRecycleBin)

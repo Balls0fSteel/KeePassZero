@@ -265,7 +265,8 @@ public final class EntryEditorModel {
     }
 
     public private(set) var importingFiles = false
-    public var canSave: Bool { !isClosed && !importingFiles && isValid }
+    /// A new entry that nobody has filled in is nothing to save.
+    public var canSave: Bool { !isClosed && !importingFiles && isValid && (!isNew || isDirty) }
 
     // MARK: Custom fields
 

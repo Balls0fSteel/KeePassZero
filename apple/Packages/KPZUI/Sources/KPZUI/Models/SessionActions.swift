@@ -165,22 +165,22 @@ public struct SessionActions {
 
     // MARK: Entries
 
-    /// Adds an entry in the selected group (or the root), selects it once the table shows
-    /// it and opens it in the editor.
-    @discardableResult
-    public func newEntry() -> String? {
-        guard let group = targetGroupID,
-            let id = run(.newEntry(groupId: group))?.createdId
-        else { return nil }
-        // The new entry must be visible: its group (or All Entries), no search.
+    /// Opens the editor for a new entry in the selected group (or the root). Cancelled, it
+    /// leaves nothing behind.
+    public func newEntry() {
+        guard canEdit, let group = targetGroupID else { return }
+        library.newEntryGroupID = group
+    }
+
+    /// Shows a new entry that was saved in `group`: selected as soon as the table has it.
+    func showNewEntry(_ id: String, in group: String) {
+        // It must be visible: its group (or All Entries), no search.
         switch library.selection {
         case .smart(.allEntries), .group(group): break
         default: library.selection = .group(group)
         }
         library.searchText = ""
         library.pendingEntrySelection = id
-        library.editingEntryID = id
-        return id
     }
 
     /// Copies an entry into its own group and selects the copy.

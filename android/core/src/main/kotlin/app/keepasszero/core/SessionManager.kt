@@ -264,5 +264,9 @@ internal class SessionManager(
     override fun expectReturn() = watch.expectReturn()
 
     /** Waits until no save of this database runs. */
-    suspend fun <T> withFile(id: String, block: suspend () -> T): T = filesOf(id).withLock { block() }
+    suspend fun <T> withFile(id: String, block: suspend () -> T): T {
+        // An unfinished edit that a lock keeps is stored without that turn.
+        keeping?.join()
+        return filesOf(id).withLock { block() }
+    }
 }

@@ -126,8 +126,9 @@ public struct UnlockView: View {
         #endif
         for pause in pauses {
             try? await Task.sleep(for: .milliseconds(pause))
-            guard !Task.isCancelled, !session.unlockForm.isBusy else { return }
-            if !passwordFocused { passwordFocused = true }
+            // Once it has the focus, where that goes next is up to the user.
+            guard !Task.isCancelled, !session.unlockForm.isBusy, !isPickingKeyFile, !passwordFocused else { return }
+            passwordFocused = true
         }
     }
 

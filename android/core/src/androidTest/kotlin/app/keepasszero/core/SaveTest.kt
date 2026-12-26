@@ -187,11 +187,24 @@ class SaveTest {
     @Test
     fun aDraftThatWasMadeIsPartOfTheNextOne() = runBlocking {
         val session = withDraft()
-        assertTrue(session.restoreDraft())
+        file.offline = true
+        // Made, but there is no room for a copy: it stays a draft as well.
+        val dir = File(bench.folder, "copies/${id()}")
+        assertTrue(dir.setWritable(false))
+        try {
+            assertFalse(session.restoreDraft())
+        } finally {
+            dir.setWritable(true)
+        }
+        val first = bench.copies.drafts(id()).single().file
         session.unfinished = { { vault -> vault.add("Second"); emptyList() } }
         bench.sessions.lock()
-        waitForDraft()
+        withTimeout(10_000) { while (first.exists()) delay(20) }
         assertEquals(1, drafts())
+        file.offline = false
+        val again = bench.open(file.uri)
+        assertTrue(again.restoreDraft())
+        assertTrue(titles(file.bytes).containsAll(listOf("Draft", "Second")))
     }
 
     // Providers that behave badly

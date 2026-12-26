@@ -340,16 +340,18 @@ public struct EntryEditorView: View {
 
     private var bottomBar: some View {
         HStack {
-            Button(role: .destructive) {
-                if model.deletesPermanently {
-                    confirmDelete = true
-                } else if model.delete() != nil {
-                    close()
+            if !model.isNew {
+                Button(role: .destructive) {
+                    if model.deletesPermanently {
+                        confirmDelete = true
+                    } else if model.delete() != nil {
+                        close()
+                    }
+                } label: {
+                    Text(model.inRecycleBin ? L("Delete") : L("Move to Recycle Bin"))
                 }
-            } label: {
-                Text(model.inRecycleBin ? L("Delete") : L("Move to Recycle Bin"))
+                .fixedSize()
             }
-            .fixedSize()
             if model.failed {
                 Label(L("The entry could not be saved."), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)

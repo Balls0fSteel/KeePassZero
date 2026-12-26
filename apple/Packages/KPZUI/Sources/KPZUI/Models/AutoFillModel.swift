@@ -353,7 +353,7 @@ public final class AutoFillModel {
     /// The database being unlocked or shown.
     public private(set) var selected: RecentDatabase?
     /// The unlock form (password, error, Touch ID button).
-    public let unlockForm = UnlockModel()
+    public let unlockForm = UnlockModel(choosesKeys: false)
     /// What the request asks for.
     public private(set) var mode: AutoFillMode = .password
     /// The sites or apps the request is for.

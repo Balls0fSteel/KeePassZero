@@ -181,8 +181,8 @@ enum Action {
     Command(usize),
     /// A right click, or the menu key, in the control with this number; where the mouse is.
     Context(usize, Option<(i32, i32)>),
-    /// Text of a shown password that Windows was asked to copy.
-    Copy(Zeroizing<String>),
+    /// Text of a shown password that Windows was asked to copy, and the box it is cut from.
+    Copy(Zeroizing<String>, Option<Control>),
     /// Windows changed between light and dark, or its colours.
     Look,
     Resize,
@@ -293,10 +293,11 @@ unsafe extern "system" fn guarded(
             .get(from as usize..(to as usize).min(got))
             .unwrap_or_default();
         if let Some(chosen) = String::from_utf16(chosen).ok().filter(|t| !t.is_empty()) {
-            send(GetAncestor(window, GA_ROOT), Action::Copy(Zeroizing::new(chosen)));
-            if cuts {
-                SendMessageW(window, WM_CLEAR, 0, 0);
-            }
+            let from = cuts.then_some(Control(window));
+            send(
+                GetAncestor(window, GA_ROOT),
+                Action::Copy(Zeroizing::new(chosen), from),
+            );
         }
         0
     }
@@ -908,13 +909,19 @@ impl Window {
         self.open.focus();
     }
 
-    /// Copy what was chosen in a shown password box; it goes like every copy.
-    fn copy_typed(&mut self, text: &str) {
+    /// Copy what was chosen in a shown password box; it goes like every copy. What is cut leaves
+    /// the box only once it is on the clipboard.
+    fn copy_typed(&mut self, text: &str, cut_from: Option<Control>) {
         let said = match self.clipboard.copy_generated(self.root, text) {
-            Some(()) => format!(
-                "Copied. Clears in {} seconds or on lock.",
-                session::clipboard().as_secs()
-            ),
+            Some(()) => {
+                if let Some(input) = cut_from {
+                    input.message(WM_CLEAR, 0, 0);
+                }
+                format!(
+                    "Copied. Clears in {} seconds or on lock.",
+                    session::clipboard().as_secs()
+                )
+            }
             None => "Cannot copy this text.".to_owned(),
         };
         self.status.set(&said);
@@ -4915,7 +4922,7 @@ fn step(windows: &mut Vec<Window>) -> bool {
                 match action {
                     Action::Command(id) => w.command(id),
                     Action::Context(list, place) => w.context(list, place),
-                    Action::Copy(text) => w.copy_typed(&text),
+                    Action::Copy(text, from) => w.copy_typed(&text, from),
                     Action::Look => w.follow_look(),
                     Action::Resize => w.layout(),
                     Action::Tick => w.tick(),
@@ -7071,7 +7078,7 @@ mod tests {
             match action {
                 Action::Command(id) => w.command(id),
                 Action::Context(list, place) => w.context(list, place),
-                Action::Copy(text) => w.copy_typed(&text),
+                Action::Copy(text, from) => w.copy_typed(&text, from),
                 Action::Look => w.follow_look(),
                 Action::Resize => w.layout(),
                 Action::Tick => w.tick(),
@@ -7919,7 +7926,7 @@ mod tests {
         assert!(!w.clipboard.holds());
         w.command(EYE_FORM);
         input.message(WM_COPY, 0, 0);
-        let mut w = run(w)?;
+        let w = run(w)?;
         assert!(w.clipboard.holds() && status(&w).starts_with("Copied. Clears in"));
         assert_eq!(
             input.input().as_deref().map(String::as_str),
@@ -7927,9 +7934,15 @@ mod tests {
         );
         input.message(EM_SETSEL, 0, 7);
         input.message(WM_CUT, 0, 0);
+        let mut w = run(w)?;
         assert_eq!(input.input().as_deref().map(String::as_str), Some(" typed"));
         w.drop_edit();
         w.lock();
+        // Another program can hold the clipboard for a moment; every tick tries again.
+        let start = Instant::now();
+        while w.clipboard.holds() && start.elapsed() < Duration::from_secs(5) {
+            w.tick();
+        }
         assert!(!w.clipboard.holds());
         Ok(())
     }
