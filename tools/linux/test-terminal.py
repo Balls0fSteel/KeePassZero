@@ -524,10 +524,12 @@ def test_deadlines():
     with Session(fast) as s:
         s.unlock()
         s.wait(secret, b"p", reveal=True)
-        time.sleep(11)
+        # Read all the while: a full terminal buffer would hold the app back.
         data = bytearray()
-        while select.select([s.master], [], [], 0.1)[0]:
-            data.extend(os.read(s.master, 65536))
+        until = time.monotonic() + 11
+        while time.monotonic() < until:
+            if select.select([s.master], [], [], 0.1)[0]:
+                data.extend(os.read(s.master, 65536))
         frame = seen(data.split(b"\x1b[2J")[-1])
         check(secret not in frame and b"DETAILS" in frame)
         s.wait(b"Locked after inactivity", timeout=305)
