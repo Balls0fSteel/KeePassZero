@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-25_031406_1798164846
+Updated: 2026-12-26_154553_1798296353
 
 **1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
 [publication checks](docs/work/done/beta-3.md). The source, portable Windows
@@ -14,12 +14,8 @@ The Windows Store still needs a developer account, identity and hand checks.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
 [manual checklist](docs/MANUAL-TESTS.md), [provider trials](docs/work/mac-daily-use.md)
-and [release checklist](docs/work/mac-release.md). The beta passed 612 Rust tests and nine
-expensive fixtures. Recheck hosted CI and signed builds before stable release.
-
-The [history privacy review](docs/work/done/release-privacy.md) covered the local
-1.0 source history. Check all later changes, the release tag and the exact packages
-before each release. Keep the website branch independent.
+and [release checklist](docs/work/mac-release.md). Before each release, recheck hosted CI, signed builds,
+and the [privacy](docs/work/done/release-privacy.md) of all later changes, the tag and the packages.
 
 1. TestFlight 1.0 (11) for Mac and iPhone is in beta testing in the private internal
    group. Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of
@@ -54,11 +50,15 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**Not in a published build yet** (2026-12-24): password health, import, export and favorites in every app; the whole Linux app as it is
-now (D41); expiry, undo and sorting on Windows; more of the iPhone and Android apps. The newest [changelog](CHANGELOG.md) entries list it. Several fixes
-there protect data (undo with two devices, saves that take back a change) and Windows Hello has no working button in the betas: reasons for a Beta 4 soon. Before it: run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app),
-[iPhone](docs/IPHONE-MANUAL-TESTS.md), [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md),
-[Linux](docs/LINUX-MANUAL-TESTS.md)), and import one real export of each kind you can get.
+**Not in a published build yet** (2026-12-26): the new look of every app, kept drafts, "Allow until locked" for browsers, passkeys in existing logins and saving
+logins on the iPhone ([design pass](docs/work/done/design-pass.md)); password health, import, export and favorites; the whole Linux app as it is
+now (D41); expiry, undo and sorting on Windows. The newest [changelog](CHANGELOG.md) entries list it. Several fixes
+there protect data (undo with two devices, saves that take back a change) and Windows Hello has no working button in the betas: reasons for a Beta 4 soon. Before it:
+
+- run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
+  [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
+- look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10;
+- take new pictures for the website and the stores: the ones there show the old look.
 
 **Questions for the owner:**
 
@@ -110,8 +110,7 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
   already holds such characters may refuse to save.
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
-- **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium.
-  Fixed on 2026-12-22 for the next builds. Windows and Linux need a new beta for it.
+- **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium. Fixed for the next builds.
 - **Passkeys from a QR code on iPhone** (D33) need the
   [device check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a real computer.
 - **Mac search:** the fix in 1.0 (10) needs a check with a large real database: unlock, then search.
@@ -139,7 +138,6 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
   URLs, browser-extension data, the favorites tag (before M5/M6/M8), and the hardware-key
   challenge-response (before M7). One-time codes and references are verified.
-- Recheck unmaintained build/test dependencies before release.
 - A cancelled Argon2 run finishes in the background before its key copy is wiped
   (documented limit). A search in the core cannot be cancelled (a lock makes the vault
   refuse further reads).
@@ -148,8 +146,6 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
   closes mid-save stays in the file without the site knowing.
 - M5 checks remain for sandboxed file replacement, backups and cloud providers. A writer that ignores file coordination
   can still change a file between the last check and replacement.
-- Mac package tests run with `swift test`, not `xcodebuild test`; headless snapshots cannot draw toolbars, the settings
-  tab bar or the sidebar's vibrancy.
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
 
