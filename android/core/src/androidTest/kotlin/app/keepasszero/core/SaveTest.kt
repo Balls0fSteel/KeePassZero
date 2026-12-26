@@ -117,6 +117,35 @@ class SaveTest {
         assertFalse(bench.open(file.uri).hasDraft)
     }
 
+    /** A session with an edit that a lock cut off. */
+    private suspend fun withDraft(): Session {
+        bench.open(file.uri).unfinished = { { vault -> vault.add("Draft"); emptyList() } }
+        bench.sessions.lock()
+        waitForDraft()
+        return bench.open(file.uri)
+    }
+
+    @Test
+    fun aDraftThatALockSavesIsNotOfferedAgain() = runBlocking {
+        val session = withDraft()
+        file.onWrite = { file.onWrite = null; bench.sessions.lock() }
+        assertTrue(session.restoreDraft())
+        assertTrue("Draft" in titles(file.bytes))
+        assertFalse(bench.open(file.uri).hasDraft)
+    }
+
+    @Test
+    fun aDraftGoesOnlyWhenACopyOnTheDeviceHasIt() = runBlocking {
+        val session = withDraft()
+        file.offline = true
+        assertTrue(session.restoreDraft())
+        assertFalse(session.hasDraft)
+        assertEquals(1, waiting().size)
+        file.offline = false
+        assertEquals(saved, session.save())
+        assertTrue("Draft" in titles(file.bytes))
+    }
+
     // Providers that behave badly
 
     @Test

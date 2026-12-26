@@ -23,6 +23,7 @@ import app.keepasszero.ffi.readOneTimeCode
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.fileName
 import app.keepasszero.ui.readFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -42,8 +43,15 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
 
     val isDirty: Boolean get() = draft.let { it != null && it != original }
 
+    /** The save has begun to change the vault, which goes on also when the database locks now. */
+    @Volatile
+    private var isTaken = false
+
+    /** Text that a lock would cut off. */
+    val isUnsaved: Boolean get() = isDirty && !isTaken
+
     /** The database can keep this edit when it locks. A form with a mistake in it is lost. */
-    val canWait: Boolean get() = isDirty && !working && draft?.isValid == true
+    val canWait: Boolean get() = isUnsaved && draft?.isValid == true
     override val interceptsBack get() = isDirty || working
 
     override fun onBack() {
@@ -180,7 +188,11 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
 
     private fun waiting(): ((Vault) -> List<Command>)? {
         val changes = changes(draft ?: return null)
-        return { vault -> listOf(Command.EditEntry(entryId ?: vault.apply(Command.AddEntry(groupId), now()).createdId!!, changes)) }
+        return { vault ->
+            // The save came first after all.
+            if (isTaken) throw CancellationException()
+            listOf(Command.EditEntry(entryId ?: vault.apply(Command.AddEntry(groupId), now()).createdId!!, changes))
+        }
     }
 
     private class ChangedElsewhere : Exception()
@@ -195,6 +207,7 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
         var isStale = false
         scope.launch {
             val done = app.change { vault ->
+                isTaken = true
                 val id = entryId ?: vault.apply(Command.AddEntry(groupId), now()).createdId!!.also { created = it }
                 if (entryId != null) {
                     // A merge may have changed the entry since the form opened. Never write over that unseen.
@@ -206,6 +219,7 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
                 if (changes.isEmpty()) emptyList() else listOf(Command.EditEntry(id, changes))
             }
             working = false
+            isTaken = false
             if (done) {
                 app.remove(this@EditPage)
                 created?.let { app.push(EntryPage(app, session, it)) }

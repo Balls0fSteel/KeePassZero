@@ -164,12 +164,12 @@ internal class DatabaseSession(
         detached {
             holdingLock { kept ->
                 val copy = parts.copies.draft(id) ?: return@holdingLock false
-                if (vault.reconcileFile(copy.bytes(), now()).changed) {
-                    published()
-                    saveNow(kept)
-                }
-                // The file has it, or an unsaved copy that is written later. Else it stays.
-                val isKept = savedRevision == vault.revision().toLong() || own != null
+                if (vault.reconcileFile(copy.bytes(), now()).changed) published()
+                val with = vault.revision().toLong()
+                val outcome = saveNow(kept)
+                // A lock may have wiped the vault by now. The file has the edit, or a copy on this
+                // device that is written later. Else the draft stays.
+                val isKept = outcome is SaveOutcome.Saved || own?.let { it.revision >= with && !it.copy.inMemory } == true
                 if (isKept) parts.copies.dropDraft(id)
                 isKept
             }

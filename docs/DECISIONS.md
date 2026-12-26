@@ -651,8 +651,8 @@ Changes the clipboard part of D12 for the iPhone. Locking stays as strict as bef
 - **Mac: a lock by itself keeps the edits of open entry windows** in an encrypted recovery copy, offered after the next unlock. They never go
   into the file unasked. A form that is not valid, or a copy that cannot be written, does not hold the lock up: those edits are lost, as all were before.
 - **Android does the same** for its one form. People make a password there, go to the site, and are away for longer than the minute after
-  which the app locks. After the unlock the app asks whether to save the edit. It is merged like a version of the file, so a change made elsewhere
-  meanwhile stays.
+  which the app locks. After the unlock the app asks whether to save the edit. It is merged like a version of the file. When the same entry changed elsewhere
+  meanwhile, the edit wins as the newer one and the other version is in the history. The question says so.
 - **Android: an entry picked by hand can be remembered** for that app or site. A box above the list of other entries adds the address to the picked
   entry. It is off until ticked, and not there for a page in an app we do not know as a browser. An app gets an `androidapp://` address, as a saved login does.
 
@@ -677,3 +677,5 @@ On the phones and the Mac a new passkey always made a new entry, so an account e
   picked, since sites often show a different name for an account. An entry that already holds a passkey is never offered: it can hold one.
 - **The entry keeps its fields,** and its earlier state goes to the history.
 - **When the site is told that saving failed,** the new passkey is taken out again. An entry that was there before is never deleted for it.
+  When the database locks or the system closes the sheet during that save, the passkey can stay without the site knowing it. The user removes it from
+  the entry; until then a new one for the site gets an entry of its own.

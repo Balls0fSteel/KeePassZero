@@ -5,11 +5,15 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import app.keepasszero.core.Core
 import app.keepasszero.core.SaveState
+import app.keepasszero.core.SessionState
 import app.keepasszero.ffi.CipherKind
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.EntryEdit
 import app.keepasszero.ffi.KdfSettings
 import app.keepasszero.ffi.SearchOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -57,6 +61,27 @@ class EditTest {
         find(By.text(text(R.string.version_restored)))
         waitSaved()
         inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    /** Save was tapped, but something else held the file: the edit was in nothing yet. */
+    @Test
+    fun aSaveThatALockOvertakesIsOfferedAfterUnlocking() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "second one")
+        val session = (Core.sessions.state.value as SessionState.Open).session
+        CoroutineScope(Dispatchers.IO).launch { session.edit { Thread.sleep(3_000); emptyList() } }
+        Thread.sleep(300)
+        tap(R.string.save)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { Core.sessions.lock() }
+        find(By.text(text(R.string.edit_waits)))
+        unlock("pw")
+        find(By.text(text(R.string.edit_waits_title)), Phone.LONG)
+        tap(R.string.edit_waits_save)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("second one", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
     }
 
     @Test

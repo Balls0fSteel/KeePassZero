@@ -210,7 +210,7 @@ class AppModel(
             pages.filterIsInstance<BrowsePage>().map { it.place }.filter { it != Place.Root },
             pages.filterIsInstance<EntryPage>().lastOrNull()?.id,
         )
-        val cutOff = pages.filterIsInstance<EditPage>().firstOrNull { it.isDirty && !it.working }
+        val cutOff = pages.filterIsInstance<EditPage>().firstOrNull { it.isUnsaved }
         // Asked now: a page that is gone has no text any more.
         val canWait = cutOff?.canWait == true
         show(listOf(HomePage(this), UnlockPage(this, asListed(closed.database))))

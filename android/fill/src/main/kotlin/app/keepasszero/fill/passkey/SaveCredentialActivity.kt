@@ -62,8 +62,7 @@ import kotlinx.coroutines.launch
 internal class SaveCredentialActivity : SecureActivity() {
     private class PasskeyJob(val rpId: String, val options: PasskeyCreation, val suppliedHash: ByteArray?)
 
-    /** What was made in which database, to undo it when the site never hears of it. */
-    /** [joined]: the entry was there before, and only the passkey in it is ours. */
+    /** What was made in which database, to undo it when the site never hears of it. [joined]: the entry was there before, and only the passkey in it is ours. */
     private class Made(val session: Session, val entryId: String, val joined: Boolean)
 
     private lateinit var caller: Caller
@@ -173,7 +172,9 @@ internal class SaveCredentialActivity : SecureActivity() {
                     group = it.groups.firstOrNull()
                     // One account, one entry (D45). Another name is the user's choice.
                     login = it.logins.firstOrNull()
-                        ?.takeIf { first -> first.userName.equals(job.options.userName, ignoreCase = true) }
+                        ?.takeIf { first ->
+                            job.options.userName.isNotEmpty() && first.userName.equals(job.options.userName, ignoreCase = true)
+                        }
                     failure = if (it.refusal == R.string.fill_excluded_passkey) {
                         CreatePublicKeyCredentialDomException(InvalidStateError())
                     } else {
@@ -277,7 +278,7 @@ internal class SaveCredentialActivity : SecureActivity() {
                 )
             }
         } catch (_: VaultException) {
-            // Locked meanwhile: the passkey stays, and does no harm.
+            // Locked meanwhile: the passkey stays until it is removed by hand (D45).
         }
     }
 
