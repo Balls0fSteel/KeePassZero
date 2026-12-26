@@ -145,16 +145,19 @@ fn cancel_during_a_touch_wait_is_quick() {
     let k = OtpHidKey::new(sim.clone(), Slot::One, cancel.clone())
         .with_poll_interval(Duration::from_millis(1))
         .with_timeout(Duration::from_secs(30));
-    let c2 = cancel.clone();
+    let (c2, s2) = (cancel.clone(), sim.clone());
     let h = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(50));
+        // Only now is the device asked: until then another test may hold the exchange lock.
+        while s2.frames_ok() == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         c2.store(true, Ordering::SeqCst);
+        Instant::now()
     });
-    let t = Instant::now();
     let r = k.respond(&rnd(5, 32));
-    h.join().unwrap();
+    let cancelled_at = h.join().unwrap();
     assert_eq!(r.unwrap_err(), HwKeyError::Cancelled);
-    assert!(t.elapsed() < Duration::from_secs(3));
+    assert!(cancelled_at.elapsed() < Duration::from_secs(3));
     assert!(sim.resets() >= 1, "the device is reset after a cancel");
 }
 
