@@ -91,6 +91,38 @@ impl Place {
     }
 }
 
+/// How many entries each of the [`LISTS`] would show. `rows` are all entries outside the
+/// recycle bin.
+pub fn counts(rows: &[EntrySummary], now: i64) -> [usize; LISTS.len()] {
+    let soon = now.saturating_add(i64::from(SOON_DAYS) * 86_400);
+    let of = |test: fn(&EntrySummary) -> bool| rows.iter().filter(|r| test(r)).count();
+    [
+        rows.len(),
+        of(|r| fields::is_favorite(&r.tags)),
+        of(|r| r.has_otp),
+        of(|r| r.has_passkey),
+        rows.iter()
+            .filter(|r| r.expires_at.is_some_and(|at| at <= soon))
+            .count(),
+    ]
+}
+
+/// The columns of the table, in the order of [`Sort::ALL`].
+pub const COLUMNS: [&str; 4] = ["Title", "Username", "Website", "Changed"];
+/// The narrowest list, in 96ths of an inch, that still has room for the columns.
+pub const TABLE_MIN: i32 = 440;
+
+/// Where each column starts and how wide it is, in a list `width` wide. The date has the room it
+/// needs; the others share the rest.
+pub fn columns(width: i32) -> [(i32, i32); 4] {
+    let date = 96;
+    let rest = (width - date).max(0);
+    let title = rest * 42 / 100;
+    let user = rest * 30 / 100;
+    let site = rest - title - user;
+    [(0, title), (title, user), (title + user, site), (rest, date)]
+}
+
 /// The tags to list: all but the favorite one, which has its own line.
 pub fn listed_tags(tags: Vec<String>) -> Vec<String> {
     tags.into_iter()
@@ -232,6 +264,27 @@ mod tests {
         let of = |place: Place| place.options(1, false, &folders);
         assert!(of(Place::Codes).has_otp && of(Place::Passkeys).has_passkey);
         assert_eq!(of(Place::Expiring).expires_before_unix, Some(1 + 30 * 86_400));
+    }
+
+    #[test]
+    fn the_lists_are_counted_as_they_are_filled() {
+        let mut rows = [entry("a", "", 0), entry("b", "", 0), entry("c", "", 0)];
+        rows[0].tags = vec!["Favorite".into()];
+        rows[1].has_otp = true;
+        rows[1].expires_at = Some(30 * 86_400);
+        rows[2].has_passkey = true;
+        rows[2].expires_at = Some(30 * 86_400 + 1);
+        assert_eq!(counts(&rows, 0), [3, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn the_columns_fill_the_list() {
+        for width in [TABLE_MIN, 700, 1200] {
+            let columns = columns(width);
+            assert_eq!(columns.iter().map(|c| c.1).sum::<i32>(), width);
+            assert!(columns.windows(2).all(|c| c[0].0 + c[0].1 == c[1].0));
+            assert!(columns.iter().all(|c| c.1 >= 80), "{width}");
+        }
     }
 
     #[test]

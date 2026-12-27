@@ -68,6 +68,8 @@ pub struct Settings {
     /// The order of the entry list, and whether it is turned around.
     pub sort: Sort,
     pub sort_reversed: bool,
+    /// The entries as a table with columns, not as a list.
+    pub table: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +89,7 @@ impl Default for Settings {
             hardware_keys: Vec::new(),
             sort: Sort::default(),
             sort_reversed: false,
+            table: false,
         }
     }
 }
@@ -408,6 +411,9 @@ impl Settings {
         if let Some(b) = map.get("entry_sort_reversed").and_then(Value::as_bool) {
             self.sort_reversed = b;
         }
+        if let Some(b) = map.get("entry_table").and_then(Value::as_bool) {
+            self.table = b;
+        }
         if self.remember_recent && map.get("at_start").and_then(Value::as_str) == Some("reopen") {
             self.at_start = AtStart::Reopen;
             if let Some(Value::Array(items)) = map.get("open_databases") {
@@ -479,6 +485,7 @@ impl Settings {
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
         extra.insert("entry_sort".into(), self.sort.key().into());
         extra.insert("entry_sort_reversed".into(), self.sort_reversed.into());
+        extra.insert("entry_table".into(), self.table.into());
         extra.insert(
             "at_start".into(),
             match self.at_start {
@@ -517,9 +524,10 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 12] = [
+const KNOWN: [&str; 13] = [
     "entry_sort",
     "entry_sort_reversed",
+    "entry_table",
     "at_start",
     "open_databases",
     "version",

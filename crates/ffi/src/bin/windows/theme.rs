@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     UI::{
         Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
         Controls::*,
-        HiDpi::GetDpiForSystem,
+        HiDpi::{GetDpiForSystem, GetDpiForWindow},
         Input::KeyboardAndMouse::*,
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -32,6 +32,7 @@ pub const ADD: char = '\u{E710}';
 pub const BACK: char = '\u{E72B}';
 pub const CHECK: char = '\u{E73E}';
 pub const CLOCK: char = '\u{E823}';
+pub const DOWN: char = '\u{E70D}';
 pub const CODE: char = '\u{E916}';
 pub const COPY: char = '\u{E8C8}';
 pub const DELETE: char = '\u{E74D}';
@@ -54,6 +55,7 @@ pub const STAR: char = '\u{E734}';
 pub const STAR_FULL: char = '\u{E735}';
 pub const TAG: char = '\u{E8EC}';
 pub const UNDO: char = '\u{E7A7}';
+pub const UP: char = '\u{E70E}';
 pub const WARNING: char = '\u{E7BA}';
 /// The same as the text of a label.
 pub const WARNING_TEXT: &str = "\u{E7BA}";
@@ -80,6 +82,13 @@ pub struct Look {
     /// A chosen line, and the text on it.
     pub chosen: u32,
     pub on_chosen: u32,
+    /// A chosen line in a list that does not have the keyboard.
+    pub chosen_idle: u32,
+    /// The ground of a card in the details.
+    pub card: u32,
+    /// Digits and symbols of a shown password; letters are in the text colour.
+    pub digit: u32,
+    pub symbol: u32,
     pub hover: u32,
     pub button: u32,
     pub button_hover: u32,
@@ -105,6 +114,10 @@ const LIGHT: Look = Look {
     on_accent: 0xFFFFFF,
     chosen: 0xD8ECEE,
     on_chosen: 0x10292C,
+    chosen_idle: 0xE3ECED,
+    card: 0xF4F7F7,
+    digit: 0x0B5CAD,
+    symbol: 0xA3420B,
     hover: 0xEDF2F2,
     button: 0xFFFFFF,
     button_hover: 0xF4F8F8,
@@ -130,6 +143,10 @@ const DARK: Look = Look {
     on_accent: 0x05302C,
     chosen: 0x1F4649,
     on_chosen: 0xF0F3F3,
+    chosen_idle: 0x2E3A3B,
+    card: 0x2B3031,
+    digit: 0x8CC8FF,
+    symbol: 0xFFB783,
     hover: 0x2D3334,
     button: 0x2E3536,
     button_hover: 0x374041,
@@ -164,6 +181,10 @@ fn system_look() -> Look {
         on_accent: on_chosen,
         chosen,
         on_chosen,
+        chosen_idle: chosen,
+        card: window,
+        digit: text,
+        symbol: text,
         hover: window,
         button: of(COLOR_BTNFACE),
         button_hover: of(COLOR_BTNFACE),
@@ -218,7 +239,9 @@ fn current() -> Look {
 
 thread_local! {
     static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
-    static FONTS: RefCell<Vec<(Face, isize)>> = const { RefCell::new(Vec::new()) };
+    static FONTS: RefCell<Vec<(Face, i32, isize)>> = const { RefCell::new(Vec::new()) };
+    /// The dots per inch of the window that is being worked on; 0 before any.
+    static SCALE: Cell<i32> = const { Cell::new(0) };
 }
 
 pub fn look() -> Look {
@@ -244,18 +267,75 @@ pub fn reload() {
     }
 }
 
-/// Dots per inch. A debug build can be told another number, to see a larger scale.
-pub fn dpi() -> i32 {
+/// Another number of dots per inch that a debug build can be told, to see a larger scale.
+fn told_dpi() -> Option<i32> {
     #[cfg(any(test, debug_assertions))]
     if let Some(dpi) = std::env::var("KPZ_TEST_DPI")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|v| (96..=384).contains(v))
     {
+        return Some(dpi);
+    }
+    None
+}
+
+/// Dots per inch of the window that is being worked on. Each display has its own.
+pub fn dpi() -> i32 {
+    if let Some(dpi) = told_dpi() {
         return dpi;
     }
-    // SAFETY: a plain query.
-    unsafe { GetDpiForSystem() as i32 }
+    match SCALE.get() {
+        // SAFETY: a plain query.
+        0 => unsafe { GetDpiForSystem() as i32 },
+        dpi => dpi,
+    }
+}
+
+/// Puts back the scale that was in use before [`scoped`].
+pub struct Scope(i32);
+impl Drop for Scope {
+    fn drop(&mut self) {
+        SCALE.set(self.0);
+    }
+}
+
+/// The window property that keeps the scale Windows announced for a window.
+const DPI_PROP: windows_sys::core::PCWSTR = w!("KeePassZeroDpi");
+
+/// Windows moved `window` to a display with this scale.
+pub fn set_window_dpi(window: HWND, dpi: i32) {
+    // SAFETY: a number kept as a property of our window; removed by `forget_window`.
+    unsafe { SetPropW(window, DPI_PROP, dpi.max(96) as usize as HANDLE) };
+}
+
+pub fn forget_window(window: HWND) {
+    // SAFETY: as above.
+    unsafe { RemovePropW(window, DPI_PROP) };
+}
+
+/// Work in the scale of the display `window` is on, until the result is dropped. A window of
+/// another display can be drawn in the middle of work on this one.
+#[must_use]
+pub fn scoped(window: HWND) -> Scope {
+    let before = SCALE.get();
+    // SAFETY: plain queries; 0 for no window, which keeps the scale in use.
+    let dpi = unsafe {
+        let root = GetAncestor(window, GA_ROOT);
+        match GetPropW(root, DPI_PROP) as usize {
+            0 => GetDpiForWindow(window) as i32,
+            told => told as i32,
+        }
+    };
+    if dpi > 0 {
+        SCALE.set(dpi);
+    }
+    Scope(before)
+}
+
+/// The same for what follows on this thread, when there is nothing to go back to.
+pub fn use_scale(dpi: i32) {
+    SCALE.set(dpi);
 }
 
 /// A size in 96ths of an inch, in pixels.
@@ -320,7 +400,12 @@ fn first_of(names: &[&'static str]) -> &'static str {
 }
 
 pub fn font(face: Face) -> HFONT {
-    if let Some(font) = FONTS.with_borrow(|f| f.iter().find(|(of, _)| *of == face).map(|(_, font)| *font)) {
+    let at = dpi();
+    if let Some(font) = FONTS.with_borrow(|f| {
+        f.iter()
+            .find(|(of, scale, _)| *of == face && *scale == at)
+            .map(|(.., font)| *font)
+    }) {
         return font as HFONT;
     }
     const TEXT: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI"];
@@ -342,7 +427,7 @@ pub fn font(face: Face) -> HFONT {
         Face::Letter(height) => (&LARGE, height, FW_SEMIBOLD),
     };
     let name = wide(first_of(names));
-    // SAFETY: the name ends in a NUL. Each font is made once per thread and kept: controls and
+    // SAFETY: the name ends in a NUL. Each font is made once per thread and scale and kept: controls and
     // dialogs of the thread use it to the end.
     let font = unsafe {
         CreateFontW(
@@ -362,19 +447,31 @@ pub fn font(face: Face) -> HFONT {
             name.as_ptr(),
         )
     };
-    FONTS.with_borrow_mut(|f| f.push((face, font as isize)));
+    FONTS.with_borrow_mut(|f| f.push((face, at, font as isize)));
     font
+}
+
+/// Give every control of `parent` the same font again, made for the scale now in use. Controls
+/// with a font that is not ours keep it.
+pub fn refont(parent: HWND) {
+    for child in children(parent) {
+        // SAFETY: a plain query of a control of this thread.
+        let now = unsafe { SendMessageW(child, WM_GETFONT, 0, 0) };
+        let face = FONTS.with_borrow(|f| f.iter().find(|(.., font)| *font == now).map(|(face, ..)| *face));
+        if let Some(face) = face {
+            // SAFETY: the font lives as long as the thread.
+            unsafe { SendMessageW(child, WM_SETFONT, font(face) as usize, 1) };
+        }
+    }
 }
 
 /// The font of a dialog template: its name and its size in points.
 pub fn dialog_font() -> (&'static str, u16) {
+    // Windows scales the template for the display; only a scale of our own has to be added.
     // SAFETY: a plain query.
     let system = unsafe { GetDpiForSystem() as i32 };
-    // The template is scaled by Windows; only a scale of our own has to be added.
-    (
-        first_of(&["Segoe UI Variable Text", "Segoe UI"]),
-        (10 * dpi() / system.max(1)) as u16,
-    )
+    let own = told_dpi().map_or(10, |dpi| 10 * dpi / system.max(1));
+    (first_of(&["Segoe UI Variable Text", "Segoe UI"]), own as u16)
 }
 
 /// The height of a line of text in `face`.
@@ -729,6 +826,9 @@ pub enum Kind {
     Quiet = 3,
     /// Only a sign. The text of the button is its name for screen readers and its tooltip.
     Sign = 4,
+    /// The head of a column: small quiet words at the left and, while the list is sorted by
+    /// it, an arrow. Its text after a comma is only for screen readers.
+    Column = 5,
 }
 
 const ON_CONTENT: usize = 1 << 8;
@@ -773,6 +873,7 @@ fn kind_of(button: HWND) -> Kind {
         2 => Kind::Primary,
         3 => Kind::Quiet,
         4 => Kind::Sign,
+        5 => Kind::Column,
         _ => Kind::Normal,
     }
 }
@@ -791,6 +892,11 @@ fn text_of(window: HWND) -> Vec<u16> {
 #[cfg(test)]
 pub fn button_width(button: HWND) -> i32 {
     let kind = kind_of(button);
+    if kind == Kind::Column {
+        let text = text_of(button);
+        let words = text.split(|c| *c == u16::from(b',')).next().unwrap_or(&[]);
+        return draw::measure(words, Face::SmallStrong, None, 0).cx + px(22);
+    }
     if kind == Kind::Sign {
         return px(32);
     }
@@ -883,7 +989,7 @@ fn draw_button(item: &NMCUSTOMDRAW, ground: u32) {
     let kind = kind_of(button);
     let radius = px(5);
     let thin = px(1).max(1);
-    let flat = matches!(kind, Kind::Quiet | Kind::Sign);
+    let flat = matches!(kind, Kind::Quiet | Kind::Sign | Kind::Column);
     let (area, line, mut ink) = match (kind, off, down, over) {
         (Kind::Primary, true, ..) => (Some(look.button_down), None, look.disabled),
         (Kind::Primary, _, true, _) => (Some(look.accent), None, look.on_accent),
@@ -921,6 +1027,30 @@ fn draw_button(item: &NMCUSTOMDRAW, ground: u32) {
     let glyph = char::from_u32((data(button) >> 16) as u32).filter(|g| *g != '\0');
     match (kind, glyph) {
         (Kind::Sign, Some(glyph)) => draw::icon(dc, glyph, &r, Face::Icon, ink),
+        (Kind::Column, glyph) => {
+            let end = text
+                .iter()
+                .position(|c| *c == u16::from(b','))
+                .unwrap_or(text.len());
+            let words = text.get(..end).unwrap_or(&[]);
+            let color = if glyph.is_some() { look.text } else { look.quiet };
+            let face = Face::SmallStrong;
+            let wide = draw::measure(words, face, None, DT_NOPREFIX).cx;
+            let at = rect(r.left + px(4), r.top, r.right - r.left - px(8), r.bottom - r.top);
+            draw::units(
+                dc,
+                words,
+                &at,
+                face,
+                color,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
+            );
+            if let Some(glyph) = glyph {
+                let left = (at.left + wide + px(4)).min(r.right - px(14));
+                let arrow = rect(left, r.top, px(14), r.bottom - r.top);
+                draw::icon(dc, glyph, &arrow, Face::SmallIcon, color);
+            }
+        }
         (_, glyph) => {
             let wide = draw::measure(&text, Face::Body, None, prefix).cx;
             let sign = if glyph.is_some() { px(16 + 8) } else { 0 };
@@ -1322,6 +1452,7 @@ unsafe extern "system" fn dialog_ground(
     id: usize,
     _: usize,
 ) -> LRESULT {
+    let _scale = scoped(dialog);
     // SAFETY: the arguments of this very call are passed on; painting uses the given context.
     unsafe {
         if let Some(done) = message(dialog, msg, wp, lp) {
@@ -1397,6 +1528,34 @@ pub fn draw_line(item: &DRAWITEMSTRUCT) {
         color,
         DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
     );
+}
+
+/// Whether to mark where the keyboard is in `window`: it has the focus, and the keyboard has
+/// been used (Windows keeps that as the window's UI state).
+pub fn focus_shown(window: HWND) -> bool {
+    // SAFETY: plain queries.
+    unsafe {
+        GetFocus() == window && SendMessageW(window, WM_QUERYUISTATE, 0, 0) as u32 & UISF_HIDEFOCUS == 0
+    }
+}
+
+/// Keys that move about show where the keyboard is; a click of the mouse hides it again.
+pub fn follow_cues(root: HWND, msg: &MSG) {
+    let action = match msg.message {
+        WM_KEYDOWN
+            if matches!(
+                msg.wParam as u16,
+                VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT
+            ) =>
+        {
+            UIS_CLEAR
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => UIS_SET,
+        _ => return,
+    };
+    let change = action as usize | (UISF_HIDEFOCUS as usize) << 16;
+    // SAFETY: a message to a window of this thread, which passes it to its controls.
+    unsafe { SendMessageW(root, WM_CHANGEUISTATE, change, 0) };
 }
 
 /// The line under the mouse in a list with [`hover_list`].
@@ -1487,10 +1646,16 @@ pub fn tips(parent: HWND) -> HWND {
             null_mut(),
             null_mut(),
         );
-        SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, px(320) as isize);
+        tip_width(tips);
         dress_control(tips);
         tips
     }
+}
+
+/// How wide a tooltip may be, in the scale in use.
+pub fn tip_width(tips: HWND) {
+    // SAFETY: a tooltip control of this thread.
+    unsafe { SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, px(320) as isize) };
 }
 
 /// Set the text that `tips` shows over `tool`; an empty one shows nothing.
@@ -1551,6 +1716,20 @@ mod tests {
                 (l.accent, l.chrome),
                 (l.danger, l.chrome),
                 (l.danger, l.content),
+                (l.text, l.chosen_idle),
+                (l.quiet, l.chosen_idle),
+                (l.text, l.card),
+                (l.quiet, l.card),
+                (l.accent, l.card),
+                (l.danger, l.card),
+                (l.digit, l.card),
+                (l.symbol, l.card),
+                (l.digit, l.chosen),
+                (l.symbol, l.chosen),
+                (l.digit, l.content),
+                (l.symbol, l.content),
+                (l.digit, l.hover),
+                (l.symbol, l.hover),
             ] {
                 assert!(
                     contrast(text, back) >= 4.5,

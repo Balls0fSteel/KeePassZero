@@ -54,7 +54,7 @@ use windows_sys::{
             Controls::{
                 DATETIMEPICK_CLASSW, DRAWITEMSTRUCT, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER,
                 EM_GETMODIFY, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY,
-                EM_SETPASSWORDCHAR,
+                EM_SETPASSWORDCHAR, MEASUREITEMSTRUCT, ODT_MENU,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::*,
@@ -154,6 +154,12 @@ const BACK: usize = 175;
 /// Show or hide what is typed in a password box: on the locked page, and in the form.
 const EYE: usize = 176;
 const EYE_FORM: usize = 177;
+/// The heads of the table's columns, in the order of `Sort::ALL`.
+const COLUMN: usize = 180;
+const COLUMN_LAST: usize = 183;
+/// How the entries are shown.
+const VIEW_LIST: usize = 184;
+const VIEW_TABLE: usize = 185;
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
 /// The groups follow the ready-made lists on the left, the tags follow the groups.
@@ -185,6 +191,8 @@ enum Action {
     Copy(Zeroizing<String>, Option<Control>),
     /// Windows changed between light and dark, or its colours.
     Look,
+    /// The window is on a display with another scale now.
+    Scale,
     Resize,
     Tick,
     Close,
@@ -304,6 +312,8 @@ unsafe extern "system" fn guarded(
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // What is drawn or measured here is in the scale of this window's display.
+    let _scale = theme::scoped(hwnd);
     // SAFETY: the arguments of this very message.
     if let Some(done) = unsafe { theme::message(hwnd, msg, wp, lp) } {
         return done;
@@ -326,10 +336,46 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_DRAWITEM => {
             // SAFETY: Windows passes a valid structure for the length of this message.
             let item = unsafe { &*(lp as *const DRAWITEMSTRUCT) };
+            if item.CtlType == ODT_MENU {
+                // SAFETY: the structure of this message, for a menu of ours.
+                unsafe { menus::draw(item) };
+                return 1;
+            }
             if panes_of(hwnd).is_some_and(|panes| panes.draw_item(item)) {
                 return 1;
             }
         }
+        WM_MEASUREITEM => {
+            // SAFETY: Windows passes a writable structure for the length of this message.
+            let item = unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) };
+            if item.CtlType == ODT_MENU {
+                // SAFETY: as above, for a menu of ours.
+                unsafe { menus::measure(item) };
+                return 1;
+            }
+            return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+        }
+        // A letter typed in a menu: the menus draw their items, so they also read the letters.
+        WM_MENUCHAR => return menus::letter(lp as HMENU, wp as u16),
+        WM_DPICHANGED => {
+            theme::set_window_dpi(hwnd, i32::from(wp as u16));
+            // Before the move below, whose resize must find the new scale.
+            send(hwnd, Action::Scale);
+            // SAFETY: Windows suggests a place for the window on its new display.
+            unsafe {
+                let r = &*(lp as *const RECT);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        WM_DESTROY => theme::forget_window(hwnd),
         WM_LBUTTONDOWN => theme::click_frame(hwnd, lp as i16 as i32, (lp >> 16) as i16 as i32),
         WM_CONTEXTMENU => {
             // SAFETY: a plain query of the control that was clicked.
@@ -428,6 +474,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | UNDO
                         | REDO
                         | SORT..=SORT_REVERSED
+                        | COLUMN..=COLUMN_LAST
+                        | VIEW_LIST
+                        | VIEW_TABLE
                 ))
             {
                 send(hwnd, Action::Command(id));
@@ -510,8 +559,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 fn min_window() -> (i32, i32) {
     // SAFETY: plain queries.
     unsafe {
-        let frame = 2 * (GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER));
-        let caption = GetSystemMetrics(SM_CYCAPTION);
+        let of = |what| GetSystemMetricsForDpi(what, theme::dpi() as u32);
+        let frame = 2 * (of(SM_CXSIZEFRAME) + of(SM_CXPADDEDBORDER));
+        let caption = of(SM_CYCAPTION);
         (px(MIN_CLIENT.0) + frame, px(MIN_CLIENT.1) + frame + caption)
     }
 }
@@ -588,6 +638,8 @@ struct Window {
     group_more: Control,
     entry_count: Control,
     sort: Control,
+    /// The heads of the table's columns.
+    columns: [Control; 4],
     tile: Control,
     group_path: Control,
     restore: Control,
@@ -2010,22 +2062,42 @@ impl Window {
     fn reload_groups(&mut self) -> bool {
         let _quiet = Quiet::new(self.groups);
         self.groups.reset();
-        if let Some((groups, tags)) = self
-            .vault
-            .as_ref()
-            .and_then(|v| Some((v.groups().ok()?, v.tags(false).ok()?)))
-        {
+        if let Some((groups, tags, counts)) = self.vault.as_ref().and_then(|v| {
+            // Counted once here, not while drawing.
+            let all = session::search(v, String::new(), Default::default()).ok()?;
+            let counts = listing::counts(&all, unix_now());
+            Some((v.groups().ok()?, v.tags(false).ok()?, counts))
+        }) {
             self.folders = groups;
-            self.tag_lines = listing::listed_tags(tags.into_iter().map(|t| t.name).collect());
+            self.tag_lines = listing::listed_tags(tags.iter().map(|t| t.name.clone()).collect());
+            let tagged: Vec<usize> = self
+                .tag_lines
+                .iter()
+                .map(|name| {
+                    let tag = tags.iter().find(|t| t.name == *name);
+                    tag.map_or(0, |t| t.entry_count as usize)
+                })
+                .collect();
             self.file_read_only = self.path.as_deref().is_some_and(saving::read_only);
-            if listing::LISTS.iter().all(|line| self.groups.add(line))
-                && self.folders.iter().all(|g| self.groups.add(&g.name))
+            // The text of a line is its name for a screen reader, so it has the count too.
+            let counted = |name: &str, count: usize| match count {
+                0 => name.to_owned(),
+                n => format!("{name}, {n}"),
+            };
+            let mut lines = listing::LISTS.iter().zip(counts);
+            if lines.all(|(line, n)| self.groups.add(&counted(line, n)))
+                && self
+                    .folders
+                    .iter()
+                    .all(|g| self.groups.add(&counted(&g.name, g.entry_count as usize)))
                 && self
                     .tag_lines
                     .iter()
-                    .all(|tag| self.groups.add(&format!("Tag: {tag}")))
+                    .zip(&tagged)
+                    .all(|(tag, n)| self.groups.add(&counted(&format!("Tag: {tag}"), *n)))
             {
-                self.panes.set_places(&self.folders, &self.tag_lines);
+                self.panes
+                    .set_places(&self.folders, &self.tag_lines, &counts, &tagged);
                 self.read_pictures(self.folders.iter().filter_map(|g| g.custom_icon_id.clone()));
                 self.groups.first();
                 return true;
@@ -2341,10 +2413,11 @@ impl Window {
         self.undo.enable(can_undo);
         self.redo.enable(can_redo);
         let settings = settings::current();
-        for (id, on) in (SORT..)
-            .zip(Sort::ALL.map(|s| s == settings.sort))
-            .chain([(SORT_REVERSED, settings.sort_reversed)])
-        {
+        for (id, on) in (SORT..).zip(Sort::ALL.map(|s| s == settings.sort)).chain([
+            (SORT_REVERSED, settings.sort_reversed),
+            (VIEW_LIST, !settings.table),
+            (VIEW_TABLE, settings.table),
+        ]) {
             self.menus.check(id, on);
         }
         self.panes.view.redraw();
@@ -2439,14 +2512,26 @@ impl Window {
 
     /// View > Sort by, and Reverse order. The chosen entry stays chosen.
     fn sort_command(&mut self, id: usize) {
-        let _ = settings::update(|s| match Sort::ALL.get(id - SORT) {
-            Some(sort) => {
-                s.sort_reversed &= s.sort == *sort;
-                s.sort = *sort;
-            }
-            None => s.sort_reversed = !s.sort_reversed,
-        });
         let chosen = self.rows.get(self.entries.index()).map(|r| r.id.clone());
+        let _ = settings::update(|s| match id {
+            VIEW_LIST | VIEW_TABLE => s.table = id == VIEW_TABLE,
+            // A column head chooses its column, and turns the order when it is chosen.
+            COLUMN..=COLUMN_LAST => {
+                if let Some(sort) = Sort::ALL.get(id - COLUMN) {
+                    s.sort_reversed = s.sort == *sort && !s.sort_reversed;
+                    s.sort = *sort;
+                }
+            }
+            _ => match Sort::ALL.get(id - SORT) {
+                Some(sort) => {
+                    s.sort_reversed &= s.sort == *sort;
+                    s.sort = *sort;
+                }
+                None => s.sort_reversed = !s.sort_reversed,
+            },
+        });
+        // The column heads and the height of a line follow before the list is filled.
+        self.layout();
         self.refresh();
         if let Some(i) = self.rows.iter().position(|r| Some(&r.id) == chosen.as_ref()) {
             self.entries.message(LB_SETCURSEL, i, 0);
@@ -4574,7 +4659,7 @@ impl Window {
                         self.status.set(message);
                     }
                 }
-                SORT..=SORT_REVERSED => self.sort_command(id),
+                SORT..=SORT_REVERSED | COLUMN..=VIEW_TABLE => self.sort_command(id),
                 USER | PASSWORD | CODE | COPY_SITE | COPY_VALUE => {
                     let what = match id {
                         USER => "Username".to_owned(),
@@ -4718,6 +4803,27 @@ impl Window {
         theme::dress_frame(self.root, theme::look().chrome);
         theme::dress_children(self.root);
         theme::dress_control(self.panes.tips);
+        // SAFETY: draws this window and everything in it again.
+        unsafe {
+            RedrawWindow(
+                self.root,
+                std::ptr::null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
+            );
+        }
+    }
+
+    /// Fonts, sizes and places for the scale of the display the window is on now.
+    fn follow_scale(&mut self) {
+        self.scale = theme::dpi();
+        theme::refont(self.root);
+        theme::dress_children(self.root);
+        theme::tip_width(self.panes.tips);
+        theme::style_box(self.cf_list.0);
+        self.panes.rescale();
+        self.menus.remeasure();
+        self.layout();
         // SAFETY: draws this window and everything in it again.
         unsafe {
             RedrawWindow(
@@ -4919,11 +5025,13 @@ fn step(windows: &mut Vec<Window>) -> bool {
         while let Some(Event { window, action }) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
             // An event for a window already gone is dropped.
             if let Some(w) = windows.iter_mut().find(|w| w.root == window) {
+                let _scale = theme::scoped(window);
                 match action {
                     Action::Command(id) => w.command(id),
                     Action::Context(list, place) => w.context(list, place),
                     Action::Copy(text, from) => w.copy_typed(&text, from),
                     Action::Look => w.follow_look(),
+                    Action::Scale => w.follow_scale(),
                     Action::Resize => w.layout(),
                     Action::Tick => w.tick(),
                     Action::Close => {
@@ -4983,7 +5091,7 @@ pub fn run() {
         return;
     }
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     settings::init(settings::startup_path(
         settings::default_path(),
@@ -5059,6 +5167,8 @@ pub fn run() {
                 DispatchMessageW(&msg);
                 continue;
             };
+            let _scale = theme::scoped(window.root);
+            theme::follow_cues(window.root, &msg);
             if matches!(
                 msg.message,
                 WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MOUSEWHEEL
@@ -5520,6 +5630,100 @@ mod tests {
     }
 
     /// Wait for the dialog `title`, then run `act` on it from another thread.
+    #[test]
+    fn native_places_are_counted_and_the_entries_make_a_table() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "table.kdbx")?;
+        wait(&mut w)?;
+        add_entry(&mut w, &[("Title", "Counted", false)])?;
+        w.command(FAVORITE);
+        wait(&mut w)?;
+        let places = list_text(w.groups);
+        assert!(places.contains("Favorites, 1\n"), "{places}");
+        let all = format!("All entries, {}\n", w.rows.len());
+        assert!(places.starts_with(&all), "{places}");
+        // Wide enough: the entries are a table with a head for every column.
+        // SAFETY: resizes a window of this thread.
+        unsafe {
+            SetWindowPos(
+                w.root,
+                null_mut(),
+                0,
+                0,
+                px(1240),
+                px(800),
+                SWP_NOMOVE | SWP_NOZORDER,
+            )
+        };
+        assert!(!w.panes.table.get() && item(&w, VIEW_LIST).1);
+        w.command(VIEW_TABLE);
+        assert!(w.panes.table.get() && item(&w, VIEW_TABLE).1 && settings::current().table);
+        let height = |w: &Window| w.entries.message(LB_GETITEMHEIGHT, 0, 0) as i32;
+        assert_eq!(height(&w), px(panes::ROW));
+        let head = |w: &Window, i: usize| {
+            let text = w.columns.get(i).and_then(|c| c.input());
+            text.map(|t| t.to_string()).unwrap_or_default()
+        };
+        assert_eq!(head(&w, 0), "Title, sorted ascending");
+        assert_eq!(head(&w, 3), "Changed");
+        w.command(COLUMN);
+        assert!(settings::current().sort_reversed);
+        assert_eq!(head(&w, 0), "Title, sorted descending");
+        w.command(COLUMN + 3);
+        assert!(settings::current().sort == Sort::Changed && !settings::current().sort_reversed);
+        assert_eq!(head(&w, 3), "Changed, sorted descending");
+        // Too narrow for columns: a list again, and the choice is kept.
+        // SAFETY: as above.
+        unsafe {
+            SetWindowPos(
+                w.root,
+                null_mut(),
+                0,
+                0,
+                px(800),
+                px(700),
+                SWP_NOMOVE | SWP_NOZORDER,
+            )
+        };
+        w.layout();
+        assert!(!w.panes.table.get() && settings::current().table);
+        assert_eq!(height(&w), px(panes::ENTRY));
+        w.command(VIEW_LIST);
+        assert!(!settings::current().table);
+        Ok(())
+    }
+
+    /// A move to a display with another scale: fonts, line heights and places follow.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn native_a_window_follows_the_scale_of_its_display() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut windows = vec![window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "scale.kdbx")?];
+        wait_all(&mut windows)?;
+        let before = windows[0].scale;
+        let (other, line) = (before * 2, windows[0].entries.message(LB_GETITEMHEIGHT, 0, 0));
+        let font = |w: &Window| w.find.message(WM_GETFONT, 0, 0);
+        let (small, place) = (
+            font(&windows[0]),
+            windows[0].groups.message(LB_GETITEMHEIGHT, 0, 0),
+        );
+        let mut to = RECT::default();
+        // SAFETY: the message as Windows sends it, to a window of this thread.
+        unsafe {
+            GetWindowRect(windows[0].root, &mut to);
+            let dpi = other as usize | (other as usize) << 16;
+            SendMessageW(windows[0].root, WM_DPICHANGED, dpi, (&raw const to) as isize);
+        }
+        step_in_place(&mut windows)?;
+        let w = &windows[0];
+        assert_eq!(w.scale, other);
+        assert!(font(w) != small, "a font of the new size");
+        assert_eq!(w.entries.message(LB_GETITEMHEIGHT, 0, 0), line * 2);
+        assert_eq!(w.groups.message(LB_GETITEMHEIGHT, 0, 0), place * 2);
+        theme::use_scale(before);
+        Ok(())
+    }
+
     fn drive(title: &'static str, act: impl FnOnce(HWND) + Send + 'static) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || dialog::wait_open(title).map(act).is_some())
     }
@@ -7075,11 +7279,13 @@ mod tests {
                 .iter_mut()
                 .find(|w| w.root == window)
                 .ok_or("event for a missing window")?;
+            let _scale = theme::scoped(window);
             match action {
                 Action::Command(id) => w.command(id),
                 Action::Context(list, place) => w.context(list, place),
                 Action::Copy(text, from) => w.copy_typed(&text, from),
                 Action::Look => w.follow_look(),
+                Action::Scale => w.follow_scale(),
                 Action::Resize => w.layout(),
                 Action::Tick => w.tick(),
                 Action::Close => {
@@ -8140,6 +8346,11 @@ mod tests {
         }
         // SAFETY: shows a window of this thread, so that drawing counts too.
         unsafe { ShowWindow(window.root, SW_SHOWNOACTIVATE) };
+        // The places on the left count every entry.
+        let start = Instant::now();
+        assert!(window.reload_groups());
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(2), "{took:?}");
         for query in ["Synthetic 1321", "synthetic", ""] {
             window.find.set(query);
             let start = Instant::now();

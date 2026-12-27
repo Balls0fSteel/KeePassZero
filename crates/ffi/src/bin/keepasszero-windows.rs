@@ -77,6 +77,9 @@ mod retry;
 #[cfg(any(windows, test))]
 #[path = "windows/saving.rs"]
 mod saving;
+#[cfg(windows)]
+#[path = "windows/scroll.rs"]
+mod scroll;
 #[cfg(any(windows, test))]
 #[path = "windows/session.rs"]
 mod session;
