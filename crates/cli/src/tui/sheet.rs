@@ -3,7 +3,11 @@
 use super::{App, Input, Outcome, Page, Then};
 use kpz_ffi::{
     CancelToken, EntryEdit, KdfSettings, NewVaultSettings, SaveOptions, SecretBytes, Vault,
-    desktop::{attachments, dbsettings, keys, otpsetup, passgen, transfer},
+    desktop::{
+        attachments, dbsettings, keys,
+        looks::{BACKUPS_MAX, BACKUPS_MIN},
+        otpsetup, passgen, transfer,
+    },
 };
 use kpz_linux::{reader::Reader, saving::Change};
 use std::path::{Path, PathBuf};
@@ -351,11 +355,15 @@ impl App {
                 text("Lock after", &s.idle.unwrap_or(0).to_string(), ""),
                 text("Clear clipboard", &s.clipboard.to_string(), ""),
                 yes("Recent files", s.remember),
+                text("Backups to keep", &s.backups.to_string(), ""),
+                yes("Search hidden", s.search_hidden),
             ];
             sheet.notes = vec![
                 "Lock after: minutes without a key or click, 0 for never. Clear clipboard: seconds, 5 to 600."
                     .into(),
                 "Recent files keeps where databases are, never a password or key file.".into(),
+                "Backups to keep: 1 to 100 of each database. Search hidden: also in passwords and other protected fields."
+                    .into(),
                 "The GTK app uses the same settings.".into(),
             ];
         }
@@ -552,11 +560,25 @@ impl App {
             .filter(|n| (5..=600).contains(n))
             .ok_or("Clear clipboard takes 5 to 600 seconds.")?;
         let remember = sheet.yes("Recent files");
+        let backups = number("Backups to keep")
+            .filter(|n| (BACKUPS_MIN..=BACKUPS_MAX).contains(n))
+            .ok_or("Backups to keep takes 1 to 100.")?;
+        let search_hidden = sheet.yes("Search hidden");
+        let search_changed = search_hidden != self.settings.search_hidden;
         let saved = self.settings.change(|s| {
             s.idle = (idle > 0).then_some(idle);
             s.clipboard = clipboard;
             s.remember = remember;
+            s.backups = backups;
+            s.search_hidden = search_hidden;
         });
+        if search_changed {
+            let row = self.row().map(|e| e.id.clone());
+            self.filter();
+            self.selected = row
+                .and_then(|row| self.hits.iter().position(|e| e.id == row))
+                .unwrap_or(0);
+        }
         if remember {
             self.remember_opened();
         }

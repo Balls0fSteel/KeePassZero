@@ -49,30 +49,23 @@ pub(super) fn note(text: &str) -> gtk::Label {
     l
 }
 
-/// The name of a part of a form.
-pub(super) fn heading(form: &gtk::Box, title: &str) {
-    let heading = label(title, "section");
-    heading.set_margin_top(10);
-    form.append(&heading);
-}
-
-/// An entry under its name.
-pub(super) fn input(form: &gtk::Box, name: &str, text: &str) -> gtk::Entry {
+/// An entry in a row of a card, under its name.
+pub(super) fn input(card: &gtk::Box, name: &str, text: &str) -> gtk::Entry {
     let entry = gtk::Entry::new();
     entry.set_enable_undo(false);
     entry.set_text(text);
     entry.set_activates_default(true);
-    named(form, name, &entry);
+    named(card, name, &entry);
     entry
 }
 
-pub(super) fn named(form: &gtk::Box, name: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
-    let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+/// A row of a card with the name above what it names.
+pub(super) fn named(card: &gtk::Box, name: &str, widget: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let part = super::editor::form_row(card);
     let title = label(name, "field-name");
     title.set_mnemonic_widget(Some(widget));
     part.append(&title);
     part.append(widget);
-    form.append(&part);
     part
 }
 
@@ -92,7 +85,7 @@ fn file_row(entry: &gtk::Entry, name: &str) -> (gtk::Box, gtk::Button) {
 struct KeyForm {
     password: gtk::Entry,
     repeat: gtk::Entry,
-    show: gtk::CheckButton,
+    show: gtk::Switch,
     strength: look::Strength,
     mode: gtk::DropDown,
     path: gtk::Entry,
@@ -112,27 +105,28 @@ impl KeyForm {
         let keys = Rc::new(Self {
             password: secret_entry(),
             repeat: secret_entry(),
-            show: gtk::CheckButton::with_label("Show"),
+            show: gtk::Switch::new(),
             strength: look::Strength::new(),
             mode: gtk::DropDown::from_strings(&["None", "Use an existing key file", "Create a new key file"]),
             path: gtk::Entry::new(),
         });
-        named(form, new, &keys.password);
-        named(form, "Repeat the password", &keys.repeat);
+        let card = look::section(form, "Master key");
+        named(&card, new, &keys.password);
+        let part = named(&card, "Repeat the password", &keys.repeat);
         keys.strength.say(passgen::empty_text(false));
-        form.append(&keys.strength.root);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        keys.show.set_hexpand(true);
-        row.append(&keys.show);
+        part.append(&keys.strength.root);
+        look::setting(&card, "Show the password", "", Some(keys.show.upcast_ref()));
         let generate = gtk::Button::with_label("Generate Passphrase");
-        row.append(&generate);
-        form.append(&row);
-        named(form, "Key file", &keys.mode);
+        generate.add_css_class("row");
+        card.append(&generate);
+        let card = look::section(form, "");
+        let part = named(&card, "Key file", &keys.mode);
         let (files, choose) = file_row(&keys.path, "Key file path");
-        form.append(&files);
+        files.set_margin_top(6);
+        part.append(&files);
 
         let weak = Rc::downgrade(&keys);
-        keys.show.connect_toggled(move |b| {
+        keys.show.connect_active_notify(move |b| {
             if let Some(k) = weak.upgrade() {
                 k.password.set_visibility(b.is_active());
                 k.repeat.set_visibility(b.is_active());
@@ -275,13 +269,14 @@ impl Plan {
     }
 
     /// Put the choice into a form. The result reads it.
-    fn choose(form: &gtk::Box, current: Option<u8>) -> impl Fn() -> Option<Self> + 'static {
+    fn choose(card: &gtk::Box, current: Option<u8>) -> impl Fn() -> Option<Self> + 'static {
         let plans = Self::list(current);
         let names: Vec<_> = plans.iter().map(|p| p.name).collect();
         let choice = gtk::DropDown::from_strings(&names);
-        named(form, "Hardware key", &choice);
+        let part = named(card, "Hardware key", &choice);
         let about = note("");
-        form.append(&about);
+        about.set_margin_top(4);
+        part.append(&about);
         let (text, list) = (about.downgrade(), plans.clone());
         let update = move |choice: &gtk::DropDown| {
             if let (Some(text), Some(plan)) = (text.upgrade(), list.get(choice.selected() as usize)) {
@@ -476,13 +471,13 @@ impl Desktop {
         let path = gtk::Entry::new();
         path.set_placeholder_text(Some("A new .kdbx name"));
         let (row, choose) = file_row(&path, "Database file");
-        named(&form, "Database file", &row);
-        let name = input(&form, "Database name", "");
+        let card = look::section(&form, "Database");
+        named(&card, "Database file", &row);
+        let name = input(&card, "Database name", "");
         name.set_placeholder_text(Some("Blank: the file name"));
-        heading(&form, "Master key");
-        form.append(&note(LOSS));
         let keys = KeyForm::new(self, &form, "Master password", None);
-        let hardware = Plan::choose(&form, None);
+        let hardware = Plan::choose(&look::section(&form, ""), None);
+        form.append(&note(LOSS));
         let sheet = self.sheet("New Database", (520, 760), &form, "Create");
         choose.grab_focus();
 
@@ -568,7 +563,6 @@ impl Desktop {
         form.append(&note(
             "The database is saved with the new key at once. Older backups still open with the old key.",
         ));
-        form.append(&note(LOSS));
         let current = self.key.borrow().clone();
         let keys = KeyForm::new(self, &form, "New master password", current.as_deref());
         let slot = (self.path.borrow().as_ref()).and_then(|path| self.slot(path));
@@ -577,7 +571,9 @@ impl Desktop {
             .borrow()
             .as_ref()
             .is_some_and(|l| saving::keyed(&l.reader.vault));
-        let hardware = Plan::choose(&form, keyed.then_some(slot.unwrap_or(2)));
+        let card = look::section(&form, "");
+        let hardware = Plan::choose(&card, keyed.then_some(slot.unwrap_or(2)));
+        form.append(&note(LOSS));
         let sheet = self.sheet("Change Master Key", (520, 680), &form, "Change");
         keys.password.grab_focus();
         let status = sheet.status.clone();

@@ -526,6 +526,8 @@ impl App {
     /// `key`: the key file of a new master key, blank without one.
     fn save(&mut self, change: Change, key: Option<String>) {
         self.go(self.page);
+        // Another window may have changed how many backups to keep.
+        self.settings.refresh();
         let key = key.zip(self.reader.as_ref()).and_then(|(key, r)| {
             let path = r.source.requested.to_str()?;
             Some([path.to_owned(), key])
@@ -545,6 +547,7 @@ impl App {
         if self.recovery {
             return None;
         }
+        saving::set_backups(self.settings.backups);
         Some(Write {
             snapshot: reader.vault.edit_snapshot().ok()?,
             source: reader.source.clone(),

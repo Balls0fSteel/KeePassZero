@@ -17,6 +17,7 @@ mod editor;
 mod hardware;
 mod health;
 mod history;
+mod icons;
 mod library;
 mod look;
 mod newdb;
@@ -24,6 +25,7 @@ mod otp;
 mod passgen;
 mod recovery;
 mod shell;
+mod table;
 mod transfer;
 use crate::saving::{self, Target};
 use crate::settings;
@@ -36,9 +38,7 @@ pub fn run() -> glib::ExitCode {
         .application_id("org.keepasszero.KeePassZero")
         .flags(gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::NON_UNIQUE)
         .build();
-    app.connect_activate(|app| {
-        Desktop::launch(app, None);
-    });
+    app.connect_activate(Desktop::resume);
     app.connect_open(|app, files, _| {
         let mut opened = std::collections::HashSet::new();
         for path in files.iter().filter_map(gio::File::path) {
@@ -82,6 +82,8 @@ struct Desktop {
     packed: RefCell<Vec<gtk::Widget>>,
     /// Where the user left the dividers between the columns.
     columns: Cell<(i32, i32)>,
+    /// And the one between the table and the details below it.
+    table_height: Cell<i32>,
     path: RefCell<Option<PathBuf>>,
     key: RefCell<Option<PathBuf>>,
     /// The key file and the slot of the hardware key that open the database once the running
@@ -113,13 +115,75 @@ struct Desktop {
 }
 
 impl Desktop {
+    fn config() -> PathBuf {
+        glib::user_config_dir().join("keepasszero/settings.json")
+    }
+
+    /// Started without a file: one window, or with "reopen" one for each database that was
+    /// open, all locked.
+    fn resume(app: &gtk::Application) {
+        let kept = Settings::load(Some(Self::config()));
+        let root = saving::recovery_root();
+        let again: Vec<_> = (kept.reopen.into_iter())
+            .filter(|p| p.is_file() && !root.as_ref().is_some_and(|r| saving::recovery_path(r, p)))
+            .collect();
+        if again.is_empty() {
+            Self::launch(app, None);
+        }
+        for path in again {
+            Self::launch(app, Some(path));
+        }
+    }
+
+    /// Keep the list of databases to reopen in step with the windows, when that is wanted.
+    /// The window `closing` is left out while others stay; the last one keeps its own.
+    fn record_open(&self, closing: Option<&Desktop>) {
+        if self.settings.borrow().at_start != "reopen" {
+            return;
+        }
+        let mut paths: Vec<PathBuf> = Vec::new();
+        let windows = browser::windows();
+        let others = |ui: &&Rc<Desktop>| {
+            !closing.is_some_and(|c| std::ptr::eq(Rc::as_ptr(ui), c))
+                && ui.window.upgrade().is_some_and(|w| w.is_visible())
+        };
+        if closing.is_some() && !windows.iter().any(|ui| others(&ui)) {
+            return;
+        }
+        for ui in windows.iter().filter(others) {
+            if let Some(path) = ui.path.borrow().clone()
+                && !ui.recovery_path(&path)
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        }
+        let mut settings = self.settings.borrow_mut();
+        if settings.reopen != paths {
+            settings.change(|s| s.reopen = paths);
+        }
+    }
+
+    /// How many backups the next save keeps.
+    fn apply_backups(&self) {
+        saving::set_backups(self.settings.borrow().backups);
+    }
+
+    /// The desktop says that the window was minimized.
+    fn minimized(self: &Rc<Self>) {
+        let open = self.library.borrow().is_some() || self.pending.borrow().is_some();
+        if open && self.settings.borrow().lock_on_minimize {
+            self.lock();
+        }
+    }
+
     fn launch(app: &gtk::Application, path: Option<PathBuf>) -> Rc<Self> {
         Self::with_root(
             app,
             path,
             saving::recovery_root()
                 .unwrap_or_else(|| glib::home_dir().join(".local/state/keepasszero/recovery")),
-            Some(glib::user_config_dir().join("keepasszero/settings.json")),
+            Some(Self::config()),
         )
     }
 
@@ -145,6 +209,7 @@ impl Desktop {
             header,
             packed: RefCell::default(),
             columns: Cell::new((210, 340)),
+            table_height: Cell::new(340),
             path: RefCell::new(path),
             key: RefCell::default(),
             next_key: RefCell::default(),
@@ -169,10 +234,12 @@ impl Desktop {
         look::install(&gtk::prelude::WidgetExt::display(&window));
         browser::register(&ui);
         ui.install_controls(app, &window);
+        ui.apply_backups();
         ui.lock();
         let desktop = ui.clone();
         window.connect_close_request(move |_| {
             ui.clear();
+            ui.record_open(Some(&ui));
             glib::Propagation::Proceed
         });
         window.present();
@@ -203,6 +270,24 @@ impl Desktop {
     fn install_controls(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
         self.track_activity(win);
         self.install_actions(app, win);
+        let weak = Rc::downgrade(self);
+        win.connect_realize(move |win| {
+            let Some(surface) = win.surface().and_downcast::<gdk::Toplevel>() else {
+                return;
+            };
+            let weak = weak.clone();
+            let was = Cell::new(false);
+            surface.connect_state_notify(move |surface| {
+                let minimized = surface.state().contains(gdk::ToplevelState::MINIMIZED);
+                if minimized
+                    && !was.replace(minimized)
+                    && let Some(ui) = weak.upgrade()
+                {
+                    ui.minimized();
+                }
+                was.set(minimized);
+            });
+        });
         Self::keep_text_keys(win);
         let weak = Rc::downgrade(self);
         app.connect_screensaver_active_notify(move |app| {
@@ -282,6 +367,7 @@ impl Desktop {
         if !lib.link.hold_clean(&lib.reader.vault) {
             return;
         }
+        self.apply_backups();
         let refresh = match lib.reader.refresh(&self.root) {
             Ok(None) => {
                 lib.link.resume();
@@ -389,6 +475,7 @@ impl Desktop {
         self.path.replace(Some(path));
         self.key.take();
         self.lock();
+        self.record_open(None);
     }
 
     /// Fill the bar at the top. Without `title` it shows the title of the window.
@@ -724,6 +811,7 @@ impl Desktop {
                             settings.set_key_slot(&lib.reader.source.requested, slot);
                         }
                         ui.library.replace(Some(lib));
+                        ui.record_open(None);
                         if let Some(text) = ui.late.take() {
                             ui.say(text);
                         }

@@ -77,7 +77,7 @@ impl List {
             Kind::History(_) => "p Old password   r Restore   d Delete   Esc Back",
             Kind::Attachments(_) => "Enter Save a copy   a Add   d Remove   Esc Back",
             Kind::Health => "Enter Open entry   x Check or leave out   Esc Back",
-            Kind::Sort => "Enter Sort   Esc Back",
+            Kind::Sort => "Enter Sort, again to reverse   Esc Back",
         }
     }
 }
@@ -150,7 +150,14 @@ impl App {
                 .iter()
                 .map(|(id, title)| Item {
                     off: *id == self.settings.sort,
-                    ..Item::new(*id, *title)
+                    ..Item::new(
+                        *id,
+                        if *id == self.settings.sort && self.settings.reversed {
+                            format!("{title}, reversed")
+                        } else {
+                            (*title).to_owned()
+                        },
+                    )
                 })
                 .collect(),
         };
@@ -313,7 +320,12 @@ impl App {
             return;
         };
         let row = self.row().map(|e| e.id.clone());
-        let saved = self.settings.change(|s| s.sort = id);
+        // The order in use, chosen again, turns around.
+        let reversed = *id == self.settings.sort && !self.settings.reversed;
+        let saved = self.settings.change(|s| {
+            s.sort = id;
+            s.reversed = reversed;
+        });
         self.list = None;
         self.page = self.back;
         self.filter();
@@ -321,7 +333,7 @@ impl App {
             self.show(&row);
         }
         self.message = if saved {
-            format!("Sorted by {title}").into()
+            format!("Sorted by {title}{}", if reversed { ", reversed" } else { "" }).into()
         } else {
             "Could not save the preferences. They count until you quit.".into()
         };

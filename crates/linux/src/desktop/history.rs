@@ -89,6 +89,7 @@ impl History {
 
     fn toggle(self: &Rc<Self>) {
         self.value.remove_css_class("monospace");
+        look::no_hyphens(&self.value);
         if !self.show.is_active() {
             if self.version().is_some_and(|v| v.password) {
                 self.value.set_text(HIDDEN);
@@ -101,6 +102,7 @@ impl History {
             return;
         };
         self.value.set_text(&text);
+        self.value.set_attributes(Some(&look::password_attributes(&text)));
         self.value.add_css_class("monospace");
         let turn = self.reveals.get().wrapping_add(1);
         self.reveals.set(turn);

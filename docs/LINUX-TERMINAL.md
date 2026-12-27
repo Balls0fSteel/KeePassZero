@@ -51,7 +51,8 @@ forced process stop, machine suspend or disconnected client.
   entries, Favorites, One-time codes, Passkeys, Expiring (expired or within 30
   days), Recycle bin, the groups as a tree and the tags. Move with arrows,
   **j/k**, **Home/End** or page keys. **s** sorts the entries by title,
-  username, website or last change, as the GTK app does. **/** searches titles, usernames, URLs, notes,
+  username, website or last change, as the GTK app does; the order in use, chosen again,
+  turns around. **/** searches titles, usernames, URLs, notes,
   tags and custom fields that are not protected. More terms narrow the list, and
   `tag:work`, `title:`, `user:`, `url:`, `notes:` and `-word` are understood.
   Press **Enter** to accept or **Esc** to clear. From the entry list **Esc**
@@ -113,7 +114,7 @@ deletes, replaces or writes an unencrypted file asks first.
 | **X** | Export CSV (not encrypted) to a new file |
 | **S** | Name, recycle bin, history limits, cipher and key derivation |
 | **K** | Change the master key. The key file in use stays unless you choose another one, or none after a question |
-| **,** | Preferences: minutes until locking (0 for never), seconds until the clipboard is cleared, recent files |
+| **,** | Preferences: minutes until locking (0 for never), seconds until the clipboard is cleared, recent files, backups to keep, search in hidden fields |
 
 The preferences and recent files are those of the GTK app, in
 `$XDG_CONFIG_HOME/keepasszero/settings.json` (`~/.config` by default).

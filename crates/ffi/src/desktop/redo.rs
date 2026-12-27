@@ -141,13 +141,16 @@ fn edit(
 /// Whether `merged` shows another value where the file, `theirs`, had changed one.
 fn overwritten(before: &Vault, theirs: &Vault, merged: &Vault, id: &str) -> Result<bool, VaultError> {
     let (old, new) = (before.entry(id.into())?, theirs.entry(id.into())?);
-    let expiry = merged.entry(id.into())?.expires_at;
+    let ended = merged.entry(id.into())?;
+    let expiry = ended.expires_at;
+    let icon = |e: &EntryDetail| (e.icon_id, e.custom_icon_id.clone());
     let lost = |read: &dyn Fn(&Vault) -> Option<Zeroizing<Vec<u8>>>| {
         let changed = read(theirs);
         changed != read(before) && changed != read(merged)
     };
     let both = || [&old, &new].into_iter();
     Ok((new.expires_at != old.expires_at && new.expires_at != expiry)
+        || (icon(&new) != icon(&old) && icon(&new) != icon(&ended))
         || both()
             .flat_map(|e| &e.fields)
             .any(|f| lost(&|v| v.reveal(id.into(), f.name.clone()).ok().map(Zeroizing::new)))

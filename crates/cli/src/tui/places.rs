@@ -87,7 +87,7 @@ pub(super) fn sidebar(r: &Reader) -> Vec<Side> {
 }
 
 /// The order chosen in the preferences, as in the other desktop apps.
-pub(super) fn order(rows: &mut [EntrySummary], sort: &str) {
+pub(super) fn order(rows: &mut [EntrySummary], sort: &str, reversed: bool) {
     rows.sort_by_cached_key(|e| e.title.as_deref().unwrap_or_default().to_lowercase());
     let text = |s: &Option<String>| {
         let s = s.as_deref().unwrap_or_default().to_lowercase();
@@ -104,6 +104,18 @@ pub(super) fn order(rows: &mut [EntrySummary], sort: &str) {
         "changed" => rows.sort_by_key(|e| std::cmp::Reverse(e.modified)),
         _ => {}
     }
+    if reversed {
+        // Entries without a value stay at the end.
+        let empty = |e: &EntrySummary| match sort {
+            "username" => e.user_name.as_deref().unwrap_or_default().is_empty(),
+            "website" => e.url.as_deref().unwrap_or_default().is_empty(),
+            _ => false,
+        };
+        let with = rows.iter().position(empty).unwrap_or(rows.len());
+        if let Some(part) = rows.get_mut(..with) {
+            part.reverse();
+        }
+    }
 }
 
 impl App {
@@ -112,13 +124,16 @@ impl App {
     }
 
     /// The query is the one every app has: titles, user names, URLs, notes, tags and custom
-    /// fields that are not protected.
+    /// fields, protected ones only when the preferences say so.
     pub(super) fn filter(&mut self) {
         self.hits.clear();
         self.selected = 0;
         self.scroll = 0;
         let Some(r) = &self.reader else { return };
-        let mut options = SearchOptions::default();
+        let mut options = SearchOptions {
+            include_protected: self.settings.search_hidden,
+            ..SearchOptions::default()
+        };
         match self.place() {
             Place::All | Place::Favorites => {}
             Place::Codes => options.has_otp = true,
@@ -140,7 +155,7 @@ impl App {
         if *self.place() == Place::Favorites {
             hits.retain(|e| fields::is_favorite(&e.tags));
         }
-        order(&mut hits, self.settings.sort);
+        order(&mut hits, self.settings.sort, self.settings.reversed);
         self.hits = hits;
     }
 }

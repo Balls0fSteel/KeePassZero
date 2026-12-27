@@ -1149,3 +1149,53 @@ fn an_unusual_unlock_cost_is_a_question() -> Test {
     assert!(a.page == Page::Login && a.message.contains("again") && cost::check(&bytes) == Ok(()));
     Ok(())
 }
+
+#[test]
+fn preferences_set_backups_hidden_search_and_a_reversed_order() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    let file = dir.0.join("settings.json");
+    let load = || Settings::load(Some(file.clone()));
+    a.settings = load();
+    assert!(a.settings.backups == 10 && !a.settings.search_hidden);
+    let titles = |a: &App| a.hits.iter().map(|e| e.title.clone()).collect::<Vec<_>>();
+    let mut before = titles(&a);
+
+    // Zero backups are refused; the search looks into hidden fields only when told to.
+    send(&mut a, ',');
+    for wrong in ["0", "101", "x"] {
+        fill(&mut a, 3, wrong);
+        press(&mut a, KeyCode::Enter);
+        assert!(a.page == Page::Sheet && a.message.contains("takes"), "{wrong}");
+    }
+    fill(&mut a, 3, "3");
+    turn(&mut a, 4, 1);
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Entries && load().backups == 3 && load().search_hidden);
+    let secret = a.hits.iter().find_map(|e| {
+        let r = a.reader.as_ref()?;
+        let value = Zeroizing::new(r.vault.reveal(e.id.clone(), "Password".into()).ok()?);
+        let value = std::str::from_utf8(&value).ok()?.to_owned();
+        (value.len() > 3 && !value.contains(' ')).then(|| (e.id.clone(), Zeroizing::new(value)))
+    });
+    let (id, value) = secret.ok_or("no password in the fixture")?;
+    a.query = Input::from(&value);
+    a.filter();
+    assert!(a.hits.iter().any(|e| e.id == id));
+    a.settings.change(|s| s.search_hidden = false);
+    a.filter();
+    assert!(!a.hits.iter().any(|e| e.id == id));
+    a.query.clear();
+    a.filter();
+
+    // The order in use, chosen again, turns around, and once more turns back.
+    send(&mut a, 's');
+    press(&mut a, KeyCode::Enter);
+    before.reverse();
+    assert!(titles(&a) == before && load().reversed && a.message == "Sorted by Title, reversed");
+    send(&mut a, 's');
+    press(&mut a, KeyCode::Enter);
+    before.reverse();
+    assert!(titles(&a) == before && !load().reversed);
+    Ok(())
+}

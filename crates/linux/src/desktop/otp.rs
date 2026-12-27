@@ -8,13 +8,22 @@ use kpz_ffi::{
 use passgen::{footer, keep, message, show_button};
 use zeroize::Zeroizing;
 
+const NAMELESS: &str = "This names no service, so it cannot name a new entry. Use One-Time Code… in the menu of the entry it belongs to.";
+
 /// Why a change of a dialog did not start.
 pub(super) const WAIT: &str = "Wait for the other save to finish, then try again.";
+
+/// What the code is for.
+enum For {
+    Entry(String),
+    /// A new entry in this group, named by the link.
+    New(String),
+}
 
 struct Setup {
     ui: std::rc::Weak<Desktop>,
     win: gtk::Window,
-    id: String,
+    of: For,
     /// The code the entry has now.
     current: Option<gtk::Label>,
     paste: gtk::PasswordEntry,
@@ -40,9 +49,10 @@ impl Setup {
     fn tick(&self) {
         let now = glib::real_time() / 1_000_000;
         if let Some(text) = &self.current
+            && let For::Entry(id) = &self.of
             && let Some(lib) = self.ui.upgrade().and_then(|ui| ui.library.borrow().clone())
         {
-            let code = lib.reader.vault.totp(self.id.clone(), now).ok().flatten();
+            let code = lib.reader.vault.totp(id.clone(), now).ok().flatten();
             text.set_text(&digits(code));
         }
         if let Some((_, settings)) = self.checked.borrow().as_ref() {
@@ -62,6 +72,8 @@ impl Setup {
                 let settings = read_one_time_code(setup.uri.clone()).map_err(|_| otpsetup::UNREADABLE)?;
                 if let Some(name) = &setup.name {
                     self.note.set_text(&format!("For {name}"));
+                } else if matches!(self.of, For::New(_)) {
+                    return Err(NAMELESS);
                 }
                 Ok((setup.uri, settings))
             });
@@ -74,10 +86,15 @@ impl Setup {
         self.tick();
     }
 
-    fn commit(self: &Rc<Self>, edit: EntryEdit) {
+    fn edit(self: &Rc<Self>, edit: EntryEdit) {
+        if let For::Entry(id) = &self.of {
+            self.commit(Change::Edit(id.clone(), vec![edit]));
+        }
+    }
+
+    fn commit(self: &Rc<Self>, change: Change) {
         let Some(ui) = self.ui.upgrade() else { return };
         let weak = Rc::downgrade(self);
-        let change = Change::Edit(self.id.clone(), vec![edit]);
         let begun = ui.commit(change, move |ui, outcome| {
             let Some(state) = weak.upgrade() else { return };
             match outcome {
@@ -95,9 +112,13 @@ impl Setup {
         let (Some(uri), Some(ui)) = (uri, self.ui.upgrade()) else {
             return;
         };
+        if let For::New(group) = &self.of {
+            let group = group.clone();
+            return self.commit(Change::NewCode { group, uri });
+        }
         let edit = EntryEdit::SetOneTimeCode { uri };
         if self.current.is_none() {
-            return self.commit(edit);
+            return self.edit(edit);
         }
         let weak = Rc::downgrade(self);
         ui.ask(
@@ -106,7 +127,7 @@ impl Setup {
             "Replace",
             move |_| {
                 if let Some(state) = weak.upgrade() {
-                    state.commit(edit);
+                    state.edit(edit);
                 }
             },
         );
@@ -121,7 +142,7 @@ impl Setup {
             "Remove",
             move |_| {
                 if let Some(state) = weak.upgrade() {
-                    state.commit(EntryEdit::RemoveOneTimeCode);
+                    state.edit(EntryEdit::RemoveOneTimeCode);
                 }
             },
         );
@@ -136,6 +157,19 @@ impl Desktop {
             .as_ref()
             .map(|l| l.reader.vault.entry(id.into()));
         let Some(Ok(entry)) = entry else { return };
+        self.code_dialog(For::Entry(id.to_owned()), entry.has_otp);
+    }
+
+    /// A new entry for the code of a setup link, in the group that is shown.
+    pub(super) fn new_from_code(self: &Rc<Self>) {
+        let target = self.library.borrow().as_ref().and_then(|l| l.target("new"));
+        if let Some(Target::New(group)) = target {
+            self.code_dialog(For::New(group), false);
+        }
+    }
+
+    fn code_dialog(self: &Rc<Self>, of: For, has_otp: bool) {
+        let new = matches!(of, For::New(_));
         let mut remover = None;
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let form = gtk::Box::new(gtk::Orientation::Vertical, 18);
@@ -149,22 +183,20 @@ impl Desktop {
             look::section(&form, title).append(&text);
             text
         };
-        let current = entry.has_otp.then(|| code("Code now"));
+        let current = has_otp.then(|| code("Code now"));
         let part = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        part.append(&label(
-            if entry.has_otp {
-                "Replace it with"
-            } else {
-                "Setup link or key"
-            },
-            "section",
-        ));
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         let paste = gtk::PasswordEntry::new();
         paste.set_hexpand(true);
         line.append(&paste);
         line.append(&show_button(&paste, "the setup key"));
-        part.append(&line);
+        let name = if has_otp {
+            "Replace it with"
+        } else {
+            "Setup link or key"
+        };
+        super::newdb::named(&look::section(&part, ""), name, &line);
+        paste.update_property(&[gtk::accessible::Property::Label(name)]);
         let hint = message("caption");
         hint.set_max_width_chars(52);
         hint.set_text(
@@ -175,18 +207,30 @@ impl Desktop {
         let preview = code("New code, to compare before you save");
         let note = message("dim-label");
         form.append(&note);
-        if entry.has_otp {
+        if has_otp {
             let remove = gtk::Button::with_label("Remove…");
             remove.add_css_class("destructive-action");
             page.append(&footer(&remove, None));
             remover = Some(remove);
         }
-        let win = self.dialog("One-Time Code", (480, 440), &page);
-        let save = self.decide(&win, if entry.has_otp { "Replace…" } else { "Save" });
+        let title = if new {
+            "New Entry from a Code Link"
+        } else {
+            "One-Time Code"
+        };
+        let win = self.dialog(title, (480, 440), &page);
+        let save = self.decide(
+            &win,
+            match (new, has_otp) {
+                (true, _) => "Add Entry",
+                (_, true) => "Replace…",
+                _ => "Save",
+            },
+        );
         let state = Rc::new(Setup {
             ui: Rc::downgrade(self),
             win: win.clone(),
-            id: id.to_owned(),
+            of,
             current,
             paste,
             preview,
@@ -298,6 +342,19 @@ pub(super) mod tests {
             find::<gtk::Label>(win.upcast_ref(), &|l| l.text().contains("s left)")).ok_or("no code")?;
         ui.lock();
         assert!(entry.text().is_empty() && state.text().is_empty() && !win.is_visible());
+        passgen::tests::unlock(&ui)?;
+        // A new entry from a link: the link has to name it.
+        let count = |ui: &Desktop| ui.library.borrow().as_ref().map_or(0, |l| l.reader.entries.len());
+        let before = count(&ui);
+        ui.act("new-code");
+        let win = top(&ui)?;
+        paste(&win, KEY)?;
+        assert!(has(&win, NAMELESS) && !save(&win, "Add Entry")?.is_sensitive());
+        paste(&win, LINK)?;
+        press(&win, "Add Entry")?;
+        until(|| !ui.busy.get() && ui.dialogs.borrow().is_empty());
+        assert!(count(&ui) == before + 1);
+        assert!(row()?.has_otp && row()?.title.as_deref() == Some("Example"));
         ui.window.upgrade().ok_or("no window")?.close();
         Ok(())
     }

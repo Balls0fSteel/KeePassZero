@@ -30,6 +30,6 @@ or clipboard clearing beyond the settings named above.
 - [x] Shared helpers
 - [ ] Windows: main window
 - [ ] Windows: dialogs, form, settings
-- [ ] GTK app
-- [ ] Terminal app
+- [x] GTK app
+- [x] Terminal app
 - [ ] Review with fresh eyes, full tests, guides

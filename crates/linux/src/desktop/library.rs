@@ -46,7 +46,12 @@ pub(super) struct Library {
     names: Vec<String>,
     rows: RefCell<Vec<EntrySummary>>,
     titles: gtk::StringList,
-    selection: gtk::SingleSelection,
+    pub(super) selection: gtk::SingleSelection,
+    /// The list and the details: side by side, or one above the other with the table.
+    inner: gtk::Paned,
+    table: std::cell::OnceCell<gtk::ColumnView>,
+    /// The headings are being set, which is no choice.
+    syncing: Cell<bool>,
     /// The search the list shows.
     filtered: RefCell<Zeroizing<String>>,
     /// The pictures of entries, by the number of their icon. `None`: not one we can show.
@@ -95,6 +100,17 @@ fn fields_label(value: &str, style: &str) -> gtk::Label {
     text
 }
 
+/// Show the signs at the end of a row for this entry.
+fn set_marks(row: &gtk::Box, entry: &EntrySummary) {
+    let on = [fields::is_favorite(&entry.tags), entry.has_otp, entry.has_passkey];
+    let mut mark = row.last_child().and_then(|m| m.first_child());
+    for on in on {
+        let Some(shown) = mark else { break };
+        shown.set_visible(on);
+        mark = shown.next_sibling();
+    }
+}
+
 /// Show a menu on a row, at the pointer or below its start.
 fn pop_up(row: &gtk::Widget, menu: &gio::Menu, at: Option<(f64, f64)>) {
     let popover = gtk::PopoverMenu::from_model(Some(menu));
@@ -112,7 +128,7 @@ fn pop_up(row: &gtk::Widget, menu: &gio::Menu, at: Option<(f64, f64)>) {
 }
 
 /// Show a menu where a row was clicked with the second button.
-fn context_menu(row: &gtk::Box, build: impl Fn() -> Option<gio::Menu> + 'static) {
+pub(super) fn context_menu(row: &gtk::Box, build: impl Fn() -> Option<gio::Menu> + 'static) {
     let click = gtk::GestureClick::builder().button(3).build();
     click.connect_pressed(move |click, _, x, y| {
         if let (Some(row), Some(menu)) = (click.widget(), build()) {
@@ -122,17 +138,36 @@ fn context_menu(row: &gtk::Box, build: impl Fn() -> Option<gio::Menu> + 'static)
     row.add_controller(click);
 }
 
+/// The selected row of a list or a table.
+fn selected_row(list: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut next = list.first_child();
+    while let Some(child) = next {
+        if child.state_flags().contains(gtk::StateFlags::SELECTED) {
+            return Some(child);
+        }
+        if let Some(found) = selected_row(&child) {
+            return Some(found);
+        }
+        next = child.next_sibling();
+    }
+    None
+}
+
 /// The same menu for the keyboard, on the row that has the focus.
-fn menu_key(list: &impl IsA<gtk::Widget>, build: impl Fn() -> Option<gio::Menu> + 'static) {
+pub(super) fn menu_key(list: &impl IsA<gtk::Widget>, build: impl Fn() -> Option<gio::Menu> + 'static) {
     let keys = gtk::EventControllerKey::new();
     keys.connect_key_pressed(move |keys, key, _, state| {
         let wanted =
             key == gdk::Key::Menu || (key == gdk::Key::F10 && state.contains(gdk::ModifierType::SHIFT_MASK));
-        let row = keys
-            .widget()
-            .filter(|_| wanted)
-            .and_then(|list| list.focus_child())
-            .and_then(|row| row.first_child());
+        let list = keys.widget().filter(|_| wanted);
+        // In a table the focus is on a row or a cell deeper down.
+        let row = list.and_then(|list| {
+            if list.is::<gtk::ColumnView>() {
+                selected_row(&list)
+            } else {
+                list.focus_child()?.first_child()
+            }
+        });
         let (Some(row), Some(menu)) = (row, build()) else {
             return glib::Propagation::Proceed;
         };
@@ -167,14 +202,7 @@ fn entries(lib: &Rc<Library>) -> gtk::ListView {
                 stack.append(&text);
             }
             row.append(&stack);
-            let marks = gtk::Box::new(gtk::Orientation::Horizontal, 5);
-            for (names, hint) in MARKS {
-                let mark = look::icon(names);
-                mark.add_css_class("mark");
-                mark.set_tooltip_text(Some(hint));
-                marks.append(&mark);
-            }
-            row.append(&marks);
+            row.append(&Library::marks());
             let (item_weak, weak) = (item.downgrade(), weak.clone());
             context_menu(&row, move || {
                 let (item, lib) = (item_weak.upgrade()?, weak.upgrade()?);
@@ -315,7 +343,11 @@ fn group_menu(in_bin: bool) -> gio::Menu {
         ]);
     }
     sections(&[
-        menu(&[("New Entry…", "new"), ("New Group…", "group")]),
+        menu(&[
+            ("New Entry…", "new"),
+            ("New Entry from a Code Link…", "new-code"),
+            ("New Group…", "group"),
+        ]),
         menu(&[
             ("Rename Group…", "rename"),
             ("Move Group to…", "move-group"),
@@ -382,6 +414,7 @@ fn main_menu(recovery: bool) -> gio::Menu {
     );
     sections(&[
         file,
+        menu(&[("New Entry from a Code Link…", "new-code")]),
         menu(&[("Undo", "undo"), ("Redo", "redo")]),
         tools,
         database,
@@ -394,8 +427,14 @@ fn sort_menu() -> gio::Menu {
     for (id, title) in settings::SORTS {
         sort.append(Some(title), Some(&format!("win.sort::{id}")));
     }
+    sort.append(Some("Reverse Order"), Some("win.sort-reverse"));
+    let layout = gio::Menu::new();
+    for (id, title) in settings::VIEWS {
+        layout.append(Some(title), Some(&format!("win.view::{id}")));
+    }
     let all = gio::Menu::new();
     all.append_section(Some("Sort by"), &sort);
+    all.append_section(Some("Layout"), &layout);
     all
 }
 
@@ -425,6 +464,12 @@ fn web_address(url: &str) -> Option<String> {
     let uri = glib::Uri::parse(&full, glib::UriFlags::NONE).ok()?;
     let host = uri.host().is_some_and(|h| !h.is_empty());
     (clean && host && matches!(uri.scheme().as_str(), "http" | "https")).then_some(full)
+}
+
+/// The local day, short enough for a column.
+fn day(unix: i64) -> String {
+    let at = glib::DateTime::from_unix_local(unix).and_then(|d| d.format("%Y-%m-%d"));
+    at.map_or_else(|_| history::time_text(Some(unix)), Into::into)
 }
 
 /// In local time, as the recovery list shows it.
@@ -464,6 +509,9 @@ impl Library {
             selection: gtk::SingleSelection::new(Some(titles.clone())),
             filtered: RefCell::default(),
             titles,
+            inner: gtk::Paned::new(gtk::Orientation::Horizontal),
+            table: std::cell::OnceCell::new(),
+            syncing: Cell::default(),
             pictures: RefCell::default(),
             pages: gtk::Stack::new(),
             heading: label("", "heading"),
@@ -494,15 +542,28 @@ impl Library {
                 }
             });
         }
+        let table = table::build(&lib);
+        if !recovery {
+            let weak = lib.selection.downgrade();
+            table.connect_activate(move |view, i| {
+                if let Some(selection) = weak.upgrade() {
+                    selection.set_selected(i);
+                    let _ = view.activate_action("win.edit", None);
+                }
+            });
+        }
+        let _ = lib.table.set(table);
         let list = lib.list_pane(&rows);
         let detail = lib.detail_pane();
         // The list and the details share what a wider window gives. The sidebar stays.
-        let inner = columns(&list, &detail);
+        let inner = lib.inner.clone();
+        fill_columns(&inner, &list, &detail);
         inner.set_resize_start_child(true);
-        let outer = columns(&side, &inner);
-        let (first, second) = ui.columns.get();
+        let outer = gtk::Paned::new(gtk::Orientation::Horizontal);
+        fill_columns(&outer, &side, &inner);
+        outer.set_resize_start_child(false);
+        let first = ui.columns.get().0;
         outer.set_position(first);
-        inner.set_position(second);
         let weak = Rc::downgrade(ui);
         outer.connect_position_notify(move |p| {
             if let Some(ui) = weak.upgrade() {
@@ -511,10 +572,14 @@ impl Library {
         });
         let weak = Rc::downgrade(ui);
         inner.connect_position_notify(move |p| {
-            if let Some(ui) = weak.upgrade() {
+            let Some(ui) = weak.upgrade() else { return };
+            if p.orientation() == gtk::Orientation::Vertical {
+                ui.table_height.set(p.position());
+            } else {
                 ui.columns.set((ui.columns.get().0, p.position()));
             }
         });
+        inner.set_position(ui.columns.get().1);
         let page = gtk::Overlay::new();
         page.set_child(Some(&outer));
         page.add_overlay(&toast(&lib.status));
@@ -609,11 +674,16 @@ impl Library {
         bar.append(&self.count);
         bar.append(&menu_button(
             "view-sort-descending-symbolic",
-            "Sort by",
+            "Sort and layout",
             &sort_menu(),
         ));
         pane.append(&bar);
         self.pages.add_named(&scroll(rows), Some("rows"));
+        if let Some(table) = self.table.get() {
+            let across = scroll(table);
+            across.set_hscrollbar_policy(gtk::PolicyType::Automatic);
+            self.pages.add_named(&across, Some("table"));
+        }
         pane.append(&self.pages);
         pane
     }
@@ -638,7 +708,7 @@ impl Library {
     }
 
     /// The menu of the selected entry.
-    fn row_menu(&self) -> Option<gio::Menu> {
+    pub(super) fn row_menu(&self) -> Option<gio::Menu> {
         let row = self.row()?;
         Some(if self.recovery {
             sections(&[copy_menu(), menu(&[("History…", "history")])])
@@ -673,17 +743,11 @@ impl Library {
             sub.set_text(&line(second.map_or("", |s| s)));
             sub.set_visible(second.is_some());
         }
-        let on = [fields::is_favorite(&entry.tags), entry.has_otp, entry.has_passkey];
-        let mut mark = row.last_child().and_then(|m| m.first_child());
-        for on in on {
-            let Some(shown) = mark else { break };
-            shown.set_visible(on);
-            mark = shown.next_sibling();
-        }
+        set_marks(row, entry);
     }
 
     /// The picture that the database holds for an entry.
-    fn picture(&self, id: Option<&str>) -> Option<gdk::Texture> {
+    pub(super) fn picture(&self, id: Option<&str>) -> Option<gdk::Texture> {
         let id = id?;
         if let Some(known) = self.pictures.borrow().get(id) {
             return known.clone();
@@ -694,7 +758,111 @@ impl Library {
         picture
     }
 
+    /// The signs for what an entry is or has, all hidden until a row is bound.
+    pub(super) fn marks() -> gtk::Box {
+        let marks = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+        for (names, hint) in MARKS {
+            let mark = look::icon(names);
+            mark.add_css_class("mark");
+            mark.set_tooltip_text(Some(hint));
+            mark.set_visible(false);
+            marks.append(&mark);
+        }
+        marks
+    }
+
+    /// Fill one cell of the table.
+    pub(super) fn bind_cell(&self, at: usize, column: &str, cell: &gtk::Box) {
+        let rows = self.rows.borrow();
+        let Some(entry) = rows.get(at) else { return };
+        let line = |s: &str| s.replace(['\n', '\r'], " ");
+        let title = entry.title.as_deref().unwrap_or_default();
+        let text = match column {
+            "title" => {
+                if let Some(tile) = look::Tile::of(cell) {
+                    let picture = self.picture(entry.custom_icon_id.as_deref());
+                    tile.set(title, entry.icon_id, picture.as_ref());
+                }
+                set_marks(cell, entry);
+                line(if title.is_empty() { "Untitled" } else { title })
+            }
+            "username" => line(entry.user_name.as_deref().unwrap_or_default()),
+            "website" => line(entry.url.as_deref().unwrap_or_default()),
+            _ => entry.modified.map(day).unwrap_or_default(),
+        };
+        let mut next = cell.first_child();
+        while let Some(part) = next {
+            next = part.next_sibling();
+            if let Some(label) = part.downcast_ref::<gtk::Label>() {
+                label.set_text(&text);
+            }
+        }
+    }
+
+    /// Put list and details as the layout wants them.
+    fn lay_out(&self, view: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let (turn, position) = if view == "table" {
+            (gtk::Orientation::Vertical, ui.table_height.get())
+        } else {
+            (gtk::Orientation::Horizontal, ui.columns.get().1)
+        };
+        if self.inner.orientation() != turn {
+            self.inner.set_orientation(turn);
+            self.inner.set_position(position);
+        }
+    }
+
+    /// The arrow in the heading of the order in use.
+    fn mark_sort(&self, sort: &str, reversed: bool) {
+        let Some(table) = self.table.get() else { return };
+        let columns = table.columns();
+        let column = (0..columns.n_items())
+            .filter_map(|i| columns.item(i).and_downcast::<gtk::ColumnViewColumn>())
+            .find(|c| c.id().as_deref() == Some(sort));
+        self.syncing.set(true);
+        table.sort_by_column(column.as_ref(), table::order(sort, reversed));
+        self.syncing.set(false);
+    }
+
+    fn connect_headings(self: &Rc<Self>) {
+        let sorter = self.table.get().and_then(gtk::ColumnView::sorter);
+        let Some(sorter) = sorter.and_downcast::<gtk::ColumnViewSorter>() else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        sorter.connect_changed(move |sorter, _| {
+            let Some(lib) = weak.upgrade().filter(|lib| !lib.syncing.get()) else {
+                return;
+            };
+            let id = sorter.primary_sort_column().and_then(|c| c.id());
+            let Some(id) = settings::SORTS.iter().find(|s| Some(s.0) == id.as_deref()) else {
+                return;
+            };
+            let (sort, order) = (id.0, sorter.primary_sort_order());
+            let ui = lib.ui.clone();
+            // The list is filled again, which must wait until the table is done with this.
+            glib::idle_add_local_once(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.settings.borrow_mut().change(|s| {
+                        s.sort = sort;
+                        s.reversed = table::reversed(sort, order);
+                    });
+                    let win = ui.window.upgrade();
+                    let action = win
+                        .and_then(|w| w.lookup_action("sort-reverse"))
+                        .and_downcast::<gio::SimpleAction>();
+                    if let Some(action) = action {
+                        action.set_state(&ui.settings.borrow().reversed.to_variant());
+                    }
+                    ui.refresh_list();
+                }
+            });
+        });
+    }
+
     fn connect(self: &Rc<Self>) {
+        self.connect_headings();
         let weak = Rc::downgrade(self);
         self.sidebar.connect_row_selected(move |_, _| {
             if let Some(lib) = weak.upgrade() {
@@ -715,7 +883,7 @@ impl Library {
         // From the search into its results.
         let weak = Rc::downgrade(self);
         let into_list = move || {
-            let list = weak.upgrade().and_then(|lib| lib.pages.child_by_name("rows"));
+            let list = weak.upgrade().and_then(|lib| lib.pages.visible_child());
             if let Some(list) = list.and_then(|pane| pane.first_child()) {
                 focus_selected(&list);
             }
@@ -877,7 +1045,10 @@ impl Library {
     /// What to list. A search looks everywhere, or in the recycle bin while that is shown;
     /// without one a group shows its own entries.
     fn options(&self, searching: bool) -> SearchOptions {
-        let all = SearchOptions::default();
+        let all = SearchOptions {
+            include_protected: self.search_hidden(),
+            ..SearchOptions::default()
+        };
         match self.place() {
             Place::Bin(id) => SearchOptions {
                 group_id: Some(match self.reader.all.iter().find(|g| g.is_recycle_bin) {
@@ -911,6 +1082,10 @@ impl Library {
         }
     }
 
+    fn search_hidden(&self) -> bool {
+        (self.ui.upgrade()).is_some_and(|ui| ui.settings.borrow().search_hidden)
+    }
+
     pub(super) fn filter(self: &Rc<Self>) {
         let query = self.search.text().trim().to_owned();
         let searching = !query.is_empty();
@@ -924,7 +1099,10 @@ impl Library {
             rows.retain(|e| fields::is_favorite(&e.tags));
         }
         let title = |e: &EntrySummary| e.title.as_deref().unwrap_or_default().to_lowercase();
-        let sort = self.ui.upgrade().map_or("title", |ui| ui.settings.borrow().sort);
+        let (sort, reversed, view) = self.ui.upgrade().map_or(("title", false, "list"), |ui| {
+            let s = ui.settings.borrow();
+            (s.sort, s.reversed, s.view)
+        });
         // Another window may have changed the order: the menu shows the one in use.
         let win = self.ui.upgrade().and_then(|ui| ui.window.upgrade());
         if let Some(action) = win
@@ -949,6 +1127,20 @@ impl Library {
             "changed" => rows.sort_by_key(|e| std::cmp::Reverse(e.modified)),
             _ => {}
         }
+        if reversed {
+            // Entries without a value stay at the end.
+            let empty = |e: &EntrySummary| match sort {
+                "username" => e.user_name.as_deref().unwrap_or_default().is_empty(),
+                "website" => e.url.as_deref().unwrap_or_default().is_empty(),
+                _ => false,
+            };
+            let with = rows.iter().position(empty).unwrap_or(rows.len());
+            if let Some(part) = rows.get_mut(..with) {
+                part.reverse();
+            }
+        }
+        self.lay_out(view);
+        self.mark_sort(sort, reversed);
         let titles: Vec<_> = rows.iter().map(|e| e.title.clone().unwrap_or_default()).collect();
         self.count.set_text(&match rows.len() {
             1 => "1 entry".to_owned(),
@@ -958,7 +1150,8 @@ impl Library {
         if rows.is_empty() {
             self.explain(searching);
         } else {
-            self.pages.set_visible_child_name("rows");
+            let shown = if view == "table" { "table" } else { "rows" };
+            self.pages.set_visible_child_name(shown);
         }
         self.rows.replace(rows);
         let strings = titles.iter().map(String::as_str).collect::<Vec<_>>();
@@ -982,11 +1175,12 @@ impl Library {
     /// In place of an empty list: why it is empty, and what to do about it.
     fn explain(&self, searching: bool) {
         let (icon, title, text) = if searching {
-            (
-                "edit-find-symbolic",
-                "Nothing found",
-                "Try fewer or other words. Passwords are not searched.",
-            )
+            let text = if self.search_hidden() {
+                "Try fewer or other words."
+            } else {
+                "Try fewer or other words. Passwords are not searched."
+            };
+            ("edit-find-symbolic", "Nothing found", text)
         } else {
             match self.place() {
                 Place::Favorites => (
@@ -1021,6 +1215,12 @@ impl Library {
         let fill = !searching && matches!(self.place(), Place::All | Place::Group(_));
         if fill && !self.recovery {
             let new = action_button("New Entry", "win.new");
+            new.set_halign(gtk::Align::Center);
+            new.set_margin_top(8);
+            page.append(&new);
+        }
+        if !searching && self.place() == Place::Codes && !self.recovery {
+            let new = action_button("New Entry from a Code Link…", "win.new-code");
             new.set_halign(gtk::Align::Center);
             new.set_margin_top(8);
             page.append(&new);
@@ -1140,6 +1340,9 @@ impl Library {
             ("health", true),
             ("export-csv", true),
             ("sort", true),
+            ("sort-reverse", true),
+            ("view", true),
+            ("new-code", write),
         ] {
             set_enabled(&win, name, on);
         }
@@ -1456,11 +1659,13 @@ impl Library {
                 && let Some(text) = lib.read(&id, &field)
             {
                 value.set_text(&text);
+                value.set_attributes(Some(&look::password_attributes(&text)));
                 value.add_css_class("monospace");
                 lib.revealed.borrow_mut().push((b.downgrade(), Instant::now()));
             } else {
                 value.set_text(HIDDEN);
                 value.remove_css_class("monospace");
+                look::no_hyphens(&value);
             }
         });
         button
@@ -1703,15 +1908,10 @@ pub(super) fn focus_selected(list: &gtk::Widget) {
     let weak = list.downgrade();
     glib::idle_add_local_once(move || {
         let Some(list) = weak.upgrade() else { return };
-        let mut next = list.first_child();
-        while let Some(row) = next {
-            if row.state_flags().contains(gtk::StateFlags::SELECTED) {
-                row.grab_focus();
-                return;
-            }
-            next = row.next_sibling();
-        }
-        list.grab_focus();
+        match selected_row(&list) {
+            Some(row) => row.grab_focus(),
+            None => list.grab_focus(),
+        };
     });
 }
 
@@ -1721,15 +1921,12 @@ fn soon() -> i64 {
     glib::real_time() / 1_000_000 + i64::from(health::SOON_DAYS) * 86400
 }
 
-/// Two parts side by side with a divider that can be moved.
-fn columns(start: &impl IsA<gtk::Widget>, end: &impl IsA<gtk::Widget>) -> gtk::Paned {
-    gtk::Paned::builder()
-        .start_child(start)
-        .end_child(end)
-        .resize_start_child(false)
-        .shrink_start_child(false)
-        .shrink_end_child(false)
-        .build()
+/// Two parts with a divider that can be moved.
+fn fill_columns(paned: &gtk::Paned, start: &impl IsA<gtk::Widget>, end: &impl IsA<gtk::Widget>) {
+    paned.set_start_child(Some(start));
+    paned.set_end_child(Some(end));
+    paned.set_shrink_start_child(false);
+    paned.set_shrink_end_child(false);
 }
 
 /// Fill the sidebar: the lists, the recycle bin, the groups and the tags. Returns what the
@@ -1874,6 +2071,92 @@ mod tests {
             next = w.next_sibling();
         }
         None
+    }
+
+    /// The table and its headings, searching in hidden fields, the list to reopen, the
+    /// backups to keep and locking when minimized.
+    fn exercise_views(app: &gtk::Application) -> Result<(), &'static str> {
+        let scratch = crate::saving::tests::Scratch::new()?;
+        let ui = Desktop::with_root(app, Some(fixture(FAST)), scratch.root.clone(), None);
+        let win = ui.window.upgrade().ok_or("window missing")?;
+        let act = |name: &str, value: Option<glib::Variant>| {
+            gtk::prelude::WidgetExt::activate_action(&win, &format!("win.{name}"), value.as_ref())
+                .map_err(|_| "action missing")
+        };
+        super::super::passgen::tests::unlock(&ui)?;
+        let lib = ui.library.borrow().clone().ok_or("unlock failed")?;
+        let table = lib.table.get().ok_or("no table")?;
+        assert!(lib.pages.visible_child_name().as_deref() == Some("rows"));
+        let selected = lib.row().map(|r| r.id);
+        act("view", Some("table".to_variant()))?;
+        assert!(lib.pages.visible_child_name().as_deref() == Some("table"));
+        assert!(lib.inner.orientation() == gtk::Orientation::Vertical);
+        assert!(lib.row().map(|r| r.id) == selected);
+        assert!(table.columns().n_items() == 4);
+        let titles = || -> Vec<String> {
+            let rows = lib.rows.borrow();
+            rows.iter()
+                .map(|r| r.title.clone().unwrap_or_default().to_lowercase())
+                .collect()
+        };
+        let forward = titles();
+        act("sort-reverse", None)?;
+        assert!(ui.settings.borrow().reversed);
+        assert!(titles().iter().eq(forward.iter().rev()));
+        // A heading chooses the order, and pressing it again turns it around.
+        let column = |at: u32| table.columns().item(at).and_downcast::<gtk::ColumnViewColumn>();
+        table.sort_by_column(column(1).as_ref(), gtk::SortType::Ascending);
+        until(|| ui.settings.borrow().sort == "username");
+        assert!(!ui.settings.borrow().reversed);
+        table.sort_by_column(column(3).as_ref(), gtk::SortType::Ascending);
+        until(|| ui.settings.borrow().sort == "changed");
+        assert!(ui.settings.borrow().reversed);
+        act("view", Some("list".to_variant()))?;
+        assert!(lib.inner.orientation() == gtk::Orientation::Horizontal);
+
+        // Passwords are searched only when that is chosen.
+        lib.search.set_text("hunter2");
+        lib.filter();
+        assert!(lib.rows.borrow().is_empty());
+        ui.settings.borrow_mut().change(|s| s.search_hidden = true);
+        lib.filter();
+        assert!(!lib.rows.borrow().is_empty());
+        lib.search.set_text("");
+
+        ui.preferences();
+        let dialog = ui.dialogs.borrow().last().cloned().ok_or("no preferences")?;
+        let spins = std::cell::RefCell::new(Vec::new());
+        find::<gtk::SpinButton>(dialog.upcast_ref(), &|s| {
+            spins.borrow_mut().push(s.clone());
+            false
+        });
+        let [idle, clipboard, backups] =
+            <[gtk::SpinButton; 3]>::try_from(spins.into_inner()).map_err(|_| "three numbers")?;
+        idle.set_value(7.);
+        clipboard.set_value(45.);
+        backups.set_value(0.);
+        {
+            let s = ui.settings.borrow();
+            assert!(s.idle == Some(7) && s.clipboard == 45 && s.backups == 1);
+        }
+        backups.set_value(10.);
+        ui.close_dialog(&dialog);
+
+        ui.settings.borrow_mut().change(|s| s.at_start = "reopen");
+        ui.record_open(None);
+        assert!(ui.settings.borrow().reopen.contains(&fixture(FAST)));
+        // The last window keeps its database for the next start.
+        ui.record_open(Some(&ui));
+        assert!(!ui.settings.borrow().reopen.is_empty());
+
+        ui.settings.borrow_mut().change(|s| s.lock_on_minimize = false);
+        ui.minimized();
+        assert!(ui.library.borrow().is_some());
+        ui.settings.borrow_mut().change(|s| s.lock_on_minimize = true);
+        ui.minimized();
+        assert!(ui.library.borrow().is_none() && lib.reader.vault.is_locked());
+        win.close();
+        Ok(())
     }
 
     fn exercise_editors(app: &gtk::Application) -> Result<(), &'static str> {
@@ -2182,6 +2465,7 @@ mod tests {
         super::super::actions::tests::exercise(&app)?;
         exercise_editors(&app)?;
         exercise_actions(&app)?;
+        exercise_views(&app)?;
         let scratch = crate::saving::tests::Scratch::new()?;
         let ui = Desktop::with_root(&app, Some(fixture(FAST)), scratch.root.clone(), None);
         let win = ui.window.upgrade().ok_or("window missing")?;

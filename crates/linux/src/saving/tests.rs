@@ -1089,3 +1089,33 @@ fn a_login_updated_from_the_browser_keeps_what_changed_elsewhere() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn an_icon_chosen_here_keeps_what_changed_elsewhere() -> Result<()> {
+    let s = Scratch::new()?;
+    let r = read(&s.db)?;
+    let id = first(&r)?;
+    let icon = |n| {
+        vec![EntryEdit::SetIcon {
+            icon_id: Some(n),
+            custom_icon_id: None,
+        }]
+    };
+    let chosen =
+        |r: &Reader| -> Result<Option<u32>> { Ok(r.vault.entry(id.clone()).map_err(|_| FAILED)?.icon_id) };
+    elsewhere(
+        &s,
+        &r,
+        Change::Fields(Target::Entry(id.clone()), vec![set("Notes", "theirs")]),
+    )?;
+    let r = commit(s.write(&r, Change::Edit(id.clone(), icon(7)))?)?.reader;
+    assert!(chosen(&r)? == Some(7) && chosen(&read(&s.db)?)? == Some(7));
+    assert!(*value(&r, &id, "Notes")? == b"theirs");
+    // Both sides choose: ours is current, theirs is in the history.
+    elsewhere(&s, &r, Change::Edit(id.clone(), icon(9)))?;
+    let r = commit(s.write(&r, Change::Edit(id.clone(), icon(11)))?)?.reader;
+    assert!(chosen(&r)? == Some(11));
+    let versions = r.vault.entry_history(id.clone()).map_err(|_| FAILED)?;
+    assert!(versions.iter().any(|v| v.entry.icon_id == Some(9)));
+    Ok(())
+}
