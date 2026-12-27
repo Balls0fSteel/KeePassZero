@@ -2,6 +2,7 @@
 //! here, so the rules can be tested without a desktop. A protected value never enters a row: the
 //! window reads it when the user asks to see it.
 use super::{attachments, fields};
+use kpz_ffi::desktop::looks::{CharKind, char_kind};
 use kpz_ffi::{EntryDetail, FieldInfo};
 
 /// Shown in place of a value that is hidden. The length says nothing about the value.
@@ -23,6 +24,10 @@ pub enum Kind {
     Fact,
     /// How many earlier versions there are.
     Versions,
+    /// The tags, drawn as chips.
+    Tags,
+    /// When the entry was changed or made: the small print below.
+    Stamp,
 }
 
 /// One row of the details list (a long value takes several lines).
@@ -38,8 +43,60 @@ pub struct Row {
     pub warn: bool,
 }
 
-/// The rows: user name, password, one-time code, website, the custom fields in file order, then
-/// the rest. The title and the group are in the head above the list. Empty fields are left out,
+impl Row {
+    /// Which card the row stands on: the sign-in first, the rest after it. `None`: on none.
+    pub fn card(&self) -> Option<u8> {
+        match self.kind {
+            Kind::Stamp => None,
+            Kind::Code => Some(0),
+            _ if matches!(self.field.as_deref(), Some("UserName" | "Password" | "URL")) => Some(0),
+            _ => Some(1),
+        }
+    }
+}
+
+/// The runs of one kind of character in a shown value, as UTF-16, so that no copy of it is made.
+pub fn kinds(units: &[u16]) -> impl Iterator<Item = (CharKind, std::ops::Range<usize>)> + '_ {
+    let mut chars = char::decode_utf16(units.iter().copied())
+        .map(|c| c.map_or((CharKind::Symbol, 1), |c| (char_kind(c), c.len_utf16())))
+        .peekable();
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        let (kind, length) = chars.next()?;
+        let mut end = start + length;
+        while let Some((_, length)) = chars.next_if(|(next, _)| *next == kind) {
+            end += length;
+        }
+        let run = start..end;
+        start = end;
+        Some((kind, run))
+    })
+}
+
+/// Tags, as their row writes them, in lines that fit `room`. `width` is that of one chip with
+/// the gap after it; a tag wider than the room has a line of its own.
+pub fn chip_lines(tags: &str, room: i32, width: impl Fn(&str) -> i32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut used = 0;
+    for tag in tags.split("; ") {
+        let wide = width(tag);
+        match lines.last_mut() {
+            Some(line) if used + wide <= room => {
+                line.push_str("; ");
+                line.push_str(tag);
+                used += wide;
+            }
+            _ => {
+                lines.push(tag.to_owned());
+                used = wide;
+            }
+        }
+    }
+    lines
+}
+
+/// The rows: user name, password, one-time code, website, then the notes, the custom fields in
+/// file order and the rest. The title and the group are in the head above the list. Empty fields are left out,
 /// and so are the ones that hold a one-time code or a passkey. `date` writes a time.
 pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<Row> {
     let mut rows = Vec::new();
@@ -66,6 +123,7 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
         });
     }
     rows.extend(find("URL").map(|f| of_field("Website", f, Kind::Site)));
+    rows.extend(find("Notes").map(|f| of_field("Notes", f, Kind::Notes)));
     rows.extend(
         entry
             .fields
@@ -77,7 +135,6 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
             })
             .map(|f| of_field(&f.name, f, Kind::Text)),
     );
-    rows.extend(find("Notes").map(|f| of_field("Notes", f, Kind::Notes)));
     let mut fact = |label: &str, value: String, kind: Kind, warn: bool| {
         rows.push(Row {
             label: label.to_owned(),
@@ -89,16 +146,6 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
     };
     for (i, file) in entry.attachments.iter().enumerate() {
         fact("File", attachments::describe(file), Kind::File(i), file.damaged);
-    }
-    // Favorites are a list and a star, not a tag to read again.
-    let tags: Vec<String> = entry
-        .tags
-        .iter()
-        .filter(|t| !fields::is_favorite(std::slice::from_ref(t)))
-        .cloned()
-        .collect();
-    if !tags.is_empty() {
-        fact("Tags", fields::tags_text(&tags), Kind::Fact, false);
     }
     if entry.has_passkey {
         fact(
@@ -117,11 +164,15 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
             over,
         );
     }
-    if let Some(at) = entry.modified {
-        fact("Changed", date(at), Kind::Fact, false);
-    }
-    if let Some(at) = entry.created {
-        fact("Created", date(at), Kind::Fact, false);
+    // Favorites are a list and a star, not a tag to read again.
+    let tags: Vec<String> = entry
+        .tags
+        .iter()
+        .filter(|t| !fields::is_favorite(std::slice::from_ref(t)))
+        .cloned()
+        .collect();
+    if !tags.is_empty() {
+        fact("Tags", fields::tags_text(&tags), Kind::Tags, false);
     }
     if entry.history_count > 0 {
         fact(
@@ -130,6 +181,12 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
             Kind::Versions,
             false,
         );
+    }
+    if let Some(at) = entry.modified {
+        fact("Changed", date(at), Kind::Stamp, false);
+    }
+    if let Some(at) = entry.created {
+        fact("Created", date(at), Kind::Stamp, false);
     }
     rows
 }
@@ -259,9 +316,9 @@ mod tests {
                 (Kind::Site, false),
                 (Kind::File(0), false),
                 (Kind::Fact, true),
-                (Kind::Fact, false),
-                (Kind::Fact, false),
                 (Kind::Versions, false),
+                (Kind::Stamp, false),
+                (Kind::Stamp, false),
             ]
         );
     }
@@ -288,16 +345,50 @@ mod tests {
             [
                 "Password=?",
                 "One-time code=?",
+                "Notes=n1\nn2",
                 "Pin=?",
                 "Plan=p",
-                "Notes=n1\nn2",
-                "Tags=a; b",
                 "Expires=100",
+                "Tags=a; b",
                 "Changed=2",
                 "Created=1"
             ]
         );
         assert!(shown(100).contains(&"Expired=100".to_owned()));
+    }
+
+    #[test]
+    fn the_sign_in_is_on_the_first_card_and_the_dates_on_none() {
+        let e = entry(vec![
+            field("UserName", false, Some("u")),
+            field("Password", true, Some("x")),
+            field("Plan", false, Some("p")),
+            field("URL", false, Some("example.com")),
+        ]);
+        let cards: Vec<_> = rows(&e, 0, |t| t.to_string()).iter().map(Row::card).collect();
+        let (first, more) = (Some(0), Some(1));
+        assert_eq!(cards, [first, first, first, first, more, more, more, None, None]);
+    }
+
+    #[test]
+    fn runs_of_a_shown_value_are_those_of_its_text() {
+        let text = "ab12-\u{e9}x \u{663}!?\u{1f600}\u{1f600}z";
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let found: Vec<_> = kinds(&units)
+            .map(|(kind, run)| (kind, String::from_utf16_lossy(units.get(run).unwrap_or_default())))
+            .collect();
+        let wanted: Vec<_> = kpz_ffi::desktop::looks::runs(text)
+            .map(|(kind, run)| (kind, text[run].to_owned()))
+            .collect();
+        assert_eq!(found, wanted);
+    }
+
+    #[test]
+    fn chips_break_into_lines() {
+        let wide = |t: &str| t.len() as i32 * 10;
+        assert_eq!(chip_lines("ab; cd; ef", 40, wide), ["ab; cd", "ef"]);
+        assert_eq!(chip_lines("abcdefgh; a", 40, wide), ["abcdefgh", "a"]);
+        assert_eq!(chip_lines("a", 0, wide), ["a"]);
     }
 
     #[test]

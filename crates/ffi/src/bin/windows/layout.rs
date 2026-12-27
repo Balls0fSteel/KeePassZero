@@ -15,6 +15,8 @@ const FOOT: i32 = 32;
 const FORM_FOOT: i32 = 60;
 /// A button that only has a sign.
 const SIGN: i32 = 32;
+/// The heads of the table's columns.
+const HEADS: i32 = 28;
 
 impl Window {
     pub(super) fn create() -> Option<Self> {
@@ -32,7 +34,6 @@ impl Window {
             };
             // Every window shares the class: the second registration is refused, harmlessly.
             RegisterClassW(&wc);
-            let scale = theme::dpi();
             let root = CreateWindowExW(
                 0,
                 class,
@@ -50,6 +51,18 @@ impl Window {
             if root.is_null() {
                 return None;
             }
+            // The display the window came up on may have another scale than the system's.
+            theme::use_scale(GetDpiForWindow(root) as i32);
+            let scale = theme::dpi();
+            SetWindowPos(
+                root,
+                null_mut(),
+                0,
+                0,
+                px(1120),
+                px(740),
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
             theme::dress_frame(root, theme::look().chrome);
             localtime::register_date_box();
             let body = theme::font(Face::Body);
@@ -97,15 +110,14 @@ impl Window {
                     c
                 }};
             }
+            // The lists of the window have a thin scroll bar of their own (see `scroll`).
             macro_rules! list {
                 ($id:expr, $draw:expr) => {
                     child(
                         w!("LISTBOX"),
                         $id,
                         "",
-                        WS_TABSTOP
-                            | WS_VSCROLL
-                            | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | $draw) as u32,
+                        WS_TABSTOP | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | $draw) as u32,
                     )
                 };
             }
@@ -189,6 +201,10 @@ impl Window {
             let entry_label = part!(Part::Place, "", true);
             let entry_count = part!(Part::Count, "", true);
             let sort = button!(SORT_MENU, "Sort order", Sign, Some(theme::SORT), true);
+            let columns = std::array::from_fn(|i| {
+                let name = listing::COLUMNS.get(i).copied().unwrap_or("");
+                button!(COLUMN + i, name, Kind::Column, None, true)
+            });
             let entries = list!(ENTRY, LBS_OWNERDRAWFIXED);
             let tile = part!(Part::Tile, "", true);
             let detail_label = part!(Part::Title, "", true);
@@ -225,6 +241,11 @@ impl Window {
             let expires = child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP | DTS_SHOWNONE);
             let cf_label = label!("Custom fields", Face::Body, Tone::Quiet);
             let cf_list = list!(CF_LIST, LBS_OWNERDRAWFIXED);
+            SetWindowLongPtrW(
+                cf_list.0,
+                GWL_STYLE,
+                GetWindowLongPtrW(cf_list.0, GWL_STYLE) | WS_VSCROLL as isize,
+            );
             theme::style_box(cf_list.0);
             let cf_add = button!(CF_ADD, "Add…", Flat, Some(theme::ADD), false);
             let cf_edit = button!(CF_EDIT, "Edit…", Flat, None, false);
@@ -282,6 +303,7 @@ impl Window {
                 group_more,
                 entry_count,
                 sort,
+                columns,
                 tile,
                 group_path,
                 restore,
@@ -439,6 +461,8 @@ impl Window {
             window.fill_recent();
             fit_to_screen(root);
             window.layout();
+            // Where the keyboard is shows once it is used (see `theme::follow_cues`).
+            SendMessageW(root, WM_CHANGEUISTATE, UIS_INITIALIZE as usize, 0);
             HELD.with_borrow_mut(|open| open.add(super::key(root)));
             VIEWS.with_borrow_mut(|v| v.push((root, panes)));
             Some(window)
@@ -620,7 +644,10 @@ impl Window {
             self.details,
             self.sort,
             self.more,
-        ] {
+        ]
+        .into_iter()
+        .chain(self.columns)
+        {
             c.enable(!writing);
         }
         self.expires.enable(!writing && !self.expiry_blocked);
@@ -755,8 +782,17 @@ impl Window {
     }
 
     fn browse_page(&self, w: i32, h: i32) -> Vec<Placed> {
-        let side = (w * 22 / 100).clamp(184, 240);
-        let middle = (w * 33 / 100).clamp(252, 380);
+        let side = (w * 22 / 100).clamp(188, 240);
+        // The table takes the room of the list and part of that of the details, where there is
+        // enough; else the entries stay a list.
+        let wide_table = w - side - (w * 30 / 100).clamp(300, 420);
+        let table = settings::current().table && wide_table >= listing::TABLE_MIN;
+        let middle = if table {
+            wide_table
+        } else {
+            (w * 33 / 100).clamp(252, 380)
+        };
+        self.table_mode(table);
         let b = side + middle;
         let foot = h - FOOT;
         self.panes.edges.set(Edges {
@@ -792,14 +828,19 @@ impl Window {
             at(self.entry_label, side + 16, BAR + 10, middle - 16 - 100, 24),
             at(self.entry_count, b - 100, BAR + 10, 56, 24),
             at(self.sort, b - 8 - SIGN, BAR + 6, SIGN, SIGN),
-            at(
-                self.entries,
-                side + 1,
-                BAR + STRIP,
-                middle - 1,
-                foot - BAR - STRIP,
-            ),
         ]);
+        let mut list_top = BAR + STRIP;
+        if table {
+            for (i, (x, wide)) in listing::columns(middle - 1 - 12).into_iter().enumerate() {
+                // Over the words of the cells: the titles start after their tiles.
+                let lead = if i == 0 { 32 } else { 4 };
+                if let Some(column) = self.columns.get(i) {
+                    p.push(at(*column, side + 7 + x + lead, list_top - 4, wide - lead, HEADS));
+                }
+            }
+            list_top += HEADS;
+        }
+        p.push(at(self.entries, side + 1, list_top, middle - 1, foot - list_top));
         let wide = w - b;
         let top = match self.head.get() {
             Head::None => BAR,
@@ -838,6 +879,36 @@ impl Window {
             p.push(at(self.hw_cancel, w - 164, foot + 3, 152, FOOT - 6));
         }
         p
+    }
+
+    /// Rows or a list, and which column the table is sorted by.
+    fn table_mode(&self, table: bool) {
+        let height = px(if table { panes::ROW } else { panes::ENTRY });
+        let changed = self.panes.table.replace(table) != table;
+        if changed || self.entries.message(LB_GETITEMHEIGHT, 0, 0) != height as isize {
+            self.entries
+                .message(LB_SETITEMHEIGHT, 0, height.min(255) as isize);
+        }
+        let settings = settings::current();
+        for ((column, sort), name) in self.columns.into_iter().zip(Sort::ALL).zip(listing::COLUMNS) {
+            let sorted = table && settings.sort == sort;
+            // The date starts with the newest; the others with the first letter.
+            let up = settings.sort_reversed == (sort == Sort::Changed);
+            let text = match (sorted, up) {
+                (false, _) => name.to_owned(),
+                (true, true) => format!("{name}, sorted ascending"),
+                (true, false) => format!("{name}, sorted descending"),
+            };
+            if column.input().as_deref() != Some(&text) {
+                column.set(&text);
+            }
+            let arrow = match (sorted, up) {
+                (false, _) => '\0',
+                (true, true) => theme::UP,
+                (true, false) => theme::DOWN,
+            };
+            theme::set_glyph(column.0, arrow, false);
+        }
     }
 
     fn edit_page(&self, w: i32, h: i32) -> Vec<Placed> {

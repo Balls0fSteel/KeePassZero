@@ -6,9 +6,10 @@ use super::{
     control::{Control, Quiet},
     details::{self, Kind},
     draw::{self, Buffer, Mark, Picture, centred, fill, icon, inset, line, rect, round, rule},
-    fields, glyphs, session,
+    fields, glyphs, listing, localtime, scroll, session,
     theme::{self, Face, look, px},
 };
+use kpz_ffi::desktop::looks::CharKind;
 use kpz_ffi::{EntrySummary, GroupInfo};
 use std::{
     cell::{Cell, RefCell},
@@ -106,9 +107,28 @@ const LABEL: i32 = 17;
 const VALUE: i32 = 20;
 const BIG_VALUE: i32 = 34;
 const BELOW: i32 = 9;
+const CHIPS: i32 = 28;
 /// The square of a sign beside a value.
 const SIGN: i32 = 30;
-const SIDE: i32 = 20;
+/// The sides of the cards in the list (the left one under the tile of the head), the room inside
+/// them, and the space above each.
+const CARD_LEFT: i32 = 19;
+const CARD_RIGHT: i32 = 12;
+const PAD: i32 = 14;
+const GAP: i32 = 10;
+/// A line of the small print under the cards.
+const STAMP: i32 = 19;
+
+/// The space above the card a row starts, and below the card it ends, in 96ths.
+fn edges(rows: &[details::Row], at: usize) -> (bool, bool) {
+    let card = rows.get(at).and_then(details::Row::card);
+    let before = at.checked_sub(1).and_then(|i| rows.get(i));
+    let after = rows.get(at + 1);
+    (
+        before.is_none_or(|r| r.card() != card),
+        after.is_none_or(|r| r.card() != card),
+    )
+}
 
 impl DetailList {
     pub fn new(list: Control, acts: Acts) -> Self {
@@ -163,7 +183,7 @@ impl DetailList {
             Kind::Site => vec![(a.copy, theme::COPY)],
             Kind::File(_) => vec![(a.save, theme::SAVE)],
             Kind::Versions => vec![(a.history, theme::HISTORY)],
-            Kind::Fact => Vec::new(),
+            Kind::Fact | Kind::Tags | Kind::Stamp => Vec::new(),
         }
     }
 
@@ -181,8 +201,8 @@ impl DetailList {
         // below, with the font it had.
         unsafe {
             let mut area = RECT::default();
-            GetWindowRect(self.list.0, &mut area);
-            let whole = area.right - area.left - GetSystemMetrics(SM_CXVSCROLL) - px(SIDE + 8);
+            GetClientRect(self.list.0, &mut area);
+            let whole = area.right - px(CARD_LEFT + CARD_RIGHT + PAD + 6);
             let dc = GetDC(self.list.0);
             let old = SelectObject(dc, theme::font(Face::Body) as HGDIOBJ);
             for (i, row) in rows.iter().enumerate() {
@@ -233,13 +253,29 @@ impl DetailList {
                     });
                 };
                 let mut added = 0;
+                let chips;
+                let value = if row.kind == Kind::Tags {
+                    let chip = |tag: &str| {
+                        let tag: Vec<u16> = tag.encode_utf16().collect();
+                        draw::measure(&tag, Face::Small, None, DT_NOPREFIX).cx + px(20 + 6)
+                    };
+                    chips = details::chip_lines(value, whole - px(PAD - 6), chip).join("\n");
+                    chips.as_str()
+                } else {
+                    value
+                };
                 for text in value.lines() {
                     let units: Zeroizing<Vec<u16>> = Zeroizing::new(
                         text.encode_utf16()
                             .map(|c| if c < 0x20 { 0x20 } else { c })
                             .collect(),
                     );
-                    for piece in details::wrap(&units, !mono, fit) {
+                    let pieces = if row.kind == Kind::Tags {
+                        vec![units.as_slice()]
+                    } else {
+                        details::wrap(&units, !mono, fit)
+                    };
+                    for piece in pieces {
                         if added < VALUE_LINES {
                             add(piece);
                             added += 1;
@@ -255,11 +291,26 @@ impl DetailList {
                 if let Some(line) = lines.last_mut() {
                     line.last = true;
                 }
-                let value = if row.kind == Kind::Code { BIG_VALUE } else { VALUE };
+                let value = match row.kind {
+                    Kind::Code => BIG_VALUE,
+                    Kind::Tags => CHIPS,
+                    _ => VALUE,
+                };
+                let (starts, ends) = edges(&rows, i);
                 for line in lines.get(start..).unwrap_or(&[]) {
-                    let above = if line.first { LABEL_TOP + LABEL } else { 0 };
-                    let below = if line.last { BELOW } else { 0 };
-                    heights.push(px(above + value + below));
+                    let gap = if line.first && starts { GAP } else { 0 };
+                    let below = if line.last && ends && i + 1 == rows.len() {
+                        GAP
+                    } else {
+                        0
+                    };
+                    heights.push(px(if row.kind == Kind::Stamp {
+                        gap + STAMP + below
+                    } else {
+                        let above = if line.first { LABEL_TOP + LABEL } else { 0 };
+                        let foot = if line.last { BELOW } else { 0 };
+                        gap + above + value + foot + below
+                    }));
                 }
             }
             SelectObject(dc, old);
@@ -356,12 +407,12 @@ impl DetailList {
         self.lines.borrow_mut().clear();
     }
 
-    /// The square of sign number `n` in a line that is at `r`.
-    fn sign_at(r: &RECT, n: usize) -> RECT {
+    /// The square of sign number `n` in the first line of a row, whose card starts at `top`.
+    fn sign_at(r: &RECT, top: i32, n: usize) -> RECT {
         let side = px(SIGN);
-        let middle = r.top + px((LABEL_TOP + LABEL + VALUE + BELOW) / 2);
+        let middle = top + px((LABEL_TOP + LABEL + VALUE + BELOW) / 2);
         rect(
-            r.right - px(10) - side * (n as i32 + 1),
+            r.right - px(CARD_RIGHT + 6) - side * (n as i32 + 1),
             middle - side / 2,
             side,
             side,
@@ -378,9 +429,10 @@ impl DetailList {
         let mut r = RECT::default();
         self.list.message(LB_GETITEMRECT, line, (&raw mut r) as isize);
         let signs = self.acts(rows.get(at.row)?).len();
+        let top = r.top + if edges(&rows, at.row).0 { px(GAP) } else { 0 };
         (0..signs)
             .find(|n| {
-                let s = Self::sign_at(&r, *n);
+                let s = Self::sign_at(&r, top, *n);
                 x >= s.left && x < s.right && y >= s.top && y < s.bottom
             })
             .map(|n| (line, n))
@@ -434,12 +486,45 @@ impl DetailList {
         let hot = theme::hovered(self.list.0)
             .and_then(|i| lines.get(i))
             .is_some_and(|l| l.row == at.row);
+        let (starts, ends) = edges(&rows, at.row);
+        let carded = row.card().is_some();
+        // The line without the space above its card and, at the very end, below it.
+        let mut body = r;
+        if at.first && starts {
+            body.top += px(GAP);
+        }
+        if at.last && at.row + 1 == rows.len() {
+            body.bottom -= px(GAP);
+        }
+        let mut card = RECT {
+            left: r.left + px(CARD_LEFT),
+            right: r.right - px(CARD_RIGHT),
+            ..body
+        };
+        // Beyond the edge of this line where the card goes on, so the corners are only at its ends.
+        if !(at.first && starts) {
+            card.top -= px(20);
+        }
+        if !(at.last && ends) {
+            card.bottom += px(20);
+        }
+        if carded {
+            let edge = look.contrast.then_some((look.line, px(1).max(1)));
+            round(dc, &card, px(8), Some(look.card), edge);
+        }
         if chosen {
-            let mut back = inset(&r, px(8), 0);
-            // Beyond the edge of this line where the row goes on, so the corners are only at its ends.
-            back.top += if at.first { px(2) } else { -px(12) };
-            back.bottom += if at.last { -px(2) } else { px(12) };
+            let mut back = inset(&card, px(4), 0);
+            back.top = body.top + if at.first { px(3) } else { -px(12) };
+            back.bottom = body.bottom + if at.last { -px(3) } else { px(12) };
             round(dc, &back, px(6), Some(look.chosen), None);
+            if theme::focus_shown(self.list.0) {
+                let color = if look.contrast {
+                    look.on_chosen
+                } else {
+                    look.accent
+                };
+                round(dc, &back, px(6), None, Some((color, px(2).max(1))));
+            }
         }
         let (ink, soft) = if chosen {
             (
@@ -451,32 +536,51 @@ impl DetailList {
         };
         let text = self.text(item.itemID as usize);
         let mut value: &[u16] = &text;
-        let mut top = r.top;
+        let mut top = body.top;
+        let left = r.left + px(CARD_LEFT + PAD);
+        let right = r.right - px(CARD_RIGHT + 6);
         if at.first {
-            let label = rect(
-                r.left + px(SIDE),
-                r.top + px(LABEL_TOP),
-                r.right - r.left - px(SIDE),
-                px(LABEL),
+            value = text.get(row.label.encode_utf16().count() + 2..).unwrap_or(&[]);
+        }
+        if row.kind == Kind::Stamp {
+            let words = rect(left, body.top, right - left, px(STAMP));
+            let mut after = words;
+            if at.first {
+                line(dc, &row.label, &words, Face::Small, soft, 0);
+                let label: Vec<u16> = row.label.encode_utf16().collect();
+                after.left += draw::measure(&label, Face::Small, None, DT_NOPREFIX).cx + px(6);
+            }
+            draw::units(
+                dc,
+                value,
+                &after,
+                Face::Small,
+                soft,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
+            scroll::paint(self.list.0, dc);
+            return Some(());
+        }
+        if at.first {
+            let label = rect(left, body.top + px(LABEL_TOP), right - left, px(LABEL));
             let color = if row.warn { look.danger } else { soft };
             line(dc, &row.label, &label, Face::Small, color, 0);
-            value = text.get(row.label.encode_utf16().count() + 2..).unwrap_or(&[]);
             top = label.bottom;
         }
         let big = row.kind == Kind::Code;
-        let words = rect(
-            r.left + px(SIDE),
-            top,
-            r.right - r.left - px(SIDE + 8),
-            px(if big { BIG_VALUE } else { VALUE }),
-        );
+        let tall = match row.kind {
+            Kind::Code => BIG_VALUE,
+            Kind::Tags => CHIPS,
+            _ => VALUE,
+        };
+        let words = rect(left, top, right - left, px(tall));
         let running = self
             .code
             .try_borrow()
             .ok()
             .filter(|c| big && c.as_ref().is_some_and(|c| c.period != 0));
-        let face = match (running.is_some(), self.is_shown(row)) {
+        let shown = self.is_shown(row);
+        let face = match (running.is_some(), shown) {
             (true, _) => Face::Digits,
             (_, true) => Face::Mono,
             _ => Face::Body,
@@ -485,14 +589,20 @@ impl DetailList {
             Kind::Code if running.is_some() && !chosen => look.accent,
             _ => ink,
         };
-        draw::units(
-            dc,
-            value,
-            &words,
-            face,
-            ink,
-            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP,
-        );
+        if row.kind == Kind::Tags {
+            chips(dc, value, &words, chosen);
+        } else if shown && !look.contrast {
+            coloured(dc, value, &words, ink);
+        } else {
+            draw::units(
+                dc,
+                value,
+                &words,
+                face,
+                ink,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP,
+            );
+        }
         if let Some(code) = running.as_ref().and_then(|c| c.as_ref()) {
             let after = draw::measure(value, face, None, DT_NOPREFIX).cx + px(16);
             let ring = centred(
@@ -513,15 +623,15 @@ impl DetailList {
         }
         if at.first {
             for (n, (_, sign)) in self.acts(row).into_iter().enumerate() {
-                let place = Self::sign_at(&r, n);
+                let place = Self::sign_at(&r, body.top, n);
                 let over = self.over.get() == Some((item.itemID as usize, n));
                 if over {
                     let down = self.pressed.get() == self.over.get();
-                    let area = if down { look.button_down } else { look.hover };
+                    let area = if down { look.button_down } else { look.chosen_idle };
                     round(dc, &place, px(5), Some(area), None);
                 }
                 let color = match (over, hot || chosen) {
-                    (true, _) if look.contrast && chosen => look.on_chosen,
+                    _ if look.contrast && chosen => look.on_chosen,
                     (true, _) => look.accent,
                     (_, true) => ink,
                     _ => soft,
@@ -529,16 +639,17 @@ impl DetailList {
                 icon(dc, sign, &place, Face::Icon, color);
             }
         }
-        if at.last && !chosen && at.row + 1 < rows.len() {
+        if at.last && !ends && !chosen {
             rule(
                 dc,
-                r.left + px(SIDE),
+                left,
                 r.bottom - px(1).max(1),
-                r.right - r.left - 2 * px(SIDE),
+                r.right - px(CARD_RIGHT + PAD) - left,
                 false,
                 look.line,
             );
         }
+        scroll::paint(self.list.0, dc);
         Some(())
     }
 
@@ -552,6 +663,58 @@ impl DetailList {
     }
 }
 
+/// A shown value in the mono face, its digits and symbols each in a colour of their own.
+fn coloured(dc: HDC, value: &[u16], r: &RECT, ink: u32) {
+    let look = look();
+    let mut at = *r;
+    for (kind, run) in details::kinds(value) {
+        let Some(run) = value.get(run) else { break };
+        let color = match kind {
+            CharKind::Letter => ink,
+            CharKind::Digit => look.digit,
+            CharKind::Symbol => look.symbol,
+        };
+        draw::units(
+            dc,
+            run,
+            &at,
+            Face::Mono,
+            color,
+            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP,
+        );
+        at.left += draw::measure(run, Face::Mono, None, DT_NOPREFIX).cx;
+    }
+}
+
+/// The tags of one line, "a; b", each on a chip.
+fn chips(dc: HDC, tags: &[u16], r: &RECT, chosen: bool) {
+    let look = look();
+    let mut left = r.left;
+    for (i, tag) in String::from_utf16_lossy(tags).split("; ").enumerate() {
+        let text: Vec<u16> = tag.encode_utf16().collect();
+        let wide = draw::measure(&text, Face::Small, None, DT_NOPREFIX).cx + px(20);
+        let at = rect(
+            left,
+            r.top + (r.bottom - r.top - px(22)) / 2,
+            wide.min(r.right - left),
+            px(22),
+        );
+        if i > 0 && at.right <= at.left {
+            break;
+        }
+        let (area, ink) = match (look.contrast, chosen) {
+            (true, false) => (look.content, look.text),
+            (true, true) => (look.chosen, look.on_chosen),
+            (false, false) => (look.chosen_idle, look.text),
+            (false, true) => (look.content, look.text),
+        };
+        let edge = look.contrast.then_some((ink, px(1).max(1)));
+        round(dc, &at, px(11), Some(area), edge);
+        line(dc, tag, &inset(&at, px(6), 0), Face::Small, ink, DT_CENTER);
+        left = at.right + px(6);
+    }
+}
+
 /// The mouse over the details: the signs beside the values are part of the lines.
 unsafe extern "system" fn details_list(
     window: HWND,
@@ -561,8 +724,22 @@ unsafe extern "system" fn details_list(
     id: usize,
     from: usize,
 ) -> LRESULT {
+    // SAFETY: the arguments of this very call, from a subclass of this list.
+    let result = unsafe {
+        scroll::handle(window, msg, wp, lp, || {
+            details_mouse(window, msg, wp, lp, id, from)
+        })
+    };
+    if msg == WM_UPDATEUISTATE {
+        Control(window).redraw();
+    }
+    result
+}
+
+unsafe fn details_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, from: usize) -> LRESULT {
     // SAFETY: the list is destroyed before the last owner of its `Panes` goes (see `Panes::attach`).
     let panes = unsafe { &*(from as *const Panes) };
+    let _scale = theme::scoped(window);
     let view = &panes.view;
     let light = |at: Option<(usize, usize)>| {
         let before = view.over.replace(at);
@@ -645,6 +822,17 @@ unsafe extern "system" fn plain_list(
     id: usize,
     from: usize,
 ) -> LRESULT {
+    let _scale = theme::scoped(window);
+    // SAFETY: the arguments of this very call, from a subclass of this list.
+    let result =
+        unsafe { scroll::handle(window, msg, wp, lp, || plain_mouse(window, msg, wp, lp, id, from)) };
+    if msg == WM_UPDATEUISTATE {
+        Control(window).redraw();
+    }
+    result
+}
+
+unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, from: usize) -> LRESULT {
     // SAFETY: as in `details_list`.
     let panes = unsafe { &*(from as *const Panes) };
     match msg {
@@ -765,6 +953,10 @@ struct EntryLook {
     /// The user name, else the address.
     below: String,
     sign: Sign,
+    /// For the columns of the table.
+    user: String,
+    url: String,
+    changed: String,
     favorite: bool,
     code: bool,
     passkey: bool,
@@ -776,6 +968,8 @@ pub struct PlaceLook {
     pub text: String,
     pub sign: Sign,
     pub depth: i32,
+    /// How many entries it lists; 0 is not written.
+    pub count: usize,
     /// The heading above it.
     pub heading: Option<&'static str>,
 }
@@ -804,6 +998,10 @@ pub const PLACE: i32 = 34;
 const HEADING: i32 = 30;
 pub const ENTRY: i32 = 56;
 pub const RECENT: i32 = 56;
+/// A row of the table.
+pub const ROW: i32 = 32;
+/// From the bar above down to the line under the column heads (see the layout).
+const STRIP_AND_HEADS: i32 = 44 + 28;
 
 pub struct Panes {
     pub view: DetailList,
@@ -825,6 +1023,8 @@ pub struct Panes {
     app: Option<Picture>,
     /// What the empty list of entries says.
     pub empty: Cell<(char, &'static str, &'static str)>,
+    /// The entries are a table, not a list: set by the layout.
+    pub table: Cell<bool>,
     /// How strong the typed password is, 0 to 4, or `None` while there is none.
     pub strength: Cell<Option<u8>>,
     /// The status that tells of a copy, which is shown with a tick.
@@ -873,6 +1073,7 @@ impl Panes {
             pictures: RefCell::default(),
             app: Picture::read(png),
             empty: Cell::new((theme::KEY, "", "")),
+            table: Cell::new(false),
             strength: Cell::new(None),
             done: RefCell::default(),
         }
@@ -901,6 +1102,20 @@ impl Panes {
             .message(LB_SETITEMHEIGHT, 0, px(RECENT).min(255) as isize);
     }
 
+    /// The heights of the lines again, after the scale changed. The layout sets the rest.
+    pub fn rescale(&self) {
+        let height = |list: Control, line: usize, tall: i32| {
+            list.message(LB_SETITEMHEIGHT, line, px(tall).min(255) as isize);
+        };
+        height(self.recent, 0, RECENT);
+        let tall = if self.table.get() { ROW } else { ENTRY };
+        height(self.entries, 0, tall);
+        for (i, place) in self.place_looks.borrow().iter().enumerate() {
+            let heading = if place.heading.is_some() { HEADING } else { 0 };
+            height(self.places, i, PLACE + heading);
+        }
+    }
+
     /// The looks of the entries, in the order of their lines. `now` tells the expired ones.
     pub fn set_entries(&self, rows: &[EntrySummary], now: i64) {
         *self.entry_looks.borrow_mut() = rows
@@ -910,8 +1125,19 @@ impl Panes {
                 let (user, url) = (of(&r.user_name), of(&r.url));
                 EntryLook {
                     title: of(&r.title),
-                    below: if user.is_empty() { url } else { user },
+                    below: if user.is_empty() {
+                        url.clone()
+                    } else {
+                        user.clone()
+                    },
                     sign: Sign::of(r.icon_id, &r.custom_icon_id),
+                    user,
+                    url,
+                    // The day is enough in a column.
+                    changed: r
+                        .modified
+                        .map(|at| localtime::text(at).split(' ').next().unwrap_or("").to_owned())
+                        .unwrap_or_default(),
                     favorite: fields::is_favorite(&r.tags),
                     code: r.has_otp,
                     passkey: r.has_passkey,
@@ -921,9 +1147,10 @@ impl Panes {
             .collect();
     }
 
-    /// The lines on the left, and the heights they need.
-    pub fn set_places(&self, folders: &[GroupInfo], tags: &[String]) {
-        let lists = super::listing::LISTS
+    /// The lines on the left, and the heights they need. `counts` are those of the lists,
+    /// `tagged` of the tags.
+    pub fn set_places(&self, folders: &[GroupInfo], tags: &[String], counts: &[usize], tagged: &[usize]) {
+        let lists = listing::LISTS
             .iter()
             .zip([
                 theme::LIBRARY,
@@ -932,13 +1159,15 @@ impl Panes {
                 theme::PASSKEY,
                 theme::CLOCK,
             ])
-            .map(|(text, glyph)| PlaceLook {
+            .enumerate()
+            .map(|(i, (text, glyph))| PlaceLook {
                 text: (*text).to_owned(),
                 sign: Sign {
                     picture: None,
                     glyph: Some(glyph),
                 },
                 depth: 0,
+                count: counts.get(i).copied().unwrap_or(0),
                 heading: None,
             });
         let groups = folders.iter().enumerate().map(|(i, g)| PlaceLook {
@@ -955,6 +1184,7 @@ impl Panes {
                 (_, sign) => sign,
             },
             depth: g.depth as i32,
+            count: g.entry_count as usize,
             heading: (i == 0).then_some("Groups"),
         });
         let tags = tags.iter().enumerate().map(|(i, t)| PlaceLook {
@@ -964,6 +1194,7 @@ impl Panes {
                 glyph: Some(theme::TAG),
             },
             depth: 0,
+            count: tagged.get(i).copied().unwrap_or(0),
             heading: (i == 0).then_some("Tags"),
         });
         let looks: Vec<_> = lists.chain(groups).chain(tags).collect();
@@ -1046,11 +1277,18 @@ impl Panes {
     fn ground(&self, dc: HDC, item: &DRAWITEMSTRUCT, r: &RECT) -> (u32, u32) {
         let look = look();
         if item.itemState & ODS_SELECTED != 0 {
-            round(dc, r, px(6), Some(look.chosen), None);
+            // Softer while the keyboard is somewhere else.
             // SAFETY: a plain query.
-            if unsafe { GetFocus() } == item.hwndItem && !look.contrast {
-                // Where the keyboard is.
-                round(dc, r, px(6), None, Some((look.accent, px(1).max(1))));
+            let here = unsafe { GetFocus() } == item.hwndItem;
+            let area = if here { look.chosen } else { look.chosen_idle };
+            round(dc, r, px(6), Some(area), None);
+            if theme::focus_shown(item.hwndItem) {
+                let color = if look.contrast {
+                    look.on_chosen
+                } else {
+                    look.accent
+                };
+                round(dc, r, px(6), None, Some((color, px(2).max(1))));
             }
             return (
                 look.on_chosen,
@@ -1077,6 +1315,11 @@ impl Panes {
         fill(dc, &r, look.content);
         let looks = self.entry_looks.try_borrow().ok()?;
         let entry = looks.get(item.itemID as usize)?;
+        if self.table.get() {
+            self.draw_row(dc, item, entry);
+            scroll::paint(item.hwndItem, dc);
+            return Some(());
+        }
         let back = inset(&r, px(6), px(1));
         let (ink, soft) = self.ground(dc, item, &back);
         let tile = rect(
@@ -1124,7 +1367,56 @@ impl Panes {
             soft,
             0,
         );
+        scroll::paint(item.hwndItem, dc);
         Some(())
+    }
+
+    /// One entry as a row of the table.
+    fn draw_row(&self, dc: HDC, item: &DRAWITEMSTRUCT, entry: &EntryLook) {
+        let look = look();
+        let r = item.rcItem;
+        let back = inset(&r, px(6), px(1));
+        // Every other row on a faint ground, to follow it across.
+        if item.itemID % 2 == 1 && !look.contrast {
+            round(dc, &back, px(5), Some(look.card), None);
+        }
+        let (ink, soft) = self.ground(dc, item, &back);
+        let columns = listing::columns((r.right - r.left) * 96 / theme::dpi() - 12)
+            .map(|(x, w)| (r.left + px(6 + x), px(w)));
+        let cell = |column: usize, lead: i32| {
+            let (x, w) = columns.get(column).copied().unwrap_or_default();
+            rect(x + lead, r.top, w - lead - px(8), r.bottom - r.top)
+        };
+        let tile = rect(
+            r.left + px(14),
+            r.top + (r.bottom - r.top - px(20)) / 2,
+            px(20),
+            px(20),
+        );
+        self.tile(dc, &tile, &entry.title, &entry.sign);
+        let mut title = cell(0, px(36));
+        for (on, glyph, warn) in [
+            (entry.passkey, theme::PASSKEY, false),
+            (entry.code, theme::CODE, false),
+            (entry.favorite, theme::STAR_FULL, false),
+            (entry.expired, theme::WARNING, true),
+        ] {
+            if on {
+                let at = rect(title.right - px(14), r.top, px(14), r.bottom - r.top);
+                let color = if warn && !look.contrast { look.danger } else { soft };
+                icon(dc, glyph, &at, Face::SmallIcon, color);
+                title.right -= px(18);
+            }
+        }
+        let name = if entry.title.is_empty() {
+            "Untitled"
+        } else {
+            &entry.title
+        };
+        line(dc, name, &title, Face::Strong, ink, 0);
+        line(dc, &entry.user, &cell(1, px(8)), Face::Body, ink, 0);
+        line(dc, &entry.url, &cell(2, px(8)), Face::Body, soft, 0);
+        line(dc, &entry.changed, &cell(3, px(8)), Face::Small, soft, 0);
     }
 
     fn draw_place(&self, item: &DRAWITEMSTRUCT) -> Option<()> {
@@ -1142,13 +1434,24 @@ impl Panes {
                 r.left + px(18),
                 r.top + px(8),
                 r.right - r.left - px(24),
-                own.top - r.top - px(8),
+                own.top - r.top - px(10),
             );
             line(dc, heading, &at, Face::SmallStrong, look.quiet, 0);
         }
         let back = inset(&own, px(8), px(1));
         let (ink, soft) = self.ground(dc, item, &back);
         let chosen = item.itemState & ODS_SELECTED != 0;
+        if chosen && !look.contrast {
+            // The mark of the chosen place, as in Windows' own side bars.
+            let tall = px(16);
+            let mark = rect(
+                back.left,
+                own.top + (own.bottom - own.top - tall) / 2,
+                px(3),
+                tall,
+            );
+            round(dc, &mark, px(2), Some(look.accent), None);
+        }
         // A deep tree goes on in small steps, so that the names keep their room.
         let step = place.depth.min(4) * 14 + (place.depth - 4).clamp(0, 6) * 5;
         let sign = rect(back.left + px(10 + step), own.top, px(18), own.bottom - own.top);
@@ -1175,20 +1478,32 @@ impl Panes {
                 );
             }
         }
-        let left = sign.right + px(10);
+        let left = sign.right + px(8);
+        let mut end = back.right - px(8);
+        if place.count > 0 {
+            let text: Vec<u16> = place.count.to_string().encode_utf16().collect();
+            let wide = draw::measure(&text, Face::Small, None, DT_NOPREFIX).cx;
+            let at = rect(end - wide, own.top, wide, own.bottom - own.top);
+            draw::units(
+                dc,
+                &text,
+                &at,
+                Face::Small,
+                soft,
+                DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+            );
+            // Close: at the smallest width the longest name of a list only just fits.
+            end = at.left - px(3);
+        }
         line(
             dc,
             &place.text,
-            &rect(
-                left,
-                own.top - px(1),
-                back.right - px(8) - left,
-                own.bottom - own.top,
-            ),
+            &rect(left, own.top - px(1), end - left, own.bottom - own.top),
             if chosen { Face::Strong } else { Face::Body },
             ink,
             0,
         );
+        scroll::paint(item.hwndItem, dc);
         Some(())
     }
 
@@ -1380,6 +1695,10 @@ impl Panes {
                 rule(dc, r.left, e.foot, r.right - r.left, false, look.line);
                 for x in [e.first, e.second] {
                     rule(dc, x, e.bar, e.foot - e.bar, true, look.line);
+                }
+                if self.table.get() {
+                    let y = e.bar + px(STRIP_AND_HEADS) - thin;
+                    rule(dc, e.first + thin, y, e.second - e.first - thin, false, look.line);
                 }
             }
             Page::Edit => {
