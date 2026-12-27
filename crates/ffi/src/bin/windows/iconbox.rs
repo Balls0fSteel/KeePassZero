@@ -87,7 +87,11 @@ fn is_current(state: &State, index: usize) -> bool {
             .checked_sub(ICON_NAMES.len())
             .and_then(|i| state.custom.get(i))
             .is_some_and(|c| c.id == *id),
-        None => index == state.current.standard.min(ICON_NAMES.len() as u32 - 1) as usize,
+        // A number no list names shows as the key.
+        None => {
+            let known = Some(state.current.standard as usize).filter(|i| *i < ICON_NAMES.len());
+            index == known.unwrap_or(0)
+        }
     }
 }
 
@@ -138,6 +142,18 @@ fn fill_grid(dialog: HWND, state: &State) {
         0,
         (px(CELL) as u32 | (px(CELL) as u32) << 16) as isize,
     );
+    let mut room = RECT::default();
+    // SAFETY: a query of a control of this dialog.
+    unsafe { GetClientRect(grid, &mut room) };
+    let rows = ICON_NAMES.len().div_ceil(10) as i32;
+    if state.custom.is_empty() && room.bottom >= px(rows * CELL) && room.right >= px(10 * CELL) {
+        // The standard icons fit, but the list also counts the room of labels that are not drawn.
+        // SAFETY: the style of a control of this dialog.
+        unsafe {
+            let style = GetWindowLongPtrW(grid, GWL_STYLE);
+            SetWindowLongPtrW(grid, GWL_STYLE, style | LVS_NOSCROLL as isize);
+        }
+    }
     message(grid, WM_SETREDRAW, 0, 0);
     let count = ICON_NAMES.len() + state.custom.len();
     for i in 0..count {
@@ -212,7 +228,7 @@ fn draw_cell(item: &NMLVCUSTOMDRAW) {
 /// Put the controls where they belong and give the dialog its size.
 fn arrange(dialog: HWND) {
     let margin = px(dialog::MARGIN);
-    let (width, mut height) = (px(548), px(500));
+    let (width, mut height) = (px(548), px(460));
     height = height.min(dialog::room(dialog) - px(60));
     let put = |id: u16, x: i32, y: i32, w: i32, h: i32| {
         // SAFETY: a control of this dialog.
@@ -224,7 +240,7 @@ fn arrange(dialog: HWND) {
         margin,
         margin - px(4),
         width - 2 * margin,
-        buttons - margin - px(12),
+        buttons - margin - px(28),
     );
     put(IDOK as u16, width - margin - px(216), buttons, px(104), px(34));
     put(
@@ -250,7 +266,12 @@ fn take(dialog: HWND) {
     let Some(index) = selected(dialog) else { return };
     let found = STATE.with_borrow_mut(|state| {
         let s = state.as_mut()?;
-        s.chosen = at(s, index);
+        // The marked icon again changes nothing, also when no list names its number.
+        s.chosen = if is_current(s, index) {
+            Some(s.current.clone())
+        } else {
+            at(s, index)
+        };
         s.chosen.as_ref().map(|_| ())
     });
     if found.is_some() {
@@ -424,6 +445,16 @@ mod tests {
                 custom: None
             })
         );
+        // A number no list names shows as the key.
+        let s = state(Choice {
+            standard: 200,
+            custom: None,
+        });
+        assert!(is_current(&s, 0) && !is_current(&s, 68));
+        let s = state(Choice {
+            standard: 5,
+            custom: Some("ab".into()),
+        });
         // A picture keeps the standard icon beneath it.
         assert_eq!(
             at(&s, 69),

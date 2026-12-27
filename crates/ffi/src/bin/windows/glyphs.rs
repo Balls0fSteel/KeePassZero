@@ -1,5 +1,11 @@
 //! The signs for the standard icons of a KeePass file, by their number. All are in both
-//! "Segoe Fluent Icons" and "Segoe MDL2 Assets", in the order of `looks::ICON_NAMES`.
+//! "Segoe Fluent Icons" and "Segoe MDL2 Assets" but three, in the order of `looks::ICON_NAMES`.
+
+/// Signs those fonts do not have; `draw::icon` draws them. The numbers are at the end of the
+/// private range, where the fonts have nothing.
+pub const PAW: char = '\u{F8F0}';
+pub const APPLE: char = '\u{F8F1}';
+pub const LETTER_W: char = '\u{F8F2}';
 
 /// The sign for icon `id`; the key (icon 0) for a number no list names.
 pub fn icon_glyph(id: u32) -> char {
@@ -10,7 +16,7 @@ pub fn icon_glyph(id: u32) -> char {
         0xE756, 0xE749, 0xF0E2, 0xE768, 0xE9E9, 0xE977, 0xE7B8, 0xE825, 0xE7F8, 0xE823, // 30
         0xE721, 0xE7C1, 0xE950, 0xE74D, 0xF000, 0xE711, 0xE946, 0xEBD2, 0xE8B7, 0xE838, // 40
         0xF012, 0xE785, 0xE72E, 0xE73E, 0xE70F, 0xE91B, 0xE82D, 0xEA37, 0xEF58, 0xEC7A, // 50
-        0xE80F, 0xE734, 0xEB51, 0xEC0A, 0xE719, 0xE8D2, 0xE8C7, 0xEB95, 0xE8EA, // 60
+        0xE80F, 0xE734, 0xF8F0, 0xEC0A, 0xF8F1, 0xF8F2, 0xE8C7, 0xEB95, 0xE8EA, // 60
     ];
     let sign = SIGNS.get(id as usize).copied().unwrap_or(0xE8D7);
     char::from_u32(u32::from(sign)).unwrap_or('\u{E8D7}')

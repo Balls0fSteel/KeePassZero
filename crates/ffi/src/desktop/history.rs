@@ -62,7 +62,7 @@ fn field<'a>(list: &'a [FieldInfo], name: &str) -> Option<&'a FieldInfo> {
 
 /// What differs between a version and the current entry, as lines of text:
 /// field names with "changed", "added" (only in the current entry) or "removed"
-/// (only in the version), then tags and attachments. No value is shown.
+/// (only in the version), then tags, icon, expiry and attachments. No value is shown.
 pub fn compare_lines(c: &HistoryComparison) -> Vec<String> {
     let (old, new) = (&c.previous, &c.current);
     let mut lines = Vec::new();
@@ -85,6 +85,13 @@ pub fn compare_lines(c: &HistoryComparison) -> Vec<String> {
     };
     if lower(&old.tags) != lower(&new.tags) {
         lines.push("Tags: changed".into());
+    }
+    let icon = |e: &EntryDetail| (e.icon_id.unwrap_or(0), e.custom_icon_id.clone());
+    if icon(old) != icon(new) {
+        lines.push("Icon: changed".into());
+    }
+    if old.expires_at != new.expires_at {
+        lines.push("Expiry: changed".into());
     }
     for a in &new.attachments {
         match old.attachments.iter().find(|o| o.name == a.name) {
@@ -242,5 +249,15 @@ mod tests {
             changed_fields: Vec::new(),
         };
         assert!(compare_text(&same).contains("No field differs"));
+        // The plain key is what an entry without an icon shows.
+        let mut other = same.clone();
+        other.current.icon_id = Some(0);
+        assert!(compare_lines(&other).is_empty());
+        other.current.icon_id = Some(12);
+        other.current.expires_at = Some(9);
+        assert_eq!(compare_lines(&other), ["Icon: changed", "Expiry: changed"]);
+        other = same;
+        other.previous.custom_icon_id = Some("picture".into());
+        assert_eq!(compare_lines(&other), ["Icon: changed"]);
     }
 }

@@ -6,6 +6,7 @@ use super::*;
 use crate::draw::{self, Buffer, fill, inset, rect, round};
 use windows_sys::Win32::{
     Graphics::Dwm::DwmSetWindowAttribute,
+    System::Threading::GetCurrentThreadId,
     UI::Controls::{MEASUREITEMSTRUCT, ODS_GRAYED, ODS_NOACCEL, ODS_SELECTED},
 };
 
@@ -195,6 +196,31 @@ fn ground() -> u32 {
     }
 }
 
+/// Give a window its corners and edge if it is an open menu.
+unsafe extern "system" fn round_menu(window: HWND, _: LPARAM) -> i32 {
+    let mut name = [0u16; 8];
+    // SAFETY: queries into buffers whose length is given; attributes of four bytes; the brush
+    // and the context are given back.
+    unsafe {
+        let n = GetClassNameW(window, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+        if name.iter().take(n).copied().eq("#32768".encode_utf16()) {
+            let (round, edge) = (2u32, draw::colorref(theme::look().field_line));
+            DwmSetWindowAttribute(window, 33, (&raw const round).cast(), 4);
+            DwmSetWindowAttribute(window, 34, (&raw const edge).cast(), 4);
+            // Windows paints its own grey line round a menu with drawn items, in any mode.
+            let mut whole = RECT::default();
+            GetWindowRect(window, &mut whole);
+            let whole = rect(0, 0, whole.right - whole.left, whole.bottom - whole.top);
+            let dc = GetWindowDC(window);
+            let brush = CreateSolidBrush(edge);
+            FrameRect(dc, &whole, brush);
+            DeleteObject(brush as HGDIOBJ);
+            ReleaseDC(window, dc);
+        }
+    }
+    1
+}
+
 /// `WM_DRAWITEM` for a menu.
 ///
 /// # Safety
@@ -208,12 +234,10 @@ pub unsafe fn draw(item: &DRAWITEMSTRUCT) {
     let look = theme::look();
     // Round corners and a quiet edge for the menu's own window, as Windows 11 has them.
     if !look.contrast {
-        // SAFETY: attributes of four bytes on the window behind this context.
+        // Windows can draw a menu through memory: the context then has no window to ask for.
+        // SAFETY: lists the windows of this thread; attributes of four bytes on a menu of ours.
         unsafe {
-            let window = WindowFromDC(item.hDC);
-            let (round, edge) = (2u32, draw::colorref(look.line));
-            DwmSetWindowAttribute(window, 33, (&raw const round).cast(), 4);
-            DwmSetWindowAttribute(window, 34, (&raw const edge).cast(), 4);
+            EnumThreadWindows(GetCurrentThreadId(), Some(round_menu), 0);
         }
     }
     let r = item.rcItem;

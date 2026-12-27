@@ -1074,6 +1074,8 @@ impl Vault {
     /// `include_subgroups`), the recycle bin (its id as `group_id`), a tag, one-time
     /// codes, passkeys, and entries expiring before a time.
     pub fn entries(&self, query: String, options: SearchOptions) -> Result<Vec<EntrySummary>, VaultError> {
+        // With `include_protected` the text can be a part of a password.
+        let query = zeroize::Zeroizing::new(query);
         let core = options.to_core()?;
         self.with(|s| {
             if let Some(g) = &core.group

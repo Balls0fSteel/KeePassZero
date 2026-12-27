@@ -1,6 +1,9 @@
 //! Drawing for the controls and pages: text with GDI (it gives the sharpest letters), shapes and
 //! pictures with GDI+ (it has smooth edges). Colours are `0xRRGGBB`, sizes are pixels.
-use super::theme::{Face, font, px};
+use super::{
+    glyphs,
+    theme::{Face, font, px},
+};
 use std::{cell::Cell, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{COLORREF, RECT, SIZE},
@@ -329,8 +332,44 @@ pub fn measure(text: &[u16], face: Face, width: Option<i32>, flags: DRAW_TEXT_FO
     }
 }
 
+/// The three signs the icon font lacks, from round shapes on a grid of 16.
+fn own_icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
+    let side = match face {
+        Face::Sign(side) => side,
+        Face::SmallIcon => px(12),
+        Face::LargeIcon => px(40),
+        _ => px(16),
+    };
+    if glyph == glyphs::LETTER_W {
+        let flags = DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_NOCLIP;
+        units(dc, &[u16::from(b'W')], r, Face::Letter(side), color, flags);
+        return;
+    }
+    let all = centred(r, side);
+    let part = |x: i32, y: i32, w: i32, h: i32| {
+        let at = |v: i32| (v * side + 80) / 160;
+        let area = rect(all.left + at(x), all.top + at(y), at(w).max(1), at(h).max(1));
+        round(dc, &area, at(w.min(h)) / 2, Some(color), None);
+    };
+    if glyph == glyphs::PAW {
+        part(40, 75, 80, 70); // the pad and four toes
+        part(5, 55, 30, 40);
+        part(40, 15, 32, 45);
+        part(88, 15, 32, 45);
+        part(125, 55, 30, 40);
+    } else {
+        part(15, 45, 75, 105); // two halves and a stalk
+        part(70, 45, 75, 105);
+        part(74, 5, 16, 45);
+        part(84, 8, 45, 22);
+    }
+}
+
 /// A sign of the icon font, in the middle of `r`.
 pub fn icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
+    if matches!(glyph, glyphs::PAW | glyphs::APPLE | glyphs::LETTER_W) {
+        return own_icon(dc, glyph, r, face, color);
+    }
     let mut unit = [0u16; 2];
     let text = glyph.encode_utf16(&mut unit);
     units(
