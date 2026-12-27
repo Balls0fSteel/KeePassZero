@@ -39,6 +39,8 @@ open window and apply at once.
 | Lock after minutes without input | 5 | 1 to 720, or **never** |
 | Clear a copied value after seconds | 30 | 5 to 600 |
 | Lock when the window is minimized | on | |
+| Backups to keep | 10 | 1 to 100 per database; cannot be off |
+| Search also looks in hidden fields | off | the list never shows what was found |
 | Remember recent database files | on | |
 | At start | Show recent files | or **Reopen the databases that were open**; needs the line above |
 | Browser support | off | starts the browser connection; see Browser support below |
@@ -221,17 +223,19 @@ the Mac, iPhone and Android apps can. Editing the entry leaves the passkey as it
 The window is plain Win32 with ordinary child controls, so screen readers, Tab and the tests work
 on them; only their drawing is ours. `theme.rs` has the colours (light, dark and, with a contrast
 theme, only those of Windows), the fonts, the buttons and the frames of text boxes, `draw.rs` the
-shapes and text, `panes.rs` the lists, `layout.rs` the places of the controls on the four pages,
-and `menus.rs` the menus. A dialog gets the look from `modal::arm`. The app follows a change of
+shapes and text, `glyphs.rs` the signs of the entry icons, `panes.rs` the lists and the table, `scroll.rs` their thin scroll
+bar, `layout.rs` and `editpage.rs` the places of the controls on the pages, `menus.rs` the menus and
+`widgets.rs` what dialogs and the form are made of: cards, switches, the slider, the segments, the strength bar. A dialog gets the look from `modal::arm`. The app follows a change of
 the mode while it runs. Dark menus and scroll bars need Windows 10 version 1903 or later. A debug
 build takes another scale from `KPZ_TEST_DPI` (for example 144) for a look at a larger display.
 
 ## Small windows, scaling and the keyboard
 
 The window cannot be made smaller than its controls need (764 x 600 units plus the
-frame) and starts no larger than the screen. A test checks that nothing is cut off or overlaps in each state. Scaling
-follows the main display's scale at start: on a second display with another scale Windows
-stretches the window. Tab goes through the editor from top to bottom. AltGr (Ctrl+Alt)
+frame) and starts no larger than the screen. A test checks that nothing is cut off or overlaps in each state. Each window
+is drawn in the scale of its display (per-monitor awareness, version 2) and follows `WM_DPICHANGED`;
+`theme::scoped` sets the scale for a piece of work. A dialog takes the scale of the display it opens on
+and keeps it. Tab goes through the editor from top to bottom. AltGr (Ctrl+Alt)
 types characters and never runs a shortcut.
 
 ## Tags, custom fields and entry history
@@ -241,7 +245,7 @@ ignoring case) and a **Custom fields** list with **Add…**, **Edit…**,
 **Remove** and **Protect on/off**. Both save with the entry (Ctrl+S) in the
 same edit, so they follow the same verified, merging write as the other boxes.
 The details pane shows an entry's tags. Search already matches tags, custom
-field names and the values of unprotected fields.
+field names and the values of unprotected fields, and protected ones if the settings say so.
 
 A name must not be empty, longer than 256 characters, hold control characters,
 repeat another custom field or be one of Title, UserName, Password, URL and

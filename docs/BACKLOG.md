@@ -65,7 +65,6 @@ and for other providers.
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock, choosing
   between several YubiKeys, signing in with passkeys.
-- **Windows, missing against the Mac:** choosing an entry's icon, how many backups to keep, searching protected fields.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
   entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux, the terminal and `kpz` make their own change again on the
@@ -76,8 +75,7 @@ and for other providers.
   emptied here. On the Mac, iPhone and Android, and when conflict copies are merged, a deletion wins over an earlier change, as in other
   KeePass apps.
 - **Counter-based one-time codes** (HOTP): the apps show the code, but none advances the counter afterwards.
-- **Details of the look, later:** digits and symbols of a shown password in their own colours on Windows, a slider for the length and a strength bar in the
-  Windows generator, the health report grouped by problem on Windows, counts beside its groups, the preview of an entry beside the list in a wide terminal.
+- **Details of the look, later:** the preview of an entry beside the list in a wide terminal.
 - **Limits that differ between apps:** attachments up to 32 MiB on Android and 16 MiB on Windows and Linux; the time until
   an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
 - **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac, iPhone and Android; Copy resolves them.
@@ -101,4 +99,4 @@ and for other providers.
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
 - **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
-  packaged app), sharp text when moving between displays with different scaling.
+  packaged app), an open dialog that follows a change of the display's scale.

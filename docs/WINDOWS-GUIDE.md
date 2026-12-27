@@ -39,7 +39,8 @@ the middle, and the chosen entry on the right. The bar above has **New entry**, 
 undo and redo, the lock, and the **…** button (or F10, or Alt) for the menu, which this guide calls
 **Menu**. The **…** beside an entry's star, or a right click on the entry, opens the menu of that
 entry; the **…** under the groups, or a right click on one, that of the group. Colours follow the
-light or dark mode of Windows, and its contrast themes.
+light or dark mode of Windows, and its contrast themes. Moved to a display with another scale,
+the window follows it.
 
 ## Open and unlock
 
@@ -72,18 +73,22 @@ program. Locking the Windows session, disconnecting or suspending locks every wi
 
 Choose a line on the left. **All entries** shows everything, and **Favorites**, **One-time
 codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
-groups follow (a group shows its own entries, not those of its subgroups), then your tags. The button with
+groups follow (a group shows its own entries, not those of its subgroups), then your tags. The number
+beside each line counts its entries. The button with
 the two arrows above the entries sorts them by title, username, website or last change, and **Reverse order** turns it
-around; the choice is remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
-website, tags, custom field names and the values of unprotected fields. A search covers the whole
+around. The same menu switches between **List** and **Table**; click a heading of the table to sort by it, and again
+to turn it around. In a narrow window the table shows as the list. These choices are remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
+website, tags, custom field names and the values of unprotected fields; a setting adds passwords and
+other protected fields. A search covers the whole
 database except the recycle bin, whatever line is chosen; to search the recycle bin, choose it first.
 The Down arrow or Enter goes on to the entries. Clear the text, or press Escape, to go back to the chosen line. On the right is what the selected
-entry holds: its group and title, then username, password, one-time code, website, custom fields,
-notes, files, tags, expiry date, and when it was changed and created. Signs at the end of a line
+entry holds: its group and title, then username, password, one-time code, website, notes, custom
+fields, files, expiry date, tags, and when it was changed and created. Signs at the end of a line
 copy, show, open or save it.
 
 - The eye beside a password (Ctrl+Shift+R) shows and hides it. So it does for a protected custom
-  field; for the keys, choose its line first. A shown value is hidden again after 30
+  field; for the keys, choose its line first. Digits and symbols of a shown password have their own
+  colours. A shown value is hidden again after 30
   seconds, when you choose another entry, and when the window locks or is minimized.
 - The copy sign copies the value of its line, all of it even if it takes several
   lines. A double-click, Enter or Ctrl+C in that list does the same.
@@ -117,8 +122,10 @@ box blank to keep the current password. The eye shows what you type, and a line 
 and asks first when something was changed. If something cannot be saved, the form stays
 open and the line at the bottom says why.
 
+- **The sign beside the title** is the entry's icon. Choose it to pick another: the 69 standard ones of
+  KeePass, and the pictures already kept in the database.
 - **Generate…** (Ctrl+G) opens **Generate password**. **Characters** has a length (1 to
-  1024), Lowercase a-z, Uppercase A-Z, Digits 0-9, Symbols and Leave out look-alike
+  1024; the slider covers the usual ones), Lowercase a-z, Uppercase A-Z, Digits 0-9, Symbols and Leave out look-alike
   characters. **Passphrase** has a word count (1 to 64), a separator, Capitalize words and
   Add a digit. A fresh candidate and its strength show at once; **Generate again** makes
   another and **Use** puts it in the password box (save the entry to keep it).
@@ -180,7 +187,7 @@ declining leaves the file untouched. Keep a copy in the old format if another ap
 These are in Menu. They are off while the database is
 locked, being saved or edited, and in a recovered copy.
 
-**Password health…** lists reused passwords (entries with the same set number share one), weak
+**Password health…** lists, in groups: reused passwords (entries with the same set number share one), weak
 passwords with the reason, passwords that have expired or expire within 30 days, and entries that
 are not checked. **Go to entry** (Enter, or a double-click) shows the entry. **Don't check this
 password** leaves an entry out, for example a PIN that has to be short, and **Check this password
@@ -201,7 +208,7 @@ replaced. Delete the export when you are done.
 ## Saving, merging and Recover
 
 Every save is checked before it replaces your file. KeePassZero encrypts the database,
-checks the result, keeps the previous version as a backup (ten per database), replaces the
+checks the result, keeps the previous version as a backup (ten per database, or as many as you set), replaces the
 file and reads it back. "Saved" means the local write succeeded; wait for your sync provider
 (for example OneDrive) to finish before switching devices.
 
@@ -223,7 +230,7 @@ you have checked the result.
 
 **Recover…** (on the first page, and under a locked database when edits wait there) opens the backup folder. It shows three kinds of encrypted
 `.bak` files: **checkpoints** (the last version seen of each database), previous versions
-(`kpz-backup`, ten per database) and **pending** edits (kept from a conflict, a failed
+(`kpz-backup`, as many as the settings say) and **pending** edits (kept from a conflict, a failed
 save, or an unfinished edit when you locked or closed). The button shows how many pending
 files there are. Choose one and unlock it with the password and key file it had at the
 time. You can browse it, read-only, and choose **Save recovered copy…** to write a new
@@ -293,10 +300,13 @@ database whose key and other secrets are lost.
 
 Menu > **Settings…** (Ctrl+,) applies to every open window at once:
 
-- **Lock after this many minutes without input (1 to 720)**, and **Never lock because of
-  inactivity (not recommended)**.
-- **Clear a copied value after this many seconds (5 to 600)**.
+- **Lock after this long without input** (1 to 720 minutes), and **Never lock because of
+  inactivity** (not recommended).
 - **Lock when the window is minimized**.
+- **Clear a copied value after** 5 to 600 seconds.
+- **Backups to keep**: 1 to 100 earlier versions per database. They cannot be turned off.
+- **Search also looks in hidden fields**: finds text in passwords and other protected fields. The list
+  never shows what was found there.
 - **Remember recent database files**. Turning it off clears the list.
 - **Browser support** (portable edition).
 - **Unlock with Windows Hello after a password unlock**.

@@ -37,7 +37,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   passphrase and the key file for you, and protect it with a [hardware key](#hardware-key).
   A KeePass database cannot be the key file of a new master key, because every save changes it.
 - **New Window** in the main menu opens another database beside this one. One database opens in one window only,
-  also when you reach it through a link.
+  also when you reach it through a link. **Quit** (Ctrl+Q) closes all windows. If the preferences reopen databases
+  at the start, those that were open then come back, each locked.
 - Minimizing a window locks it where the desktop tells the app, which not every Wayland desktop does.
   Do not rely on it: use **Ctrl+L**, or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave

@@ -28,8 +28,9 @@ or clipboard clearing beyond the settings named above.
 ## Checklist
 
 - [x] Shared helpers
-- [ ] Windows: main window
-- [ ] Windows: dialogs, form, settings
+- [x] Windows: main window
+- [x] Windows: dialogs, form, settings
+- [ ] Windows, second round: new database and master key, browser page, scroll bar, date box, contrast theme
 - [x] GTK app
 - [x] Terminal app
 - [ ] Review with fresh eyes, full tests, guides
