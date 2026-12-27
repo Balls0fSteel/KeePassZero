@@ -54,6 +54,54 @@ fn show(hwnd: HWND, s: &mut State, on: bool) {
     set_text(hwnd, SHOW, if on { "Hide password" } else { "Show password" });
 }
 
+/// The password on a card, the line about copying under it, then the buttons.
+fn arrange(hwnd: HWND) {
+    use super::{
+        dialog::{self, MARGIN},
+        draw,
+        theme::{self, Face, Tone, px},
+        widgets,
+    };
+    // SAFETY: the controls belong to this dialog.
+    unsafe {
+        let control = |id: i32| GetDlgItem(hwnd, id);
+        let (value, note) = (control(i32::from(VALUE)), control(i32::from(NOTE)));
+        theme::style_text(value, Face::Mono, Tone::Plain, true);
+        theme::style_text(note, Face::Small, Tone::Quiet, true);
+        let width = px(460);
+        let wide = width - 2 * px(MARGIN);
+        let card = draw::rect(px(MARGIN), px(20), wide, px(100));
+        MoveWindow(
+            value,
+            card.left + px(14),
+            card.top + px(12),
+            wide - px(28),
+            px(76),
+            0,
+        );
+        MoveWindow(note, px(MARGIN), card.bottom + px(8), wide, px(20), 0);
+        widgets::dress(hwnd);
+        let top = card.bottom + px(8 + 20 + 12);
+        let buttons = [(control(IDCANCEL), px(104)), (control(IDOK), px(104))];
+        dialog::footer(hwnd, width, top, &buttons);
+        MoveWindow(
+            control(i32::from(SHOW)),
+            px(MARGIN),
+            top + px(16),
+            px(150),
+            px(34),
+            0,
+        );
+        widgets::set_cards(
+            hwnd,
+            widgets::Cards {
+                cards: vec![card],
+                rules: vec![draw::rect(0, top, width, px(1).max(1))],
+            },
+        );
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => {
@@ -61,6 +109,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
             // SAFETY: the control belongs to this dialog.
             unsafe { SetFocus(GetDlgItem(hwnd, SHOW as i32)) };
             super::modal::arm(hwnd);
+            arrange(hwnd);
             0 // focus was set above
         }
         WM_TIMER => {

@@ -82,6 +82,34 @@ struct State {
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
+/// What would happen, then the buttons.
+fn arrange(hwnd: HWND) {
+    use crate::{
+        dialog::{self, MARGIN},
+        draw,
+        theme::{self, Face, Tone, px},
+        widgets,
+    };
+    use windows_sys::Win32::Graphics::Gdi::DT_NOPREFIX;
+    // SAFETY: the controls belong to this dialog.
+    unsafe {
+        let text = GetDlgItem(hwnd, i32::from(TEXT));
+        theme::style_text(text, Face::Body, Tone::Plain, true);
+        let words = crate::control::Control(text).input().unwrap_or_default();
+        let units: Vec<u16> = words.encode_utf16().collect();
+        let width = px(460);
+        let wide = width - 2 * px(MARGIN);
+        let h = draw::measure(&units, Face::Body, Some(wide), DT_NOPREFIX).cy;
+        MoveWindow(text, px(MARGIN), px(20), wide, h, 0);
+        widgets::dress(hwnd);
+        let buttons = [
+            (GetDlgItem(hwnd, IDCANCEL), px(104)),
+            (GetDlgItem(hwnd, IDOK), px(104)),
+        ];
+        dialog::footer(hwnd, width, px(20) + h + px(16), &buttons);
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => {
@@ -95,6 +123,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 }
             });
             modal::arm(hwnd);
+            arrange(hwnd);
             0 // focus was set above
         }
         WM_TIMER => {

@@ -3,7 +3,7 @@
 //! wheel and the mouse on it are handled here. The keyboard scrolls a list by itself.
 use super::{
     draw::{self, rect},
-    theme::{look, px},
+    theme::{self, look, px},
 };
 use std::cell::Cell;
 use windows_sys::Win32::{
@@ -142,6 +142,26 @@ fn redraw(list: HWND) {
     unsafe { InvalidateRect(list, std::ptr::null(), 0) };
 }
 
+/// The strip under the last line where the thumb runs, of a list `client` whose lines end at
+/// `end`; `None` while they reach the bottom.
+fn rest(client: RECT, end: i32, strip: i32) -> Option<RECT> {
+    (end < client.bottom).then(|| RECT {
+        left: client.right - strip,
+        top: end.max(client.top),
+        ..client
+    })
+}
+
+/// Where the last line of `list` ends, in its client pixels.
+fn end_of_lines(list: HWND) -> i32 {
+    let count = send(list, LB_GETCOUNT, 0, 0);
+    let mut last = RECT::default();
+    if count <= 0 || send(list, LB_GETITEMRECT, count as usize - 1, (&raw mut last) as isize) < 0 {
+        return 0;
+    }
+    last.bottom
+}
+
 /// Draw the thumb of `list` into a picture that has its coordinates.
 pub fn paint(list: HWND, dc: HDC) {
     let Some((top, length)) = span(list).thumb(px(SHORTEST)) else {
@@ -248,10 +268,14 @@ pub unsafe fn handle(
     if before.is_some_and(|before| send(list, LB_GETTOPINDEX, 0, 0) != before) {
         redraw(list);
     } else if msg == WM_PAINT && wp == 0 {
-        // The part below the last line is nobody else's.
+        // The part below the last line is nobody else's: no line draws over the thumb of
+        // before there, so it is wiped first.
         // SAFETY: a context of this list, given back at once.
         unsafe {
             let dc = GetDC(list);
+            if let Some(rest) = rest(client(list), end_of_lines(list), px(STRIP)) {
+                draw::fill(dc, &rest, theme::ground_of(list));
+            }
             paint(list, dc);
             ReleaseDC(list, dc);
         }
@@ -262,6 +286,20 @@ pub unsafe fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_under_the_last_line_is_wiped_where_the_thumb_runs() {
+        let client = rect(0, 0, 228, 618);
+        let below = rest(client, 605, 12);
+        assert_eq!(
+            below.map(|r| (r.left, r.top, r.right, r.bottom)),
+            Some((216, 605, 228, 618))
+        );
+        // Lines that reach the bottom, or past it, leave nothing.
+        assert!(rest(client, 618, 12).is_none() && rest(client, 700, 12).is_none());
+        // An empty list is wiped whole.
+        assert_eq!(rest(client, -20, 12).map(|r| r.top), Some(0));
+    }
 
     #[test]
     fn the_thumb_follows_the_list() {

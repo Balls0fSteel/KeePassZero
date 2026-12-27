@@ -53,9 +53,9 @@ use windows_sys::{
         System::{LibraryLoader::GetModuleHandleW, RemoteDesktop::*},
         UI::{
             Controls::{
-                DATETIMEPICK_CLASSW, DRAWITEMSTRUCT, DTS_SHOWNONE, Dialogs::*, EM_EMPTYUNDOBUFFER,
-                EM_GETMODIFY, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY,
-                EM_SETPASSWORDCHAR, MEASUREITEMSTRUCT, ODT_MENU,
+                DATETIMEPICK_CLASSW, DRAWITEMSTRUCT, Dialogs::*, EM_EMPTYUNDOBUFFER, EM_GETMODIFY,
+                EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETLIMITTEXT, EM_SETMODIFY, EM_SETPASSWORDCHAR,
+                MEASUREITEMSTRUCT, ODT_MENU,
             },
             HiDpi::*,
             Input::KeyboardAndMouse::*,
@@ -161,8 +161,12 @@ const COLUMN_LAST: usize = 183;
 /// How the entries are shown.
 const VIEW_LIST: usize = 184;
 const VIEW_TABLE: usize = 185;
+/// Said when the table is chosen in a window too narrow for it.
+const TABLE_WAITS: &str = "The table appears when the window is wider.";
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
+/// The switch before it.
+const EXPIRES_ON: usize = 208;
 /// The button beside the title that shows and changes the icon.
 const ENTRY_ICON: usize = 178;
 /// The groups follow the ready-made lists on the left, the tags follow the groups.
@@ -183,6 +187,8 @@ const FORM_ORDER: [usize; 5] = [0, 1, 3, 2, 4];
 const KEY_FILE: &str = "Add a key file…";
 /// The edit box for tags.
 const TAGS_FIELD: usize = 206;
+/// The edit box for the title, whose first letter is on the icon tile.
+const TITLE_FIELD: usize = 201;
 /// The edit box for the new password.
 const PW_FIELD: usize = 204;
 
@@ -412,7 +418,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let notice = (wp >> 16) as u32;
             if matches!(
                 (id, notice),
-                (FIND | PW_FIELD, EN_CHANGE)
+                (FIND | PW_FIELD | TITLE_FIELD, EN_CHANGE)
                     | (GROUP | ENTRY | DETAILS, LBN_SELCHANGE)
                     | (RECENT, LBN_DBLCLK)
             ) || (notice == BN_CLICKED
@@ -477,6 +483,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | EYE
                         | EYE_FORM
                         | ENTRY_ICON
+                        | EXPIRES_ON
                         | UNDO
                         | REDO
                         | SORT..=SORT_REVERSED
@@ -724,6 +731,7 @@ struct Window {
     /// What the layout made room for above the details.
     head: Cell<Head>,
     expires_label: Control,
+    expires_on: Control,
     expires: Control,
     /// What the date box held when the editor opened, and whether it cannot show the date.
     stored_expiry: Option<Minute>,
@@ -2546,6 +2554,10 @@ impl Window {
         // The column heads and the height of a line follow before the list is filled.
         self.layout();
         self.refresh();
+        // Chosen, but there is no room for columns: say why nothing changed.
+        if id == VIEW_TABLE && !self.panes.table.get() {
+            self.status.set(TABLE_WAITS);
+        }
         if let Some(i) = self.rows.iter().position(|r| Some(&r.id) == chosen.as_ref()) {
             self.entries.message(LB_SETCURSEL, i, 0);
             self.detail();
@@ -3423,13 +3435,22 @@ impl Window {
             None => kpz_ffi::desktop::looks::icon_name(choice.standard),
         };
         self.icon_button.set(&format!("Icon: {name}. Change"));
-        // A picture that cannot be read shows the key.
-        let glyph = glyphs::icon_glyph(if choice.custom.is_some() {
-            0
-        } else {
-            choice.standard
-        });
-        widgets::icon_tile(self.icon_button.0, glyph, picture);
+        // As in the list: the picture, else the sign, else the letter of the title. A picture
+        // that cannot be read shows the letter too.
+        let face = match (picture, choice.custom.as_ref()) {
+            (Some(picture), _) => widgets::Tile::Picture(picture),
+            (None, None) if glyphs::standard(choice.standard).is_some() => {
+                widgets::Tile::Sign(glyphs::icon_glyph(choice.standard))
+            }
+            _ => widgets::Tile::Letter(
+                self.fields
+                    .first()
+                    .and_then(|(_, title)| title.input())
+                    .map(|title| title.to_string())
+                    .unwrap_or_default(),
+            ),
+        };
+        widgets::icon_tile(self.icon_button.0, face);
     }
 
     /// Ask for another icon; it is saved with the rest of the form.
@@ -3957,6 +3978,9 @@ impl Window {
         self.editing = None;
         self.entry_icon = Default::default();
         self.stored_icon = Default::default();
+        // The hidden tile keeps no picture, letter or name of the entry.
+        widgets::icon_tile(self.icon_button.0, widgets::Tile::Letter(String::new()));
+        self.icon_button.set("Icon");
         self.tags.set("");
         self.tags.message(EM_SETMODIFY, 0, 0);
         self.cf_list.reset();
@@ -3970,16 +3994,23 @@ impl Window {
         self.upgrade = false;
     }
 
-    /// Put a date in the editor. An unticked box offers a year from now, as on the Mac.
+    fn date_box(&self) -> DateBox {
+        DateBox {
+            picker: self.expires.0,
+            on: self.expires_on.0,
+        }
+    }
+
+    /// Put a date in the editor. While it is off the box offers a year from now, as on the Mac.
     fn show_expiry(&mut self, expires: Option<i64>) {
-        let date = DateBox(self.expires.0);
+        let date = self.date_box();
         self.expiry_blocked = !date.show(expires, unix_now() + 365 * 86_400);
         self.stored_expiry = date.chosen();
     }
 
     /// The change for the date box, or `None` when it holds what it held at the start.
     fn expiry_edit(&self) -> saving::Result<Option<EntryEdit>> {
-        let chosen = DateBox(self.expires.0).chosen();
+        let chosen = self.date_box().chosen();
         if self.expiry_blocked || chosen == self.stored_expiry {
             return Ok(None);
         }
@@ -4638,6 +4669,8 @@ impl Window {
                 GENERATE => self.generate_password(),
                 ENTRY_ICON => self.choose_icon(),
                 PW_FIELD => self.update_strength(),
+                TITLE_FIELD => self.show_icon(),
+                EXPIRES_ON => self.date_box().follow_switch(),
                 CF_ADD | CF_EDIT | CF_REMOVE | CF_PROTECT => {
                     if let Err(message) = self.custom_command(id) {
                         self.status.set(message);
@@ -4987,7 +5020,7 @@ impl Window {
             self.command(RECENT);
         } else if key == VK_RETURN && msg.hwnd == self.details.0 && self.vault.is_some() {
             self.command(COPY_VALUE);
-        } else if key == VK_ESCAPE && self.editing.is_some() && DateBox(self.expires.0).open() {
+        } else if key == VK_ESCAPE && self.editing.is_some() && self.date_box().open() {
             // Escape closes the calendar first.
             return false;
         } else if key == VK_ESCAPE {
@@ -5535,7 +5568,7 @@ mod tests {
         let soon = unix_now() / 60 * 60 + 3 * 86_400;
         for (at, word) in [(soon, "Expires: "), (soon - 9 * 86_400, "Expired: ")] {
             w.command(EDIT);
-            assert!(DateBox(w.expires.0).show(Some(at), 0));
+            assert!(w.date_box().show(Some(at), 0));
             w.command(SAVE);
             wait(&mut w)?;
             assert_eq!(stored(&w)?, Some(at));
@@ -5554,8 +5587,8 @@ mod tests {
         wait(&mut w)?;
         assert_eq!(stored(&w)?, Some(soon - 9 * 86_400));
         w.command(EDIT);
-        assert!(DateBox(w.expires.0).show(None, soon));
-        assert!(DateBox(w.expires.0).chosen().is_none());
+        assert!(w.date_box().show(None, soon));
+        assert!(w.date_box().chosen().is_none());
         w.command(SAVE);
         wait(&mut w)?;
         assert_eq!(stored(&w)?, None);
@@ -5563,7 +5596,7 @@ mod tests {
         assert_eq!(w.rows.get(w.entries.index()).map(|r| &r.id), Some(&id));
         // The dates of the editor do not stay behind in the next one.
         w.command(NEW);
-        assert!(DateBox(w.expires.0).chosen().is_none());
+        assert!(w.date_box().chosen().is_none());
         w.lock();
         assert_locked(&w);
         Ok(())
@@ -5767,6 +5800,11 @@ mod tests {
         w.layout();
         assert!(!w.panes.table.get() && settings::current().table);
         assert_eq!(height(&w), px(panes::ENTRY));
+        w.command(VIEW_LIST);
+        assert!(!settings::current().table);
+        // Chosen while there is no room: a word instead of nothing.
+        w.command(VIEW_TABLE);
+        assert!(settings::current().table && status(&w) == TABLE_WAITS);
         w.command(VIEW_LIST);
         assert!(!settings::current().table);
         Ok(())
@@ -6219,6 +6257,7 @@ mod tests {
             .checked_sub(Duration::from_secs(60))
             .ok_or("clock")?;
         w.last = before;
+        let _alone = crate::dialog::new_database_turn();
         let driver = drive("New database", |dialog| {
             // SAFETY: a message to a dialog of this process.
             unsafe { PostMessageW(dialog, WM_COMMAND, IDCANCEL as usize, 0) };
@@ -8282,7 +8321,7 @@ mod tests {
             site,
             notes,
             window.tags,
-            window.expires,
+            window.expires_on,
             window.cf_add,
             window.discard,
             window.save,
@@ -8294,6 +8333,25 @@ mod tests {
             at = unsafe { GetNextDlgTabItem(window.root, at, 0) };
         }
         window.drop_edit();
+        window.lock();
+        Ok(())
+    }
+
+    #[test]
+    fn a_closed_form_leaves_nothing_on_the_icon_tile() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "tile.kdbx")?;
+        wait(&mut window)?;
+        window.command(NEW);
+        window.entry_icon.standard = 5;
+        window.show_icon();
+        assert!(!widgets::tile_is_blank(window.icon_button.0));
+        window.drop_edit();
+        assert!(widgets::tile_is_blank(window.icon_button.0));
+        assert_eq!(
+            window.icon_button.input().map(|s| s.to_string()).as_deref(),
+            Some("Icon")
+        );
         window.lock();
         Ok(())
     }
@@ -8362,8 +8420,12 @@ mod tests {
                     // SAFETY: a query with a buffer of the length passed.
                     let n = unsafe { GetClassNameW(*control, class.as_mut_ptr(), 32) };
                     let class = String::from_utf16_lossy(class.get(..n as usize).unwrap_or(&[]));
-                    // The icon tile shows a picture; its text is only its name.
-                    if !class.eq_ignore_ascii_case("BUTTON") || *control == window.icon_button.0 {
+                    // The icon tile shows a picture and the expiry switch no words; their text is
+                    // only their name.
+                    if !class.eq_ignore_ascii_case("BUTTON")
+                        || *control == window.icon_button.0
+                        || *control == window.expires_on.0
+                    {
                         continue;
                     }
                     assert!(

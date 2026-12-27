@@ -9,13 +9,17 @@
 use super::dialog::{self, Template, wide};
 use super::{
     draw,
+    panes::REVEAL,
+    passgen,
     theme::{self, Face, Tone, px},
     widgets,
 };
 use std::{cell::RefCell, ffi::OsString, os::windows::ffi::OsStringExt, path::PathBuf, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::{DT_NOPREFIX, InvalidateRect},
+    Graphics::Gdi::{
+        DT_NOPREFIX, InvalidateRect, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE, RedrawWindow,
+    },
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::SetScrollInfo,
@@ -25,9 +29,9 @@ use windows_sys::Win32::{
                 GetOpenFileNameW, GetSaveFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
                 OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
             },
-            EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT,
+            EM_EMPTYUNDOBUFFER, EM_GETPASSWORDCHAR, EM_SETLIMITTEXT, EM_SETPASSWORDCHAR,
         },
-        Input::KeyboardAndMouse::SetFocus,
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
@@ -37,6 +41,10 @@ use zeroize::{Zeroize, Zeroizing};
 const EDIT_BASE: u16 = 2000;
 const BROWSE_BASE: u16 = 3000;
 const ERROR_ID: u16 = 1500;
+/// The button that shows what is typed in the masked boxes.
+const EYE_ID: u16 = 1501;
+/// The timer that hides it again.
+const EYE_TIMER: usize = 9;
 /// An ampersand is only itself. From winuser.h.
 const SS_NOPREFIX: u32 = 0x80;
 const BOX_TEXT_LIMIT: usize = 4096;
@@ -83,6 +91,17 @@ pub enum Item {
         items: Vec<String>,
         selected: usize,
     },
+    /// The strength of the password typed in the box at this item index, as a bar with words.
+    Strength(usize),
+    /// A line of a card: a name, what there is to say about it, and at most one button, which
+    /// closes the form (see [`run_page`]).
+    Row {
+        title: String,
+        detail: String,
+        /// The words on the button, then what only a screen reader adds to them.
+        button: Option<(&'static str, String)>,
+        enabled: bool,
+    },
 }
 
 /// What the user entered, one slot per item (unused slots stay empty).
@@ -91,6 +110,8 @@ pub struct Answers {
     texts: Vec<Zeroizing<String>>,
     checks: Vec<bool>,
     choices: Vec<usize>,
+    /// The row whose button was pressed.
+    pressed: Option<usize>,
 }
 
 impl Answers {
@@ -99,6 +120,7 @@ impl Answers {
             texts: (0..count).map(|_| Zeroizing::new(String::new())).collect(),
             checks: vec![false; count],
             choices: vec![0; count],
+            pressed: None,
         }
     }
     pub fn text(&self, item: usize) -> &str {
@@ -112,11 +134,27 @@ impl Answers {
     }
 }
 
+/// What a form does with its answers.
+#[derive(Clone, Copy)]
+pub struct Rules {
+    /// Runs on OK; an `Err` stays on screen as its message.
+    pub check: fn(&Answers) -> Result<(), String>,
+    /// May ask a question over the form once `check` is content.
+    pub confirm: fn(HWND, &Answers) -> bool,
+    /// Whether an item applies, given what is chosen now. One that does not is hidden, also for
+    /// Tab and screen readers; it keeps what was typed in it.
+    pub shown: fn(&Answers, usize) -> bool,
+}
+
 struct State {
     items: Vec<Item>,
-    check: fn(&Answers) -> Result<(), String>,
-    confirm: fn(HWND, &Answers) -> bool,
+    rules: Rules,
     answers: Option<Answers>,
+    /// The width of the form and the card that starts its second column, chosen with
+    /// everything shown, so that nothing jumps sideways when rows come and go.
+    plan: (i32, usize),
+    /// The row whose button gets the keyboard at the start.
+    focus: Option<usize>,
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
@@ -162,7 +200,12 @@ fn collect(dialog: HWND, items: &[Item]) -> Answers {
                         *slot = usize::try_from(chosen).unwrap_or(0);
                     }
                 }
-                Item::Note(_) | Item::Heading(_) | Item::Hint(_) | Item::Unavailable(_) => {}
+                Item::Note(_)
+                | Item::Heading(_)
+                | Item::Hint(_)
+                | Item::Unavailable(_)
+                | Item::Strength(_)
+                | Item::Row { .. } => {}
             }
         }
     }
@@ -188,7 +231,7 @@ fn show_error(dialog: HWND, message: &str) {
     unsafe { SetWindowTextW(control(dialog, ERROR_ID), wide(message).as_ptr()) };
 }
 
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -> isize {
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => {
             let mut first = None;
@@ -216,19 +259,49 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                                 SendMessageW(c, CB_SETCURSEL, *selected, 0);
                                 first.get_or_insert(c);
                             }
-                            Item::Note(_) | Item::Heading(_) | Item::Hint(_) | Item::Unavailable(_) => {}
+                            Item::Row { enabled, .. } => {
+                                let button = control(hwnd, BROWSE_BASE + i as u16);
+                                if !button.is_null() {
+                                    EnableWindow(button, i32::from(*enabled));
+                                    if *enabled {
+                                        first.get_or_insert(button);
+                                        if s.focus == Some(i) {
+                                            first = Some(button);
+                                        }
+                                    }
+                                }
+                            }
+                            Item::Note(_)
+                            | Item::Heading(_)
+                            | Item::Hint(_)
+                            | Item::Unavailable(_)
+                            | Item::Strength(_) => {}
                         }
                     }
                 }
             });
             super::modal::arm(hwnd);
             widgets::dress(hwnd);
-            STATE.with_borrow(|s| {
-                if let Some(s) = s {
+            let plan = STATE.with_borrow(|s| {
+                s.as_ref().map(|s| {
                     pictures(hwnd, &s.items);
-                    arrange(hwnd, &s.items);
+                    let plan = plan(hwnd, &s.items);
+                    apply_shown(hwnd, &s.items, s.rules.shown);
+                    update_strength(hwnd, &s.items);
+                    arrange(hwnd, &s.items, plan, true);
+                    plan
+                })
+            });
+            STATE.with_borrow_mut(|s| {
+                if let (Some(s), Some(plan)) = (s, plan) {
+                    s.plan = plan;
                 }
             });
+            // Without OK, the way out is where the keyboard starts.
+            // SAFETY: a lookup of a button of this dialog.
+            if first.is_none() {
+                first = Some(unsafe { GetDlgItem(hwnd, IDCANCEL) });
+            }
             if let Some(c) = first {
                 // SAFETY: focus moves to a control of this dialog.
                 unsafe { SetFocus(c) };
@@ -254,6 +327,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
             scroll(hwnd, scrolled(hwnd).0 - turned * px(48) / 120);
             0
         }
+        WM_TIMER if wp == EYE_TIMER => {
+            reveal(hwnd, false);
+            0
+        }
         WM_TIMER => {
             // A lock, suspend or the idle time is waiting behind this form: take the Cancel
             // path, which wipes the masked boxes.
@@ -264,16 +341,32 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
             0
         }
         WM_COMMAND => {
-            super::modal::touch();
             let id = (wp & 0xffff) as u16;
-            if i32::from(id) == IDOK {
+            let notice = (wp >> 16) as u32;
+            // Sent while the form fills and wipes its own boxes, so never borrow to change here.
+            if lp != 0 && (EDIT_BASE..BROWSE_BASE).contains(&id) {
+                changed(hwnd, usize::from(id - EDIT_BASE), notice);
+                return 0;
+            }
+            super::modal::touch();
+            if id == EYE_ID {
+                let on = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| masked(hwnd, &s.items)));
+                reveal(hwnd, on);
+                1
+            } else if i32::from(id) == IDOK {
                 // Read first and check outside the borrow: the checking function is
                 // plain data work, but never hold the state across a nested loop.
-                let Some((answers, check, confirm)) =
-                    STATE.with_borrow(|s| s.as_ref().map(|s| (collect(hwnd, &s.items), s.check, s.confirm)))
+                let Some((answers, rules)) =
+                    STATE.with_borrow(|s| s.as_ref().map(|s| (collect(hwnd, &s.items), s.rules)))
                 else {
                     return 0;
                 };
+                let Rules { check, confirm, .. } = rules;
+                // A form without OK only closes.
+                // SAFETY: a lookup of a button of this dialog.
+                if unsafe { GetDlgItem(hwnd, IDOK) }.is_null() {
+                    return 0;
+                }
                 match check(&answers) {
                     Err(message) => show_error(hwnd, &message),
                     // A question over the form: No, or a lock meanwhile, does not accept it.
@@ -302,13 +395,151 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 unsafe { EndDialog(hwnd, 0) };
                 1
             } else if (BROWSE_BASE..BROWSE_BASE + 200).contains(&id) {
-                browse(hwnd, usize::from(id - BROWSE_BASE));
+                let item = usize::from(id - BROWSE_BASE);
+                let row = STATE.with_borrow_mut(|s| {
+                    let s = s.as_mut()?;
+                    matches!(s.items.get(item), Some(Item::Row { .. })).then(|| {
+                        let mut answers = collect(hwnd, &s.items);
+                        answers.pressed = Some(item);
+                        s.answers = Some(answers);
+                    })
+                });
+                if row.is_some() {
+                    // SAFETY: closes this dialog.
+                    unsafe { EndDialog(hwnd, 1) };
+                } else {
+                    browse(hwnd, item);
+                }
                 1
             } else {
                 0
             }
         }
         _ => 0,
+    }
+}
+
+/// A box or a choice changed: the rows that depend on it, and the strength bar.
+fn changed(dialog: HWND, item: usize, notice: u32) {
+    STATE.with(|s| {
+        let Ok(s) = s.try_borrow() else { return };
+        let Some(s) = s.as_ref() else { return };
+        match s.items.get(item) {
+            Some(Item::Edit { masked: true, .. }) if notice == EN_CHANGE => {
+                update_strength(dialog, &s.items);
+            }
+            Some(Item::Combo { .. }) if notice == CBN_SELCHANGE => relayout(dialog, s),
+            Some(Item::Check { .. }) if notice == BN_CLICKED => relayout(dialog, s),
+            _ => {}
+        }
+    });
+}
+
+fn relayout(dialog: HWND, s: &State) {
+    if apply_shown(dialog, &s.items, s.rules.shown) {
+        arrange(dialog, &s.items, s.plan, false);
+    }
+}
+
+/// The controls that belong to the item at `i`: its own, the label before it, the unit after
+/// it and its buttons.
+fn controls_of(dialog: HWND, i: usize, item: &Item) -> Vec<HWND> {
+    let c = control(dialog, EDIT_BASE + i as u16);
+    let mut all = vec![c, control(dialog, BROWSE_BASE + i as u16)];
+    match item {
+        Item::Edit { .. } | Item::Combo { .. } => all.push(beside(c, GW_HWNDPREV)),
+        Item::Number { .. } => all.extend([beside(c, GW_HWNDPREV), beside(c, GW_HWNDNEXT)]),
+        _ => {}
+    }
+    if matches!(item, Item::Edit { masked: true, .. }) {
+        let eye = control(dialog, EYE_ID);
+        // Only the eye that stands in this box.
+        if !eye.is_null() && beside(c, GW_HWNDNEXT) == eye {
+            all.push(eye);
+        }
+    }
+    all.retain(|c| !c.is_null());
+    all
+}
+
+fn is_shown(c: HWND) -> bool {
+    // SAFETY: a plain query; its own style, whether or not the dialog is on screen yet.
+    unsafe { GetWindowLongPtrW(c, GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+}
+
+/// Show and hide the items by the rules. Whether any changed.
+fn apply_shown(dialog: HWND, items: &[Item], shown: fn(&Answers, usize) -> bool) -> bool {
+    let mut answers = collect(dialog, items);
+    // The rules look at choices, never at what is typed.
+    answers.texts.clear();
+    let mut any = false;
+    for (i, item) in items.iter().enumerate() {
+        let show = shown(&answers, i);
+        if is_shown(control(dialog, EDIT_BASE + i as u16)) != show {
+            any = true;
+            for c in controls_of(dialog, i, item) {
+                // SAFETY: a control of this dialog.
+                unsafe { ShowWindow(c, if show { SW_SHOWNA } else { SW_HIDE }) };
+            }
+        }
+    }
+    any
+}
+
+/// Rate what is typed for each strength bar.
+fn update_strength(dialog: HWND, items: &[Item]) {
+    for (i, item) in items.iter().enumerate() {
+        let Item::Strength(of) = item else { continue };
+        let typed = read_text(control(dialog, EDIT_BASE + *of as u16));
+        let label = control(dialog, EDIT_BASE + i as u16);
+        let (level, text) = if typed.is_empty() {
+            (None, String::new())
+        } else {
+            let rated = kpz_ffi::estimate_strength(kpz_ffi::SecretBytes::new(typed.as_bytes().to_vec()));
+            (Some(rated.rating as u8), passgen::strength_text(&rated))
+        };
+        // SAFETY: a static control of this dialog.
+        unsafe { SetWindowTextW(label, wide(&text).as_ptr()) };
+        widgets::strength(label, level);
+    }
+}
+
+/// Whether the masked boxes show dots now.
+fn masked(dialog: HWND, items: &[Item]) -> bool {
+    items.iter().enumerate().any(|(i, item)| {
+        matches!(item, Item::Edit { masked: true, .. })
+            // SAFETY: a message to an edit control of this dialog.
+            && unsafe { SendMessageW(control(dialog, EDIT_BASE + i as u16), EM_GETPASSWORDCHAR, 0, 0) } != 0
+    })
+}
+
+/// Show or hide what is typed in the masked boxes. It hides by itself after a while.
+fn reveal(dialog: HWND, on: bool) {
+    let eye = control(dialog, EYE_ID);
+    if eye.is_null() {
+        return;
+    }
+    STATE.with_borrow(|s| {
+        for (i, item) in s.iter().flat_map(|s| s.items.iter().enumerate()) {
+            if matches!(item, Item::Edit { masked: true, .. }) {
+                let edit = control(dialog, EDIT_BASE + i as u16);
+                // U+25CF is what Windows itself uses.
+                // SAFETY: messages to an edit control of this dialog.
+                unsafe {
+                    SendMessageW(edit, EM_SETPASSWORDCHAR, if on { 0 } else { 0x25CF }, 0);
+                    InvalidateRect(edit, std::ptr::null(), 1);
+                }
+            }
+        }
+    });
+    theme::set_glyph(eye, if on { theme::EYE_OFF } else { theme::EYE }, on);
+    // SAFETY: a timer of this dialog.
+    unsafe {
+        if on {
+            SetTimer(dialog, EYE_TIMER, REVEAL.as_millis() as u32, None);
+        } else {
+            KillTimer(dialog, EYE_TIMER);
+        }
     }
 }
 
@@ -424,9 +655,22 @@ fn pictures(dialog: HWND, items: &[Item]) {
             Item::Combo { .. } => widgets::dropdown(c),
             _ => {}
         }
+        if matches!(item, Item::Row { .. }) {
+            let button = control(dialog, BROWSE_BASE + i as u16);
+            if !button.is_null() {
+                theme::short_face(button);
+                // SAFETY: as below.
+                unsafe { SetWindowSubclass(button, Some(followed), 7, 0) };
+            }
+        }
         // A control that gets the focus is scrolled into view.
         // SAFETY: a control of this dialog; the subclass removes itself with it.
         unsafe { SetWindowSubclass(c, Some(followed), 7, 0) };
+    }
+    let eye = control(dialog, EYE_ID);
+    if !eye.is_null() {
+        theme::style_button(eye, theme::Kind::Sign, Some(theme::EYE), true);
+        theme::in_field(eye);
     }
 }
 
@@ -510,29 +754,42 @@ fn scroll(dialog: HWND, to: i32) {
     }
 }
 
-/// Put every item in its place, as high as its text needs at this width, and give the form the
-/// size of it all. A form that would be higher than the screen is made wider: the cards in two
-/// columns, else the labels beside the boxes. What still does not fit scrolls.
-fn arrange(dialog: HWND, items: &[Item]) {
+/// The width of the form and, for one of cards, the card that starts the second column. A form
+/// that would be higher than the screen is made wider: the cards in two columns, else the
+/// labels beside the boxes.
+fn plan(dialog: HWND, items: &[Item]) -> (i32, usize) {
     let room = dialog::room(dialog) - px(60);
-    let cards = items.iter().any(|i| matches!(i, Item::Heading(_)));
-    let (width, height) = if cards {
-        let mut width = px(500);
-        let mut height = place_cards(dialog, items, width, 1);
-        if height > room {
-            width = px(900);
-            height = place_cards(dialog, items, width, 2);
+    if items.iter().any(|i| matches!(i, Item::Heading(_))) {
+        if place_cards(dialog, items, px(500), None).0 > room {
+            return (px(900), place_cards(dialog, items, px(900), Some(None)).1);
         }
-        (width, height)
+        (px(500), usize::MAX)
+    } else if place(dialog, items, px(480), 0) > room {
+        (px(640), usize::MAX)
     } else {
-        let mut width = px(480);
-        let mut height = place(dialog, items, width, 0);
-        if height > room {
-            width = px(640);
-            height = place(dialog, items, width, px(200));
-        }
-        (width, height)
+        (px(480), usize::MAX)
+    }
+}
+
+/// Put every item that is shown in its place, as high as its text needs at this width, and give
+/// the form the size of it all. What does not fit the screen scrolls. `centre`: a new form,
+/// put over its window; else it stays where it is.
+fn arrange(dialog: HWND, items: &[Item], (width, split): (i32, usize), centre: bool) {
+    let room = dialog::room(dialog) - px(60);
+    // Back to the top, and without a scroll bar until the new height is known.
+    scroll(dialog, 0);
+    // SAFETY: the dialog of this thread.
+    unsafe {
+        let style = GetWindowLongPtrW(dialog, GWL_STYLE) & !(WS_VSCROLL as isize);
+        SetWindowLongPtrW(dialog, GWL_STYLE, style);
+    }
+    let height = if items.iter().any(|i| matches!(i, Item::Heading(_))) {
+        let second = (split != usize::MAX).then_some(Some(split));
+        place_cards(dialog, items, width, second).0
+    } else {
+        place(dialog, items, width, if width > px(480) { px(200) } else { 0 })
     };
+    let size = if centre { dialog::resize } else { dialog::grow };
     if height > room {
         let info = SCROLLINFO {
             cbSize: size_of::<SCROLLINFO>() as u32,
@@ -546,13 +803,20 @@ fn arrange(dialog: HWND, items: &[Item]) {
             let style = GetWindowLongPtrW(dialog, GWL_STYLE) | WS_VSCROLL as isize;
             SetWindowLongPtrW(dialog, GWL_STYLE, style);
             SetScrollInfo(dialog, SB_VERT, &info, 1);
-            dialog::resize(dialog, width + GetSystemMetrics(SM_CXVSCROLL), room);
+            size(dialog, width + GetSystemMetrics(SM_CXVSCROLL), room);
         }
     } else {
-        dialog::resize(dialog, width, height);
+        size(dialog, width, height);
     }
     // SAFETY: draws the frames of the boxes where they are now.
-    unsafe { InvalidateRect(dialog, std::ptr::null(), 1) };
+    unsafe {
+        RedrawWindow(
+            dialog,
+            std::ptr::null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+        )
+    };
 }
 
 fn tall(text: &str, face: Face, width: i32, flags: u32) -> i32 {
@@ -596,8 +860,16 @@ fn place_card(
     for i in from + 1..to {
         let Some(item) = items.get(i) else { break };
         let c = control(dialog, EDIT_BASE + i as u16);
-        let hinted = matches!(items.get(i + 1), Some(Item::Hint(_)));
+        if !is_shown(c) {
+            continue;
+        }
+        let hinted = matches!(items.get(i + 1), Some(Item::Hint(_) | Item::Strength(_)));
         let after = if hinted { px(2) } else { px(12) };
+        if matches!(item, Item::Strength(_)) {
+            put(c, left, y + px(4), wide, px(20));
+            y += px(4 + 20 + 12);
+            continue;
+        }
         if let Item::Hint(text) = item {
             theme::style_text(c, Face::Small, Tone::Quiet, true);
             let room = wide - switch;
@@ -649,7 +921,7 @@ fn place_card(
                     put(c, left, y, wide, px(260));
                     y += px(34) + after;
                 } else {
-                    theme::place_edit(c, &draw::rect(left, y, wide, px(34)), 0, 0);
+                    place_box(dialog, i, c, draw::rect(left, y, wide, px(34)));
                     y += px(34) + after;
                 }
             }
@@ -659,7 +931,40 @@ fn place_card(
                 put(c, left, y, wide, h);
                 y += h + after;
             }
-            Item::Heading(_) | Item::Hint(_) => {}
+            Item::Row {
+                title,
+                detail,
+                button,
+                ..
+            } => {
+                let (name, say) = (c, beside(c, GW_HWNDNEXT));
+                theme::style_text(name, Face::Body, Tone::Plain, true);
+                theme::style_text(say, Face::Small, Tone::Quiet, true);
+                let room = if button.is_some() {
+                    wide - px(104 + 12)
+                } else {
+                    wide
+                };
+                let first = tall(title, Face::Body, room, DT_NOPREFIX);
+                let second = if detail.is_empty() {
+                    0
+                } else {
+                    tall(detail, Face::Small, room, DT_NOPREFIX)
+                };
+                let row = (first + second).max(px(34));
+                let top = y + (row - first - second) / 2;
+                put(name, left, top, room, first);
+                put(say, left, top + first, room, second);
+                put(
+                    control(dialog, BROWSE_BASE + i as u16),
+                    left + wide - px(104),
+                    y + (row - px(34)) / 2,
+                    px(104),
+                    px(34),
+                );
+                y += row + after;
+            }
+            Item::Heading(_) | Item::Hint(_) | Item::Strength(_) => {}
         }
     }
     cards.cards.push(RECT {
@@ -671,12 +976,42 @@ fn place_card(
     y
 }
 
-/// The cards in one or two columns, then what is said about all of them, then the buttons.
-/// Returns the height.
-fn place_cards(dialog: HWND, items: &[Item], width: i32, columns: usize) -> i32 {
+/// A text box in its frame, with its Browse button or its eye.
+fn place_box(dialog: HWND, i: usize, c: HWND, mut frame: RECT) {
+    let button = control(dialog, BROWSE_BASE + i as u16);
+    if !button.is_null() {
+        put(
+            button,
+            frame.right - px(96),
+            frame.top,
+            px(96),
+            frame.bottom - frame.top,
+        );
+        frame.right -= px(96 + 8);
+    }
+    let eye = control(dialog, EYE_ID);
+    let holds = !eye.is_null() && beside(c, GW_HWNDNEXT) == eye;
+    theme::place_edit(c, &frame, 0, if holds { px(34) } else { 0 });
+    if holds {
+        let side = px(30);
+        put(
+            eye,
+            frame.right - side - px(3),
+            (frame.top + frame.bottom - side) / 2,
+            side,
+            side,
+        );
+    }
+}
+
+/// What is said before the first card, the cards in one or two columns, what is said about all
+/// of them, then the buttons. `second`: two columns, the second starting at this card, or
+/// where the two come out most even. Returns the height and that card.
+fn place_cards(dialog: HWND, items: &[Item], width: i32, second: Option<Option<usize>>) -> (i32, usize) {
+    let columns = if second.is_some() { 2 } else { 1 };
     let margin = px(dialog::MARGIN);
     let gap = px(20);
-    let column = (width - 2 * margin - (columns as i32 - 1) * gap) / columns as i32;
+    let column = (width - 2 * margin - (columns - 1) * gap) / columns;
     // The notes after the last card belong to the whole form.
     let tail = items.len()
         - items
@@ -687,6 +1022,7 @@ fn place_cards(dialog: HWND, items: &[Item], width: i32, columns: usize) -> i32 
     let heads: Vec<usize> = (0..tail)
         .filter(|i| matches!(items.get(*i), Some(Item::Heading(_))))
         .collect();
+    let lead = heads.first().copied().unwrap_or(0);
     let sections: Vec<(usize, usize)> = heads
         .iter()
         .enumerate()
@@ -698,7 +1034,9 @@ fn place_cards(dialog: HWND, items: &[Item], width: i32, columns: usize) -> i32 
         .map(|s| place_card(dialog, items, *s, (margin, 0, column), &mut scratch) + px(16))
         .collect();
     // Where the second column starts: so that the higher one is as low as can be.
-    let split = if columns == 2 {
+    let split = if let Some(Some(at)) = second {
+        at
+    } else if columns == 2 {
         (1..sections.len())
             .min_by_key(|k| {
                 let first: i32 = heights.iter().take(*k).sum();
@@ -709,7 +1047,17 @@ fn place_cards(dialog: HWND, items: &[Item], width: i32, columns: usize) -> i32 
         sections.len()
     };
     let mut cards = widgets::Cards::default();
-    let start = px(16);
+    let mut start = px(16);
+    for (i, item) in items.iter().enumerate().take(lead) {
+        if let Item::Note(text) = item {
+            let c = control(dialog, EDIT_BASE + i as u16);
+            theme::style_text(c, Face::Body, Tone::Quiet, true);
+            let wide = width - 2 * margin;
+            let h = tall(text, Face::Body, wide, DT_NOPREFIX);
+            put(c, margin, start, wide, h);
+            start += h + px(14);
+        }
+    }
     let (mut y, mut bottom) = (start, start);
     let mut x = margin;
     for (n, section) in sections.iter().enumerate() {
@@ -733,7 +1081,7 @@ fn place_cards(dialog: HWND, items: &[Item], width: i32, columns: usize) -> i32 
     }
     let height = buttons(dialog, width, y, &mut cards);
     widgets::set_cards(dialog, cards);
-    height
+    (height, split)
 }
 
 /// The message, the line above the buttons and the buttons, from `y` on. Returns the height.
@@ -743,8 +1091,15 @@ fn buttons(dialog: HWND, width: i32, mut y: i32, cards: &mut widgets::Cards) -> 
     let line = theme::line_height(Face::Body);
     let error = control(dialog, ERROR_ID);
     theme::style_text(error, Face::Body, Tone::Danger, true);
-    put(error, margin, y, wide, 2 * line);
-    y += 2 * line + px(4);
+    // A form without OK has nothing to complain about.
+    // SAFETY: a lookup of a button of this dialog.
+    let ok = unsafe { GetDlgItem(dialog, IDOK) };
+    if ok.is_null() {
+        put(error, margin, y, 0, 0);
+    } else {
+        put(error, margin, y, wide, 2 * line);
+        y += 2 * line + px(4);
+    }
     cards.rules.push(draw::rect(0, y, width, px(1).max(1)));
     y += px(16);
     for (id, x) in [(IDCANCEL, 104), (IDOK, 104 + 8 + 104)] {
@@ -783,7 +1138,7 @@ fn place(dialog: HWND, items: &[Item], width: i32, column: i32) -> i32 {
                 y += h + px(14);
             }
             // Only forms of cards have these.
-            Item::Heading(_) | Item::Hint(_) => {}
+            Item::Heading(_) | Item::Hint(_) | Item::Strength(_) | Item::Row { .. } => {}
             Item::Number {
                 label: text, unit, ..
             } => {
@@ -835,11 +1190,12 @@ fn place(dialog: HWND, items: &[Item], width: i32, column: i32) -> i32 {
 }
 
 /// The controls of the form. Their places are set by [`arrange`], in pixels.
-fn build(title: &str, items: &[Item], ok: &str) -> Template {
+fn build(title: &str, items: &[Item], ok: &str, cancel: &str) -> Template {
     const TEXT: u16 = 0x0082;
     const PLACE: [i16; 4] = [0; 4];
     Template::build(title, [200, 100], |t| {
         let mut count = 0u16;
+        let mut eye = false;
         for (i, item) in items.iter().enumerate() {
             let id = EDIT_BASE + i as u16;
             let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
@@ -867,6 +1223,18 @@ fn build(title: &str, items: &[Item], ok: &str) -> Template {
                     t.item(TEXT, 0, 0xFFFF, PLACE, label);
                     let masked = if *masked { ES_PASSWORD as u32 } else { 0 };
                     t.item(0x0081, edit | masked, id, PLACE, "");
+                    // One eye, in the first masked box, for all of them.
+                    if masked != 0 && !eye {
+                        eye = true;
+                        count += 1;
+                        t.item(
+                            0x0080,
+                            BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                            EYE_ID,
+                            PLACE,
+                            "Show or hide the password",
+                        );
+                    }
                     if browse.is_some() {
                         t.item(
                             0x0080,
@@ -892,25 +1260,52 @@ fn build(title: &str, items: &[Item], ok: &str) -> Template {
                     t.item(0x0085, WS_TABSTOP | WS_VSCROLL | drawn, id, PLACE, "");
                     2
                 }
+                Item::Strength(_) => {
+                    t.item(TEXT, SS_NOPREFIX, id, PLACE, "");
+                    1
+                }
+                Item::Row {
+                    title,
+                    detail,
+                    button,
+                    ..
+                } => {
+                    t.item(TEXT, SS_NOPREFIX, id, PLACE, title);
+                    t.item(TEXT, SS_NOPREFIX, 0xFFFF, PLACE, detail);
+                    if let Some((face, more)) = button {
+                        let name = format!("{face}, {}", more.replace('&', "&&"));
+                        t.item(
+                            0x0080,
+                            BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                            BROWSE_BASE + i as u16,
+                            PLACE,
+                            &name,
+                        );
+                    }
+                    2 + u16::from(button.is_some())
+                }
             };
         }
         // The message shown when a check fails; read by screen readers as text.
         t.item(TEXT, SS_NOPREFIX, ERROR_ID, PLACE, "");
-        t.item(
-            0x0080,
-            BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
-            IDOK as u16,
-            PLACE,
-            ok,
-        );
+        if !ok.is_empty() {
+            t.item(
+                0x0080,
+                BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
+                IDOK as u16,
+                PLACE,
+                ok,
+            );
+            count += 1;
+        }
         t.item(
             0x0080,
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             IDCANCEL as u16,
             PLACE,
-            "Cancel",
+            cancel,
         );
-        count + 3
+        count + 2
     })
 }
 
@@ -923,26 +1318,46 @@ pub fn run(
     ok: &str,
     check: fn(&Answers) -> Result<(), String>,
 ) -> Option<Answers> {
-    run_asking(owner, title, items, ok, check, |_, _| true)
+    let rules = Rules {
+        check,
+        confirm: |_, _| true,
+        shown: |_, _| true,
+    };
+    run_with(owner, title, items, ok, rules)
 }
 
-/// As `run`; `confirm` may ask a question over the form once `check` is content. The form stays
-/// open, with what was typed, when it returns `false`.
-pub fn run_asking(
+/// As `run`, with every rule of the form.
+pub fn run_with(owner: HWND, title: &str, items: Vec<Item>, ok: &str, rules: Rules) -> Option<Answers> {
+    let template = build(title, &items, ok, "Cancel");
+    open(owner, &template, items, rules, None)
+}
+
+/// A page of rows with a button each, and Close. Returns the item whose button was pressed.
+/// `focus`: the row whose button gets the keyboard.
+pub fn run_page(owner: HWND, title: &str, items: Vec<Item>, focus: Option<usize>) -> Option<usize> {
+    let template = build(title, &items, "", "Close");
+    let rules = Rules {
+        check: |_| Ok(()),
+        confirm: |_, _| true,
+        shown: |_, _| true,
+    };
+    open(owner, &template, items, rules, focus)?.pressed
+}
+
+fn open(
     owner: HWND,
-    title: &str,
+    template: &Template,
     items: Vec<Item>,
-    ok: &str,
-    check: fn(&Answers) -> Result<(), String>,
-    confirm: fn(HWND, &Answers) -> bool,
+    rules: Rules,
+    focus: Option<usize>,
 ) -> Option<Answers> {
-    let template = build(title, &items, ok);
     STATE.with_borrow_mut(|s| {
         *s = Some(State {
             items,
-            check,
-            confirm,
+            rules,
             answers: None,
+            plan: (0, usize::MAX),
+            focus,
         });
     });
     let aligned = template.aligned();

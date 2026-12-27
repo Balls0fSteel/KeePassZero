@@ -106,31 +106,43 @@ pub fn create(request: Request, token: Arc<CancelToken>) -> Result<Opened, &'sta
 const KEY_MODES: [&str; 3] = ["None", "Use an existing key file", "Create a new key file"];
 
 #[cfg(windows)]
-fn keys_of(a: &Answers, first: usize) -> KeyFields<'_> {
+fn keys_of(a: &Answers, password: usize) -> KeyFields<'_> {
     KeyFields {
-        password: a.text(first),
-        repeat: a.text(first + 1),
-        mode: a.choice(first + 2),
-        key_path: a.text(first + 3),
+        password: a.text(password),
+        repeat: a.text(password + 1),
+        mode: a.choice(password + MODE),
+        key_path: a.text(password + MODE + 1),
     }
 }
+
+/// Where the items of the key sit after the password: the repeat, the strength bar, the
+/// heading of the key file, then the choice and the path.
+#[cfg(windows)]
+const MODE: usize = 4;
 
 #[cfg(windows)]
 fn new_fields(a: &Answers) -> NewFields<'_> {
     NewFields {
-        path: a.text(1),
-        name: a.text(2),
-        keys: keys_of(a, 3),
+        path: a.text(NEW_PATH),
+        name: a.text(NEW_PATH + 1),
+        keys: keys_of(a, NEW_PASSWORD),
         hardware: a.check(NEW_HW_CHECK),
     }
 }
 
-/// Where the hardware key items sit in the New database form.
+/// Where the items sit in the New database form. The name follows the path, the slot the
+/// hardware key switch.
 #[cfg(windows)]
-const NEW_HW_CHECK: usize = 7;
+const NEW_PATH: usize = 2;
+#[cfg(windows)]
+const NEW_PASSWORD: usize = 5;
+#[cfg(windows)]
+const NEW_HW_CHECK: usize = 12;
 /// Where they sit in the Change master key form (the choice, then the slot).
 #[cfg(windows)]
-const KEY_HW_CHOICE: usize = 5;
+const KEY_PASSWORD: usize = 2;
+#[cfg(windows)]
+const KEY_HW_CHOICE: usize = 9;
 
 #[cfg(windows)]
 thread_local! {
@@ -268,27 +280,33 @@ pub fn loss_text(key_alone: bool) -> String {
     format!("{lead} {} Go on?", hwkey::LOSS_WARNING)
 }
 
+/// The cards of the password and of the key file. `password` is the item index of the first.
 #[cfg(windows)]
-fn key_items(masked_label: &str, repeat_label: &str, mode_item: usize, in_use: &KeyFileInUse) -> Vec<Item> {
+fn key_items(
+    heading: &'static str,
+    masked_label: &str,
+    repeat_label: &str,
+    password: usize,
+    in_use: &KeyFileInUse,
+) -> Vec<Item> {
     let (selected, path) = match in_use {
         KeyFileInUse::File(path) => (1, path.to_string_lossy().into_owned()),
         KeyFileInUse::Unknown | KeyFileInUse::None => (0, String::new()),
     };
+    let masked = |label: &str| Item::Edit {
+        label: label.into(),
+        initial: String::new(),
+        masked: true,
+        browse: None,
+    };
     vec![
-        Item::Edit {
-            label: masked_label.into(),
-            initial: String::new(),
-            masked: true,
-            browse: None,
-        },
-        Item::Edit {
-            label: repeat_label.into(),
-            initial: String::new(),
-            masked: true,
-            browse: None,
-        },
+        Item::Heading(heading),
+        masked(masked_label),
+        masked(repeat_label),
+        Item::Strength(password),
+        Item::Heading("Key file"),
         Item::Combo {
-            label: "Key file".into(),
+            label: "Key file to use".into(),
             items: KEY_MODES.map(String::from).to_vec(),
             selected,
         },
@@ -296,7 +314,7 @@ fn key_items(masked_label: &str, repeat_label: &str, mode_item: usize, in_use: &
             label: "Key file path".into(),
             initial: path,
             masked: false,
-            browse: Some(Browse::KeyFile(mode_item)),
+            browse: Some(Browse::KeyFile(password + MODE)),
         },
     ]
 }
@@ -309,6 +327,7 @@ pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
             "Creates a new KDBX 4.1 database. Nobody, including KeePassZero, can open it if the master key is lost."
                 .into(),
         ),
+        Item::Heading("File and name"),
         Item::Edit {
             label: "Database file (a new .kdbx name)".into(),
             initial: String::new(),
@@ -323,11 +342,13 @@ pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
         },
     ];
     items.extend(key_items(
+        "Master key",
         "Master password",
         "Repeat the password",
-        5,
+        NEW_PASSWORD,
         &KeyFileInUse::None,
     ));
+    items.push(Item::Heading("Hardware key"));
     items.push(Item::Check {
         label: "Also protect it with a hardware key (YubiKey, HMAC-SHA1 challenge-response)".into(),
         initial: false,
@@ -337,16 +358,28 @@ pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
         items: hwkey::SLOT_NAMES.map(String::from).to_vec(),
         selected: 0,
     });
-    let check = |a: &Answers| {
-        check_new(&new_fields(a))?;
-        if a.check(NEW_HW_CHECK) {
-            hwkey::only_attached_key()?;
+    fn shown(a: &Answers, item: usize) -> bool {
+        match item {
+            i if i == NEW_PASSWORD + MODE + 1 => a.choice(NEW_PASSWORD + MODE) != 0,
+            i if i == NEW_HW_CHECK + 1 => a.check(NEW_HW_CHECK),
+            _ => true,
         }
-        Ok(())
+    }
+    let rules = form::Rules {
+        check: |a| {
+            check_new(&new_fields(a))?;
+            if a.check(NEW_HW_CHECK) {
+                hwkey::only_attached_key()?;
+            }
+            Ok(())
+        },
+        confirm: |form, a| {
+            check_new(&new_fields(a))
+                .is_ok_and(|r| accepts(form, new_question(&r.key, a.check(NEW_HW_CHECK))))
+        },
+        shown,
     };
-    let answers = form::run_asking(owner, "New database", items, "Create", check, |form, a| {
-        check_new(&new_fields(a)).is_ok_and(|r| accepts(form, new_question(&r.key, a.check(NEW_HW_CHECK))))
-    })?;
+    let answers = form::run_with(owner, "New database", items, "Create", rules)?;
     let mut request = check_new(&new_fields(&answers)).ok()?;
     if answers.check(NEW_HW_CHECK) {
         let alone = request.key.password.is_none() && request.key.key == KeyChoice::None;
@@ -383,13 +416,15 @@ pub fn ask_key(
             .into(),
     )];
     items.extend(key_items(
+        "New master key",
         "New master password",
         "Repeat the new password",
-        3,
+        KEY_PASSWORD,
         in_use,
     ));
+    items.push(Item::Heading("Hardware key"));
     items.push(Item::Combo {
-        label: "Hardware key".into(),
+        label: "Hardware key to use".into(),
         items: hw_choices(has_key),
         selected: 0,
     });
@@ -403,23 +438,34 @@ pub fn ask_key(
     fn wish_in(a: &Answers) -> Wish {
         wish_of(HAS_KEY.get(), a.choice(KEY_HW_CHOICE))
     }
-    let check = |a: &Answers| {
-        let wish = wish_in(a);
-        check_key(&keys_of(a, 1), None, wish.keyed_after())?;
-        if wish.needs_new_key() {
-            hwkey::only_attached_key()?;
+    fn shown(a: &Answers, item: usize) -> bool {
+        match item {
+            i if i == KEY_PASSWORD + MODE + 1 => a.choice(KEY_PASSWORD + MODE) != 0,
+            i if i == KEY_HW_CHOICE + 1 => wish_in(a).needs_new_key(),
+            _ => true,
         }
-        Ok(())
+    }
+    let rules = form::Rules {
+        check: |a| {
+            let wish = wish_in(a);
+            check_key(&keys_of(a, KEY_PASSWORD), None, wish.keyed_after())?;
+            if wish.needs_new_key() {
+                hwkey::only_attached_key()?;
+            }
+            Ok(())
+        },
+        confirm: |form, a| {
+            let wish = wish_in(a);
+            check_key(&keys_of(a, KEY_PASSWORD), None, wish.keyed_after()).is_ok_and(|request| {
+                let question = KEY_FILE.with_borrow(|in_use| change_question(&request, wish, in_use));
+                accepts(form, question)
+            })
+        },
+        shown,
     };
-    let answers = form::run_asking(owner, "Change master key", items, "Change", check, |form, a| {
-        let wish = wish_in(a);
-        check_key(&keys_of(a, 1), None, wish.keyed_after()).is_ok_and(|request| {
-            let question = KEY_FILE.with_borrow(|in_use| change_question(&request, wish, in_use));
-            accepts(form, question)
-        })
-    })?;
+    let answers = form::run_with(owner, "Change master key", items, "Change", rules)?;
     let wish = wish_in(&answers);
-    let request = check_key(&keys_of(&answers, 1), None, wish.keyed_after()).ok()?;
+    let request = check_key(&keys_of(&answers, KEY_PASSWORD), None, wish.keyed_after()).ok()?;
     let slot = hwkey::slot_of(answers.choice(KEY_HW_CHOICE + 1));
     let hardware = match wish {
         Wish::Nothing => HwPlan::Nothing,
@@ -757,7 +803,7 @@ mod tests {
     #[cfg(windows)]
     mod forms {
         use super::*;
-        use crate::dialog::wait_open;
+        use crate::dialog::{new_database_turn, wait_open};
         use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
 
         fn text(dialog: HWND, item: i32) -> String {
@@ -793,6 +839,47 @@ mod tests {
             // SAFETY: a message to a dialog of this process.
             unsafe { PostMessageW(dialog, WM_COMMAND, button as usize, 0) };
         }
+        /// Whether the box or list is there for the keyboard and screen readers.
+        fn there(dialog: HWND, item: i32) -> bool {
+            // SAFETY: the style of a control of a dialog of this process.
+            unsafe { GetWindowLongW(GetDlgItem(dialog, 2000 + item), GWL_STYLE) as u32 & WS_VISIBLE != 0 }
+        }
+        /// Choose in a list as the user does, so that the form is told.
+        fn pick(dialog: HWND, item: i32, at: usize) {
+            choose(dialog, item, at);
+            // SAFETY: the notification of a list of this dialog.
+            unsafe {
+                let combo = GetDlgItem(dialog, 2000 + item);
+                let told = (CBN_SELCHANGE as usize) << 16 | (2000 + item) as usize;
+                SendMessageW(dialog, WM_COMMAND, told, combo as isize);
+            }
+        }
+
+        #[test]
+        fn rows_that_do_not_apply_are_hidden_and_the_strength_follows_the_typing() -> Test {
+            let _alone = new_database_turn();
+            let driver = std::thread::spawn(|| {
+                let form = wait_open("New database")?;
+                // No key file and no hardware key: neither the path nor the slot.
+                let start = !there(form, 10) && !there(form, 13) && there(form, 9);
+                pick(form, 9, 2);
+                let path = there(form, 10);
+                pick(form, 9, 0);
+                let gone = !there(form, 10);
+                // SAFETY: a click on the switch of this dialog.
+                unsafe { SendMessageW(GetDlgItem(form, 2000 + 12), BM_CLICK, 0, 0) };
+                let slot = there(form, 13);
+                let empty = text(form, 7).is_empty();
+                set(form, 5, "made-up password");
+                let rated = !text(form, 7).is_empty();
+                press(form, IDCANCEL);
+                Some([start, path, gone, slot, empty, rated])
+            });
+            assert!(ask_new(std::ptr::null_mut()).is_none());
+            assert_eq!(driver.join().ok().flatten(), Some([true; 6]));
+            Ok(())
+        }
+
         /// Answer the question with this title and wait until it is gone.
         fn answer(title: &str, button: i32) -> bool {
             let Some(question) = wait_open(title) else {
@@ -817,14 +904,14 @@ mod tests {
             let path = file.to_string_lossy().into_owned();
             let driver = std::thread::spawn(move || {
                 let form = wait_open("Change master key")?;
-                let started = choice(form, 3) == 1 && text(form, 4) == path;
-                choose(form, 3, 0);
-                set(form, 1, "made-up");
+                let started = choice(form, 6) == 1 && text(form, 7) == path;
+                choose(form, 6, 0);
                 set(form, 2, "made-up");
+                set(form, 3, "made-up");
                 press(form, IDOK);
                 let asked = answer("Stop using the key file?", IDNO);
                 // No goes back to the form, with the password still in it.
-                let kept = text(form, 1) == "made-up";
+                let kept = text(form, 2) == "made-up";
                 press(form, IDOK);
                 Some(started && asked && kept && answer("Stop using the key file?", IDYES))
             });
@@ -835,8 +922,8 @@ mod tests {
             // Only the password changes: the key file stays, without a question.
             let driver = std::thread::spawn(|| {
                 let form = wait_open("Change master key")?;
-                set(form, 1, "made-up");
                 set(form, 2, "made-up");
+                set(form, 3, "made-up");
                 press(form, IDOK);
                 Some(())
             });
@@ -846,9 +933,9 @@ mod tests {
             // Opened with Windows Hello: nothing is chosen, and it is asked.
             let driver = std::thread::spawn(|| {
                 let form = wait_open("Change master key")?;
-                let started = choice(form, 3) == 0 && text(form, 4).is_empty();
-                set(form, 1, "made-up");
+                let started = choice(form, 6) == 0 && text(form, 7).is_empty();
                 set(form, 2, "made-up");
+                set(form, 3, "made-up");
                 press(form, IDOK);
                 let asked = answer("Go on without a key file?", IDNO);
                 press(form, IDCANCEL);
@@ -861,15 +948,16 @@ mod tests {
 
         #[test]
         fn a_new_database_without_a_password_is_asked_about() -> Test {
+            let _alone = new_database_turn();
             let d = Scratch::new()?;
             let file = d.path("only.key");
             std::fs::write(&file, b"some key file")?;
             let (path, key) = (d.path("Blank.kdbx"), file.clone());
             let driver = std::thread::spawn(move || {
                 let form = wait_open("New database")?;
-                set(form, 1, &path.to_string_lossy());
-                choose(form, 5, 1);
-                set(form, 6, &key.to_string_lossy());
+                set(form, 2, &path.to_string_lossy());
+                choose(form, 9, 1);
+                set(form, 10, &key.to_string_lossy());
                 press(form, IDOK);
                 let asked = answer("Use no password?", IDNO);
                 press(form, IDOK);

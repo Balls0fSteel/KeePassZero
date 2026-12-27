@@ -97,7 +97,10 @@ impl Window {
         }
         y = card(y, notes + 2 * pad);
 
-        let half = width - 60 - 190 - 16;
+        // Tags, then "Expires" with its switch and the date.
+        const DATE: i32 = 176;
+        let switch = widgets::SWITCH.0 + 6;
+        let half = width - DATE - switch - 56 - 16 - 8;
         let at_y = y + pad;
         p.extend([
             label(self.tags_label, at_y),
@@ -110,12 +113,13 @@ impl Window {
                 22,
             ),
             at(
-                self.expires,
-                left + width - 190,
-                at_y + (row - SIGN) / 2,
-                190,
-                SIGN,
+                self.expires_on,
+                left + half + 16 + 56,
+                at_y + (row - 28) / 2,
+                switch,
+                28,
             ),
+            at(self.expires, left + width - DATE, at_y, DATE, row),
         ]);
         y = card(y, tags_h);
 

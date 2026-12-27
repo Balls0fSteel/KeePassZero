@@ -4,16 +4,18 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::{FILETIME, HWND, SYSTEMTIME},
     Globalization::LCMapStringEx,
+    Graphics::Gdi::InvalidateRect,
     System::Time::{
         FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
         TzSpecificLocalTimeToSystemTime,
     },
     UI::{
         Controls::{
-            DTM_CLOSEMONTHCAL, DTM_GETMONTHCAL, DTM_GETSYSTEMTIME, DTM_SETFORMATW, DTM_SETSYSTEMTIME,
-            ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+            BST_CHECKED, DTM_CLOSEMONTHCAL, DTM_GETMONTHCAL, DTM_GETSYSTEMTIME, DTM_SETFORMATW,
+            DTM_SETSYSTEMTIME, ICC_DATE_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
         },
-        WindowsAndMessaging::SendMessageW,
+        Input::KeyboardAndMouse::EnableWindow,
+        WindowsAndMessaging::{BM_GETCHECK, BM_SETCHECK, SendMessageW},
     },
 };
 use windows_sys::core::w;
@@ -114,39 +116,62 @@ pub fn register_date_box() {
     };
 }
 
-/// A date and time picker with a check box, clear while there is no date.
+/// A date and time picker with a switch beside it, off while there is no date.
 #[derive(Clone, Copy)]
-pub struct DateBox(pub HWND);
+pub struct DateBox {
+    pub picker: HWND,
+    pub on: HWND,
+}
 impl DateBox {
     fn message(self, msg: u32, wp: usize, lp: isize) -> isize {
         // SAFETY: a live control of this thread; pointers passed here outlive the call.
-        unsafe { SendMessageW(self.0, msg, wp, lp) }
+        unsafe { SendMessageW(self.picker, msg, wp, lp) }
     }
 
     pub fn set_up(self) {
-        self.message(DTM_SETFORMATW, 0, w!("yyyy-MM-dd  HH:mm") as isize);
+        // The quoted spaces keep the text off the frame.
+        self.message(DTM_SETFORMATW, 0, w!("'  'yyyy-MM-dd  HH:mm") as isize);
     }
 
-    /// Show a time. Without one the box is unticked and offers `offer` when it is ticked.
+    fn is_on(self) -> bool {
+        // SAFETY: a query of the switch, a check box of this thread.
+        unsafe { SendMessageW(self.on, BM_GETCHECK, 0, 0) == BST_CHECKED as isize }
+    }
+
+    /// The switch was turned: the date can be changed only while it is on.
+    pub fn follow_switch(self) {
+        // SAFETY: a control of this thread.
+        unsafe {
+            EnableWindow(self.picker, i32::from(self.is_on()));
+            InvalidateRect(self.picker, null(), 0);
+        }
+    }
+
+    /// Turn the switch, as a click does.
+    fn turn(self, on: bool) {
+        // SAFETY: a message to a check box of this thread.
+        unsafe { SendMessageW(self.on, BM_SETCHECK, usize::from(on), 0) };
+        self.follow_switch();
+    }
+
+    /// Show a time. Without one the switch is off and `offer` is there for when it is turned on.
     /// `false` when it cannot show this time.
     pub fn show(self, unix: Option<i64>, offer: i64) -> bool {
         self.message(DTM_CLOSEMONTHCAL, 0, 0);
         let set = |at: i64| {
             local(at).is_some_and(|t| self.message(DTM_SETSYSTEMTIME, 0, (&raw const t) as isize) != 0)
         };
+        self.turn(unix.is_some());
         match unix {
             Some(at) => set(at),
-            None => {
-                set(offer);
-                self.message(DTM_SETSYSTEMTIME, 1, 0) != 0
-            }
+            None => set(offer),
         }
     }
 
-    /// The time chosen, or `None` while the box is unticked.
+    /// The time chosen, or `None` while the switch is off.
     pub fn chosen(self) -> Option<Minute> {
         let mut t = SYSTEMTIME::default();
-        (self.message(DTM_GETSYSTEMTIME, 0, (&raw mut t) as isize) == 0)
+        (self.is_on() && self.message(DTM_GETSYSTEMTIME, 0, (&raw mut t) as isize) == 0)
             .then_some([t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute])
     }
 

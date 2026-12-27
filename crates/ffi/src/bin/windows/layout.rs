@@ -243,7 +243,15 @@ impl Window {
             let tags_label = label!("Tags", Face::Body, Tone::Quiet);
             let tags = child(w!("EDIT"), TAGS_FIELD, "", edit);
             let expires_label = label!("Expires", Face::Body, Tone::Quiet);
-            let expires = child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP | DTS_SHOWNONE);
+            // Drawn as a switch; its words are only its name, the label beside it shows them.
+            let expires_on = child(
+                w!("BUTTON"),
+                EXPIRES_ON,
+                "Expires",
+                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+            );
+            widgets::switch(expires_on.0);
+            let expires = child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP);
             let cf_label = label!("Custom fields", Face::Body, Tone::Quiet);
             let cf_list = list!(CF_LIST, LBS_OWNERDRAWFIXED);
             SetWindowLongPtrW(
@@ -255,6 +263,7 @@ impl Window {
             for combo in [hw_keys, hw_slot] {
                 widgets::dropdown(combo.0);
             }
+            widgets::switch(hw_check.0);
             let cf_add = button!(CF_ADD, "Add…", Flat, Some(theme::ADD), false);
             let cf_edit = button!(CF_EDIT, "Edit…", Flat, None, false);
             let cf_remove = button!(CF_REMOVE, "Remove", Flat, None, false);
@@ -376,6 +385,7 @@ impl Window {
                 shown_files: RefCell::default(),
                 head: Cell::new(Head::None),
                 expires_label,
+                expires_on,
                 expires,
                 stored_expiry: None,
                 expiry_blocked: false,
@@ -448,7 +458,11 @@ impl Window {
             for (_, control) in window.fields {
                 control.message(EM_SETLIMITTEXT, 1_048_576, 0);
             }
-            DateBox(window.expires.0).set_up();
+            window.date_box().set_up();
+            theme::without_border(window.expires.0);
+            if let Some((_, notes)) = window.fields.get(4) {
+                theme::scroll_when_needed(notes.0);
+            }
             theme::in_field(window.eye.0);
             theme::in_field(window.form_eye.0);
             theme::align_left(window.key.0);
@@ -500,6 +514,8 @@ impl Window {
         order.extend([
             self.tags_label,
             self.tags,
+            // The switch is named by its own words, the date box by the label before it.
+            self.expires_on,
             self.expires_label,
             self.expires,
             self.cf_label,
@@ -669,7 +685,9 @@ impl Window {
         {
             c.enable(!writing);
         }
-        self.expires.enable(!writing && !self.expiry_blocked);
+        let dated = !writing && !self.expiry_blocked;
+        self.expires_on.enable(dated);
+        self.expires.enable(dated && self.expires_on.checked());
         for ((_, control), blocked) in self.fields.into_iter().zip(self.blocked) {
             control.enable(!writing && !blocked);
         }
