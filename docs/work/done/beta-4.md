@@ -1,9 +1,9 @@
 # 1.0 Beta 4
 
 A GitHub prerelease with the source, the portable Windows files and both Android apps, and TestFlight 1.0 (12) for Mac
-and iPhone from the same commit. Steps as for [Beta 3](done/beta-3.md).
+and iPhone from the same commit. Steps as for [Beta 3](beta-3.md).
 
-**The GitHub prerelease and the website are published. TestFlight is open** and needs the owner's word.
+**Done.** The prerelease, the website and TestFlight have Beta 4. The hand checks below are still open and are listed in `PLAN.md`, too.
 
 ## Done locally (2026-12-26)
 
@@ -41,8 +41,8 @@ After the packages were built only tests and documents changed.
 
 ## Hand checks (owner), open when it was published
 
-- [ ] The new sections of the hand checks: [Mac](../MANUAL-TESTS.md), [iPhone](../IPHONE-MANUAL-TESTS.md),
-  [Android](../ANDROID-MANUAL-TESTS.md), [Windows](../WINDOWS-MANUAL-TESTS.md), [Linux](../LINUX-MANUAL-TESTS.md).
+- [ ] The new sections of the hand checks: [Mac](../../MANUAL-TESTS.md), [iPhone](../../IPHONE-MANUAL-TESTS.md),
+  [Android](../../ANDROID-MANUAL-TESTS.md), [Windows](../../WINDOWS-MANUAL-TESTS.md), [Linux](../../LINUX-MANUAL-TESTS.md).
 - [ ] Windows on a real screen with high scaling, with a contrast theme, with Narrator and on Windows 10; Windows Hello.
 - [ ] An import of a real export into a disposable database.
 
@@ -55,7 +55,8 @@ After the packages were built only tests and documents changed.
    These files and their checksums are now in the release folder.
 3. [x] Tag `fc0cbdc` as `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files. Published 2026-12-27 16:01 UTC.
    All nine anonymous downloads are byte for byte the prepared files. The Android packages have the app IDs and the signing key of Beta 3.
-4. Validate and upload 1.0 (12) for Mac and iPhone, add the testing notes and the internal group.
+4. [x] Validate and upload 1.0 (12) for Mac and iPhone, add the testing notes and the internal group. Both passed Apple's validation and are in
+   internal beta testing. They come from `20c3485`; the later app changes (`3b01436`) do not alter behaviour, checked by a separate review.
 5. [x] Refresh the website branch: `c59c250` is live. All pages match the reviewed text and every GitHub link works. The privacy page now also
    says that a later iPhone version will offer cloud storage; build 12 does not.
-6. Take the errors of the older betas out of the known problems in `PLAN.md` and move this file to `done/`.
+6. [x] Take the errors of the older betas out of the known problems in `PLAN.md` and move this file to `done/`.

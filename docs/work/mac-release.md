@@ -74,8 +74,8 @@ signing metadata, account details and test logs outside Git.
   beta testing. It fixes the Mac crash while searching.
 - [x] Mac and iPhone 1.0 (11) from `62c9111`, the Beta 3 commit, passed the same checks and are in internal
   beta testing. It brings changing and removing codes and passkeys. Encryption is unchanged.
-- [ ] Mac and iPhone 1.0 (12) from the Beta 4 commit: built and checked locally, not yet sent to Apple. See the
-  [Beta 4 record](beta-4.md).
+- [x] Mac and iPhone 1.0 (12) from `20c3485`, the Beta 4 version commit, passed the same checks and are in internal
+  beta testing. The encryption libraries are unchanged. See the [Beta 4 record](done/beta-4.md).
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
   with disposable databases. Test the upgrade from build 3 to 12, including

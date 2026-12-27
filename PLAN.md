@@ -4,10 +4,10 @@
 
 ## Now
 
-Updated: 2026-12-27_171527_1798388127
+Updated: 2026-12-27_172323_1798388603
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
-[state and steps](docs/work/beta-4.md). The source, portable Windows
+[record](docs/work/done/beta-4.md). The source, portable Windows
 binaries and both Android apps are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
@@ -17,7 +17,7 @@ The Windows Store still needs a developer account, identity and hand checks.
 and [release checklist](docs/work/mac-release.md). Before each release, recheck hosted CI, signed builds,
 and the [privacy](docs/work/done/release-privacy.md) of all later changes, the tag and the packages.
 
-1. TestFlight 1.0 (11) for Mac and iPhone is in beta testing in the private internal
+1. TestFlight 1.0 (12) for Mac and iPhone is in beta testing in the private internal
    group. Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of
    initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill, check that a site accepts a new passkey, and run the
@@ -50,8 +50,7 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**1.0 Beta 4 is on GitHub and the website; TestFlight is not updated yet** ([steps left](docs/work/beta-4.md#publishing)). Mac and iPhone
-1.0 (12) is signed but not sent to Apple. Still to check by hand:
+**1.0 Beta 4 is out** on GitHub, the website and TestFlight. It went out before these hand checks, which are still open:
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
@@ -89,7 +88,7 @@ The website and the store texts have no pictures of the apps yet; the stores nee
 | M8 | Browser support | built (Mac, Windows, Linux); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
-The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (11).
+The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (12).
 Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md) passed the Nextcloud and
@@ -102,11 +101,7 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 
 ## Known problems
 
-- **Beta 3 and earlier, TestFlight 1.0 (11) and earlier** (fixed in Beta 4 and build 12): in every app another device can take back an Undo, also of a
-  deletion for good; the button **Unlock with Windows Hello** does nothing; on Windows a save can take back what another device changed in the
-  same entry, and a swapped YubiKey can take over a database; a control character in pasted text makes every later save fail, and
-  a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that
-  already holds such characters may refuse to save.
+- **A file from another app that already holds control characters** may refuse to save.
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium. Fixed for the next builds.

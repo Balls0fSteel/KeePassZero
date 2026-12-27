@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_172323_1798388603 Mac and iPhone 1.0 (12) in TestFlight
+
+- Both builds passed Apple's validation and are in internal beta testing. With that, Beta 4 is out everywhere ([record](docs/work/done/beta-4.md)).
+  Nothing was submitted to the App Store.
+- A separate review of the packages before the upload found no reason to hold them. Two phrases in the testing notes were corrected: on the Mac an
+  unfinished edit survives an **automatic** lock (a lock by hand asks), and on the iPhone moving, renaming and deleting groups is new, not groups.
+- Two gaps for a later build, now in the [backlog](docs/BACKLOG.md#smaller-items): no privacy manifest in the Apple apps, and no licence
+  notices in the iPhone app.
+
 ## 2026-12-27_171527_1798388127 The website offers Beta 4
 
 - Pages commit `c59c250` is live: downloads, start page, support and privacy. Checked the live pages against the reviewed text, and their links.
@@ -27,7 +36,7 @@ the first hosted run of Beta 4, expected old texts; it passes now, on the hosted
 ## 2026-12-26_223621_1798320981 Beta 4 packages built and checked
 
 - The Windows, Android, Mac and iPhone packages of Beta 4 are built and passed their checks. Nothing is pushed, sent to Apple or published. See
-  the [record](docs/work/beta-4.md) for results and the steps that are left.
+  the [record](docs/work/done/beta-4.md) for results and the steps that are left.
 - **Tests fixed, no app change:** the Android app's unit tests compile again, the AutoFill web page tests work with new web views, and the
   cancel test of the hardware keys no longer depends on timing.
 - The unit tests of the Android app had not compiled since the redesign, so they did not check it. All 125 Android unit tests pass now.
@@ -35,7 +44,7 @@ the first hosted run of Beta 4, expected old texts; it passes now, on the hosted
 ## 2026-12-26_213641_1798317401 1.0 Beta 4 prepared
 
 - Version 1.0.0-beta.4 for all crates and both Android apps, and build 12 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new
-  and why every device should get the update. Nothing is published; [state and steps](docs/work/beta-4.md).
+  and why every device should get the update. Nothing is published; [state and steps](docs/work/done/beta-4.md).
 - The website source names Beta 4 and no longer says that the iPhone app after 1.0 (11) signs in to cloud storage: build 12 holds no
   registration for it.
 - **Correction:** the plan asked for new pictures for the website and the stores. There are none yet, old or new.
