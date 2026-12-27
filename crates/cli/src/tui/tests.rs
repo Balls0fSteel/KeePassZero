@@ -7,7 +7,7 @@ use std::path::Path;
 const MONO: Theme = Theme {
     colors: Colors::None,
     ascii: false,
-    light: false,
+    dark: true,
 };
 /// The line of the recycle bin in the sidebar.
 const BIN: usize = 5;

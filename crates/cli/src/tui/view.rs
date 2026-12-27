@@ -1433,7 +1433,14 @@ pub(super) fn draw_with(
         }
         Sheet => {
             draw_sheet(&mut s, a, bottom);
-            "Enter Go on   Tab Next   ←→ Change a choice   Esc Cancel"
+            if matches!(
+                a.sheet.as_ref().map(|s| &s.kind),
+                Some(super::sheet::Kind::Preferences)
+            ) {
+                "Enter Save   Tab Next   ←→ Change a choice   Esc Cancel"
+            } else {
+                "Enter Go on   Tab Next   ←→ Change a choice   Esc Cancel"
+            }
         }
         List => {
             draw_list(&mut s, a, bottom);
