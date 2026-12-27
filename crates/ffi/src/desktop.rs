@@ -9,6 +9,7 @@ pub mod groups;
 pub mod health;
 pub mod history;
 pub mod keys;
+pub mod looks;
 pub mod otpsetup;
 pub mod passgen;
 pub mod redo;
