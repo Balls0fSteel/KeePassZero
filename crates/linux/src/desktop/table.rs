@@ -50,6 +50,7 @@ pub(super) fn build(lib: &Rc<Library>) -> gtk::ColumnView {
     for (id, title) in COLUMNS {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(lib);
+        let drags = weak.clone();
         factory.connect_setup(move |_, object| {
             let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
                 return;
@@ -61,6 +62,7 @@ pub(super) fn build(lib: &Rc<Library>) -> gtk::ColumnView {
                 lib.selection.set_selected(item.position());
                 lib.row_menu()
             });
+            tree::drag_entry(&cell, item.downgrade(), drags.clone());
             item.set_child(Some(&cell));
         });
         let weak = Rc::downgrade(lib);

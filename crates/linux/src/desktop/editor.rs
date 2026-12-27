@@ -906,6 +906,10 @@ impl Desktop {
             return;
         };
         let Ok(info) = lib.reader.vault.info() else { return };
+        // The new group shows once it is saved.
+        if let Target::NewGroup(parent) = &target {
+            lib.fold(parent, false);
+        }
         let (title, group) = match &target {
             Target::Entry(_) => ("Edit Entry", false),
             Target::New(_) => ("New Entry", false),

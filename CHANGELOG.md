@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_210450_1798401890 Groups that close, and dragging onto a group, on Windows and Linux
+
+Not in a release yet. A last look at the new apps as a user found that the Mac could do both and these two could not.
+
+- **Closing groups:** an arrow before each group with groups in it, or Left and Right. More than 20 groups start with only the first level, as on the Mac. The state lasts as long
+  as the window, also over a lock, and is not written to disk. A chosen group is always shown.
+- **Dragging:** an entry or a group onto a group, by the rules of **Move to…** (`desktop::groups::takes`), checked again when it is dropped. What is dragged is only a number
+  in the database and cannot leave the program.
+- **Windows:** the table and the list show only the site of an address; the words beside the strength bar are no longer cut off.
+- **Linux tests:** the test of the lock file waits for programs that other tests start, as they hold the open file for a moment.
+- **Left for later:** quick unlock and published builds for Linux, borders to drag on Windows ([backlog](docs/BACKLOG.md)).
+
 ## 2026-12-27_203559_1798400159 A modern look for the Windows, Linux and terminal apps
 
 Not in a release yet. Plan and decisions: [record](docs/work/done/desktop-look.md).

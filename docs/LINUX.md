@@ -48,6 +48,9 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   made to freeze your computer. The answer holds for that cost until you quit.
 - The side bar lists all entries, favorites, one-time codes, passkeys, groups, tags, entries that
   expire soon and the recycle bin. A group shows its own entries, not those of its subgroups.
+- Groups close and open with their arrow, or with **Left** and **Right**. Drag an entry or a group onto a group to
+  move it; a closed group opens when you hold the drag over it. Dragging works within one window, and not in
+  recovery copies, during a save or while an editor is open.
   **Ctrl+F** searches the whole database outside the recycle bin, whatever is chosen on the left:
   titles, usernames, websites, notes, tags and custom fields that are not protected, and passwords
   and protected fields too if the preferences say so. Choose the

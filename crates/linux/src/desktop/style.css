@@ -20,10 +20,17 @@ window.kpz { background: @kpz_window; color: @kpz_fg; }
 paned > separator { background: alpha(@kpz_fg, .12); min-width: 1px; min-height: 1px; }
 
 .sidebar { background: transparent; padding: 6px 0 12px; }
-.sidebar > row { border-radius: 8px; margin: 1px 8px; padding: 0 10px; min-height: 34px; background: transparent; color: @kpz_fg; }
+.sidebar > row { border-radius: 8px; margin: 1px 8px; padding: 0 10px 0 14px; min-height: 34px; background: transparent; color: @kpz_fg; }
 .sidebar > row:hover { background: alpha(@kpz_fg, .06); }
 .sidebar .count { font-size: .9em; opacity: .62; }
-.sidebar .part { padding: 14px 10px 4px 18px; min-height: 26px; }
+.sidebar .part { padding: 14px 10px 4px 22px; min-height: 26px; }
+/* The arrow of a group stands in the padding of the row, so that the icons stay in line. */
+.sidebar > row.group { padding-left: 0; }
+.sidebar .fold { min-width: 14px; min-height: 24px; margin: 0; padding: 0; border-radius: 6px; -gtk-icon-size: 12px; }
+.sidebar button.fold { opacity: .65; }
+.sidebar button.fold:hover { opacity: 1; }
+.sidebar > row:drop(active) { background: alpha(@kpz_accent, .25); box-shadow: inset 0 0 0 2px @kpz_accent; }
+.dragged { background: @kpz_popover; color: @kpz_fg; border-radius: 10px; padding: 6px 12px 6px 8px; border: 1px solid alpha(@kpz_fg, .18); }
 
 listview.entries { background: transparent; padding: 0 0 12px; }
 listview.entries > row { border-radius: 10px; margin: 1px 8px; padding: 0 10px; min-height: 54px; background: transparent; color: @kpz_fg; }

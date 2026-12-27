@@ -29,6 +29,7 @@ mod recovery;
 mod shell;
 mod table;
 mod transfer;
+mod tree;
 use crate::saving::{self, Target};
 use crate::settings;
 use editor::Editor;
@@ -109,6 +110,8 @@ struct Desktop {
     /// The hardware key choice of the unlock form: the database and the slot.
     slot: RefCell<Option<(PathBuf, Option<u8>)>>,
     library: RefCell<Option<Rc<Library>>>,
+    /// Which groups of the sidebar are closed, and for which database.
+    tree: RefCell<(PathBuf, kpz_ffi::desktop::groups::Tree)>,
     editors: RefCell<Vec<Rc<Editor>>>,
     dialogs: RefCell<Vec<gtk::Window>>,
     /// Takes open questions and file choosers away on lock.
@@ -260,6 +263,7 @@ impl Desktop {
             portal: RefCell::default(),
             slot: RefCell::default(),
             library: RefCell::default(),
+            tree: RefCell::default(),
             root,
             editors: RefCell::default(),
             dialogs: RefCell::default(),

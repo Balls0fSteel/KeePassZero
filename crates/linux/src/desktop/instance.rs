@@ -144,8 +144,15 @@ mod tests {
         // As a second process would: its own open file.
         assert!(claim(&file).is_none() && other());
         drop(first);
-        // The file that stays behind does not matter.
-        assert!(file.is_file() && claim(&file).is_some() && !other());
+        // The file that stays behind does not matter. A program that another test starts right
+        // now has the open file for a moment, and with it the lock.
+        let since = Instant::now();
+        let mut again = claim(&file);
+        while again.is_none() && since.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+            again = claim(&file);
+        }
+        assert!(file.is_file() && again.is_some() && !other());
         assert!(std::fs::read(&file)?.is_empty());
         std::fs::remove_dir_all(&folder)?;
         Ok(())

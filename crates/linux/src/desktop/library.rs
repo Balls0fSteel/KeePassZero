@@ -34,17 +34,21 @@ pub(super) enum Place {
 }
 
 pub(super) struct Library {
+    /// Tells this library from every other, so that a drag stays where it began.
+    pub(super) serial: u64,
+    /// The running drag, and its picture, which shows a name.
+    pub(super) dragging: RefCell<Option<(gtk::DragSource, gtk::Box)>>,
     pub(super) reader: Reader,
     pub(super) recovery: bool,
     pub(super) link: browser::Link,
     pub(super) search: gtk::SearchEntry,
-    ui: std::rc::Weak<Desktop>,
-    window: glib::WeakRef<gtk::ApplicationWindow>,
-    sidebar: gtk::ListBox,
-    places: Vec<Place>,
+    pub(super) ui: std::rc::Weak<Desktop>,
+    pub(super) window: glib::WeakRef<gtk::ApplicationWindow>,
+    pub(super) sidebar: gtk::ListBox,
+    pub(super) places: Vec<Place>,
     /// The words of the sidebar rows.
     names: Vec<String>,
-    rows: RefCell<Vec<EntrySummary>>,
+    pub(super) rows: RefCell<Vec<EntrySummary>>,
     titles: gtk::StringList,
     pub(super) selection: gtk::SingleSelection,
     /// The list and the details: side by side, or one above the other with the table.
@@ -189,6 +193,7 @@ const PASSKEY_ICON: &[&str] = &["auth-fingerprint-symbolic", "dialog-password-sy
 fn entries(lib: &Rc<Library>) -> gtk::ListView {
     let factory = gtk::SignalListItemFactory::new();
     let weak = Rc::downgrade(lib);
+    let drags = weak.clone();
     factory.connect_setup(move |_, object| {
         if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 11);
@@ -209,6 +214,7 @@ fn entries(lib: &Rc<Library>) -> gtk::ListView {
                 lib.selection.set_selected(item.position());
                 lib.row_menu()
             });
+            tree::drag_entry(&row, item.downgrade(), drags.clone());
             item.set_child(Some(&row));
         }
     });
@@ -499,7 +505,17 @@ impl Library {
         let sidebar = gtk::ListBox::new();
         sidebar.add_css_class("sidebar");
         let (places, names) = fill(&sidebar, &reader, recovery);
+        {
+            let mut tree = ui.tree.borrow_mut();
+            if tree.0 != reader.source.requested {
+                *tree = (reader.source.requested.clone(), Default::default());
+            }
+            tree.1.start(&reader.all);
+        }
+        static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let lib = Rc::new(Self {
+            serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            dragging: RefCell::default(),
             link: browser::Link::new(&reader.vault),
             reader,
             recovery,
@@ -596,7 +612,17 @@ impl Library {
         if let Some(text) = lib.reader.notice.map(str::to_owned).or(warning) {
             lib.status.set_text(&text);
         }
+        lib.plant_tree();
         lib.connect();
+        // A drag sends the window no motion of its own.
+        let moving = gtk::DropControllerMotion::new();
+        let weak = Rc::downgrade(&lib);
+        moving.connect_motion(move |_, _, _| {
+            if let Some(lib) = weak.upgrade() {
+                lib.active();
+            }
+        });
+        page.add_controller(moving);
         win.set_child(Some(&page));
         lib.filter();
         lib.search.grab_focus();
@@ -943,6 +969,7 @@ impl Library {
         let Some(i) = self.places.iter().position(|p| p == place) else {
             return false;
         };
+        self.uncover(place);
         self.sidebar
             .select_row(self.sidebar.row_at_index(i as i32).as_ref());
         true
@@ -1898,6 +1925,10 @@ impl Library {
     }
 
     pub(super) fn clear(&self) {
+        if let Some((source, picture)) = self.dragging.take() {
+            shell::wipe(picture.upcast_ref());
+            source.drag_cancel();
+        }
         self.link.retire();
         self.expire(true);
         self.otp.set_text("");
@@ -2568,6 +2599,7 @@ mod tests {
         super::super::hardware::tests::exercise(&app)?;
         super::super::shell::tests::exercise(&app)?;
         super::super::actions::tests::exercise(&app)?;
+        super::super::tree::tests::exercise(&app)?;
         exercise_editors(&app)?;
         exercise_actions(&app)?;
         exercise_views(&app)?;
