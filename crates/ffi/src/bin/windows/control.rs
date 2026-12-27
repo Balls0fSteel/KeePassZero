@@ -3,7 +3,9 @@ use windows_sys::Win32::{
     Foundation::HWND,
     Graphics::Gdi::InvalidateRect,
     UI::{
-        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        Input::KeyboardAndMouse::{
+            EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_DELETE, VK_INSERT, VK_SHIFT,
+        },
         WindowsAndMessaging::*,
     },
 };
@@ -11,6 +13,24 @@ use zeroize::Zeroizing;
 
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
+}
+
+/// Whether this message makes a text box copy what is chosen in it: `Some(true)` when it cuts.
+/// By menu, by Ctrl+C and Ctrl+X, and by the older Ctrl+Insert and Shift+Delete.
+pub fn copies(msg: u32, wp: usize) -> Option<bool> {
+    const CTRL_C: usize = 3;
+    const CTRL_X: usize = 24;
+    // SAFETY: a plain query of the keys as this thread knows them.
+    let held = |key: u16| unsafe { GetKeyState(i32::from(key)) } < 0;
+    match msg {
+        WM_COPY => Some(false),
+        WM_CUT => Some(true),
+        WM_CHAR if wp == CTRL_C => Some(false),
+        WM_CHAR if wp == CTRL_X => Some(true),
+        WM_KEYDOWN if wp == usize::from(VK_INSERT) && held(VK_CONTROL) => Some(false),
+        WM_KEYDOWN if wp == usize::from(VK_DELETE) && held(VK_SHIFT) => Some(true),
+        _ => None,
+    }
 }
 
 #[derive(Copy, Clone)]
@@ -102,5 +122,36 @@ impl Drop for Quiet {
         unsafe {
             InvalidateRect(self.0.0, std::ptr::null(), 1);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetKeyboardState;
+
+    #[test]
+    fn every_way_to_copy_out_of_a_box_is_known() {
+        let hold = |key: Option<u16>| {
+            let mut keys = [0u8; 256];
+            if let Some(k) = key.and_then(|k| keys.get_mut(usize::from(k))) {
+                *k = 0x80;
+            }
+            // SAFETY: the keys as this test thread sees them.
+            unsafe { SetKeyboardState(keys.as_ptr()) };
+        };
+        hold(None);
+        assert_eq!(copies(WM_COPY, 0), Some(false));
+        assert_eq!(copies(WM_CUT, 0), Some(true));
+        assert_eq!(copies(WM_CHAR, 3), Some(false));
+        assert_eq!(copies(WM_CHAR, 24), Some(true));
+        assert_eq!(copies(WM_CHAR, usize::from(b'c')), None);
+        assert_eq!(copies(WM_KEYDOWN, usize::from(VK_INSERT)), None);
+        assert_eq!(copies(WM_KEYDOWN, usize::from(VK_DELETE)), None);
+        hold(Some(VK_CONTROL));
+        assert_eq!(copies(WM_KEYDOWN, usize::from(VK_INSERT)), Some(false));
+        hold(Some(VK_SHIFT));
+        assert_eq!(copies(WM_KEYDOWN, usize::from(VK_DELETE)), Some(true));
+        hold(None);
     }
 }

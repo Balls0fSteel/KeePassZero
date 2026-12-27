@@ -170,9 +170,13 @@ fn read_text(edit: HWND) -> Zeroizing<String> {
         let mut buffer = vec![0u16; n + 1];
         let got = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0);
         buffer.truncate(got as usize);
-        let text = String::from_utf16_lossy(&buffer);
+        // Room for the longest result: a text that grows leaves pieces of itself behind.
+        let mut text = Zeroizing::new(String::with_capacity(3 * buffer.len()));
+        text.extend(
+            char::decode_utf16(buffer.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
         buffer.zeroize();
-        Zeroizing::new(text)
+        text
     }
 }
 
@@ -345,6 +349,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let notice = (wp >> 16) as u32;
             // Sent while the form fills and wipes its own boxes, so never borrow to change here.
             if lp != 0 && (EDIT_BASE..BROWSE_BASE).contains(&id) {
+                // Typing keeps the idle lock away. A lock that wipes the boxes stays wanted.
+                super::modal::touch();
                 changed(hwnd, usize::from(id - EDIT_BASE), notice);
                 return 0;
             }
@@ -437,7 +443,10 @@ fn changed(dialog: HWND, item: usize, notice: u32) {
 
 fn relayout(dialog: HWND, s: &State) {
     if apply_shown(dialog, &s.items, s.rules.shown) {
+        // The row the user is at stays where it was.
+        let (top, _) = scrolled(dialog);
         arrange(dialog, &s.items, s.plan, false);
+        scroll(dialog, top);
     }
 }
 
@@ -663,6 +672,10 @@ fn pictures(dialog: HWND, items: &[Item]) {
                 unsafe { SetWindowSubclass(button, Some(followed), 7, 0) };
             }
         }
+        if matches!(item, Item::Edit { masked: true, .. }) {
+            // SAFETY: as below.
+            unsafe { SetWindowSubclass(c, Some(kept), 8, 0) };
+        }
         // A control that gets the focus is scrolled into view.
         // SAFETY: a control of this dialog; the subclass removes itself with it.
         unsafe { SetWindowSubclass(c, Some(followed), 7, 0) };
@@ -671,6 +684,28 @@ fn pictures(dialog: HWND, items: &[Item]) {
     if !eye.is_null() {
         theme::style_button(eye, theme::Kind::Sign, Some(theme::EYE), true);
         theme::in_field(eye);
+    }
+}
+
+/// A shown password of a form is not for the clipboard: Windows would keep it there for good and
+/// in its history. Its box takes neither Copy nor Cut, by key or menu.
+unsafe extern "system" fn kept(
+    window: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    if super::control::copies(msg, wp).is_some() {
+        return 0;
+    }
+    // SAFETY: the arguments of this very call.
+    unsafe {
+        if msg == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(kept), id);
+        }
+        DefSubclassProc(window, msg, wp, lp)
     }
 }
 
@@ -1418,6 +1453,15 @@ mod tests {
                 selected: 0,
             },
         ]
+    }
+
+    #[test]
+    fn typing_in_a_form_counts_as_input() {
+        let before = std::time::Instant::now();
+        let typed = usize::from(EDIT_BASE) | (EN_CHANGE as usize) << 16;
+        // SAFETY: the message of a text box, without a dialog behind it: nothing is looked up.
+        unsafe { procedure(null_mut(), WM_COMMAND, typed, 1) };
+        assert!(crate::modal::touched().is_some_and(|at| at >= before));
     }
 
     #[test]

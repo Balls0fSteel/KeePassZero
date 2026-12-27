@@ -2,6 +2,25 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_203559_1798400159 A modern look for the Windows, Linux and terminal apps
+
+Not in a release yet. Plan and decisions: [record](docs/work/done/desktop-look.md).
+
+- **Windows, main window:** counts beside every place, details in cards with tag chips, a table beside the list, thin scroll bars, menus in the colours of the app.
+  Text is sharp on every display: each window follows the scale of the one it is on.
+- **Windows, dialogs and form:** cards and switches in the settings, the generator (length slider, strength bar), the entry form, the new database, the master key,
+  the database settings and the browser page; password health in groups. Rows that do not apply are hidden.
+- **Windows and Linux:** choosing an entry's icon, how many backups to keep (1 to 100), search in protected fields (off by default), digits and symbols of a shown
+  password in their own colours. A lost icon change keeps a draft in Recover, as other lost changes do.
+- **Linux app:** a table, locking when minimized (**on by default**, where the desktop tells the app), reopening databases at the start, time of day for expiry, a new entry from a
+  code link, any number of minutes and seconds, **Quit** (Ctrl+Q). Only one process keeps the list of databases to reopen.
+- **Terminal app:** a calm palette, sorting, tags, health, recent files, preferences and the mouse.
+- **Fixed on the way:** comparing versions said "No field differs" when only the icon or the expiry had changed; the search text is wiped, as it can be a part of a
+  password; two clipboard tests got in each other's way.
+- **Found by the last review and fixed before any release:** typing in a Windows form did not count as input for the idle lock, and a shown master password could be
+  copied to the ordinary clipboard. Both have tests that fail without the fix. The browser page offers **Repair** after a portable copy was moved.
+- **Tests:** a Windows virtual machine whose clock had jumped made Cargo keep an old program. Clean our crates (`cargo clean -p`) before trusting a picture from it.
+
 ## 2026-12-27_173548_1798389348 Apple apps: licences on the iPhone, privacy manifests
 
 For the next Apple build; TestFlight 1.0 (12) does not have these. Nothing is pushed or uploaded.

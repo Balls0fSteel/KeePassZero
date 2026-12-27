@@ -15,7 +15,7 @@ use super::{
     attachments,
     browser_ui::{self, Next, Snap},
     clipboard::{self, Clipboard},
-    control::{Control, Quiet, wide},
+    control::{self, Control, Quiet, wide},
     cost, dbsettings, details, dialog, draw, edition, fields, genbox, glyphs, groups, hello, history, hwkey,
     iconbox, instances,
     listing::{self, Place, Sort},
@@ -289,16 +289,14 @@ unsafe extern "system" fn guarded(
     id: usize,
     _: usize,
 ) -> LRESULT {
-    const CTRL_C: usize = 3;
-    const CTRL_X: usize = 24;
-    let cuts = msg == WM_CUT || (msg == WM_CHAR && wp == CTRL_X);
-    let copies = cuts || msg == WM_COPY || (msg == WM_CHAR && wp == CTRL_C);
+    let copies = control::copies(msg, wp);
+    let cuts = copies == Some(true);
     // SAFETY: the arguments of this message, for a control of this thread.
     unsafe {
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(window, Some(guarded), id);
         }
-        if !copies || SendMessageW(window, EM_GETPASSWORDCHAR, 0, 0) != 0 {
+        if copies.is_none() || SendMessageW(window, EM_GETPASSWORDCHAR, 0, 0) != 0 {
             return DefSubclassProc(window, msg, wp, lp);
         }
         let (mut from, mut to) = (0u32, 0u32);
@@ -4669,7 +4667,13 @@ impl Window {
                 GENERATE => self.generate_password(),
                 ENTRY_ICON => self.choose_icon(),
                 PW_FIELD => self.update_strength(),
-                TITLE_FIELD => self.show_icon(),
+                // Only the letter comes from the title.
+                TITLE_FIELD
+                    if self.entry_icon.custom.is_none()
+                        && glyphs::standard(self.entry_icon.standard).is_none() =>
+                {
+                    self.show_icon()
+                }
                 EXPIRES_ON => self.date_box().follow_switch(),
                 CF_ADD | CF_EDIT | CF_REMOVE | CF_PROTECT => {
                     if let Err(message) = self.custom_command(id) {

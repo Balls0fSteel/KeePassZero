@@ -73,8 +73,7 @@ thread_local! {
 /// The candidate box. Its own Copy would leave the password on the clipboard for good, so
 /// Ctrl+C and its menu copy as the program does.
 unsafe extern "system" fn candidate_box(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    const CTRL_C: usize = 3;
-    if msg == WM_COPY || (msg == WM_CHAR && wp == CTRL_C) {
+    if super::control::copies(msg, wp).is_some() {
         // SAFETY: the box and its dialog belong to this thread.
         copy(unsafe { GetParent(hwnd) });
         return 0;

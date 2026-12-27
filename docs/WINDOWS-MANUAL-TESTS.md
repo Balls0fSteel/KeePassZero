@@ -564,6 +564,15 @@ Use two disposable synthetic databases.
   nothing is lost or locked wrongly afterwards.
 - [ ] **Screen reader and scaling.** The menu, the recent list and the
   Settings form are announced with their labels at 150 percent scaling.
+- [ ] **Two displays.** Drag the window to a display with another scale: text stays sharp, nothing is cut off, and a
+  dialog opened there has the right size.
+- [ ] **Menus on Windows 11** have round corners and a soft shadow, in light and dark mode, with no grey frame.
+- [ ] **Backups to keep.** Set 2 and save a disposable database four times: Recover shows two previous versions.
+- [ ] **Search also looks in hidden fields.** Off: a part of a password finds nothing. On: it finds the entry, and nothing
+  shows where the text was.
+- [ ] **List and Table.** Choose Table in the sort menu, sort by each heading in both directions, make the window
+  narrow and wide again, restart: the choice stays.
+- [ ] **Icon.** Choose another icon for an entry, save, undo and redo. Another KeePass app shows the same icon.
 
 ## Windows Hello quick unlock (D23)
 

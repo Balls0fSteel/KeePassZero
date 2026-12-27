@@ -161,11 +161,10 @@ impl DateBox {
         let set = |at: i64| {
             local(at).is_some_and(|t| self.message(DTM_SETSYSTEMTIME, 0, (&raw const t) as isize) != 0)
         };
-        self.turn(unix.is_some());
-        match unix {
-            Some(at) => set(at),
-            None => set(offer),
-        }
+        // The box would go on showing the date it had: off, it claims nothing.
+        let shown = unix.is_some_and(set);
+        self.turn(shown);
+        shown || (unix.is_none() && set(offer))
     }
 
     /// The time chosen, or `None` while the switch is off.

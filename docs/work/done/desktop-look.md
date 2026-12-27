@@ -30,7 +30,13 @@ or clipboard clearing beyond the settings named above.
 - [x] Shared helpers
 - [x] Windows: main window
 - [x] Windows: dialogs, form, settings
-- [ ] Windows, second round: new database and master key, browser page, scroll bar, date box, contrast theme
+- [x] Windows, second round: new database and master key, browser page, scroll bar, date box, contrast theme
 - [x] GTK app
 - [x] Terminal app
-- [ ] Review with fresh eyes, full tests, guides
+- [x] Review with fresh eyes, full tests, guides
+
+## Findings
+
+- Windows 11's round corners did not show in the virtual machine, for the window or the menus. Check them on real hardware.
+- The calendar of the date box stays light in dark mode, and Windows clips a digit while a part of the date is being typed.
+- Not looked at: a screen reader, installed and paired browsers on the new browser page, x86-64 builds.

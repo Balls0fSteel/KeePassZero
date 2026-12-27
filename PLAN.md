@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-27_173548_1798389348
+Updated: 2026-12-27_203559_1798400159
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -55,6 +55,10 @@ the App Store privacy answers.
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
 - look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10.
+
+**New look of the Windows, Linux and terminal apps** is on `main` and in no release yet ([record](docs/work/done/desktop-look.md)). It needs a look on real
+hardware before the next beta: the [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#settings-recent-files-and-several-windows) for two displays, menus, icons and the table, and the
+Linux app on a real desktop, above all locking when minimized.
 
 The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
 

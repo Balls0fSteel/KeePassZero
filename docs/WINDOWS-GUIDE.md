@@ -77,7 +77,7 @@ groups follow (a group shows its own entries, not those of its subgroups), then 
 beside each line counts its entries. The button with
 the two arrows above the entries sorts them by title, username, website or last change, and **Reverse order** turns it
 around. The same menu switches between **List** and **Table**; click a heading of the table to sort by it, and again
-to turn it around. In a narrow window the table shows as the list. These choices are remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
+to turn it around. In a narrow window the table shows as the list, and the status line says so when you choose it. These choices are remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
 website, tags, custom field names and the values of unprotected fields; a setting adds passwords and
 other protected fields. A search covers the whole
 database except the recycle bin, whatever line is chosen; to search the recycle bin, choose it first.
@@ -135,8 +135,8 @@ open and the line at the bottom says why.
   **Edit…**, **Remove** and **Protect on/off**. A protected value shows as "protected" and
   can only be replaced: leave a replacement blank to keep it. One-time-code and passkey
   fields are not listed, so an edit cannot break them.
-- **Expires**: tick the box and set the date and time, for example for a card or a password that
-  must be changed. Untick it to remove the date. An expired entry still works; it is only marked.
+- **Expires**: turn it on and set the date and time, for example for a card or a password that
+  must be changed. Turn it off to remove the date. An expired entry still works; it is only marked.
 - **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y), in the bar above, take back your last saved changes, one
   at a time, until the database locks. Each saves at once. If another program or device
   changed the file, nothing is undone, and what came before can no longer be undone.
@@ -166,7 +166,7 @@ open and the line at the bottom says why.
 **New database…** (Ctrl+Shift+D) asks for a new `.kdbx` file
 name, a database name, the master password twice, and a key file: **None**, **Use an
 existing key file** or **Create a new key file**. The file must not exist; nothing is ever
-overwritten. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
+overwritten. The eye shows what you typed; a shown master password cannot be copied out of the box. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
 including KeePassZero, can open the database without the master key. With a key file and no
 password, the app asks first: anyone who gets both files can open the database.
 
@@ -259,11 +259,11 @@ Store edition does not have it.
 
 1. Keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder as the client.
 2. Turn on Browser support in Menu > **Settings…**.
-3. Choose Menu > **Browser integration…**, pick your **Browser** (Google Chrome, Chromium,
-   Microsoft Edge, Brave, Vivaldi or Firefox), set **Action** to **Install** and choose
-   **Apply**. It replaces KeePassXC's registration for that browser, and asks first if
+3. Choose Menu > **Browser integration…** and then **Install** beside your browser (Google Chrome, Chromium,
+   Microsoft Edge, Brave, Vivaldi or Firefox). It replaces KeePassXC's registration for that browser, and asks first if
    KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
-   With a database open, **Action** also lists its paired browsers, to **revoke** one.
+   If you move the program to another folder, choose **Repair** there.
+   With a database open, the same window lists its paired browsers, each with a button to revoke it.
 4. In the extension press Connect. KeePassZero asks to pair: check the key fingerprint and
    choose **Pair**. The default button is **Deny**.
 5. When a site has a login, KeePassZero asks before it hands it over: **Allow once**, **Allow
@@ -280,13 +280,13 @@ same setup KeePassXC uses. The key is a second part of the master key: with it t
 cannot be opened without the key plugged in, and nobody, including KeePassZero, can open a
 database whose key and other secrets are lost.
 
-- **Unlock.** Tick **Use a hardware key** on the unlock screen (it is off by default and the
-  app does not look at USB devices until you tick it). Pick the key and the slot (slot 2 is
+- **Unlock.** Turn on **Use a hardware key** on the unlock screen (it is off by default and the
+  app does not look at USB devices until then). Pick the key and the slot (slot 2 is
   the usual one) and use the refresh button after plugging in. Type the password if the database has
   one, press Unlock and touch the key if it blinks. **Cancel key wait** ends the wait. The
   slot is remembered for that database (a path and a slot number only, and only while
   **Remember recent database files** is on). Windows Hello is not used with a hardware key.
-- **New database.** Tick **Also protect it with a hardware key**. The password and key file are
+- **New database.** Turn on **Also protect it with a hardware key**. The password and key file are
   then optional, and you confirm that losing the key loses the database.
 - **Change master key.** Add a key, keep it, replace it or remove it. Removing it needs a
   password or key file to remain.

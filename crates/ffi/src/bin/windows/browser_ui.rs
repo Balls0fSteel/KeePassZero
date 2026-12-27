@@ -975,6 +975,7 @@ enum Press {
 /// helper program is there. `paired`: the pairings of the open database, `None` without one.
 fn page(
     found: &[(Browser, io::Result<Registration>)],
+    stale: &[Browser],
     proxy: bool,
     paired: Option<&[String]>,
     saving: bool,
@@ -1000,7 +1001,12 @@ fn page(
         if let Some(first) = detail.get_mut(0..1) {
             first.make_ascii_uppercase();
         }
+        let old = stale.contains(browser);
+        if old {
+            "Installed for another place of this program".clone_into(&mut detail);
+        }
         let (face, action) = match registration {
+            Ok(Registration::Ours) if old => ("Repair", Action::Install),
             Ok(Registration::Ours) => ("Remove", Action::Remove),
             _ => ("Install", Action::Install),
         };
@@ -1100,8 +1106,18 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
             .map(|b| (b, registry::registration(manifest::REGISTRY_ROOT, b, &dir)))
             .collect();
         let paired = vault.map(|v| v.browser_associations().unwrap_or_default());
+        // A copy that was moved has to write where its helper program is now.
+        let stale: Vec<_> = (found.iter())
+            .filter(|(b, r)| {
+                proxy.is_file()
+                    && matches!(r, Ok(Registration::Ours))
+                    && !registry::is_current(*b, &proxy, &dir)
+            })
+            .map(|(b, _)| *b)
+            .collect();
         let (items, presses) = page(
             &found,
+            &stale,
             proxy.is_file(),
             paired.as_deref(),
             saving,
@@ -1712,6 +1728,10 @@ mod tests {
                 Registration::None
             );
         }
+        // A moved copy: its registration is ours but names the old helper.
+        assert!(apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).is_ok());
+        assert!(registry::is_current(Browser::Edge, &proxy, &dir));
+        assert!(!registry::is_current(Browser::Edge, &dir.join("moved.exe"), &dir));
         // Another program's registration (KeePassXC): kept unless the user says replace.
         let theirs = r"C:\Other\other.json";
         registry::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
@@ -1773,7 +1793,7 @@ mod tests {
         };
         let notes = |items: &[form::Item]| items.iter().filter(|i| matches!(i, form::Item::Note(_))).count();
         let paired = vec!["Laptop".to_owned()];
-        let (items, presses) = page(&found, true, Some(&paired), false, true);
+        let (items, presses) = page(&found, &[], true, Some(&paired), false, true);
         assert_eq!(items.len(), presses.len());
         assert_eq!(
             rows(&items),
@@ -1795,7 +1815,7 @@ mod tests {
             ]
         );
         // Without the helper nothing installs, removing still works, and both warnings show.
-        let (items, _) = page(&found, false, Some(&paired), true, false);
+        let (items, _) = page(&found, &[], false, Some(&paired), true, false);
         assert_eq!(
             rows(&items),
             [
@@ -1807,8 +1827,15 @@ mod tests {
             ]
         );
         assert_eq!(notes(&items), 3);
+        // A registration that names an old helper can be written again.
+        let (items, presses) = page(&found, &[Browser::Edge], true, None, false, true);
+        assert_eq!(rows(&items).first(), Some(&(Some("Repair"), true)));
+        assert_eq!(
+            presses.into_iter().flatten().next(),
+            Some(Press::Browser(Browser::Edge, Action::Install))
+        );
         // No database, no card of pairings.
-        let (items, _) = page(&found, true, None, false, true);
+        let (items, _) = page(&found, &[], true, None, false, true);
         assert_eq!(rows(&items).len(), 3);
     }
 

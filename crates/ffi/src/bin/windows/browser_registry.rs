@@ -70,6 +70,12 @@ pub fn registration(root: &str, browser: Browser, manifest_dir: &Path) -> io::Re
     })
 }
 
+/// Whether our manifest is there and names this helper program.
+pub fn is_current(browser: Browser, proxy_path: &Path, manifest_dir: &Path) -> bool {
+    std::fs::read_to_string(browser.manifest_path(manifest_dir))
+        .is_ok_and(|text| text == manifest_json(browser, proxy_path))
+}
+
 /// Write the manifest file and register it for `browser`, replacing any other
 /// registration of the host name (check [`registration`] first and warn).
 pub fn install(root: &str, browser: Browser, proxy_path: &Path, manifest_dir: &Path) -> io::Result<()> {

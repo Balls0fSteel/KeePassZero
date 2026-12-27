@@ -804,7 +804,10 @@ mod tests {
     mod forms {
         use super::*;
         use crate::dialog::{new_database_turn, wait_open};
-        use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+        use windows_sys::Win32::{
+            Foundation::HWND, System::DataExchange::GetClipboardSequenceNumber,
+            UI::Controls::EM_GETPASSWORDCHAR, UI::Controls::EM_SETSEL, UI::WindowsAndMessaging::*,
+        };
 
         fn text(dialog: HWND, item: i32) -> String {
             let mut buffer = [0u16; 1024];
@@ -877,6 +880,36 @@ mod tests {
             });
             assert!(ask_new(std::ptr::null_mut()).is_none());
             assert_eq!(driver.join().ok().flatten(), Some([true; 6]));
+            Ok(())
+        }
+
+        #[test]
+        fn a_shown_master_password_does_not_reach_the_clipboard() -> Test {
+            let _turn = crate::clipboard::tests::turn();
+            let _alone = new_database_turn();
+            let driver = std::thread::spawn(|| {
+                let form = wait_open("New database")?;
+                set(form, 5, "made-up password");
+                // SAFETY: messages to a dialog of this process and queries of the clipboard's count.
+                unsafe {
+                    let password = GetDlgItem(form, 2000 + 5);
+                    let dots = || SendMessageW(password, EM_GETPASSWORDCHAR, 0, 0) != 0;
+                    let hidden = dots();
+                    SendMessageW(form, WM_COMMAND, 1501, 0); // the eye
+                    let plain = !dots();
+                    let before = GetClipboardSequenceNumber();
+                    SendMessageW(password, EM_SETSEL, 0, -1);
+                    SendMessageW(password, WM_COPY, 0, 0);
+                    SendMessageW(password, WM_CHAR, 3, 0);
+                    SendMessageW(password, WM_CUT, 0, 0);
+                    let same = GetClipboardSequenceNumber() == before;
+                    let stays = text(form, 5) == "made-up password";
+                    press(form, IDCANCEL);
+                    Some([hidden, plain, same, stays])
+                }
+            });
+            assert!(ask_new(std::ptr::null_mut()).is_none());
+            assert_eq!(driver.join().ok().flatten(), Some([true; 4]));
             Ok(())
         }
 
