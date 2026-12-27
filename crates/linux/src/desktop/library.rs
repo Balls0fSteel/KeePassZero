@@ -242,6 +242,9 @@ fn toast(status: &gtk::Label) -> gtk::Box {
     status.set_wrap(true);
     status.set_wrap_mode(gtk::pango::WrapMode::WordChar);
     status.set_max_width_chars(60);
+    // A long message takes the whole width it asked for, and the button stays at its end.
+    status.set_natural_wrap_mode(gtk::NaturalWrapMode::None);
+    status.set_hexpand(true);
     bar.append(status);
     let close = look::icon_button("window-close-symbolic", "Close the message");
     bar.append(&close);
@@ -378,6 +381,7 @@ fn app_menu() -> gio::Menu {
         ("Browser Integration…", "browser"),
         ("Preferences…", "preferences"),
         ("Keyboard Shortcuts", "shortcuts"),
+        ("Quit", "quit"),
     ])
 }
 
@@ -848,13 +852,6 @@ impl Library {
                         s.sort = sort;
                         s.reversed = table::reversed(sort, order);
                     });
-                    let win = ui.window.upgrade();
-                    let action = win
-                        .and_then(|w| w.lookup_action("sort-reverse"))
-                        .and_downcast::<gio::SimpleAction>();
-                    if let Some(action) = action {
-                        action.set_state(&ui.settings.borrow().reversed.to_variant());
-                    }
                     ui.refresh_list();
                 }
             });
@@ -1099,17 +1096,25 @@ impl Library {
             rows.retain(|e| fields::is_favorite(&e.tags));
         }
         let title = |e: &EntrySummary| e.title.as_deref().unwrap_or_default().to_lowercase();
+        // Another window or the terminal app may have changed them: the list and the menu
+        // show the stored ones.
         let (sort, reversed, view) = self.ui.upgrade().map_or(("title", false, "list"), |ui| {
+            if let Ok(mut settings) = ui.settings.try_borrow_mut() {
+                settings.refresh();
+            }
             let s = ui.settings.borrow();
             (s.sort, s.reversed, s.view)
         });
-        // Another window may have changed the order: the menu shows the one in use.
-        let win = self.ui.upgrade().and_then(|ui| ui.window.upgrade());
-        if let Some(action) = win
-            .and_then(|w| w.lookup_action("sort"))
-            .and_downcast::<gio::SimpleAction>()
-        {
-            action.set_state(&sort.to_variant());
+        if let Some(win) = self.ui.upgrade().and_then(|ui| ui.window.upgrade()) {
+            for (name, state) in [
+                ("sort", sort.to_variant()),
+                ("sort-reverse", reversed.to_variant()),
+                ("view", view.to_variant()),
+            ] {
+                if let Some(action) = win.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                    action.set_state(&state);
+                }
+            }
         }
         rows.sort_by_cached_key(title);
         let text = |s: &Option<String>| {
@@ -1232,7 +1237,7 @@ impl Library {
         self.pages.set_visible_child_name("empty");
     }
 
-    fn select_none(&self) {
+    pub(super) fn select_none(&self) {
         // GTK ignores a request for no selection while it selects by itself.
         self.selection.set_autoselect(false);
         self.selection.set_can_unselect(true);
@@ -2132,6 +2137,10 @@ mod tests {
         });
         let [idle, clipboard, backups] =
             <[gtk::SpinButton; 3]>::try_from(spins.into_inner()).map_err(|_| "three numbers")?;
+        // The keyboard starts in the minutes, with nothing selected.
+        let focus = gtk::prelude::GtkWindowExt::focus(&dialog).and_downcast::<gtk::Text>();
+        let focus = focus.ok_or("no focus")?;
+        assert!(focus.is_ancestor(&idle) && focus.selection_bounds().is_none());
         idle.set_value(7.);
         clipboard.set_value(45.);
         backups.set_value(0.);
@@ -2141,6 +2150,21 @@ mod tests {
         }
         backups.set_value(10.);
         ui.close_dialog(&dialog);
+
+        // A long message leaves no room behind the button that closes it.
+        lib.status
+            .set_text(&"a long message about the database ".repeat(5));
+        let close = find::<gtk::Button>(win.upcast_ref(), &|b| {
+            b.tooltip_text().as_deref() == Some("Close the message")
+        })
+        .ok_or("no close button")?;
+        let bar = close.parent().ok_or("no bar")?;
+        until(|| bar.is_mapped() && close.width() > 0);
+        let start = Instant::now();
+        until(|| start.elapsed() > Duration::from_millis(200));
+        let end = close.compute_bounds(&bar).ok_or("no bounds")?;
+        assert!(bar.width() as f32 - end.x() - end.width() < 20.);
+        lib.status.set_text("");
 
         ui.settings.borrow_mut().change(|s| s.at_start = "reopen");
         ui.record_open(None);
@@ -2156,6 +2180,87 @@ mod tests {
         ui.minimized();
         assert!(ui.library.borrow().is_none() && lib.reader.vault.is_locked());
         win.close();
+        Ok(())
+    }
+
+    /// The order, the layout and the selection when something else changed the preferences,
+    /// and the list of databases to reopen as windows close.
+    fn exercise_lists(app: &gtk::Application) -> Result<(), &'static str> {
+        use super::super::instance;
+        use super::super::passgen::tests::unlock;
+        use crate::saving::tests::Scratch;
+        instance::reset();
+        let s = Scratch::new()?;
+        let config = s.root.join("config/settings.json");
+        let other = s.db.with_file_name("second.kdbx");
+        std::fs::copy(&s.db, &other).map_err(|_| "copy")?;
+        let open = |path: &std::path::Path| {
+            let root = s.root.join("r");
+            let ui = Desktop::with_root(app, Some(path.into()), root, Some(config.clone()));
+            let win = ui.window.upgrade().ok_or("no window");
+            win.map(|win| (ui, win))
+        };
+        let stored = || Settings::load(Some(config.clone()));
+        let (ui, win) = open(&s.db)?;
+        unlock(&ui)?;
+        let lib = ui.library.borrow().clone().ok_or("no library")?;
+        let act = |name: &str, value: Option<glib::Variant>| {
+            gtk::prelude::WidgetExt::activate_action(&win, &format!("win.{name}"), value.as_ref())
+                .map_err(|_| "action missing")
+        };
+        lib.select_none();
+        act("sort", Some("changed".to_variant()))?;
+        assert!(lib.row().is_none());
+        let entry = lib.rows.borrow().first().ok_or("no entry")?.id.clone();
+        assert!(lib.select(&entry));
+        act("sort", Some("title".to_variant()))?;
+        assert!(lib.row().is_some_and(|r| r.id == entry));
+        let state = |name: &str| win.lookup_action(name).and_then(|a| a.state());
+        assert!(stored().change(|s| {
+            s.reversed = true;
+            s.view = "table";
+            s.sort = "website";
+        }));
+        lib.filter();
+        assert!(state("sort-reverse") == Some(true.to_variant()));
+        assert!(state("view") == Some("table".to_variant()));
+        assert!(state("sort") == Some("website".to_variant()));
+        // The menu has not caught up yet: what is stored is turned around.
+        assert!(stored().change(|s| s.reversed = false));
+        act("sort-reverse", None)?;
+        assert!(stored().reversed && state("sort-reverse") == Some(true.to_variant()));
+
+        // Closed one after another, both come back.
+        assert!(stored().change(|s| s.at_start = "reopen"));
+        let (second, second_win) = open(&other)?;
+        second.record_open(None);
+        assert!(stored().reopen == [s.db.clone(), other.clone()]);
+        second_win.close();
+        assert!(stored().reopen == [s.db.clone()]);
+        win.close();
+        assert!(stored().reopen == [other.clone(), s.db.clone()]);
+
+        // Quit closes every window and keeps them all.
+        instance::reset();
+        assert!(stored().change(|s| s.reopen.clear()));
+        let (_first, first_win) = open(&s.db)?;
+        let (_second, second_win) = open(&other)?;
+        gtk::prelude::WidgetExt::activate_action(&first_win, "win.quit", None).map_err(|_| "no quit")?;
+        assert!(!first_win.is_visible() && !second_win.is_visible());
+        assert!(stored().reopen == [s.db.clone(), other.clone()]);
+
+        // A second process neither opens them nor writes the list.
+        instance::reset();
+        let lock = s.root.join("lock");
+        let _first = instance::claim(&lock).ok_or("no lock")?;
+        assert!(Desktop::to_reopen(&stored(), None) == [s.db.clone(), other.clone()]);
+        assert!(instance::claim(&lock).is_none());
+        assert!(Desktop::to_reopen(&stored(), None).is_empty());
+        let (second, second_win) = open(&other)?;
+        second.record_open(None);
+        second_win.close();
+        assert!(stored().reopen == [s.db.clone(), other.clone()]);
+        instance::reset();
         Ok(())
     }
 
@@ -2466,6 +2571,7 @@ mod tests {
         exercise_editors(&app)?;
         exercise_actions(&app)?;
         exercise_views(&app)?;
+        exercise_lists(&app)?;
         let scratch = crate::saving::tests::Scratch::new()?;
         let ui = Desktop::with_root(&app, Some(fixture(FAST)), scratch.root.clone(), None);
         let win = ui.window.upgrade().ok_or("window missing")?;

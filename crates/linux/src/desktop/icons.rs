@@ -103,7 +103,8 @@ impl IconButton {
         button.set_tooltip_text(Some("Choose an icon"));
         let (standard, own) = (grid(), grid());
         for (id, name) in (0u32..).zip(ICON_NAMES) {
-            let image = gtk::Image::from_gicon(&look::standard_icon(id));
+            let image = gtk::Image::new();
+            look::show_standard(&image, id);
             image.set_pixel_size(20);
             let name = if id == 0 {
                 "Key (the entry shows its first letter)"
@@ -120,7 +121,8 @@ impl IconButton {
                     image.upcast()
                 }
                 None => {
-                    let image = gtk::Image::from_gicon(&look::standard_icon(0));
+                    let image = gtk::Image::new();
+                    look::show_standard(&image, 0);
                     image.set_pixel_size(20);
                     image.upcast()
                 }

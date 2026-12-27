@@ -14,10 +14,12 @@ mod attachments;
 mod browser;
 mod dbsettings;
 mod editor;
+mod glyphs;
 mod hardware;
 mod health;
 mod history;
 mod icons;
+mod instance;
 mod library;
 mod look;
 mod newdb;
@@ -38,6 +40,13 @@ pub fn run() -> glib::ExitCode {
         .application_id("org.keepasszero.KeePassZero")
         .flags(gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::NON_UNIQUE)
         .build();
+    // Held until the process ends.
+    let state = saving::recovery_root();
+    let _lock = instance::lock_file(
+        std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
+        state.as_deref().and_then(Path::parent),
+    )
+    .and_then(|file| instance::claim(&file));
     app.connect_activate(Desktop::resume);
     app.connect_open(|app, files, _| {
         let mut opened = std::collections::HashSet::new();
@@ -123,10 +132,7 @@ impl Desktop {
     /// open, all locked.
     fn resume(app: &gtk::Application) {
         let kept = Settings::load(Some(Self::config()));
-        let root = saving::recovery_root();
-        let again: Vec<_> = (kept.reopen.into_iter())
-            .filter(|p| p.is_file() && !root.as_ref().is_some_and(|r| saving::recovery_path(r, p)))
-            .collect();
+        let again = Self::to_reopen(&kept, saving::recovery_root().as_deref());
         if again.is_empty() {
             Self::launch(app, None);
         }
@@ -135,32 +141,66 @@ impl Desktop {
         }
     }
 
+    /// The databases to open again. None while another process runs: they are open there.
+    fn to_reopen(kept: &Settings, root: Option<&Path>) -> Vec<PathBuf> {
+        if instance::other() {
+            return Vec::new();
+        }
+        (kept.reopen.iter())
+            .filter(|p| p.is_file() && !root.is_some_and(|r| saving::recovery_path(r, p)))
+            .cloned()
+            .collect()
+    }
+
+    /// The database of this window, if it is one to open again.
+    fn kept_path(&self) -> Option<PathBuf> {
+        self.path.borrow().clone().filter(|p| !self.recovery_path(p))
+    }
+
     /// Keep the list of databases to reopen in step with the windows, when that is wanted.
-    /// The window `closing` is left out while others stay; the last one keeps its own.
+    /// The window `closing` is left out while others stay. The last one to close keeps those
+    /// that were closed with it.
     fn record_open(&self, closing: Option<&Desktop>) {
-        if self.settings.borrow().at_start != "reopen" {
-            return;
-        }
-        let mut paths: Vec<PathBuf> = Vec::new();
         let windows = browser::windows();
-        let others = |ui: &&Rc<Desktop>| {
-            !closing.is_some_and(|c| std::ptr::eq(Rc::as_ptr(ui), c))
-                && ui.window.upgrade().is_some_and(|w| w.is_visible())
-        };
-        if closing.is_some() && !windows.iter().any(|ui| others(&ui)) {
-            return;
-        }
-        for ui in windows.iter().filter(others) {
-            if let Some(path) = ui.path.borrow().clone()
-                && !ui.recovery_path(&path)
-                && !paths.contains(&path)
-            {
+        let others: Vec<_> = (windows.iter())
+            .filter(|ui| {
+                !closing.is_some_and(|c| std::ptr::eq(Rc::as_ptr(ui), c))
+                    && ui.window.upgrade().is_some_and(|w| w.is_visible())
+            })
+            .collect();
+        let mut paths: Vec<PathBuf> = Vec::new();
+        for path in others.iter().filter_map(|ui| ui.kept_path()) {
+            if !paths.contains(&path) {
                 paths.push(path);
             }
         }
+        if let Some(closing) = closing {
+            let together = instance::closing(closing.kept_path(), Instant::now());
+            if others.is_empty() {
+                // Nothing to add to a list of which nothing was closed just now.
+                if together.is_empty() {
+                    return;
+                }
+                paths = together;
+            }
+        }
+        if instance::other() {
+            return;
+        }
         let mut settings = self.settings.borrow_mut();
-        if settings.reopen != paths {
+        settings.refresh();
+        if settings.at_start == "reopen" && settings.reopen != paths {
             settings.change(|s| s.reopen = paths);
+        }
+    }
+
+    /// Close every window, each as its close button would, and keep all of their databases.
+    fn quit(&self) {
+        let windows = browser::windows();
+        let open = |ui: &&Rc<Desktop>| ui.window.upgrade().is_some_and(|w| w.is_visible());
+        instance::quitting(windows.iter().filter(open).filter_map(|ui| ui.kept_path()));
+        for window in windows.iter().filter_map(|ui| ui.window.upgrade()) {
+            window.close();
         }
     }
 

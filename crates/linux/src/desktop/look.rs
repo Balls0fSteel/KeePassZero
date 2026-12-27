@@ -1,5 +1,6 @@
 //! How the windows look: the style sheet, the colours for the theme in use, and the small
 //! parts that every window is made of.
+use super::glyphs::Glyph;
 use super::*;
 use kpz_ffi::desktop::looks::{CharKind, runs};
 use kpz_ffi::desktop::passgen as strength;
@@ -179,83 +180,96 @@ fn tiles() -> BTreeMap<String, (EntryBadge, EntryBadge)> {
         .collect()
 }
 
-/// The icons of the desktop for KeePass's 69 standard ones, by number.
-const STANDARD: [&str; 69] = [
-    KEY_ICON,
-    "web-browser-symbolic",
-    "dialog-warning-symbolic",
-    "network-server-symbolic",
-    "view-pin-symbolic",
-    "system-users-symbolic",
-    "application-x-addon-symbolic",
-    "accessories-text-editor-symbolic",
-    "network-workgroup-symbolic",
-    "x-office-address-book-symbolic",
-    "text-x-generic-symbolic",
-    "camera-photo-symbolic",
-    "network-wireless-symbolic",
-    KEY_ICON,
-    "power-profile-performance-symbolic",
-    "scanner-symbolic",
-    "star-new-symbolic",
-    "media-optical-symbolic",
-    "video-display-symbolic",
-    "mail-unread-symbolic",
-    "preferences-system-symbolic",
-    "edit-paste-symbolic",
-    "document-new-symbolic",
-    "focus-windows-symbolic",
-    "uninterruptible-power-supply-symbolic",
-    "mail-read-symbolic",
-    "media-floppy-symbolic",
-    "drive-harddisk-symbolic",
-    "dialog-question-symbolic",
-    "changes-prevent-symbolic",
-    "utilities-terminal-symbolic",
-    "printer-symbolic",
-    "view-app-grid-symbolic",
-    "applications-multimedia-symbolic",
-    "preferences-other-symbolic",
-    "computer-symbolic",
-    "package-x-generic-symbolic",
-    "accessories-calculator-symbolic",
-    "drive-harddisk-system-symbolic",
-    "document-open-recent-symbolic",
-    "system-search-symbolic",
-    "emoji-flags-symbolic",
-    "media-flash-symbolic",
-    "user-trash-symbolic",
-    "x-office-document-symbolic",
-    "window-close-symbolic",
-    "dialog-information-symbolic",
-    "package-x-generic-symbolic",
-    "folder-symbolic",
-    "folder-open-symbolic",
-    "package-x-generic-symbolic",
-    "changes-allow-symbolic",
-    "channel-secure-symbolic",
-    "object-select-symbolic",
-    "document-edit-symbolic",
-    "image-x-generic-symbolic",
-    "accessories-dictionary-symbolic",
-    "view-list-symbolic",
-    "avatar-default-symbolic",
-    "applications-engineering-symbolic",
-    "go-home-symbolic",
-    "starred-symbolic",
-    "face-monkey-symbolic",
-    "emoji-nature-symbolic",
-    "computer-apple-ipad-symbolic",
-    "accessories-character-map-symbolic",
-    "auth-smartcard-symbolic",
-    "application-certificate-symbolic",
-    "phone-symbolic",
+/// Where the picture of a standard icon comes from.
+#[derive(Clone, Copy)]
+enum Source {
+    /// The desktop's theme.
+    Theme(&'static str),
+    /// Our own drawing, where the theme has none that fits or has it only once for two.
+    Drawn(Glyph),
+}
+use Source::{Drawn, Theme};
+
+/// The pictures for KeePass's 69 standard icons, by number.
+const STANDARD: [Source; 69] = [
+    Theme(KEY_ICON),
+    Drawn(Glyph::Globe),
+    Theme("dialog-warning-symbolic"),
+    Theme("network-server-symbolic"),
+    Theme("view-pin-symbolic"),
+    Theme("system-users-symbolic"),
+    Theme("application-x-addon-symbolic"),
+    Theme("accessories-text-editor-symbolic"),
+    Theme("network-workgroup-symbolic"),
+    Theme("x-office-address-book-symbolic"),
+    Theme("text-x-generic-symbolic"),
+    Theme("camera-photo-symbolic"),
+    Theme("network-wireless-symbolic"),
+    Drawn(Glyph::KeyRing),
+    Drawn(Glyph::Bolt),
+    Theme("scanner-symbolic"),
+    Theme("star-new-symbolic"),
+    Theme("media-optical-symbolic"),
+    Theme("video-display-symbolic"),
+    Theme("mail-unread-symbolic"),
+    Drawn(Glyph::Gear),
+    Theme("edit-paste-symbolic"),
+    Theme("document-new-symbolic"),
+    Theme("focus-windows-symbolic"),
+    Theme("uninterruptible-power-supply-symbolic"),
+    Drawn(Glyph::Tray),
+    Theme("media-floppy-symbolic"),
+    Theme("drive-harddisk-symbolic"),
+    Drawn(Glyph::UnknownDocument),
+    Drawn(Glyph::LockedWindow),
+    Theme("utilities-terminal-symbolic"),
+    Theme("printer-symbolic"),
+    Theme("view-app-grid-symbolic"),
+    Theme("media-playback-start-symbolic"),
+    Drawn(Glyph::Sliders),
+    Drawn(Glyph::Laptop),
+    Drawn(Glyph::ArchiveBox),
+    Drawn(Glyph::Bank),
+    Drawn(Glyph::Tower),
+    Theme("document-open-recent-symbolic"),
+    Theme("system-search-symbolic"),
+    Theme("emoji-flags-symbolic"),
+    Drawn(Glyph::Chip),
+    Theme("user-trash-symbolic"),
+    Theme("x-office-document-symbolic"),
+    Theme("window-close-symbolic"),
+    Drawn(Glyph::Information),
+    Theme("package-x-generic-symbolic"),
+    Theme("folder-symbolic"),
+    Theme("folder-open-symbolic"),
+    Drawn(Glyph::ZippedDocument),
+    Theme("changes-allow-symbolic"),
+    Drawn(Glyph::LockedDocument),
+    Theme("object-select-symbolic"),
+    Theme("document-edit-symbolic"),
+    Theme("image-x-generic-symbolic"),
+    Theme("accessories-dictionary-symbolic"),
+    Theme("view-list-symbolic"),
+    Drawn(Glyph::PersonWithKey),
+    Theme("preferences-system-symbolic"),
+    Theme("go-home-symbolic"),
+    Theme("starred-symbolic"),
+    Drawn(Glyph::PawPrint),
+    Theme("emoji-nature-symbolic"),
+    Drawn(Glyph::Apple),
+    Drawn(Glyph::LetterW),
+    Drawn(Glyph::Dollar),
+    Theme("application-certificate-symbolic"),
+    Theme("phone-symbolic"),
 ];
 
-/// The desktop's icon for a standard one; the key where the theme lacks it.
-pub(super) fn standard_icon(id: u32) -> gio::ThemedIcon {
-    let name = usize::try_from(id).ok().and_then(|i| STANDARD.get(i));
-    gio::ThemedIcon::from_names(&[name.copied().unwrap_or(KEY_ICON), KEY_ICON])
+/// Show a standard icon in `image`; the key for an unknown one, or where the theme lacks it.
+pub(super) fn show_standard(image: &gtk::Image, id: u32) {
+    let source = usize::try_from(id).ok().and_then(|i| STANDARD.get(i));
+    match source.copied().unwrap_or(Theme(KEY_ICON)) {
+        Theme(name) => image.set_from_gicon(&gio::ThemedIcon::from_names(&[name, KEY_ICON])),
+        Drawn(glyph) => image.set_paintable(Some(&glyph.paintable())),
+    }
 }
 
 /// The rounded square that stands for an entry: its letter, its icon or its picture.
@@ -280,7 +294,12 @@ impl Tile {
         root.add_css_class("tile");
         root.add_css_class(if size > 40 { "large" } else { "small" });
         let letter = gtk::Label::new(None);
-        let image = gtk::Image::builder().pixel_size(size / 2).build();
+        // Our own drawings fill what they get, so the picture takes no more than its size.
+        let image = gtk::Image::builder()
+            .pixel_size(size / 2)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .can_shrink(true)
@@ -324,7 +343,7 @@ impl Tile {
                 text.set_text(&badge.letter);
                 text.set_visible(picture.is_none() && letter);
             } else if let Some(image) = part.downcast_ref::<gtk::Image>() {
-                image.set_from_gicon(&standard_icon(standard.unwrap_or(0)));
+                show_standard(image, standard.unwrap_or(0));
                 image.set_visible(picture.is_none() && !letter);
             } else if let Some(shown) = part.downcast_ref::<gtk::Picture>() {
                 shown.set_paintable(picture);
@@ -587,6 +606,26 @@ pub(super) fn copied(what: &str, seconds: u32) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_standard_icon_has_a_picture_of_its_own() {
+        use super::*;
+        let mut theme = vec![];
+        let mut drawn = vec![];
+        for source in STANDARD {
+            match source {
+                Theme(name) => {
+                    assert!(!theme.contains(&name), "{name}");
+                    theme.push(name);
+                }
+                Drawn(glyph) => {
+                    assert!(!drawn.contains(&glyph), "{glyph:?}");
+                    drawn.push(glyph);
+                }
+            }
+        }
+        assert!(drawn == Glyph::ALL);
+    }
+
     use super::*;
 
     /// Contrast of two colours as the accessibility guidelines measure it.
