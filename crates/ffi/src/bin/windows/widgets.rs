@@ -124,6 +124,11 @@ pub fn icon_tile(button: HWND, face: Tile) {
     unsafe { InvalidateRect(button, null(), 0) };
 }
 
+/// Whether the tile shows a letter, not a picture or a sign.
+pub fn tile_is_letter(button: HWND) -> bool {
+    TILES.with_borrow(|t| matches!(t.get(&(button as isize)), Some(Tile::Letter(_))))
+}
+
 /// Whether the tile holds nothing of an entry.
 #[cfg(test)]
 pub fn tile_is_blank(button: HWND) -> bool {

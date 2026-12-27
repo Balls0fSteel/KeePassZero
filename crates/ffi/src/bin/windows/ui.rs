@@ -4668,12 +4668,7 @@ impl Window {
                 ENTRY_ICON => self.choose_icon(),
                 PW_FIELD => self.update_strength(),
                 // Only the letter comes from the title.
-                TITLE_FIELD
-                    if self.entry_icon.custom.is_none()
-                        && glyphs::standard(self.entry_icon.standard).is_none() =>
-                {
-                    self.show_icon()
-                }
+                TITLE_FIELD if widgets::tile_is_letter(self.icon_button.0) => self.show_icon(),
                 EXPIRES_ON => self.date_box().follow_switch(),
                 CF_ADD | CF_EDIT | CF_REMOVE | CF_PROTECT => {
                     if let Err(message) = self.custom_command(id) {
@@ -8336,6 +8331,23 @@ mod tests {
             // SAFETY: a query on live controls of this thread.
             at = unsafe { GetNextDlgTabItem(window.root, at, 0) };
         }
+        window.drop_edit();
+        window.lock();
+        Ok(())
+    }
+
+    #[test]
+    fn the_letter_of_an_icon_that_cannot_be_read_follows_the_title() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "letter.kdbx")?;
+        wait(&mut window)?;
+        window.command(NEW);
+        window.entry_icon.custom = Some("missing".into());
+        window.show_icon();
+        assert!(widgets::tile_is_blank(window.icon_button.0));
+        type_field(&window, 0, "Made up")?;
+        window.command(TITLE_FIELD);
+        assert!(!widgets::tile_is_blank(window.icon_button.0));
         window.drop_edit();
         window.lock();
         Ok(())
