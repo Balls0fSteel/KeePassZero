@@ -1105,7 +1105,7 @@ struct Drag {
 
 /// The notification that tells the window that [`Panes::wishes`] has something.
 pub const WISHES: u32 = 0x0F01;
-const DRAG_TIMER: usize = 7;
+pub const DRAG_TIMER: usize = 7;
 /// The left button is down, in a mouse message.
 pub const MK_LBUTTON: usize = 1;
 /// A closed group opens when something is held over it for this long.
@@ -1370,6 +1370,11 @@ impl Panes {
         }
         *self.place_looks.borrow_mut() = looks;
         *self.folders.borrow_mut() = folders.to_vec();
+        // Another group may be under the mouse now. Nothing takes a drop until the next tick
+        // has looked, and has marked it.
+        if let Some(drag) = self.drag.borrow_mut().as_mut() {
+            (drag.over, drag.onto) = (None, None);
+        }
     }
 
     /// What the line at this point of a list carries when it is dragged.
@@ -1494,6 +1499,8 @@ impl Panes {
         else {
             return;
         };
+        // The lines may have changed under a mouse that rests.
+        self.drag_to(at);
         let place = over.and_then(|line| {
             let looks = self.place_looks.borrow();
             looks.get(line).filter(|p| p.closed == Some(true))?.group.clone()

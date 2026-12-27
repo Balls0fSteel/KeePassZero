@@ -1307,6 +1307,7 @@ impl Window {
     /// the clipboard is cleared; the vault and an open form stay in memory until the save
     /// reports, and `complete` then locks for real, staging a draft if the save failed.
     fn begin_locking(&mut self) {
+        self.panes.end_drag();
         self.locking = true;
         self.clipboard.clear(self.root, true);
         self.wipe_pass();
@@ -3005,7 +3006,7 @@ impl Window {
                 let parent = group.map_or(info.root_group_id.clone(), |g| g.id);
                 let name = groups::clean_name(&name)?;
                 // The new group shows.
-                self.tree.set(&parent, false);
+                self.fold(&parent, false);
                 (Change::AddGroup { parent, name }, "Group added.")
             }
             RENAME_GROUP => {
@@ -8651,6 +8652,40 @@ mod tests {
         assert!(granted(&mut w).is_empty(), "given up");
         drag(&w, w.entries, 0, &entry.group_id, true)?;
         assert!(granted(&mut w).is_empty(), "it is there already");
+        // The lines change under the mouse: nothing is taken until it is looked at again.
+        let start = point(w.entries, 0, px(60));
+        let hold = |w: &Window| -> Result<isize, Failed> {
+            let at = Place::Group(inner.clone())
+                .line(&w.lines, &w.tag_lines)
+                .ok_or("line")?;
+            let over = point(w.groups, at, px(60));
+            let mut p = POINT {
+                x: over as i16 as i32,
+                y: (over >> 16) as i16 as i32,
+            };
+            // SAFETY: plain queries of two lists of this window.
+            unsafe {
+                ClientToScreen(w.groups.0, &mut p);
+                ScreenToClient(w.entries.0, &mut p);
+            }
+            Ok((p.y as isize) << 16 | (p.x as isize & 0xFFFF))
+        };
+        for looked in [false, true] {
+            w.entries.message(WM_LBUTTONDOWN, MK_LBUTTON, start);
+            let over = hold(&w)?;
+            w.entries.message(WM_MOUSEMOVE, MK_LBUTTON, over);
+            assert!(w.panes.dragging() && w.reload_groups());
+            if looked {
+                w.entries.message(WM_TIMER, panes::DRAG_TIMER, 0);
+            }
+            w.entries.message(WM_LBUTTONUP, 0, over);
+            assert_eq!(w.panes.wishes.take().len(), usize::from(looked));
+        }
+        // Below the last line there is nothing.
+        let last = w.groups.message(LB_GETCOUNT, 0, 0) as usize - 1;
+        let end = point(w.groups, last, px(60));
+        assert_eq!(theme::line_at(w.groups.0, end), Some(last));
+        assert_eq!(theme::line_at(w.groups.0, end + ((px(30) as isize) << 16)), None);
         drag(&w, w.entries, 0, &inner, true)?;
         assert_eq!(granted(&mut w).len(), 1);
         wait(&mut w)?;

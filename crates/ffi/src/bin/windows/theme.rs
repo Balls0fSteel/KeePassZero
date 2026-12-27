@@ -1764,7 +1764,12 @@ pub fn line_at(list: HWND, lp: LPARAM) -> Option<usize> {
     // SAFETY: plain queries of a list of this thread.
     let hit = unsafe { SendMessageW(list, LB_ITEMFROMPOINT, 0, lp) };
     let count = unsafe { SendMessageW(list, LB_GETCOUNT, 0, 0) };
-    (hit >> 16 == 0 && hit < count).then_some(hit as usize & 0xFFFF)
+    let line = (hit >> 16 == 0 && hit < count).then_some(hit as usize & 0xFFFF)?;
+    // Below the last line Windows names that one.
+    let mut r = RECT::default();
+    // SAFETY: as above; the rectangle outlives the call.
+    unsafe { SendMessageW(list, LB_GETITEMRECT, line, (&raw mut r) as isize) };
+    (((lp >> 16) as i16 as i32) < r.bottom).then_some(line)
 }
 
 /// Follow the mouse over a list.
