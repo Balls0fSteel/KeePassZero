@@ -403,15 +403,60 @@ pub fn resize(dialog: HWND, width: i32, height: i32) {
     }
 }
 
-/// How high the working area of the screen under this window is.
-pub fn room(window: HWND) -> i32 {
+/// Give a shown dialog a new size without moving its corner, unless it would leave the screen.
+pub fn grow(dialog: HWND, width: i32, height: i32) {
+    // SAFETY: plain queries and a move of a dialog of this thread.
+    unsafe {
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        GetWindowRect(dialog, &mut outer);
+        GetClientRect(dialog, &mut inner);
+        let w = width + outer.right - outer.left - inner.right;
+        let h = height + outer.bottom - outer.top - inner.bottom;
+        let work = work_area(dialog);
+        SetWindowPos(
+            dialog,
+            null_mut(),
+            outer.left.min(work.right - w).max(work.left),
+            outer.top.min(work.bottom - h).max(work.top),
+            w,
+            h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+/// Put a dialog that sized itself over its window, and make it no larger than the screen.
+pub fn centre(dialog: HWND) {
+    // SAFETY: a plain query of a dialog of this thread.
+    let inner = unsafe {
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        GetWindowRect(dialog, &mut outer);
+        GetClientRect(dialog, &mut inner);
+        let work = work_area(dialog);
+        let border = (outer.bottom - outer.top) - inner.bottom;
+        let side = (outer.right - outer.left) - inner.right;
+        (
+            inner.right.min(work.right - work.left - side),
+            inner.bottom.min(work.bottom - work.top - border),
+        )
+    };
+    resize(dialog, inner.0, inner.1);
+}
+
+fn work_area(window: HWND) -> RECT {
     let mut screen = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     // SAFETY: a plain query.
     unsafe { GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen) };
-    screen.rcWork.bottom - screen.rcWork.top
+    screen.rcWork
+}
+
+/// How high the working area of the screen under this window is.
+pub fn room(window: HWND) -> i32 {
+    let work = work_area(window);
+    work.bottom - work.top
 }
 
 /// What a question answers when it is closed, or left with Escape.
@@ -572,6 +617,13 @@ pub fn wait_open(title: &str) -> Option<HWND> {
         std::thread::sleep(Duration::from_millis(20));
     }
     None
+}
+
+/// Tests that open the dialog of a new database take turns: they find it by its title.
+#[cfg(test)]
+pub fn new_database_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(test)]

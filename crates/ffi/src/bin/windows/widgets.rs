@@ -47,7 +47,7 @@ pub struct Cards {
 
 thread_local! {
     static CARDS: RefCell<HashMap<isize, Cards>> = RefCell::new(HashMap::new());
-    static TILES: RefCell<HashMap<isize, (char, Option<Picture>)>> = RefCell::new(HashMap::new());
+    static TILES: RefCell<HashMap<isize, Tile>> = RefCell::new(HashMap::new());
 }
 
 unsafe extern "system" fn mark(
@@ -108,12 +108,26 @@ pub fn slider(bar: HWND) {
     unsafe { SendMessageW(bar, TBM_SETTHUMBLENGTH, px(22) as usize, 0) };
 }
 
+/// What the tile of an entry shows.
+pub enum Tile {
+    Picture(Picture),
+    Sign(char),
+    /// The coloured letter of this title, as in the list.
+    Letter(String),
+}
+
 /// Make this button the tile of an entry's icon.
-pub fn icon_tile(button: HWND, glyph: char, picture: Option<Picture>) {
+pub fn icon_tile(button: HWND, face: Tile) {
     set_kind(button, Kind::IconTile);
-    TILES.with_borrow_mut(|t| t.insert(button as isize, (glyph, picture)));
+    TILES.with_borrow_mut(|t| t.insert(button as isize, face));
     // SAFETY: a control of this thread.
     unsafe { InvalidateRect(button, null(), 0) };
+}
+
+/// Whether the tile holds nothing of an entry.
+#[cfg(test)]
+pub fn tile_is_blank(button: HWND) -> bool {
+    TILES.with_borrow(|t| matches!(t.get(&(button as isize)), Some(Tile::Letter(title)) if title.is_empty()))
 }
 
 /// The cards of `window`; an empty value takes them away.
@@ -178,7 +192,8 @@ fn ground(window: HWND, child: HWND) -> u32 {
     if on_card(window, child) {
         card_color(&look)
     } else {
-        look.content
+        // White in a dialog, the darker ground on a page of the window.
+        theme::parent_ground(window)
     }
 }
 
@@ -311,7 +326,9 @@ fn draw_switch(item: &NMCUSTOMDRAW, behind: u32) {
     fill(dc, &r, behind);
     let (w, h) = (px(SWITCH.0), px(SWITCH.1));
     let text = text_of(button);
+    // A switch with no room for words shows none; they are still its name.
     let room = r.right - r.left - w - px(16);
+    let text = if room > 0 { text } else { Vec::new() };
     let size = draw::measure(&text, Face::Body, Some(room), DT_NOPREFIX);
     let top = r.top + ((r.bottom - r.top - size.cy) / 2).max(0);
     let words = rect(r.left, top, room, r.bottom - top);
@@ -469,14 +486,27 @@ fn draw_tile_button(item: &NMCUSTOMDRAW, behind: u32) {
     } else {
         look.button
     };
-    round(dc, &r, px(6), Some(area), Some((look.field_line, px(1).max(1))));
-    TILES.with_borrow(|t| {
-        if let Some((glyph, picture)) = t.get(&(button as isize)) {
-            icon_in(dc, &r, *glyph, picture.as_ref(), look.accent);
+    let mut radius = px(6);
+    TILES.with_borrow(|t| match t.get(&(button as isize)) {
+        Some(Tile::Letter(title)) => {
+            draw::tile(dc, &r, title, &draw::Mark::Letter, look.dark);
+            // The corners of the tile itself.
+            radius = (r.bottom - r.top) * 22 / 100;
+        }
+        other => {
+            round(dc, &r, radius, Some(area), Some((look.field_line, px(1).max(1))));
+            match other {
+                Some(Tile::Picture(picture)) => icon_in(dc, &r, ' ', Some(picture), look.accent),
+                Some(Tile::Sign(glyph)) => icon_in(dc, &r, *glyph, None, look.accent),
+                _ => {}
+            }
         }
     });
+    let over = has(CDIS_HOT);
     if focused(button) {
-        round(dc, &r, px(6), None, Some((look.text, px(2).max(1))));
+        round(dc, &r, radius, None, Some((look.text, px(2).max(1))));
+    } else if over {
+        round(dc, &r, radius, None, Some((look.accent, px(1).max(1))));
     }
 }
 
@@ -842,15 +872,18 @@ fn draw_strength(label: HWND, to: HDC, level: Option<usize>) {
     unsafe { GetClientRect(label, &mut r) };
     let buffer = Buffer::new(to, &r);
     let dc = buffer.dc;
-    fill(dc, &r, look.content);
+    // SAFETY: the parent of a control of this thread.
+    let parent = unsafe { GetParent(label) };
+    fill(dc, &r, ground(parent, label));
     let text = String::from_utf16_lossy(&text_of(label));
     let mut words = r;
     let mut color = look.danger;
+    // The empty track says where the rating will be.
+    let wide = (r.right - r.left) * 2 / 5;
+    let middle = (r.top + r.bottom) / 2;
+    let track = rect(r.left, middle - px(3), wide, px(6));
+    round(dc, &track, px(3), Some(look.line), None);
     if let Some(level) = level {
-        let wide = (r.right - r.left) * 2 / 5;
-        let middle = (r.top + r.bottom) / 2;
-        let track = rect(r.left, middle - px(3), wide, px(6));
-        round(dc, &track, px(3), Some(look.line), None);
         let filled = match level {
             0 | 1 => look.danger,
             2 => look.fair,

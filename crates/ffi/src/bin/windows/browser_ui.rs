@@ -964,8 +964,123 @@ const OTHER_WARNING: &str = "Another program is registered for this browser, mos
      replaces its registration, so KeePassXC stops working in this browser until you restore it in \
      KeePassXC's settings.\n\nReplace it?";
 
+/// What a button of the Browser integration page does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Press {
+    Browser(Browser, Action),
+    Revoke(String),
+}
+
+/// The Browser integration page: its items, and what the button of each does. `proxy`: the
+/// helper program is there. `paired`: the pairings of the open database, `None` without one.
+fn page(
+    found: &[(Browser, io::Result<Registration>)],
+    proxy: bool,
+    paired: Option<&[String]>,
+    saving: bool,
+    checked_ids: bool,
+) -> (Vec<form::Item>, Vec<Option<Press>>) {
+    fn put(page: &mut (Vec<form::Item>, Vec<Option<Press>>), item: form::Item, press: Option<Press>) {
+        page.0.push(item);
+        page.1.push(press);
+    }
+    let mut page = (Vec::new(), Vec::new());
+    put(
+        &mut page,
+        form::Item::Note(
+            "Lets the KeePassXC-Browser extension fill and save logins from the open database. \
+             It talks to this program only on this PC."
+                .into(),
+        ),
+        None,
+    );
+    put(&mut page, form::Item::Heading("Browsers"), None);
+    for (browser, registration) in found {
+        let mut detail = status_text(registration).to_owned();
+        if let Some(first) = detail.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        let (face, action) = match registration {
+            Ok(Registration::Ours) => ("Remove", Action::Remove),
+            _ => ("Install", Action::Install),
+        };
+        put(
+            &mut page,
+            form::Item::Row {
+                title: browser.title().to_owned(),
+                detail,
+                button: Some((face, browser.title().to_owned())),
+                enabled: proxy || action == Action::Remove,
+            },
+            Some(Press::Browser(*browser, action)),
+        );
+    }
+    if let Some(paired) = paired {
+        put(
+            &mut page,
+            form::Item::Heading("Paired with the open database"),
+            None,
+        );
+        for name in paired {
+            put(
+                &mut page,
+                form::Item::Row {
+                    title: name.clone(),
+                    detail: String::new(),
+                    button: Some(("Revoke", format!("the pairing {name}"))),
+                    enabled: !saving,
+                },
+                Some(Press::Revoke(name.clone())),
+            );
+        }
+        let say = if paired.is_empty() {
+            Some(("No browser is paired.", ""))
+        } else if saving {
+            Some((
+                "The database is being saved.",
+                "Open this window again after that to revoke a pairing.",
+            ))
+        } else {
+            None
+        };
+        if let Some((title, detail)) = say {
+            put(
+                &mut page,
+                form::Item::Row {
+                    title: title.into(),
+                    detail: detail.into(),
+                    button: None,
+                    enabled: false,
+                },
+                None,
+            );
+        }
+    }
+    if !checked_ids {
+        put(
+            &mut page,
+            form::Item::Note(
+                "The extension IDs this version registers have not been checked against the real \
+                 extension. If a browser says access to the native messaging host is forbidden, that is why."
+                    .into(),
+            ),
+            None,
+        );
+    }
+    if !proxy {
+        put(
+            &mut page,
+            form::Item::Note(
+                "keepasszero-proxy.exe is missing next to this program: Install is not possible.".into(),
+            ),
+            None,
+        );
+    }
+    page
+}
+
 /// The Browser integration dialog: install or remove the registration per browser, and say
-/// what is registered now. Repeats until Cancel. `vault` is the open database, whose pairings
+/// what is registered now. Repeats until Close. `vault` is the open database, whose pairings
 /// can be revoked here; the window saves it like after any browser change.
 /// `saving`: the database is being saved, and its pairings stay as they are until that is done.
 pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
@@ -978,90 +1093,45 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
         return;
     };
     let proxy = super::browser::default_proxy_path().unwrap_or_default();
+    let mut focus = None;
     loop {
-        let mut note = String::from(
-            "Lets the KeePassXC-Browser extension fill and save logins from the open database. \
-             It talks to this program only on this PC.\n\nNow:",
+        let found: Vec<_> = Browser::ALL
+            .into_iter()
+            .map(|b| (b, registry::registration(manifest::REGISTRY_ROOT, b, &dir)))
+            .collect();
+        let paired = vault.map(|v| v.browser_associations().unwrap_or_default());
+        let (items, presses) = page(
+            &found,
+            proxy.is_file(),
+            paired.as_deref(),
+            saving,
+            manifest::EXTENSION_IDS_VERIFIED,
         );
-        for b in Browser::ALL {
-            let found = registry::registration(manifest::REGISTRY_ROOT, b, &dir);
-            note.push_str(&format!("\n  {}: {}", b.title(), status_text(&found)));
-        }
-        if !manifest::EXTENSION_IDS_VERIFIED {
-            note.push_str(
-                "\n\nThe extension IDs this version registers have not been checked against the real \
-                 extension. If a browser says access to the native messaging host is forbidden, that is why.",
-            );
-        }
-        if !proxy.is_file() {
-            note.push_str(
-                "\n\nkeepasszero-proxy.exe is missing next to this program: Install is not possible.",
-            );
-        }
-        let paired = vault
-            .and_then(|v| v.browser_associations().ok())
-            .unwrap_or_default();
-        if vault.is_some() {
-            note.push_str("\n\nPaired with the open database: ");
-            note.push_str(&if paired.is_empty() {
-                "no browser".into()
-            } else {
-                paired.join(", ")
-            });
-            if saving && !paired.is_empty() {
-                note.push_str(
-                    "\nThe database is being saved. Open this window again after that to revoke a pairing.",
-                );
-            }
-        }
-        note.push_str("\n\nApply runs the action, for the chosen browser where it needs one. Cancel closes this window.");
-        let mut actions = vec!["Install".to_owned(), "Remove".to_owned()];
-        actions.extend(
-            paired
-                .iter()
-                .filter(|_| !saving)
-                .map(|name| format!("Revoke the pairing “{name}”")),
-        );
-        let items = vec![
-            form::Item::Note(note),
-            form::Item::Combo {
-                label: "Browser".into(),
-                items: Browser::ALL.iter().map(|b| b.title().to_owned()).collect(),
-                selected: 0,
-            },
-            form::Item::Combo {
-                label: "Action".into(),
-                items: actions,
-                selected: 0,
-            },
-        ];
-        let Some(answers) = form::run(owner, "Browser integration", items, "Apply", |_| Ok(())) else {
+        let Some(item) = form::run_page(owner, "Browser integration", items, focus) else {
             return;
         };
-        let Some(browser) = Browser::ALL.get(answers.choice(1)).copied() else {
-            return;
-        };
-        if let (Some(vault), Some(name)) = (
-            vault,
-            answers.choice(2).checked_sub(2).and_then(|i| paired.get(i)),
-        ) {
-            if ask_yes_no(
-                owner,
-                &format!("“{name}” can no longer use this database until you pair it again.\n\nRevoke it?"),
-            ) {
-                message(owner, revoke(vault, name));
+        focus = Some(item);
+        match presses.into_iter().nth(item).flatten() {
+            Some(Press::Revoke(name)) => {
+                if let Some(vault) = vault
+                    && ask_yes_no(
+                        owner,
+                        &format!(
+                            "“{name}” can no longer use this database until you pair it again.\n\nRevoke it?"
+                        ),
+                    )
+                {
+                    message(owner, revoke(vault, &name));
+                }
             }
-            continue;
+            Some(Press::Browser(browser, action)) => {
+                let result = apply(manifest::REGISTRY_ROOT, browser, action, &proxy, &dir, &|| {
+                    ask_yes_no(owner, OTHER_WARNING)
+                });
+                message(owner, result.unwrap_or_else(|e| e));
+            }
+            None => return,
         }
-        let action = if answers.choice(2) == 1 {
-            Action::Remove
-        } else {
-            Action::Install
-        };
-        let result = apply(manifest::REGISTRY_ROOT, browser, action, &proxy, &dir, &|| {
-            ask_yes_no(owner, OTHER_WARNING)
-        });
-        message(owner, result.unwrap_or_else(|e| e));
     }
 }
 
@@ -1683,6 +1753,63 @@ mod tests {
         );
         registry::delete_tree(&root);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_offers_what_each_state_allows_and_warns_only_when_it_applies() {
+        let found = [
+            (Browser::Edge, Ok(Registration::Ours)),
+            (Browser::Brave, Ok(Registration::None)),
+            (Browser::Firefox, Ok(Registration::Other("x".into()))),
+        ];
+        let rows = |items: &[form::Item]| {
+            items
+                .iter()
+                .filter_map(|i| match i {
+                    form::Item::Row { button, enabled, .. } => Some((button.as_ref().map(|b| b.0), *enabled)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let notes = |items: &[form::Item]| items.iter().filter(|i| matches!(i, form::Item::Note(_))).count();
+        let paired = vec!["Laptop".to_owned()];
+        let (items, presses) = page(&found, true, Some(&paired), false, true);
+        assert_eq!(items.len(), presses.len());
+        assert_eq!(
+            rows(&items),
+            [
+                (Some("Remove"), true),
+                (Some("Install"), true),
+                (Some("Install"), true),
+                (Some("Revoke"), true)
+            ]
+        );
+        assert_eq!(notes(&items), 1, "only the introduction");
+        assert_eq!(
+            presses.iter().flatten().cloned().collect::<Vec<_>>(),
+            [
+                Press::Browser(Browser::Edge, Action::Remove),
+                Press::Browser(Browser::Brave, Action::Install),
+                Press::Browser(Browser::Firefox, Action::Install),
+                Press::Revoke("Laptop".into()),
+            ]
+        );
+        // Without the helper nothing installs, removing still works, and both warnings show.
+        let (items, _) = page(&found, false, Some(&paired), true, false);
+        assert_eq!(
+            rows(&items),
+            [
+                (Some("Remove"), true),
+                (Some("Install"), false),
+                (Some("Install"), false),
+                (Some("Revoke"), false),
+                (None, false)
+            ]
+        );
+        assert_eq!(notes(&items), 3);
+        // No database, no card of pairings.
+        let (items, _) = page(&found, true, None, false, true);
+        assert_eq!(rows(&items).len(), 3);
     }
 
     #[test]

@@ -433,6 +433,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             show_choice(hwnd);
             modal::arm(hwnd);
             widgets::dress(hwnd);
+            // Over its window and no larger than the screen, whatever the template came to.
+            dialog::centre(hwnd);
+            // Again: the list lost its border above, and a column short of its width leaves
+            // lines at the ends of the rows.
+            layout(hwnd);
             0 // focus was set above
         }
         WM_SIZE => {

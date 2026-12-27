@@ -745,7 +745,8 @@ unsafe extern "system" fn date_box(
         if msg == WM_NCDESTROY {
             RemoveWindowSubclass(window, Some(date_box), id);
         }
-        if !look.dark || look.contrast {
+        // In a contrast theme Windows draws it as it is.
+        if look.contrast {
             return DefSubclassProc(window, msg, wp, lp);
         }
         match msg {
@@ -777,7 +778,8 @@ unsafe extern "system" fn date_box(
                     DefSubclassProc(window, WM_PAINT, memory as WPARAM, 0);
                     GdiFlush();
                     let pixels = std::slice::from_raw_parts_mut(bits.cast::<u32>(), (w * h) as usize);
-                    for pixel in pixels {
+                    // In the light it keeps its own colours.
+                    for pixel in pixels.iter_mut().filter(|_| look.dark) {
                         let c = *pixel;
                         let bright = ((c >> 16 & 0xFF) * 3 + (c >> 8 & 0xFF) * 6 + (c & 0xFF)) / 10;
                         let mix = |shift: u32| {
@@ -786,6 +788,7 @@ unsafe extern "system" fn date_box(
                         };
                         *pixel = mix(16) | mix(8) | mix(0);
                     }
+                    frame_date(window, memory, &r);
                     BitBlt(dc, 0, 0, w, h, memory, 0, 0, SRCCOPY);
                     SelectObject(memory, old);
                     DeleteObject(bitmap as HGDIOBJ);
@@ -807,6 +810,8 @@ unsafe extern "system" fn date_box(
                         | WM_LBUTTONUP
                         | WM_MOUSEMOVE
                         | WM_MOUSELEAVE
+                        | WM_ENABLE
+                        | DTM_SETSYSTEMTIME
                 ) {
                     InvalidateRect(window, null(), 0);
                 }
@@ -814,6 +819,155 @@ unsafe extern "system" fn date_box(
             }
         }
     }
+}
+
+/// Make the picture of the date box look like the other boxes of the form, on its card: a
+/// rounded frame with the focus ring, and the sign of a drop-down list over Windows' button.
+/// The text is ours too unless a part of it is being typed.
+///
+/// # Safety
+/// `window` is a date and time picker of this thread and `dc` holds its picture, of size `r`.
+unsafe fn frame_date(window: HWND, dc: HDC, r: &RECT) {
+    let look = look();
+    let behind = super::widgets::card_color(&look);
+    let mut info = DATETIMEPICKERINFO {
+        cbSize: size_of::<DATETIMEPICKERINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: per the contract; the structure says its size.
+    let (on, focus) = unsafe {
+        SendMessageW(window, DTM_GETDATETIMEPICKERINFO, 0, (&raw mut info) as isize);
+        (IsWindowEnabled(window) != 0, GetFocus() == window)
+    };
+    let button = info.rcButton;
+    let width = if button.right > button.left {
+        button.right - button.left
+    } else {
+        px(24)
+    };
+    let thin = px(1).max(1);
+    let area = if on { look.field } else { behind };
+    let words_color = if on { look.text } else { look.disabled };
+    let sign = rect(r.right - width - thin, r.top, width, r.bottom - r.top);
+    // Over Windows' own picture of the button.
+    fill(dc, &sign, area);
+    // Windows cuts digits beside the dashes. Its parts are needed only while one of them is
+    // typed into; else the whole text is drawn here.
+    if !on || !focus {
+        fill(
+            dc,
+            &rect(r.left, r.top, sign.left - r.left, r.bottom - r.top),
+            area,
+        );
+        let words = RECT {
+            left: r.left + px(2),
+            right: sign.left,
+            ..*r
+        };
+        draw::units(
+            dc,
+            &text_of(window),
+            &words,
+            Face::Body,
+            words_color,
+            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+        );
+    }
+    let ink = if on { look.quiet } else { look.disabled };
+    draw::icon(dc, '\u{E70D}', &sign, Face::SmallIcon, ink);
+    // Square corners and whatever edge Windows drew give way to the card.
+    let ring = if focus { px(2).max(2) } else { thin };
+    for edge in [
+        rect(r.left, r.top, r.right - r.left, ring),
+        rect(r.left, r.bottom - ring, r.right - r.left, ring),
+        rect(r.left, r.top, ring, r.bottom - r.top),
+        rect(r.right - ring, r.top, ring, r.bottom - r.top),
+    ] {
+        fill(dc, &edge, area);
+    }
+    let corner = px(3);
+    for (x, y) in [
+        (r.left, r.top),
+        (r.right - corner, r.top),
+        (r.left, r.bottom - corner),
+        (r.right - corner, r.bottom - corner),
+    ] {
+        fill(dc, &rect(x, y, corner, corner), behind);
+    }
+    // The ground again inside the corners, then the line round it.
+    let line = if focus {
+        (look.accent, px(2).max(1))
+    } else {
+        (look.field_line, thin)
+    };
+    round(dc, r, px(5), None, Some(line));
+}
+
+// ------------------------------------------------------------------ text that scrolls
+
+/// Give a box of several lines its scroll bar only while the text does not fit.
+pub fn scroll_when_needed(edit: HWND) {
+    // SAFETY: an edit control of this thread; the subclass removes itself with it.
+    unsafe { SetWindowSubclass(edit, Some(scrolling), 3, 0) };
+    fit_bar(edit);
+}
+
+thread_local! { static FITTING: Cell<bool> = const { Cell::new(false) }; }
+
+fn fit_bar(edit: HWND) {
+    // Showing and hiding the bar sends the messages that lead here.
+    if FITTING.replace(true) {
+        return;
+    }
+    let mut room = RECT::default();
+    // SAFETY: messages to an edit control of this thread; the rectangle outlives the call.
+    unsafe {
+        SendMessageW(edit, EM_GETRECT, 0, (&raw mut room) as isize);
+        let lines = SendMessageW(edit, EM_GETLINECOUNT, 0, 0);
+        let fit = (room.bottom - room.top) / line_height(Face::Body).max(1);
+        let need = lines > fit.max(1) as isize;
+        ShowScrollBar(edit, SB_VERT, i32::from(need));
+        if !need {
+            // Back to the first line.
+            SendMessageW(edit, EM_LINESCROLL, 0, -lines);
+        }
+    }
+    FITTING.set(false);
+}
+
+unsafe extern "system" fn scrolling(
+    window: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    id: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: the arguments of this very call.
+    let result = unsafe {
+        if msg == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(scrolling), id);
+        }
+        DefSubclassProc(window, msg, wp, lp)
+    };
+    if matches!(
+        msg,
+        WM_SIZE
+            | WM_SETTEXT
+            | WM_CHAR
+            | WM_KEYDOWN
+            | WM_PASTE
+            | WM_CUT
+            | WM_CLEAR
+            | WM_UNDO
+            | EM_UNDO
+            | EM_REPLACESEL
+            | WM_SHOWWINDOW
+            | WM_PAINT
+    ) {
+        fit_bar(window);
+    }
+    result
 }
 
 // ------------------------------------------------------------------ buttons
@@ -840,6 +994,7 @@ const LEFT: usize = 1 << 10;
 const ON_CHROME: usize = 1 << 11;
 const BOXED: usize = 1 << 12;
 const ON_FIELD: usize = 1 << 13;
+const SHORT: usize = 1 << 14;
 
 /// Give a button its look. `content` says that it stands on the lighter ground.
 pub fn style_button(button: HWND, kind: Kind, glyph: Option<char>, content: bool) {
@@ -848,6 +1003,11 @@ pub fn style_button(button: HWND, kind: Kind, glyph: Option<char>, content: bool
         button,
         kind as usize | if content { ON_CONTENT } else { 0 } | glyph << 16,
     );
+}
+
+/// The button shows its text up to the comma; the rest is only its name for screen readers.
+pub fn short_face(button: HWND) {
+    set_data(button, data(button) | SHORT);
 }
 
 /// The button stands inside a text box.
@@ -891,6 +1051,17 @@ fn text_of(window: HWND) -> Vec<u16> {
     }
 }
 
+/// The words a button shows: all of its text, or only up to the comma.
+fn face_text(button: HWND) -> Vec<u16> {
+    let mut text = text_of(button);
+    if data(button) & SHORT != 0
+        && let Some(end) = text.iter().position(|c| *c == u16::from(b','))
+    {
+        text.truncate(end);
+    }
+    text
+}
+
 /// The width a button needs for what it shows.
 #[cfg(test)]
 pub fn button_width(button: HWND) -> i32 {
@@ -903,7 +1074,7 @@ pub fn button_width(button: HWND) -> i32 {
     if kind == Kind::Sign {
         return px(32);
     }
-    let text = draw::measure(&text_of(button), Face::Body, None, 0).cx;
+    let text = draw::measure(&face_text(button), Face::Body, None, 0).cx;
     let sign = if data(button) >> 16 != 0 { px(16 + 8) } else { 0 };
     text + sign + px(if kind == Kind::Quiet { 16 } else { 24 })
 }
@@ -935,7 +1106,7 @@ fn draw_button(item: &NMCUSTOMDRAW, ground: u32) {
     let buffer = Buffer::new(item.hdc, &r);
     let dc = buffer.dc;
     fill(dc, &r, ground);
-    let text = text_of(button);
+    let text = face_text(button);
     let of_type = (style & BS_TYPEMASK as u32) as i32;
     if matches!(
         of_type,
@@ -1294,7 +1465,7 @@ pub fn ground_of(child: HWND) -> u32 {
     }
 }
 
-fn parent_ground(parent: HWND) -> u32 {
+pub fn parent_ground(parent: HWND) -> u32 {
     // Our windows have a class of their own; dialogs are on the lighter ground.
     if is(parent, "#32770") {
         look().content
@@ -1393,7 +1564,7 @@ pub fn dress_children(parent: HWND) {
 // ------------------------------------------------------------------ dialogs
 
 /// Take the border of Windows off a control: the dialog draws a frame around it.
-fn without_border(control: HWND) {
+pub fn without_border(control: HWND) {
     // SAFETY: a control of this thread.
     unsafe {
         let style = GetWindowLongPtrW(control, GWL_STYLE) & !(WS_BORDER as isize);
