@@ -16,7 +16,7 @@ use super::{
     browser_ui::{self, Next, Snap},
     clipboard::{self, Clipboard},
     control::{Control, Quiet, wide},
-    cost, dbsettings, details, dialog, draw, edition, fields, genbox, groups, hello, history, hwkey,
+    cost, dbsettings, details, dialog, draw, edition, fields, genbox, groups, hello, history, hwkey, iconbox,
     instances,
     listing::{self, Place, Sort},
     localtime::{self, DateBox, Minute},
@@ -28,6 +28,7 @@ use super::{
     settings,
     theme::{self, Face, px},
     watch::Watch,
+    widgets,
 };
 use kpz_ffi::{
     AttachmentInfo, EntryDetail, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary,
@@ -156,6 +157,8 @@ const EYE: usize = 176;
 const EYE_FORM: usize = 177;
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
+/// The button beside the title that shows and changes the icon.
+const ENTRY_ICON: usize = 178;
 /// The groups follow the ready-made lists on the left, the tags follow the groups.
 const FIRST_GROUP: usize = listing::LISTS.len();
 /// The statuses after an undo and a redo.
@@ -304,8 +307,10 @@ unsafe extern "system" fn guarded(
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // SAFETY: the arguments of this very message.
-    if let Some(done) = unsafe { theme::message(hwnd, msg, wp, lp) } {
+    // SAFETY: the arguments of this very message, for both.
+    if let Some(done) =
+        unsafe { widgets::message(hwnd, msg, wp, lp).or_else(|| theme::message(hwnd, msg, wp, lp)) }
+    {
         return done;
     }
     match msg {
@@ -425,6 +430,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | BACK
                         | EYE
                         | EYE_FORM
+                        | ENTRY_ICON
                         | UNDO
                         | REDO
                         | SORT..=SORT_REVERSED
@@ -636,6 +642,10 @@ struct Window {
     cf_edit: Control,
     cf_remove: Control,
     cf_protect: Control,
+    icon_button: Control,
+    /// The icon the form shows, and the one the entry had.
+    entry_icon: iconbox::Choice,
+    stored_icon: iconbox::Choice,
     recent_label: Control,
     recent: Control,
     recent_clear: Control,
@@ -1039,6 +1049,8 @@ impl Window {
                 s.set_remember_recent(next.remember_recent);
                 s.set_at_start(next.at_start);
                 s.windows_hello = next.windows_hello;
+                s.backups = next.backups;
+                s.search_hidden = next.search_hidden;
             });
             record_open_databases();
             if now.windows_hello && !next.windows_hello {
@@ -1057,6 +1069,9 @@ impl Window {
             self.refresh_hello();
             self.fill_recent();
             self.layout();
+            if now.search_hidden != next.search_hidden && self.vault.is_some() && self.editing.is_none() {
+                self.refresh();
+            }
             self.status.set(match result {
                 Ok(()) => "Settings saved.",
                 Err(message) => message,
@@ -2064,11 +2079,9 @@ impl Window {
             self.status.set("Cannot read the search text.");
             return;
         };
-        match session::search(
-            v,
-            query.to_string(),
-            place.options(unix_now(), searching, &self.folders),
-        ) {
+        let mut options = place.options(unix_now(), searching, &self.folders);
+        options.include_protected = searching && settings::current().search_hidden;
+        match session::search(v, query.to_string(), options) {
             Ok(mut rows) => {
                 if place == Place::Favorites && !searching {
                     rows.retain(|r| !r.in_recycle_bin && fields::is_favorite(&r.tags));
@@ -3172,7 +3185,9 @@ impl Window {
 
     fn show_health(&mut self, report: &HealthReport, at: usize) {
         let writable = self.backups.is_some() && !self.path.as_deref().is_some_and(saving::read_only);
-        let answer = health::show(self.root, report, at, writable);
+        let pictures = self.vault.clone();
+        let picture = move |id: &str| pictures.as_ref()?.custom_icon(id.to_owned()).ok();
+        let answer = health::show(self.root, report, at, writable, &picture);
         self.count_input();
         self.status.set(&health::checked_text(report.checked));
         if !self.ready() {
@@ -3307,6 +3322,60 @@ impl Window {
         self.panes.strength.set(level);
         self.strength.set(&text);
         self.strength.redraw();
+    }
+
+    /// The tile beside the title, named for what it shows.
+    fn show_icon(&self) {
+        let choice = &self.entry_icon;
+        let picture = choice
+            .custom
+            .as_deref()
+            .zip(self.vault.as_ref())
+            .and_then(|(id, vault)| vault.custom_icon(id.to_owned()).ok())
+            .and_then(|bytes| draw::Picture::read(&bytes));
+        let name = match choice.custom {
+            Some(_) => "a picture of this database",
+            None => kpz_ffi::desktop::looks::icon_name(choice.standard),
+        };
+        self.icon_button.set(&format!("Icon: {name}. Change"));
+        // A picture that cannot be read shows the key.
+        let glyph = iconbox::icon_glyph(if choice.custom.is_some() {
+            0
+        } else {
+            choice.standard
+        });
+        widgets::icon_tile(self.icon_button.0, glyph, picture);
+    }
+
+    /// Ask for another icon; it is saved with the rest of the form.
+    fn choose_icon(&mut self) {
+        if self.editing.is_none() || self.writing.is_some() {
+            return;
+        }
+        let Some(vault) = &self.vault else { return };
+        let custom = vault
+            .custom_icons()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|icon| iconbox::Custom {
+                picture: vault
+                    .custom_icon(icon.id.clone())
+                    .ok()
+                    .and_then(|bytes| draw::Picture::read(&bytes)),
+                id: icon.id,
+                name: icon.name,
+            })
+            .collect();
+        let chosen = iconbox::choose(self.root, self.entry_icon.clone(), custom);
+        // The dialog ran a nested message loop: the edit may have ended.
+        if self.editing.is_none() {
+            return;
+        }
+        if let Some(chosen) = chosen {
+            self.entry_icon = chosen;
+            self.show_icon();
+        }
+        self.icon_button.focus();
     }
 
     /// Open the generator and put the chosen password in the masked box.
@@ -3801,6 +3870,8 @@ impl Window {
             input.message(EM_SETMODIFY, 0, 0);
         }
         self.editing = None;
+        self.entry_icon = Default::default();
+        self.stored_icon = Default::default();
         self.tags.set("");
         self.tags.message(EM_SETMODIFY, 0, 0);
         self.cf_list.reset();
@@ -3912,6 +3983,12 @@ impl Window {
         }
         self.stored_fields = entry.as_ref().map(|e| e.fields.clone()).unwrap_or_default();
         self.stored_tags = entry.as_ref().map(|e| e.tags.clone()).unwrap_or_default();
+        self.stored_icon = entry.as_ref().map_or_else(Default::default, |e| iconbox::Choice {
+            standard: e.icon_id.unwrap_or(0),
+            custom: e.custom_icon_id.clone(),
+        });
+        self.entry_icon = self.stored_icon.clone();
+        self.show_icon();
         self.custom = fields::Custom::list(&self.stored_fields);
         self.tags
             .set(&fields::tags_text(&fields::shown_tags(&self.stored_tags)));
@@ -3954,6 +4031,7 @@ impl Window {
         changes.extend(fields::tag_edit(&self.stored_tags, &tags)?);
         changes.extend(fields::custom_edits(&self.stored_fields, &self.custom)?);
         changes.extend(self.expiry_edit()?);
+        changes.extend(iconbox::edit(&self.stored_icon, &self.entry_icon));
         // The default user name a new entry starts with is stored with the first real change.
         if !changes.is_empty()
             && matches!(self.editing, Some(Target::New(_)))
@@ -4473,6 +4551,7 @@ impl Window {
                     }
                 }
                 GENERATE => self.generate_password(),
+                ENTRY_ICON => self.choose_icon(),
                 PW_FIELD => self.update_strength(),
                 CF_ADD | CF_EDIT | CF_REMOVE | CF_PROTECT => {
                     if let Err(message) = self.custom_command(id) {
@@ -5793,6 +5872,35 @@ mod tests {
         let mut windows = vec![w];
         assert!(step(&mut windows));
         assert_locked(windows.first().ok_or("window")?);
+        Ok(())
+    }
+
+    #[test]
+    fn native_the_search_looks_in_hidden_fields_only_when_asked() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "hidden.kdbx")?;
+        wait(&mut w)?;
+        let id = w.rows.first().ok_or("fixture entry")?.id.clone();
+        let vault = w.vault.clone().ok_or("unlocked")?;
+        vault.apply(
+            kpz_ffi::Command::EditEntry {
+                entry_id: id,
+                changes: vec![EntryEdit::SetField {
+                    name: "Recovery".into(),
+                    value: kpz_ffi::SecretString::new("qzx-hidden".into()),
+                    protect: Some(true),
+                }],
+            },
+            unix_now(),
+        )?;
+        w.find.set("qzx-hidden");
+        w.refresh();
+        assert!(w.rows.is_empty());
+        let _ = settings::update(|s| s.search_hidden = true);
+        w.refresh();
+        let found = w.rows.len();
+        let _ = settings::update(|s| s.search_hidden = false);
+        assert_eq!(found, 1);
         Ok(())
     }
 
@@ -8044,7 +8152,8 @@ mod tests {
                     // SAFETY: a query with a buffer of the length passed.
                     let n = unsafe { GetClassNameW(*control, class.as_mut_ptr(), 32) };
                     let class = String::from_utf16_lossy(class.get(..n as usize).unwrap_or(&[]));
-                    if !class.eq_ignore_ascii_case("BUTTON") {
+                    // The icon tile shows a picture; its text is only its name.
+                    if !class.eq_ignore_ascii_case("BUTTON") || *control == window.icon_button.0 {
                         continue;
                     }
                     assert!(

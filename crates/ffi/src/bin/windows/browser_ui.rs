@@ -718,7 +718,7 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
         if pairing {
             t.item(
                 0x0081,
-                WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
+                WS_TABSTOP | ES_AUTOHSCROLL as u32,
                 NAME,
                 [7, edit_y, width - 14, 14],
                 "",
@@ -785,6 +785,41 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
     }
 }
 
+/// The question, the box for the name of a pairing, and the buttons with Deny rightmost.
+fn arrange(hwnd: HWND) {
+    use crate::{
+        dialog::{self, MARGIN},
+        draw,
+        theme::{self, Face, Tone, px},
+    };
+    use windows_sys::Win32::Graphics::Gdi::DT_NOPREFIX;
+    // SAFETY: the controls belong to this dialog.
+    unsafe {
+        let text = GetWindow(hwnd, GW_CHILD);
+        theme::style_text(text, Face::Body, Tone::Plain, true);
+        let words = crate::control::Control(text).input().unwrap_or_default();
+        let units: Vec<u16> = words.encode_utf16().collect();
+        let width = px(500);
+        let wide = width - 2 * px(MARGIN);
+        let h = draw::measure(&units, Face::Body, Some(wide), DT_NOPREFIX).cy;
+        let mut y = px(20);
+        MoveWindow(text, px(MARGIN), y, wide, h, 0);
+        y += h + px(12);
+        let name = GetDlgItem(hwnd, i32::from(NAME));
+        if !name.is_null() {
+            theme::place_edit(name, &draw::rect(px(MARGIN), y, wide, px(34)), 0, 0);
+            y += px(34 + 8);
+        }
+        let mut buttons = vec![(GetDlgItem(hwnd, IDCANCEL), px(104))];
+        let lasting = GetDlgItem(hwnd, i32::from(UNTIL_LOCKED));
+        if !lasting.is_null() {
+            buttons.push((lasting, px(150)));
+        }
+        buttons.push((GetDlgItem(hwnd, i32::from(ALLOW)), px(112)));
+        dialog::footer(hwnd, width, y + px(8), &buttons);
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     // SAFETY: after WM_INITDIALOG the user data holds the `Ctx` of the running `present`.
     let ctx = |h: HWND| unsafe { (GetWindowLongPtrW(h, GWLP_USERDATA) as *const Ctx<'_>).as_ref() };
@@ -801,6 +836,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                 }
                 crate::theme::dress(hwnd);
+                crate::widgets::dress(hwnd);
+                arrange(hwnd);
                 SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
                 SetTimer(hwnd, TIMER, 200, None);
                 modal::touch();

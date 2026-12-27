@@ -7,6 +7,7 @@
 //! the app. A file written by a newer version is never overwritten, and keys
 //! this version does not know are kept when it saves.
 use super::listing::Sort;
+use kpz_ffi::desktop::looks::{BACKUPS_DEFAULT, BACKUPS_MAX, BACKUPS_MIN, clamp_backups};
 use serde_json::{Map, Value};
 use std::{
     fs,
@@ -68,6 +69,10 @@ pub struct Settings {
     /// The order of the entry list, and whether it is turned around.
     pub sort: Sort,
     pub sort_reversed: bool,
+    /// How many earlier versions of a database a save keeps.
+    pub backups: u32,
+    /// Whether the search box also looks in protected fields.
+    pub search_hidden: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +92,8 @@ impl Default for Settings {
             hardware_keys: Vec::new(),
             sort: Sort::default(),
             sort_reversed: false,
+            backups: BACKUPS_DEFAULT,
+            search_hidden: false,
         }
     }
 }
@@ -141,6 +148,13 @@ pub fn parse_clipboard(text: &str) -> Result<u32, String> {
                 "Clipboard time must be a whole number of seconds from {CLIPBOARD_MIN} to {CLIPBOARD_MAX}."
             )
         })
+}
+
+/// A typed number of backups, refused outside 1 to 100.
+pub fn parse_backups(text: &str) -> Result<u32, String> {
+    whole(text)
+        .filter(|n| (BACKUPS_MIN..=BACKUPS_MAX).contains(n))
+        .ok_or_else(|| format!("Backups to keep must be a whole number from {BACKUPS_MIN} to {BACKUPS_MAX}."))
 }
 
 fn same_text(a: &str, b: &str) -> bool {
@@ -408,6 +422,13 @@ impl Settings {
         if let Some(b) = map.get("entry_sort_reversed").and_then(Value::as_bool) {
             self.sort_reversed = b;
         }
+        // Anything but a number keeps the default; no number turns backups off.
+        if let Some(n) = map.get("backups_to_keep").and_then(Value::as_u64) {
+            self.backups = clamp_backups(u32::try_from(n).unwrap_or(BACKUPS_MAX));
+        }
+        if let Some(b) = map.get("search_protected_fields").and_then(Value::as_bool) {
+            self.search_hidden = b;
+        }
         if self.remember_recent && map.get("at_start").and_then(Value::as_str) == Some("reopen") {
             self.at_start = AtStart::Reopen;
             if let Some(Value::Array(items)) = map.get("open_databases") {
@@ -477,6 +498,8 @@ impl Settings {
         extra.insert("remember_recent".into(), self.remember_recent.into());
         extra.insert("windows_hello".into(), self.windows_hello.into());
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
+        extra.insert("backups_to_keep".into(), self.backups.into());
+        extra.insert("search_protected_fields".into(), self.search_hidden.into());
         extra.insert("entry_sort".into(), self.sort.key().into());
         extra.insert("entry_sort_reversed".into(), self.sort_reversed.into());
         extra.insert(
@@ -517,7 +540,9 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 12] = [
+const KNOWN: [&str; 14] = [
+    "backups_to_keep",
+    "search_protected_fields",
     "entry_sort",
     "entry_sort_reversed",
     "at_start",
@@ -838,22 +863,30 @@ pub fn update(change: impl FnOnce(&mut Settings)) -> Result<(), &'static str> {
 pub(crate) use dialog::browser_item;
 #[cfg(windows)]
 pub use dialog::edit;
+#[cfg(all(windows, test))]
+pub(crate) use dialog::{PLACES, items};
 
 #[cfg(windows)]
 mod dialog {
-    use super::{AtStart, Settings, parse_clipboard, parse_idle};
+    use super::{AtStart, Settings, parse_backups, parse_clipboard, parse_idle};
     use crate::form::{self, Answers, Item};
     use windows_sys::Win32::Foundation::HWND;
 
     /// Where each setting is among the items of the form.
     const IDLE: usize = 1;
-    const NEVER: usize = 2;
-    const MINIMIZE: usize = 3;
-    const CLEAR: usize = 5;
-    const HELLO: usize = 7;
-    const RECENT: usize = 8;
-    const AT_START: usize = 9;
-    const BROWSER: usize = 11;
+    const NEVER: usize = 3;
+    const MINIMIZE: usize = 5;
+    const CLEAR: usize = 7;
+    const BACKUPS: usize = 10;
+    const HIDDEN: usize = 13;
+    const HELLO: usize = 16;
+    const RECENT: usize = 18;
+    const AT_START: usize = 20;
+    const BROWSER: usize = 22;
+    #[cfg(test)]
+    pub const PLACES: [usize; 10] = [
+        IDLE, NEVER, MINIMIZE, CLEAR, BACKUPS, HIDDEN, HELLO, RECENT, AT_START, BROWSER,
+    ];
 
     /// The Browser support switch; in the Store edition a greyed-out line that says why.
     pub(crate) fn browser_item(packaged: bool, initial: bool) -> Item {
@@ -861,8 +894,7 @@ mod dialog {
             Item::Unavailable(crate::edition::BROWSER_UNAVAILABLE.into())
         } else {
             Item::Check {
-                label: "Browser support (lets the KeePassXC-Browser extension use the open database; see Menu > Browser integration)"
-                    .into(),
+                label: "Browser support".into(),
                 initial,
             }
         }
@@ -888,11 +920,72 @@ mod dialog {
         }
     }
 
+    /// The settings in cards, one for each heading. The places above count in this list.
+    pub fn items(now: &Settings, note: &str) -> Vec<Item> {
+        vec![
+            Item::Heading("Locking"),
+            Item::Number {
+                label: "Lock after this long without input".into(),
+                initial: now.idle_minutes.unwrap_or(super::IDLE_DEFAULT).to_string(),
+                unit: "minutes",
+            },
+            Item::Hint("1 to 720 minutes."),
+            Item::Check {
+                label: "Never lock because of inactivity".into(),
+                initial: now.idle_minutes.is_none(),
+            },
+            Item::Hint("Not recommended."),
+            Item::Check {
+                label: "Lock when the window is minimized".into(),
+                initial: now.lock_on_minimize,
+            },
+            Item::Heading("Copied values"),
+            Item::Number {
+                label: "Clear a copied value after".into(),
+                initial: now.clipboard_seconds.to_string(),
+                unit: "seconds",
+            },
+            Item::Hint("5 to 600 seconds."),
+            Item::Heading("Saving"),
+            Item::Number {
+                label: "Backups to keep".into(),
+                initial: now.backups.to_string(),
+                unit: "",
+            },
+            Item::Hint("Each save keeps the file as it was before, still encrypted. 1 to 100."),
+            Item::Heading("Search"),
+            Item::Check {
+                label: "Search also looks in hidden fields".into(),
+                initial: now.search_hidden,
+            },
+            Item::Hint("Finds text in protected values too. The list never shows them."),
+            Item::Heading("Opening"),
+            Item::Check {
+                label: "Unlock with Windows Hello after a password unlock".into(),
+                initial: now.windows_hello,
+            },
+            Item::Hint("Kept on this PC for 7 days."),
+            Item::Check {
+                label: "Remember recent database files".into(),
+                initial: now.remember_recent,
+            },
+            Item::Hint("Their locations are kept in settings.json."),
+            at_start_item(now),
+            Item::Heading("Browser"),
+            browser_item(crate::edition::packaged(), now.browser_support),
+            Item::Hint(
+                "Lets the KeePassXC-Browser extension use the open database. See Menu > Browser integration.",
+            ),
+            Item::Note(note.into()),
+        ]
+    }
+
     fn check(a: &Answers) -> Result<(), String> {
         if !a.check(NEVER) {
             parse_idle(a.text(IDLE))?;
         }
-        parse_clipboard(a.text(CLEAR)).map(|_| ())
+        parse_clipboard(a.text(CLEAR))?;
+        parse_backups(a.text(BACKUPS)).map(|_| ())
     }
 
     /// The Settings form. `Some` is the new values (the recent list is kept
@@ -908,40 +1001,7 @@ mod dialog {
             "Settings apply to every open window. Windows locking, disconnecting or going to sleep \
              always locks every database."
         };
-        let items = vec![
-            Item::Heading("Locking"),
-            Item::Number {
-                label: "Lock after this many minutes without input (1 to 720)".into(),
-                initial: now.idle_minutes.unwrap_or(super::IDLE_DEFAULT).to_string(),
-            },
-            Item::Check {
-                label: "Never lock because of inactivity (not recommended)".into(),
-                initial: now.idle_minutes.is_none(),
-            },
-            Item::Check {
-                label: "Lock when the window is minimized".into(),
-                initial: now.lock_on_minimize,
-            },
-            Item::Heading("Copied values"),
-            Item::Number {
-                label: "Clear a copied value after this many seconds (5 to 600)".into(),
-                initial: now.clipboard_seconds.to_string(),
-            },
-            Item::Heading("Opening"),
-            Item::Check {
-                label: "Unlock with Windows Hello after a password unlock (kept on this PC for 7 days)"
-                    .into(),
-                initial: now.windows_hello,
-            },
-            Item::Check {
-                label: "Remember recent database files (their locations are kept in settings.json)".into(),
-                initial: now.remember_recent,
-            },
-            at_start_item(now),
-            Item::Heading("Browser"),
-            browser_item(crate::edition::packaged(), now.browser_support),
-            Item::Note(note.into()),
-        ];
+        let items = items(now, note);
         let answers = form::run(owner, "Settings", items, "Save", check)?;
         let mut next = now.clone();
         next.idle_minutes = if answers.check(NEVER) {
@@ -950,6 +1010,8 @@ mod dialog {
             parse_idle(answers.text(IDLE)).ok()
         };
         next.clipboard_seconds = parse_clipboard(answers.text(CLEAR)).ok()?;
+        next.backups = parse_backups(answers.text(BACKUPS)).ok()?;
+        next.search_hidden = answers.check(HIDDEN);
         next.lock_on_minimize = answers.check(MINIMIZE);
         next.set_remember_recent(answers.check(RECENT));
         next.browser_support = !crate::edition::packaged() && answers.check(BROWSER);
@@ -1262,6 +1324,55 @@ mod tests {
         let mut s = Settings::default();
         s.set_at_start(AtStart::Reopen);
         s
+    }
+
+    #[test]
+    fn backups_and_hidden_search_default_and_load_old_files() -> Test {
+        let d = dir()?;
+        let path = d.0.join("settings.json");
+        fs::write(&path, br#"{"version":1,"clipboard_clear_seconds":40}"#)?;
+        let s = Store::load(path.clone()).settings;
+        assert_eq!(s.backups, 10);
+        assert!(!s.search_hidden);
+        // Nothing in the file turns backups off.
+        for (text, want) in [
+            ("0", 1),
+            ("7", 7),
+            ("5000", 100),
+            ("99999999999", 100),
+            ("-3", 10),
+            ("2.5", 10),
+            (r#""0""#, 10),
+            ("null", 10),
+        ] {
+            fs::write(&path, format!(r#"{{"version":1,"backups_to_keep":{text}}}"#))?;
+            assert_eq!(Store::load(path.clone()).settings.backups, want, "{text}");
+        }
+        let mut store = Store::load(path.clone());
+        store.settings.backups = 3;
+        store.settings.search_hidden = true;
+        store.save()?;
+        let back = Store::load(path).settings;
+        assert_eq!((back.backups, back.search_hidden), (3, true));
+        assert!(parse_backups("0").is_err() && parse_backups("101").is_err() && parse_backups("").is_err());
+        assert_eq!(parse_backups("100"), Ok(100));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_place_of_the_form_holds_its_setting() {
+        use crate::form::Item;
+        let items = super::items(&Settings::default(), "note");
+        for (n, place) in super::PLACES.iter().enumerate() {
+            let found = items.get(*place);
+            let fits = match n {
+                0 | 3 | 4 => matches!(found, Some(Item::Number { .. })),
+                8 => matches!(found, Some(Item::Combo { .. })),
+                _ => matches!(found, Some(Item::Check { .. })),
+            };
+            assert!(fits, "setting {n}");
+        }
     }
 
     #[test]

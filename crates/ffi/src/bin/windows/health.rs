@@ -3,18 +3,23 @@
 //! the UI thread opens the dialog, and its procedure reads thread-local state, as `ui.rs`
 //! requires.
 use super::{
-    dialog::{Template, wide},
+    dialog::{self, Template, wide},
+    draw::{self, Buffer, Mark, Picture, round},
+    iconbox::icon_glyph,
     modal,
+    theme::{Face, look, px},
+    widgets,
 };
-use kpz_ffi::HealthReport;
 pub use kpz_ffi::desktop::health::*;
+use kpz_ffi::{EntrySummary, HealthReport, PasswordExpiry};
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     ptr::null_mut,
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::InvalidateRect,
+    Graphics::Gdi::{DT_END_ELLIPSIS, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, InvalidateRect},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::*,
@@ -28,6 +33,8 @@ const NOTE: u16 = 1601;
 const LABEL: u16 = 1602;
 const LIST: u16 = 1603;
 const CHECK: u16 = 1604;
+/// Height of one line of the list, in 96ths of an inch.
+const ROW: i32 = 52;
 /// The dialog in dialog units when it opens, which is also its smallest size.
 const SIZE: [i16; 2] = [400, 250];
 /// What the user chose in the dialog.
@@ -42,7 +49,40 @@ pub enum Answer {
     },
 }
 
+/// The tile of one line.
+struct Tile {
+    title: String,
+    icon: Option<u32>,
+    picture: Option<Picture>,
+}
+
+/// The sections of the list, in the order of [`rows`], each with how many lines it has.
+fn sections(report: &HealthReport) -> Vec<(&'static str, usize)> {
+    let items = &report.items;
+    let count = |expiry| items.iter().filter(|i| i.expiry == Some(expiry)).count();
+    [
+        (
+            "Reused passwords",
+            items.iter().filter(|i| i.reuse_group.is_some()).count(),
+        ),
+        (
+            "Weak passwords",
+            items.iter().filter(|i| i.weak.is_some()).count(),
+        ),
+        ("Expired", count(PasswordExpiry::Expired)),
+        ("Expires soon", count(PasswordExpiry::Soon)),
+        ("Not checked", report.excluded.len()),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n > 0)
+    .collect()
+}
+
 struct State {
+    /// The heading of each section and its length.
+    sections: Vec<(&'static str, usize)>,
+    /// One per row.
+    tiles: Vec<Tile>,
     rows: Vec<Row>,
     note: String,
     /// The line to start on.
@@ -80,7 +120,7 @@ fn selected(dialog: HWND) -> Option<usize> {
 
 fn fill(dialog: HWND, state: &State) {
     let list = control(dialog, LIST);
-    let style = LVS_EX_FULLROWSELECT as usize;
+    let style = (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as usize;
     message(list, LVM_SETEXTENDEDLISTVIEWSTYLE, style, style as isize);
     for (i, name) in ["Title", "Username", "Problem"].into_iter().enumerate() {
         let mut text = wide(name);
@@ -93,16 +133,35 @@ fn fill(dialog: HWND, state: &State) {
         };
         message(list, LVM_INSERTCOLUMNW, i, &raw const column as isize);
     }
+    // An empty picture list gives the lines their height.
+    // SAFETY: an image list that the list view owns and destroys.
+    let tall = unsafe { ImageList_Create(1, px(ROW), ILC_COLOR32, 0, 1) };
+    message(list, LVM_SETIMAGELIST, LVSIL_SMALL as usize, tall as isize);
     message(list, WM_SETREDRAW, 0, 0);
+    message(list, LVM_ENABLEGROUPVIEW, 1, 0);
+    let mut group = Vec::new();
+    for (n, (name, count)) in state.sections.iter().enumerate() {
+        let mut text = wide(&format!("{name} ({count})"));
+        let header = LVGROUP {
+            cbSize: size_of::<LVGROUP>() as u32,
+            mask: LVGF_HEADER | LVGF_GROUPID,
+            pszHeader: text.as_mut_ptr(),
+            iGroupId: n as i32,
+            ..Default::default()
+        };
+        message(list, LVM_INSERTGROUP, usize::MAX, &raw const header as isize);
+        group.extend(std::iter::repeat_n(n as i32, *count));
+    }
     message(list, LVM_SETITEMCOUNT, state.rows.len(), 0);
     for (i, row) in state.rows.iter().enumerate() {
         for (column, text) in [&row.title, &row.user, &row.problem].into_iter().enumerate() {
             let mut text = wide(text);
             let item = LVITEMW {
-                mask: LVIF_TEXT,
+                mask: LVIF_TEXT | LVIF_GROUPID,
                 iItem: i as i32,
                 iSubItem: column as i32,
                 pszText: text.as_mut_ptr(),
+                iGroupId: group.get(i).copied().unwrap_or(0),
                 ..Default::default()
             };
             message(
@@ -118,6 +177,129 @@ fn fill(dialog: HWND, state: &State) {
         }
     }
     message(list, WM_SETREDRAW, 1, 0);
+}
+
+/// One line: the tile of the entry, its title and user name, and the problem.
+fn draw_row(item: &NMLVCUSTOMDRAW) {
+    let list = item.nmcd.hdr.hwndFrom;
+    let index = item.nmcd.dwItemSpec;
+    let mut r = RECT {
+        left: LVIR_BOUNDS as i32,
+        ..Default::default()
+    };
+    if message(list, LVM_GETITEMRECT, index, (&raw mut r) as isize) == 0 {
+        return;
+    }
+    let look = look();
+    let chosen = message(list, LVM_GETITEMSTATE, index, LVIS_SELECTED as isize) != 0;
+    let buffer = Buffer::new(item.nmcd.hdc, &r);
+    let dc = buffer.dc;
+    draw::fill(dc, &r, look.field);
+    let back = draw::inset(&r, px(4), px(2));
+    if chosen {
+        round(dc, &back, px(6), Some(look.chosen), None);
+    } else if item.nmcd.uItemState & CDIS_HOT != 0 {
+        round(dc, &back, px(6), Some(look.hover), None);
+    }
+    let (ink, quiet) = if chosen {
+        (look.on_chosen, look.on_chosen)
+    } else {
+        (look.text, look.quiet)
+    };
+    STATE.with_borrow(|state| {
+        let Some(s) = state else { return };
+        let (Some(row), Some(tile)) = (s.rows.get(index), s.tiles.get(index)) else {
+            return;
+        };
+        let side = px(32);
+        let square = draw::rect(back.left + px(10), (r.top + r.bottom - side) / 2, side, side);
+        let mark = match &tile.picture {
+            Some(picture) => Mark::Picture(picture),
+            None => match tile.icon.filter(|id| *id != 0) {
+                Some(id) => Mark::Glyph(icon_glyph(id)),
+                None => Mark::Letter,
+            },
+        };
+        draw::tile(dc, &square, &tile.title, &mark, look.dark);
+        let left = square.right + px(12);
+        let middle = left + (back.right - left) * 45 / 100;
+        let half = (r.bottom - r.top) / 2;
+        let line = |top: i32, to: i32| RECT {
+            left,
+            top,
+            right: to,
+            bottom: top + px(20),
+        };
+        let alone = row.user.is_empty();
+        let top = r.top + half - px(if alone { 10 } else { 20 });
+        draw::line(dc, &row.title, &line(top, middle - px(8)), Face::Strong, ink, 0);
+        if !alone {
+            draw::line(
+                dc,
+                &row.user,
+                &line(top + px(20), middle - px(8)),
+                Face::Small,
+                quiet,
+                0,
+            );
+        }
+        let problem = RECT {
+            left: middle,
+            top: r.top,
+            right: back.right - px(12),
+            bottom: r.bottom,
+        };
+        let text: Vec<u16> = row.problem.encode_utf16().collect();
+        draw::units(
+            dc,
+            &text,
+            &problem,
+            Face::Small,
+            quiet,
+            DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS | DT_NOPREFIX,
+        );
+    });
+}
+
+/// The heading of one section.
+fn draw_heading(item: &NMLVCUSTOMDRAW) {
+    let look = look();
+    let list = item.nmcd.hdr.hwndFrom;
+    let mut r = RECT {
+        top: LVGGR_HEADER as i32,
+        ..Default::default()
+    };
+    if message(
+        list,
+        LVM_GETGROUPRECT,
+        item.nmcd.dwItemSpec,
+        (&raw mut r) as isize,
+    ) == 0
+    {
+        return;
+    }
+    // A little more than the heading: Windows leaves marks under it.
+    r.bottom += px(4);
+    let buffer = Buffer::new(item.nmcd.hdc, &r);
+    let dc = buffer.dc;
+    draw::fill(dc, &r, look.field);
+    let name = STATE.with_borrow(|state| {
+        let s = state.as_ref()?;
+        let (name, count) = s.sections.get(item.nmcd.dwItemSpec)?;
+        Some(format!("{name} ({count})"))
+    });
+    let words = RECT {
+        left: r.left + px(14),
+        ..r
+    };
+    draw::line(
+        dc,
+        &name.unwrap_or_default(),
+        &words,
+        Face::SmallStrong,
+        look.quiet,
+        0,
+    );
 }
 
 fn select(dialog: HWND, at: usize) {
@@ -136,47 +318,59 @@ fn select(dialog: HWND, at: usize) {
 fn layout(dialog: HWND) {
     // SAFETY: plain queries and moves of this dialog's own controls.
     unsafe {
-        let (mut client, mut unit) = (
-            RECT::default(),
-            RECT {
-                left: 7,
-                top: 14,
-                right: 70,
-                bottom: 100,
-            },
-        );
+        let mut client = RECT::default();
         GetClientRect(dialog, &mut client);
-        MapDialogRect(dialog, &mut unit);
-        let (gap, button, wide_button) = (unit.left, unit.top, unit.bottom * 13 / 10);
-        let row = unit.top * 5 / 7; // one line of text
+        let gap = px(dialog::MARGIN);
+        let line = super::theme::line_height(Face::Body);
+        let (button, height) = (px(112), px(34));
         let width = client.right - 2 * gap;
         let place = |id: u16, x: i32, y: i32, w: i32, h: i32| {
             MoveWindow(control(dialog, id), x, y, w.max(0), h.max(0), 1);
         };
-        place(NOTE, gap, gap, width, 2 * row);
-        place(LABEL, gap, gap + 2 * row + gap / 2, width, row);
-        let top = gap + 3 * row + gap;
-        let bottom = client.bottom - gap - button;
-        place(LIST, gap, top, width, bottom - gap - top);
-        place(IDOK as u16, gap, bottom, unit.right, button);
-        place(CHECK, gap + unit.right + gap, bottom, wide_button, button);
+        place(NOTE, gap, px(16), width, 2 * line);
+        place(LABEL, gap, px(16) + 2 * line + px(10), width, line);
+        let top = px(16) + 3 * line + px(16);
+        let bottom = client.bottom - px(20) - height;
+        place(
+            LIST,
+            gap + px(4),
+            top + px(4),
+            width - px(8),
+            bottom - px(16) - top - px(8),
+        );
+        place(CHECK, gap, bottom, px(230), height);
+        place(
+            IDOK as u16,
+            client.right - gap - 2 * button - px(8),
+            bottom,
+            button,
+            height,
+        );
         place(
             IDCANCEL as u16,
-            client.right - gap - unit.right,
+            client.right - gap - button,
             bottom,
-            unit.right,
             button,
+            height,
         );
         let list = control(dialog, LIST);
         let mut inner = RECT::default();
         GetClientRect(list, &mut inner);
         // Room for the scroll bar, so that no horizontal one appears.
-        let room = width.min(inner.right.max(0) + GetSystemMetrics(SM_CXVSCROLL))
-            - GetSystemMetrics(SM_CXVSCROLL)
-            - 4;
-        for (i, part) in [30, 25, 45].into_iter().enumerate() {
-            message(list, LVM_SETCOLUMNWIDTH, i, (room * part / 100) as isize);
+        let room = (inner.right.max(0) + GetSystemMetrics(SM_CXVSCROLL)).min(width - px(8))
+            - GetSystemMetrics(SM_CXVSCROLL);
+        // One column is drawn; the others only give a screen reader their words. Columns of
+        // some width would leave their lines between the rows.
+        for (i, width) in [room, 0, 0].into_iter().enumerate() {
+            message(list, LVM_SETCOLUMNWIDTH, i, width as isize);
         }
+        widgets::set_cards(
+            dialog,
+            widgets::Cards {
+                cards: Vec::new(),
+                rules: vec![draw::rect(0, bottom - px(12), client.right, px(1).max(1))],
+            },
+        );
         InvalidateRect(dialog, std::ptr::null(), 1);
     }
 }
@@ -238,6 +432,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             });
             show_choice(hwnd);
             modal::arm(hwnd);
+            widgets::dress(hwnd);
             0 // focus was set above
         }
         WM_SIZE => {
@@ -265,6 +460,24 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 (header.idFrom, header.code)
             };
             if from == usize::from(LIST) {
+                if code == NM_CUSTOMDRAW {
+                    // SAFETY: NM_CUSTOMDRAW of a list view comes with an NMLVCUSTOMDRAW.
+                    let item = unsafe { &*(lp as *const NMLVCUSTOMDRAW) };
+                    let answer = if item.dwItemType == LVCDI_GROUP {
+                        draw_heading(item);
+                        CDRF_SKIPDEFAULT
+                    } else if item.nmcd.dwDrawStage == CDDS_PREPAINT {
+                        CDRF_NOTIFYITEMDRAW
+                    } else if item.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
+                        draw_row(item);
+                        CDRF_SKIPDEFAULT
+                    } else {
+                        CDRF_DODEFAULT
+                    };
+                    // SAFETY: the answer of a notification to a dialog.
+                    unsafe { SetWindowLongPtrW(hwnd, DWLP_MSGRESULT as i32, answer as isize) };
+                    return 1;
+                }
                 if code == LVN_ITEMCHANGED {
                     modal::touch();
                     show_choice(hwnd);
@@ -303,7 +516,7 @@ fn template() -> Template {
         t.item(0x0082, 0, LABEL, [7, 30, w - 14, 10], "Passwords to look at");
         t.item_of(
             "SysListView32",
-            WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+            WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER,
             LIST,
             [7, 42, w - 14, h - 70],
             "",
@@ -321,7 +534,13 @@ fn template() -> Template {
 }
 
 /// Show the report. `at` is the line to start on. `None` when it was closed.
-pub fn show(owner: HWND, report: &HealthReport, at: usize, writable: bool) -> Option<Answer> {
+pub fn show(
+    owner: HWND,
+    report: &HealthReport,
+    at: usize,
+    writable: bool,
+    picture: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Option<Answer> {
     // SAFETY: registers the list class, once per process in effect.
     unsafe {
         InitCommonControlsEx(&INITCOMMONCONTROLSEX {
@@ -329,9 +548,33 @@ pub fn show(owner: HWND, report: &HealthReport, at: usize, writable: bool) -> Op
             dwICC: ICC_LISTVIEW_CLASSES,
         })
     };
+    let entries: HashMap<&str, &EntrySummary> = report
+        .items
+        .iter()
+        .map(|i| &i.entry)
+        .chain(&report.excluded)
+        .map(|e| (e.id.as_str(), e))
+        .collect();
+    let lines = rows(report);
+    let tiles = lines
+        .iter()
+        .map(|row| {
+            let entry = entries.get(row.id.as_str());
+            Tile {
+                title: row.title.clone(),
+                icon: entry.and_then(|e| e.icon_id),
+                picture: entry
+                    .and_then(|e| e.custom_icon_id.as_deref())
+                    .and_then(picture)
+                    .and_then(|bytes| Picture::read(&bytes)),
+            }
+        })
+        .collect();
     STATE.with_borrow_mut(|s| {
         *s = Some(State {
-            rows: rows(report),
+            sections: sections(report),
+            tiles,
+            rows: lines,
             note: note(report),
             at,
             writable,
@@ -437,6 +680,23 @@ pub mod tests {
     }
 
     #[test]
+    fn the_headings_cover_the_lines() {
+        let report = sample();
+        let found = sections(&report);
+        assert_eq!(
+            found,
+            [
+                ("Reused passwords", 4),
+                ("Weak passwords", 1),
+                ("Expired", 1),
+                ("Expires soon", 1),
+                ("Not checked", 2),
+            ]
+        );
+        assert_eq!(found.iter().map(|(_, n)| n).sum::<usize>(), rows(&report).len());
+    }
+
+    #[test]
     fn the_note_says_what_was_checked_and_where() {
         let mut report = sample();
         assert_eq!(
@@ -498,7 +758,7 @@ pub mod tests {
             (0, IDCANCEL as u16, None),
         ] {
             let driver = press(at, button);
-            assert_eq!(show(null_mut(), &report, 0, true), want);
+            assert_eq!(show(null_mut(), &report, 0, true, &|_| None), want);
             assert!(driver.join().unwrap_or(false));
         }
     }
@@ -533,7 +793,7 @@ pub mod tests {
                     && after.bottom - after.top > before.bottom - before.top
             }
         });
-        assert_eq!(show(null_mut(), &sample(), 99, false), None);
+        assert_eq!(show(null_mut(), &sample(), 99, false, &|_| None), None);
         assert!(driver.join().unwrap_or(false));
     }
 
@@ -541,7 +801,7 @@ pub mod tests {
     fn a_lock_closes_the_dialog() {
         let _turn = turn();
         modal::request_lock();
-        assert_eq!(show(null_mut(), &sample(), 0, true), None);
+        assert_eq!(show(null_mut(), &sample(), 0, true, &|_| None), None);
         modal::clear();
     }
 }

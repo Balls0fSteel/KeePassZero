@@ -6,6 +6,7 @@ use crate::{
     control::Control,
     draw,
     theme::{self, Face, Tone, px},
+    widgets,
 };
 use std::{cell::RefCell, ptr::null_mut};
 use windows_sys::Win32::{
@@ -141,6 +142,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                 }
             });
             super::modal::arm(hwnd);
+            widgets::dress(hwnd);
+            arrange_prompt(hwnd);
             0 // focus was set above
         }
         WM_TIMER => {
@@ -226,6 +229,59 @@ fn run(owner: HWND, template: &Template, state: State) -> Option<State> {
     if result == 1 { state } else { None }
 }
 
+/// The label above its box or list, then the buttons.
+fn arrange_prompt(hwnd: HWND) {
+    // SAFETY: the controls belong to this dialog.
+    unsafe {
+        let list = GetDlgItem(hwnd, LIST_ID as i32);
+        let what = if list.is_null() {
+            GetDlgItem(hwnd, EDIT_ID as i32)
+        } else {
+            list
+        };
+        let width = px(440);
+        let label = GetWindow(what, GW_HWNDPREV);
+        theme::style_text(label, Face::Body, Tone::Plain, true);
+        let text = Control(label).input().unwrap_or_default();
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let wide = width - 2 * px(MARGIN);
+        let h = draw::measure(&units, Face::Body, Some(wide), 0).cy;
+        let mut y = px(20);
+        MoveWindow(label, px(MARGIN), y, wide, h, 0);
+        y += h + px(8);
+        if list.is_null() {
+            theme::place_edit(what, &draw::rect(px(MARGIN), y, wide, px(34)), 0, 0);
+            y += px(34);
+        } else {
+            MoveWindow(list, px(MARGIN), y, wide, px(240), 0);
+            y += px(240);
+        }
+        let ok = GetDlgItem(hwnd, IDOK);
+        let cancel = GetDlgItem(hwnd, IDCANCEL);
+        footer(hwnd, width, y + px(20), &[(cancel, px(104)), (ok, px(104))]);
+    }
+}
+
+/// The line above the buttons and the buttons, the rightmost first, then the size of the
+/// dialog. `y` is where the line goes.
+pub fn footer(dialog: HWND, width: i32, y: i32, buttons: &[(HWND, i32)]) {
+    let mut x = width - px(MARGIN);
+    for (button, w) in buttons {
+        x -= w;
+        // SAFETY: a button of this dialog.
+        unsafe { MoveWindow(*button, x, y + px(16), *w, px(34), 0) };
+        x -= px(8);
+    }
+    widgets::set_cards(
+        dialog,
+        widgets::Cards {
+            cards: Vec::new(),
+            rules: vec![draw::rect(0, y, width, px(1).max(1))],
+        },
+    );
+    resize(dialog, width, y + px(16 + 34 + 20));
+}
+
 fn buttons(t: &mut Template, y: i16, width: i16) {
     t.item(
         0x0080,
@@ -258,7 +314,7 @@ fn line(owner: HWND, title: &str, label: &str, initial: &str, masked: bool) -> O
         t.item(0x0082, 0, 0xFFFF, [7, 7, 206, 10], label);
         t.item(
             0x0081,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32 | if masked { ES_PASSWORD as u32 } else { 0 },
+            WS_TABSTOP | ES_AUTOHSCROLL as u32 | if masked { ES_PASSWORD as u32 } else { 0 },
             EDIT_ID,
             [7, 20, 206, 14],
             "",
@@ -399,16 +455,14 @@ unsafe extern "system" fn question(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 let (w, h) = (widest.cx.max(px(260)), widest.cy.max(px(24)));
                 MoveWindow(text.0, left, px(MARGIN), w + px(2), h, 0);
                 let (width, top) = (left + w + px(MARGIN), px(MARGIN) + h + px(24));
-                let mut x = width - px(MARGIN);
-                for id in [IDCANCEL, IDNO, IDOK, IDYES] {
-                    let button = child(id);
-                    if !button.0.is_null() {
-                        x -= px(96);
-                        MoveWindow(button.0, x, top, px(96), px(34), 0);
-                        x -= px(8);
-                    }
-                }
-                resize(hwnd, width, top + px(34) + px(20));
+                widgets::dress(hwnd);
+                let buttons: Vec<(HWND, i32)> = [IDCANCEL, IDNO, IDOK, IDYES]
+                    .into_iter()
+                    .map(|id| child(id).0)
+                    .filter(|b| !b.is_null())
+                    .map(|b| (b, px(96)))
+                    .collect();
+                footer(hwnd, width, top - px(4), &buttons);
                 SetFocus(GetDlgItem(hwnd, q.first));
             }
             0 // focus was set above
