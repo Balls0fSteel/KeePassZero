@@ -51,6 +51,23 @@ for kind in app extension; do
     check_paths "$executable"
     archs=" $(lipo -archs "$executable") "
     [[ "$archs" == *" arm64 "* && "$archs" == *" x86_64 "* ]] || fail "$kind architectures"
+    # The privacy manifest, and none of the system functions Apple lists that it does not name
+    # (boot time, disk space, keyboards). App Store Connect refuses an iPhone build with an
+    # undeclared one. The iPhone app shares most of this code; its own part is not checked here.
+    manifest="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+    plutil -lint -s "$manifest" >/dev/null 2>&1 || fail "$kind privacy manifest"
+    [[ $(plist "$manifest" NSPrivacyTracking) == false ]] || fail "$kind privacy manifest content"
+    for category in UserDefaults FileTimestamp; do
+        plutil -convert xml1 -o - "$manifest" | grep -F "NSPrivacyAccessedAPICategory$category<" >/dev/null ||
+            fail "$kind privacy manifest content"
+    done
+    # Properties are reached by method name, so they are not among the undefined symbols.
+    used=$(nm -arch arm64 -u "$executable" && otool -arch arm64 -v -s __TEXT __objc_methname "$executable") ||
+        fail "$kind system functions"
+    if grep -E '_f?stat(v?fs)$|_f?getattrlist(at)?$|_mach_absolute_time$|NSURLVolume(Total|Available)Capacity|NSFileSystem(Free)?Size$|(^|[^A-Za-z])(systemUptime|activeInputModes)$' \
+        <<<"$used" >/dev/null; then
+        fail "$kind uses a system function the privacy manifest does not name"
+    fi
     codesign -d --entitlements :- "$bundle" >"$scratch/$kind" 2>/dev/null || fail "$kind entitlements"
     [[ $(plist "$scratch/$kind" com.apple.security.app-sandbox) == true ]] || fail "$kind sandbox"
     for capability in network.client network.server; do

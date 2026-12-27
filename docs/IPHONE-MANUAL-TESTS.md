@@ -110,6 +110,11 @@ on your Mac. Never enter real credentials in the test vault.
   Lock while it merges: after the next unlock the top of the list says that nothing was merged.
 - [ ] Show a password that refers to another entry (`{REF:…}`): the real value appears. **Edit** still has the reference.
 
+## Licences
+
+- [ ] **Settings → Licences** shows the KeePassZero licence and the third-party notices. Both scroll smoothly to the end,
+  also with the largest text size, and web links in them open.
+
 ## Moving, earlier versions and database settings
 
 - [ ] Open an entry with an attachment, an expiry date and an icon of its own. The page shows them, and at its end when the entry was

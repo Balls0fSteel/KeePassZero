@@ -40,6 +40,20 @@ final class TourTests: XCTestCase {
             shot("03-settings")
             app.swipeUp()
             shot("03-settings-2")
+            // With large text the last row is several screens down.
+            for _ in 0..<8 where !app.buttons["Licences"].firstMatch.isHittable { app.swipeUp() }
+            if tapIfThere(app.buttons["Licences"].firstMatch) {
+                shot("03-licences")
+                for (page, name) in [("KeePassZero Licence", "03-licence"), ("Third-Party Notices", "03-notices")] {
+                    guard tapIfThere(app.buttons[page].firstMatch) else { continue }
+                    shot(name)
+                    for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+                    shot(name + "-2")
+                    // Not the first match, which is a button of the page behind the sheet.
+                    app.navigationBars[page].buttons.firstMatch.tap()
+                }
+                app.navigationBars["Licences"].buttons.firstMatch.tap()
+            }
             _ = tapIfThere(app.buttons["Done"].firstMatch)
         }
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'Open Database'")).firstMatch.tap()

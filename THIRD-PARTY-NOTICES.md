@@ -61,11 +61,12 @@ Development only (never linked into a release build):
 
 ## Every crate in a shipped artifact
 
-Reconciled for Mac and Windows on 2026-12-19 with `Cargo.lock` using `cargo tree -e normal` (normal edges, no dev or
+Reconciled for Mac and Windows on 2026-12-19, and for the iPhone on 2026-12-27, with `Cargo.lock` using `cargo tree -e normal` (normal edges, no dev or
 build edges) for each shipped artifact and target:
 
 - **Mac library**: `kpz-ffi` as built by `tools/build-xcframework.sh`, for `aarch64-apple-darwin`
-  and `x86_64-apple-darwin`.
+  and `x86_64-apple-darwin`. The iPhone app's library, for `aarch64-apple-ios`, has the same crates in
+  the same versions.
 - **Windows client**: `kpz-ffi --features windows-ui --bin keepasszero-windows`, for
   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 - **Proxy**: `keepasszero-proxy` (package `kpz-browser`), for the same Mac and Windows targets.
@@ -78,8 +79,8 @@ tool are not part of these artifacts.
 
 Where a crate offers a choice of licences, KeePassZero uses it under the first of MIT,
 Apache-2.0, BSD or Zlib that the list offers (the options `0BSD`, `Zlib`, `Unlicense` and
-Apache-2.0 with the LLVM exception are not needed). `unicode-ident`'s Unicode data (compile
-time only) is under Unicode-3.0. Full texts of every licence used are at the end of this
+Apache-2.0 with the LLVM exception are not needed where they are a choice). The Unicode data of
+the Rust standard library and of `unicode-ident` (compile time only) is under Unicode-3.0. Full texts of every licence used are at the end of this
 file. `uniffi*` is MPL-2.0 (D19): unmodified, and its source is
 https://github.com/mozilla/uniffi-rs at the version shown.
 
@@ -196,6 +197,30 @@ https://github.com/mozilla/uniffi-rs at the version shown.
 |---|---|---|---|
 | `windows-link` | 0.2.1 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation (from the crate's published licence) |
 | `windows-sys` | 0.61.2 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation (from the crate's published licence) |
+
+### Linked in: the Rust standard library, every artifact
+
+`cargo tree` does not show the standard library, which every app contains. It is
+[Rust](https://github.com/rust-lang/rust) 1.100.1 (`rust-toolchain.toml`), MIT OR Apache-2.0,
+Copyright (c) The Rust Project Developers. Parts of it have notices of their own, from the
+report that comes with the toolchain (`COPYRIGHT-library.html`) and the crates' licence files.
+The Windows builds do not contain `addr2line`, `gimli` and `object`.
+
+| Part | Version | Licence (as declared) | Copyright |
+|---|---|---|---|
+| Unicode tables in `core` | with Rust | Unicode-3.0 | Copyright © 1991-2024 Unicode, Inc. |
+| `compiler_builtins` | with Rust | MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0) | Copyright (c) 2009-2016 by the contributors listed in CREDITS.TXT (LLVM's compiler-rt, https://github.com/llvm/llvm-project/blob/main/compiler-rt/CREDITS.TXT) |
+| `libm`, inside `compiler_builtins` | with Rust | MIT | Copyright (c) 2018 Jorge Aparicio; Copyright © 2005-2020 Rich Felker, et al. (musl libc); Copyright © 1993,2004 Sun Microsystems; Copyright © 2003-2011 David Schultz; Copyright © 2003-2009 Steven G. Kargl; Copyright © 2003-2009 Bruce D. Evans; Copyright © 2008 Stephen L. Moshier; Copyright © 2017-2018 Arm Limited |
+| Channels (`std::sync::mpmc`) | with Rust | MIT OR Apache-2.0 | Copyright (c) 2019 The Crossbeam Project Developers |
+| `backtrace` | with Rust | MIT OR Apache-2.0 | Copyright (c) 2014 Alex Crichton |
+| `addr2line` | 0.27.1 | Apache-2.0 OR MIT | Copyright (c) 2016-2018 The gimli Developers |
+| `gimli` | 0.34.0 | MIT OR Apache-2.0 | Copyright (c) 2015 The Rust Project Developers |
+| `object` | 0.39.1 | Apache-2.0 OR MIT | Copyright (c) 2015 The Gimli Developers |
+| `hashbrown` | 0.17.1 | MIT OR Apache-2.0 | Copyright (c) 2016 Amanieu d'Antras |
+| `rustc-demangle` | 0.1.28 | MIT/Apache-2.0 | Copyright (c) 2014 Alex Crichton |
+
+It can also bring its own copies of `adler2`, `cfg-if`, `libc`, `memchr` and `miniz_oxide`, under
+the licences and copyright lines given for them in the tables above.
 
 ### Compile time only (procedural macros and code generation helpers)
 
@@ -640,6 +665,24 @@ above. Crates dual-licensed with Apache-2.0 may be used under either licence.
     See the License for the specific language governing permissions and
     limitations under the License.
 
+### LLVM exception to the Apache License 2.0 (`compiler_builtins`)
+
+    ---- LLVM Exceptions to the Apache 2.0 License ----
+
+    As an exception, if, as a result of your compiling your source code, portions
+    of this Software are embedded into an Object form of such source code, you
+    may redistribute such embedded portions in such Object form without complying
+    with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
+
+    In addition, if you combine or link compiled forms of this Software with
+    software that is licensed under the GPLv2 ("Combined Software") and if a
+    court of competent jurisdiction determines that the patent provision (Section
+    3), the indemnity provision (Section 9) or other Section of the License
+    conflicts with the conditions of the GPLv2, you may retroactively and
+    prospectively choose to deem waived or otherwise exclude such Section(s) of
+    the License, but only in their entirety and only with respect to the Combined
+    Software.
+
 ### BSD 3-Clause (`curve25519-dalek` and `subtle`)
 
 `curve25519-dalek` carries two BSD-3-Clause notices (its own and one derived from the Go
@@ -745,7 +788,9 @@ project); `subtle` carries one.
     NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-### Unicode License v3 (`unicode-ident`, compile time only)
+### Unicode License v3 (Rust standard library; `unicode-ident`, compile time only)
+
+The tables in the Rust standard library are Copyright © 1991-2024 Unicode, Inc.; the text is the same.
 
     UNICODE LICENSE V3
 

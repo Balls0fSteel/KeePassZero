@@ -56,8 +56,6 @@ and for other providers.
 - Whether `kpz` ships to users or stays a test tool.
 - User documentation: in the repo's wiki, a site, or in-app help only.
 - Enable private vulnerability reporting on the GitHub repository before the first release.
-- Apple apps: a privacy manifest (`PrivacyInfo.xcprivacy`) with the reasons for the system calls that need one, before an App Store submission.
-- iPhone: ship `LICENSE.md` and `THIRD-PARTY-NOTICES.md` with the app and show them, as the Mac app does.
 
 ## After 1.0
 

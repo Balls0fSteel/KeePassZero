@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-27_172323_1798388603
+Updated: 2026-12-27_173548_1798389348
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -18,8 +18,8 @@ and [release checklist](docs/work/mac-release.md). Before each release, recheck 
 and the [privacy](docs/work/done/release-privacy.md) of all later changes, the tag and the packages.
 
 1. TestFlight 1.0 (12) for Mac and iPhone is in beta testing in the private internal
-   group. Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of
-   initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
+   group. The next build adds the iPhone's licence pages and the privacy manifests.
+   Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill, check that a site accepts a new passkey, and run the
    [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only) with synthetic copies.
 2. Run the signed [M4](docs/work/m4-mac-read.md#hand-checks-for-the-owner),

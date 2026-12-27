@@ -387,6 +387,9 @@ private struct PhoneSettings: View {
                 } footer: {
                     Text("AutoFill and Quick Unlock need this. Turning it off forgets the databases, not the files.")
                 }
+                Section {
+                    NavigationLink("Licences") { LicencePages() }
+                }
             }
             .navigationTitle("Settings")
             .toolbar { Button("Done") { dismiss() } }

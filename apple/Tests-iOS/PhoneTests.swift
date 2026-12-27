@@ -46,6 +46,25 @@ final class PhoneTests: XCTestCase {
         XCTAssertNotNil(app.infoDictionary?["NSCameraUsageDescription"])
     }
 
+    func testLicencesAndPrivacyManifestsAreInTheApp() throws {
+        for section in LicenceTexts.load(resources: Bundle.main.resourceURL) {
+            XCTAssertGreaterThan(section.text.count, 1000, section.title)
+        }
+        let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
+        let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "KeePassZeroAutoFill.appex")))
+        // Apple wants one beside each program that uses the functions it lists.
+        for bundle in [Bundle.main, provider] {
+            let url = bundle.bundleURL.appending(path: "PrivacyInfo.xcprivacy")
+            let manifest = try XCTUnwrap(
+                PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+            XCTAssertEqual(manifest["NSPrivacyTracking"] as? Bool, false)
+            XCTAssertEqual((manifest["NSPrivacyCollectedDataTypes"] as? [Any])?.count, 0)
+            let uses = try XCTUnwrap(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+            XCTAssertEqual(Set(uses.compactMap { $0["NSPrivacyAccessedAPIType"] as? String }),
+                           ["NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPICategoryFileTimestamp"])
+        }
+    }
+
     func testFilesReopenLockAndQuickUnlock() async throws {
         try await exercise { phone, container, store in
             let url = try fixture(fast)

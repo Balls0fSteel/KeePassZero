@@ -181,7 +181,8 @@ the arrows and Command-C work at once.
 | Quick Look an attachment | Space |
 
 Help > Licence and Third-Party Notices opens a window with the licence and the notices of
-the dependencies, read from the two files the app bundle carries.
+the dependencies, read from the two files the app bundle carries. On the iPhone the same texts are under
+Settings > Licences, laid out for a narrow screen.
 
 Command-C copies the password only when no text is selected; otherwise it copies the text. Revealed
 passwords and other protected values cannot be selected as text, so they only reach the

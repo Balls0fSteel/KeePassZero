@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_173548_1798389348 Apple apps: licences on the iPhone, privacy manifests
+
+For the next Apple build; TestFlight 1.0 (12) does not have these. Nothing is pushed or uploaded.
+
+- **iPhone:** Settings > Licences shows KeePassZero's licence and the third-party notices, which the app now carries as the Mac app does. The files are laid
+  out for a narrow screen; a test compares every word with the original.
+- **Privacy manifest:** one `PrivacyInfo.xcprivacy` in the Mac and iPhone apps and in both AutoFill extensions: no tracking, no collected data, and the
+  reasons for settings and for file dates and sizes. `tools/check-mac-bundle.sh` checks it and refuses the other system functions Apple lists; an iPhone test
+  checks it in the built app. iPhone-only code is not searched for such functions, so repeat that search on the archive before an App Store upload.
+- **Notices completed:** the Rust standard library was missing, because `cargo tree` does not show it. It is in every app, with parts that have
+  copyright lines of their own. Earlier packages, Beta 4 included, have the file without them.
+
 ## 2026-12-27_172323_1798388603 Mac and iPhone 1.0 (12) in TestFlight
 
 - Both builds passed Apple's validation and are in internal beta testing. With that, Beta 4 is out everywhere ([record](docs/work/done/beta-4.md)).

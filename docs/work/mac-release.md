@@ -88,6 +88,8 @@ signing metadata, account details and test logs outside Git.
 - [ ] Exclude France when configuring initial storefront availability.
   Revisit the encryption declaration before adding France.
 
+- [ ] Search the iPhone archive for the system functions Apple wants declared, as `tools/check-mac-bundle.sh` does for the
+  Mac app, and compare them with `apple/Config/PrivacyInfo.xcprivacy`.
 - [ ] Freeze version and build number across both targets. Archive with production
   signing and validate in Xcode. Check identifiers, profiles, entitlements,
   supported architectures, app icon and embedded extension. No debug permissions.

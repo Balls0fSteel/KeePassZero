@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AA0000000000000000000106 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000105 /* PrivacyInfo.xcprivacy */; };
+		AA0000000000000000000107 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000105 /* PrivacyInfo.xcprivacy */; };
 		AA0000000000000000000301 /* KPZUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000501 /* KPZUI */; };
 		AA0000000000000000000302 /* KPZPlatform in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000502 /* KPZPlatform */; };
 		AA0000000000000000001301 /* KPZUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000001501 /* KPZUI */; };
@@ -39,6 +41,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		AA0000000000000000000105 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA0000000000000000000101 /* KeePassZero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KeePassZero.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000102 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000103 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
@@ -117,6 +120,7 @@
 			children = (
 				AA0000000000000000000102 /* Base.xcconfig */,
 				AA0000000000000000000103 /* Local.xcconfig.example */,
+				AA0000000000000000000105 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -215,6 +219,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA0000000000000000000106 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -222,6 +227,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA0000000000000000000107 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
