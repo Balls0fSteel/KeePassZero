@@ -3,7 +3,7 @@
 A GitHub prerelease with the source, the portable Windows files and both Android apps, and TestFlight 1.0 (12) for Mac
 and iPhone from the same commit. Steps as for [Beta 3](done/beta-3.md).
 
-**The GitHub prerelease is published. TestFlight and the website are open**; each needs the owner's word.
+**The GitHub prerelease and the website are published. TestFlight is open** and needs the owner's word.
 
 ## Done locally (2026-12-26)
 
@@ -56,5 +56,6 @@ After the packages were built only tests and documents changed.
 3. [x] Tag `fc0cbdc` as `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files. Published 2026-12-27 16:01 UTC.
    All nine anonymous downloads are byte for byte the prepared files. The Android packages have the app IDs and the signing key of Beta 3.
 4. Validate and upload 1.0 (12) for Mac and iPhone, add the testing notes and the internal group.
-5. Refresh the website branch.
+5. [x] Refresh the website branch: `c59c250` is live. All pages match the reviewed text and every GitHub link works. The privacy page now also
+   says that a later iPhone version will offer cloud storage; build 12 does not.
 6. Take the errors of the older betas out of the known problems in `PLAN.md` and move this file to `done/`.

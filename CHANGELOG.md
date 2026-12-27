@@ -2,6 +2,12 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_171527_1798388127 The website offers Beta 4
+
+- Pages commit `c59c250` is live: downloads, start page, support and privacy. Checked the live pages against the reviewed text, and their links.
+- A commit in a worktree of the website branch needs an untracked copy of `tools/privacy-check.sh`, or the commit hook cannot run
+  ([website notes](docs/WEBSITE.md#website-only-publication)).
+
 ## 2026-12-27_170129_1798387289 1.0 Beta 4 published on GitHub
 
 - The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4) has the source, the portable Windows files and both

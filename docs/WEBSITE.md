@@ -60,7 +60,9 @@ In a separate
 `gh-pages` worktree, refresh only the six rendered HTML pages, CSS and three PNGs.
 Keep the existing Jekyll front matter and use `{{ site.github.repository_url }}`
 and `{{ '/' | absolute_url }}` for the public URLs. Keep the donation page under
-`site/donate.html` with permalink `/donate.html`. Leave Jekyll enabled. Review the
+`site/donate.html` with permalink `/donate.html`. Leave Jekyll enabled. The commit hook
+looks for `tools/privacy-check.sh`, which this branch lacks: put an untracked copy there
+for the commit and remove it afterwards. Review the
 rendered diff and every outgoing commit before pushing only `gh-pages`. Check the
 Pages deployment commit and live HTTPS links, including the privacy and support pages.
 
