@@ -12,6 +12,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("new-window", "", ""),
     ("recover", "<Control>r", "Recover a database"),
     ("lock", "<Control>l", "Lock"),
+    ("quit", "<Control>q", "Quit"),
     ("find", "<Control>f", "Search"),
     ("new", "<Control>n", "New entry"),
     ("new-code", "", ""),
@@ -61,12 +62,13 @@ const PARTS: [(&str, &str); 4] = [
 /// Shortcuts that also edit text. In a text field they are for the text.
 const TEXT: [&str; 3] = ["delete", "undo", "redo"];
 /// What works without an open database.
-const ALWAYS: [&str; 9] = [
+const ALWAYS: [&str; 10] = [
     "new-window",
     "open",
     "new-database",
     "recover",
     "lock",
+    "quit",
     "generator",
     "browser",
     "preferences",
@@ -202,19 +204,20 @@ impl Desktop {
             (s.sort, s.view, s.reversed)
         };
         self.choice_action(win, "sort", &sort.to_variant(), |s, value| {
-            let chosen = value.str().unwrap_or_default();
+            let chosen = value.and_then(glib::Variant::str).unwrap_or_default();
             if let Some((id, _)) = settings::SORTS.iter().find(|c| c.0 == chosen) {
                 s.sort = id;
             }
         });
         self.choice_action(win, "view", &view.to_variant(), |s, value| {
-            let chosen = value.str().unwrap_or_default();
+            let chosen = value.and_then(glib::Variant::str).unwrap_or_default();
             if let Some((id, _)) = settings::VIEWS.iter().find(|c| c.0 == chosen) {
                 s.view = id;
             }
         });
-        self.choice_action(win, "sort-reverse", &reversed.to_variant(), |s, value| {
-            s.reversed = value.get::<bool>().unwrap_or(false);
+        // Turns around what is stored, which the menu may not show yet.
+        self.choice_action(win, "sort-reverse", &reversed.to_variant(), |s, _| {
+            s.reversed = !s.reversed;
         });
         let action = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -228,42 +231,36 @@ impl Desktop {
         self.follow_system_theme();
     }
 
-    /// A choice in the menu of the list: kept in the preferences, and shown at once. A choice
-    /// without a value (a check mark) flips.
+    /// A choice in the menu of the list: kept in the preferences, and shown at once. A check
+    /// mark has no value of its own. The list sets what the menu shows.
     fn choice_action(
         self: &Rc<Self>,
         win: &gtk::ApplicationWindow,
         name: &str,
         state: &glib::Variant,
-        keep: fn(&mut Settings, &glib::Variant),
+        keep: fn(&mut Settings, Option<&glib::Variant>),
     ) {
         let kind = state.type_();
         let takes = (kind != glib::VariantTy::BOOLEAN).then_some(kind);
         let action = gio::SimpleAction::new_stateful(name, takes, state);
         let weak = Rc::downgrade(self);
-        action.connect_activate(move |action, value| {
-            let flipped = || {
-                let on = action.state().and_then(|s| s.get::<bool>());
-                Some((!on?).to_variant())
-            };
-            let (Some(ui), Some(value)) = (weak.upgrade(), value.cloned().or_else(flipped)) else {
-                return;
-            };
-            action.set_state(&value);
-            ui.settings.borrow_mut().change(|s| keep(s, &value));
+        action.connect_activate(move |_, value| {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.settings.borrow_mut().change(|s| keep(s, value));
             ui.refresh_list();
         });
         win.add_action(&action);
     }
 
-    /// Show the list as the preferences want it now, with the same entry selected.
+    /// Show the list as the preferences want it now, with the same entry selected, or none if
+    /// it is not listed any more or none was.
     pub(super) fn refresh_list(&self) {
         let lib = self.library.borrow().clone();
         if let Some(lib) = lib {
             let entry = lib.row();
             lib.filter();
-            if let Some(entry) = entry {
-                lib.select(&entry.id);
+            if !entry.is_some_and(|entry| lib.select(&entry.id)) {
+                lib.select_none();
             }
         }
     }
@@ -304,6 +301,7 @@ impl Desktop {
         let id = lib.as_ref().and_then(|l| l.row()).map(|r| r.id);
         match (name, lib, id) {
             ("lock", ..) => self.lock(),
+            ("quit", ..) => self.quit(),
             ("open", ..) => self.choose(None),
             ("recover", ..) => self.recover(),
             ("new-database", ..) => self.new_database(),
@@ -679,6 +677,16 @@ impl Desktop {
             list.connect_selected_notify(move |_| update());
         }
         let win = self.dialog("Preferences", (540, 700), &scroll(&form));
+        // GTK would start on the switch, where a stray Space turns locking off. The number is
+        // not selected, so typing does not replace it.
+        let first = if controls.never.is_active() {
+            &controls.clipboard
+        } else {
+            &controls.idle
+        };
+        if let Some(text) = first.delegate().and_downcast::<gtk::Text>() {
+            text.grab_focus_without_selecting();
+        }
         passgen::keep(&win, &controls);
     }
 

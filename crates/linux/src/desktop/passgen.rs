@@ -175,6 +175,11 @@ fn switch(card: &gtk::Box, title: &str, on: bool) -> gtk::Switch {
 fn half(joined: &gtk::Box, title: &str, on: bool) -> gtk::CheckButton {
     let button = gtk::CheckButton::with_label(title);
     button.set_active(on);
+    // The words in the middle of their half.
+    if let Some(words) = button.last_child() {
+        words.set_hexpand(true);
+        words.set_halign(gtk::Align::Center);
+    }
     joined.append(&button);
     button
 }
