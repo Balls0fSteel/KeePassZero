@@ -4,10 +4,10 @@
 
 ## Now
 
-Updated: 2026-12-26_223621_1798320981
+Updated: 2026-12-27_170129_1798387289
 
-**1.0 Beta 3** — [Public testing guide](docs/BETA.md) and
-[publication checks](docs/work/done/beta-3.md). The source, portable Windows
+**1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
+[state and steps](docs/work/beta-4.md). The source, portable Windows
 binaries and both Android apps are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
@@ -50,8 +50,8 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**1.0 Beta 4 is prepared, not published** ([state and steps](docs/work/beta-4.md)). It holds everything since Beta 3: the new look of every app, password health,
-import, export and favorites, the whole Linux app (D41), kept drafts, and fixes that protect data. Before it goes out:
+**1.0 Beta 4 is on GitHub; TestFlight and the website are not updated yet** ([steps left](docs/work/beta-4.md#publishing)). The website still
+offers Beta 3, which has the errors under "Known problems". Mac and iPhone 1.0 (12) is signed but not sent to Apple. Still to check by hand:
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
@@ -102,7 +102,7 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 
 ## Known problems
 
-- **Published betas** (fixed on 2026-12-24 and 25 for the next builds): in every app another device can take back an Undo, also of a
+- **Beta 3 and earlier, TestFlight 1.0 (11) and earlier** (fixed in Beta 4 and build 12): in every app another device can take back an Undo, also of a
   deletion for good; the button **Unlock with Windows Hello** does nothing; on Windows a save can take back what another device changed in the
   same entry, and a swapped YubiKey can take over a database; a control character in pasted text makes every later save fail, and
   a master key change whose save failed does not say that the file still has the old key. Still open: a file from another app that

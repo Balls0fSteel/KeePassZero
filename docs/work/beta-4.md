@@ -3,7 +3,7 @@
 A GitHub prerelease with the source, the portable Windows files and both Android apps, and TestFlight 1.0 (12) for Mac
 and iPhone from the same commit. Steps as for [Beta 3](done/beta-3.md).
 
-**Prepared, not published.** Pushing, the tag, the prerelease, TestFlight and the website each need the owner's word.
+**The GitHub prerelease is published. TestFlight and the website are open**; each needs the owner's word.
 
 ## Done locally (2026-12-26)
 
@@ -39,7 +39,7 @@ After the packages were built only tests and documents changed.
   cores. The app gives each connection its own thread; the tests do so now. Seen and fixed on a macOS 26 VM with three cores.
 - A test of cancelling a YubiKey request could cancel before the key was asked, when another test held the lock.
 
-## Before publishing (owner)
+## Hand checks (owner), open when it was published
 
 - [ ] The new sections of the hand checks: [Mac](../MANUAL-TESTS.md), [iPhone](../IPHONE-MANUAL-TESTS.md),
   [Android](../ANDROID-MANUAL-TESTS.md), [Windows](../WINDOWS-MANUAL-TESTS.md), [Linux](../LINUX-MANUAL-TESTS.md).
@@ -53,8 +53,8 @@ After the packages were built only tests and documents changed.
    Same texts, version details, resources and security flags as the trial, and no private paths. The bytes differ because GitHub links with
    Microsoft's newer tools (14.52, as for Beta 3; the VM has 14.44). In the VM both apps started with the demo database and closed cleanly.
    These files and their checksums are now in the release folder.
-3. Tag `fc0cbdc` as `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files. A later commit that changes
-   the Windows app needs a new packaging run.
+3. [x] Tag `fc0cbdc` as `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files. Published 2026-12-27 16:01 UTC.
+   All nine anonymous downloads are byte for byte the prepared files. The Android packages have the app IDs and the signing key of Beta 3.
 4. Validate and upload 1.0 (12) for Mac and iPhone, add the testing notes and the internal group.
-5. Compare the anonymous downloads byte for byte, then refresh the website branch.
-6. Record it in the changelog, take the published errors out of the known problems in `PLAN.md` and move this file to `done/`.
+5. Refresh the website branch.
+6. Take the errors of the older betas out of the known problems in `PLAN.md` and move this file to `done/`.

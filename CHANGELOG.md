@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-27_170129_1798387289 1.0 Beta 4 published on GitHub
+
+- The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4) has the source, the portable Windows files and both
+  Android apps, from `fc0cbdc`. All nine hosted checks passed on that commit, both Mac jobs included. The Windows files come from the
+  hosted packaging run. The anonymous downloads are byte for byte the prepared files.
+- The owner chose to publish before the hand checks; they are still open. TestFlight and the website are not updated yet.
+- Tests only: Mac interface tests run one at a time on the hosted machine, and test calls that block have a thread of their own.
+
 ## 2026-12-26_230929_1798322969: the Apple packages build with the macOS 26 tools again
 
 The hosted Mac job had not passed in its last ten runs: usually no machine was free, and when one was, the job failed. Its compiler (macOS 26 SDK)
