@@ -3,9 +3,12 @@
 //! Only the UI thread calls it, and the callback reads thread-local state.
 use super::{
     clipboard::Clipboard,
-    dialog::{Template, wide},
+    dialog::{self, Template, wide},
+    draw,
     passgen::{self, Settings},
     session,
+    theme::{self, Face, Tone, px},
+    widgets::{self, Kind},
 };
 use kpz_ffi::{estimate_strength, generate_password, profile_entropy};
 use std::{
@@ -14,7 +17,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Gdi::InvalidateRect,
+    Graphics::Gdi::{RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow},
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Controls::{CheckDlgButton, EM_SETLIMITTEXT, EM_SETSEL, IsDlgButtonChecked},
@@ -40,6 +43,13 @@ const SEPARATOR_LABEL: u16 = 1113;
 const CANDIDATE: u16 = 1114;
 const INFO: u16 = 1115;
 const AGAIN: u16 = 1116;
+const COPY: u16 = 1117;
+const STRENGTH: u16 = 1118;
+const SLIDER: u16 = 1119;
+const NUMBER_NAME: u16 = 1120;
+/// The lengths and the numbers of words the slider spans; the box takes any that is allowed.
+const LENGTHS: (u32, u32) = (4, 64);
+const WORDS: (u32, u32) = (3, 12);
 
 const CHARSET_ONLY: [u16; 5] = [LOWER, UPPER, DIGITS, SYMBOLS, LOOKALIKES];
 const PHRASE_ONLY: [u16; 4] = [CAPITALIZE, ADD_DIGIT, SEPARATOR, SEPARATOR_LABEL];
@@ -163,18 +173,124 @@ fn show_mode(hwnd: HWND, passphrase: bool) {
             );
         }
     }
-    set_text(
-        hwnd,
-        NUMBER_LABEL,
-        if passphrase {
-            "Words (1-64)"
-        } else {
-            "Length (1-1024)"
-        },
+    let name = if passphrase {
+        "Words (1-64)"
+    } else {
+        "Length (1-1024)"
+    };
+    set_text(hwnd, NUMBER_LABEL, name);
+    set_text(hwnd, NUMBER_NAME, name);
+    let (low, high) = if passphrase { WORDS } else { LENGTHS };
+    // SAFETY: a control of this dialog.
+    widgets::set_range(unsafe { GetDlgItem(hwnd, SLIDER as i32) }, low, high);
+    follow_box(hwnd);
+    arrange(hwnd, passphrase);
+}
+
+/// The slider shows what the box says, as far as it reaches.
+fn follow_box(hwnd: HWND) {
+    if let Some(n) = passgen::number(&text(hwnd, NUMBER)) {
+        // SAFETY: a control of this dialog.
+        widgets::set_position(unsafe { GetDlgItem(hwnd, SLIDER as i32) }, n.min(1024));
+    }
+}
+
+const WIDE: i32 = 460;
+
+/// Put the controls of this mode in their places.
+fn arrange(hwnd: HWND, passphrase: bool) {
+    let margin = px(dialog::MARGIN);
+    let width = px(WIDE);
+    let wide = width - 2 * margin;
+    let put = |id: u16, x: i32, y: i32, w: i32, h: i32| {
+        // SAFETY: a control of this dialog.
+        unsafe { MoveWindow(GetDlgItem(hwnd, i32::from(id)), x, y, w, h, 0) };
+    };
+    let line = theme::line_height(Face::Body);
+    let mut y = px(20);
+    put(CHARS, margin, y, px(130), px(34));
+    put(PHRASE, margin + px(130), y, px(130), px(34));
+    y += px(34 + 12);
+    put(CANDIDATE, margin, y, wide, px(92));
+    y += px(92 + 8);
+    put(STRENGTH, margin, y, wide, px(22));
+    y += px(22 + 14);
+
+    let mut cards = widgets::Cards::default();
+    let top = y;
+    let (left, inner) = (margin + px(16), wide - px(32));
+    let row = px(40);
+    let number = px(64);
+    put(NUMBER_LABEL, left, y + (px(52) - line) / 2, px(120), line);
+    put(NUMBER_NAME, left, y, 0, 0);
+    put(NUMBER, 0, 0, 0, 0);
+    // SAFETY: a control of this dialog.
+    let edit = unsafe { GetDlgItem(hwnd, NUMBER as i32) };
+    theme::place_edit(
+        edit,
+        &draw::rect(left + inner - number, y + px(10), number, px(32)),
+        0,
+        0,
     );
-    // The frame of a box that went away is drawn by the dialog.
-    // SAFETY: a dialog of this thread.
-    unsafe { InvalidateRect(hwnd, std::ptr::null(), 1) };
+    put(
+        SLIDER,
+        left + px(124),
+        y + px(10),
+        inner - px(124) - number - px(10),
+        px(32),
+    );
+    y += px(52);
+    let mut next_row = |y: &mut i32| {
+        cards
+            .rules
+            .push(draw::rect(margin + px(1), *y, wide - px(2), px(1).max(1)));
+        let at = *y + (row - px(24)) / 2;
+        *y += row;
+        at
+    };
+    if passphrase {
+        for id in [CAPITALIZE, ADD_DIGIT] {
+            let at = next_row(&mut y);
+            put(id, left, at, inner, px(24));
+        }
+        let at = next_row(&mut y);
+        put(SEPARATOR_LABEL, left, at + (px(24) - line) / 2, px(120), line);
+        // SAFETY: a control of this dialog.
+        let edit = unsafe { GetDlgItem(hwnd, SEPARATOR as i32) };
+        theme::place_edit(
+            edit,
+            &draw::rect(left + inner - px(96), at - px(4), px(96), px(32)),
+            0,
+            0,
+        );
+    } else {
+        for id in CHARSET_ONLY {
+            let at = next_row(&mut y);
+            put(id, left, at, inner, px(24));
+        }
+    }
+    cards.cards.push(draw::rect(margin, top, wide, y - top));
+    // Both modes have the height of the longer one, so the buttons stay where they are.
+    let y = top + px(52) + CHARSET_ONLY.len() as i32 * row + px(10);
+    put(INFO, margin, y, wide, line);
+    let y = y + line + px(8);
+    cards.rules.push(draw::rect(0, y, width, px(1).max(1)));
+    let y = y + px(16);
+    put(AGAIN, margin, y, px(132), px(34));
+    put(IDCANCEL as u16, width - margin - px(92), y, px(92), px(34));
+    put(IDOK as u16, width - margin - px(92 * 2 + 8), y, px(92), px(34));
+    put(COPY, width - margin - px(92 * 3 + 16), y, px(92), px(34));
+    widgets::set_cards(hwnd, cards);
+    dialog::resize(hwnd, width, y + px(34 + 20));
+    // SAFETY: draws the dialog and its frames again.
+    unsafe {
+        RedrawWindow(
+            hwnd,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+        );
+    }
 }
 
 fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
@@ -196,7 +312,10 @@ fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
                             rating.weaknesses.clear();
                             set_text(hwnd, CANDIDATE, &value);
                             state.candidate = Some(value);
-                            passgen::strength_text(&rating)
+                            let words = passgen::strength_text(&rating);
+                            set_text(hwnd, STRENGTH, &words);
+                            strength(hwnd, Some(rating.rating as u8));
+                            String::new()
                         }
                         Err(_) => "Cannot generate a password.".to_owned(),
                     },
@@ -207,17 +326,46 @@ fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
     };
     if state.candidate.is_none() {
         set_text(hwnd, CANDIDATE, "");
+        set_text(hwnd, STRENGTH, "");
+        strength(hwnd, None);
     }
     set_text(hwnd, INFO, &message);
     // SAFETY: the control belongs to this dialog.
     unsafe {
         EnableWindow(GetDlgItem(hwnd, IDOK), state.candidate.is_some().into());
+        let copy = GetDlgItem(hwnd, COPY as i32);
+        if !copy.is_null() {
+            EnableWindow(copy, state.candidate.is_some().into());
+        }
     }
 }
 
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -> isize {
+fn strength(hwnd: HWND, level: Option<u8>) {
+    // SAFETY: a control of this dialog.
+    widgets::strength(unsafe { GetDlgItem(hwnd, STRENGTH as i32) }, level);
+}
+
+/// The switches, the segments, the slider and the box of the new password.
+fn pictures(hwnd: HWND) {
+    // SAFETY: the controls belong to this dialog.
+    let child = |id: u16| unsafe { GetDlgItem(hwnd, i32::from(id)) };
+    widgets::segment(child(CHARS), Kind::FirstSegment);
+    widgets::segment(child(PHRASE), Kind::LastSegment);
+    for id in [LOWER, UPPER, DIGITS, SYMBOLS, LOOKALIKES, CAPITALIZE, ADD_DIGIT] {
+        widgets::switch(child(id));
+    }
+    widgets::slider(child(SLIDER));
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
     match msg {
         WM_INITDIALOG => {
+            // The box draws its own frame: the dialog's look must not give it another.
+            // SAFETY: a control of this dialog.
+            unsafe { SetWindowLongPtrW(GetDlgItem(hwnd, CANDIDATE as i32), GWLP_USERDATA, 1) };
+            theme::dress(hwnd);
+            widgets::dress(hwnd);
+            pictures(hwnd);
             STATE.with_borrow_mut(|state| {
                 let Some(s) = state else { return };
                 let phrase = s.settings.passphrase;
@@ -251,8 +399,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     let old = SetWindowLongPtrW(candidate, GWLP_WNDPROC, candidate_box as *const () as isize);
                     // SAFETY: the value is the window procedure that Windows gave this box.
                     BOX.set(std::mem::transmute::<isize, WNDPROC>(old));
+                    widgets::password_box(candidate);
                     SendMessageW(GetDlgItem(hwnd, NUMBER as i32), EM_SETSEL, 0, -1);
                     SetFocus(GetDlgItem(hwnd, NUMBER as i32));
+                }
+                // SAFETY: the labels of this dialog.
+                unsafe {
+                    for id in [NUMBER_LABEL, SEPARATOR_LABEL] {
+                        theme::style_text(GetDlgItem(hwnd, id as i32), Face::Body, Tone::Plain, true);
+                    }
+                    theme::style_text(GetDlgItem(hwnd, INFO as i32), Face::Small, Tone::Quiet, true);
                 }
                 show_mode(hwnd, phrase);
                 s.ready = true;
@@ -276,6 +432,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     s.clipboard.clear(s.owner, false);
                 }
             });
+            0
+        }
+        WM_HSCROLL => {
+            super::modal::touch();
+            // SAFETY: a lookup of the slider of this dialog.
+            if lp as HWND == unsafe { GetDlgItem(hwnd, SLIDER as i32) } {
+                let at = widgets::position(lp as HWND).to_string();
+                if at != text(hwnd, NUMBER) {
+                    set_text(hwnd, NUMBER, &at);
+                }
+            }
             0
         }
         WM_COMMAND => {
@@ -309,13 +476,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                         ok = true;
                         show_mode(hwnd, next.passphrase);
                     }
+                    if id == NUMBER {
+                        follow_box(hwnd);
+                    }
                     s.settings = next;
                     generate(hwnd, s, ok);
                 });
                 1
-            } else if id as i32 == IDOK
-                && notice == BN_CLICKED
-                && STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.copies))
+            } else if notice == BN_CLICKED
+                && (id == COPY
+                    || id as i32 == IDOK && STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.copies)))
             {
                 copy(hwnd);
                 1
@@ -343,84 +513,68 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
     }
 }
 
+/// The controls; their places are set by [`arrange`], in pixels.
 fn template(copies: bool) -> Template {
-    let check_box = |t: &mut Template, id: u16, rect: [i16; 4], label: &str| {
-        t.item(0x0080, BS_AUTOCHECKBOX as u32 | WS_TABSTOP, id, rect, label);
-    };
+    const PLACE: [i16; 4] = [0; 4];
+    const TEXT: u16 = 0x0082;
+    const BUTTON: u16 = 0x0080;
     let (title, take, close) = if copies {
         (TITLE, "Copy", "Close")
     } else {
         ("Generate password", "Use", "Cancel")
     };
-    Template::build(title, [250, 190], |t| {
-        t.item(
-            0x0080,
-            BS_AUTORADIOBUTTON as u32 | WS_GROUP | WS_TABSTOP,
-            CHARS,
-            [7, 7, 80, 12],
-            "Characters",
-        );
-        t.item(
-            0x0080,
-            BS_AUTORADIOBUTTON as u32,
-            PHRASE,
-            [95, 7, 80, 12],
-            "Passphrase",
-        );
-        t.item(0x0082, 0, NUMBER_LABEL, [7, 27, 80, 10], "");
+    let check = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+    let edit = WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32;
+    let push = BS_PUSHBUTTON as u32 | WS_TABSTOP;
+    Template::build(title, [200, 200], |t| {
+        let radio = (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32;
+        t.item(BUTTON, radio | WS_GROUP | WS_TABSTOP, CHARS, PLACE, "Characters");
+        t.item(BUTTON, radio, PHRASE, PLACE, "Passphrase");
+        t.item(TEXT, WS_GROUP, 0xFFFF, PLACE, "New password");
+        // No border of Windows': the box draws its own.
         t.item(
             0x0081,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32 | ES_NUMBER as u32,
-            NUMBER,
-            [95, 25, 40, 13],
-            "",
-        );
-        check_box(t, LOWER, [7, 46, 110, 12], "Lowercase a-z");
-        check_box(t, UPPER, [125, 46, 110, 12], "Uppercase A-Z");
-        check_box(t, DIGITS, [7, 60, 110, 12], "Digits 0-9");
-        check_box(t, SYMBOLS, [125, 60, 110, 12], "Symbols");
-        check_box(t, LOOKALIKES, [7, 74, 228, 12], "Leave out look-alike characters");
-        check_box(t, CAPITALIZE, [7, 46, 110, 12], "Capitalize words");
-        check_box(t, ADD_DIGIT, [125, 46, 110, 12], "Add a digit");
-        t.item(0x0082, 0, SEPARATOR_LABEL, [7, 63, 80, 10], "Separator");
-        t.item(
-            0x0081,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32,
-            SEPARATOR,
-            [95, 61, 40, 13],
-            "",
-        );
-        t.item(0x0082, 0, 0xFFFF, [7, 96, 236, 10], "Candidate");
-        t.item(
-            0x0081,
-            WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL as u32 | ES_READONLY as u32,
+            WS_TABSTOP | (ES_AUTOHSCROLL | ES_READONLY) as u32,
             CANDIDATE,
-            [7, 108, 236, 14],
+            PLACE,
             "",
         );
-        t.item(0x0082, 0, INFO, [7, 126, 236, 20], "");
+        // SS_NOPREFIX: an ampersand is only itself.
+        t.item(TEXT, 0x80, STRENGTH, PLACE, "");
+        t.item(TEXT, 0, NUMBER_LABEL, PLACE, "");
+        // TBS_NOTICKS | TBS_FIXEDLENGTH
+        t.item_of(widgets::TRACKBAR, WS_TABSTOP | 0x0050, SLIDER, PLACE, "");
+        t.item(TEXT, 0, NUMBER_NAME, PLACE, "");
+        t.item(0x0081, edit | ES_NUMBER as u32, NUMBER, PLACE, "");
+        t.item(BUTTON, check, LOWER, PLACE, "Lowercase a-z");
+        t.item(BUTTON, check, UPPER, PLACE, "Uppercase A-Z");
+        t.item(BUTTON, check, DIGITS, PLACE, "Digits 0-9");
+        t.item(BUTTON, check, SYMBOLS, PLACE, "Symbols");
         t.item(
-            0x0080,
-            BS_PUSHBUTTON as u32 | WS_TABSTOP,
-            AGAIN,
-            [7, 168, 80, 14],
-            "Generate again",
+            BUTTON,
+            check,
+            LOOKALIKES,
+            PLACE,
+            "Leave out look-alike characters",
         );
+        t.item(BUTTON, check, CAPITALIZE, PLACE, "Capitalize words");
+        t.item(BUTTON, check, ADD_DIGIT, PLACE, "Add a digit");
+        t.item(TEXT, 0, SEPARATOR_LABEL, PLACE, "Separator");
+        t.item(0x0081, edit, SEPARATOR, PLACE, "");
+        t.item(TEXT, 0, INFO, PLACE, "");
+        t.item(BUTTON, push, AGAIN, PLACE, "Generate again");
+        if !copies {
+            t.item(BUTTON, push, COPY, PLACE, "Copy");
+        }
         t.item(
-            0x0080,
+            BUTTON,
             BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
             IDOK as u16,
-            [134, 168, 50, 14],
+            PLACE,
             take,
         );
-        t.item(
-            0x0080,
-            BS_PUSHBUTTON as u32 | WS_TABSTOP,
-            IDCANCEL as u16,
-            [190, 168, 50, 14],
-            close,
-        );
-        19
+        t.item(BUTTON, push, IDCANCEL as u16, PLACE, close);
+        if copies { 22 } else { 23 }
     })
 }
 
@@ -459,6 +613,7 @@ fn run(
             clipboard: std::mem::take(clipboard),
         });
     });
+    widgets::init();
     let aligned = template(copies).aligned();
     // SAFETY: the template outlives the call; the procedure only reads thread-local state.
     let answer = unsafe {

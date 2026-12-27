@@ -814,7 +814,7 @@ impl Revision {
         }
         let policy = Backups {
             dir: self.folder,
-            keep: 10,
+            keep: kpz_ffi::desktop::looks::clamp_backups(super::settings::current().backups) as usize,
         };
         let write = |v: &Vault, data: &[u8], expected: &FileIdentity| {
             if read_only(&self.path) {
@@ -1041,6 +1041,7 @@ impl Revision {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings;
     use kpz_ffi::{Credentials, SecretBytes};
     type Test = std::result::Result<(), Box<dyn std::error::Error>>;
     const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
@@ -2380,6 +2381,94 @@ mod tests {
         let now = open(&path, false)?.vault.database_settings()?;
         assert!(now.history_max_items == 3 && now.description == "elsewhere");
         d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
+    fn an_icon_is_one_edit_and_stays_through_merges_and_drafts() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let initial = open(&path, false)?;
+        let start = 1_800_000_000;
+        let base = d
+            .write(&initial)?
+            .commit_at(initial.vault.edit_snapshot()?, start)?;
+        let id = base.selected.clone();
+        let icon = |v: &Vault| v.entry(id.clone()).map(|e| e.icon_id);
+        let history = |v: &Vault| v.entry_history(id.clone()).map(|h| h.len());
+        let chosen = |n| EntryEdit::SetIcon {
+            icon_id: Some(n),
+            custom_icon_id: None,
+        };
+        let edit = |from: &Opened, changes| -> Result<Write> {
+            let mut job = d.write(from)?;
+            job.target = Target::Existing(id.clone());
+            job.changes = changes;
+            Ok(job)
+        };
+
+        // The icon and a field are saved as one edit: one version, one step back.
+        let versions = history(&base.opened.vault)?;
+        let saved = edit(&base.opened, vec![set("Notes", "here", None), chosen(12)])?
+            .commit_at(base.opened.vault.edit_snapshot()?, start + 1)?;
+        assert_eq!(icon(&saved.opened.vault)?, Some(12));
+        assert_eq!(history(&saved.opened.vault)?, versions + 1);
+        let back = saved.opened.vault.edit_snapshot()?;
+        back.undo()?;
+        assert_eq!(icon(&back)?, icon(&base.opened.vault)?);
+        back.redo()?;
+        assert_eq!(icon(&back)?, Some(12));
+
+        // Another program changes the notes: making the change again keeps both.
+        let elsewhere = |from: &Opened, changes, time| -> Test {
+            let remote = from.vault.edit_snapshot()?;
+            remote.apply(
+                Command::EditEntry {
+                    entry_id: id.clone(),
+                    changes,
+                },
+                time,
+            )?;
+            fs::write(&path, encrypt(&remote, false, false)?)?;
+            Ok(())
+        };
+        elsewhere(&saved.opened, vec![set("Notes", "remote", None)], start + 2)?;
+        let merged = edit(&saved.opened, vec![chosen(30)])?
+            .commit_at(saved.opened.vault.edit_snapshot()?, start + 3)?;
+        assert!(merged.merged && !merged.draft_kept);
+        let disk = open(&path, false)?;
+        assert_eq!(icon(&disk.vault)?, Some(30));
+        assert!(disk.vault.entry(id.clone())?.notes.as_deref() == Some("remote"));
+
+        // Both change the icon, and theirs is the later one: the draft keeps ours.
+        elsewhere(&merged.opened, vec![chosen(40)], start + 9)?;
+        let lost = edit(&merged.opened, vec![chosen(50)])?
+            .commit_at(merged.opened.vault.edit_snapshot()?, start + 4)?;
+        assert!(lost.draft_kept);
+        assert_eq!(icon(&open(&path, false)?.vault)?, Some(40));
+        let ours = open(&d.copies("pending-").pop().ok_or(FAILED)?, false)?;
+        assert_eq!(icon(&ours.vault)?, Some(50));
+        Ok(())
+    }
+
+    #[test]
+    fn a_save_keeps_as_many_backups_as_the_settings_say() -> Test {
+        let d = Scratch::new()?;
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let _ = settings::update(|s| s.backups = 2);
+        let mut opened = open(&path, false)?;
+        for n in 0..4 {
+            let job = d.write(&opened)?;
+            opened = job
+                .commit_at(opened.vault.edit_snapshot()?, 1_800_000_000 + n)?
+                .opened;
+        }
+        // Only the rotating copies: a merge or a new file has its own beside them.
+        let kept = d.copies("kpz-backup-").len();
+        let _ = settings::update(|s| s.backups = 10);
+        assert_eq!(kept, 2);
         Ok(())
     }
 

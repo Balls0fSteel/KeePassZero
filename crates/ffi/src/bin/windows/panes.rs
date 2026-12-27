@@ -1702,6 +1702,9 @@ impl Panes {
                 }
             }
             Page::Edit => {
+                let middle = rect(r.left, e.bar, r.right - r.left, e.foot - e.bar);
+                fill(dc, &middle, look.content);
+                crate::widgets::paint_cards(dc, root);
                 rule(dc, r.left, e.bar - thin, r.right - r.left, false, look.line);
                 rule(dc, r.left, e.foot, r.right - r.left, false, look.line);
             }

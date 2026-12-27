@@ -356,6 +356,8 @@ pub enum Face {
     Display,
     /// A shown password: letters that look alike elsewhere differ here.
     Mono,
+    /// As `Mono`, for a new password on its own.
+    MonoLarge,
     Digits,
     Icon,
     SmallIcon,
@@ -419,6 +421,7 @@ pub fn font(face: Face) -> HFONT {
         Face::Title => (&LARGE, px(20), FW_SEMIBOLD),
         Face::Display => (&LARGE, px(30), FW_SEMIBOLD),
         Face::Mono => (&["Cascadia Mono", "Consolas"], px(14), FW_NORMAL),
+        Face::MonoLarge => (&["Cascadia Mono", "Consolas"], px(18), FW_NORMAL),
         Face::Digits => (&LARGE, px(24), FW_SEMIBOLD),
         Face::Icon => (&SIGNS, px(16), FW_NORMAL),
         Face::SmallIcon => (&SIGNS, px(12), FW_NORMAL),

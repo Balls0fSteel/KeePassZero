@@ -171,6 +171,12 @@ pub mod tests {
     use super::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow};
 
+    /// Tests run side by side and share one clipboard: one that copies takes its turn first.
+    pub fn turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Make the last copy of this thread as old as its time limit.
     pub fn age_last() {
         if let Some((owner, number, at)) = LAST.get() {
@@ -227,6 +233,7 @@ pub mod tests {
 
     #[test]
     fn a_lock_that_finds_the_clipboard_busy_tries_again() {
+        let _turn = turn();
         let window = owner();
         let mut clipboard = Clipboard::default();
         assert!(clipboard.copy_generated(window, "test-secret").is_some());
@@ -256,6 +263,7 @@ pub mod tests {
 
     #[test]
     fn a_secret_copy_opts_out_of_history_and_cloud_sync() {
+        let _turn = turn();
         let window = owner();
         let mut clipboard = Clipboard::default();
         assert!(clipboard.copy(window, "test-secret").is_some());

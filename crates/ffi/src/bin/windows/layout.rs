@@ -2,6 +2,7 @@
 //! database, locked, browsing, editing). Places are in 96ths of an inch, on a grid of 4 and 8.
 use super::*;
 use crate::theme::{Kind, Tone};
+use crate::widgets;
 
 /// Two styles of a STATIC, as in winuser.h.
 const SS_CENTER: u32 = 0x1;
@@ -17,6 +18,9 @@ const FORM_FOOT: i32 = 60;
 const SIGN: i32 = 32;
 /// The heads of the table's columns.
 const HEADS: i32 = 28;
+
+#[path = "editpage.rs"]
+mod editpage;
 
 impl Window {
     pub(super) fn create() -> Option<Self> {
@@ -234,6 +238,7 @@ impl Window {
                 false
             );
             let generate = button!(GENERATE, "Generate…", Normal, None, false);
+            let icon_button = button!(ENTRY_ICON, "Icon", Normal, None, false);
             let strength = part!(Part::Strength, "", false);
             let tags_label = label!("Tags", Face::Body, Tone::Quiet);
             let tags = child(w!("EDIT"), TAGS_FIELD, "", edit);
@@ -247,6 +252,9 @@ impl Window {
                 GetWindowLongPtrW(cf_list.0, GWL_STYLE) | WS_VSCROLL as isize,
             );
             theme::style_box(cf_list.0);
+            for combo in [hw_keys, hw_slot] {
+                widgets::dropdown(combo.0);
+            }
             let cf_add = button!(CF_ADD, "Add…", Flat, Some(theme::ADD), false);
             let cf_edit = button!(CF_EDIT, "Edit…", Flat, None, false);
             let cf_remove = button!(CF_REMOVE, "Remove", Flat, None, false);
@@ -341,6 +349,9 @@ impl Window {
                 export,
                 new_group,
                 generate,
+                icon_button,
+                entry_icon: Default::default(),
+                stored_icon: Default::default(),
                 strength,
                 tags_label,
                 tags,
@@ -477,7 +488,11 @@ impl Window {
             let Some((label, control)) = self.fields.get(i) else {
                 continue;
             };
-            order.extend([*label, *control]);
+            if i == 0 {
+                order.extend([*label, self.icon_button, *control]);
+            } else {
+                order.extend([*label, *control]);
+            }
             if i == 3 {
                 order.extend([self.form_eye, self.generate, self.strength]);
             }
@@ -553,6 +568,9 @@ impl Window {
             Page::Browse => self.browse_page(w, h),
             Page::Edit => self.edit_page(w, h),
         };
+        if page != Page::Edit {
+            widgets::set_cards(self.root, Default::default());
+        }
         let turned = self.panes.page.replace(page) != page;
         if turned {
             self.turned.set(Some(Instant::now()));
@@ -631,6 +649,7 @@ impl Window {
             self.cf_remove,
             self.cf_protect,
             self.generate,
+            self.icon_button,
             self.form_eye,
             self.save,
             self.discard,
@@ -909,93 +928,6 @@ impl Window {
             };
             theme::set_glyph(column.0, arrow, false);
         }
-    }
-
-    fn edit_page(&self, w: i32, h: i32) -> Vec<Placed> {
-        let foot = h - FORM_FOOT;
-        self.panes.edges.set(Edges {
-            bar: px(BAR),
-            first: 0,
-            second: 0,
-            foot: px(foot),
-        });
-        let wide = (w - 64).min(720);
-        let x = (w - wide) / 2;
-        const LABEL: i32 = 124;
-        let (left, width) = (x + LABEL, wide - LABEL);
-        let writing = self.writing.is_some();
-        let mut p = vec![
-            at(self.title, x, 10, wide - 60, 36),
-            at(self.lock, w - 12 - SIGN, 12, SIGN, SIGN),
-        ];
-        let mut y = BAR + 16;
-        // What is below the notes, from the foot upwards.
-        let more = (h - 600).max(0);
-        let fields = !self.custom.is_empty();
-        let list = if fields { 58 + (more / 3).min(90) } else { 0 };
-        let custom = foot - 12 - 32 - if fields { list + 6 } else { 0 };
-        let tags = custom - 46;
-        let row = 44;
-        for i in FORM_ORDER {
-            let Some((label, control)) = self.fields.get(i) else {
-                continue;
-            };
-            p.push(at(*label, x, y + 8, LABEL - 12, 22));
-            match i {
-                3 => {
-                    p.push(field(*control, left, y, width - 124, 36, 34));
-                    p.push(at(self.form_eye, left + width - 124 - 34, y + 2, SIGN, SIGN));
-                    p.push(at(self.generate, left + width - 112, y, 112, 36));
-                    p.push(at(self.strength, left, y + 38, width - 124, 26));
-                    y += row + 26;
-                }
-                4 => p.push(field(*control, left, y, width, (tags - 8 - y).clamp(48, 280), 0)),
-                _ => {
-                    p.push(field(*control, left, y, width, 36, 0));
-                    y += row;
-                }
-            }
-        }
-        // The rest follows the notes when there is more room than they need.
-        let up = (tags - 8 - y - 280).max(0);
-        let (tags, custom) = (tags - up, custom - up);
-        let half = width - 60 - 190 - 16;
-        p.extend([
-            at(self.tags_label, x, tags + 8, LABEL - 12, 22),
-            field(self.tags, left, tags, half, 36, 0),
-            at(self.expires_label, left + half + 16, tags + 8, 56, 22),
-            at(self.expires, left + width - 190, tags + 2, 190, SIGN),
-            at(self.cf_label, x, custom + 6, LABEL - 12, 22),
-        ]);
-        let mut buttons = custom;
-        if fields {
-            p.push(at(self.cf_list, left + 4, custom + 4, width - 8, list - 8));
-            buttons += list + 4;
-        }
-        p.push(at(self.cf_add, left - 4, buttons, 82, 30));
-        if fields {
-            p.extend([
-                at(self.cf_edit, left + 82, buttons, 66, 30),
-                at(self.cf_remove, left + 152, buttons, 78, 30),
-                at(self.cf_protect, left + 234, buttons, 120, 30),
-            ]);
-        }
-        let end = x + wide;
-        let mut room = wide;
-        if writing {
-            if self.key_in_use() {
-                room -= 168;
-                p.push(at(self.hw_cancel, end - 152, foot + 12, 152, 36));
-            }
-        } else {
-            room -= 240;
-            p.extend([
-                at(self.discard, end - 224, foot + 12, 104, 36),
-                at(self.save, end - 112, foot + 12, 112, 36),
-            ]);
-        }
-        p.push(at(self.status, x, foot + 10, room, 40));
-        p
     }
 }
 

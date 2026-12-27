@@ -50,6 +50,9 @@ mod hello;
 #[cfg(any(windows, test))]
 #[path = "windows/hwkey.rs"]
 mod hwkey;
+#[cfg(windows)]
+#[path = "windows/iconbox.rs"]
+mod iconbox;
 #[cfg(any(windows, test))]
 #[path = "windows/instances.rs"]
 mod instances;
@@ -98,6 +101,9 @@ mod ui;
 #[cfg(any(windows, test))]
 #[path = "windows/watch.rs"]
 mod watch;
+#[cfg(windows)]
+#[path = "windows/widgets.rs"]
+mod widgets;
 
 #[cfg(windows)]
 fn main() {
