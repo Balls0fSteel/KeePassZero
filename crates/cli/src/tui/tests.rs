@@ -1,5 +1,20 @@
+use super::screen::Hit;
+use super::theme::{Colors, Theme};
 use super::*;
+use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use std::path::Path;
+
+const MONO: Theme = Theme {
+    colors: Colors::None,
+    ascii: false,
+    light: false,
+};
+/// The line of the recycle bin in the sidebar.
+const BIN: usize = 5;
+const COLORS: Theme = Theme {
+    colors: Colors::Basic,
+    ..MONO
+};
 
 fn sample() -> App {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx");
@@ -49,7 +64,7 @@ fn a_terminal_without_colours_still_shows_the_choice() {
     for page in [Page::Login, Page::Help, Page::Recovery] {
         a.page = page;
         for (w, h) in [(28, 9), (80, 24), (120, 40)] {
-            let frame = view::draw_with(&a, w, h, true);
+            let frame = view::draw_with(&a, w, h, MONO).0;
             for style in frame.split("\x1b[0;").skip(1) {
                 let style = style.split('m').next().unwrap_or_default();
                 // Bold, faint, underlined and reversed, and nothing with a colour.
@@ -62,11 +77,14 @@ fn a_terminal_without_colours_still_shows_the_choice() {
     a.page = Page::Help;
     for width in 28..160 {
         a.scroll = usize::MAX;
-        let end = view::draw_with(&a, width, 24, true);
-        a.scroll = view::help_length(width) - 1;
-        assert!(*view::draw_with(&a, width, 24, true) == *end, "{width}");
+        let end = view::draw_with(&a, width, 24, MONO).0;
+        a.scroll = view::help_length(&a, width) - 1;
+        assert!(*view::draw_with(&a, width, 24, MONO).0 == *end, "{width}");
     }
-    assert!(view::help_length(28) > view::help_length(80) && view::help_length(80) > view::help_length(120));
+    assert!(
+        view::help_length(&a, 28) > view::help_length(&a, 80)
+            && view::help_length(&a, 80) > view::help_length(&a, 120)
+    );
 }
 
 #[test]
@@ -74,7 +92,7 @@ fn rendering_masks_input_and_replaces_terminal_controls() {
     let mut a = App::new(PathBuf::new(), "x\x1b]52;bad\x07\u{202e}", "key");
     a.input(None, Some("not-for-display"));
     for (w, h) in [(0, 0), (28, 9), (80, 24), (120, 60)] {
-        let frame = view::draw(&a, w, h);
+        let frame = view::draw_with(&a, w, h, COLORS).0;
         assert!(
             !frame.contains("not-for-display")
                 && !frame.contains("\x1b]")
@@ -143,7 +161,7 @@ fn done(a: &mut App) {
     assert!(a.message.starts_with("Saved") || a.page == Page::Waiting);
 }
 fn frame(a: &App) -> String {
-    view::draw(a, 120, 40).to_string()
+    view::draw_with(a, 120, 40, COLORS).0.to_string()
 }
 const FAST: &str = "k40_aeskdf10_aes_pw.kdbx";
 
@@ -271,7 +289,7 @@ fn favorites_search_and_lists_of_an_entry() -> Test {
     let mut a = open(&dir, FAST, "demopass")?;
     send(&mut a, 'f');
     done(&mut a);
-    a.group = 2;
+    a.group = 1;
     a.filter();
     assert!(a.hits.len() == 1 && frame(&a).contains("★"));
     send(&mut a, 'f');
@@ -774,5 +792,360 @@ fn a_check_that_loses_the_entry_closes_its_list() -> Test {
     assert!(a.page == Page::List);
     a.finish();
     assert!(a.page == Page::Entries && a.list.is_none() && a.back == Page::Entries && a.hits.is_empty());
+    Ok(())
+}
+
+/// The words of a frame as they read: without styles, a space where the cursor moved.
+fn read(frame: &str) -> String {
+    let mut text = String::new();
+    let mut parts = frame.split('\x1b');
+    text.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        let Some(end) = part.find(|c: char| c.is_ascii_alphabetic()) else {
+            continue;
+        };
+        if part.get(end..=end) == Some("H") {
+            text.push(' ');
+        }
+        text.push_str(part.get(end + 1..).unwrap_or_default());
+    }
+    text
+}
+
+fn titles(a: &App) -> Vec<String> {
+    a.hits
+        .iter()
+        .map(|e| e.title.clone().unwrap_or_default())
+        .collect()
+}
+
+/// The demo entries of a CSV, in a new copy of the fixture.
+fn with_entries(dir: &TempDir) -> Result<App, Box<dyn std::error::Error>> {
+    let mut a = open(dir, FAST, "demopass")?;
+    let csv = dir.0.join("in.csv");
+    std::fs::write(
+        &csv,
+        "name,url,username,password\nAlpha,https://www.zoo.example,zed,made-up-one\nBeta,https://ant.example,,made-up-one\n",
+    )?;
+    send(&mut a, 'i');
+    fill(&mut a, 0, csv.to_str().ok_or("path")?);
+    press(&mut a, KeyCode::Enter);
+    a.finish();
+    send(&mut a, 'y');
+    done(&mut a);
+    Ok(a)
+}
+
+fn choose(a: &mut App, place: Place) {
+    a.group = a.side.iter().position(|s| s.place == place).unwrap_or(usize::MAX);
+    a.filter();
+}
+
+#[test]
+fn entries_sort_as_chosen_and_the_choice_is_kept() -> Test {
+    let dir = TempDir::new();
+    let mut a = with_entries(&dir)?;
+    let file = dir.0.join("settings.json");
+    a.settings = Settings::load(Some(file.clone()));
+    let by_title = titles(&a);
+    assert!(by_title.starts_with(&["Alpha".into(), "Beta".into()]));
+    a.selected = 1;
+    for (steps, sort) in [(1, "username"), (2, "website")] {
+        send(&mut a, 's');
+        assert!(a.page == Page::List && read(&frame(&a)).contains("Last Changed"));
+        press(&mut a, KeyCode::Home);
+        for _ in 0..steps {
+            press(&mut a, KeyCode::Down);
+        }
+        press(&mut a, KeyCode::Enter);
+        assert!(a.page == Page::Entries && Settings::load(Some(file.clone())).sort == sort);
+        // The chosen entry stays chosen.
+        assert!(a.row().is_some_and(|e| e.title.as_deref() == Some("Beta")));
+        assert!(read(&frame(&a)).contains("sorted by"));
+    }
+    // By website, without "www."; no address comes last. By name, no name comes last.
+    assert!(titles(&a).starts_with(&["Beta".into(), "Alpha".into()]));
+    a.settings.change(|s| s.sort = "username");
+    a.filter();
+    assert!(titles(&a).last().is_some_and(|t| t == "Beta"));
+    Ok(())
+}
+
+#[test]
+fn the_sidebar_has_the_lists_the_groups_and_the_tags() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'e');
+    if let Some(f) = &mut a.form {
+        f.focus = f.fields.iter().position(|x| x.name == "Tags").ok_or("tags")?;
+    }
+    a.input(None, Some("travel"));
+    if let Some(f) = &mut a.form {
+        f.focus += 1;
+    }
+    a.input(None, Some("2001-01-01"));
+    control(&mut a, 's');
+    done(&mut a);
+    let names: Vec<_> = a.side.iter().map(|s| s.name.as_str()).collect();
+    let lists = [
+        "All entries",
+        "Favorites",
+        "One-time codes",
+        "Passkeys",
+        "Expiring",
+        "Recycle bin",
+    ];
+    assert!(names.starts_with(&lists));
+    assert!(names.last() == Some(&"travel"));
+    choose(&mut a, Place::Expiring);
+    assert!(a.hits.len() == 1 && read(&frame(&a)).contains("expired"));
+    choose(&mut a, Place::Passkeys);
+    assert!(a.hits.is_empty());
+    choose(&mut a, Place::Tag("travel".into()));
+    let shown = read(&frame(&a));
+    assert!(a.hits.len() == 1 && shown.contains("Groups") && shown.contains("Tags"));
+    // A tag is no group: nothing to rename or delete there.
+    press(&mut a, KeyCode::Tab);
+    send(&mut a, 'r');
+    assert!(a.page == Page::Groups && a.message == "Select a group first");
+    send(&mut a, 'd');
+    assert!(a.page == Page::Groups && a.job.is_none());
+    Ok(())
+}
+
+#[test]
+fn recent_files_follow_the_setting() -> Test {
+    let dir = TempDir::new();
+    let file = dir.0.join("settings.json");
+    let load = || Settings::load(Some(file.clone()));
+    let db = dir.0.join("db.kdbx");
+    let mut a = open(&dir, FAST, "demopass")?;
+    a.settings = load();
+    a.lock();
+    a.input(None, Some("demopass"));
+    a.unlock();
+    a.finish();
+    assert!(load().recent == [db.clone()]);
+    let stored = std::fs::read_to_string(&file)?;
+    assert!(!stored.contains("demopass"));
+
+    // The unlock page offers it: Down past the password, Enter takes it.
+    let mut b = App::new(dir.0.join("state"), "", "");
+    b.settings = load();
+    assert!(read(&frame(&b)).contains("Recent"));
+    for _ in 0..5 {
+        press(&mut b, KeyCode::Down);
+    }
+    assert!(b.focus == 3);
+    press(&mut b, KeyCode::Enter);
+    assert!(b.focus == 2 && b.login[0].value.as_str() == db.to_str().ok_or("path")?);
+    b.input(None, Some("demopass"));
+    b.unlock();
+    b.finish();
+    assert!(b.page == Page::Entries);
+
+    // Turning it off in the preferences forgets the list.
+    send(&mut a, ',');
+    assert!(a.page == Page::Sheet);
+    turn(&mut a, 2, 1);
+    press(&mut a, KeyCode::Enter);
+    assert!(a.page == Page::Entries && a.message == "Preferences saved");
+    assert!(load().recent.is_empty() && !load().remember);
+    a.lock();
+    assert!(!read(&frame(&a)).contains("Recent"));
+    Ok(())
+}
+
+#[test]
+fn preferences_set_the_two_times() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    let file = dir.0.join("settings.json");
+    a.settings = Settings::load(Some(file.clone()));
+    assert!(a.idle() == Some(Duration::from_secs(300)) && a.clear_after() == Duration::from_secs(30));
+    send(&mut a, ',');
+    for (line, good, wrong) in [(0, "5", "721"), (0, "5", "x"), (1, "30", "4"), (1, "30", "601")] {
+        fill(&mut a, line, wrong);
+        press(&mut a, KeyCode::Enter);
+        assert!(a.page == Page::Sheet && a.message.contains("takes"), "{wrong}");
+        fill(&mut a, line, good);
+    }
+    fill(&mut a, 0, "0");
+    fill(&mut a, 1, "60");
+    press(&mut a, KeyCode::Enter);
+    let kept = Settings::load(Some(file));
+    assert!(kept.idle.is_none() && kept.clipboard == 60);
+    assert!(a.idle().is_none() && a.clear_after() == Duration::from_secs(60));
+    send(&mut a, 'c');
+    assert!(read(&frame(&a)).contains("Copy for 60s"));
+    Ok(())
+}
+
+#[test]
+fn a_shown_password_is_coloured_and_stays_one_piece() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    send(&mut a, 'p');
+    let shown = frame(&a);
+    // Digits in their own style, and no cursor move inside the value: it can be selected.
+    assert!(shown.contains("hunter\x1b[0;1;34m2"), "colours");
+    assert!(read(&shown).contains("hunter2"));
+    send(&mut a, 'p');
+    assert!(!read(&frame(&a)).contains("hunter"));
+    // Without colours it is all there, too.
+    send(&mut a, 'p');
+    assert!(read(&view::draw_with(&a, 80, 24, MONO).0).contains("hunter2"));
+    Ok(())
+}
+
+#[test]
+fn a_terminal_without_utf8_gets_ascii_lines() -> Test {
+    let dir = TempDir::new();
+    let a = open(&dir, FAST, "demopass")?;
+    let ascii = Theme {
+        ascii: true,
+        ..COLORS
+    };
+    for (w, h) in [(28, 9), (80, 24), (130, 42)] {
+        let shown = view::draw_with(&a, w, h, ascii).0;
+        assert!(shown.is_ascii(), "{w}x{h}");
+    }
+    assert!(!frame(&a).is_ascii());
+    Ok(())
+}
+
+#[test]
+fn every_page_fits_narrow_and_wide_windows() -> Test {
+    let dir = TempDir::new();
+    let mut a = with_entries(&dir)?;
+    send(&mut a, 'e');
+    if let Some(f) = &mut a.form {
+        f.focus = 0;
+    }
+    control(&mut a, 'u');
+    a.input(
+        None,
+        Some("東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京東京"),
+    );
+    control(&mut a, 's');
+    done(&mut a);
+    let check = |a: &App| {
+        for (w, h) in [
+            (28, 9),
+            (29, 10),
+            (45, 16),
+            (70, 20),
+            (80, 24),
+            (96, 30),
+            (130, 42),
+        ] {
+            let (shown, hits) = view::draw_with(a, w, h, COLORS);
+            // No text starts outside the window.
+            for part in shown.split("\x1b[").skip(1) {
+                let Some((at, _)) = part.split_once('H') else {
+                    continue;
+                };
+                if let Some((row, column)) = at.split_once(';') {
+                    let row = row.parse::<usize>().unwrap_or(0);
+                    let column = column
+                        .split('m')
+                        .next()
+                        .unwrap_or_default()
+                        .parse::<usize>()
+                        .unwrap_or(0);
+                    assert!(row <= h && column < w, "{w}x{h}: {at}");
+                }
+            }
+            assert!(hits.iter().all(|r| r.y < h));
+        }
+    };
+    for key in [' ', '?', 's', 'c', 'h', 'a', 'S', 'K', ',', 'd', 'e', 'w'] {
+        send(&mut a, key);
+        a.finish();
+        check(&a);
+        if a.page == Page::Confirm {
+            send(&mut a, 'n');
+        } else if a.page != Page::Entries {
+            press(&mut a, KeyCode::Esc);
+        }
+    }
+    press(&mut a, KeyCode::Tab);
+    check(&a);
+    a.lock();
+    check(&a);
+    Ok(())
+}
+
+fn click(a: &mut App, kind: MouseEventKind, x: usize, y: usize, modifiers: KeyModifiers) -> bool {
+    a.mouse(MouseEvent {
+        kind,
+        column: x as u16,
+        row: y as u16,
+        modifiers,
+    })
+}
+
+#[test]
+fn the_mouse_chooses_and_scrolls_but_changes_nothing() -> Test {
+    let dir = TempDir::new();
+    let mut a = with_entries(&dir)?;
+    let file = std::fs::read(dir.0.join("db.kdbx"))?;
+    let drawn = |a: &mut App| a.hits_map = view::draw_with(a, 130, 40, COLORS).1;
+    let find = |a: &App, hit: Hit| a.hits_map.iter().find(|r| r.hit == hit).map(|r| (r.x + 3, r.y));
+    let left = MouseEventKind::Down(MouseButton::Left);
+    let none = KeyModifiers::empty();
+    a.selected = 0;
+    drawn(&mut a);
+    let (x, y) = find(&a, Hit::Entry(1)).ok_or("entry")?;
+    // With Shift the terminal selects text; the app does nothing.
+    assert!(!click(&mut a, left, x, y, KeyModifiers::SHIFT) && a.selected == 0);
+    assert!(click(&mut a, left, x, y, none) && a.selected == 1 && a.page == Page::Entries);
+    assert!(click(&mut a, left, x, y, none) && a.page == Page::Detail);
+    click(&mut a, MouseEventKind::ScrollUp, x, y, none);
+    assert!(a.selected == 0);
+    drawn(&mut a);
+    let (x, y) = find(&a, Hit::Side(1)).ok_or("favorites")?;
+    click(&mut a, left, x, y, none);
+    assert!(a.page == Page::Groups && a.group == 1 && a.hits.is_empty());
+    click(&mut a, MouseEventKind::ScrollUp, x, y, none);
+    assert!(a.group == 0 && a.hits.len() == 3);
+    // A question is not answered by a click.
+    press(&mut a, KeyCode::Tab);
+    send(&mut a, 'd');
+    assert!(a.page == Page::Confirm);
+    drawn(&mut a);
+    for y in 0..40 {
+        click(&mut a, left, 30, y, none);
+    }
+    assert!(a.page == Page::Confirm && a.job.is_none() && std::fs::read(dir.0.join("db.kdbx"))? == file);
+    Ok(())
+}
+
+#[test]
+fn an_unusual_unlock_cost_is_a_question() -> Test {
+    let dir = TempDir::new();
+    let db = dir.0.join("costly.kdbx");
+    // KDBX 3.1 has no header hash: its rounds can be set to more than any program uses.
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut bytes = std::fs::read(from.join("k3_aeskdf100_keyfile_arbitrary.kdbx"))?;
+    let rounds = kpz_ffi::kdf_cost_slice(&bytes)?.rounds.to_le_bytes();
+    let at = bytes.windows(8).position(|w| w == rounds).ok_or("rounds")?;
+    bytes.splice(at..at + 8, 300_000_000u64.to_le_bytes());
+    std::fs::write(&db, &bytes)?;
+    let mut a = App::new(dir.0.join("state"), db.to_str().ok_or("path")?, "");
+    a.input(None, Some("some-pass"));
+    a.unlock();
+    a.finish();
+    assert!(a.page == Page::Confirm && a.reader.is_none() && a.login[2].value.is_empty());
+    assert!(read(&frame(&a)).contains("300000000 rounds"));
+    send(&mut a, 'n');
+    assert!(a.page == Page::Login && cost::check(&bytes) == Err(cost::ASK));
+    a.input(None, Some("some-pass"));
+    a.unlock();
+    a.finish();
+    send(&mut a, 'y');
+    // Allowed for this cost, and the password has to be typed again. Not unlocked here: that
+    // is the slow part.
+    assert!(a.page == Page::Login && a.message.contains("again") && cost::check(&bytes) == Ok(()));
     Ok(())
 }

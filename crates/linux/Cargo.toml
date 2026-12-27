@@ -13,7 +13,7 @@ path = "src/main.rs"
 required-features = ["linux-ui"]
 
 [features]
-session = ["dep:kpz-ffi", "dep:kpz-store", "dep:zeroize"]
+session = ["dep:kpz-ffi", "dep:kpz-store", "dep:serde_json", "dep:zeroize"]
 linux-ui = ["session", "dep:gtk4", "dep:kpz-browser", "dep:serde_json"]
 
 [target.'cfg(target_os = "linux")'.dependencies]

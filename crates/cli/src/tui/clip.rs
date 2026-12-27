@@ -2,10 +2,8 @@
 //! know the sequence, or does not allow it, ignores it. Clearing is the same write with a
 //! space, so whatever took the value takes the clearing, too. (An empty write means nothing
 //! to some terminals.)
-use std::time::Duration;
 use zeroize::Zeroizing;
 
-pub(super) const CLEAR_AFTER: Duration = Duration::from_secs(30);
 /// Terminals drop longer sequences.
 const LIMIT: usize = 16 << 10;
 

@@ -84,8 +84,8 @@ and for other providers.
 - **Limits that differ between apps:** attachments up to 32 MiB on Android and 16 MiB on Windows and Linux; the time until
   an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
 - **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac, iPhone and Android; Copy resolves them.
-- **Terminal app, later:** hardware keys (its saves must then use `commit_or_keep`, as the GTK app does), health and other lists by themselves, sorting, recent files, settings, and allowing an unusual
-  unlock cost instead of refusing it.
+- **Terminal app, later:** hardware keys (its saves must then use `commit_or_keep`, as the GTK app does), and
+  the backup count and search in protected fields among its preferences once the shared settings have them.
 - **Android: an export while the app locks.** If it locks while the system's file window is open, that window may leave an empty
   file behind. It should be removed, or a message should say that nothing was exported.
 - **Entry templates**, and a large-type view of a password for typing it elsewhere.

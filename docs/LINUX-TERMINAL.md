@@ -19,8 +19,9 @@ sha256sum --check "$app.sha256"
 "./$app" tui
 ```
 
-Use a UTF-8 terminal with ANSI cursor addressing and an alternate screen.
-The minimum is 28 columns by 9 rows. At 101 columns the group list, entries
+Use a terminal with ANSI cursor addressing and an alternate screen. In a
+locale that is not UTF-8 the frames and signs are drawn in ASCII.
+The minimum is 28 columns by 9 rows. From 97 columns the sidebar, entries
 and details appear together. **?** lists every key in the unlocked library.
 Use **Ctrl+L** to lock before you leave, detach a multiplexer or let the
 computer sleep. A terminal cannot guarantee notification of a desktop lock,
@@ -34,25 +35,37 @@ forced process stop, machine suspend or disconnected client.
   disabled. Use **Tab** or **Shift+Tab** to change fields, **Ctrl+U** to clear
   one and **Enter** to move to the password or submit. Leave the password
   blank for a key-only file. **Ctrl+O** locks and returns to path entry.
+- The unlock page lists the databases opened lately. **Down** goes past the
+  password into the list and **Enter** takes a file. Only paths are kept, and
+  only while **Recent files** is on in the preferences.
 - **Ctrl+N** on the unlock page makes a new database with a password, a key
   file or both. It can also make the key file. It never replaces a file.
   It asks before it leaves out the password.
 - The keys that work now are in the last line, the most needed ones first, and **?** lists
-  all of them. From 70 columns the groups stand beside the entries, from 100 also the
-  details. The app uses the 16 basic colours of the terminal, and none when `NO_COLOR` is
-  set. A pointer marks the chosen row in both cases.
-- **Tab** switches between groups and entries. Choose All entries, One-time
-  codes, Favorites, Recycle bin or a single group. Move with arrows, **j/k**,
-  **Home/End** or page keys. **/** searches titles, usernames, URLs, notes,
+  all of them. From 71 columns the sidebar stands beside the entries, from 97 also the
+  details. The frame of the part that has the keys is in the accent colour. The app uses
+  the 16 colours of the terminal, so it follows a light or dark theme, and a 24-bit accent
+  where `COLORTERM` says `truecolor`. It uses no colour when `NO_COLOR` is set or the
+  terminal type is monochrome. A pointer marks the chosen row in every case.
+- **Tab** switches between the sidebar and the entries. The sidebar holds All
+  entries, Favorites, One-time codes, Passkeys, Expiring (expired or within 30
+  days), Recycle bin, the groups as a tree and the tags. Move with arrows,
+  **j/k**, **Home/End** or page keys. **s** sorts the entries by title,
+  username, website or last change, as the GTK app does. **/** searches titles, usernames, URLs, notes,
   tags and custom fields that are not protected. More terms narrow the list, and
   `tag:work`, `title:`, `user:`, `url:`, `notes:` and `-word` are understood.
   Press **Enter** to accept or **Esc** to clear. From the entry list **Esc**
   resets all filters.
 - **Enter** opens details. Up and down scroll by field. **p** reveals a
-  resolved password and **t** a time-based code for up to ten seconds.
+  resolved password and **t** a time-based code for up to ten seconds, with a
+  bar for the time the code has left. Digits and symbols of a shown password
+  have their own colours.
   Press the same key again to hide. **Esc** returns to the list. Long values
   may require resizing. Control characters are replaced for display.
-- Five minutes without input locks the vault. **Ctrl+Z** locks before job
+- A click chooses a place, an entry or a field, a second click on an entry opens
+  it, and the wheel scrolls. The mouse never changes anything. Hold **Shift** to
+  select text with the terminal, or start with `--no-mouse`.
+- Five minutes without input locks the vault, or the time in the preferences. **Ctrl+Z** locks before job
   suspension. Closing the terminal window locks and ends the
   app. **q** exits from the library, **Esc** from unlock, **Ctrl+C**
   from any screen. Terminal logging, screenshots and multiplexer history can still capture visible data.
@@ -60,8 +73,8 @@ forced process stop, machine suspend or disconnected client.
 
 - **c** lists the values of an entry. **p** shows the selected one and
   **Enter** copies it. Copying uses the terminal's own clipboard sequence
-  (OSC 52). The app asks the terminal to clear the clipboard after 30 seconds,
-  at lock and at exit. It cannot check either step: some terminals ignore the
+  (OSC 52). The app asks the terminal to clear the clipboard after 30 seconds
+  (or the time in the preferences), at lock and at exit. It cannot check either step: some terminals ignore the
   sequence, some ask first, and a clipboard history can keep a copy. Clearing
   also replaces anything copied elsewhere in the meantime. The app does not copy
   inside tmux, screen or on the Linux console, nor values over 16 KiB.
@@ -95,11 +108,15 @@ deletes, replaces or writes an unencrypted file asks first.
 | **h** | History: compare, show an old password, restore or delete a version |
 | **a** | Attachments: add, save a copy (not encrypted), remove |
 | **o** | Set up, replace or remove the one-time code, from a link or a key |
-| **w** | Password health: weak, reused and expired. **x** leaves an entry out |
+| **w** | Password health, grouped by problem. **Enter** opens the entry, **x** leaves it out |
 | **i** | Import CSV, Bitwarden JSON or 1Password 1PUX, after a summary |
 | **X** | Export CSV (not encrypted) to a new file |
 | **S** | Name, recycle bin, history limits, cipher and key derivation |
 | **K** | Change the master key. The key file in use stays unless you choose another one, or none after a question |
+| **,** | Preferences: minutes until locking (0 for never), seconds until the clipboard is cleared, recent files |
+
+The preferences and recent files are those of the GTK app, in
+`$XDG_CONFIG_HOME/keepasszero/settings.json` (`~/.config` by default).
 
 A recovery copy is read-only, so keys that change it are refused.
 
@@ -164,7 +181,9 @@ policy of three copies unless overridden by `--keep`. Open custom backups
 by path. Only interactive edits have automatic pending drafts. The test
 hardware key is disabled. The preview limits database and attachment reads
 to 512 MiB, key files and CLI scripts to 16 MiB, and interactive input to
-1 MiB per field. Unusual derivation costs are refused on unlock.
+1 MiB per field. An unusual derivation cost is refused by the command line.
+The terminal app asks first: after **y** it is allowed until the app ends, and
+you type the password again.
 
 ## Build and reproduce
 
@@ -184,6 +203,7 @@ nice -n 19 cargo clippy --locked -p kpz-cli --features tui --all-targets -- -D w
 state=$(mktemp -d)
 XDG_STATE_HOME="$state" RUSTFLAGS="-C target-feature=+crt-static" \
   nice -n 19 cargo test --locked --release --target "$target" -p kpz-cli --features tui
+# Also the preferences, recent files, mouse reports and ASCII signs.
 nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --idle
 nice -n 19 ~/.venv-linux/bin/python tools/linux/test-terminal.py "$app" --minimal
 nice -n 19 ~/.venv-linux/bin/python tools/linux/test-replicas.py --local "$app"

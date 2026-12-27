@@ -7,4 +7,7 @@ pub mod desktop;
 pub mod hwkey;
 pub mod reader;
 pub mod saving;
+/// The preferences both clients keep in one file.
+#[path = "desktop/settings.rs"]
+pub mod settings;
 pub mod sync;

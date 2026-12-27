@@ -1,269 +1,16 @@
-//! Draw using absolute cell coordinates. Only fixed styles and numeric positions
-//! can emit ANSI. Untrusted text (including paths and pasted text) goes through put.
-use super::input::{Field, Kind};
-use super::{App, Input, LISTS, Page, Reveal, Target, list, now, sheet::Cell};
+//! The pages. Everything is drawn through `Screen`, which says where each thing landed for
+//! the mouse.
+use super::input::{Field, Input, Kind};
+use super::places::{Place, Side};
+use super::screen::{Area, Hit, Region, Screen, width_of};
+use super::theme::{Ink, Theme};
+use super::{App, Page, Reveal, SORTS, Target, list, now, sheet::Cell};
 use kpz_ffi::desktop::{fields, history, otpsetup, passgen};
-use std::fmt::Write;
-use unicode_width::UnicodeWidthChar;
+use std::cell::Cell as Kept;
 use zeroize::Zeroizing;
 
-/// Styles that read on a dark and on a light background, in the 16 basic colours. Every
-/// choice also has a sign of its own, see `plain`.
-const HEAD: &str = "1;97;44";
-const FOCUS: &str = "30;46";
-/// The chosen row of a part that has not the focus.
-const CHOSEN: &str = "97;100";
-const ACCENT: &str = "1;36";
-const KEY: &str = "1";
-const DIM: &str = "2";
-/// Not yellow, which nobody can read on white.
-const WARN: &str = "1;35";
-const BOX: &str = "4";
-const NORMAL: &str = "0";
-/// Before the chosen row of a list.
-const POINTER: &str = "› ";
-
-/// The same without colours, for NO_COLOR (no-color.org).
-fn plain(style: &str) -> &str {
-    match style {
-        HEAD => "1;7",
-        FOCUS => "7",
-        CHOSEN => "1;4",
-        ACCENT | WARN => "1",
-        style => style,
-    }
-}
-
-fn printable(c: char) -> char {
-    match c {
-        '\n' => '↵',
-        '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => '�',
-        c if c.is_control() => '�',
-        _ => c,
-    }
-}
-
-struct Screen {
-    out: Zeroizing<String>,
-    width: usize,
-    height: usize,
-    plain: bool,
-}
-
-impl Screen {
-    fn put(&mut self, x: usize, y: usize, width: usize, style: &'static str, text: &str) {
-        if x >= self.width || y >= self.height {
-            return;
-        }
-        let shown = if self.plain { plain(style) } else { style };
-        let _ = write!(self.out, "\x1b[{};{}H\x1b[0;{shown}m", y + 1, x + 1);
-        let mut left = width.min(self.width - x);
-        for c in text.chars().map(printable).take(left * 8) {
-            let w = c.width().unwrap_or(1);
-            if w > left {
-                break;
-            }
-            self.out.push(c);
-            left -= w;
-        }
-        if [FOCUS, HEAD, CHOSEN, BOX].contains(&style) {
-            self.out.extend(std::iter::repeat_n(' ', left));
-        }
-    }
-    /// One line of a list. A mark at its end says when it was longer.
-    fn cut(&mut self, x: usize, y: usize, width: usize, style: &'static str, text: &str) {
-        self.put(x, y, width, style, text);
-        let mut cells = text.chars().map(|c| printable(c).width().unwrap_or(1));
-        let long = cells
-            .try_fold(0, |used, w| (used + w <= width).then_some(used + w))
-            .is_none();
-        if long && width > 1 {
-            self.put(x + width - 1, y, 1, style, "…");
-        }
-    }
-    /// Text at the right end of a space, over what is there.
-    fn right(&mut self, x: usize, y: usize, width: usize, style: &'static str, text: &str) {
-        let used: usize = text.chars().map(|c| printable(c).width().unwrap_or(1)).sum();
-        if used < width {
-            self.put(x + width - used, y, used, style, text);
-        }
-    }
-    /// A row of a list: chosen or not, with something at the right end.
-    #[allow(clippy::too_many_arguments)]
-    fn row(&mut self, x: usize, y: usize, width: usize, style: &'static str, text: &str, end: &str) {
-        let pointer = if style == NORMAL { "" } else { POINTER };
-        self.put(x, y, width, style, pointer);
-        let used: usize = end.chars().filter_map(|c| c.width()).sum();
-        // Room for the text and a gap.
-        let fits = !end.is_empty() && used + 14 < width;
-        let space = width.saturating_sub(if fits { used + 4 } else { 2 });
-        self.cut(x + 2, y, space, style, text);
-        if fits {
-            self.right(x, y, width - 1, if style == NORMAL { DIM } else { style }, end);
-        }
-    }
-    fn rule(&mut self, y: usize) {
-        self.put(0, y, self.width, DIM, &"─".repeat(self.width));
-    }
-    fn divide(&mut self, x: usize) {
-        for y in 2..self.height - 3 {
-            self.put(x, y, 1, DIM, "│");
-        }
-    }
-    /// The keys at the bottom: "Key What" three spaces apart. What does not fit is left out
-    /// whole, so the most needed ones come first.
-    fn keys(&mut self, y: usize, text: &str) {
-        let mut x = 1;
-        for pair in text.split("   ") {
-            let (key, what) = pair.split_once(' ').unwrap_or((pair, ""));
-            let (k, w) = (key.chars().count(), what.chars().count());
-            if x + k + 1 + w > self.width {
-                break;
-            }
-            self.put(x, y, k, KEY, key);
-            self.put(x + k + 1, y, w, DIM, what);
-            x += k + w + 4;
-        }
-    }
-    /// Wrap at cell boundaries and signal any truncation. Never allocate a
-    /// second copy of a revealed value or silently show a partial password.
-    fn wrap(&mut self, x: usize, mut y: usize, style: &'static str, mut text: &str) -> usize {
-        let width = self.width - x;
-        while y < self.height - 3 {
-            let mut used = 0;
-            let mut end = 0;
-            for c in text.chars().take(width * 8) {
-                used += printable(c).width().unwrap_or(1);
-                if used > width {
-                    break;
-                }
-                end += c.len_utf8();
-            }
-            let Some((line, rest)) = text.split_at_checked(end) else {
-                break;
-            };
-            self.put(x, y, width, style, line);
-            y += 1;
-            if rest.is_empty() {
-                return y;
-            }
-            text = rest;
-        }
-        if style == FOCUS {
-            self.put(x, 3, width, WARN, "Value clipped · resize");
-        } else {
-            self.put(self.width - 1, y - 1, 1, WARN, "…");
-        }
-        y
-    }
-    /// Fixed texts, broken between words.
-    fn prose(&mut self, x: usize, mut y: usize, style: &'static str, text: &str) -> usize {
-        let width = self.width - x;
-        let mut line = String::new();
-        for word in text.split(' ') {
-            let used: usize = line.chars().chain(word.chars()).filter_map(|c| c.width()).sum();
-            if !line.is_empty() && used + 1 > width {
-                y = self.wrap(x, y, style, &line);
-                line.clear();
-            }
-            if y >= self.height - 3 {
-                return y;
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        self.wrap(x, y, style, &line)
-    }
-    fn line(&mut self, y: usize, style: &'static str, text: &str) {
-        self.put(1, y, self.width, style, text);
-    }
-    fn label_width(&self) -> usize {
-        if self.width < 50 { 11 } else { 16 }
-    }
-    fn field(&mut self, y: usize, name: &str, input: &Input, secret: bool, focus: bool, hint: &str) {
-        let start = self.label_width();
-        self.put(1, y, start - 2, if focus { FOCUS } else { ACCENT }, name);
-        let space = self.width - start - 1;
-        let ink = if focus { BOX } else { NORMAL };
-        if focus {
-            self.put(start, y, space, BOX, "");
-        }
-        if input.value.is_empty() && !hint.is_empty() {
-            self.put(start, y, space, DIM, hint);
-        }
-        let mut col = start;
-        if secret {
-            if !input.value.is_empty() {
-                self.put(start, y, 8, ink, "********");
-                col += 8;
-            }
-        } else {
-            let mut used = 0;
-            let mut begin = input.cursor;
-            for (i, c) in input.before().char_indices().rev().take(space * 8) {
-                let w = printable(c).width().unwrap_or(1);
-                if used + w >= space {
-                    break;
-                }
-                used += w;
-                begin = i;
-            }
-            self.put(
-                start,
-                y,
-                used,
-                ink,
-                input.before().get(begin..).unwrap_or_default(),
-            );
-            col += used;
-            let after = self.width.saturating_sub(col + 1 + usize::from(focus));
-            self.put(col + usize::from(focus), y, after, ink, input.after());
-        }
-        if focus {
-            self.put(col, y, 1, FOCUS, " ");
-        }
-    }
-}
-
-fn first(selected: usize, count: usize, height: usize) -> usize {
-    selected
-        .saturating_sub(height / 2)
-        .min(count.saturating_sub(height))
-}
-
-fn group(app: &App, i: usize) -> &str {
-    match LISTS.get(i) {
-        Some(name) => name,
-        None => app
-            .reader
-            .as_ref()
-            .and_then(|r| r.groups.get(i - LISTS.len()))
-            .map_or("", |g| &g.name),
-    }
-}
-
-/// How many entries a list or a group holds.
-fn count(app: &App, i: usize) -> usize {
-    let Some(r) = &app.reader else { return 0 };
-    let live = |test: &dyn Fn(&&kpz_ffi::EntrySummary) -> bool| r.entries.iter().filter(test).count();
-    match i {
-        0 => r.entries.len(),
-        1 => live(&|e| e.has_otp),
-        2 => live(&|e| fields::is_favorite(&e.tags)),
-        3 => (r.all.iter().filter(|g| g.in_recycle_bin || g.is_recycle_bin))
-            .map(|g| g.entry_count as usize)
-            .sum(),
-        i => r
-            .groups
-            .get(i - LISTS.len())
-            .map_or(0, |g| g.entry_count as usize),
-    }
-}
-
 /// Every key, for the help page. An empty key starts a part.
-const HELP: [(&str, &str); 45] = [
+const HELP: [(&str, &str); 49] = [
     ("", "Move around"),
     ("↑↓ j k", "Move"),
     ("Tab", "Groups or entries"),
@@ -272,6 +19,7 @@ const HELP: [(&str, &str); 45] = [
     ("Enter", "Details"),
     ("Esc", "Back"),
     ("/", "Search"),
+    ("s", "Sort the entries"),
     ("?", "This page"),
     ("", "Entry"),
     ("p", "Show the password"),
@@ -300,11 +48,14 @@ const HELP: [(&str, &str); 45] = [
     ("S", "Database settings"),
     ("K", "Change master key"),
     ("E", "Empty the recycle bin"),
+    (",", "Preferences"),
     ("Ctrl+O", "Open another file"),
     ("Ctrl+L", "Lock"),
     ("Ctrl+R", "Recover a backup"),
     ("Ctrl+Z", "Suspend"),
     ("Ctrl+C", "Exit"),
+    ("", "On the unlock page"),
+    ("↑↓", "Recent files"),
     ("", "In a form"),
     ("Tab", "Next field"),
     ("Ctrl+S", "Save"),
@@ -317,11 +68,21 @@ const FORM: [(&str, &str); 5] = [
     ("Ctrl+T", "Protect it or not"),
     ("Ctrl+D", "Remove a field or secret"),
 ];
-const NOTES: [&str; 3] = [
-    "Search looks in titles, names, URLs, notes, tags and fields. More terms narrow it. tag:work, title:, user:, url:, notes: and -word are understood.",
-    "Secrets hide after 10 seconds. The app locks after 5 minutes without a key.",
-    "Copying uses the terminal's clipboard (OSC 52). It is cleared after 30 seconds, at lock and at exit. Some terminals ignore both, and a clipboard history can keep a copy. Not in tmux or screen.",
-];
+
+fn notes(app: &App) -> [String; 4] {
+    let lock = match app.settings.idle {
+        Some(1) => "The app locks after 1 minute without a key.".to_owned(),
+        Some(n) => format!("The app locks after {n} minutes without a key."),
+        None => "The app does not lock by itself.".to_owned(),
+    };
+    let clear = app.clear_after().as_secs();
+    [
+        "Search looks in titles, names, URLs, notes, tags and fields. More terms narrow it. tag:work, title:, user:, url:, notes: and -word are understood.".into(),
+        format!("Secrets hide after 10 seconds. {lock}"),
+        format!("Copying uses the terminal's clipboard (OSC 52). It is cleared after {clear} seconds, at lock and at exit. Some terminals ignore both, and a clipboard history can keep a copy. Not in tmux or screen."),
+        "The mouse chooses and scrolls. Hold Shift to select text with the terminal, or start with --no-mouse.".into(),
+    ]
+}
 
 enum Line {
     Empty,
@@ -330,9 +91,12 @@ enum Line {
     Text(String),
 }
 
-/// The help page for this many columns.
-fn help(width: usize) -> Vec<Line> {
-    let across = (width / 38).clamp(1, 3);
+/// Columns of one key of the help page.
+const HELP_COLUMN: usize = 37;
+
+/// The help page for this many columns inside its frame.
+fn help(app: &App, width: usize) -> Vec<Line> {
+    let across = (width / HELP_COLUMN).clamp(1, 3);
     let mut lines: Vec<Line> = Vec::new();
     for &(key, what) in HELP.iter().chain(&FORM) {
         match lines.last_mut() {
@@ -346,19 +110,10 @@ fn help(width: usize) -> Vec<Line> {
             _ => lines.push(Line::Keys(vec![(key, what)])),
         }
     }
-    for note in NOTES {
+    for note in notes(app) {
         lines.push(Line::Empty);
-        let mut line = String::new();
-        for word in note.split(' ') {
-            if !line.is_empty() && line.chars().count() + word.chars().count() + 3 > width {
-                lines.push(Line::Text(std::mem::take(&mut line)));
-            }
-            if !line.is_empty() {
-                line.push(' ');
-            }
-            line.push_str(word);
-        }
-        lines.push(Line::Text(line));
+        let wrapped = super::screen::wrapped(&note, width);
+        lines.extend(wrapped.into_iter().map(|line| Line::Text(line.to_owned())));
     }
     lines
 }
@@ -369,28 +124,196 @@ fn drawn(width: usize) -> usize {
 }
 
 /// The lines of the help page in a terminal of `width` columns.
-pub(super) fn help_length(width: usize) -> usize {
-    help(drawn(width)).len()
+pub(super) fn help_length(app: &App, width: usize) -> usize {
+    help(app, drawn(width).saturating_sub(4)).len()
 }
 
-fn draw_help(s: &mut Screen, scroll: usize) {
-    let h = s.height - 4;
-    let lines = help(s.width);
-    let across = (s.width / 38).clamp(1, 3);
-    let from = scroll.min(lines.len().saturating_sub(h));
-    for (y, line) in lines.iter().skip(from).take(h).enumerate() {
-        match line {
-            Line::Empty => {}
-            Line::Head(text) => s.line(y + 1, ACCENT, text),
-            Line::Text(text) => s.line(y + 1, DIM, text),
-            Line::Keys(row) => {
-                for (i, (key, what)) in row.iter().enumerate() {
-                    let x = 1 + i * (s.width / across);
-                    s.put(x, y + 1, 10, KEY, key);
-                    s.put(x + 11, y + 1, 26, NORMAL, what);
-                }
-            }
+/// Keep the chosen line in view and move the page no more than that needs.
+fn follow(top: &Kept<usize>, chosen: usize, count: usize, height: usize) -> usize {
+    let margin = usize::from(height > 4);
+    let lowest = (chosen + margin + 1).saturating_sub(height);
+    let highest = chosen.saturating_sub(margin);
+    let from = top
+        .get()
+        .max(lowest)
+        .min(highest)
+        .min(count.saturating_sub(height));
+    top.set(from);
+    from
+}
+
+fn first(selected: usize, count: usize, height: usize) -> usize {
+    selected
+        .saturating_sub(height / 2)
+        .min(count.saturating_sub(height))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum State {
+    Plain,
+    /// Chosen, in the part that has the keys.
+    Focused,
+    /// Chosen, elsewhere.
+    Chosen,
+}
+
+impl State {
+    fn of(chosen: bool, focused: bool) -> Self {
+        match (chosen, focused) {
+            (false, _) => Self::Plain,
+            (true, true) => Self::Focused,
+            (true, false) => Self::Chosen,
         }
+    }
+    fn ink(self, plain: Ink) -> Ink {
+        match self {
+            Self::Plain => plain,
+            Self::Focused => Ink::Selected,
+            Self::Chosen => Ink::Chosen,
+        }
+    }
+}
+
+/// The background and pointer of a row inside a frame, `width` columns from `x`.
+fn marker(s: &mut Screen, x: usize, y: usize, width: usize, state: State) {
+    if state == State::Focused {
+        s.put(x, y, width, Ink::Selected, "");
+    }
+    if state != State::Plain {
+        let pointer = s.theme.glyphs().pointer;
+        s.put(x, y, 1, state.ink(Ink::Normal), pointer);
+    }
+}
+
+/// A row with a text and something at its right end.
+fn row(s: &mut Screen, x: usize, y: usize, width: usize, state: State, text: &str, end: &str) {
+    marker(s, x, y, width, state);
+    let used = width_of(end);
+    // Room for the text and a gap.
+    let fits = used > 0 && used + 10 < width;
+    let space = width.saturating_sub(if fits { used + 4 } else { 2 });
+    s.cut(x + 2, y, space, state.ink(Ink::Normal), text);
+    if fits {
+        s.right(x + 2, y, x + width - 1, state.ink(Ink::Dim), end);
+    }
+}
+
+/// The keys at the bottom: "Key What" three spaces apart. What does not fit is left out
+/// whole, so the most needed ones come first.
+fn keys(s: &mut Screen, y: usize, text: &str) {
+    let text = s.theme.fixed(text).into_owned();
+    let mut x = 1;
+    for pair in text.split("   ") {
+        let (key, what) = pair.split_once(' ').unwrap_or((pair, ""));
+        let (k, w) = (width_of(key), width_of(what));
+        if x + k + 1 + w > s.width {
+            break;
+        }
+        s.put(x, y, k, Ink::Heading, key);
+        s.put(x + k + 1, y, w, Ink::Dim, what);
+        x += k + w + 4;
+    }
+}
+
+/// A frame in the middle, `width` wide at most, with `rows` lines inside if there are.
+fn boxed(s: &mut Screen, bottom: usize, width: usize, rows: usize, title: &str, end: &str) -> Area {
+    let space = bottom.saturating_sub(1);
+    let h = (rows + 2).min(space);
+    let w = width.min(s.width);
+    let area = Area {
+        x: (s.width - w) / 2,
+        y: 1 + (space - h) / 3,
+        w,
+        h,
+    };
+    s.frame(area, title, end, true);
+    area
+}
+
+/// The whole space between the header and the messages.
+fn page(s: &mut Screen, bottom: usize, title: &str, end: &str) -> Area {
+    let area = Area {
+        x: 0,
+        y: 1,
+        w: s.width,
+        h: bottom.saturating_sub(1),
+    };
+    s.frame(area, title, end, true);
+    area
+}
+
+fn label_width(width: usize) -> usize {
+    if width < 44 { 11 } else { 16 }
+}
+
+/// A field to type in: the name, then the value on a line that shows where it goes. `width`
+/// counts from `x`, the marker's column.
+#[allow(clippy::too_many_arguments)]
+fn field(
+    s: &mut Screen,
+    x: usize,
+    y: usize,
+    width: usize,
+    name: &str,
+    input: &Input,
+    secret: bool,
+    focus: bool,
+    hint: &str,
+) {
+    let label = label_width(width);
+    if focus {
+        let pointer = s.theme.glyphs().pointer;
+        s.put(x, y, 1, Ink::Heading, pointer);
+    }
+    s.cut(
+        x + 2,
+        y,
+        label - 1,
+        if focus { Ink::Heading } else { Ink::Dim },
+        name,
+    );
+    let start = x + 2 + label;
+    let space = width.saturating_sub(label + 3);
+    if space < 2 {
+        return;
+    }
+    s.put(start, y, space, Ink::Field, "");
+    let mut col = start;
+    if secret {
+        // Always the same, so that it says nothing about the length.
+        if !input.value.is_empty() {
+            s.put(start, y, space.min(8), Ink::Field, "********");
+            col += 8.min(space - 1);
+        }
+    } else {
+        let mut used = 0;
+        let mut begin = input.cursor;
+        for (i, c) in input.before().char_indices().rev().take(space * 8) {
+            let w = super::screen::cells(c);
+            if used + w >= space {
+                break;
+            }
+            used += w;
+            begin = i;
+        }
+        let before = input.before().get(begin..).unwrap_or_default();
+        if used > 0 {
+            s.put(start, y, used, Ink::Field, before);
+        }
+        col += used;
+        let skip = usize::from(focus);
+        let after = (start + space).saturating_sub(col + skip);
+        if !input.after().is_empty() {
+            s.put(col + skip, y, after, Ink::Field, input.after());
+        }
+    }
+    if input.value.is_empty() && !hint.is_empty() {
+        let hint = s.theme.fixed(hint.trim_start()).into_owned();
+        let at = col + usize::from(focus);
+        s.cut(at, y, (start + space).saturating_sub(at), Ink::Hint, &hint);
+    }
+    if focus {
+        s.put(col, y, 1, Ink::Selected, " ");
     }
 }
 
@@ -415,15 +338,16 @@ fn revealed(a: &App, what: &Reveal) -> Option<Zeroizing<String>> {
         .map(Zeroizing::new)
 }
 
-/// The label and the value of `a.reveal`. Returns the next free line.
-fn draw_reveal(s: &mut Screen, a: &App, x: usize, y: usize) -> usize {
+/// The label and the value of `a.reveal`, above line `bottom`. The next free line.
+fn draw_reveal(s: &mut Screen, a: &App, x: usize, y: usize, width: usize, bottom: usize) -> usize {
     let Some((what, at)) = &a.reveal else { return y };
     let left = super::REVEAL.saturating_sub(at.elapsed()).as_secs() + 1;
-    let width = s.width - x;
+    let dot = s.theme.glyphs().dot;
+    let mut countdown = None;
     let label = match what {
-        Reveal::Password => format!("Password · hides in {left}s"),
-        Reveal::Version(_) => format!("Old password · hides in {left}s"),
-        Reveal::Value(name) => format!("{} · hides in {left}s", spoken(name)),
+        Reveal::Password => format!("Password {dot} hides in {left}s"),
+        Reveal::Version(_) => format!("Old password {dot} hides in {left}s"),
+        Reveal::Value(name) => format!("{} {dot} hides in {left}s", spoken(name)),
         Reveal::Code => {
             let period = a
                 .reader
@@ -433,24 +357,38 @@ fn draw_reveal(s: &mut Screen, a: &App, x: usize, y: usize) -> usize {
             match period {
                 Some(code) if code.period > 0 => {
                     drop(Zeroizing::new(code.code));
-                    let full = (10 * code.remaining).div_ceil(code.period).min(10) as usize;
-                    let bar = "█".repeat(full) + &"░".repeat(10 - full);
-                    format!("Time code · {bar} {}s", code.remaining)
+                    countdown = Some((code.remaining, code.period));
+                    format!("Time code {dot} {}s", code.remaining)
                 }
                 _ => "Time code".to_owned(),
             }
         }
     };
-    s.put(x, y, width, WARN, &label);
-    // Prevent String growth freeing a buffer containing a reveal.
-    s.out.reserve(s.height * (width * 32 + 192) + 1024);
-    match revealed(a, what) {
-        Some(value) => s.wrap(x, y + 1, FOCUS, &value),
-        None => {
-            s.put(x, y + 1, width, WARN, "Unavailable");
-            y + 2
-        }
+    if y >= bottom {
+        return y;
     }
+    s.cut(x, y, width, Ink::Warn, &label);
+    let Some(value) = revealed(a, what) else {
+        s.put(x, y + 1, width, Ink::Warn, "Unavailable");
+        return y + 2;
+    };
+    // The code itself is short: its bar stands under it.
+    let Some(mut next) = s.secret(x, y + 1, width, bottom, &value) else {
+        let clipped = s.theme.fixed("Value clipped · resize").into_owned();
+        s.put(x, y, width, Ink::Warn, &" ".repeat(width));
+        s.put(x, y, width, Ink::Warn, &clipped);
+        return bottom;
+    };
+    if let Some((remaining, period)) = countdown
+        && next < bottom
+    {
+        let cells = width.min(24);
+        let full = (cells as u64 * u64::from(remaining)).div_ceil(u64::from(period));
+        let ink = if remaining <= 5 { Ink::Warn } else { Ink::Accent };
+        s.bar(x, next, cells, usize::try_from(full).unwrap_or(cells), ink);
+        next += 1;
+    }
+    next
 }
 
 /// What people call the standard fields.
@@ -513,8 +451,335 @@ pub(super) fn details(a: &App) -> Vec<(String, String)> {
     lines
 }
 
-fn draw_list(s: &mut Screen, a: &App) {
+/// The title of an entry, or what stands for a missing one.
+fn title_of(title: Option<&str>) -> &str {
+    title.filter(|t| !t.is_empty()).unwrap_or("(untitled)")
+}
+
+/// How the window is divided: the widths of the sidebar, the entries and the details. 0: not
+/// beside the others.
+fn columns(width: usize) -> (usize, usize, usize) {
+    match width {
+        96.. => {
+            let side = (width / 5).clamp(22, 30);
+            let entries = ((width - side) / 2).min(60);
+            (side, entries, width - side - entries)
+        }
+        70.. => (23, width - 23, 0),
+        _ => (0, width, 0),
+    }
+}
+
+/// A line of the sidebar.
+enum SideLine<'a> {
+    Gap,
+    Head(&'static str),
+    Place(usize, &'a Side),
+}
+
+fn side_pane(s: &mut Screen, a: &App, area: Area, active: bool) {
+    s.frame(area, "Library", "", active);
+    let Area { x, y, w, h } = area;
+    for line in y..y + h {
+        s.region(x, line, w, Hit::SidePane);
+    }
+    let mut lines = Vec::new();
+    let (mut groups, mut tags) = (false, false);
+    for (i, side) in a.side.iter().enumerate() {
+        let head = match side.place {
+            Place::Group(_) if !std::mem::replace(&mut groups, true) => Some("Groups"),
+            Place::Tag(_) if !std::mem::replace(&mut tags, true) => Some("Tags"),
+            _ => None,
+        };
+        if let Some(head) = head {
+            lines.extend([SideLine::Gap, SideLine::Head(head)]);
+        }
+        lines.push(SideLine::Place(i, side));
+    }
+    let (inner, rows) = (w.saturating_sub(2), h.saturating_sub(2));
+    let chosen = lines
+        .iter()
+        .position(|l| matches!(l, SideLine::Place(i, _) if *i == a.group))
+        .unwrap_or(0);
+    let from = follow(&a.side_top, chosen, lines.len(), rows);
+    let tree = s.theme.glyphs().tree;
+    for (line, y) in lines.iter().skip(from).take(rows).zip(y + 1..) {
+        match line {
+            SideLine::Gap => {}
+            SideLine::Head(text) => s.put(x + 2, y, inner - 1, Ink::Dim, text),
+            SideLine::Place(i, side) => {
+                let state = State::of(*i == a.group, a.page == Page::Groups);
+                marker(s, x + 1, y, inner, state);
+                let mut guides = String::new();
+                for (level, goes_on) in side.branches.iter().enumerate() {
+                    let last = level + 1 == side.branches.len();
+                    guides.push_str(match (last, goes_on) {
+                        (false, true) => tree[0],
+                        (false, false) => "  ",
+                        (true, true) => tree[1],
+                        (true, false) => tree[2],
+                    });
+                }
+                let indent = width_of(&guides).min(inner / 2);
+                s.put(x + 3, y, indent, state.ink(Ink::Dim), &guides);
+                let count = match side.count {
+                    0 => String::new(),
+                    n => n.to_string(),
+                };
+                let end = x + w - 2;
+                let taken = if count.is_empty() { 0 } else { count.len() + 1 };
+                let at = x + 3 + indent;
+                s.cut(
+                    at,
+                    y,
+                    end.saturating_sub(at + taken),
+                    state.ink(Ink::Normal),
+                    &side.name,
+                );
+                s.right(at, y, end, state.ink(Ink::Dim), &count);
+                s.region(x, y, w, Hit::Side(*i));
+            }
+        }
+    }
+}
+
+fn entry_pane(s: &mut Screen, a: &App, area: Area, active: bool) {
+    let Area { x, y, w, h } = area;
+    let count = match a.hits.len() {
+        1 => "1 entry".to_owned(),
+        n => format!("{n} entries"),
+    };
+    let name = a.side.get(a.group).map_or("All entries", |s| &s.name);
+    s.frame(area, name, &count, active);
+    for line in y..y + h {
+        s.region(x, line, w, Hit::EntryPane);
+    }
+    let inner = w.saturating_sub(2);
+    let mut top = y + 1;
+    let bottom = y + h - 1;
+    if a.page == Page::Search {
+        field(
+            s,
+            x + 1,
+            top,
+            inner,
+            "Search",
+            &a.query,
+            false,
+            true,
+            " Type to filter",
+        );
+        top += 1;
+    } else if !a.query.value.is_empty() {
+        s.put(x + 3, top, 8, Ink::Dim, "Search:");
+        s.cut(x + 11, top, w.saturating_sub(13), Ink::Accent, &a.query.value);
+        top += 1;
+    }
+    if top > y + 1 && top + 1 < bottom {
+        s.divider(area, top, active);
+        top += 1;
+    }
+    let chosen_sort = SORTS.iter().find(|o| o.0 == a.settings.sort && o.0 != "title");
+    if let Some((_, order)) = chosen_sort {
+        let text = format!(" sorted by {order} ");
+        s.right(x + 2, bottom, x + w - 2, Ink::Dim, &text);
+    }
+    if a.hits.is_empty() {
+        let text = if !a.query.value.is_empty() {
+            "Nothing found. Try fewer or other words."
+        } else if a.recovery
+            || !matches!(
+                a.side.get(a.group).map(|s| &s.place),
+                Some(Place::All | Place::Group(_))
+            )
+        {
+            "Nothing here."
+        } else {
+            "No entries here. n makes a new one."
+        };
+        let y = (top + 1).min(bottom - 1);
+        s.prose(x + 3, y, inner.saturating_sub(3), bottom, Ink::Dim, text);
+        return;
+    }
+    let rows = bottom.saturating_sub(top);
+    let from = follow(&a.list_top, a.selected, a.hits.len(), rows);
+    let now = now();
+    for ((i, entry), y) in a.hits.iter().enumerate().skip(from).take(rows).zip(top..) {
+        let focused = matches!(a.page, Page::Entries | Page::Search);
+        let state = State::of(i == a.selected, focused);
+        marker(s, x + 1, y, inner, state);
+        s.region(x, y, w, Hit::Entry(i));
+        let star = s.theme.glyphs().star;
+        let mut marks = Vec::new();
+        if entry.expires_at.is_some_and(|at| at <= now) {
+            marks.push("expired");
+        }
+        if entry.has_otp {
+            marks.push("code");
+        }
+        if entry.has_passkey {
+            marks.push("passkey");
+        }
+        if fields::is_favorite(&entry.tags) {
+            marks.push(star);
+        }
+        let marks = marks.join(" ");
+        let end = x + w - 2;
+        let room = w.saturating_sub(5);
+        // The marks only where the title keeps most of the line.
+        let used = width_of(&marks);
+        let taken = if used > 0 && used + 14 < room { used + 1 } else { 0 };
+        if taken > 0 {
+            s.right(x + 3, y, end, state.ink(Ink::Dim), &marks);
+        }
+        let room = room - taken;
+        let split = if w >= 38 { (w - 4) * 11 / 20 } else { room };
+        let title = title_of(entry.title.as_deref());
+        s.cut(
+            x + 3,
+            y,
+            split.min(room).saturating_sub(1),
+            state.ink(Ink::Normal),
+            title,
+        );
+        if split + 4 < room {
+            let name = entry.user_name.as_deref().unwrap_or("");
+            s.cut(x + 3 + split, y, room - split, state.ink(Ink::Dim), name);
+        }
+    }
+}
+
+fn detail_pane(s: &mut Screen, a: &App, area: Area, active: bool) {
+    let Area { x, y, w, h } = area;
+    s.frame(area, "Details", "", active);
+    for line in y..y + h {
+        s.region(x, line, w, Hit::DetailPane);
+    }
+    let (x, width) = (x + 2, w.saturating_sub(4));
+    let bottom = y + h - 1;
+    let mut y = y + 1;
+    if a.reveal.is_some() {
+        y = draw_reveal(s, a, x, y, width, bottom) + 1;
+    }
+    let lines = details(a);
+    if lines.is_empty() {
+        s.prose(x, y, width, bottom, Ink::Dim, "No entry selected");
+        return;
+    }
+    let label = (width / 3).min(14);
+    for (name, value) in lines.iter().skip(a.scroll) {
+        if y >= bottom {
+            break;
+        }
+        match name.as_str() {
+            // The title heads the card.
+            "Title" => {
+                let title = title_of(Some(value));
+                y = s.prose(x, y, width, bottom, Ink::Heading, title) + 1;
+                continue;
+            }
+            // What is about the entry rather than in it stands apart.
+            "Group" if a.scroll == 0 => y += 1,
+            _ => {}
+        }
+        if y >= bottom {
+            break;
+        }
+        let ink = match name.as_str() {
+            "Expired" => Ink::Warn,
+            _ => Ink::Normal,
+        };
+        s.cut(x, y, label - 1, Ink::Dim, name);
+        // Only our own hints are rewritten for an ASCII terminal, never what the entry holds.
+        let ours = matches!(name.as_str(), "Time code" | "Attachments" | "History");
+        let value = if ours {
+            s.theme.fixed(value)
+        } else {
+            value.as_str().into()
+        };
+        for line in value.split('\n') {
+            if y < bottom {
+                y = s.prose(x + label, y, width - label, bottom, ink, line);
+            }
+        }
+    }
+}
+
+fn library(s: &mut Screen, a: &App, bottom: usize) {
+    let (side, entries, detail) = columns(s.width);
+    let h = bottom.saturating_sub(1);
+    let area = |x, w| Area { x, y: 1, w, h };
+    // The details take the whole window when they have no column of their own.
+    let alone = detail == 0 && a.page == Page::Detail;
+    if side == 0 {
+        match a.page {
+            Page::Groups => side_pane(s, a, area(0, s.width), true),
+            Page::Detail => detail_pane(s, a, area(0, s.width), true),
+            _ => entry_pane(s, a, area(0, s.width), true),
+        }
+        return;
+    }
+    if alone {
+        detail_pane(s, a, area(0, s.width), true);
+        return;
+    }
+    side_pane(s, a, area(0, side), a.page == Page::Groups);
+    let listed = matches!(a.page, Page::Entries | Page::Search);
+    entry_pane(s, a, area(side, entries), listed);
+    if detail > 0 {
+        detail_pane(s, a, area(side + entries, detail), a.page == Page::Detail);
+    }
+}
+
+fn draw_help(s: &mut Screen, a: &App, bottom: usize) {
+    let area = page(s, bottom, "Shortcuts", "");
+    let width = s.width.saturating_sub(4);
+    let rows = area.h.saturating_sub(2);
+    let lines = help(a, width);
+    let across = (width / HELP_COLUMN).clamp(1, 3);
+    let from = a.scroll.min(lines.len().saturating_sub(rows));
+    for (line, y) in lines.iter().skip(from).take(rows).zip(area.y + 1..) {
+        match line {
+            Line::Empty => {}
+            Line::Head(text) => s.put(2, y, width, Ink::Heading, text),
+            Line::Text(text) => {
+                let text = s.theme.fixed(text).into_owned();
+                s.put(2, y, width, Ink::Dim, &text);
+            }
+            Line::Keys(row) => {
+                for (i, (key, what)) in row.iter().enumerate() {
+                    let x = 2 + i * (width / across);
+                    let key = s.theme.fixed(key).into_owned();
+                    s.put(x, y, 10, Ink::Bold, &key);
+                    s.cut(
+                        x + 11,
+                        y,
+                        (width / across).saturating_sub(11).min(width.saturating_sub(11)),
+                        Ink::Normal,
+                        what,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A line of a list page.
+enum ListLine<'a> {
+    Head(&'static str, usize),
+    Item(usize, &'a list::Item),
+}
+
+fn draw_list(s: &mut Screen, a: &App, bottom: usize) {
     let Some(list) = &a.list else { return };
+    let count = match list.kind {
+        list::Kind::Sort => String::new(),
+        _ => list.items.len().to_string(),
+    };
+    let area = match list.kind {
+        list::Kind::Sort => boxed(s, bottom, 40, list.items.len() + 2, list.title(), ""),
+        _ => page(s, bottom, list.title(), &count),
+    };
     let entry = matches!(
         list.kind,
         list::Kind::Values(_)
@@ -522,41 +787,112 @@ fn draw_list(s: &mut Screen, a: &App) {
             | list::Kind::Attachments(_)
             | list::Kind::MoveEntry(_)
     );
-    let title = match list.kind {
+    let subject = match list.kind {
         list::Kind::MoveGroup(_) => a.selected_group().map(|g| g.name.as_str()),
         _ => a.row().filter(|_| entry).and_then(|r| r.title.as_deref()),
     };
-    s.line(1, ACCENT, title.filter(|t| !t.is_empty()).unwrap_or(list.title()));
-    let h = s.height - 5;
-    let below = match list.kind {
-        list::Kind::MoveEntry(_) | list::Kind::MoveGroup(_) => 0,
-        _ => (h / 2).min(9),
-    };
-    if list.items.is_empty() {
-        s.line(2, DIM, "Nothing here");
+    let width = s.width.saturating_sub(4);
+    let inner = area.w.saturating_sub(2);
+    let end = area.y + area.h - 1;
+    let mut top = area.y + 1;
+    if matches!(list.kind, list::Kind::Sort) && area.h >= list.items.len() + 4 {
+        top += 1;
     }
-    let rows = h - below;
-    for (y, (i, item)) in list
-        .items
+    if let Some(subject) = subject.filter(|t| !t.is_empty()) {
+        s.cut(2, top, width, Ink::Heading, subject);
+        top += 1;
+    }
+    let mut lines = Vec::new();
+    let mut section = "";
+    for (i, item) in list.items.iter().enumerate() {
+        if item.section != section {
+            section = item.section;
+            let n = list.items.iter().filter(|o| o.section == section).count();
+            lines.push(ListLine::Head(section, n));
+        }
+        lines.push(ListLine::Item(i, item));
+    }
+    if lines.is_empty() {
+        s.put(3, top, width, Ink::Dim, "Nothing here");
+    }
+    let space = end.saturating_sub(top);
+    let below = match list.kind {
+        list::Kind::MoveEntry(_) | list::Kind::MoveGroup(_) | list::Kind::Sort => 0,
+        list::Kind::Health => 3.min(space / 3),
+        _ => (space / 2).min(9),
+    };
+    let rows = space - below;
+    let chosen = lines
         .iter()
-        .enumerate()
-        .skip(first(list.at, list.items.len(), rows))
-        .take(rows)
-        .enumerate()
-    {
-        let style = if i == list.at { FOCUS } else { NORMAL };
-        s.row(0, y + 2, s.width, style, &item.text, "");
+        .position(|l| matches!(l, ListLine::Item(i, _) if *i == list.at))
+        .unwrap_or(0);
+    let from = first(chosen, lines.len(), rows);
+    // A heading stays with its first line.
+    for (line, y) in lines.iter().skip(from).take(rows).zip(top..) {
+        match line {
+            ListLine::Head(name, n) => {
+                s.put(2, y, width, Ink::Heading, name);
+                s.put(3 + width_of(name), y, 8, Ink::Dim, &format!("({n})"));
+            }
+            ListLine::Item(i, item) => {
+                let state = State::of(*i == list.at, true);
+                s.region(area.x, y, area.w, Hit::Item(*i));
+                let text = &item.text;
+                match list.kind {
+                    list::Kind::Values(_) => {
+                        let (name, value) = text.split_once(": ").unwrap_or((text, ""));
+                        marker(s, 1, y, inner, state);
+                        let label = (width / 3).clamp(12, 20);
+                        s.cut(3, y, label - 1, state.ink(Ink::Normal), name);
+                        s.cut(
+                            3 + label,
+                            y,
+                            width.saturating_sub(label + 2),
+                            state.ink(Ink::Dim),
+                            value,
+                        );
+                    }
+                    list::Kind::Health => {
+                        marker(s, 1, y, inner, state);
+                        let mut parts = item.text.split('\t');
+                        let mut part = || parts.next().unwrap_or_default();
+                        let (title, user, detail) = (part(), part(), part());
+                        let right = width_of(detail);
+                        let room = width.saturating_sub(right + 3);
+                        let split = if width >= 50 && !user.is_empty() {
+                            width * 2 / 5
+                        } else {
+                            room
+                        };
+                        s.cut(3, y, split.saturating_sub(1), state.ink(Ink::Normal), title);
+                        if split < room {
+                            s.cut(3 + split, y, room - split, state.ink(Ink::Dim), user);
+                        }
+                        s.right(3 + width.min(14), y, 1 + inner - 1, state.ink(Ink::Dim), detail);
+                    }
+                    list::Kind::Sort => {
+                        let mark = if item.off { "current" } else { "" };
+                        row(s, area.x + 1, y, inner, state, text, mark);
+                    }
+                    _ => row(s, 1, y, inner, state, text, ""),
+                }
+            }
+        }
     }
     if below == 0 {
         return;
     }
-    let mut y = 2 + list.items.len().clamp(1, rows) + 1;
+    let mut y = top + lines.len().clamp(1, rows);
+    if y < end {
+        s.divider(area, y, true);
+        y += 1;
+    }
     if a.reveal.is_some() {
-        draw_reveal(s, a, 1, y);
+        draw_reveal(s, a, 2, y, width, end);
         return;
     }
-    if y < s.height - 3 && !list.note.is_empty() {
-        y = s.prose(1, y, DIM, &list.note);
+    if !list.note.is_empty() {
+        y = s.prose(2, y, width, end, Ink::Dim, &list.note);
     }
     // What the selected version holds that the entry does not: names only.
     if let (list::Kind::History(id), Some(item), Some(r)) = (&list.kind, list.items.get(list.at), &a.reader)
@@ -564,20 +900,198 @@ fn draw_list(s: &mut Screen, a: &App) {
     {
         let lines = history::compare_lines(&c);
         if lines.is_empty() {
-            s.put(1, y, s.width, DIM, "No field differs from the current entry");
+            s.put(
+                2,
+                y.min(end - 1),
+                width,
+                Ink::Dim,
+                "No field differs from the current entry",
+            );
         }
-        for (line, y) in lines.iter().zip(y..s.height - 3) {
-            s.put(1, y, s.width, NORMAL, line);
+        for (line, y) in lines.iter().zip(y..end) {
+            s.cut(2, y, width, Ink::Normal, line);
         }
     }
 }
 
-fn draw_sheet(s: &mut Screen, a: &App) {
+/// The estimate for a password being typed, and its bar; it names no part of it.
+fn strength(password: &str) -> Option<(String, usize, Ink)> {
+    use kpz_ffi::StrengthRating::*;
+    if password.is_empty() || password.len() > 1024 {
+        return None;
+    }
+    let bytes = kpz_ffi::SecretBytes::new(password.as_bytes().to_vec());
+    let estimate = kpz_ffi::estimate_strength(bytes);
+    let (fifths, ink) = match estimate.rating {
+        VeryWeak => (1, Ink::Bad),
+        Weak => (2, Ink::Bad),
+        Fair => (3, Ink::Fair),
+        Strong => (4, Ink::Good),
+        VeryStrong => (5, Ink::Good),
+    };
+    Some((passgen::strength_text(&estimate), fifths, ink))
+}
+
+/// How many lines the strength takes: the bar and its words beside it, or below it.
+fn strength_rows(width: usize, words: &str) -> usize {
+    if width >= width_of(words) + 11 { 1 } else { 2 }
+}
+
+fn strength_lines(
+    s: &mut Screen,
+    x: usize,
+    y: usize,
+    width: usize,
+    bottom: usize,
+    of: &(String, usize, Ink),
+) -> usize {
+    let (text, fifths, ink) = of;
+    if y >= bottom {
+        return y;
+    }
+    let text = s.theme.fixed(text).into_owned();
+    let below = strength_rows(width, &text) == 2;
+    // A shorter bar, where that keeps the words beside it.
+    let cells = if below {
+        width.min(20)
+    } else {
+        (width - width_of(&text) - 1).min(20)
+    };
+    s.bar(x, y, cells, cells * fifths / 5, *ink);
+    if !below {
+        s.put(x + cells + 1, y, width - cells - 1, Ink::Dim, &text);
+        y + 1
+    } else if y + 1 < bottom {
+        s.cut(x, y + 1, width, Ink::Dim, &text);
+        y + 2
+    } else {
+        y + 1
+    }
+}
+
+/// The message of the page, under its fields.
+fn said(s: &mut Screen, a: &App, x: usize, y: usize, width: usize, bottom: usize) -> usize {
+    if a.message.is_empty() {
+        return y;
+    }
+    let ink = if a.failed { Ink::Warn } else { Ink::Bold };
+    let text = s.theme.fixed(&a.message).into_owned();
+    s.prose(x, y, width, bottom, ink, &text)
+}
+
+fn draw_login(s: &mut Screen, a: &App, bottom: usize) {
+    let [path, key, password] = &a.login;
+    let recent: Vec<_> = a.recent().collect();
+    let width = 72.min(s.width);
+    let inner = width.saturating_sub(4);
+    let roomy = bottom >= 14;
+    let gap = usize::from(roomy);
+    let note = "Nothing is sent anywhere. The password stays in this window.";
+    let note_rows = super::screen::wrapped(note, inner).len();
+    let message_rows = if a.message.is_empty() {
+        0
+    } else {
+        super::screen::wrapped(&a.message, inner).len() + gap
+    };
+    let recent_rows = if recent.is_empty() {
+        0
+    } else {
+        recent.len() + 1 + gap
+    };
+    let rows = gap * 2 + 3 + message_rows + if roomy { note_rows + gap } else { 0 } + recent_rows;
+    let area = boxed(s, bottom, width, rows, "Open a KeePass database", "");
+    let (x, end) = (area.x + 1, area.y + area.h - 1);
+    let mut y = area.y + 1 + gap;
+    let fields = [
+        ("Database", path, false, " Path to file"),
+        ("Key file", key, false, " Optional"),
+        ("Password", password, true, ""),
+    ];
+    for (i, (name, input, secret, hint)) in fields.into_iter().enumerate() {
+        if y >= end {
+            return;
+        }
+        field(s, x, y, width - 2, name, input, secret, a.focus == i, hint);
+        s.region(x, y, width - 2, Hit::Field(i));
+        y += 1;
+    }
+    y += gap;
+    let x = area.x + 2;
+    if !a.message.is_empty() {
+        y = said(s, a, x, y, inner, end) + gap;
+    }
+    if !recent.is_empty() && y + 1 < end {
+        s.put(x, y, inner, Ink::Dim, "Recent");
+        y += 1;
+        let home = std::env::var_os("HOME");
+        let rows = end.saturating_sub(y);
+        let chosen = a.focus.saturating_sub(3);
+        let from = first(chosen, recent.len(), rows);
+        for (i, path) in recent.iter().enumerate().skip(from).take(rows) {
+            let state = State::of(a.focus == 3 + i, true);
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let parent = path.parent().unwrap_or(path);
+            let folder = match home.as_ref().and_then(|h| parent.strip_prefix(h).ok()) {
+                Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+                Some(rest) => format!("~/{}", rest.to_string_lossy()),
+                None => parent.to_string_lossy().into_owned(),
+            };
+            let row = area.x + 1;
+            marker(s, row, y, width - 2, state);
+            let split = (inner / 3).clamp(10, 22);
+            s.cut(row + 2, y, split - 1, state.ink(Ink::Normal), &name);
+            s.cut(
+                row + 2 + split,
+                y,
+                inner.saturating_sub(split + 1),
+                state.ink(Ink::Dim),
+                &folder,
+            );
+            s.region(row, y, width - 2, Hit::Field(3 + i));
+            y += 1;
+        }
+        y += gap;
+    }
+    if roomy && y < end {
+        s.prose(x, y, inner, end, Ink::Dim, note);
+    }
+}
+
+fn draw_sheet(s: &mut Screen, a: &App, bottom: usize) {
     let Some(sheet) = &a.sheet else { return };
+    let width = 84.min(s.width);
+    let inner = width.saturating_sub(4);
     let n = sheet.rows.len();
-    let notes = if s.height >= 16 { 4 } else { 0 };
-    let mut y = if notes > 0 { 2 } else { 1 };
-    let h = (s.height - 3 - y - notes).min(n);
+    let typed = strength(sheet.text("Password")).or_else(|| strength(sheet.text("New password")));
+    let mut said_below: Vec<String> = Vec::new();
+    if matches!(sheet.kind, super::sheet::Kind::Generator)
+        && let Ok(profile) = sheet.generator().and_then(|g| g.profile())
+    {
+        said_below.push(format!("About {:.0} bits", kpz_ffi::profile_entropy(profile)));
+    }
+    said_below.extend(sheet.notes.iter().cloned());
+    let note_rows: usize = said_below
+        .iter()
+        .map(|t| super::screen::wrapped(t, inner).len())
+        .sum();
+    let message_rows = if a.message.is_empty() {
+        0
+    } else {
+        super::screen::wrapped(&a.message, inner).len()
+    };
+    let extra = usize::from(typed.is_some()) + message_rows + note_rows;
+    let area = boxed(s, bottom, width, n + extra + 3, sheet.title(), "");
+    let (x, end) = (area.x + 1, area.y + area.h - 1);
+    let space = area.h.saturating_sub(2);
+    // The fields come first; a short window drops the air and then the notes.
+    let gap = usize::from(space > n + extra + 1);
+    let kept = if space >= 10 {
+        extra.min(5)
+    } else {
+        message_rows.min(2)
+    };
+    let h = space.saturating_sub(kept + gap).clamp(1, n);
+    let mut y = area.y + 1 + gap;
     for (i, (name, cell)) in sheet
         .rows
         .iter()
@@ -586,219 +1100,206 @@ fn draw_sheet(s: &mut Screen, a: &App) {
         .take(h)
     {
         let focus = i == sheet.focus;
+        s.region(x, y, width - 2, Hit::Field(i));
         match cell {
-            Cell::Text { input, secret, hint } => s.field(y, name, input, *secret, focus, hint),
+            Cell::Text { input, secret, hint } => {
+                field(s, x, y, width - 2, name, input, *secret, focus, hint);
+            }
             Cell::Choice { options, at } => {
                 let value = options.get(*at).copied().unwrap_or_default();
-                let start = s.label_width();
-                s.put(1, y, start - 2, if focus { FOCUS } else { ACCENT }, name);
+                let label = label_width(width - 2);
+                if focus {
+                    let pointer = s.theme.glyphs().pointer;
+                    s.put(x, y, 1, Ink::Heading, pointer);
+                }
+                let ink = if focus { Ink::Heading } else { Ink::Dim };
+                s.cut(x + 2, y, label - 1, ink, name);
                 let text = if focus {
                     format!("< {value} >")
                 } else {
                     value.to_owned()
                 };
-                s.put(start, y, s.width, NORMAL, &text);
+                let start = x + 2 + label;
+                s.cut(
+                    start,
+                    y,
+                    (area.x + width - 1).saturating_sub(start),
+                    Ink::Normal,
+                    &text,
+                );
             }
         }
         y += 1;
     }
-    if notes == 0 {
-        return;
+    let x = area.x + 2;
+    y = said(s, a, x, y, inner, end);
+    y += gap;
+    if let Some(of) = typed {
+        y = strength_lines(s, x, y, inner, end, &of);
     }
-    y += 1;
-    let mut said = sheet.notes.clone();
-    if matches!(sheet.kind, super::sheet::Kind::Generator)
-        && let Ok(profile) = sheet.generator().and_then(|g| g.profile())
-    {
-        said.insert(0, format!("About {:.0} bits", kpz_ffi::profile_entropy(profile)));
-    }
-    if let Some(e) = strength(sheet.text("Password")).or_else(|| strength(sheet.text("New password"))) {
-        said.insert(0, e);
-    }
-    for note in &said {
-        if y < s.height - 3 {
-            y = s.prose(1, y, DIM, note);
+    for note in &said_below {
+        if y < end {
+            y = s.prose(x, y, inner, end, Ink::Dim, note);
         }
     }
 }
 
-/// The estimate for a password being typed; it names no part of it.
-fn strength(password: &str) -> Option<String> {
-    if password.is_empty() || password.len() > 1024 {
-        return None;
-    }
-    let bytes = kpz_ffi::SecretBytes::new(password.as_bytes().to_vec());
-    Some(passgen::strength_text(&kpz_ffi::estimate_strength(bytes)))
-}
-
-fn form_field(s: &mut Screen, y: usize, field: &Field, focus: bool, stored: bool) {
-    let custom = matches!(field.kind, Kind::Custom { .. });
-    let name = if custom { &field.name } else { spoken(&field.name) };
-    if field.clear {
+fn form_field(s: &mut Screen, x: usize, y: usize, width: usize, f: &Field, focus: bool, stored: bool) {
+    let custom = matches!(f.kind, Kind::Custom { .. });
+    let name = if custom { &f.name } else { spoken(&f.name) };
+    if f.clear {
         let what = if custom { "field" } else { "value" };
-        s.line(y, WARN, &format!("{name} · remove {what} · Ctrl+D to undo"));
+        let dot = s.theme.glyphs().dot;
+        let text = format!("{name} {dot} remove {what} {dot} Ctrl+D to undo");
+        s.cut(x + 2, y, width.saturating_sub(3), Ink::Warn, &text);
         return;
     }
-    let hint = match &field.kind {
+    let hint = match &f.kind {
         Kind::Tags => " Separated by ;",
         Kind::Expires => " YYYY-MM-DD or YYYY-MM-DD HH:MM, UTC",
         Kind::Custom { known: false, .. } => " Blank keeps value · Ctrl+D removes",
-        Kind::Text if field.secret && stored => " Blank keeps value · Ctrl+D removes",
-        Kind::Text if field.secret => " Ctrl+G generates one",
+        Kind::Text if f.secret && stored => " Blank keeps value · Ctrl+D removes",
+        Kind::Text if f.secret => " Ctrl+G generates one",
         _ => "",
     };
-    s.field(y, name, &field.input, field.secret, focus, hint);
+    field(s, x, y, width, name, &f.input, f.secret, focus, hint);
 }
 
-/// How the window is divided: where the entries and where the details begin. 0: not beside
-/// each other.
-fn columns(width: usize) -> (usize, usize) {
-    match width {
-        100.. => (width / 4, width * 3 / 5),
-        70.. => (24, 0),
-        _ => (0, 0),
-    }
-}
-
-fn library(s: &mut Screen, a: &App) {
-    let Some(r) = &a.reader else { return };
-    let h = s.height - 6;
-    let (list, detail) = columns(s.width);
-    // The details take the whole window when they have no column of their own.
-    let alone = detail == 0 && a.page == Page::Detail;
-    let two = list > 0 && !alone;
-    if a.page == Page::Search {
-        s.field(1, "Search", &a.query, false, true, " Type to filter");
+fn draw_form(s: &mut Screen, a: &App, bottom: usize, title: &str) {
+    let Some(f) = &a.form else { return };
+    let width = 90.min(s.width);
+    let inner = width.saturating_sub(4);
+    let n = f.fields.len();
+    let typed = f
+        .fields
+        .get(f.focus)
+        .filter(|field| field.secret && !field.clear)
+        .and_then(|field| strength(&field.input.value));
+    let head = if f.upgrade {
+        "KDBX upgrade required"
+    } else if f.weak {
+        "Weak key derivation settings"
     } else {
-        let label = match a.hits.len() {
-            1 => "1 entry".to_owned(),
-            n => format!("{n} entries"),
-        };
-        s.line(1, ACCENT, group(a, a.group));
-        s.right(0, 1, s.width - 1, DIM, &label);
-        if !a.query.value.is_empty() {
-            let x = if two { list + 1 } else { s.width / 3 };
-            s.put(x, 1, 8, DIM, "Search:");
-            s.put(x + 8, 1, s.width / 3, NORMAL, &a.query.value);
+        ""
+    };
+    let message_rows = if a.message.is_empty() {
+        0
+    } else {
+        super::screen::wrapped(&a.message, inner).len()
+    };
+    let extra = message_rows + usize::from(!head.is_empty());
+    // A line for the strength bar is always kept, so that the box does not jump.
+    // The strength keeps its lines while a secret has the keys, so that typing moves nothing.
+    let secret = f.fields.get(f.focus).is_some_and(|field| field.secret);
+    // Beside the fields' values, or across the box where that is too narrow.
+    let label = label_width(width - 2);
+    let narrow = width.saturating_sub(label + 5) < 36;
+    let bar_width = if narrow {
+        inner
+    } else {
+        width.saturating_sub(label + 5)
+    };
+    let bar_rows = match &typed {
+        Some(of) => strength_rows(bar_width, &of.0),
+        None => usize::from(secret),
+    };
+    let area = boxed(s, bottom, width, n + 2 + bar_rows + extra.max(1), title, "");
+    let (x, end) = (area.x + 1, area.y + area.h - 1);
+    let space = area.h.saturating_sub(2);
+    let gap = usize::from(space >= n + 2 + bar_rows + extra.max(1));
+    let below = if space >= 8 {
+        extra + bar_rows
+    } else {
+        message_rows
+    };
+    let h = space.saturating_sub(below + gap).clamp(1, n);
+    let stored = matches!(f.target, Target::Entry(_));
+    let mut y = area.y + 1 + gap;
+    for (i, field) in f.fields.iter().enumerate().skip(first(f.focus, n, h)).take(h) {
+        if y >= end {
+            break;
+        }
+        form_field(s, x, y, width - 2, field, i == f.focus, stored);
+        s.region(x, y, width - 2, Hit::Field(i));
+        y += 1;
+        if i == f.focus
+            && let Some(of) = &typed
+        {
+            let at = if narrow { area.x + 2 } else { x + 2 + label };
+            y = strength_lines(s, at, y, bar_width, end, of);
         }
     }
-    if two || a.page == Page::Groups {
-        let w = if two { list - 1 } else { s.width };
-        s.put(1, 2, w - 1, DIM, "GROUPS");
-        let n = r.groups.len() + LISTS.len();
-        for (y, i) in (first(a.group, n, h)..n).take(h).enumerate() {
-            let depth = i
-                .checked_sub(LISTS.len())
-                .and_then(|i| r.groups.get(i))
-                .map_or(0, |g| (g.depth as usize).min(w / 4));
-            let style = if i != a.group {
-                NORMAL
-            } else if a.page == Page::Groups {
-                FOCUS
-            } else {
-                CHOSEN
-            };
-            let name = format!("{}{}", " ".repeat(depth), group(a, i));
-            let count = match count(a, i) {
-                0 => String::new(),
-                n => n.to_string(),
-            };
-            s.row(0, 3 + y, w, style, &name, &count);
+    let x = area.x + 2;
+    y = said(s, a, x, y + gap, inner, end);
+    if !head.is_empty() && y < end {
+        s.prose(x, y, inner, end, Ink::Warn, head);
+    }
+}
+
+fn draw_confirm(s: &mut Screen, a: &App, bottom: usize) {
+    let width = 72.min(s.width);
+    let inner = width.saturating_sub(4);
+    let lines: Vec<_> = a.question.iter().flat_map(|q| &q.lines).collect();
+    let text_rows: usize = lines.iter().map(|l| super::screen::wrapped(l, inner).len()).sum();
+    let area = boxed(s, bottom, width, text_rows + 4, "Confirm", "");
+    let (x, end) = (area.x + 2, area.y + area.h - 1);
+    let space = area.h.saturating_sub(2);
+    let gap = usize::from(space >= text_rows + 3);
+    let mut y = area.y + 1 + gap;
+    // The answers keep the last line.
+    let answers = end - 1;
+    for (i, line) in lines.iter().enumerate() {
+        if y < answers {
+            let ink = if i == 0 { Ink::Warn } else { Ink::Normal };
+            y = s.prose(x, y, inner, answers, ink, line);
         }
     }
-    if two || !matches!(a.page, Page::Groups | Page::Detail) {
-        let w = if detail > 0 {
-            detail - list - 1
+    let at = (y + gap).min(answers);
+    s.put(x, at, 1, Ink::Heading, "y");
+    s.put(x + 2, at, 3, Ink::Normal, "Yes");
+    s.put(x + 9, at, 1, Ink::Heading, "n");
+    s.put(x + 11, at, 2, Ink::Normal, "No");
+}
+
+fn draw_recovery(s: &mut Screen, a: &App, bottom: usize) {
+    let area = page(s, bottom, "Recover", &a.copies.len().to_string());
+    let width = s.width.saturating_sub(4);
+    let end = area.y + area.h - 1;
+    let top = s.prose(
+        2,
+        area.y + 1,
+        width,
+        end,
+        Ink::Dim,
+        "Copies of your databases, newest first. Times are UTC.",
+    );
+    if a.copies.is_empty() {
+        s.prose(
+            2,
+            top + 1,
+            width,
+            end,
+            Ink::Normal,
+            "No copies yet. Every save keeps the file as it was before.",
+        );
+        return;
+    }
+    let rows = end.saturating_sub(top);
+    let from = first(a.copy, a.copies.len(), rows);
+    for ((i, c), y) in a.copies.iter().enumerate().skip(from).take(rows).zip(top..) {
+        let kind = if c.pending {
+            "Draft"
+        } else if c.checkpoint {
+            "Checkpoint"
         } else {
-            s.width - list
+            "Backup"
         };
-        s.put(list + 1, 2, w - 1, DIM, "ENTRIES");
-        if a.hits.is_empty() {
-            let text = if !a.query.value.is_empty() {
-                "Nothing found. Try fewer or other words."
-            } else if a.recovery || a.group == LISTS.len() - 1 {
-                "Nothing here."
-            } else {
-                "No entries here. n makes a new one."
-            };
-            s.put(list + 2, 4, w - 2, NORMAL, text);
-        }
-        for (y, (i, row)) in a
-            .hits
-            .iter()
-            .enumerate()
-            .skip(first(a.selected, a.hits.len(), h))
-            .take(h)
-            .enumerate()
-        {
-            let style = if i != a.selected {
-                NORMAL
-            } else if a.page == Page::Entries {
-                FOCUS
-            } else {
-                CHOSEN
-            };
-            let title = row
-                .title
-                .as_deref()
-                .filter(|v| !v.is_empty())
-                .unwrap_or("(untitled)");
-            let mut marks = Vec::new();
-            if row.has_otp {
-                marks.push("code");
-            }
-            if row.has_passkey {
-                marks.push("passkey");
-            }
-            if fields::is_favorite(&row.tags) {
-                marks.push("★");
-            }
-            let (y, marks) = (3 + y, marks.join(" "));
-            // The title over the first half, the name over the rest.
-            s.row(list, y, w, style, "", &marks);
-            let room = w - 3 - if w > 30 { marks.chars().count() + 1 } else { 0 };
-            let split = if w >= 36 { w / 2 } else { room };
-            s.cut(list + 2, y, split - 1, style, title);
-            if split < room {
-                let ink = if style == NORMAL { DIM } else { style };
-                let name = row.user_name.as_deref().unwrap_or("");
-                s.cut(list + 2 + split, y, room - split, ink, name);
-            }
-        }
-    }
-    if detail > 0 || alone {
-        let x = detail + 1;
-        let focus = a.page == Page::Detail;
-        s.put(x, 2, s.width, if focus { ACCENT } else { DIM }, "DETAILS");
-        let mut y = draw_reveal(s, a, x, 3);
-        if a.reveal.is_some() {
-            y += 1;
-            if y >= s.height - 3 {
-                return;
-            }
-        }
-        let label = ((s.width - x) / 3).min(16);
-        for (name, value) in details(a)
-            .iter()
-            .skip(a.scroll)
-            .take((s.height - 3).saturating_sub(y))
-        {
-            s.put(x, y, label - 1, ACCENT, name);
-            for line in value.split('\n') {
-                if y < s.height - 3 {
-                    y = s.prose(x + label, y, NORMAL, line);
-                }
-            }
-            if y >= s.height - 3 {
-                break;
-            }
-        }
-    }
-    if two {
-        s.divide(list - 1);
-    }
-    if detail > 0 {
-        s.divide(detail - 1);
+        let at = history::time_text(Some(c.modified));
+        let size = c.size.div_ceil(1024);
+        let text = format!("{at}   {kind:<10}   {size:>5} KiB   {:.10}", c.database);
+        let state = State::of(i == a.copy, true);
+        row(s, 1, y, s.width.saturating_sub(2), state, &text, "");
+        s.region(0, y, s.width, Hit::Item(i));
     }
 }
 
@@ -812,72 +1313,75 @@ fn database(a: &App) -> Option<String> {
     })
 }
 
-pub(super) fn draw(a: &App, width: usize, height: usize) -> Zeroizing<String> {
-    let plain = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    draw_with(a, width, height, plain)
+pub(super) fn draw(a: &App, width: usize, height: usize) -> (Zeroizing<String>, Vec<Region>) {
+    draw_with(a, width, height, a.theme)
 }
 
-pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Zeroizing<String> {
+pub(super) fn draw_with(
+    a: &App,
+    width: usize,
+    height: usize,
+    theme: Theme,
+) -> (Zeroizing<String>, Vec<Region>) {
     use Page::*;
+    let (width, height) = (drawn(width), height.min(200));
+    // With a shown value the whole frame has its room at once: growing would leave copies
+    // of it behind in freed memory.
+    let room = if a.reveal.is_some() {
+        height * (width * 48 + 256) + 4096
+    } else {
+        8192
+    };
     let mut s = Screen {
-        out: Zeroizing::new(String::with_capacity(8192)),
-        width: drawn(width),
-        height: height.min(200),
-        plain,
+        out: Zeroizing::new(String::with_capacity(room)),
+        width,
+        height,
+        theme,
+        hits: Vec::new(),
     };
     s.out.push_str("\x1b[0m\x1b[H\x1b[2J");
     if s.width < 27 || s.height < 9 {
-        s.put(0, 0, s.width, WARN, "Resize to 28 x 9");
-        return s.out;
+        s.put(0, 0, s.width, Ink::Warn, "Resize to 28 x 9");
+        return (s.out, s.hits);
     }
     let h = s.height;
-    let title = match a.page {
-        Login => "Unlock",
-        Recovery => "Recover",
-        Export => "Restore copy",
-        Waiting => "Working",
-        Help => "Shortcuts",
-        Edit => match a.form.as_ref().map(|f| &f.target) {
-            Some(Target::New(_)) => "New entry",
-            Some(Target::NewGroup(_)) => "New group",
-            Some(Target::Group(_)) => "Rename group",
-            _ => "Edit entry",
-        },
-        Confirm => "Confirm",
-        Sheet => a.sheet.as_ref().map_or("", |f| f.title()),
-        List => a.list.as_ref().map_or("", |l| l.title()),
-        _ if a.recovery => "Recovery copy, read only",
-        Search => "Search",
-        _ => "",
-    };
-    let name = match database(a) {
-        Some(name) => format!(" KeePassZero · {name}"),
-        None => " KeePassZero".to_owned(),
-    };
-    s.put(0, 0, s.width, HEAD, &name);
-    s.right(0, 0, s.width - 1, HEAD, &format!("  {title}"));
+    // These say their message under their own fields.
+    let own = matches!(a.page, Login | Edit | Sheet | Export | Waiting);
+    // One line over the keys, two when the message needs them.
+    let message = s.theme.fixed(&a.message).into_owned();
+    let space = s.width - 2;
+    let lines = super::screen::wrapped(&message, space);
+    let message_rows = if own { 0 } else { lines.len().clamp(1, 2) };
+    let bottom = h - 1 - message_rows;
+
+    s.put(1, 0, s.width - 1, Ink::Heading, "KeePassZero");
+    if let Some(name) = database(a) {
+        let dot = s.theme.glyphs().dot;
+        s.put(13, 0, 1, Ink::Dim, dot);
+        s.cut(15, 0, s.width.saturating_sub(16), Ink::Bold, &name);
+    }
+    if a.recovery && matches!(a.page, Entries | Groups | Detail | Search) {
+        s.right(
+            30.min(s.width / 2),
+            0,
+            s.width - 1,
+            Ink::Warn,
+            "Recovery copy, read only",
+        );
+    }
+    let seconds = a.clear_after().as_secs();
+    let values = format!("Enter Copy for {seconds}s   p Show   Esc Back");
     let footer = match a.page {
         Login => {
-            let [path, key, password] = &a.login;
-            // Some air where there is room for it.
-            let top = if h >= 14 { 2 } else { 1 };
-            s.line(top, ACCENT, "Open a KeePass database");
-            let top = if h >= 14 { top + 2 } else { top + 1 };
-            s.field(top, "Database", path, false, a.focus == 0, " Path to file");
-            s.field(top + 1, "Key file", key, false, a.focus == 1, " Optional");
-            s.field(top + 2, "Password", password, true, a.focus == 2, "");
-            if h >= 14 {
-                s.prose(
-                    1,
-                    top + 4,
-                    DIM,
-                    "Nothing is sent anywhere. The password stays in this window.",
-                );
+            draw_login(&mut s, a, bottom);
+            if a.recent().next().is_some() {
+                "Enter Unlock   Esc Quit   Tab Next   ↑↓ Recent   Ctrl+N New database   Ctrl+R Recover"
+            } else {
+                "Enter Unlock   Esc Quit   Tab Next   Ctrl+N New database   Ctrl+R Recover"
             }
-            "Enter Unlock   Tab Next   Ctrl+N New database   Ctrl+R Recover   Esc Quit"
         }
         Entries | Groups | Detail | Search => {
-            library(&mut s, a);
+            library(&mut s, a, bottom);
             match a.page {
                 Search => "Enter Apply   Esc Clear   Ctrl+U Clear text",
                 Detail => "? All keys   Esc Back   p Show   t Code   c Copy…   e Edit   ↑↓ Scroll",
@@ -886,130 +1390,100 @@ pub(super) fn draw_with(a: &App, width: usize, height: usize, plain: bool) -> Ze
                     "? All keys   x Restore to a new file   / Search   Enter Details   c Copy…   q Quit"
                 }
                 _ => {
-                    "? All keys   / Search   Enter Details   c Copy…   e Edit   n New   Tab Groups   q Quit   Ctrl+L Lock"
+                    "? All keys   / Search   Enter Details   c Copy…   Tab Groups   Ctrl+L Lock   q Quit   e Edit   n New   s Sort   , Preferences"
                 }
             }
         }
         Help => {
-            draw_help(&mut s, a.scroll);
+            draw_help(&mut s, a, bottom);
             "Esc Back   ↑↓ Scroll"
         }
         Waiting => {
-            s.line(2, ACCENT, "One moment…");
+            let area = boxed(&mut s, bottom, 48, 4, "Working", "");
+            let width = area.w.saturating_sub(4);
+            s.put(
+                area.x + 2,
+                area.y + 1,
+                width,
+                Ink::Heading,
+                if s.theme.ascii {
+                    "One moment..."
+                } else {
+                    "One moment…"
+                },
+            );
+            said(&mut s, a, area.x + 2, area.y + 3, width, area.y + area.h - 1);
             "Esc Lock"
         }
         Edit => {
-            if let Some(f) = &a.form {
-                let focused = f.fields.get(f.focus);
-                let typed = focused
-                    .filter(|field| field.secret && !field.clear)
-                    .and_then(|field| strength(&field.input.value));
-                let head = match typed {
-                    Some(text) => text,
-                    None if f.upgrade => "KDBX upgrade required".into(),
-                    None if f.weak => "Weak key derivation settings".into(),
-                    None => String::new(),
-                };
-                s.line(1, ACCENT, &head);
-                for (y, (i, field)) in f
-                    .fields
-                    .iter()
-                    .enumerate()
-                    .skip(first(f.focus, f.fields.len(), h - 5))
-                    .take(h - 5)
-                    .enumerate()
-                {
-                    let stored = matches!(f.target, Target::Entry(_));
-                    form_field(&mut s, y + 2, field, i == f.focus, stored);
+            let title = match a.form.as_ref().map(|f| &f.target) {
+                Some(Target::New(_)) => "New entry",
+                Some(Target::NewGroup(_)) => "New group",
+                Some(Target::Group(_)) => "Rename group",
+                _ => "Edit entry",
+            };
+            draw_form(&mut s, a, bottom, title);
+            match &a.form {
+                Some(f) if f.fields.len() > 1 => {
+                    "Ctrl+S Save   Esc Cancel   Tab Next   Ctrl+G Generate   Ctrl+N Add field"
                 }
-                if f.fields.len() > 1 {
-                    "Ctrl+S Save   Tab Next   Ctrl+G Generate   Ctrl+N Add field   Esc Cancel"
-                } else {
-                    "Ctrl+S Save   Ctrl+U Clear input   Esc Cancel"
-                }
-            } else {
-                ""
+                Some(_) => "Ctrl+S Save   Esc Cancel   Ctrl+U Clear input",
+                None => "",
             }
         }
         Sheet => {
-            draw_sheet(&mut s, a);
+            draw_sheet(&mut s, a, bottom);
             "Enter Go on   Tab Next   ←→ Change a choice   Esc Cancel"
         }
         List => {
-            draw_list(&mut s, a);
-            a.list.as_ref().map_or("", |l| l.footer())
+            draw_list(&mut s, a, bottom);
+            a.list.as_ref().map_or("", |l| match l.kind {
+                list::Kind::Values(_) => &values,
+                _ => l.footer(),
+            })
         }
         Confirm => {
-            let mut y = 2;
-            for (i, line) in a.question.iter().flat_map(|q| &q.lines).enumerate() {
-                if y < h - 3 {
-                    y = s.prose(1, y, if i == 0 { WARN } else { NORMAL }, line);
-                }
-            }
+            draw_confirm(&mut s, a, bottom);
             "y Yes   n No"
         }
         Recovery => {
-            s.line(
-                1,
-                ACCENT,
-                "Copies of your databases, newest first. Times are UTC.",
-            );
-            if a.copies.is_empty() {
-                s.line(
-                    3,
-                    NORMAL,
-                    "No copies yet. Every save keeps the file as it was before.",
-                );
-            }
-            for (y, (i, c)) in a
-                .copies
-                .iter()
-                .enumerate()
-                .skip(first(a.copy, a.copies.len(), h - 5))
-                .take(h - 5)
-                .enumerate()
-            {
-                let kind = if c.pending {
-                    "Draft"
-                } else if c.checkpoint {
-                    "Checkpoint"
-                } else {
-                    "Backup"
-                };
-                let at = history::time_text(Some(c.modified));
-                let size = c.size.div_ceil(1024);
-                s.row(
-                    0,
-                    y + 2,
-                    s.width,
-                    if i == a.copy { FOCUS } else { NORMAL },
-                    &format!("{at}   {kind:<10}   {size:>5} KiB   {:.10}", c.database),
-                    "",
-                );
-            }
+            draw_recovery(&mut s, a, bottom);
             "Enter Inspect   Esc Back"
         }
         Export => {
-            s.line(2, ACCENT, "Restore without overwriting");
-            s.field(4, "New file", &a.destination, false, true, " Destination path");
+            let width = 84.min(s.width);
+            let rows = 5 + super::screen::wrapped(&a.message, width - 4).len();
+            let area = boxed(&mut s, bottom, width, rows, "Restore copy", "");
+            let end = area.y + area.h - 1;
+            s.cut(
+                area.x + 2,
+                area.y + 1,
+                width - 4,
+                Ink::Dim,
+                "Restore without overwriting",
+            );
+            field(
+                &mut s,
+                area.x + 1,
+                area.y + 3,
+                width - 2,
+                "New file",
+                &a.destination,
+                false,
+                true,
+                " Destination path",
+            );
+            said(&mut s, a, area.x + 2, area.y + 5, width - 4, end);
             "Enter Restore   Esc Cancel"
         }
     };
-    // One line over the keys, two when the message needs them.
-    let space = s.width - 2;
-    let long = a.message.chars().count() > space;
-    if long {
-        s.line(
-            h - 3,
-            if a.failed { WARN } else { KEY },
-            &a.message.chars().take(space).collect::<String>(),
-        );
-    } else {
-        s.rule(h - 3);
+    if !own {
+        let ink = if a.failed { Ink::Warn } else { Ink::Bold };
+        for (line, y) in lines.iter().take(message_rows).zip(bottom..) {
+            s.put(1, y, space, ink, line);
+        }
     }
-    let rest: String = a.message.chars().skip(if long { space } else { 0 }).collect();
-    s.line(h - 2, if a.failed { WARN } else { KEY }, &rest);
-    s.keys(h - 1, footer);
+    keys(&mut s, h - 1, footer);
     s.out.push_str("\x1b[0m");
-    s.out
+    (s.out, s.hits)
 }

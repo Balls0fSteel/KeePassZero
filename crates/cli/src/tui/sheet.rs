@@ -31,6 +31,8 @@ pub(super) enum Kind {
         id: String,
         replace: bool,
     },
+    /// The app's own settings, shared with the GTK app.
+    Preferences,
 }
 
 pub(super) enum Cell {
@@ -191,6 +193,8 @@ impl Sheet {
                     " Destination path",
                 )]
             }
+            // Filled from the settings by `open_sheet`.
+            Kind::Preferences => Vec::new(),
             Kind::Code { replace, .. } => {
                 notes.push("Paste the otpauth:// link or the setup key the site shows.".into());
                 let mut rows = vec![secret("Link or key")];
@@ -220,6 +224,7 @@ impl Sheet {
             Kind::Attach(_) => "Add attachment",
             Kind::SaveAttachment { .. } => "Save attachment",
             Kind::Code { .. } => "One-time code",
+            Kind::Preferences => "Preferences",
         }
     }
 
@@ -338,7 +343,23 @@ fn create(
 impl App {
     pub(super) fn open_sheet(&mut self, kind: Kind) {
         let key = self.login.get(1).map_or("", |k| k.value.as_str());
-        self.sheet = Some(Sheet::new(kind, &self.generator, key));
+        let mut sheet = Sheet::new(kind, &self.generator, key);
+        if matches!(sheet.kind, Kind::Preferences) {
+            self.settings.refresh();
+            let s = &self.settings;
+            sheet.rows = vec![
+                text("Lock after", &s.idle.unwrap_or(0).to_string(), ""),
+                text("Clear clipboard", &s.clipboard.to_string(), ""),
+                yes("Recent files", s.remember),
+            ];
+            sheet.notes = vec![
+                "Lock after: minutes without a key or click, 0 for never. Clear clipboard: seconds, 5 to 600."
+                    .into(),
+                "Recent files keeps where databases are, never a password or key file.".into(),
+                "The GTK app uses the same settings.".into(),
+            ];
+        }
+        self.sheet = Some(sheet);
         self.go(Page::Sheet);
     }
 
@@ -387,6 +408,7 @@ impl App {
     /// `true`: done with the sheet.
     fn run_sheet(&mut self, sheet: &mut Sheet) -> Result<bool, String> {
         match &sheet.kind {
+            Kind::Preferences => return self.change_preferences(sheet),
             Kind::FieldName => {
                 let form = self.form.as_mut().ok_or("")?;
                 form.add_field(sheet.text("Field name"), sheet.yes("Protected"))?;
@@ -517,6 +539,33 @@ impl App {
                 }
             }
         }
+        Ok(false)
+    }
+
+    fn change_preferences(&mut self, sheet: &Sheet) -> Result<bool, String> {
+        let number = |name| sheet.text(name).trim().parse::<u32>().ok();
+        // The ranges the settings file takes.
+        let idle = number("Lock after")
+            .filter(|n| *n <= 720)
+            .ok_or("Lock after takes 0 to 720 minutes.")?;
+        let clipboard = number("Clear clipboard")
+            .filter(|n| (5..=600).contains(n))
+            .ok_or("Clear clipboard takes 5 to 600 seconds.")?;
+        let remember = sheet.yes("Recent files");
+        let saved = self.settings.change(|s| {
+            s.idle = (idle > 0).then_some(idle);
+            s.clipboard = clipboard;
+            s.remember = remember;
+        });
+        if remember {
+            self.remember_opened();
+        }
+        self.close_sheet();
+        self.message = if saved {
+            "Preferences saved".into()
+        } else {
+            "Could not save the preferences. They count until you quit.".into()
+        };
         Ok(false)
     }
 

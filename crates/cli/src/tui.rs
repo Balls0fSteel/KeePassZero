@@ -3,9 +3,14 @@
 mod clip;
 mod input;
 mod list;
+mod mouse;
+mod places;
+mod prefs;
 mod prompt;
 pub(super) use prompt::prompt_password;
+mod screen;
 mod sheet;
+mod theme;
 mod view;
 
 use crossterm::{
@@ -19,17 +24,20 @@ use crossterm::{
 };
 use input::{Form, Input};
 use kpz_ffi::{
-    CancelToken, CommandKind, EntrySummary, GroupInfo, ImportFile, ImportSummary, SearchOptions, SecretBytes,
-    desktop::{dbsettings, fields, health, keys, passgen, transfer},
+    CancelToken, CommandKind, EntrySummary, GroupInfo, ImportFile, ImportSummary, SecretBytes,
+    desktop::{cost, dbsettings, fields, health, keys, passgen, transfer},
 };
 use kpz_linux::{
     reader::Reader,
     saving::{self, Change, CopyInfo, Failure, Saved, Target, Write},
+    settings::{SORTS, Settings},
 };
 use list::List;
+use places::{Place, Side};
 use sheet::Sheet;
 use signal_hook::{consts::signal::*, flag};
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::io::{self, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -42,15 +50,15 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
-const IDLE: Duration = Duration::from_secs(300);
 const REVEAL: Duration = Duration::from_secs(10);
-const HELP: &str = "Usage: kpz-static tui [file] [--key-file path]\nLeave out the file to choose it interactively, or to make a new database with Ctrl+N. Passwords are entered only in the terminal. In the app, ? lists every key.\nCopying a value uses the terminal's own clipboard sequence (OSC 52). Whether it works, and whether the clearing after 30 seconds, at lock and at exit works, depends on the terminal.";
+const HELP: &str = "Usage: kpz-static tui [file] [--key-file path] [--no-mouse]\nLeave out the file to choose it interactively, or to make a new database with Ctrl+N. Passwords are entered only in the terminal. In the app, ? lists every key.\nCopying a value uses the terminal's own clipboard sequence (OSC 52). Whether it works, and whether the clearing after 30 seconds (or the time in the settings), at lock and at exit works, depends on the terminal.\nThe mouse chooses and scrolls; hold Shift to select text with it, or start with --no-mouse.";
 
 pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
     let mut args = args.peekable();
     let mut path = None;
     let mut key = None;
     let mut options = true;
+    let mut pointer = true;
     while let Some(arg) = args.next() {
         if options && (arg == "--help" || arg == "-h") {
             println!("{HELP}");
@@ -58,6 +66,10 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
         }
         if options && arg == "--" {
             options = false;
+            continue;
+        }
+        if options && arg == "--no-mouse" {
+            pointer = false;
             continue;
         }
         if options && arg == "--key-file" && key.is_none() {
@@ -88,6 +100,8 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
         return ExitCode::from(1);
     };
     let mut app = App::new(root, &path, &key);
+    app.pointer = pointer;
+    app.settings = Settings::load(prefs::settings_file());
     let result = interact(&mut app);
     app.lock();
     app.finish();
@@ -105,9 +119,10 @@ pub fn run(args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
 static RAW: AtomicBool = AtomicBool::new(false);
 /// A value went to the terminal's clipboard and is not cleared yet.
 static COPIED: AtomicBool = AtomicBool::new(false);
+static MOUSE: AtomicBool = AtomicBool::new(false);
 struct Terminal;
 impl Terminal {
-    fn enter() -> io::Result<Self> {
+    fn enter(pointer: bool) -> io::Result<Self> {
         terminal::enable_raw_mode()?;
         RAW.store(true, Ordering::SeqCst);
         let guard = Self;
@@ -118,6 +133,11 @@ impl Terminal {
             EnableBracketedPaste,
             Clear(ClearType::All)
         )?;
+        if pointer {
+            use std::io::Write as _;
+            MOUSE.store(true, Ordering::SeqCst);
+            io::stdout().write_all(mouse::ON.as_bytes())?;
+        }
         Ok(guard)
     }
 }
@@ -125,6 +145,10 @@ pub fn restore_on_panic() {
     if COPIED.swap(false, Ordering::SeqCst) {
         use std::io::Write as _;
         let _ = io::stdout().write_all(clip::clearing().as_bytes());
+    }
+    if MOUSE.swap(false, Ordering::SeqCst) {
+        use std::io::Write as _;
+        let _ = io::stdout().write_all(mouse::OFF.as_bytes());
     }
     if RAW.swap(false, Ordering::SeqCst) {
         let _ = execute!(
@@ -150,7 +174,7 @@ fn interact(app: &mut App) -> io::Result<()> {
         flag::register(sig, stop.clone())?;
     }
     flag::register(SIGTSTP, suspend.clone())?;
-    let mut terminal = Terminal::enter()?;
+    let mut terminal = Terminal::enter(app.pointer)?;
     let events = read_events();
     let mut dirty = true;
     let mut too_small = false;
@@ -166,15 +190,15 @@ fn interact(app: &mut App) -> io::Result<()> {
             // Leaving the terminal cleared the clipboard already.
             app.outgoing = None;
             signal_hook::low_level::raise(SIGSTOP)?;
-            terminal = Terminal::enter()?;
+            terminal = Terminal::enter(app.pointer)?;
             dirty = true;
         }
-        if app.last.elapsed() >= IDLE {
+        if app.idle().is_some_and(|idle| app.last.elapsed() >= idle) {
             app.lock();
             app.message = "Locked after inactivity".into();
             dirty = true;
         }
-        if app.copied.is_some_and(|at| at.elapsed() >= clip::CLEAR_AFTER) {
+        if app.copied.is_some_and(|at| at.elapsed() >= app.clear_after()) {
             app.clear_clipboard();
             app.message = "Clipboard cleared".into();
             dirty = true;
@@ -202,7 +226,9 @@ fn interact(app: &mut App) -> io::Result<()> {
             if too_small {
                 app.reveal = None;
             }
-            let frame_bytes = view::draw(app, usize::from(size.columns), usize::from(size.rows));
+            app.columns = size.columns;
+            let (frame_bytes, hits) = view::draw(app, usize::from(size.columns), usize::from(size.rows));
+            app.hits_map = hits;
             let mut out = io::stdout().lock();
             use std::io::Write as _;
             out.write_all(frame_bytes.as_bytes())?;
@@ -241,6 +267,12 @@ fn interact(app: &mut App) -> io::Result<()> {
                 app.message = "".into();
                 app.reveal = None;
                 app.input(None, Some(&text));
+                app.last = Instant::now();
+            }
+            Event::Mouse(mouse) if !too_small => {
+                if !app.mouse(mouse) {
+                    continue;
+                }
                 app.last = Instant::now();
             }
             Event::Resize(..) => {}
@@ -305,10 +337,6 @@ enum Reveal {
     Version(u32),
 }
 
-/// The lists before the groups.
-const LISTS: [&str; 4] = ["All entries", "One-time codes", "Favorites", "Recycle bin"];
-const BIN: usize = 3;
-
 /// A question and what a yes does. A no goes back to where it was asked.
 struct Question {
     lines: Vec<String>,
@@ -319,10 +347,16 @@ struct Question {
 enum Then {
     Save(Change),
     Discard,
-    Attachment { id: String, name: String, path: PathBuf },
+    Attachment {
+        id: String,
+        name: String,
+        path: PathBuf,
+    },
     Csv(PathBuf),
     Key(keys::KeyRequest),
     Create(Box<sheet::New>),
+    /// An unusual unlock cost the user was asked about.
+    Allow(String),
 }
 
 enum Outcome {
@@ -348,7 +382,21 @@ struct App {
     recovery: bool,
     query: Input,
     selected: usize,
+    /// The chosen line of the sidebar.
     group: usize,
+    side: Vec<Side>,
+    /// The first line shown of the sidebar and of the entries.
+    side_top: Cell<usize>,
+    list_top: Cell<usize>,
+    /// The preferences and recent files, shared with the GTK app.
+    settings: Settings,
+    /// The colours and signs of this terminal.
+    theme: theme::Theme,
+    /// Whether the mouse is taken.
+    pointer: bool,
+    /// What the last frame showed where, and its width.
+    hits_map: Vec<screen::Region>,
+    columns: u16,
     hits: Vec<EntrySummary>,
     reveal: Option<(Reveal, Instant)>,
     scroll: usize,
@@ -384,6 +432,14 @@ impl App {
             query: Input::default(),
             selected: 0,
             group: 0,
+            side: Vec::new(),
+            side_top: Cell::new(0),
+            list_top: Cell::new(0),
+            settings: Settings::load(None),
+            theme: theme::Theme::detect(),
+            pointer: false,
+            hits_map: Vec::new(),
+            columns: 80,
             hits: Vec::new(),
             reveal: None,
             scroll: 0,
@@ -529,10 +585,14 @@ impl App {
 
     fn install(&mut self, r: Reader) {
         self.recovery = saving::recovery_path(&self.root, &r.source.path);
+        self.side = places::sidebar(&r);
         self.reader = Some(r);
         self.group = 0;
         self.query.clear();
+        // Another window may have changed the preferences.
+        self.settings.refresh();
         self.filter();
+        self.remember_opened();
         self.page = Page::Entries;
         self.last = Instant::now();
     }
@@ -542,13 +602,9 @@ impl App {
     fn adopt(&mut self, r: Reader) -> bool {
         let row = self.row().map(|e| e.id.clone());
         let (at, scroll) = (self.selected, self.scroll);
-        if let Some(id) = self.selected_group().map(|g| g.id.clone()) {
-            self.group = r
-                .groups
-                .iter()
-                .position(|new| new.id == id)
-                .map_or(0, |i| i + LISTS.len());
-        }
+        let place = self.place().clone();
+        self.side = places::sidebar(&r);
+        self.group = self.side.iter().position(|s| s.place == place).unwrap_or(0);
         self.reader = Some(r);
         self.filter();
         let position = row.and_then(|id| self.hits.iter().position(|e| e.id == id));
@@ -619,7 +675,8 @@ impl App {
             self.page = Page::Entries;
         }
         // Only lists about the selected entry open during a check. They show what it holds now.
-        if let Some(kind) = self.list.as_ref().map(|l| l.kind.clone()) {
+        let about_entry = self.list.as_ref().filter(|l| !matches!(l.kind, list::Kind::Sort));
+        if let Some(kind) = about_entry.map(|l| l.kind.clone()) {
             if same {
                 self.open_list(kind);
             } else {
@@ -691,6 +748,13 @@ impl App {
                             self.message = "Created and verified".into();
                         }
                         self.install(r);
+                    }
+                    Err(cost::ASK) if self.sheet.is_none() => {
+                        self.page = Page::Login;
+                        self.message = "".into();
+                        let question = cost::question().unwrap_or_default();
+                        let lines = [cost::ASK.to_owned(), question.clone()];
+                        self.ask(lines.iter().map(String::as_str), Then::Allow(question));
                     }
                     Err(msg) => {
                         self.page = if self.sheet.is_some() {
@@ -830,6 +894,8 @@ impl App {
         self.copies.clear();
         self.reveal = None;
         self.hits.clear();
+        self.side.clear();
+        self.hits_map.clear();
         self.recovery = false;
         self.back = Page::Entries;
         self.focus = if self.login.first().is_none_or(|p| p.value.is_empty()) {
@@ -844,42 +910,16 @@ impl App {
         self.last = Instant::now();
     }
 
-    /// The query is the one every app has: titles, user names, URLs, notes, tags and custom
-    /// fields that are not protected.
-    fn filter(&mut self) {
-        self.hits.clear();
-        self.selected = 0;
-        self.scroll = 0;
-        let Some(r) = &self.reader else { return };
-        let mut options = SearchOptions {
-            has_otp: self.group == 1,
-            group_id: self.selected_group().map(|g| g.id.clone()),
-            ..SearchOptions::default()
-        };
-        if self.group == BIN {
-            options.include_subgroups = true;
-            options.group_id = r.vault.info().ok().and_then(|i| i.recycle_bin_id);
-            if options.group_id.is_none() {
-                return;
-            }
-        }
-        let query = self.query.value.trim().to_owned();
-        let mut hits = r.vault.entries(query, options).unwrap_or_default();
-        if self.group == 2 {
-            hits.retain(|e| fields::is_favorite(&e.tags));
-        }
-        hits.sort_by_cached_key(|e| e.title.as_deref().unwrap_or_default().to_lowercase());
-        self.hits = hits;
-    }
-
     fn row(&self) -> Option<&EntrySummary> {
         self.hits.get(self.selected)
     }
 
-    /// `None` for the lists before the groups.
+    /// `None` for the lists and tags.
     fn selected_group(&self) -> Option<&GroupInfo> {
-        let i = self.group.checked_sub(LISTS.len())?;
-        self.reader.as_ref()?.groups.get(i)
+        let Place::Group(id) = self.place() else {
+            return None;
+        };
+        self.reader.as_ref()?.groups.iter().find(|g| &g.id == id)
     }
 
     fn can_write(&mut self) -> bool {
@@ -1057,7 +1097,9 @@ impl App {
             Some(sequence) => {
                 self.outgoing = Some((sequence, true));
                 self.copied = Some(Instant::now());
-                self.message = "Copied, if your terminal allows it. Clears in 30 seconds.".into();
+                let seconds = self.clear_after().as_secs();
+                self.message =
+                    format!("Copied, if your terminal allows it. Clears in {seconds} seconds.").into();
             }
             None => self.message = "This value cannot be copied".into(),
         }
@@ -1151,8 +1193,12 @@ impl App {
         match self.page {
             Login => match k.code {
                 Esc => return true,
-                Tab => self.focus = (self.focus + 1) % 3,
-                BackTab => self.focus = (self.focus + 2) % 3,
+                Tab => self.focus = if self.focus < 3 { (self.focus + 1) % 3 } else { 0 },
+                BackTab => self.focus = if self.focus < 3 { (self.focus + 2) % 3 } else { 2 },
+                // Below the fields are the recent files.
+                Down => self.focus = (self.focus + 1).min(2 + self.recent().count()),
+                Up => self.focus = self.focus.saturating_sub(1),
+                Enter if self.focus >= 3 => self.choose_recent(),
                 Enter if self.focus == 2 => self.unlock(),
                 Enter => self.focus = 2,
                 _ if ctrl(k, 'n') => {
@@ -1172,7 +1218,8 @@ impl App {
             Help => match k.code {
                 Up | Down | PageUp | PageDown | Home | End | Char('j' | 'k') => {
                     let width = terminal::size().map_or(80, |s| usize::from(s.0));
-                    navigate(k.code, &mut self.scroll, view::help_length(width));
+                    let n = view::help_length(self, width);
+                    navigate(k.code, &mut self.scroll, n);
                 }
                 _ => self.page = self.back,
             },
@@ -1293,8 +1340,10 @@ impl App {
     fn browse_key(&mut self, code: KeyCode, previous: Option<Reveal>) -> bool {
         use KeyCode::*;
         use Page::*;
-        let Some(r) = &self.reader else { return false };
-        let groups = r.groups.len() + LISTS.len();
+        if self.reader.is_none() {
+            return false;
+        }
+        let groups = self.side.len();
         let on_entry = self.page != Groups && self.row().is_some();
         match code {
             Char('q') => return true,
@@ -1352,6 +1401,8 @@ impl App {
                 }
             }
             Char('X') => self.open_sheet(sheet::Kind::Csv),
+            Char('s') => self.open_list(list::Kind::Sort),
+            Char(',') => self.open_sheet(sheet::Kind::Preferences),
             Char(ch @ ('i' | 'K' | 'S')) => {
                 if self.can_write() {
                     match ch {

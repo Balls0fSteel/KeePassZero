@@ -1,6 +1,6 @@
 //! Lists to pick from: an entry's values, history and attachments, where to move something,
 //! and the password health report.
-use super::{App, Outcome, Page, Reveal, Then, navigate, now, sheet};
+use super::{App, Outcome, Page, Reveal, SORTS, Then, cost, navigate, now, sheet};
 use crossterm::event::KeyCode;
 use kpz_ffi::{
     EntryEdit,
@@ -16,6 +16,7 @@ pub(super) enum Kind {
     History(String),
     Attachments(String),
     Health,
+    Sort,
 }
 
 #[derive(Clone)]
@@ -27,8 +28,10 @@ pub(super) struct Item {
     pub index: u32,
     /// Its time.
     pub time: Option<i64>,
-    /// Health: left out of the checks. Attachments: damaged.
+    /// Health: left out of the checks. Attachments: damaged. Sort: the order in use.
     pub off: bool,
+    /// Health: the problem these lines are about.
+    pub section: &'static str,
 }
 
 impl Item {
@@ -39,6 +42,7 @@ impl Item {
             index: 0,
             time: None,
             off: false,
+            section: "",
         }
     }
 }
@@ -62,15 +66,18 @@ impl List {
             Kind::History(_) => "History",
             Kind::Attachments(_) => "Attachments",
             Kind::Health => "Password health",
+            Kind::Sort => "Sort by",
         }
     }
     pub fn footer(&self) -> &'static str {
         match self.kind {
-            Kind::Values(_) => "Enter Copy for 30s   p Show   Esc Back",
+            // With the seconds of the settings, which the page fills in.
+            Kind::Values(_) => "Enter Copy   p Show   Esc Back",
             Kind::MoveEntry(_) | Kind::MoveGroup(_) => "Enter Move   Esc Cancel",
             Kind::History(_) => "p Old password   r Restore   d Delete   Esc Back",
             Kind::Attachments(_) => "Enter Save a copy   a Add   d Remove   Esc Back",
             Kind::Health => "Enter Open entry   x Check or leave out   Esc Back",
+            Kind::Sort => "Enter Sort   Esc Back",
         }
     }
 }
@@ -139,6 +146,13 @@ impl App {
                 self.check_passwords();
                 return Some(());
             }
+            Kind::Sort => SORTS
+                .iter()
+                .map(|(id, title)| Item {
+                    off: *id == self.settings.sort,
+                    ..Item::new(*id, *title)
+                })
+                .collect(),
         };
         if items.is_empty() && matches!(kind, Kind::MoveEntry(_) | Kind::MoveGroup(_)) {
             self.message = "There is no other group to move it to".into();
@@ -146,7 +160,11 @@ impl App {
         }
         let at = match &self.list {
             Some(old) if std::mem::discriminant(&old.kind) == std::mem::discriminant(&kind) => old.at,
-            _ => 0,
+            // The order in use.
+            _ => items
+                .iter()
+                .position(|i| matches!(kind, Kind::Sort) && i.off)
+                .unwrap_or(0),
         };
         self.list = Some(List {
             at: at.min(items.len().saturating_sub(1)),
@@ -177,9 +195,15 @@ impl App {
     pub(super) fn show_health(&mut self, rows: Vec<health::Row>, note: &str) {
         let items: Vec<Item> = rows
             .into_iter()
-            .map(|r| Item {
-                off: r.excluded,
-                ..Item::new(r.id, format!("{} | {} | {}", r.problem, r.title, r.user))
+            .map(|r| {
+                let (section, detail) = problem(&r.problem);
+                // Three columns; a cell of the report holds no tab.
+                let text = format!("{}\t{}\t{detail}", r.title, r.user);
+                Item {
+                    off: r.excluded,
+                    section,
+                    ..Item::new(r.id, text)
+                }
             })
             .collect();
         let at = self.list.as_ref().map_or(0, |l| l.at);
@@ -206,7 +230,7 @@ impl App {
         let kind = list.kind.clone();
         let item = list.items.get(list.at).cloned();
         let writes = match kind {
-            Kind::Values(_) => false,
+            Kind::Values(_) | Kind::Sort => false,
             Kind::Attachments(_) => matches!(code, Char('a' | 'd')),
             Kind::History(_) => matches!(code, Char('r' | 'd')),
             Kind::Health => code == Char('x'),
@@ -266,6 +290,7 @@ impl App {
             (Kind::MoveGroup(id), Enter, Some(item)) => {
                 self.propose(Change::MoveGroup { id, to: item.id }, []);
             }
+            (Kind::Sort, Enter, Some(item)) => self.sort_by(&item.id),
             (Kind::Health, Enter, Some(item)) => {
                 self.list = None;
                 self.show(&item.id);
@@ -281,6 +306,25 @@ impl App {
                 }
             }
         }
+    }
+
+    fn sort_by(&mut self, id: &str) {
+        let Some((id, title)) = SORTS.iter().find(|s| s.0 == id) else {
+            return;
+        };
+        let row = self.row().map(|e| e.id.clone());
+        let saved = self.settings.change(|s| s.sort = id);
+        self.list = None;
+        self.page = self.back;
+        self.filter();
+        if let Some(row) = row {
+            self.show(&row);
+        }
+        self.message = if saved {
+            format!("Sorted by {title}").into()
+        } else {
+            "Could not save the preferences. They count until you quit.".into()
+        };
     }
 
     pub(super) fn write_attachment(&mut self, id: String, name: String, path: &std::path::Path) {
@@ -406,6 +450,43 @@ impl App {
             }
             Then::Key(request) => self.change_key(request),
             Then::Create(new) => self.create(*new),
+            Then::Allow(shown) => {
+                cost::allow(&shown);
+                self.page = Page::Login;
+                self.message = "Allowed until the app ends. Type the password again.".into();
+            }
         }
+    }
+}
+
+/// The heading of a health line and what its row says besides the entry.
+fn problem(text: &str) -> (&'static str, &str) {
+    if let Some(set) = text.strip_prefix("Reused password (") {
+        ("Reused passwords", set.split_once(')').map_or("", |s| s.0))
+    } else if let Some(why) = text.strip_prefix("Weak password") {
+        ("Weak passwords", why.trim_start_matches(": "))
+    } else if let Some(day) = text.strip_prefix("Expired") {
+        ("Expired", day.trim_start_matches(": "))
+    } else if let Some(day) = text.strip_prefix("Expires soon") {
+        ("Expires soon", day.trim_start_matches(": "))
+    } else {
+        ("Not checked", "")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn health_lines_are_grouped_by_their_problem() {
+        let p = super::problem;
+        assert_eq!(
+            p("Reused password (set 2), same as 1 other entry"),
+            ("Reused passwords", "set 2")
+        );
+        assert_eq!(p("Weak password: too short"), ("Weak passwords", "too short"));
+        assert_eq!(p("Weak password"), ("Weak passwords", ""));
+        assert_eq!(p("Expired: 2020-01-01"), ("Expired", "2020-01-01"));
+        assert_eq!(p("Expires soon: 2030-01-01"), ("Expires soon", "2030-01-01"));
+        assert_eq!(p("Not checked"), ("Not checked", ""));
     }
 }

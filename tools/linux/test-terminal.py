@@ -56,7 +56,7 @@ def configure(folder):
     for name in (fast, otp, key, legacy, both, raw):
         shutil.copyfile(fixtures / name, work / name)
     shutil.copyfile(work / fast, work / db)
-    env = dict(HOME=folder, TERM="xterm-256color", XDG_STATE_HOME=folder + "/state")
+    env = dict(HOME=folder, TERM="xterm-256color", LANG="C.UTF-8", XDG_STATE_HOME=folder + "/state")
     emulator = [shutil.which("qemu-x86_64")] if args.qemu else []
     command = emulator + [str(args.binary.resolve())]
     if args.minimal:
@@ -195,11 +195,11 @@ def test_reader():
         s.resize(20, 6)
         s.wait(b"Resize to")
         s.resize(45, 16)
-        s.wait(b"ENTRIES")
+        s.wait(b"All entries")
         s.wait(b"Nothing found", b"/zzz")
         s.wait(b"test entry", b"\x15jdoe\r")
-        s.wait(b"GROUPS", b"\t")
-        s.wait(b"ENTRIES", b"\t")
+        s.wait(b"Library", b"\t")
+        s.wait(b"All entries", b"\t")
         s.wait(secret, b"p", reveal=True)
         s.wait(b"Locked", b"\x0c")
         s.quit()
@@ -212,7 +212,7 @@ def test_editor():
         s.wait(b"Edit entry", b"e")
         s.wait(b"Input rejected", paste+b"bad\x07"+end)
         s.wait(b"Discard unsaved", b"abc\x1b")
-        s.wait(b"ENTRIES", b"y")
+        s.wait(b"All entries", b"y")
         title = "Café 東京".encode()
         s.wait(title, b"n"+paste+title+end)
         s.wait(b"Saved and verified", b"\tme\t\tprivate-test\x13")
@@ -261,7 +261,7 @@ def test_merge():
         time.sleep(0.15)
         s.resize(110, 28)
         s.wait(b"Delete selected")
-        s.wait(b"ENTRIES", b"n")
+        s.wait(b"All entries", b"n")
         s.quit()
     listing = cli("ls", db, "--password-stdin", data=pw+b"\n")
     check(b"Local" in listing and b"Other" in listing)
@@ -283,7 +283,7 @@ def test_events():
         s.quit()
     with Session(otp) as s:
         s.unlock(b"test")
-        s.wait("Time code ·".encode(), b"\tj\rt")
+        s.wait("Time code ·".encode(), b"\tjj\rt")
         s.quit()
     if not args.minimal:
         with Session(db) as s:
@@ -520,6 +520,60 @@ def replica(role):
     check(exchange() == b"done")
 
 
+def test_desktop_parts():
+    """Sorting, health, preferences, recent files, the mouse and the two kinds of signs."""
+    shutil.rmtree(work / ".config", ignore_errors=True)
+    settings = work / ".config/keepasszero/settings.json"
+    with Session(db) as s:
+        s.unlock()
+        s.wait(b"Shortcuts", b"?")
+        # The frame as a whole: the sidebar comes before the footer.
+        data = s.wait(b"Quit", b"\x1b")
+        check(b"Favorites" in data and b"Recycle bin" in data and "╭".encode() in data)
+        s.wait(b"Sort by", b"s")
+        s.wait(b"Sorted by Website", b"\x1b[B\x1b[B\r")
+        data = s.wait(b"passwords checked", b"w")
+        check(b"Password health" in data)
+        s.wait(b"Quit", b"\x1b")
+        s.wait(b"Lock after", b",")
+        s.wait(b"takes 5 to 600", b"\t\x151\r")
+        s.wait(b"Preferences saved", b"\x1560\r")
+        s.wait(b"Copy for 60s", b"c")
+        # The wheel and a click, as a terminal reports them; then the terminal's own again.
+        s.wait(b"Library", b"\x1b\x1b[<0;3;3M")
+        s.wait(b"Details", b"\x1b[<65;30;5M")
+        s.wait(b"\x1b[?1000l", b"\x03")
+        check(s.p.wait(timeout=15) == 0)
+    text = settings.read_bytes()
+    check(b'"sort": "website"' in text and b'"clipboard_seconds": 60' in text)
+    check(db.encode() in text and pw not in text and settings.stat().st_mode & 0o077 == 0)
+    # The start page offers the file again, by path alone.
+    with Session() as s:
+        s.wait(b"Recent")
+        s.wait(b"Enter Unlock", b"\x1b[B\x1b[B\x1b[B\r")
+        s.wait(b"Unlocked", pw+b"\r")
+        s.wait(b"Lock after", b",")
+        s.wait(b"Preferences saved", b"\t\t \r")
+        s.quit(b"q")
+    check(db.encode() not in settings.read_bytes())
+    with Session() as s:
+        data = s.wait(b"Enter Unlock")
+        check(b"Recent" not in data)
+        s.quit()
+    # Without the mouse, and in a locale that is not UTF-8.
+    env["LANG"] = "C"
+    try:
+        # A database whose own names are all ASCII.
+        with Session(fast, "--no-mouse") as s:
+            data = s.wait(b"Enter Unlock")
+            check(b"\x1b[?1000h" not in data and data.isascii())
+            data = s.wait(b"Unlocked", pw+b"\r")
+            check(data.isascii() and b"\x1b[?1000h" not in data)
+            s.quit()
+    finally:
+        env["LANG"] = "C.UTF-8"
+
+
 def test_deadlines():
     with Session(fast) as s:
         s.unlock()
@@ -531,7 +585,7 @@ def test_deadlines():
             if select.select([s.master], [], [], 0.1)[0]:
                 data.extend(os.read(s.master, 65536))
         frame = seen(data.split(b"\x1b[2J")[-1])
-        check(secret not in frame and b"DETAILS" in frame)
+        check(secret not in frame and b"Details" in frame)
         s.wait(b"Locked after inactivity", timeout=305)
         s.quit()
 
@@ -543,7 +597,7 @@ with tempfile.TemporaryDirectory() as folder:
             replica(args.replica)
             sys.exit(0)
         for test in (test_cli, test_reader, test_editor, test_legacy_and_key, test_merge, test_events,
-                     test_edit_fields, test_storage, test_sync):
+                     test_edit_fields, test_storage, test_sync, test_desktop_parts):
             test()
             print(test.__name__, "passed", flush=True)
         if args.idle:
