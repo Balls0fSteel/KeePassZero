@@ -4,7 +4,7 @@ use crate::reader::Reader;
 use kpz_ffi::desktop::{
     DB_LIMIT, FAILED, cost,
     dbsettings::SettingsChange,
-    fields,
+    fields, looks,
     redo::{Made, Redo, SPARED, keep_beside_browser},
     same_fields, stage, transfer,
 };
@@ -16,6 +16,7 @@ use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, File};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,6 +28,13 @@ pub const DRAFT: &str = "Encrypted draft kept in Recover. The database was not c
 pub const LOST: &str = "Could not keep an encrypted draft. Unsaved changes were discarded.";
 const INVALID: &str = "Cannot apply this change. Check the entry and group.";
 const UNCERTAIN: &str = "Replacement completed but sync failed. Check the file and Recover.";
+
+/// How many backups of a database a save keeps, for every writer of this process.
+static BACKUPS: AtomicU32 = AtomicU32::new(looks::BACKUPS_DEFAULT);
+
+pub fn set_backups(count: u32) {
+    BACKUPS.store(looks::clamp_backups(count), Ordering::Relaxed);
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Target {
@@ -621,7 +629,7 @@ impl Source {
     ) -> kpz_store::Result<FileIdentity> {
         let policy = Backups {
             dir: folder.to_owned(),
-            keep: 10,
+            keep: BACKUPS.load(Ordering::Relaxed) as usize,
         };
         let path = &self.path;
         let meta = fs::symlink_metadata(path).map_err(|_| StoreError::Changed)?;

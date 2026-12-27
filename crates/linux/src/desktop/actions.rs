@@ -2,6 +2,7 @@
 //! shortcuts all go through these. `Library::actions` says which can do something now.
 use super::*;
 use crate::saving::Change;
+use kpz_ffi::desktop::looks::{BACKUPS_MAX, BACKUPS_MIN, clamp_backups};
 use kpz_ffi::desktop::{dbsettings, fields, groups};
 
 /// Name, shortcut and the words of the shortcuts window.
@@ -13,6 +14,7 @@ const ACTIONS: &[(&str, &str, &str)] = &[
     ("lock", "<Control>l", "Lock"),
     ("find", "<Control>f", "Search"),
     ("new", "<Control>n", "New entry"),
+    ("new-code", "", ""),
     ("edit", "<Control>e", "Edit the entry"),
     ("duplicate", "<Control>d", "Duplicate the entry"),
     ("move", "<Control>m", "Move the entry, or restore it"),
@@ -81,7 +83,9 @@ pub(super) fn lock_actions(win: &gtk::ApplicationWindow) {
     for (name, ..) in ACTIONS {
         set_enabled(win, name, ALWAYS.contains(name));
     }
-    set_enabled(win, "sort", false);
+    for name in ["sort", "sort-reverse", "view"] {
+        set_enabled(win, name, false);
+    }
 }
 
 pub(super) fn is_text(widget: &gtk::Widget) -> bool {
@@ -109,6 +113,75 @@ fn accent_colour(value: &glib::Variant) -> Option<(f64, f64, f64)> {
     value.get()
 }
 
+/// The controls of the preferences.
+struct Preferences {
+    idle: gtk::SpinButton,
+    never: gtk::Switch,
+    minimize: gtk::Switch,
+    clipboard: gtk::SpinButton,
+    remember: gtk::Switch,
+    at_start: gtk::DropDown,
+    theme: gtk::DropDown,
+    hidden: gtk::Switch,
+    backups: gtk::SpinButton,
+}
+
+impl Preferences {
+    /// What depends on another choice is off while that one rules it out.
+    fn follow(&self) {
+        self.idle.set_sensitive(!self.never.is_active());
+        self.at_start.set_sensitive(self.remember.is_active());
+    }
+
+    fn put(&self, s: &mut Settings) {
+        let value = |spin: &gtk::SpinButton| spin.value_as_int().unsigned_abs();
+        s.idle = (!self.never.is_active()).then(|| value(&self.idle));
+        s.clipboard = value(&self.clipboard);
+        s.lock_on_minimize = self.minimize.is_active();
+        s.remember = self.remember.is_active();
+        let chosen = |list: &gtk::DropDown, from: &[(&'static str, &str)]| {
+            from.get(list.selected() as usize).map(|c| c.0)
+        };
+        if let Some(theme) = chosen(&self.theme, &settings::THEMES) {
+            s.theme = theme;
+        }
+        if let Some(at_start) = chosen(&self.at_start, &settings::AT_START) {
+            s.at_start = if s.remember { at_start } else { "recent" };
+        }
+        s.search_hidden = self.hidden.is_active();
+        s.backups = clamp_backups(value(&self.backups));
+    }
+}
+
+fn spin(card: &gtk::Box, title: &str, detail: &str, (min, max): (u32, u32), value: u32) -> gtk::SpinButton {
+    let spin = gtk::SpinButton::with_range(min.into(), max.into(), 1.);
+    spin.set_numeric(true);
+    spin.set_width_chars(3);
+    spin.set_value(value.into());
+    look::setting(card, title, detail, Some(spin.upcast_ref()));
+    spin
+}
+
+fn switch(card: &gtk::Box, title: &str, detail: &str, on: bool) -> gtk::Switch {
+    let switch = gtk::Switch::builder().active(on).build();
+    look::setting(card, title, detail, Some(switch.upcast_ref()));
+    switch
+}
+
+fn drop_down(
+    card: &gtk::Box,
+    title: &str,
+    detail: &str,
+    choices: &[(&str, &str)],
+    now: &str,
+) -> gtk::DropDown {
+    let names: Vec<_> = choices.iter().map(|c| c.1).collect();
+    let list = gtk::DropDown::from_strings(&names);
+    list.set_selected(choices.iter().position(|c| c.0 == now).unwrap_or(0) as u32);
+    look::setting(card, title, detail, Some(list.upcast_ref()));
+    list
+}
+
 impl Desktop {
     pub(super) fn install_actions(self: &Rc<Self>, app: &gtk::Application, win: &gtk::ApplicationWindow) {
         for &(name, shortcut, _) in ACTIONS {
@@ -124,33 +197,25 @@ impl Desktop {
                 app.set_accels_for_action(&format!("win.{name}"), &[shortcut]);
             }
         }
-        let sort = self.settings.borrow().sort;
-        let action =
-            gio::SimpleAction::new_stateful("sort", Some(glib::VariantTy::STRING), &sort.to_variant());
-        let weak = Rc::downgrade(self);
-        action.connect_activate(move |action, value| {
-            let (Some(ui), Some(value)) = (weak.upgrade(), value) else {
-                return;
-            };
+        let (sort, view, reversed) = {
+            let s = self.settings.borrow();
+            (s.sort, s.view, s.reversed)
+        };
+        self.choice_action(win, "sort", &sort.to_variant(), |s, value| {
             let chosen = value.str().unwrap_or_default();
-            let Some((id, _)) = settings::SORTS.iter().find(|s| s.0 == chosen) else {
-                return;
-            };
-            action.set_state(value);
-            {
-                let mut settings = ui.settings.borrow_mut();
-                settings.change(|s| s.sort = id);
-            }
-            let lib = ui.library.borrow().clone();
-            if let Some(lib) = lib {
-                let entry = lib.row();
-                lib.filter();
-                if let Some(entry) = entry {
-                    lib.select(&entry.id);
-                }
+            if let Some((id, _)) = settings::SORTS.iter().find(|c| c.0 == chosen) {
+                s.sort = id;
             }
         });
-        win.add_action(&action);
+        self.choice_action(win, "view", &view.to_variant(), |s, value| {
+            let chosen = value.str().unwrap_or_default();
+            if let Some((id, _)) = settings::VIEWS.iter().find(|c| c.0 == chosen) {
+                s.view = id;
+            }
+        });
+        self.choice_action(win, "sort-reverse", &reversed.to_variant(), |s, value| {
+            s.reversed = value.get::<bool>().unwrap_or(false);
+        });
         let action = gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         action.connect_activate(move |_, path| {
@@ -161,6 +226,46 @@ impl Desktop {
         win.add_action(&action);
         self.apply_theme();
         self.follow_system_theme();
+    }
+
+    /// A choice in the menu of the list: kept in the preferences, and shown at once. A choice
+    /// without a value (a check mark) flips.
+    fn choice_action(
+        self: &Rc<Self>,
+        win: &gtk::ApplicationWindow,
+        name: &str,
+        state: &glib::Variant,
+        keep: fn(&mut Settings, &glib::Variant),
+    ) {
+        let kind = state.type_();
+        let takes = (kind != glib::VariantTy::BOOLEAN).then_some(kind);
+        let action = gio::SimpleAction::new_stateful(name, takes, state);
+        let weak = Rc::downgrade(self);
+        action.connect_activate(move |action, value| {
+            let flipped = || {
+                let on = action.state().and_then(|s| s.get::<bool>());
+                Some((!on?).to_variant())
+            };
+            let (Some(ui), Some(value)) = (weak.upgrade(), value.cloned().or_else(flipped)) else {
+                return;
+            };
+            action.set_state(&value);
+            ui.settings.borrow_mut().change(|s| keep(s, &value));
+            ui.refresh_list();
+        });
+        win.add_action(&action);
+    }
+
+    /// Show the list as the preferences want it now, with the same entry selected.
+    pub(super) fn refresh_list(&self) {
+        let lib = self.library.borrow().clone();
+        if let Some(lib) = lib {
+            let entry = lib.row();
+            lib.filter();
+            if let Some(entry) = entry {
+                lib.select(&entry.id);
+            }
+        }
     }
 
     /// GTK runs a shortcut before the focused widget sees the key. So hand the keys that edit
@@ -215,6 +320,7 @@ impl Desktop {
             ("health", Some(_), _) => self.health(),
             ("export-csv", Some(_), _) => self.export_passwords(),
             ("new" | "edit" | "group" | "rename", Some(_), _) => self.edit(name),
+            ("new-code", Some(_), _) => self.new_from_code(),
             ("find", Some(lib), _) => {
                 lib.search.grab_focus();
             }
@@ -463,86 +569,78 @@ impl Desktop {
         let saved = label("", "error");
         saved.set_wrap(true);
         saved.set_visible(false);
-        let security = look::section(&form, "Security");
+        let locking = look::section(&form, "Locking");
+        let copied = look::section(&form, "Copied values");
+        let opening = look::section(&form, "Opening");
         let general = look::section(&form, "General");
         form.append(&saved);
-        let drop_down = |card: &gtk::Box, title: &str, detail: &str, names: Vec<String>, at: usize| {
-            let names: Vec<_> = names.iter().map(String::as_str).collect();
-            let list = gtk::DropDown::from_strings(&names);
-            list.set_selected(at as u32);
-            look::setting(card, title, detail, Some(list.upcast_ref()));
-            list
-        };
-        let (idle, clip, theme, remember) = {
+        let controls = Rc::new({
             let s = self.settings.borrow();
-            let idle = s.idle;
-            let mut minutes = settings::IDLE.to_vec();
-            minutes.extend(idle.filter(|n| !settings::IDLE.contains(n)));
-            minutes.sort_unstable();
-            let mut seconds = settings::CLIPBOARD.to_vec();
-            if !seconds.contains(&s.clipboard) {
-                seconds.push(s.clipboard);
-                seconds.sort_unstable();
+            Preferences {
+                idle: spin(
+                    &locking,
+                    "Lock after this many minutes without input",
+                    "1 to 720. The app also locks with the screen, on sleep and when you switch users.",
+                    (settings::IDLE_MIN, settings::IDLE_MAX),
+                    s.idle.unwrap_or(settings::IDLE_DEFAULT),
+                ),
+                never: switch(
+                    &locking,
+                    "Never lock because of inactivity",
+                    "Not recommended.",
+                    s.idle.is_none(),
+                ),
+                minimize: switch(
+                    &locking,
+                    "Lock when the window is minimized",
+                    "Not every desktop tells the app.",
+                    s.lock_on_minimize,
+                ),
+                clipboard: spin(
+                    &copied,
+                    "Clear a copied value after this many seconds",
+                    "5 to 600. Only what was copied from here.",
+                    (settings::CLIPBOARD_MIN, settings::CLIPBOARD_MAX),
+                    s.clipboard,
+                ),
+                remember: switch(
+                    &opening,
+                    "Remember recent database files",
+                    "Where they are, never a password or key file.",
+                    s.remember,
+                ),
+                at_start: drop_down(&opening, "At start", "", &settings::AT_START, s.at_start),
+                theme: drop_down(&general, "Appearance", "", &settings::THEMES, s.theme),
+                hidden: switch(
+                    &general,
+                    "Search also in hidden fields",
+                    "Passwords and other protected fields.",
+                    s.search_hidden,
+                ),
+                backups: spin(
+                    &general,
+                    "Backups to keep",
+                    "1 to 100. Each save keeps the version before it, still encrypted.",
+                    (BACKUPS_MIN, BACKUPS_MAX),
+                    s.backups,
+                ),
             }
-            let mut names: Vec<_> = minutes
-                .iter()
-                .map(|n| format!("{n} minute{}", if *n == 1 { "" } else { "s" }))
-                .collect();
-            names.push("Never".into());
-            let at = idle.map_or(minutes.len(), |n| {
-                minutes.iter().position(|m| *m == n).unwrap_or(0)
-            });
-            let a = drop_down(
-                &security,
-                "Lock when not used for",
-                "The app also locks with the screen, on sleep and when you switch users.",
-                names,
-                at,
-            );
-            let b = drop_down(
-                &security,
-                "Clear the clipboard after",
-                "Only what was copied from here.",
-                seconds.iter().map(|n| format!("{n} seconds")).collect(),
-                seconds.iter().position(|n| *n == s.clipboard).unwrap_or(0),
-            );
-            let c = drop_down(
-                &general,
-                "Appearance",
-                "",
-                settings::THEMES.iter().map(|t| t.1.to_owned()).collect(),
-                settings::THEMES.iter().position(|t| t.0 == s.theme).unwrap_or(0),
-            );
-            let d = gtk::Switch::builder().active(s.remember).build();
-            look::setting(
-                &general,
-                "Remember recent files",
-                "Where they are, never a password or key file.",
-                Some(d.upcast_ref()),
-            );
-            ((a, minutes), (b, seconds), c, d)
-        };
+        });
+        controls.follow();
         let update = {
             let ui = Rc::downgrade(self);
-            let (idle, clip, theme, remember) = (idle.clone(), clip.clone(), theme.clone(), remember.clone());
+            let controls = Rc::downgrade(&controls);
             Rc::new(move || {
-                let Some(ui) = ui.upgrade() else { return };
-                let kept = {
-                    ui.settings.borrow_mut().change(|s| {
-                        s.idle = idle.1.get(idle.0.selected() as usize).copied();
-                        if let Some(n) = clip.1.get(clip.0.selected() as usize) {
-                            s.clipboard = *n;
-                        }
-                        if let Some(t) = settings::THEMES.get(theme.selected() as usize) {
-                            s.theme = t.0;
-                        }
-                        s.remember = remember.is_active();
-                    })
+                let (Some(ui), Some(c)) = (ui.upgrade(), controls.upgrade()) else {
+                    return;
                 };
+                c.follow();
+                let kept = ui.settings.borrow_mut().change(|s| c.put(s));
                 for other in browser::windows() {
                     if !Rc::ptr_eq(&other, &ui) {
                         other.settings.borrow_mut().refresh();
                         other.apply_theme();
+                        other.refresh_list();
                     }
                 }
                 newdb::say(
@@ -554,17 +652,34 @@ impl Desktop {
                     },
                 );
                 ui.apply_theme();
+                ui.apply_backups();
+                ui.record_open(None);
                 if ui.library.borrow().is_none() && ui.pending.borrow().is_none() {
                     ui.show_form("");
+                } else {
+                    ui.refresh_list();
                 }
             })
         };
-        for list in [&idle.0, &clip.0, &theme] {
+        for spin in [&controls.idle, &controls.clipboard, &controls.backups] {
+            let update = update.clone();
+            spin.connect_value_changed(move |_| update());
+        }
+        for switch in [
+            &controls.never,
+            &controls.minimize,
+            &controls.remember,
+            &controls.hidden,
+        ] {
+            let update = update.clone();
+            switch.connect_active_notify(move |_| update());
+        }
+        for list in [&controls.at_start, &controls.theme] {
             let update = update.clone();
             list.connect_selected_notify(move |_| update());
         }
-        remember.connect_active_notify(move |_| update());
-        self.dialog("Preferences", (520, 440), &scroll(&form));
+        let win = self.dialog("Preferences", (540, 700), &scroll(&form));
+        passgen::keep(&win, &controls);
     }
 
     fn shortcuts(self: &Rc<Self>) {

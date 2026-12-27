@@ -321,6 +321,9 @@ impl Desktop {
         done: impl FnOnce(&Rc<Self>, Outcome) + 'static,
     ) {
         self.busy.set(true);
+        // Another window or process may have changed how many backups to keep.
+        self.settings.borrow_mut().refresh();
+        self.apply_backups();
         if !matches!(write.change, Change::Key(..)) {
             // Left over from a key change that was called off.
             self.next_key.take();

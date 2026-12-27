@@ -2,14 +2,24 @@
 //! paths while "remember recent files" is on, never passwords, key files, searches or names
 //! from a database. A missing or damaged file gives the defaults. A file written by a newer
 //! version is not replaced, and keys this version does not know are kept.
+use kpz_ffi::desktop::looks::{BACKUPS_DEFAULT, clamp_backups};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 const VERSION: u64 = 1;
 const RECENT_MAX: usize = 10;
 const KEYS_MAX: usize = 50;
-pub const IDLE: [u32; 7] = [1, 2, 5, 10, 15, 30, 60];
-pub const CLIPBOARD: [u32; 6] = [10, 20, 30, 60, 120, 300];
+const OPEN_MAX: usize = 10;
+pub const IDLE_DEFAULT: u32 = 5;
+pub const IDLE_MIN: u32 = 1;
+pub const IDLE_MAX: u32 = 720;
+pub const CLIPBOARD_MIN: u32 = 5;
+pub const CLIPBOARD_MAX: u32 = 600;
+pub const VIEWS: [(&str, &str); 2] = [("list", "List"), ("table", "Table")];
+pub const AT_START: [(&str, &str); 2] = [
+    ("recent", "Show recent files"),
+    ("reopen", "Reopen the databases that were open (each locked)"),
+];
 pub const SORTS: [(&str, &str); 4] = [
     ("title", "Title"),
     ("username", "Username"),
@@ -31,6 +41,19 @@ pub struct Settings {
     pub idle: Option<u32>,
     pub clipboard: u32,
     pub sort: &'static str,
+    /// The order of the entry list is turned around.
+    pub reversed: bool,
+    /// List or table.
+    pub view: &'static str,
+    /// Minimizing the window locks it, where the desktop tells.
+    pub lock_on_minimize: bool,
+    /// The search looks into protected fields too, passwords among them.
+    pub search_hidden: bool,
+    /// Backups of each database that a save keeps.
+    pub backups: u32,
+    pub at_start: &'static str,
+    /// The databases of the windows that were open last, kept only for reopening them.
+    pub reopen: Vec<PathBuf>,
     pub theme: &'static str,
     pub remember: bool,
     pub recent: Vec<PathBuf>,
@@ -62,15 +85,23 @@ impl Settings {
                 .and_then(Value::as_u64)
                 .and_then(|n| u32::try_from(n).ok())
         };
+        let flag = |key: &str, default: bool| rest.get(key).and_then(Value::as_bool).unwrap_or(default);
         let mut s = Self {
             idle: match number("idle_minutes") {
                 Some(0) => None,
-                n => Some(n.filter(|n| *n <= 720).unwrap_or(5)),
+                n => Some(n.filter(|n| *n <= IDLE_MAX).unwrap_or(IDLE_DEFAULT)),
             },
             clipboard: number("clipboard_seconds")
-                .filter(|n| (5..=600).contains(n))
+                .filter(|n| (CLIPBOARD_MIN..=CLIPBOARD_MAX).contains(n))
                 .unwrap_or(30),
             sort: choice(rest.get("sort"), &SORTS),
+            reversed: flag("sort_reversed", false),
+            view: choice(rest.get("view"), &VIEWS),
+            lock_on_minimize: flag("lock_on_minimize", true),
+            search_hidden: flag("search_hidden_fields", false),
+            backups: number("backups_to_keep").map_or(BACKUPS_DEFAULT, clamp_backups),
+            at_start: choice(rest.get("at_start"), &AT_START),
+            reopen: Vec::new(),
             theme: choice(rest.get("theme"), &THEMES),
             remember: rest
                 .get("remember_recent")
@@ -91,6 +122,19 @@ impl Settings {
                 .filter_map(|p| p.as_str().map(PathBuf::from))
                 .filter(|p| p.is_absolute())
                 .take(RECENT_MAX)
+                .collect();
+        }
+        if !s.remember {
+            s.at_start = "recent";
+        }
+        if s.at_start == "reopen"
+            && let Some(Value::Array(paths)) = s.rest.get("reopen")
+        {
+            s.reopen = paths
+                .iter()
+                .filter_map(|p| p.as_str().map(PathBuf::from))
+                .filter(|p| p.is_absolute())
+                .take(OPEN_MAX)
                 .collect();
         }
         if s.remember
@@ -131,13 +175,26 @@ impl Settings {
         if !self.remember {
             self.recent.clear();
             self.keys.clear();
+            self.at_start = "recent";
         }
+        if self.at_start != "reopen" {
+            self.reopen.clear();
+        }
+        self.reopen.truncate(OPEN_MAX);
+        let reopen: Vec<_> = self.reopen.iter().filter_map(|p| p.to_str()).collect();
         let recent: Vec<_> = self.recent.iter().filter_map(|p| p.to_str()).collect();
         for (key, value) in [
             ("version", json!(VERSION)),
             ("idle_minutes", json!(self.idle.unwrap_or(0))),
             ("clipboard_seconds", json!(self.clipboard)),
             ("sort", json!(self.sort)),
+            ("sort_reversed", json!(self.reversed)),
+            ("view", json!(self.view)),
+            ("lock_on_minimize", json!(self.lock_on_minimize)),
+            ("search_hidden_fields", json!(self.search_hidden)),
+            ("backups_to_keep", json!(self.backups)),
+            ("at_start", json!(self.at_start)),
+            ("reopen", json!(reopen)),
             ("theme", json!(self.theme)),
             ("remember_recent", json!(self.remember)),
             ("recent", json!(recent)),
@@ -215,6 +272,51 @@ pub(super) fn write(file: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_settings_have_defaults_limits_and_need_the_recent_files() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("kpz-settings-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("settings.json");
+        let load = || Settings::load(Some(file.clone()));
+        // An older file has none of the new keys.
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(&file, br#"{"version":1,"idle_minutes":15,"sort":"website"}"#)?;
+        let mut s = load();
+        assert!(s.idle == Some(15) && s.sort == "website" && !s.reversed && s.view == "list");
+        assert!(s.lock_on_minimize && !s.search_hidden && s.backups == 10);
+        assert!(s.at_start == "recent" && s.reopen.is_empty());
+        assert!(s.change(|s| {
+            s.idle = Some(500);
+            s.clipboard = 601;
+            s.view = "table";
+            s.reversed = true;
+            s.lock_on_minimize = false;
+            s.search_hidden = true;
+            s.backups = 3;
+            s.at_start = "reopen";
+            s.reopen = vec!["/a/1.kdbx".into(), "relative".into()];
+        }));
+        let s = load();
+        assert!(s.idle == Some(500) && s.clipboard == 30 && s.view == "table" && s.reversed);
+        assert!(!s.lock_on_minimize && s.search_hidden && s.backups == 3);
+        assert!(s.at_start == "reopen" && s.reopen == [PathBuf::from("/a/1.kdbx")]);
+        // Backups cannot be turned off, whatever a file says.
+        std::fs::write(&file, br#"{"version":1,"backups_to_keep":0}"#)?;
+        assert!(load().backups == 1);
+        std::fs::write(&file, br#"{"version":1,"backups_to_keep":5000}"#)?;
+        assert!(load().backups == 100);
+        // Without the recent files there is nothing to reopen.
+        std::fs::write(
+            &file,
+            br#"{"version":1,"at_start":"reopen","reopen":["/a/1.kdbx"]}"#,
+        )?;
+        let mut s = load();
+        assert!(s.reopen.len() == 1 && s.change(|s| s.remember = false));
+        let s = load();
+        assert!(s.at_start == "recent" && s.reopen.is_empty());
+        std::fs::remove_dir_all(&dir)
+    }
 
     #[test]
     fn settings_come_back_and_foreign_files_survive() -> std::io::Result<()> {

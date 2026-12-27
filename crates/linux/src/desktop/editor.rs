@@ -20,6 +20,9 @@ fn all_text(buffer: &gtk::TextBuffer) -> String {
         .to_string()
 }
 
+/// The last second of a day that no time was given for.
+const DAY_END: &str = "23:59";
+
 /// A box for several lines.
 fn lines(text: &str) -> (gtk::ScrolledWindow, gtk::TextBuffer) {
     let view = gtk::TextView::new();
@@ -50,17 +53,25 @@ struct Field {
     generate: Option<gtk::Button>,
 }
 
+/// One row of a card in the form.
+pub(super) fn form_row(card: &gtk::Box) -> gtk::Box {
+    let part = gtk::Box::new(gtk::Orientation::Vertical, 3);
+    part.add_css_class("form-row");
+    part.set_hexpand(true);
+    card.append(&part);
+    part
+}
+
 impl Field {
-    fn new(form: &gtk::Box, name: &'static str, original: String, secret: bool, existing: bool) -> Self {
+    fn new(card: &gtk::Box, name: &'static str, original: String, secret: bool, existing: bool) -> Self {
         let title = match name {
             "UserName" => "Username",
             "URL" => "Website",
             name => name,
         };
-        let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+        let part = form_row(card);
         let caption = label(title, "field-name");
         part.append(&caption);
-        form.append(&part);
         let form = &part;
         let mut generate = None;
         let input = if secret {
@@ -90,6 +101,7 @@ impl Field {
                 }
             });
             if name == "Password" {
+                entry.add_css_class("secret");
                 form.append(&rate(&entry, &clear, existing));
             }
             form.append(&clear);
@@ -149,6 +161,12 @@ fn rate(entry: &gtk::PasswordEntry, clear: &gtk::CheckButton, existing: bool) ->
                 return;
             };
             let typed = entry.text();
+            if let Some(text) = inner(&entry) {
+                // Dots have no kinds to colour.
+                let shown = text.property::<bool>("visibility");
+                let colours = shown.then(|| look::password_attributes(&typed));
+                text.set_attributes(colours.as_ref());
+            }
             if clear.is_active() {
                 line.say("Saving removes the password.");
             } else if typed.is_empty() {
@@ -163,6 +181,10 @@ fn rate(entry: &gtk::PasswordEntry, clear: &gtk::CheckButton, existing: bool) ->
     show();
     let again = show.clone();
     entry.connect_changed(move |_| again());
+    if let Some(text) = inner(entry) {
+        let again = show.clone();
+        text.connect_notify_local(Some("visibility"), move |_, _| again());
+    }
     clear.connect_toggled(move |_| show());
     root
 }
@@ -172,51 +194,94 @@ fn day(at: &glib::DateTime) -> String {
     format!("{:04}-{:02}-{:02}", at.year(), at.month(), at.day_of_month())
 }
 
-/// The last second of a typed day, in local time.
-fn end_of(text: &str) -> Option<glib::DateTime> {
-    let mut parts = text.trim().split('-').map(|p| {
-        (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| p.parse::<i32>().ok())
-            .flatten()
-    });
+/// A typed day at a time, in local time.
+fn moment(text: &str, hour: i32, minute: i32, second: f64) -> Option<glib::DateTime> {
+    let mut parts = text.trim().split('-').map(number);
     let date = (parts.next()??, parts.next()??, parts.next()??);
     if parts.next().is_some() || date.0 < 1000 {
         return None;
     }
-    glib::DateTime::from_local(date.0, date.1, date.2, 23, 59, 59.).ok()
+    glib::DateTime::from_local(date.0, date.1, date.2, hour, minute, second).ok()
+}
+
+/// Digits only: no sign and no space.
+fn number(text: &str) -> Option<i32> {
+    (!text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| text.parse().ok())
+        .flatten()
+}
+
+/// The last second of a typed day.
+fn end_of(text: &str) -> Option<glib::DateTime> {
+    moment(text, 23, 59, 59.)
+}
+
+/// `H:MM` or `HH:MM`.
+fn clock(text: &str) -> Option<(i32, i32)> {
+    let (hour, minute) = text.trim().split_once(':')?;
+    let fits = (1..=2).contains(&hour.len()) && minute.len() == 2;
+    let (hour, minute) = (number(hour)?, number(minute)?);
+    (fits && hour < 24 && minute < 60).then_some((hour, minute))
+}
+
+/// The typed day and time. The last minute of a day runs to its end.
+fn expiry_at(day: &str, time: &str) -> std::result::Result<i64, &'static str> {
+    let (hour, minute) = clock(time).ok_or("Enter the expiry time as HH:MM.")?;
+    let second = if (hour, minute) == (23, 59) { 59. } else { 0. };
+    let at = moment(day, hour, minute, second).ok_or("Enter the expiry date as YYYY-MM-DD.")?;
+    Ok(at.to_unix())
 }
 
 struct Expiry {
-    on: gtk::CheckButton,
+    on: gtk::Switch,
     date: gtk::Entry,
-    /// The stored time and the day shown for it. An untouched day keeps the time.
-    stored: Option<(i64, String)>,
+    time: gtk::Entry,
+    /// The stored time, and the day and time shown for it. An untouched one keeps the
+    /// seconds.
+    stored: Option<(i64, String, String)>,
     /// A stored time that no calendar shows stays as it is.
     fixed: bool,
 }
 
 impl Expiry {
-    fn new(form: &gtk::Box, stored: Option<i64>) -> Self {
-        form.append(&label("Expiry", "field-name"));
-        let shown = stored.and_then(|t| Some((t, day(&glib::DateTime::from_unix_local(t).ok()?))));
+    fn new(card: &gtk::Box, stored: Option<i64>) -> Self {
+        let shown = stored.and_then(|t| {
+            let at = glib::DateTime::from_unix_local(t).ok()?;
+            let time = format!("{:02}:{:02}", at.hour(), at.minute());
+            Some((t, day(&at), time))
+        });
         let fixed = stored.is_some() && shown.is_none();
+        let on = gtk::Switch::builder().active(stored.is_some()).build();
+        let head = look::setting(card, "Expires", "", Some(on.upcast_ref()));
+        let part = form_row(card);
+        part.append(&label("Date and time", "field-name"));
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        let on = gtk::CheckButton::with_label("Expires on");
-        on.set_active(stored.is_some());
         let date = gtk::Entry::builder()
             .placeholder_text("YYYY-MM-DD")
             .width_chars(11)
             .max_width_chars(11)
             .build();
         date.set_enable_undo(false);
-        if let Some((_, text)) = &shown {
-            date.set_text(text);
+        date.update_property(&[gtk::accessible::Property::Label("Expiry date")]);
+        let time = gtk::Entry::builder()
+            .placeholder_text("HH:MM")
+            .width_chars(6)
+            .max_width_chars(6)
+            .build();
+        time.set_enable_undo(false);
+        time.update_property(&[gtk::accessible::Property::Label("Expiry time")]);
+        time.set_text(DAY_END);
+        if let Some((_, day, at)) = &shown {
+            date.set_text(day);
+            time.set_text(at);
         }
-        date.set_sensitive(on.is_active());
-        let weak = date.downgrade();
-        on.connect_toggled(move |on| {
-            let Some(date) = weak.upgrade() else { return };
-            date.set_sensitive(on.is_active());
+        line.set_sensitive(on.is_active());
+        let (weak, inside) = (date.downgrade(), line.downgrade());
+        on.connect_active_notify(move |on| {
+            let (Some(date), Some(line)) = (weak.upgrade(), inside.upgrade()) else {
+                return;
+            };
+            line.set_sensitive(on.is_active());
             if on.is_active()
                 && date.text().is_empty()
                 && let Ok(year) = glib::DateTime::now_local().and_then(|now| now.add_years(1))
@@ -249,6 +314,7 @@ impl Expiry {
             .build();
         button.add_css_class("flat");
         button.set_tooltip_text(Some("Choose a day"));
+        button.update_property(&[gtk::accessible::Property::Label("Choose a day")]);
         button.set_create_popup_func(move |_| {
             if let (Some(calendar), Some(date)) = (weak.upgrade(), text.upgrade())
                 && let Some(at) = end_of(&date.text())
@@ -256,11 +322,14 @@ impl Expiry {
                 calendar.select_day(&at);
             }
         });
-        line.append(&on);
+        date.set_hexpand(true);
         line.append(&date);
         line.append(&button);
-        form.append(&line);
+        line.append(&time);
+        part.append(&line);
         let quick = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        quick.set_margin_top(6);
+        quick.set_homogeneous(true);
         for (title, days) in [("In 30 Days", 30), ("In 90 Days", 90), ("In 1 Year", 0)] {
             let b = gtk::Button::with_label(title);
             let choose = choose.clone();
@@ -278,34 +347,32 @@ impl Expiry {
             });
             quick.append(&b);
         }
-        form.append(&quick);
+        part.append(&quick);
         if fixed {
-            line.set_sensitive(false);
-            quick.set_sensitive(false);
+            head.set_sensitive(false);
+            part.set_sensitive(false);
             let note = message("dim-label");
+            note.add_css_class("form-row");
             note.set_text("The stored date cannot be shown here. It stays as it is.");
-            form.append(&note);
+            card.append(&note);
         }
         Self {
             on,
             date,
+            time,
             stored: shown,
             fixed,
         }
     }
 
     fn edit(&self) -> std::result::Result<Option<EntryEdit>, &'static str> {
-        let text = self.date.text();
+        let (date, time) = (self.date.text(), self.time.text());
         let expires_at = match (&self.stored, self.on.is_active()) {
             _ if self.fixed => return Ok(None),
             (None, false) => return Ok(None),
-            (Some((_, shown)), true) if shown == text.trim() => return Ok(None),
+            (Some((_, day, at)), true) if day == date.trim() && at == time.trim() => return Ok(None),
             (_, false) => None,
-            (_, true) => Some(
-                end_of(&text)
-                    .ok_or("Enter the expiry date as YYYY-MM-DD.")?
-                    .to_unix(),
-            ),
+            (_, true) => Some(expiry_at(&date, &time)?),
         };
         Ok(Some(EntryEdit::SetExpiry { expires_at }))
     }
@@ -335,7 +402,7 @@ impl Row {
         let hidden = field.as_ref().is_some_and(|f| f.value.is_none());
         let protected = field.as_ref().is_some_and(|f| f.protected);
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        frame.set_margin_bottom(8);
+        frame.add_css_class("form-row");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         let name = gtk::Entry::builder()
             .placeholder_text("Field name")
@@ -460,7 +527,7 @@ struct Extra {
     stored_tags: Vec<String>,
     /// The tags as the box showed them at first.
     shown_tags: String,
-    /// Holds the rarely used parts. A closed expander keeps it out of the window.
+    /// Everything but the tags box itself, for the wipe at the end.
     more: gtk::Box,
     expiry: Expiry,
     list: gtk::Box,
@@ -471,10 +538,12 @@ struct Extra {
 
 impl Extra {
     fn new(form: &gtk::Box, entry: Option<&EntryDetail>) -> Self {
-        let part = gtk::Box::new(gtk::Orientation::Vertical, 5);
+        let more = gtk::Box::new(gtk::Orientation::Vertical, 18);
+        form.append(&more);
+        let card = look::section(&more, "Tags and expiry");
+        let part = form_row(&card);
         let caption = label("Tags", "field-name");
         part.append(&caption);
-        form.append(&part);
         let stored_tags = entry.map(|e| e.tags.clone()).unwrap_or_default();
         // The star is a tag in the file. Here it has its own button and is no text to edit.
         let shown = fields::shown_tags(&stored_tags);
@@ -484,27 +553,21 @@ impl Extra {
         caption.set_mnemonic_widget(Some(&tags));
         part.append(&tags);
         part.append(&label("Separate tags with commas or semicolons.", "caption"));
-        let more = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        more.set_margin_top(8);
-        let expires = entry.and_then(|e| e.expires_at);
-        let expiry = Expiry::new(&more, expires);
-        more.append(&label("Custom fields", "field-name"));
-        let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        more.append(&list);
-        let add = gtk::Button::with_label("Add Field");
-        add.set_halign(gtk::Align::Start);
-        more.append(&add);
+        let expiry = Expiry::new(&card, entry.and_then(|e| e.expires_at));
+        let card = look::section(&more, "Custom fields");
+        let inside = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        inside.append(&gtk::Image::from_icon_name("list-add-symbolic"));
+        inside.append(&gtk::Label::new(Some("Add Field")));
+        let add = gtk::Button::builder().child(&inside).build();
+        add.add_css_class("row");
+        card.append(&add);
         let stored = entry.map(|e| e.fields.clone()).unwrap_or_default();
-        let custom = fields::Custom::list(&stored);
-        let expander = gtk::Expander::builder()
-            .label("Expiry and custom fields")
-            .child(&more)
-            .expanded(expires.is_some() || !custom.is_empty())
-            .build();
-        form.append(&expander);
-        let rows: Vec<_> = custom.into_iter().map(|f| Row::new(Some(f))).collect();
+        let rows: Vec<_> = fields::Custom::list(&stored)
+            .into_iter()
+            .map(|f| Row::new(Some(f)))
+            .collect();
         for row in &rows {
-            list.append(&row.frame);
+            row.frame.insert_before(&card, Some(&add));
         }
         Self {
             shown_tags: tags.text().to_string(),
@@ -512,7 +575,7 @@ impl Extra {
             stored_tags,
             more,
             expiry,
-            list,
+            list: card,
             add,
             rows: RefCell::new(rows),
             stored,
@@ -613,6 +676,7 @@ pub(super) struct Editor {
     pub(super) target: Target,
     fields: Vec<Field>,
     extra: Option<Extra>,
+    icon: Option<Rc<icons::IconButton>>,
     upgrade: Option<gtk::CheckButton>,
     pub(super) status: gtk::Label,
     pub(super) saving: Cell<bool>,
@@ -638,6 +702,7 @@ impl Editor {
                 })
             })
             .collect();
+        changes.extend(self.icon.as_ref().and_then(|icon| icon.edit()));
         let mut problem = None;
         if let Some(extra) = &self.extra {
             // An entry that changed elsewhere has its draft based on the earlier state.
@@ -858,7 +923,7 @@ impl Desktop {
         win.set_application(parent.application().as_ref());
         self.track_activity(&win);
         let page = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let form = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 18);
         pad(&form, 20);
         if kpz_ffi::kdf_settings_weakness(info.kdf).is_some() {
             let weak = label("Weak key derivation settings. Saving preserves them.", "warning");
@@ -875,6 +940,7 @@ impl Desktop {
         });
         let mut fields = Vec::new();
         let mut extra = None;
+        let mut icon = None;
         if group {
             let name = if let Target::Group(id) = &target {
                 lib.reader
@@ -886,7 +952,7 @@ impl Desktop {
             } else {
                 String::new()
             };
-            fields.push(Field::new(&form, "Name", name, false, false));
+            fields.push(Field::new(&look::section(&form, ""), "Name", name, false, false));
         } else {
             let entry = if let Target::Entry(id) = &target {
                 let Ok(e) = lib.reader.vault.entry(id.clone()) else {
@@ -903,6 +969,10 @@ impl Desktop {
                 location.set_ellipsize(gtk::pango::EllipsizeMode::Start);
                 form.append(&location);
             }
+            let mut card = look::section(&form, "");
+            let head = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            head.add_css_class("form-head");
+            card.append(&head);
             for name in ORDER {
                 let field = entry
                     .as_ref()
@@ -915,23 +985,37 @@ impl Desktop {
                 } else {
                     field.and_then(|f| f.value.clone()).unwrap_or_default()
                 };
+                if name == "Notes" {
+                    card = look::section(&form, "");
+                }
+                let place = if name == "Title" { &head } else { &card };
                 fields.push(Field::new(
-                    &form,
+                    place,
                     name,
                     text,
                     secret,
                     field.is_some_and(|f| f.has_value),
                 ));
+                if name == "Title"
+                    && let Some(Input::Plain(title)) = fields.last().map(|f| &f.input)
+                {
+                    let stored = entry.as_ref().map(|e| icons::Choice {
+                        id: e.icon_id.unwrap_or(0),
+                        custom: e.custom_icon_id.clone(),
+                    });
+                    let button = icons::IconButton::new(&lib, stored.unwrap_or_default(), title);
+                    head.prepend(&button.button);
+                    icon = Some(button);
+                }
             }
             extra = Some(Extra::new(&form, entry.as_ref()));
         }
         page.append(&scroll(&form));
         let remove = matches!(target, Target::Entry(_)).then(|| {
             let button = gtk::Button::with_label("Delete Entry…");
-            button.add_css_class("destructive-action");
-            button.set_halign(gtk::Align::Start);
-            button.set_margin_top(10);
-            form.append(&button);
+            button.add_css_class("row");
+            button.add_css_class("danger");
+            look::section(&form, "").append(&button);
             button
         });
         // Shown only when there is something to say, and always in sight then.
@@ -953,6 +1037,7 @@ impl Desktop {
             target,
             fields,
             extra,
+            icon,
             status,
             upgrade,
             saving: Cell::default(),
@@ -970,7 +1055,7 @@ impl Desktop {
                 {
                     let row = Row::new(None);
                     editor.connect_row(&ui, &row);
-                    extra.list.append(&row.frame);
+                    row.frame.insert_before(&extra.list, Some(&extra.add));
                     row.name.grab_focus();
                     extra.rows.borrow_mut().push(row);
                 }
@@ -1214,7 +1299,10 @@ pub(super) mod tests {
         );
         entry.set_text("abc");
         assert!(hint("Strength: very weak"));
-        let show = find::<gtk::ToggleButton>(e.win.upcast_ref(), &|_| true).ok_or("no Show")?;
+        let show = find::<gtk::ToggleButton>(e.win.upcast_ref(), &|b| {
+            b.tooltip_text().as_deref() == Some("Show or hide the value")
+        })
+        .ok_or("no Show")?;
         show.set_active(true);
         assert!(inner(&entry).is_some_and(|t| t.is_visible() && t.property::<bool>("visibility")));
         press(&e.win, "Generate…")?;
@@ -1302,10 +1390,6 @@ pub(super) mod tests {
         row(&e, 1)?.line.set_text("kept value");
         let (typed, tags) = (row(&e, 1)?, extra.tags.clone());
         let before = read(&s.db)?;
-        // Also with the rare parts folded away.
-        find::<gtk::Expander>(e.win.upcast_ref(), &|_| true)
-            .ok_or("no expander")?
-            .set_expanded(false);
         ui.lock();
         assert!(typed.line.text().is_empty() && tags.text().is_empty() && !e.win.is_visible());
         until(|| ui.notice.upgrade().is_some_and(|n| n.text() == saving::DRAFT));
@@ -1354,6 +1438,64 @@ pub(super) mod tests {
         save(&ui, &e)?;
         let tags = stored(&id)?.tags;
         assert!(fields::is_favorite(&tags) && tags.contains(&"home".to_owned()));
+        // Another icon from the grid, and back; then a time of day.
+        let pick = |e: &Editor, at: i32| {
+            let icon = e.icon.as_ref().ok_or("no icon")?;
+            let child = icon.standard.child_at_index(at).ok_or("no choice")?;
+            icon.standard.emit_by_name::<()>("child-activated", &[&child]);
+            Ok::<_, &'static str>(())
+        };
+        let e = open("edit")?;
+        pick(&e, 37)?;
+        pick(&e, 0)?;
+        assert!(
+            e.change(ui.library.borrow().as_ref().ok_or("locked")?)
+                .0
+                .is_none()
+        );
+        pick(&e, 37)?;
+        let expiry = &e.extra.as_ref().ok_or("no extra")?.expiry;
+        expiry.on.set_active(true);
+        expiry.date.set_text("2031-02-28");
+        expiry.time.set_text("24:00");
+        press(&e.win, "Save")?;
+        assert!(!ui.busy.get() && e.status.text().contains("HH:MM"));
+        expiry.time.set_text("9:05");
+        save(&ui, &e)?;
+        drop(e);
+        let entry = stored(&id)?;
+        let at = moment("2031-02-28", 9, 5, 0.).ok_or("no date")?.to_unix();
+        assert!(entry.icon_id == Some(37) && entry.expires_at == Some(at));
+        // Undo and redo take the icon along.
+        ui.act("undo");
+        until(|| !ui.busy.get());
+        assert!(stored(&id)?.icon_id != Some(37));
+        ui.act("redo");
+        until(|| !ui.busy.get());
+        assert!(stored(&id)?.icon_id == Some(37));
+        // An untouched form keeps the seconds and changes nothing.
+        let e = open("edit")?;
+        assert!(
+            e.change(ui.library.borrow().as_ref().ok_or("locked")?)
+                .0
+                .is_none()
+        );
+        // A chosen icon is part of the draft that a lock keeps, and of a new entry.
+        pick(&e, 9)?;
+        ui.lock();
+        until(|| ui.notice.upgrade().is_some_and(|n| n.text() == saving::DRAFT));
+        let drafts: Vec<_> = saving::copies(&s.root)?
+            .into_iter()
+            .filter(|c| c.pending)
+            .collect();
+        assert!(drafts.iter().any(|c| {
+            read(&c.path).is_ok_and(|d| d.vault.entry(id.clone()).is_ok_and(|e| e.icon_id == Some(9)))
+        }));
+        unlock(&ui)?;
+        let e = open("new")?;
+        pick(&e, 12)?;
+        save(&ui, &e)?;
+        assert!(read(&s.db)?.entries.iter().any(|e| e.icon_id == Some(12)));
         // Nothing typed: Cancel just closes.
         let e = open("edit")?;
         press(&e.win, "Cancel")?;
@@ -1376,6 +1518,10 @@ pub(super) mod tests {
         ] {
             assert!(end_of(bad).is_none());
         }
+        for bad in ["", "24:00", "12:60", "1:5", "123:00", "+1:00", "12"] {
+            assert!(clock(bad).is_none(), "{bad}");
+        }
+        assert!(clock(" 7:05 ") == Some((7, 5)) && clock("23:59") == Some((23, 59)));
         let end = end_of(" 2031-02-03 ");
         assert!(end.is_some_and(|d| day(&d) == "2031-02-03" && d.hour() == 23 && d.minute() == 59));
     }

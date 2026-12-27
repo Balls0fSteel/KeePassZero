@@ -1,6 +1,7 @@
 //! How the windows look: the style sheet, the colours for the theme in use, and the small
 //! parts that every window is made of.
 use super::*;
+use kpz_ffi::desktop::looks::{CharKind, runs};
 use kpz_ffi::desktop::passgen as strength;
 use kpz_ffi::{EntryBadge, StrengthEstimate, StrengthRating, entry_badge};
 use std::collections::BTreeMap;
@@ -94,17 +95,17 @@ fn colour() {
     };
     if own_theme() {
         let names = [
-            "fg", "window", "side", "view", "card", "field", "popover", "warn", "error", "good",
+            "fg", "window", "side", "view", "card", "field", "popover", "segment", "warn", "error", "good",
         ];
         let values = if dark {
             [
-                "#f4f4f6", "#242428", "#2b2b30", "#1d1d20", "#313137", "#3a3a41", "#37373d", "#f8c04e",
-                "#ff8a80", "#7fd99a",
+                "#f4f4f6", "#242428", "#2b2b30", "#1d1d20", "#313137", "#3a3a41", "#37373d", "#55555f",
+                "#f8c04e", "#ff8a80", "#7fd99a",
             ]
         } else {
             [
-                "#1f2125", "#f7f7f9", "#eeeef1", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#8a5200",
-                "#b3261e", "#1d7a3e",
+                "#1f2125", "#f7f7f9", "#eeeef1", "#ffffff", "#ffffff", "#ffffff", "#ffffff", "#ffffff",
+                "#8a5200", "#b3261e", "#1d7a3e",
             ]
         };
         for (name, value) in names.iter().zip(values) {
@@ -146,7 +147,8 @@ fn colour() {
     let tint = if dark { "0.34" } else { "0.17" };
     let _ = writeln!(
         css,
-        "listview.entries row:selected, .sidebar row:selected {{ background: alpha(@kpz_accent, {tint}); }}"
+        "listview.entries row:selected, columnview.table > listview > row:selected, \
+         .sidebar row:selected {{ background: alpha(@kpz_accent, {tint}); }}"
     );
     for (name, (light, night)) in tiles() {
         let badge = if dark { night } else { light };
@@ -195,11 +197,11 @@ const STANDARD: [&str; 69] = [
     KEY_ICON,
     "power-profile-performance-symbolic",
     "scanner-symbolic",
-    "starred-symbolic",
+    "star-new-symbolic",
     "media-optical-symbolic",
     "video-display-symbolic",
     "mail-unread-symbolic",
-    "emblem-system-symbolic",
+    "preferences-system-symbolic",
     "edit-paste-symbolic",
     "document-new-symbolic",
     "focus-windows-symbolic",
@@ -223,7 +225,7 @@ const STANDARD: [&str; 69] = [
     "emoji-flags-symbolic",
     "media-flash-symbolic",
     "user-trash-symbolic",
-    "accessories-text-editor-symbolic",
+    "x-office-document-symbolic",
     "window-close-symbolic",
     "dialog-information-symbolic",
     "package-x-generic-symbolic",
@@ -237,7 +239,7 @@ const STANDARD: [&str; 69] = [
     "image-x-generic-symbolic",
     "accessories-dictionary-symbolic",
     "view-list-symbolic",
-    "auth-smartcard-symbolic",
+    "avatar-default-symbolic",
     "applications-engineering-symbolic",
     "go-home-symbolic",
     "starred-symbolic",
@@ -249,6 +251,12 @@ const STANDARD: [&str; 69] = [
     "application-certificate-symbolic",
     "phone-symbolic",
 ];
+
+/// The desktop's icon for a standard one; the key where the theme lacks it.
+pub(super) fn standard_icon(id: u32) -> gio::ThemedIcon {
+    let name = usize::try_from(id).ok().and_then(|i| STANDARD.get(i));
+    gio::ThemedIcon::from_names(&[name.copied().unwrap_or(KEY_ICON), KEY_ICON])
+}
 
 /// The rounded square that stands for an entry: its letter, its icon or its picture.
 #[derive(Clone)]
@@ -304,7 +312,7 @@ impl Tile {
                 self.root.remove_css_class(&class);
             }
         }
-        let standard = icon.filter(|n| *n != 0).and_then(|n| STANDARD.get(n as usize));
+        let standard = icon.filter(|n| *n != 0 && (*n as usize) < STANDARD.len());
         let letter = standard.is_none() && !badge.letter.is_empty();
         if picture.is_none() {
             self.root.add_css_class(&tile_class(&badge));
@@ -316,8 +324,7 @@ impl Tile {
                 text.set_text(&badge.letter);
                 text.set_visible(picture.is_none() && letter);
             } else if let Some(image) = part.downcast_ref::<gtk::Image>() {
-                let names = [standard.copied().unwrap_or(KEY_ICON), KEY_ICON];
-                image.set_from_gicon(&gio::ThemedIcon::from_names(&names));
+                image.set_from_gicon(&standard_icon(standard.unwrap_or(0)));
                 image.set_visible(picture.is_none() && !letter);
             } else if let Some(shown) = part.downcast_ref::<gtk::Picture>() {
                 shown.set_paintable(picture);
@@ -494,6 +501,36 @@ pub(super) fn folder(path: &Path) -> String {
     }
 }
 
+/// Colours of the digits and the symbols of a shown password, on a light and a dark ground.
+const DIGITS: [u32; 2] = [0x1a5fb4, 0x99c8ff];
+const SYMBOLS: [u32; 2] = [0x9c3d00, 0xffb482];
+
+/// How a shown password looks: no hyphens of our own, digits and symbols coloured. Only
+/// places in the text go into the list, never the text. Another theme keeps its one colour.
+pub(super) fn password_attributes(text: &str) -> gtk::pango::AttrList {
+    let list = gtk::pango::AttrList::new();
+    list.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    if !own_theme() {
+        return list;
+    }
+    let dark = usize::from(is_dark());
+    for (kind, range) in runs(text) {
+        let colour = match kind {
+            CharKind::Letter => continue,
+            CharKind::Digit => DIGITS,
+            CharKind::Symbol => SYMBOLS,
+        };
+        let colour = colour.get(dark).copied().unwrap_or_default();
+        // Pango has 16 bits for each part.
+        let part = |shift: u32| u16::from((colour >> shift) as u8) * 257;
+        let mut paint = gtk::pango::AttrColor::new_foreground(part(16), part(8), part(0));
+        paint.set_start_index(u32::try_from(range.start).unwrap_or(u32::MAX));
+        paint.set_end_index(u32::try_from(range.end).unwrap_or(u32::MAX));
+        list.insert(paint);
+    }
+    list
+}
+
 /// How strong a password is: a bar, and the same in words.
 #[derive(Clone)]
 pub(super) struct Strength {
@@ -507,6 +544,7 @@ impl Strength {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let bar = gtk::ProgressBar::new();
         bar.add_css_class("thin");
+        bar.add_css_class("strength");
         bar.update_state(&[gtk::accessible::State::Hidden(true)]);
         let text = label("", "caption");
         text.set_wrap(true);
@@ -550,6 +588,38 @@ pub(super) fn copied(what: &str, seconds: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Contrast of two colours as the accessibility guidelines measure it.
+    fn contrast(a: u32, b: u32) -> f64 {
+        let light = |colour: u32| {
+            let part = |shift: u32| {
+                let v = f64::from((colour >> shift) as u8) / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
+        };
+        let (a, b) = (light(a) + 0.05, light(b) + 0.05);
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn password_colours_are_readable_on_every_surface() {
+        // The card and the window, light and dark.
+        for (colours, grounds) in [
+            ([DIGITS[0], SYMBOLS[0]], [0xffffff, 0xf7f7f9]),
+            ([DIGITS[1], SYMBOLS[1]], [0x313137, 0x242428]),
+        ] {
+            for colour in colours {
+                for ground in grounds {
+                    assert!(contrast(colour, ground) >= 4.5, "{colour:06x} on {ground:06x}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn codes_are_read_in_groups() {

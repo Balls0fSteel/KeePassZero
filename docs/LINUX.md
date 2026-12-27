@@ -38,7 +38,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   A KeePass database cannot be the key file of a new master key, because every save changes it.
 - **New Window** in the main menu opens another database beside this one. One database opens in one window only,
   also when you reach it through a link.
-- Minimizing a window does not lock it. Use **Ctrl+L**, or a short idle time in the preferences.
+- Minimizing a window locks it where the desktop tells the app, which not every Wayland desktop does.
+  Do not rely on it: use **Ctrl+L**, or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
   The app limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
@@ -47,9 +48,11 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - The side bar lists all entries, favorites, one-time codes, passkeys, groups, tags, entries that
   expire soon and the recycle bin. A group shows its own entries, not those of its subgroups.
   **Ctrl+F** searches the whole database outside the recycle bin, whatever is chosen on the left:
-  titles, usernames, websites, notes, tags and custom fields that are not protected. Choose the
+  titles, usernames, websites, notes, tags and custom fields that are not protected, and passwords
+  and protected fields too if the preferences say so. Choose the
   recycle bin first to search in it.
-  The button above the entries orders every list. The numbers are the entries of each list.
+  The button above the entries orders every list and switches between a list and a table with
+  sortable headings. The numbers are the entries of each list.
   Drag the lines between the three columns to change their widths.
 - Use the copy button beside a field, or the shortcuts. **Ctrl+?** lists them all. Passwords
   and protected fields stay masked until you show them. Time-based codes
@@ -62,7 +65,9 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   Desktop support varies. Lock manually before leaving. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
 - **Preferences** (**Ctrl+,**) sets the time until locking (5 minutes at first) and until the clipboard
-  is cleared, light or dark, and whether recent files are remembered. The appearance and the accent
+  is cleared, locking when minimized, light or dark, whether recent files are remembered and whether the
+  databases that were open come back at the next start (locked), searching in hidden fields and how many
+  backups to keep. The appearance and the accent
   colour follow the desktop through its portal. A GTK theme of your own, also one with high
   contrast, keeps its colours. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
   file paths while recent files are on, never passwords or key files.
@@ -79,7 +84,7 @@ selected group. The menu above the details and a right-click on an entry or a gr
 **Shift+F10** on the keyboard) move, duplicate, restore and delete. **Group** in the main menu has
 the same for the selected group.
 
-The editor holds the standard fields, tags, expiry and custom fields. Passwords and other protected
+The editor holds the icon, the standard fields, tags, expiry (date and time) and custom fields. Passwords and other protected
 fields start blank. Leave these untouched to keep their values, type a replacement or
 select **Remove the password**. Separate tags with commas or semicolons. **Generate…** makes a password or passphrase and shows its
 strength. **Ctrl+G** opens the generator alone. **Delete** (**Ctrl+Delete**) moves an entry
@@ -95,6 +100,7 @@ An entry's menu also has:
 
 The main menu has the following, some of it under **Database**:
 
+- **New Entry from a Code Link…** makes an entry from an `otpauth://` setup link.
 - **Undo** and **Redo** of saved changes, until the database is locked or merged.
 - **Password Health…**: reused, weak and expired passwords, checked on this computer.
   **Leave Out** keeps an entry out of the check.
@@ -280,7 +286,8 @@ the export to edit it.
 The recovery folder is `$XDG_STATE_HOME/keepasszero/recovery` or
 `~/.local/state/keepasszero/recovery` by default. Keep it private, persistent
 and outside synced storage. Each canonical path has its own subfolder.
-The app retains ten rolling backups per path after successful rotation.
+The app retains ten rolling backups per path after successful rotation, or as many as the
+preferences say (1 to 100).
 The checkpoint is the exact authenticated encrypted KDBX, including for a
 file opened without editing. Up to three prior checkpoint generations are
 kept separately when a normal backup did not already cover that revision.

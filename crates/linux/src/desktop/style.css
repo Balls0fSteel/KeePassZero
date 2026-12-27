@@ -75,3 +75,57 @@ passwordentry.big { min-height: 38px; }
 .password { font-size: 1.12em; }
 .link { font-weight: 500; }
 .foot { padding: 12px 16px; border-top: 1px solid alpha(@kpz_fg, .1); }
+
+/* The rows of a form: a name above what is typed. */
+.form-row { padding: 8px 14px 9px 16px; }
+.form-head > .icon-choice { margin-left: 12px; }
+.icon-choice > button { padding: 4px; border-radius: 12px; }
+flowbox.icons > flowboxchild { border-radius: 8px; padding: 6px; min-width: 20px; min-height: 20px; }
+flowbox.icons > flowboxchild:hover { background: alpha(@kpz_fg, .09); }
+flowbox.icons > flowboxchild:selected { background: alpha(@kpz_fg, .09); color: @kpz_fg; }
+flowbox.icons > flowboxchild.chosen { background: @kpz_accent; color: @kpz_accent_fg; }
+flowbox.icons > flowboxchild:focus-visible { outline: 2px solid alpha(@kpz_accent, .9); outline-offset: 1px; }
+.card button.row.danger { color: @kpz_error; font-weight: 600; min-height: 34px; }
+
+/* The table of entries. */
+columnview.table { background: transparent; color: @kpz_fg; }
+columnview.table > header > button { background: transparent; color: alpha(@kpz_fg, .7); border: none; border-bottom: 1px solid alpha(@kpz_fg, .1); border-radius: 0; box-shadow: none; padding: 4px 12px; min-height: 26px; font-weight: 600; font-size: .92em; }
+columnview.table > header > button:hover { background: alpha(@kpz_fg, .06); }
+columnview.table > listview { background: transparent; }
+columnview.table > listview > row { background: transparent; color: @kpz_fg; min-height: 36px; margin: 1px 8px; border-radius: 8px; }
+columnview.table > listview > row:nth-child(even) { background: alpha(@kpz_fg, .03); }
+columnview.table > listview > row:hover { background: alpha(@kpz_fg, .06); }
+columnview.table > listview > row > cell { padding: 0 6px; }
+columnview.table .tile.small { border-radius: 6px; }
+columnview.table .tile.small label { font-size: 12px; }
+columnview.table .mark { -gtk-icon-size: 14px; opacity: .55; }
+columnview.table .title { font-weight: 600; }
+columnview.table .sub { opacity: .78; }
+
+/* Choices in a card line up with its other rows. */
+.card > checkbutton.row { margin: 0; padding-left: 14px; }
+
+/* The strength of a password. */
+progressbar.strength > trough, progressbar.strength > trough > progress { min-height: 6px; border-radius: 3px; }
+
+/* Two choices joined into one control. */
+.joined { background: alpha(@kpz_fg, .09); border-radius: 9px; padding: 3px; }
+.joined > checkbutton { min-width: 96px; min-height: 26px; padding: 0 14px; border-radius: 7px; font-weight: 600; }
+.joined > checkbutton:hover { background: alpha(@kpz_fg, .06); }
+.joined > checkbutton:checked { background: @kpz_segment; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.joined > checkbutton:focus-visible { outline: 2px solid alpha(@kpz_accent, .8); outline-offset: -2px; }
+.joined > checkbutton > radio { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; opacity: 0; -gtk-icon-size: 0; }
+.joined > checkbutton > label { padding: 0; }
+.joined > checkbutton > label:dir(ltr) { margin: 0; }
+scale.count { margin: 0 6px 4px; padding-top: 0; }
+
+/* The findings of the health check: the rows of a group make one card. */
+listview.findings { background: transparent; padding: 0 16px 16px; }
+listview.findings > row, listview.findings > row:hover, listview.findings > row:selected { background: transparent; padding: 0; color: @kpz_fg; }
+listview.findings > row:focus-visible { outline: 2px solid alpha(@kpz_accent, .8); outline-offset: -2px; border-radius: 10px; }
+.finding { background: @kpz_card; border: 1px solid alpha(@kpz_fg, .1); border-bottom-width: 0; padding: 7px 10px 7px 12px; }
+.finding.first { border-radius: 12px 12px 0 0; }
+.finding.last { border-bottom-width: 1px; border-radius: 0 0 12px 12px; margin-bottom: 8px; }
+.finding.first.last { border-radius: 12px; }
+listview.findings > row:hover .finding { background: mix(@kpz_card, @kpz_fg, .05); }
+.findings-part { padding: 10px 4px 6px; }

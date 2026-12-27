@@ -73,11 +73,11 @@ struct Generator {
     phrase: gtk::CheckButton,
     length: gtk::SpinButton,
     /// Lowercase, uppercase, digits, symbols, no look-alikes.
-    kinds: [gtk::CheckButton; 5],
+    kinds: [gtk::Switch; 5],
     words: gtk::SpinButton,
     separator: gtk::Entry,
-    capitalize: gtk::CheckButton,
-    add_digit: gtk::CheckButton,
+    capitalize: gtk::Switch,
+    add_digit: gtk::Switch,
     value: gtk::Label,
     info: look::Strength,
     note: gtk::Label,
@@ -130,6 +130,7 @@ impl Generator {
         match made {
             Ok((text, bits, mut rating)) => {
                 self.value.set_text(&text);
+                self.value.set_attributes(Some(&look::password_attributes(&text)));
                 self.current.replace(text);
                 // Chance made it, so its size counts and not what a word list says.
                 rating.bits = bits;
@@ -163,12 +164,48 @@ impl Generator {
 }
 
 /// A choice as a row of a card.
-fn check(card: &gtk::Box, title: &str, on: bool) -> gtk::CheckButton {
+fn switch(card: &gtk::Box, title: &str, on: bool) -> gtk::Switch {
+    let switch = gtk::Switch::builder().active(on).build();
+    look::setting(card, title, "", Some(switch.upcast_ref()));
+    switch
+}
+
+/// One half of a choice of two, drawn as joined buttons. A check button in a group, so that
+/// a screen reader still hears a radio button.
+fn half(joined: &gtk::Box, title: &str, on: bool) -> gtk::CheckButton {
     let button = gtk::CheckButton::with_label(title);
     button.set_active(on);
-    button.add_css_class("row");
-    card.append(&button);
+    joined.append(&button);
     button
+}
+
+/// A number with a slider below it for the usual range. The spin button takes any number; the
+/// slider stops at its ends.
+fn counted(card: &gtk::Box, title: &str, spin: &gtk::SpinButton, (low, high): (u32, u32)) {
+    let part = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    look::setting(&part, title, "", Some(spin.upcast_ref()));
+    let slider = gtk::Scale::with_range(gtk::Orientation::Horizontal, low.into(), high.into(), 1.);
+    slider.set_draw_value(false);
+    slider.set_round_digits(0);
+    slider.set_value(spin.value());
+    slider.update_property(&[gtk::accessible::Property::Label(title)]);
+    slider.add_css_class("count");
+    part.append(&slider);
+    card.append(&part);
+    let weak = spin.downgrade();
+    // Only what the user does with the slider: following the number must not cut it short.
+    slider.connect_change_value(move |_, _, value| {
+        if let Some(spin) = weak.upgrade() {
+            spin.set_value(value.round().clamp(low.into(), high.into()));
+        }
+        glib::Propagation::Proceed
+    });
+    let weak = slider.downgrade();
+    spin.connect_value_changed(move |spin| {
+        if let Some(slider) = weak.upgrade() {
+            slider.set_value(spin.value());
+        }
+    });
 }
 
 fn number(max: u32, value: u32) -> gtk::SpinButton {
@@ -213,13 +250,11 @@ impl Desktop {
         let info = look::Strength::new();
         page.append(&info.root);
 
-        let modes = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+        let modes = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        modes.add_css_class("joined");
         modes.set_halign(gtk::Align::Center);
-        let characters = check(&modes, "Characters", !old.passphrase);
-        let phrase = check(&modes, "Words", old.passphrase);
-        for mode in [&characters, &phrase] {
-            mode.remove_css_class("row");
-        }
+        let characters = half(&modes, "Characters", !old.passphrase);
+        let phrase = half(&modes, "Words", old.passphrase);
         phrase.set_group(Some(&characters));
         page.append(&modes);
         let pages = gtk::Stack::new();
@@ -227,7 +262,7 @@ impl Desktop {
         let form = look::card();
         form.set_valign(gtk::Align::Start);
         let length = number(MAX_LENGTH, old.length);
-        look::setting(&form, "Length", "", Some(length.upcast_ref()));
+        counted(&form, "Length", &length, (4, 64));
         let kinds = [
             ("Lowercase a-z", old.lower),
             ("Uppercase A-Z", old.upper),
@@ -235,17 +270,17 @@ impl Desktop {
             ("Symbols", old.symbols),
             ("Leave out look-alike characters", old.lookalikes),
         ]
-        .map(|(title, on)| check(&form, title, on));
+        .map(|(title, on)| switch(&form, title, on));
         pages.add_named(&form, Some("characters"));
         let form = look::card();
         form.set_valign(gtk::Align::Start);
         let words = number(MAX_WORDS, old.words);
-        look::setting(&form, "Words", "", Some(words.upcast_ref()));
+        counted(&form, "Words", &words, (3, 12));
         let separator = gtk::Entry::builder().text(&old.separator).max_length(8).build();
         separator.set_width_chars(8);
         look::setting(&form, "Separator", "", Some(separator.upcast_ref()));
-        let capitalize = check(&form, "Capitalize words", old.capitalize);
-        let add_digit = check(&form, "Add a digit", old.add_digit);
+        let capitalize = switch(&form, "Capitalize words", old.capitalize);
+        let add_digit = switch(&form, "Add a digit", old.add_digit);
         pages.add_named(&form, Some("words"));
         page.append(&pages);
         let note = message("dim-label");
@@ -294,13 +329,11 @@ impl Desktop {
             }
         };
         // Of the two modes one changes with the other.
-        let checks = state
-            .kinds
-            .iter()
-            .chain([&state.phrase, &state.capitalize, &state.add_digit]);
-        for button in checks {
+        let changed = refresh.clone();
+        state.phrase.connect_toggled(move |_| changed());
+        for switch in state.kinds.iter().chain([&state.capitalize, &state.add_digit]) {
             let refresh = refresh.clone();
-            button.connect_toggled(move |_| refresh());
+            switch.connect_active_notify(move |_| refresh());
         }
         for spin in [&state.length, &state.words] {
             let refresh = refresh.clone();
@@ -454,6 +487,12 @@ pub(super) mod tests {
                 .map(|l| l.text().to_string())
                 .ok_or("no password")
         };
+        let toggle = |win: &gtk::Window, title: &str| {
+            find::<gtk::Label>(win.upcast_ref(), &|l| l.text() == title)
+                .and_then(|l| l.mnemonic_widget())
+                .and_downcast::<gtk::Switch>()
+                .ok_or("no switch")
+        };
         let lookup = |win: &gtk::Window, title: &str| {
             find::<gtk::CheckButton>(win.upcast_ref(), &|b| b.label().as_deref() == Some(title))
                 .ok_or("no choice")
@@ -468,16 +507,25 @@ pub(super) mod tests {
             .ok_or("no length")?
             .set_value(33.);
         assert!(shown(&win)?.chars().count() == 33);
+        // The slider sets the number, and keeps out of the way of one beyond its end.
+        let slider = find::<gtk::Scale>(win.upcast_ref(), &|s| s.is_mapped()).ok_or("no slider")?;
+        let slide = |to: f64| slider.emit_by_name::<bool>("change-value", &[&gtk::ScrollType::Jump, &to]);
+        slide(12.);
+        assert!(shown(&win)?.chars().count() == 12);
+        let spin = find::<gtk::SpinButton>(win.upcast_ref(), &|s| s.is_mapped()).ok_or("no length")?;
+        spin.set_value(100.);
+        assert!(slider.value() == 64. && shown(&win)?.chars().count() == 100);
+        spin.set_value(33.);
         press(&win, "Copy")?;
         let clipboard = main.clipboard();
         assert!(clipboard.is_local() && clipboard.content().is_some());
         for kind in ["Lowercase a-z", "Uppercase A-Z", "Digits 0-9", "Symbols"] {
-            lookup(&win, kind)?.set_active(false);
+            toggle(&win, kind)?.set_active(false);
         }
         assert!(shown(&win)?.is_empty());
         let copy = find::<gtk::Button>(win.upcast_ref(), &|b| b.label().as_deref() == Some("Copy"));
         assert!(!copy.ok_or("no Copy")?.is_sensitive());
-        lookup(&win, "Digits 0-9")?.set_active(true);
+        toggle(&win, "Digits 0-9")?.set_active(true);
         assert!(shown(&win)?.bytes().all(|b| b.is_ascii_digit()));
         lookup(&win, "Words")?.set_active(true);
         assert!(shown(&win)?.split('-').count() >= 6);

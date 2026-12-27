@@ -2,111 +2,166 @@
 use super::newdb::note;
 use super::*;
 use crate::saving::Change;
-use kpz_ffi::EntryEdit;
 use kpz_ffi::desktop::health::{self, Row};
+use kpz_ffi::{EntryEdit, HealthReport, PasswordExpiry};
 
 const CHECK: &str = "Check Again";
 
 /// Take an entry (by id) into the checks, or out of them.
 type Check = Rc<dyn Fn(&str, bool)>;
 
+/// The problems of a report in the order of its lines, each with the sizes of its cards: one
+/// card for each set of entries that share a password.
+fn groups(report: &HealthReport) -> Vec<(&'static str, Vec<usize>)> {
+    let mut sets: Vec<(u32, usize)> = Vec::new();
+    for set in report.items.iter().filter_map(|i| i.reuse_group) {
+        match sets.iter_mut().find(|s| s.0 == set) {
+            Some(found) => found.1 += 1,
+            None => sets.push((set, 1)),
+        }
+    }
+    let expiring = |wanted| report.items.iter().filter(|i| i.expiry == Some(wanted)).count();
+    [
+        ("Reused passwords", sets.into_iter().map(|s| s.1).collect()),
+        (
+            "Weak passwords",
+            vec![report.items.iter().filter(|i| i.weak.is_some()).count()],
+        ),
+        ("Expired", vec![expiring(PasswordExpiry::Expired)]),
+        ("Expiring soon", vec![expiring(PasswordExpiry::Soon)]),
+        ("Not checked", vec![report.excluded.len()]),
+    ]
+    .into_iter()
+    .filter(|(_, cards): &(_, Vec<usize>)| cards.iter().any(|n| *n > 0))
+    .collect()
+}
+
+/// One line of the window: the name of a problem, or a finding in its card.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    Part(String),
+    Finding {
+        row: usize,
+        first: bool,
+        last: bool,
+        /// Its card says what is wrong already.
+        shared: bool,
+    },
+}
+
+fn lines(groups: &[(&str, Vec<usize>)]) -> Vec<Line> {
+    let (mut lines, mut row) = (Vec::new(), 0);
+    for (name, cards) in groups {
+        let count: usize = cards.iter().sum();
+        lines.push(Line::Part(format!("{name} ({count})")));
+        let shared = matches!(*name, "Reused passwords" | "Not checked");
+        for &size in cards {
+            for at in 0..size {
+                lines.push(Line::Finding {
+                    row,
+                    first: at == 0,
+                    last: at + 1 == size,
+                    shared,
+                });
+                row += 1;
+            }
+        }
+    }
+    lines
+}
+
+/// The picture of the entry a finding is about: title, standard icon and own picture.
+type Face = (String, Option<u32>, Option<gdk::Texture>);
+
 /// `check` is `None` when the database cannot be changed.
-fn list(rows: Vec<Row>, open: impl Fn(&str) + 'static, check: Option<Check>) -> gtk::ListView {
-    let line = |s: &str| s.replace('\n', " ");
-    let texts: Vec<_> = rows
-        .iter()
-        .map(|r| format!("{}\n{}\n{}", line(&r.title), line(&r.user), line(&r.problem)))
-        .collect();
-    let texts: Vec<_> = texts.iter().map(String::as_str).collect();
-    let model = gtk::NoSelection::new(Some(gtk::StringList::new(&texts)));
+fn list(
+    rows: Vec<Row>,
+    lines: Vec<Line>,
+    faces: Vec<Face>,
+    open: impl Fn(&str) + 'static,
+    check: Option<Check>,
+) -> gtk::ListView {
+    let places: Vec<_> = (0..lines.len()).map(|i| i.to_string()).collect();
+    let places: Vec<_> = places.iter().map(String::as_str).collect();
+    let model = gtk::NoSelection::new(Some(gtk::StringList::new(&places)));
+    let (rows, lines) = (Rc::new(rows), Rc::new(lines));
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, object| {
-        if let Some(item) = object.downcast_ref::<gtk::ListItem>() {
-            let row = gtk::Box::new(gtk::Orientation::Vertical, 1);
-            for class in ["heading", "caption", "body"] {
-                let text = label("", class);
-                text.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                row.append(&text);
-            }
-            row.set_valign(gtk::Align::Center);
-            row.set_margin_top(8);
-            row.set_margin_bottom(8);
-            item.set_child(Some(&row));
-        }
-    });
-    factory.connect_bind(|_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let (Some(value), Some(mut row)) = (item.item().and_downcast::<gtk::StringObject>(), item.child())
-        else {
-            return;
-        };
-        // With a button beside them, the texts are one box further in.
-        if let Some(texts) = row.first_child().filter(|c| c.is::<gtk::Box>()) {
-            row = texts;
-        }
-        let value = value.string();
-        let mut next = row.first_child();
-        for line in value.split('\n') {
-            let Some(text) = next else { break };
-            next = text.next_sibling();
-            if let Some(text) = text.downcast_ref::<gtk::Label>() {
-                text.set_text(line);
-                text.set_visible(!line.is_empty());
-            }
-        }
-    });
-    let rows = Rc::new(rows);
-    let shown = rows.clone();
-    let can_check = check.is_some();
-    factory.connect_setup(move |_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
-            return;
-        };
-        let (Some(text), Some(check)) = (item.child(), check.clone()) else {
-            return;
-        };
-        text.set_hexpand(true);
-        let button = gtk::Button::new();
-        button.add_css_class("flat");
-        button.set_valign(gtk::Align::Center);
-        let (weak, shown) = (item.downgrade(), shown.clone());
-        button.connect_clicked(move |_| {
-            let at = weak.upgrade().map(|i| i.position() as usize);
-            if let Some(row) = at.and_then(|at| shown.get(at)) {
-                check(&row.id, row.excluded);
-            }
-        });
-        item.set_child(gtk::Widget::NONE);
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        line.append(&text);
-        line.append(&button);
-        item.set_child(Some(&line));
-    });
-    let shown = rows.clone();
+    let (shown, order) = (rows.clone(), lines.clone());
     factory.connect_bind(move |_, object| {
-        let Some(item) = object.downcast_ref::<gtk::ListItem>().filter(|_| can_check) else {
+        let Some(item) = object.downcast_ref::<gtk::ListItem>() else {
             return;
         };
-        let button = item
-            .child()
-            .and_then(|c| c.last_child())
-            .and_downcast::<gtk::Button>();
-        if let (Some(button), Some(row)) = (button, shown.get(item.position() as usize)) {
-            button.set_label(if row.excluded { CHECK } else { "Leave Out" });
-            button.set_tooltip_text(Some(if row.excluded {
+        let (row, first, last, shared) = match order.get(item.position() as usize) {
+            Some(&Line::Finding {
+                row,
+                first,
+                last,
+                shared,
+            }) => (row, first, last, shared),
+            other => {
+                let name = match other {
+                    Some(Line::Part(name)) => name.as_str(),
+                    _ => "",
+                };
+                let part = label(name, "section");
+                part.add_css_class("findings-part");
+                item.set_activatable(false);
+                item.set_child(Some(&part));
+                return;
+            }
+        };
+        let (Some(found), Some(face)) = (shown.get(row), faces.get(row)) else {
+            return;
+        };
+        item.set_activatable(true);
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        line.add_css_class("finding");
+        for (class, on) in [("first", first), ("last", last)] {
+            if on {
+                line.add_css_class(class);
+            }
+        }
+        let tile = look::Tile::new(32);
+        tile.set(&face.0, face.1, face.2.as_ref());
+        line.append(&tile.root);
+        let texts = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        texts.set_hexpand(true);
+        texts.set_valign(gtk::Align::Center);
+        let problem = if shared { "" } else { &found.problem };
+        for (class, text) in [
+            ("heading", &*found.title),
+            ("caption", &found.user),
+            ("body", problem),
+        ] {
+            if !text.is_empty() {
+                let text = label(&text.replace('\n', " "), class);
+                text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                texts.append(&text);
+            }
+        }
+        line.append(&texts);
+        if let Some(check) = check.clone() {
+            let button = gtk::Button::with_label(if found.excluded { CHECK } else { "Leave Out" });
+            button.add_css_class("flat");
+            button.set_valign(gtk::Align::Center);
+            button.set_tooltip_text(Some(if found.excluded {
                 "Include this password in the checks"
             } else {
                 "Do not check this password, for example a PIN"
             }));
+            let (id, excluded) = (found.id.clone(), found.excluded);
+            button.connect_clicked(move |_| check(&id, excluded));
+            line.append(&button);
         }
+        item.set_child(Some(&line));
     });
     let view = gtk::ListView::new(Some(model), Some(factory));
-    view.add_css_class("entries");
+    view.add_css_class("findings");
     view.set_single_click_activate(true);
     view.connect_activate(move |_, at| {
-        if let Some(row) = rows.get(at as usize) {
+        if let Some(&Line::Finding { row, .. }) = lines.get(at as usize)
+            && let Some(row) = rows.get(row)
+        {
             open(&row.id);
         }
     });
@@ -131,7 +186,7 @@ impl Desktop {
         let vault = lib.reader.vault.clone();
         let job = gio::spawn_blocking(move || {
             let report = vault.health(saving::now().ok()?, health::SOON_DAYS).ok()?;
-            Some((health::note(&report), health::rows(&report)))
+            Some((health::note(&report), health::rows(&report), groups(&report)))
         });
         let (ui, win, source) = (Rc::downgrade(self), win.downgrade(), Rc::downgrade(&lib));
         glib::spawn_future_local(async move {
@@ -149,7 +204,7 @@ impl Desktop {
                 return;
             }
             spinner.set_visible(false);
-            let Some((summary, rows)) = result else {
+            let Some((summary, rows, groups)) = result else {
                 text.set_text("Cannot check the passwords. Try again.");
                 return;
             };
@@ -174,8 +229,22 @@ impl Desktop {
                     }
                 });
             });
+            let faces = rows
+                .iter()
+                .map(|row| {
+                    let entry = source.reader.entries.iter().find(|e| e.id == row.id);
+                    let custom = entry.and_then(|e| e.custom_icon_id.as_deref());
+                    (
+                        row.title.clone(),
+                        entry.and_then(|e| e.icon_id),
+                        source.picture(custom),
+                    )
+                })
+                .collect();
             let view = list(
                 rows,
+                lines(&groups),
+                faces,
                 move |id| {
                     let (Some(ui), Some(win)) = (weak_ui.upgrade(), weak.upgrade()) else {
                         return;
@@ -191,7 +260,6 @@ impl Desktop {
                 editable.then_some(check),
             );
             let pane = scroll(&view);
-            pane.add_css_class("list");
             page.append(&pane);
             view.grab_focus();
         });
@@ -203,6 +271,21 @@ pub(super) mod tests {
     use super::super::newdb::tests::{all, front, shows, unlocked, until};
     use super::*;
     use crate::saving::tests::Scratch;
+
+    #[test]
+    fn findings_are_grouped_by_problem_and_shared_password() {
+        let lines = lines(&[("Reused passwords", vec![2, 2]), ("Weak passwords", vec![1])]);
+        let finding = |row, first, last, shared| Line::Finding {
+            row,
+            first,
+            last,
+            shared,
+        };
+        assert!(lines.len() == 7 && lines.first() == Some(&Line::Part("Reused passwords (4)".into())));
+        assert!(lines.get(2) == Some(&finding(1, false, true, true)));
+        assert!(lines.get(3) == Some(&finding(2, true, false, true)));
+        assert!(lines.last() == Some(&finding(4, true, true, false)));
+    }
 
     pub(in crate::desktop) fn exercise(app: &gtk::Application) -> Result<(), &'static str> {
         let s = Scratch::new()?;
@@ -236,7 +319,10 @@ pub(super) mod tests {
         lib.search.set_text("nothing like this");
         lib.filter();
         assert!(lib.row().is_none());
+        // The first line names the problem, the second is the finding.
         view.emit_by_name::<()>("activate", &[&0u32]);
+        assert!(!ui.dialogs.borrow().is_empty());
+        view.emit_by_name::<()>("activate", &[&1u32]);
         assert!(ui.dialogs.borrow().is_empty() && lib.row().is_some());
         // A report that comes after locking shows nothing.
         ui.health();

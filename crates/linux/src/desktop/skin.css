@@ -67,3 +67,12 @@ window.dialog.message .dialog-action-area { padding: 4px 24px 22px; border-spaci
 window.dialog.message .dialog-action-area > button { border-radius: 8px; margin: 0; padding: 6px 14px; border: none; }
 
 scrollbar { background: transparent; border: none; }
+
+/* In a form the card is the frame: the boxes in it have none, and the row with the keyboard
+   is marked. */
+.form-row entry, .form-row passwordentry { background: transparent; box-shadow: none; border-radius: 4px; padding: 0; min-height: 28px; outline: none; }
+.form-row scrolledwindow.field { background: transparent; box-shadow: none; outline: none; }
+.form-row scrolledwindow.field textview { margin: 0 -8px; }
+.form-row:focus-within { box-shadow: inset 3px 0 @kpz_accent; }
+.form-row .field-name { margin-bottom: 1px; }
+.form-row:focus-within > .field-name { color: @kpz_accent_text; opacity: 1; }

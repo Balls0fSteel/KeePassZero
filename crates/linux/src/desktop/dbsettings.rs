@@ -1,5 +1,5 @@
 //! Database settings: name, recycle bin, history limits, cipher and key derivation.
-use super::newdb::{BUSY, heading, input, named, note, say};
+use super::newdb::{BUSY, input, named, note, say};
 use super::*;
 use crate::saving::Change;
 use kpz_ffi::KdfSettings;
@@ -17,7 +17,7 @@ struct Form {
     name: gtk::Entry,
     description: gtk::Entry,
     user_name: gtk::Entry,
-    recycle_bin: gtk::CheckButton,
+    recycle_bin: gtk::Switch,
     history_items: gtk::Entry,
     history_size: gtk::Entry,
     cipher: gtk::DropDown,
@@ -31,33 +31,37 @@ impl Form {
     fn new(form: &gtk::Box, current: Current) -> Rc<Self> {
         let s = &current.settings;
         let numbers = kdf_text(&current.kdf);
-        form.append(&label("Database", "section"));
-        let name = input(form, "Database name", &s.name);
-        let description = input(form, "Description", &s.description);
-        let user_name = input(form, "Default username for new entries", &s.default_user_name);
-        heading(form, "Recycle bin and history");
-        let recycle_bin = gtk::CheckButton::with_label("Move deleted entries to the recycle bin");
-        recycle_bin.set_active(s.recycle_bin_enabled);
-        form.append(&recycle_bin);
+        let card = look::section(form, "Database");
+        let name = input(&card, "Database name", &s.name);
+        let description = input(&card, "Description", &s.description);
+        let user_name = input(&card, "Default username for new entries", &s.default_user_name);
+        let card = look::section(form, "Recycle bin and history");
+        let recycle_bin = gtk::Switch::builder().active(s.recycle_bin_enabled).build();
+        look::setting(
+            &card,
+            "Move deleted entries to the recycle bin",
+            "",
+            Some(recycle_bin.upcast_ref()),
+        );
         let items = if s.history_max_items < 0 {
             String::new()
         } else {
             s.history_max_items.to_string()
         };
-        let history_items = input(form, "Versions kept per entry", &items);
+        let history_items = input(&card, "Versions kept per entry", &items);
         let size = history_size_text(s.history_max_size);
-        let history_size = input(form, "History size per entry (MiB)", &size);
+        let history_size = input(&card, "History size per entry (MiB)", &size);
         form.append(&note("Leave a limit blank for no limit."));
-        heading(form, "Encryption");
+        let card = look::section(form, "Encryption");
         let cipher = gtk::DropDown::from_strings(&CIPHER_NAMES);
         cipher.set_selected(cipher_index(current.cipher) as u32);
-        named(form, "Encryption cipher", &cipher);
+        named(&card, "Encryption cipher", &cipher);
         let kdf = gtk::DropDown::from_strings(&KDF_NAMES);
         kdf.set_selected(numbers.kind as u32);
-        named(form, "Key derivation function", &kdf);
-        let memory = input(form, "Argon2 memory (MiB)", &numbers.memory_mib);
-        let rounds = input(form, "Argon2 iterations", &numbers.rounds);
-        let lanes = input(form, "Argon2 parallelism", &numbers.lanes);
+        named(&card, "Key derivation function", &kdf);
+        let memory = input(&card, "Argon2 memory (MiB)", &numbers.memory_mib);
+        let rounds = input(&card, "Argon2 iterations", &numbers.rounds);
+        let lanes = input(&card, "Argon2 parallelism", &numbers.lanes);
         form.append(&note(&kdf_note(&current.kdf)));
         // AES-KDF has neither memory nor parallelism.
         let argon = [memory.downgrade(), lanes.downgrade()];
@@ -156,7 +160,7 @@ impl Desktop {
             lib.status.set_text("Cannot read the settings.");
             return;
         };
-        let page = gtk::Box::new(gtk::Orientation::Vertical, 14);
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 18);
         let form = Form::new(
             &page,
             Current {
