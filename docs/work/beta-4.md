@@ -48,9 +48,13 @@ After the packages were built only tests and documents changed.
 
 ## Publishing
 
-1. Push `main` and wait for the hosted checks. The two Mac jobs did not start for Beta 2 and 3.
-2. Run the Windows packaging workflow on the release commit and compare its files with `SHA256SUMS`.
-3. Tag the release commit `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files.
+1. [x] Push `main` and wait for the hosted checks. All nine pass on `fc0cbdc`, both Mac jobs included.
+2. [x] Run the Windows packaging workflow on that commit: [run](https://github.com/Balls0fSteel/KeePassZero/actions/runs/52103702397).
+   Same texts, version details, resources and security flags as the trial, and no private paths. The bytes differ because GitHub links with
+   Microsoft's newer tools (14.52, as for Beta 3; the VM has 14.44). In the VM both apps started with the demo database and closed cleanly.
+   These files and their checksums are now in the release folder.
+3. Tag `fc0cbdc` as `v1.0.0-beta.4` with a UTC date and make the prerelease with the nine files. A later commit that changes
+   the Windows app needs a new packaging run.
 4. Validate and upload 1.0 (12) for Mac and iPhone, add the testing notes and the internal group.
 5. Compare the anonymous downloads byte for byte, then refresh the website branch.
 6. Record it in the changelog, take the published errors out of the known problems in `PLAN.md` and move this file to `done/`.
