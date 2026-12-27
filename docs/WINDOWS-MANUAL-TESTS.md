@@ -89,6 +89,10 @@ Run on x64 and on ARM64.
   the entry's own group and the recycle bin. Pick a subgroup and check the
   list, the status line and KeePassXC. Move one back out of the recycle bin
   and check it is restored.
+- [ ] **Drag.** Drag an entry onto a group, and a group onto another. A
+  frame marks a group that takes it; its own group and the recycle bin
+  do not. Hold it over a closed group until that opens. Esc and letting
+  go elsewhere change nothing.
 - [ ] **Delete to the recycle bin.** Delete an entry with the button and
   with the Delete key in the entry list. No prompt appears, it shows under
   the recycle bin group and in KeePassXC. Delete a group the same way.

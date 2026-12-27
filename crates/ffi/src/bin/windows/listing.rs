@@ -112,6 +112,18 @@ pub const COLUMNS: [&str; 4] = ["Title", "Username", "Website", "Changed"];
 /// The narrowest list, in 96ths of an inch, that still has room for the columns.
 pub const TABLE_MIN: i32 = 440;
 
+/// The site of an address, as a column shows it: without the scheme, the path and any name or
+/// password before the site. What is not such an address stays as it is.
+pub fn site(url: &str) -> &str {
+    let Some((_, rest)) = url.split_once("://") else {
+        return url;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() { url } else { host }
+}
+
 /// Where each column starts and how wide it is, in a list `width` wide. The date has the room it
 /// needs; the others share the rest.
 pub fn columns(width: i32) -> [(i32, i32); 4] {
@@ -245,6 +257,19 @@ mod tests {
             is_recycle_bin: false,
             in_recycle_bin: false,
             expires_at: None,
+        }
+    }
+
+    #[test]
+    fn a_column_shows_the_site_of_an_address() {
+        for (url, shown) in [
+            ("https://www.example.com/login?next=1", "example.com"),
+            ("http://name:word@example.com:8080#top", "example.com:8080"),
+            ("example.com/login", "example.com/login"),
+            ("https://", "https://"),
+            ("", ""),
+        ] {
+            assert_eq!(site(url), shown);
         }
     }
 

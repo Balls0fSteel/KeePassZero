@@ -21,7 +21,7 @@ use super::{
     listing::{self, Place, Sort},
     localtime::{self, DateBox, Minute},
     modal, newdb, oldpass, otpsetup,
-    panes::{self, Acts, Code, DetailList, Edges, Ids, Page, Panes, Part, REVEAL, Shown},
+    panes::{self, Acts, Carried, Code, DetailList, Edges, Ids, Page, Panes, Part, REVEAL, Shown, Wish},
     passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
     session::{self, Pending},
@@ -198,6 +198,8 @@ enum Action {
     Context(usize, Option<(i32, i32)>),
     /// Text of a shown password that Windows was asked to copy, and the box it is cut from.
     Copy(Zeroizing<String>, Option<Control>),
+    /// The mouse opened, closed or dropped something in the list of groups.
+    Wish(Wish),
     /// Windows changed between light and dark, or its colours.
     Look,
     /// The window is on a display with another scale now.
@@ -408,6 +410,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_COMMAND if wp & 0xffff == DETAILS && (wp >> 16) as u32 == LBN_DBLCLK => {
             send(hwnd, Action::Command(COPY_VALUE))
+        }
+        WM_COMMAND if wp & 0xffff == GROUP && (wp >> 16) as u32 == panes::WISHES => {
+            if let Some(panes) = panes_of(hwnd) {
+                for wish in panes.wishes.take() {
+                    send(hwnd, Action::Wish(wish));
+                }
+            }
         }
         // A menu item (File > Close window) is not a button.
         WM_COMMAND if wp & 0xffff == CLOSE_WINDOW && lp == 0 => send(hwnd, Action::Close),
@@ -810,6 +819,13 @@ struct Window {
     /// again on the next tick (the gate stays paused so nothing new enters).
     retry_sync: Option<RetrySync>,
     folders: Vec<GroupInfo>,
+    /// Which groups are closed, and the database that is about.
+    tree: groups::Tree,
+    tree_of: Option<PathBuf>,
+    /// The groups in the list on the left: all but those in a closed one.
+    lines: Vec<GroupInfo>,
+    /// How many entries the lists and the tags have.
+    counts: ([usize; FIRST_GROUP], Vec<usize>),
     /// The tags below the groups in the list on the left.
     tag_lines: Vec<String>,
     rows: Vec<EntrySummary>,
@@ -1594,6 +1610,8 @@ impl Window {
         self.entries.reset();
         self.rows.clear();
         self.folders.clear();
+        self.lines.clear();
+        self.counts = Default::default();
         self.tag_lines.clear();
         self.wipe_details();
         self.panes.wipe();
@@ -2067,12 +2085,11 @@ impl Window {
             return;
         };
         if !group.is_empty() {
-            let Some(i) = self.folders.iter().position(|g| g.id == group) else {
+            if !self.go_to(&Place::Group(group.to_owned())) {
                 self.entries.message(LB_SETCURSEL, usize::MAX, 0);
                 self.detail();
                 return;
-            };
-            self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
+            }
             self.refresh();
         }
         let index = self.rows.iter().position(|r| r.id == entry).unwrap_or(usize::MAX);
@@ -2081,8 +2098,6 @@ impl Window {
     }
 
     fn reload_groups(&mut self) -> bool {
-        let _quiet = Quiet::new(self.groups);
-        self.groups.reset();
         if let Some((groups, tags, counts)) = self.vault.as_ref().and_then(|v| {
             // Counted once here, not while drawing.
             let all = session::search(v, String::new(), Default::default()).ok()?;
@@ -2091,6 +2106,11 @@ impl Window {
         }) {
             self.folders = groups;
             self.tag_lines = listing::listed_tags(tags.iter().map(|t| t.name.clone()).collect());
+            if self.tree_of != self.path {
+                self.tree = groups::Tree::default();
+                self.tree_of.clone_from(&self.path);
+            }
+            self.tree.start(&self.folders);
             let tagged: Vec<usize> = self
                 .tag_lines
                 .iter()
@@ -2100,31 +2120,50 @@ impl Window {
                 })
                 .collect();
             self.file_read_only = self.path.as_deref().is_some_and(saving::read_only);
-            // The text of a line is its name for a screen reader, so it has the count too.
-            let counted = |name: &str, count: usize| match count {
-                0 => name.to_owned(),
-                n => format!("{name}, {n}"),
-            };
-            let mut lines = listing::LISTS.iter().zip(counts);
-            if lines.all(|(line, n)| self.groups.add(&counted(line, n)))
-                && self
-                    .folders
-                    .iter()
-                    .all(|g| self.groups.add(&counted(&g.name, g.entry_count as usize)))
-                && self
-                    .tag_lines
-                    .iter()
-                    .zip(&tagged)
-                    .all(|(tag, n)| self.groups.add(&counted(&format!("Tag: {tag}"), *n)))
-            {
-                self.panes
-                    .set_places(&self.folders, &self.tag_lines, &counts, &tagged);
-                self.read_pictures(self.folders.iter().filter_map(|g| g.custom_icon_id.clone()));
-                self.groups.first();
-                return true;
-            }
+            self.counts = (counts, tagged);
+            self.read_pictures(self.folders.iter().filter_map(|g| g.custom_icon_id.clone()));
+            return self.fill_places();
         }
-        drop(_quiet);
+        self.no_places()
+    }
+
+    /// The list on the left, from what is known of the database.
+    fn fill_places(&mut self) -> bool {
+        let quiet = Quiet::new(self.groups);
+        self.groups.reset();
+        self.lines = (self.tree.shown(&self.folders).into_iter())
+            .filter_map(|i| self.folders.get(i).cloned())
+            .collect();
+        // The text of a line is its name for a screen reader, so it has the count too.
+        let counted = |name: &str, count: usize| match count {
+            0 => name.to_owned(),
+            n => format!("{name}, {n}"),
+        };
+        let (counts, tagged) = &self.counts;
+        let group = |g: &GroupInfo| {
+            let closed = if self.tree.is_closed(&g.id) {
+                ", closed"
+            } else {
+                ""
+            };
+            counted(&g.name, g.entry_count as usize) + closed
+        };
+        let mut lines = listing::LISTS.iter().zip(counts);
+        let mut tags = self.tag_lines.iter().zip(tagged);
+        if lines.all(|(line, n)| self.groups.add(&counted(line, *n)))
+            && self.lines.iter().all(|g| self.groups.add(&group(g)))
+            && tags.all(|(tag, n)| self.groups.add(&counted(&format!("Tag: {tag}"), *n)))
+        {
+            self.panes
+                .set_places(&self.folders, &self.tree, &self.tag_lines, counts, tagged);
+            self.groups.first();
+            return true;
+        }
+        drop(quiet);
+        self.no_places()
+    }
+
+    fn no_places(&mut self) -> bool {
         self.lock();
         self.status.set("Cannot display groups.");
         false
@@ -2139,7 +2178,119 @@ impl Window {
 
     /// What the chosen line on the left stands for.
     fn place(&self) -> Place {
-        Place::at(self.groups.index(), &self.folders, &self.tag_lines)
+        Place::at(self.groups.index(), &self.lines, &self.tag_lines)
+    }
+
+    /// Choose this place on the left, opening the groups above it. Whether it is there; the
+    /// entries are not listed yet.
+    fn go_to(&mut self, place: &Place) -> bool {
+        if let Place::Group(id) = place
+            && self.tree.reveal(&self.folders, id)
+            && !self.fill_places()
+        {
+            return false;
+        }
+        let line = place.line(&self.lines, &self.tag_lines);
+        if let Some(line) = line {
+            self.groups.message(LB_SETCURSEL, line, 0);
+        }
+        line.is_some()
+    }
+
+    /// Open or close a group on the left. A chosen group that would be hidden gives way to the
+    /// one that closes.
+    fn fold(&mut self, id: &str, closed: bool) {
+        let place = self.place();
+        let top = self.groups.message(LB_GETTOPINDEX, 0, 0);
+        if self.vault.is_none() || self.editing.is_some() || !self.tree.set(id, closed) || !self.fill_places()
+        {
+            return;
+        }
+        let _quiet = Quiet::new(self.groups);
+        let line = place.line(&self.lines, &self.tag_lines);
+        let hidden = line.is_none();
+        if let Some(line) = line.or_else(|| Place::Group(id.to_owned()).line(&self.lines, &self.tag_lines)) {
+            self.groups.message(LB_SETCURSEL, line, 0);
+        }
+        self.groups.message(LB_SETTOPINDEX, top.max(0) as usize, 0);
+        if hidden {
+            self.refresh();
+        }
+    }
+
+    /// Left and Right in the groups, as in any tree: close or open, else out or in.
+    fn fold_by_key(&mut self, left: bool) {
+        let Some(group) = self.selected_group().cloned() else {
+            return;
+        };
+        let Some(at) = self.folders.iter().position(|g| g.id == group.id) else {
+            return;
+        };
+        let below = groups::has_below(&self.folders, at);
+        let closed = self.tree.is_closed(&group.id);
+        if below && closed != left {
+            return self.fold(&group.id, left);
+        }
+        let next = if left {
+            group.parent_id
+        } else {
+            self.folders.get(at + 1).filter(|_| below).map(|g| g.id.clone())
+        };
+        if let Some(id) = next
+            && self.go_to(&Place::Group(id))
+        {
+            self.refresh();
+        }
+    }
+
+    /// What the mouse did in the list of groups.
+    fn grant(&mut self, wish: Wish) {
+        match wish {
+            Wish::Turn(id) => {
+                let closed = self.tree.is_closed(&id);
+                self.fold(&id, !closed);
+            }
+            Wish::Open(id) => self.fold(&id, false),
+            Wish::Drop { what, onto } => {
+                if let Err(message) = self.take_drop(what, onto) {
+                    self.status.set(message);
+                }
+            }
+        }
+        self.count_input();
+    }
+
+    /// Something was dropped on a group: move it there, as Move to does.
+    fn take_drop(&mut self, what: Carried, to: String) -> saving::Result<()> {
+        if !self.ready() {
+            return Ok(());
+        }
+        let info = (self.vault.as_ref().ok_or(saving::FAILED)?)
+            .info()
+            .map_err(|_| saving::FAILED)?;
+        // The database may have changed since the mouse picked it up.
+        let (change, done) = match what {
+            Carried::Entry { id, .. } => {
+                let row = (self.rows.iter().find(|r| r.id == id)).ok_or("That entry is no longer here.")?;
+                if !groups::takes(&self.folders, groups::Dragged::EntryIn(&row.group_id), &to) {
+                    return Ok(());
+                }
+                let done = if row.in_recycle_bin {
+                    "Entry restored."
+                } else {
+                    "Entry moved."
+                };
+                (Change::MoveEntry { id, to }, done)
+            }
+            Carried::Group(id) => {
+                if !groups::takes(&self.folders, groups::Dragged::Group(&id), &to) {
+                    return Ok(());
+                }
+                (Change::MoveGroup { id, to }, "Group moved.")
+            }
+        };
+        self.upgrade_consent(&info)?;
+        self.save_structure(change, done, info.needs_upgrade)
     }
 
     fn refresh(&mut self) {
@@ -2249,6 +2400,7 @@ impl Window {
         self.entry_menu();
         let group = self.selected_group();
         let ready = self.ready();
+        self.panes.movable.set(ready);
         let on = |id: usize, on: bool| self.menus.enable(id, on && ready);
         on(EDIT, head == Head::Entry);
         for id in [MOVE_ENTRY, DELETE_ENTRY] {
@@ -2792,7 +2944,7 @@ impl Window {
         self.groups
             .index()
             .checked_sub(FIRST_GROUP)
-            .and_then(|i| self.folders.get(i))
+            .and_then(|i| self.lines.get(i))
     }
 
     /// Ask for consent to write KDBX 4.1 when the open file is older.
@@ -2850,13 +3002,11 @@ impl Window {
                 let Some(name) = dialog::text(self.root, "New group", "Name of the new group", "") else {
                     return Ok(());
                 };
-                (
-                    Change::AddGroup {
-                        parent: group.map_or(info.root_group_id.clone(), |g| g.id),
-                        name: groups::clean_name(&name)?,
-                    },
-                    "Group added.",
-                )
+                let parent = group.map_or(info.root_group_id.clone(), |g| g.id);
+                let name = groups::clean_name(&name)?;
+                // The new group shows.
+                self.tree.set(&parent, false);
+                (Change::AddGroup { parent, name }, "Group added.")
             }
             RENAME_GROUP => {
                 let group = group
@@ -3336,8 +3486,7 @@ impl Window {
             self.status.set("That entry is no longer here.");
             return;
         };
-        if let Some(i) = self.folders.iter().position(|g| g.id == group) {
-            self.groups.message(LB_SETCURSEL, i + FIRST_GROUP, 0);
+        if self.go_to(&Place::Group(group)) {
             self.refresh();
         }
         if let Some(i) = self.rows.iter().position(|r| r.id == id) {
@@ -4384,9 +4533,7 @@ impl Window {
                 if !self.reload_groups() {
                     return;
                 }
-                if let Some(line) = place.line(&self.folders, &self.tag_lines) {
-                    self.groups.message(LB_SETCURSEL, line, 0);
-                }
+                self.go_to(&place);
                 self.layout();
                 self.refresh();
                 if let Some(i) = self
@@ -4951,6 +5098,10 @@ impl Window {
             return false;
         }
         let key = msg.wParam as u16;
+        if key == VK_ESCAPE && self.panes.dragging() {
+            self.panes.end_drag();
+            return true;
+        }
         let down = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
         if down(VK_CONTROL) {
             // Windows reports AltGr as Ctrl+Alt. On many keyboards it types letters and signs
@@ -4997,6 +5148,12 @@ impl Window {
             } else {
                 return false;
             }
+        } else if matches!(key, VK_LEFT | VK_RIGHT)
+            && msg.hwnd == self.groups.0
+            && self.vault.is_some()
+            && self.editing.is_none()
+        {
+            self.fold_by_key(key == VK_LEFT);
         } else if key == VK_F2 && msg.hwnd == self.groups.0 && self.vault.is_some() && self.editing.is_none()
         {
             self.command(RENAME_GROUP);
@@ -5141,6 +5298,7 @@ fn step(windows: &mut Vec<Window>) -> bool {
                     Action::Command(id) => w.command(id),
                     Action::Context(list, place) => w.context(list, place),
                     Action::Copy(text, from) => w.copy_typed(&text, from),
+                    Action::Wish(wish) => w.grant(wish),
                     Action::Look => w.follow_look(),
                     Action::Scale => w.follow_scale(),
                     Action::Resize => w.layout(),
@@ -7433,6 +7591,7 @@ mod tests {
                 Action::Command(id) => w.command(id),
                 Action::Context(list, place) => w.context(list, place),
                 Action::Copy(text, from) => w.copy_typed(&text, from),
+                Action::Wish(wish) => w.grant(wish),
                 Action::Look => w.follow_look(),
                 Action::Scale => w.follow_scale(),
                 Action::Resize => w.layout(),
@@ -8333,6 +8492,205 @@ mod tests {
         }
         window.drop_edit();
         window.lock();
+        Ok(())
+    }
+
+    use super::panes::MK_LBUTTON;
+
+    /// A database with the group Outer in the root and Inner in that, and their numbers.
+    fn nested(dir: &Scratch, copy: &str) -> Result<(Window, String, String), Failed> {
+        let mut w = window_on(dir, "k40_aeskdf10_aes_pw.kdbx", copy)?;
+        wait(&mut w)?;
+        let mut parent = w.folders.first().ok_or("root")?.id.clone();
+        for name in ["Outer", "Inner"] {
+            let name = name.to_owned();
+            w.save_structure(
+                Change::AddGroup {
+                    parent,
+                    name: name.clone(),
+                },
+                "Added.",
+                false,
+            )?;
+            wait(&mut w)?;
+            parent = w
+                .folders
+                .iter()
+                .find(|g| g.name == name)
+                .ok_or("group")?
+                .id
+                .clone();
+        }
+        let outer = w
+            .folders
+            .iter()
+            .find(|g| g.name == "Outer")
+            .ok_or("outer")?
+            .id
+            .clone();
+        Ok((w, outer, parent))
+    }
+
+    /// Where the middle of the lower part of a line is, for a mouse message; `x` in pixels.
+    fn point(list: Control, line: usize, x: i32) -> isize {
+        let mut r = RECT::default();
+        list.message(LB_GETITEMRECT, line, (&raw mut r) as isize);
+        ((r.bottom - px(10)) as isize) << 16 | (x as isize & 0xFFFF)
+    }
+
+    fn granted(w: &mut Window) -> Vec<Wish> {
+        let wishes = w.panes.wishes.take();
+        for wish in wishes.clone() {
+            w.grant(wish);
+        }
+        wishes
+    }
+
+    #[test]
+    fn groups_open_and_close_and_stay_so() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let (mut w, outer, inner) = nested(&dir, "fold.kdbx")?;
+        let line = |w: &Window, id: &str| Place::Group(id.to_owned()).line(&w.lines, &w.tag_lines);
+        let all = w.lines.len();
+        assert!(all == w.folders.len(), "a small tree starts open");
+        // The arrow, without choosing the line.
+        w.groups.message(LB_SETCURSEL, 0, 0);
+        let at = line(&w, &outer).ok_or("line")?;
+        let arrow = point(w.groups, at, px(8 + 18 + 14 - 7));
+        w.groups.message(WM_LBUTTONDOWN, MK_LBUTTON, arrow);
+        w.groups.message(WM_LBUTTONUP, 0, arrow);
+        assert_eq!(granted(&mut w), [Wish::Turn(outer.clone())]);
+        assert!(line(&w, &inner).is_none() && w.lines.len() == all - 1 && w.groups.index() == 0);
+        assert!(list_text(w.groups).contains("Outer, closed"));
+        // Showing what is in it opens it; closing it takes the choice to what is left.
+        assert!(w.go_to(&Place::Group(inner.clone())) && w.place() == Place::Group(inner.clone()));
+        w.fold(&outer, true);
+        assert!(w.place() == Place::Group(outer.clone()));
+        // Right opens, then goes in; Left goes out, then closes.
+        for (left, place, lines) in [
+            (false, &outer, all),
+            (false, &inner, all),
+            (false, &inner, all),
+            (true, &outer, all),
+            (true, &outer, all - 1),
+        ] {
+            w.fold_by_key(left);
+            assert!(w.place() == Place::Group(place.clone()) && w.lines.len() == lines);
+        }
+        // A save and a lock leave it closed.
+        w.save_structure(
+            Change::RenameGroup {
+                id: outer.clone(),
+                name: "Other".into(),
+            },
+            "Renamed.",
+            false,
+        )?;
+        wait(&mut w)?;
+        assert!(line(&w, &inner).is_none() && w.folders.len() == all);
+        w.lock();
+        assert!(w.lines.is_empty());
+        w.pass.set("demopass");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert!(line(&w, &inner).is_none() && w.folders.len() == all);
+        w.lock();
+        Ok(())
+    }
+
+    #[test]
+    fn an_entry_and_a_group_are_dragged_onto_a_group() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let (mut w, outer, inner) = nested(&dir, "drag.kdbx")?;
+        // SAFETY: a plain move of a window of this test.
+        unsafe {
+            SetWindowPos(
+                w.root,
+                null_mut(),
+                0,
+                0,
+                px(1200),
+                px(900),
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+        w.layout();
+        w.groups.message(LB_SETCURSEL, 0, 0);
+        w.refresh();
+        // From a line of one list to a line of the groups, in two steps as a hand does.
+        let drag = |w: &Window, from: Control, line: usize, onto: &str, drop: bool| -> Result<(), Failed> {
+            let to = Place::Group(onto.to_owned())
+                .line(&w.lines, &w.tag_lines)
+                .ok_or("onto")?;
+            let start = point(from, line, px(60));
+            from.message(WM_LBUTTONDOWN, MK_LBUTTON, start);
+            from.message(WM_MOUSEMOVE, MK_LBUTTON, start + 1);
+            assert!(!w.panes.dragging(), "a hand that shakes drags nothing");
+            let end = point(w.groups, to, px(60));
+            let mut p = POINT {
+                x: end as i16 as i32,
+                y: (end >> 16) as i16 as i32,
+            };
+            // SAFETY: plain queries of two lists of this window.
+            unsafe {
+                ClientToScreen(w.groups.0, &mut p);
+                ScreenToClient(from.0, &mut p);
+            }
+            let end = (p.y as isize) << 16 | (p.x as isize & 0xFFFF);
+            from.message(WM_MOUSEMOVE, MK_LBUTTON, end);
+            assert!(w.panes.dragging());
+            if !drop {
+                w.panes.end_drag();
+            }
+            from.message(WM_LBUTTONUP, 0, end);
+            assert!(!w.panes.dragging());
+            Ok(())
+        };
+        let entry = w.rows.first().ok_or("entry")?.clone();
+        drag(&w, w.entries, 0, &inner, false)?;
+        assert!(granted(&mut w).is_empty(), "given up");
+        drag(&w, w.entries, 0, &entry.group_id, true)?;
+        assert!(granted(&mut w).is_empty(), "it is there already");
+        drag(&w, w.entries, 0, &inner, true)?;
+        assert_eq!(granted(&mut w).len(), 1);
+        wait(&mut w)?;
+        let now = |w: &Window| {
+            w.rows
+                .iter()
+                .find(|r| r.id == entry.id)
+                .map(|r| r.group_id.clone())
+        };
+        assert_eq!(now(&w), Some(inner.clone()));
+        assert!(status(&w).contains("Entry moved."), "{}", status(&w));
+        // A group: not into itself, but up to the root.
+        let root = w.folders.first().ok_or("root")?.id.clone();
+        let line = |w: &Window, id: &str| Place::Group(id.to_owned()).line(&w.lines, &w.tag_lines);
+        let (at_outer, at_inner) = (line(&w, &outer).ok_or("line")?, line(&w, &inner).ok_or("line")?);
+        drag(&w, w.groups, at_outer, &inner, true)?;
+        assert!(granted(&mut w).is_empty());
+        drag(&w, w.groups, at_inner, &root, true)?;
+        granted(&mut w);
+        wait(&mut w)?;
+        let moved = w.folders.iter().find(|g| g.id == inner).ok_or("inner")?;
+        assert_eq!(moved.parent_id.as_ref(), Some(&root));
+        // The root stays, and nothing moves while an entry is edited.
+        let at_root = line(&w, &root).ok_or("line")?;
+        let start = point(w.groups, at_root, px(60));
+        w.groups.message(WM_LBUTTONDOWN, MK_LBUTTON, start);
+        w.groups
+            .message(WM_MOUSEMOVE, MK_LBUTTON, start + px(40) as isize);
+        assert!(!w.panes.dragging());
+        w.groups.message(WM_LBUTTONUP, 0, start);
+        w.command(NEW);
+        w.grant(Wish::Drop {
+            what: Carried::Group(inner),
+            onto: outer.clone(),
+        });
+        assert!(w.writing.is_none());
+        w.grant(Wish::Turn(root));
+        assert!(w.lines.len() == w.folders.len(), "nor closes");
+        w.drop_edit();
+        w.lock();
         Ok(())
     }
 

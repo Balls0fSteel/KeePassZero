@@ -9,6 +9,7 @@ use super::{
     fields, glyphs, listing, localtime, scroll, session,
     theme::{self, Face, look, px},
 };
+use kpz_ffi::desktop::groups::{self, Dragged, Tree};
 use kpz_ffi::desktop::looks::CharKind;
 use kpz_ffi::{EntrySummary, GroupInfo};
 use std::{
@@ -21,7 +22,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     UI::{
         Controls::{DRAWITEMSTRUCT, ODA_FOCUS, ODS_SELECTED, WM_MOUSELEAVE},
-        Input::KeyboardAndMouse::GetFocus,
+        Input::KeyboardAndMouse::{GetCapture, GetFocus, ReleaseCapture, SetCapture},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
@@ -832,6 +833,26 @@ unsafe extern "system" fn plain_list(
     result
 }
 
+/// The point of a mouse message of this list, on the screen.
+fn on_screen(list: HWND, lp: LPARAM) -> POINT {
+    let mut at = POINT {
+        x: lp as i16 as i32,
+        y: (lp >> 16) as i16 as i32,
+    };
+    // SAFETY: a plain query.
+    unsafe { ClientToScreen(list, &mut at) };
+    at
+}
+
+/// Where the sign of a place starts, from the left of its ground. A deep tree goes on in small
+/// steps, so that the names keep their room.
+fn sign_at(depth: i32) -> i32 {
+    18 + depth.min(4) * 14 + (depth - 4).clamp(0, 6) * 5
+}
+
+/// The width of the arrow before the sign of a group with groups in it.
+const ARROW: i32 = 14;
+
 unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, from: usize) -> LRESULT {
     // SAFETY: as in `details_list`.
     let panes = unsafe { &*(from as *const Panes) };
@@ -850,7 +871,73 @@ unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize,
                     return 0;
                 }
             }
+            if window != panes.recent.0
+                && let Some(line) = theme::line_at(window, lp)
+            {
+                if window == panes.places.0
+                    && let Some(id) = panes.arrow_at(line, lp as i16 as i32)
+                {
+                    panes.wish(Wish::Turn(id));
+                    return 0;
+                }
+                if window == panes.places.0
+                    && msg == WM_LBUTTONDBLCLK
+                    && let Some(id) = (panes.place_looks.borrow().get(line))
+                        .filter(|p| p.closed.is_some())
+                        .and_then(|p| p.group.clone())
+                {
+                    panes.wish(Wish::Turn(id));
+                }
+                if msg == WM_LBUTTONDOWN
+                    && let Some(what) = panes.carried(window, line)
+                {
+                    // Choose the line now: the list would follow the mouse with its choice.
+                    // SAFETY: the messages of a click, for this very list, and the mouse for it.
+                    unsafe {
+                        let done = DefSubclassProc(window, msg, wp, lp);
+                        DefSubclassProc(window, WM_LBUTTONUP, 0, lp);
+                        SetCapture(window);
+                        let from = on_screen(window, lp);
+                        *panes.drag.borrow_mut() = Some(Drag {
+                            what,
+                            list: window,
+                            from,
+                            moving: false,
+                            at: from,
+                            over: None,
+                            since: Instant::now(),
+                            onto: None,
+                        });
+                        return done;
+                    }
+                }
+            }
         }
+        WM_MOUSEMOVE if panes.drag.borrow().is_some() => {
+            if wp & MK_LBUTTON == 0 {
+                panes.end_drag();
+            } else {
+                panes.drag_to(on_screen(window, lp));
+            }
+            return 0;
+        }
+        WM_TIMER if wp == DRAG_TIMER => {
+            panes.drag_tick();
+            return 0;
+        }
+        WM_LBUTTONUP if panes.drag.borrow().is_some() => {
+            if let Some(drag) = panes.take_drag()
+                && drag.moving
+                && let Some(onto) = drag.onto
+            {
+                panes.wish(Wish::Drop {
+                    what: drag.what,
+                    onto,
+                });
+            }
+            return 0;
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => panes.end_drag(),
         WM_LBUTTONUP if window == panes.recent.0 => {
             // One click opens a database, like a button.
             // SAFETY: the arguments of this very call; the parent gets what a double click sends.
@@ -949,6 +1036,9 @@ impl Sign {
 
 /// How one entry looks in the list.
 struct EntryLook {
+    id: String,
+    /// The group it is in.
+    group: String,
     title: String,
     /// The user name, else the address.
     below: String,
@@ -972,7 +1062,54 @@ pub struct PlaceLook {
     pub count: usize,
     /// The heading above it.
     pub heading: Option<&'static str>,
+    /// The group it stands for.
+    pub group: Option<String>,
+    /// Whether the groups in it are hidden; `None` when there are none.
+    pub closed: Option<bool>,
 }
+
+/// What the mouse asks of the window in the list of groups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// Open a closed group, or close an open one.
+    Turn(String),
+    /// Open it, for what is dragged over it.
+    Open(String),
+    Drop {
+        what: Carried,
+        onto: String,
+    },
+}
+
+/// What is dragged, by its number in the database. Nothing of it leaves the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Carried {
+    Entry { id: String, group: String },
+    Group(String),
+}
+
+/// The left button went down on a line, and may be dragging it.
+struct Drag {
+    what: Carried,
+    list: HWND,
+    from: POINT,
+    /// The mouse went far enough to mean it.
+    moving: bool,
+    /// Where the mouse is on the screen.
+    at: POINT,
+    /// The place under it, since when, and its group if that takes what is dragged.
+    over: Option<usize>,
+    since: Instant,
+    onto: Option<String>,
+}
+
+/// The notification that tells the window that [`Panes::wishes`] has something.
+pub const WISHES: u32 = 0x0F01;
+const DRAG_TIMER: usize = 7;
+/// The left button is down, in a mouse message.
+pub const MK_LBUTTON: usize = 1;
+/// A closed group opens when something is held over it for this long.
+const OPEN_AFTER: Duration = Duration::from_millis(700);
 
 /// What fills the window.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1025,6 +1162,12 @@ pub struct Panes {
     pub empty: Cell<(char, &'static str, &'static str)>,
     /// The entries are a table, not a list: set by the layout.
     pub table: Cell<bool>,
+    /// All groups, for what may be dropped where.
+    folders: RefCell<Vec<GroupInfo>>,
+    /// Entries and groups may be moved now.
+    pub movable: Cell<bool>,
+    drag: RefCell<Option<Drag>>,
+    pub wishes: RefCell<Vec<Wish>>,
     /// How strong the typed password is, 0 to 4, or `None` while there is none.
     pub strength: Cell<Option<u8>>,
     /// The status that tells of a copy, which is shown with a tick.
@@ -1074,6 +1217,10 @@ impl Panes {
             app: Picture::read(png),
             empty: Cell::new((theme::KEY, "", "")),
             table: Cell::new(false),
+            folders: RefCell::default(),
+            movable: Cell::new(false),
+            drag: RefCell::default(),
+            wishes: RefCell::default(),
             strength: Cell::new(None),
             done: RefCell::default(),
         }
@@ -1123,7 +1270,10 @@ impl Panes {
             .map(|r| {
                 let of = |t: &Option<String>| t.as_deref().unwrap_or("").trim().to_owned();
                 let (user, url) = (of(&r.user_name), of(&r.url));
+                let url = listing::site(&url).to_owned();
                 EntryLook {
+                    id: r.id.clone(),
+                    group: r.group_id.clone(),
                     title: of(&r.title),
                     below: if user.is_empty() {
                         url.clone()
@@ -1147,9 +1297,16 @@ impl Panes {
             .collect();
     }
 
-    /// The lines on the left, and the heights they need. `counts` are those of the lists,
-    /// `tagged` of the tags.
-    pub fn set_places(&self, folders: &[GroupInfo], tags: &[String], counts: &[usize], tagged: &[usize]) {
+    /// The lines on the left, and the heights they need: the lists with their `counts`, the
+    /// groups that `tree` shows and the tags with how many entries have them.
+    pub fn set_places(
+        &self,
+        folders: &[GroupInfo],
+        tree: &Tree,
+        tags: &[String],
+        counts: &[usize],
+        tagged: &[usize],
+    ) {
         let lists = listing::LISTS
             .iter()
             .zip([
@@ -1169,8 +1326,12 @@ impl Panes {
                 depth: 0,
                 count: counts.get(i).copied().unwrap_or(0),
                 heading: None,
+                group: None,
+                closed: None,
             });
-        let groups = folders.iter().enumerate().map(|(i, g)| PlaceLook {
+        let shown = tree.shown(folders);
+        let shown = (shown.into_iter()).filter_map(|at| folders.get(at).map(|g| (at, g)));
+        let groups = shown.enumerate().map(|(i, (at, g))| PlaceLook {
             text: g.name.clone(),
             sign: match (g.is_recycle_bin, Sign::of(g.icon_id, &g.custom_icon_id)) {
                 (true, _) => Sign {
@@ -1186,6 +1347,8 @@ impl Panes {
             depth: g.depth as i32,
             count: g.entry_count as usize,
             heading: (i == 0).then_some("Groups"),
+            group: Some(g.id.clone()),
+            closed: groups::has_below(folders, at).then(|| tree.is_closed(&g.id)),
         });
         let tags = tags.iter().enumerate().map(|(i, t)| PlaceLook {
             text: t.clone(),
@@ -1196,6 +1359,8 @@ impl Panes {
             depth: 0,
             count: tagged.get(i).copied().unwrap_or(0),
             heading: (i == 0).then_some("Tags"),
+            group: None,
+            closed: None,
         });
         let looks: Vec<_> = lists.chain(groups).chain(tags).collect();
         for (i, look) in looks.iter().enumerate() {
@@ -1204,6 +1369,160 @@ impl Panes {
                 .message(LB_SETITEMHEIGHT, i, px(height).min(255) as isize);
         }
         *self.place_looks.borrow_mut() = looks;
+        *self.folders.borrow_mut() = folders.to_vec();
+    }
+
+    /// What the line at this point of a list carries when it is dragged.
+    fn carried(&self, list: HWND, line: usize) -> Option<Carried> {
+        if !self.movable.get() {
+            return None;
+        }
+        if list == self.entries.0 {
+            let looks = self.entry_looks.try_borrow().ok()?;
+            return looks.get(line).map(|e| Carried::Entry {
+                id: e.id.clone(),
+                group: e.group.clone(),
+            });
+        }
+        let id = self.place_looks.try_borrow().ok()?.get(line)?.group.clone()?;
+        let folders = self.folders.try_borrow().ok()?;
+        let group = folders.iter().find(|g| g.id == id)?;
+        (group.parent_id.is_some() && !group.is_recycle_bin).then_some(Carried::Group(id))
+    }
+
+    /// The group whose arrow is at this point of the list on the left.
+    fn arrow_at(&self, line: usize, x: i32) -> Option<String> {
+        let looks = self.place_looks.try_borrow().ok()?;
+        let place = looks.get(line)?;
+        place.closed?;
+        // Any height of the line, and a little more than the arrow itself.
+        let sign = px(8 + sign_at(place.depth));
+        (sign - px(ARROW + 4)..sign)
+            .contains(&x)
+            .then(|| place.group.clone())
+            .flatten()
+    }
+
+    fn wish(&self, wish: Wish) {
+        self.wishes.borrow_mut().push(wish);
+        // SAFETY: tells the window that holds the list; it answers later.
+        unsafe {
+            PostMessageW(
+                GetParent(self.places.0),
+                WM_COMMAND,
+                self.ids.places | (WISHES as usize) << 16,
+                self.places.0 as isize,
+            )
+        };
+    }
+
+    /// Something is being dragged now.
+    pub fn dragging(&self) -> bool {
+        self.drag.borrow().as_ref().is_some_and(|d| d.moving)
+    }
+
+    /// Stop following the mouse. Returns what was dragged.
+    fn take_drag(&self) -> Option<Drag> {
+        let drag = self.drag.borrow_mut().take()?;
+        // SAFETY: a timer and the capture of a list of this thread.
+        unsafe {
+            KillTimer(drag.list, DRAG_TIMER);
+            // Another window may have the mouse by now.
+            if GetCapture() == drag.list {
+                ReleaseCapture();
+            }
+        }
+        if drag.moving {
+            self.places.redraw();
+        }
+        Some(drag)
+    }
+
+    /// Give up what is dragged, without dropping it.
+    pub fn end_drag(&self) {
+        self.take_drag();
+    }
+
+    /// The mouse is at this point of the screen while the button is down.
+    fn drag_to(&self, at: POINT) {
+        let mut slot = self.drag.borrow_mut();
+        let Some(drag) = slot.as_mut() else { return };
+        drag.at = at;
+        if !drag.moving {
+            if (at.x - drag.from.x).abs().max((at.y - drag.from.y).abs()) < px(5) {
+                return;
+            }
+            drag.moving = true;
+            // SAFETY: a timer of a list of this thread.
+            unsafe { SetTimer(drag.list, DRAG_TIMER, 100, None) };
+        }
+        let mut p = at;
+        // SAFETY: a plain query.
+        unsafe { ScreenToClient(self.places.0, &mut p) };
+        let over = theme::line_at(self.places.0, (p.y as isize) << 16 | (p.x as isize & 0xFFFF));
+        let group = over.and_then(|line| self.place_looks.borrow().get(line)?.group.clone());
+        let what = match &drag.what {
+            Carried::Entry { group, .. } => Dragged::EntryIn(group),
+            Carried::Group(id) => Dragged::Group(id),
+        };
+        let onto = group.filter(|onto| groups::takes(&self.folders.borrow(), what, onto));
+        if drag.over != over {
+            drag.since = Instant::now();
+        }
+        let taken = onto.is_some();
+        let changed = drag.over != over || drag.onto != onto;
+        (drag.over, drag.onto) = (over, onto);
+        drop(slot);
+        // SAFETY: a cursor of Windows itself.
+        unsafe {
+            SetCursor(LoadCursorW(
+                std::ptr::null_mut(),
+                if taken { IDC_ARROW } else { IDC_NO },
+            ))
+        };
+        if changed {
+            self.places.redraw();
+        }
+    }
+
+    /// While something is dragged: open the closed group it is held over, and move the list
+    /// when it is held at an end of it.
+    fn drag_tick(&self) {
+        let Some((at, over, since)) = (self.drag.borrow().as_ref())
+            .filter(|d| d.moving)
+            .map(|d| (d.at, d.over, d.since))
+        else {
+            return;
+        };
+        let place = over.and_then(|line| {
+            let looks = self.place_looks.borrow();
+            looks.get(line).filter(|p| p.closed == Some(true))?.group.clone()
+        });
+        if let Some(id) = place
+            && since.elapsed() >= OPEN_AFTER
+        {
+            self.wish(Wish::Open(id));
+        }
+        let (mut p, mut r) = (at, RECT::default());
+        // SAFETY: plain queries of a list of this thread.
+        unsafe {
+            ScreenToClient(self.places.0, &mut p);
+            GetClientRect(self.places.0, &mut r);
+        }
+        if (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y) {
+            let top = self.places.message(LB_GETTOPINDEX, 0, 0);
+            let to = if p.y < px(24) {
+                top - 1
+            } else if p.y > r.bottom - px(24) {
+                top + 1
+            } else {
+                top
+            };
+            if to != top && to >= 0 {
+                self.places.message(LB_SETTOPINDEX, to as usize, 0);
+                self.drag_to(at);
+            }
+        }
     }
 
     pub fn set_head(&self, row: Option<&EntrySummary>) {
@@ -1228,6 +1547,10 @@ impl Panes {
     /// Forget what belongs to the database.
     pub fn wipe(&self) {
         self.view.wipe();
+        self.end_drag();
+        self.movable.set(false);
+        self.wishes.borrow_mut().clear();
+        self.folders.borrow_mut().clear();
         self.entry_looks.borrow_mut().clear();
         self.place_looks.borrow_mut().clear();
         self.head.borrow_mut().take();
@@ -1441,6 +1764,16 @@ impl Panes {
         let back = inset(&own, px(8), px(1));
         let (ink, soft) = self.ground(dc, item, &back);
         let chosen = item.itemState & ODS_SELECTED != 0;
+        let takes = |d: &Drag| d.moving && d.onto.is_some() && d.over == Some(item.itemID as usize);
+        if self
+            .drag
+            .try_borrow()
+            .is_ok_and(|d| d.as_ref().is_some_and(takes))
+        {
+            // What is dragged would land here.
+            let mark = if chosen { ink } else { look.accent };
+            round(dc, &back, px(6), None, Some((mark, px(2).max(1))));
+        }
         if chosen && !look.contrast {
             // The mark of the chosen place, as in Windows' own side bars.
             let tall = px(16);
@@ -1452,9 +1785,17 @@ impl Panes {
             );
             round(dc, &mark, px(2), Some(look.accent), None);
         }
-        // A deep tree goes on in small steps, so that the names keep their room.
-        let step = place.depth.min(4) * 14 + (place.depth - 4).clamp(0, 6) * 5;
-        let sign = rect(back.left + px(10 + step), own.top, px(18), own.bottom - own.top);
+        let sign = rect(
+            back.left + px(sign_at(place.depth)),
+            own.top,
+            px(18),
+            own.bottom - own.top,
+        );
+        if let Some(closed) = place.closed {
+            let arrow = rect(sign.left - px(ARROW), own.top, px(ARROW), own.bottom - own.top);
+            let glyph = if closed { theme::UNFOLD } else { theme::FOLD };
+            icon(dc, glyph, &arrow, Face::Sign(px(9)), soft);
+        }
         let pictures = self.pictures.try_borrow().ok();
         let picture = place
             .sign

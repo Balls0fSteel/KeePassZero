@@ -901,8 +901,9 @@ fn place_card(
         let hinted = matches!(items.get(i + 1), Some(Item::Hint(_) | Item::Strength(_)));
         let after = if hinted { px(2) } else { px(12) };
         if matches!(item, Item::Strength(_)) {
-            put(c, left, y + px(4), wide, px(20));
-            y += px(4 + 20 + 12);
+            // The bar, and below it the words with all the room there is.
+            put(c, left, y + px(4), wide, px(34));
+            y += px(4 + 34 + 10);
             continue;
         }
         if let Item::Hint(text) = item {

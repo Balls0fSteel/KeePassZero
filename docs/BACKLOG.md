@@ -65,6 +65,7 @@ and for other providers.
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
 - **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock, choosing
   between several YubiKeys, signing in with passkeys.
+- **Windows app, later:** dragging the borders between the three parts of the window, as on Linux and the Mac.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
   entry wins whole and the older one goes to its history, as in other KeePass apps. Windows, Linux, the terminal and `kpz` make their own change again on the

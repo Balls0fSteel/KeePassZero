@@ -34,6 +34,7 @@ or clipboard clearing beyond the settings named above.
 - [x] GTK app
 - [x] Terminal app
 - [x] Review with fresh eyes, full tests, guides
+- [x] After that review: closing groups and dragging onto a group, Windows and Linux
 
 ## Findings
 

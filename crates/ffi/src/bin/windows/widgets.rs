@@ -884,8 +884,13 @@ fn draw_strength(label: HWND, to: HDC, level: Option<usize>) {
     let mut words = r;
     let mut color = look.danger;
     // The empty track says where the rating will be.
-    let wide = (r.right - r.left) * 2 / 5;
-    let middle = (r.top + r.bottom) / 2;
+    let below = r.bottom - r.top >= px(30);
+    let wide = (r.right - r.left) * if below { 5 } else { 2 } / 5;
+    let middle = if below {
+        r.top + px(6)
+    } else {
+        (r.top + r.bottom) / 2
+    };
     let track = rect(r.left, middle - px(3), wide, px(6));
     round(dc, &track, px(3), Some(look.line), None);
     if let Some(level) = level {
@@ -899,7 +904,11 @@ fn draw_strength(label: HWND, to: HDC, level: Option<usize>) {
             ..track
         };
         round(dc, &done, px(3), Some(filled), None);
-        words.left = track.right + px(12);
+        if below {
+            words.top = track.bottom + px(3);
+        } else {
+            words.left = track.right + px(12);
+        }
         color = look.quiet;
     }
     let shown = text.strip_prefix("Strength: ").unwrap_or(&text);

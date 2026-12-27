@@ -3,6 +3,7 @@
 //! core's recycle bin rule; these functions only predict it so the window can
 //! ask before anything is removed for good.
 use crate::GroupInfo;
+use std::collections::HashSet;
 
 pub const NAME_LIMIT: usize = 256;
 
@@ -98,6 +99,98 @@ pub fn move_targets(folders: &[GroupInfo], current: &str) -> Vec<(String, String
         .collect()
 }
 
+/// A tree up to this many groups starts all open; of a larger one only the first level shows.
+const OPEN_AT_FIRST: usize = 20;
+
+/// Which groups of the list on the left are closed. Holds identifiers only, and lasts as long
+/// as the window has the database, locked or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tree {
+    closed: HashSet<String>,
+    seen: bool,
+}
+
+impl Tree {
+    /// At the first look at a database: open all of a small tree, else only the first level.
+    pub fn start(&mut self, folders: &[GroupInfo]) {
+        if self.seen {
+            return;
+        }
+        self.seen = true;
+        if folders.len() > OPEN_AT_FIRST {
+            self.closed = (folders.iter().enumerate())
+                .filter(|(i, g)| g.parent_id.is_some() && has_below(folders, *i))
+                .map(|(_, g)| g.id.clone())
+                .collect();
+        }
+    }
+
+    pub fn is_closed(&self, id: &str) -> bool {
+        self.closed.contains(id)
+    }
+
+    /// Open or close a group. Whether that changed anything.
+    pub fn set(&mut self, id: &str, closed: bool) -> bool {
+        if closed {
+            self.closed.insert(id.to_owned())
+        } else {
+            self.closed.remove(id)
+        }
+    }
+
+    /// Open every group above this one, so that it shows. Whether that changed anything.
+    pub fn reveal(&mut self, folders: &[GroupInfo], id: &str) -> bool {
+        let above = |g: &GroupInfo| g.parent_id.clone();
+        let mut changed = false;
+        let mut current = find(folders, id).and_then(above);
+        for _ in 0..folders.len() {
+            let Some(parent) = current else { break };
+            changed |= self.closed.remove(&parent);
+            current = find(folders, &parent).and_then(above);
+        }
+        changed
+    }
+
+    /// The indices of the groups that show: those without a closed group above them. `folders`
+    /// lists every group right before the groups in it.
+    pub fn shown(&self, folders: &[GroupInfo]) -> Vec<usize> {
+        let mut hidden_below = None;
+        let mut shown = Vec::with_capacity(folders.len());
+        for (i, g) in folders.iter().enumerate() {
+            if hidden_below.is_some_and(|depth| g.depth > depth) {
+                continue;
+            }
+            hidden_below = self.closed.contains(&g.id).then_some(g.depth);
+            shown.push(i);
+        }
+        shown
+    }
+}
+
+/// Whether the group at `index` has groups in it.
+pub fn has_below(folders: &[GroupInfo], index: usize) -> bool {
+    matches!((folders.get(index), folders.get(index + 1)), (Some(g), Some(next)) if next.depth > g.depth)
+}
+
+/// What is dragged onto a group of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dragged<'a> {
+    /// An entry, by the group it is in.
+    EntryIn(&'a str),
+    Group(&'a str),
+}
+
+/// Whether what is dragged may be dropped on this group: where "Move to" would offer it.
+pub fn takes(folders: &[GroupInfo], dragged: Dragged, onto: &str) -> bool {
+    let targets = match dragged {
+        Dragged::EntryIn(group) => move_targets(folders, group),
+        // The bin stays where it is.
+        Dragged::Group(id) if find(folders, id).is_none_or(|g| g.is_recycle_bin) => return false,
+        Dragged::Group(id) => super::dbsettings::move_group_targets(folders, id),
+    };
+    targets.iter().any(|(id, _)| id == onto)
+}
+
 pub fn confirm_text(what: &str, removal: Removal) -> Option<String> {
     (removal == Removal::Permanent).then(|| {
         format!("Delete this {what} permanently? It will not go to the recycle bin and cannot be recovered.")
@@ -166,6 +259,57 @@ mod tests {
         held.retain(|g| g.id != "bin" && g.id != "old");
         assert_eq!(group_removal(&held, "holder", true), Ok(Removal::Permanent));
         assert_eq!(group_removal(&held, "work", true), Ok(Removal::Recycle));
+    }
+
+    #[test]
+    fn closed_groups_hide_what_is_below_and_a_choice_is_revealed() {
+        let folders = tree();
+        let mut open = Tree::default();
+        open.start(&folders);
+        assert_eq!(open.shown(&folders), [0, 1, 2, 3, 4], "a small tree starts open");
+        assert!(open.set("work", true) && !open.set("work", true));
+        assert_eq!(open.shown(&folders), [0, 1, 3, 4]);
+        // A closed group inside a closed one stays hidden, and keeps its own state.
+        open.set("bin", true);
+        open.set("root", true);
+        assert_eq!(open.shown(&folders), [0]);
+        assert!(open.reveal(&folders, "deep") && !open.reveal(&folders, "deep"));
+        assert_eq!(open.shown(&folders), [0, 1, 2, 3]);
+        assert!(open.is_closed("bin"));
+        // Asked again after a save, it keeps what the user did.
+        open.start(&folders);
+        assert_eq!(open.shown(&folders), [0, 1, 2, 3]);
+        assert_eq!(
+            (0..6).map(|i| has_below(&folders, i)).collect::<Vec<_>>(),
+            [true, true, false, true, false, false]
+        );
+
+        let mut large = tree();
+        large.extend((0..OPEN_AT_FIRST).map(|i| group(&format!("g{i}"), Some("root"), 1, false, false)));
+        let mut first = Tree::default();
+        first.start(&large);
+        assert_eq!(first.shown(&large).len(), large.len() - 2, "only the first level");
+    }
+
+    #[test]
+    fn a_drop_is_taken_where_move_to_would_offer_it() {
+        let t = tree();
+        assert!(takes(&t, Dragged::EntryIn("work"), "deep"));
+        assert!(takes(&t, Dragged::EntryIn("old"), "work"), "back from the bin");
+        assert!(!takes(&t, Dragged::EntryIn("work"), "work"));
+        assert!(
+            !takes(&t, Dragged::EntryIn("work"), "bin"),
+            "deleting is the way in"
+        );
+        assert!(takes(&t, Dragged::Group("deep"), "root"));
+        assert!(!takes(&t, Dragged::Group("deep"), "work"), "it is there already");
+        assert!(!takes(&t, Dragged::Group("work"), "deep"), "not into itself");
+        for fixed in ["root", "bin", "missing"] {
+            assert!(
+                t.iter().all(|g| !takes(&t, Dragged::Group(fixed), &g.id)),
+                "{fixed}"
+            );
+        }
     }
 
     #[test]

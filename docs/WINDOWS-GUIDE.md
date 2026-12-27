@@ -74,7 +74,9 @@ program. Locking the Windows session, disconnecting or suspending locks every wi
 Choose a line on the left. **All entries** shows everything, and **Favorites**, **One-time
 codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
 groups follow (a group shows its own entries, not those of its subgroups), then your tags. The number
-beside each line counts its entries. The button with
+beside each line counts its entries. The arrow before a group (or the **Left** and **Right** keys) hides and shows
+the groups in it. KeePassZero remembers that until the window closes; a database with more than 20 groups starts with only the first
+level. The button with
 the two arrows above the entries sorts them by title, username, website or last change, and **Reverse order** turns it
 around. The same menu switches between **List** and **Table**; click a heading of the table to sort by it, and again
 to turn it around. In a narrow window the table shows as the list, and the status line says so when you choose it. These choices are remembered. Type in the search box (Ctrl+F) to find entries by title, user name,
@@ -149,7 +151,8 @@ open and the line at the bottom says why.
   password that version had, hidden until you choose **Show password**. **Restore this version** and
   **Delete this version** ask first and save at once.
 - **New group** is under the groups; **Rename…** (F2) and **Delete** (Del) are in the group's menu.
-  **Move to…** and **Delete** (Del) are in the entry's menu. Deleting sends items
+  **Move to…** and **Delete** (Del) are in the entry's menu. You can also drag an entry or a group onto another group:
+  a frame shows where it would go, a closed group opens when you wait on it, and **Esc** gives up. Deleting sends items
   to the recycle bin, where they stay recoverable: choose the entry there and **Restore…**, then the group it
   should go to. Deleting something already in the
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;

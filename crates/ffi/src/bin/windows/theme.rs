@@ -39,6 +39,10 @@ pub const DELETE: char = '\u{E74D}';
 pub const EDIT: char = '\u{E70F}';
 pub const EYE: char = '\u{E7B3}';
 pub const EYE_OFF: char = '\u{ED1A}';
+/// The arrow of an open group.
+pub const FOLD: char = '\u{E70D}';
+/// The arrow of a closed group.
+pub const UNFOLD: char = '\u{E76C}';
 pub const FOLDER: char = '\u{E8B7}';
 pub const HISTORY: char = '\u{E81C}';
 pub const LIBRARY: char = '\u{E8F1}';
