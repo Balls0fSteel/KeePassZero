@@ -12,7 +12,8 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
-    <!-- To check a browser's certificate and to call an app by its name in a warning. -->
+    <!-- To check a browser's certificate and to call an app by its name in a warning. The apps
+         with a launcher icon include Chrome, which is asked whether it lets our service fill. -->
     <queries>
         <package android:name="com.google.android.gms" />
         <intent>

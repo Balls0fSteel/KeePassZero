@@ -41,7 +41,10 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   without use. Turn on **quick unlock** under **… → Database** to open with a fingerprint or face for a few days.
   An entry you were editing is kept, encrypted, and offered after the next unlock.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
-  to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. When you pick an
+  to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. Chrome ignores such
+  a service until you also choose **Autofill using another service** in Chrome, under **Settings → Autofill
+  services**. While filling is on, **Settings → Autofill** in KeePassZero says whether Chrome has it, and
+  opens that page when tapped. When you pick an
   entry that is not linked to the app or site, tick the box above the list to have it offered from then on. A new
   passkey can go into the login you already have for the site.
 - **One-time codes and passkeys of an entry:** edit the entry to add a code by QR code, key or

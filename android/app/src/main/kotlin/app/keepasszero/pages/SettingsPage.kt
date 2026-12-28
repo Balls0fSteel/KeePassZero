@@ -2,15 +2,21 @@ package app.keepasszero.pages
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -22,6 +28,8 @@ import app.keepasszero.AppModel
 import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.core.Settings
+import app.keepasszero.fill.Chrome
+import app.keepasszero.fill.ChromeFilling
 import app.keepasszero.fill.FillStatus
 import app.keepasszero.ui.ChoiceLine
 import app.keepasszero.ui.ConfirmDialog
@@ -129,14 +137,46 @@ class SettingsPage(app: AppModel) : Page(app) {
         val autofill = remember(looked) {
             if (FillStatus.autofillSupported(context)) onOrOff(FillStatus.autofillOn(context)) else null
         }
+        // Chrome matters only while our service is the one Android uses.
+        val chromes by produceState(emptyMap<Chrome, ChromeFilling>(), looked) {
+            value = if (autofill == R.string.service_on) FillStatus.chromeFilling(context).filterValues { it != ChromeFilling.ABSENT }
+            else emptyMap()
+        }
         val passkeys = remember(looked) { if (FillStatus.passkeysSupported) onOrOff(FillStatus.passkeysOn(context)) else null }
         Panel(title = stringResource(R.string.autofill)) {
             row {
                 Service(R.string.autofill_passwords, R.drawable.ic_key, autofill, R.string.autofill_unsupported) { activity?.let(FillStatus::openAutofillSettings) }
             }
+            chromes.forEach { (chrome, state) ->
+                row { ChromeLine(chrome, state) { activity?.let { FillStatus.openChromeSettings(it, chrome) } } }
+            }
             row {
                 Service(R.string.passkeys, R.drawable.ic_passkey, passkeys, R.string.passkeys_unsupported) { activity?.let(FillStatus::openPasskeySettings) }
             }
+        }
+    }
+
+    /** Stands out while Chrome still ignores the service that was just turned on. */
+    @Composable
+    private fun ChromeLine(chrome: Chrome, state: ChromeFilling, open: () -> Boolean?) {
+        val isOff = state == ChromeFilling.OFF
+        val colors = MaterialTheme.colorScheme
+        CompositionLocalProvider(LocalContentColor provides if (isOff) colors.onTertiaryContainer else LocalContentColor.current) {
+            Line(
+                stringResource(if (chrome == Chrome.BETA) R.string.chrome_beta_filling else R.string.chrome_filling),
+                Modifier.background(if (isOff) colors.tertiaryContainer else Color.Transparent).clickable {
+                    app.core.sessions.expectReturn()
+                    if (open() == false) app.problem = Words(R.string.chrome_page_missing)
+                },
+                stringResource(
+                    when (state) {
+                        ChromeFilling.ON -> R.string.service_on
+                        ChromeFilling.OFF -> R.string.chrome_off
+                        else -> R.string.chrome_unknown
+                    },
+                ),
+                icon = if (isOff) R.drawable.ic_warning else R.drawable.ic_globe,
+            )
         }
     }
 

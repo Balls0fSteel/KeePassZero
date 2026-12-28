@@ -5,8 +5,10 @@ import android.bluetooth.BluetoothManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -14,6 +16,28 @@ import android.view.autofill.AutofillManager
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.credentials.CredentialManager
 import app.keepasszero.fill.passkey.LoginProviderService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** A Chrome that has its own switch for filling by another app's service. */
+enum class Chrome(val packageName: String) { STABLE("com.android.chrome"), BETA("com.chrome.beta") }
+
+/** How that switch stands. [UNSAID]: an older Chrome, or one that did not answer. */
+enum class ChromeFilling { ON, OFF, UNSAID, ABSENT }
+
+/** [ask] gives Chrome's number: 1 on, 0 off, null when it has none. It may throw. */
+internal fun chromeFilling(isInstalled: Boolean, ask: () -> Int?): ChromeFilling {
+    if (!isInstalled) return ChromeFilling.ABSENT
+    return try {
+        when (ask()) {
+            1 -> ChromeFilling.ON
+            0 -> ChromeFilling.OFF
+            else -> ChromeFilling.UNSAID
+        }
+    } catch (_: RuntimeException) {
+        ChromeFilling.UNSAID
+    }
+}
 
 /** Whether Android uses KeePassZero to fill, and the settings that change it. */
 object FillStatus {
@@ -42,6 +66,40 @@ object FillStatus {
             null
         }
     }
+
+    /**
+     * Chrome ignores our autofill service until its own switch is on. It is asked away from
+     * the main thread: the question may have to start Chrome first.
+     */
+    suspend fun chromeFilling(context: Context): Map<Chrome, ChromeFilling> = withContext(Dispatchers.IO) {
+        Chrome.entries.associateWith { chrome -> chromeFilling(isInstalled(context, chrome)) { askChrome(context, chrome) } }
+    }
+
+    private fun isInstalled(context: Context, chrome: Chrome): Boolean = try {
+        context.packageManager.getApplicationInfo(chrome.packageName, 0).enabled
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
+    }
+
+    private fun askChrome(context: Context, chrome: Chrome): Int? {
+        val uri = Uri.Builder().scheme(ContentResolver.SCHEME_CONTENT)
+            .authority("${chrome.packageName}.AutofillThirdPartyModeContentProvider")
+            .path("autofill_third_party_mode").build()
+        val column = "autofill_third_party_state"
+        return context.contentResolver.query(uri, arrayOf(column), null, null, null)?.use {
+            if (it.moveToFirst()) it.getInt(it.getColumnIndexOrThrow(column)) else null
+        }
+    }
+
+    /** Opens [chrome]'s own settings. False when it has no such page. */
+    fun openChromeSettings(activity: Activity, chrome: Chrome): Boolean = open(
+        activity,
+        Intent(Intent.ACTION_APPLICATION_PREFERENCES)
+            .addCategory(Intent.CATEGORY_DEFAULT)
+            .addCategory(Intent.CATEGORY_APP_BROWSER)
+            .addCategory(Intent.CATEGORY_PREFERENCE)
+            .setPackage(chrome.packageName),
+    )
 
     fun bluetoothOn(context: Context): Boolean =
         context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == true

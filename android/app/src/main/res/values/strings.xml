@@ -528,6 +528,11 @@
     <string name="service_unknown">The phone does not say. Tap to look in its settings.</string>
     <string name="service_page_missing">The page did not open. Search for “passwords” in the Settings app and turn on KeePassZero there. On Xiaomi, Redmi and POCO phones, look under Passwords &amp; accounts or Autofill service, then Additional services.</string>
     <string name="autofill_unsupported">This phone does not offer it.</string>
+    <string name="chrome_filling">Filling in Chrome</string>
+    <string name="chrome_beta_filling">Filling in Chrome Beta</string>
+    <string name="chrome_off">Off. Tap to open Chrome\’s settings and choose “Autofill using another service”.</string>
+    <string name="chrome_unknown">Chrome does not say. In its settings, look under “Autofill services” for “Autofill using another service”. Tap to open them.</string>
+    <string name="chrome_page_missing">The page did not open. In Chrome, open Settings, then “Autofill services”, and choose “Autofill using another service”.</string>
     <string name="passkeys_unsupported">Needs Android 14 or later.</string>
     <string name="privacy">Privacy</string>
     <string name="clear_clipboard">Clear copied passwords after</string>

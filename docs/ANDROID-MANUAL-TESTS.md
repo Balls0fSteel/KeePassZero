@@ -48,6 +48,11 @@ What the emulators cover is in [android.md](work/android.md).
   The scanner names the cause and opens the right page.
 - [ ] Edit an entry: scan a code, change it, save, remove it. Remove a disposable passkey. The
   phone no longer offers it, and the entry's history still has it.
+- [ ] With filling turned on and Chrome's own setting still off, **Settings → Autofill** shows **Filling in
+  Chrome** as off, set apart from the other lines. Tap it: Chrome's page opens. Choose **Autofill using another
+  service**, restart Chrome if it asks, and come back: the line says **On**, and KeePassZero is offered at a
+  login form in Chrome. With filling by KeePassZero turned off, the line is gone. Repeat with Chrome Beta if
+  you use it, and once with KeePassZero Offline.
 - [ ] Fill a user name, password and one-time code in a browser and in an app, with the
   database locked and unlocked. Save a new login from a browser.
 - [ ] In an app without a linked entry, choose **Search in KeePassZero**, tick the box, pick an entry. Next time it is
