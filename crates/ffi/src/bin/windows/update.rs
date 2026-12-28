@@ -259,16 +259,11 @@ pub fn another_runs() -> bool {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-    };
     let me = std::env::current_exe().ok();
-    let name = me.as_deref().and_then(Path::file_name);
-    let (Some(me), Some(name)) = (me.as_deref(), name) else {
+    let Some(name) = me.as_deref().and_then(Path::file_name) else {
         return false;
     };
-    // SAFETY: a snapshot and handles that are closed here, and structures and buffers whose
-    // sizes are given.
+    // SAFETY: a snapshot that is closed here, and a structure whose size is given.
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == INVALID_HANDLE_VALUE {
@@ -283,17 +278,7 @@ pub fn another_runs() -> bool {
         while more && !found {
             let file = kpz_browser::winpipe::string_from_wide(entry.szExeFile.as_ptr());
             if entry.th32ProcessID != std::process::id() && name.eq_ignore_ascii_case(&file) {
-                let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-                if !process.is_null() {
-                    let mut path = vec![0u16; 32768];
-                    // The last unit stays a NUL.
-                    let mut length = path.len() as u32 - 1;
-                    if QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut length) != 0 {
-                        let path = kpz_browser::winpipe::string_from_wide(path.as_ptr());
-                        found = me.as_os_str().eq_ignore_ascii_case(&path);
-                    }
-                    CloseHandle(process);
-                }
+                found = super::single::same_program(entry.th32ProcessID);
             }
             more = Process32NextW(list, &mut entry) != 0;
         }

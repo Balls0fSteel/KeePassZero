@@ -404,8 +404,11 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   release `bank.example.com`. The one exception is `www.example.com` and `example.com`, which count
   as the same site unless the shorter name is a public suffix. The prompt's site is parsed by `kpz_core::site_of`, the same
   parser as the matcher (so `\` ends the authority in both).
-- **A one-time code names its site and entry.** `get-totp` needs the page's `url`; the entry
-  must match it at that level, and the prompt names that site.
+- **A one-time code names its site and entry.** The extension sends only the entry. The prompt names
+  the page that entry was last given to on this connection, else the website stored in the entry (D47);
+  the entry must match that site at the level above. A login says that it has a code, never which.
+- **A click while everything is locked** brings the unlock window forward (Windows, Mac); loading a
+  page does not. Another program of the same user could cause this too. It gains nothing by it.
 - **References do not cross sites.** A page cannot save a `{REF:...}` as user name or
   password (refused), and an entry whose fields hold one fills as its literal text, so a
   stored reference never reads another entry's password. Entries that rely on references
@@ -444,7 +447,9 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   parent's executable has an embedded Authenticode signature that `WinVerifyTrust` accepts
   (no revocation lookup and no URL retrieval, D1), the parent was started before the proxy
   (a recycled process id is not trusted), and the name is the product name from that signed
-  file's version resource. Otherwise the prompt says "Unverified program" and, on a second
+  file's version resource. Chrome and Edge start the proxy through `cmd.exe`; when the parent
+  is the `cmd.exe` of the system folder, the program above it is judged instead, by the same
+  rules. Otherwise the prompt says "Unverified program" and, on a second
   line, the file name, and the default pairing name is "Browser". Programs signed only
   through a catalog (some Windows components) count as unverified. The prompt stays the real
   control; the name is a label, not authorization.

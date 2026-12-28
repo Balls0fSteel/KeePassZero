@@ -9,7 +9,8 @@
 //! - **Bytes only.** The app reads frames from its socket (`kpz-browser`'s framing is the
 //!   same on the socket as on the browser's stdio), hands each body to
 //!   [`BrowserConnection::handle`], and writes the reply back as one frame. A locked
-//!   vault answers with the protocol's "database not opened" error.
+//!   vault answers with the protocol's "database not opened" error, and so does a connection
+//!   made without one; [`BrowserConnection::attach`] gives it the database once one is open.
 //! - **Changes.** Saving a login is one undoable step like any edit. A new association is
 //!   written to the database's custom data (`KPXC_BROWSER_<name>`, other items untouched);
 //!   it is not undoable and clears undo and redo so that an older undo cannot take a pairing
@@ -25,6 +26,7 @@ use kpz_browser::{
     association_custom_data_key, decode_association_value, encode_association_value,
 };
 use kpz_core::generator::{self, CharsetProfile, Profile};
+use kpz_core::otp::has_otp;
 use kpz_core::{EntryChange, FieldValue, MatchLevel, MatchOptions, Timestamp, Uuid};
 use kpz_kdbx::secret::{SecretString, Text};
 use sha2::{Digest, Sha256};
@@ -143,38 +145,55 @@ pub trait BrowserHost: Send + Sync {
     /// unsaved changes and then locks (a lock must never drop an edit, AGENTS.md rule 1).
     /// The browser gets the "database not opened" answer either way.
     fn lock_requested(&self);
+
+    /// The user clicked the extension in the browser while no database is open: bring the
+    /// window that unlocks one forward. The browser has its "database not opened" answer
+    /// already and asks again when the user clicks again.
+    fn unlock_requested(&self);
 }
 
 /// One browser connection. Create one per socket connection; the protocol keys and nonce
 /// memory live in it and end with it.
 #[derive(uniffi::Object)]
 pub struct BrowserConnection {
-    session: Mutex<Session>,
-    vault: Arc<Vault>,
+    inner: Mutex<Connection>,
+}
+
+struct Connection {
+    session: Session,
+    vault: Option<Arc<Vault>>,
     host: Arc<dyn BrowserHost>,
 }
 
 #[uniffi::export]
 impl BrowserConnection {
-    /// `Internal` when the system's random generator fails.
+    /// Without a `vault` every request but the key exchange is answered with "database not
+    /// opened". `Internal` when the system's random generator fails.
     #[uniffi::constructor]
-    pub fn new(vault: Arc<Vault>, host: Arc<dyn BrowserHost>) -> Result<Arc<Self>, VaultError> {
+    pub fn new(vault: Option<Arc<Vault>>, host: Arc<dyn BrowserHost>) -> Result<Arc<Self>, VaultError> {
         let session = Session::new().map_err(|_| VaultError::Internal)?;
         Ok(Arc::new(BrowserConnection {
-            session: Mutex::new(session),
-            vault,
-            host,
+            inner: Mutex::new(Connection { session, vault, host }),
         }))
+    }
+
+    /// Answer from `vault` from now on (none: as without one), asking `host`. The browser keeps its session and does
+    /// not have to connect again; a pairing counts only if this database holds it too.
+    pub fn attach(&self, vault: Option<Arc<Vault>>, host: Arc<dyn BrowserHost>) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.vault = vault;
+        inner.host = host;
     }
 
     /// Answer one request message (the JSON body of one frame). Always returns a reply
     /// body; failures are `error` replies of the protocol. Requests of one connection are
     /// handled one at a time.
     pub fn handle(&self, request: Vec<u8>) -> Vec<u8> {
-        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let Connection { session, vault, host } = &mut *inner;
         let mut app = VaultApp {
-            vault: &self.vault,
-            host: &*self.host,
+            vault: vault.as_deref(),
+            host: &**host,
         };
         session.handle(&mut app, &request)
     }
@@ -222,7 +241,7 @@ impl Vault {
 
 /// `kpz_browser::BrowserApp` over a [`Vault`] and a [`BrowserHost`].
 struct VaultApp<'a> {
-    vault: &'a Vault,
+    vault: Option<&'a Vault>,
     host: &'a dyn BrowserHost,
 }
 
@@ -344,21 +363,40 @@ fn browser_text(v: &kpz_core::Vault, id: &Uuid, field: &str) -> Option<Zeroizing
         .map(|s| Zeroizing::new(s.as_str().to_owned()))
 }
 
-impl VaultApp<'_> {
+impl<'a> VaultApp<'a> {
+    fn open(&self) -> Result<&'a Vault, VaultError> {
+        self.vault.ok_or(VaultError::Locked)
+    }
+
+    fn read<R>(&self, f: impl FnOnce(&kpz_core::Vault) -> R) -> Result<R, VaultError> {
+        self.open()?.read_core(f)
+    }
+
     fn association_value(&self, name: &str) -> Option<[u8; 32]> {
         let key = association_custom_data_key(name);
-        self.vault
-            .read_core(|v| v.database_custom_data(&key).and_then(decode_association_value))
+        self.read(|v| v.database_custom_data(&key).and_then(decode_association_value))
             .ok()
             .flatten()
+    }
+
+    /// The name, or with a number after it when another browser has it: every PC proposes the
+    /// name of its browser, and the pairings travel with the database.
+    fn free_name(&self, name: String, id_key: &[u8; 32]) -> String {
+        let free = |name: &String| self.association_value(name).is_none_or(|k| k == *id_key);
+        if free(&name) {
+            return name;
+        }
+        (2..=999)
+            .map(|n| format!("{name} {n}"))
+            .find(free)
+            .unwrap_or(name)
     }
 }
 
 impl BrowserApp for VaultApp<'_> {
     fn database_identity(&self) -> Option<Vec<u8>> {
         // The root group's UUID, as KeePass databases are told apart by it.
-        self.vault
-            .read_core(|v| v.root().id().0.to_vec())
+        self.read(|v| v.root().id().0.to_vec())
             .ok()
             .filter(|id| id.iter().any(|b| *b != 0))
     }
@@ -383,7 +421,9 @@ impl BrowserApp for VaultApp<'_> {
                 if name.chars().any(char::is_control) {
                     return PairingDecision::Deny;
                 }
-                PairingDecision::Allow { name }
+                PairingDecision::Allow {
+                    name: self.free_name(name, id_key),
+                }
             }
             _ => PairingDecision::Deny,
         }
@@ -399,7 +439,8 @@ impl BrowserApp for VaultApp<'_> {
         let value = encode_association_value(&id_key);
         let at = now();
         let changed = self
-            .vault
+            .open()
+            .map_err(app_error)?
             .edit_core_lasting(|v| v.set_database_custom_data(&key, Some(&value), at))
             .map_err(app_error)?;
         if changed {
@@ -416,14 +457,13 @@ impl BrowserApp for VaultApp<'_> {
         };
         // A request names a site, so the entries are those of the site whatever the page is.
         let entries = self
-            .vault
-            .read_core(|v| fillable(v, request.site, now()))
+            .read(|v| fillable(v, request.site, now()))
             .unwrap_or_default();
         let lasting = kind != BrowserConsentKind::Save;
         if lasting
             && self
-                .vault
-                .with(|s| Ok(s.browser_grants.covers(kind, request, &entries)))
+                .open()
+                .and_then(|v| v.with(|s| Ok(s.browser_grants.covers(kind, request, &entries))))
                 .unwrap_or(false)
         {
             return Consent::Allow;
@@ -436,9 +476,11 @@ impl BrowserApp for VaultApp<'_> {
             Ok(BrowserConsent::UntilLocked) => {
                 if lasting {
                     // The entries the user was asked about, not any that came since.
-                    let _ = self.vault.with_mut(|s| {
-                        s.browser_grants.add(kind, request, entries);
-                        Ok(())
+                    let _ = self.open().and_then(|v| {
+                        v.with_mut(|s| {
+                            s.browser_grants.add(kind, request, entries);
+                            Ok(())
+                        })
                     });
                 }
                 Consent::Allow
@@ -448,8 +490,7 @@ impl BrowserApp for VaultApp<'_> {
     }
 
     fn has_logins(&self, url: &str) -> Result<bool, AppError> {
-        self.vault
-            .read_core(|v| !fillable(v, url, now()).is_empty())
+        self.read(|v| !fillable(v, url, now()).is_empty())
             .map_err(app_error)
     }
 
@@ -457,23 +498,23 @@ impl BrowserApp for VaultApp<'_> {
         // The form's submit URL is not used: a page names it, and entries of another site
         // must not be handed over under this site's consent.
         let at = now();
-        self.vault
-            .read_core(|v| {
-                fillable(v, url, at)
-                    .into_iter()
-                    .map(|id| {
-                        let text = |field: &str| browser_text(v, &id, field);
-                        Login {
-                            uuid: id.to_string(),
-                            name: text("Title").map(|t| (*t).clone()).unwrap_or_default(),
-                            login: text("UserName").map(|t| (*t).clone()).unwrap_or_default(),
-                            password: text("Password").unwrap_or_default(),
-                            expired: false,
-                        }
-                    })
-                    .collect()
-            })
-            .map_err(app_error)
+        self.read(|v| {
+            fillable(v, url, at)
+                .into_iter()
+                .map(|id| {
+                    let text = |field: &str| browser_text(v, &id, field);
+                    Login {
+                        uuid: id.to_string(),
+                        name: text("Title").map(|t| (*t).clone()).unwrap_or_default(),
+                        login: text("UserName").map(|t| (*t).clone()).unwrap_or_default(),
+                        password: text("Password").unwrap_or_default(),
+                        expired: false,
+                        has_code: v.entry(&id).is_some_and(has_otp),
+                    }
+                })
+                .collect()
+        })
+        .map_err(app_error)
     }
 
     fn save_login(&mut self, login: &SaveLogin) -> Result<(), AppError> {
@@ -486,8 +527,7 @@ impl BrowserApp for VaultApp<'_> {
         let changed = if let Some(id) = existing {
             // Only an entry of this site can be updated, and only when something differs.
             let (found, same) = self
-                .vault
-                .read_core(|v| {
+                .read(|v| {
                     let found = matching_entry(v, &id, &login.url);
                     let same = |f: &str, want: &str| v.reveal(&id, f).is_some_and(|c| c.as_str() == want);
                     (
@@ -502,7 +542,8 @@ impl BrowserApp for VaultApp<'_> {
             if same {
                 return Ok(());
             }
-            self.vault
+            self.open()
+                .map_err(app_error)?
                 .edit_core(CommandKind::EditEntry, |v| {
                     let changes = vec![
                         EntryChange::SetField {
@@ -520,7 +561,8 @@ impl BrowserApp for VaultApp<'_> {
                 .map_err(app_error)?;
             true
         } else {
-            self.vault
+            self.open()
+                .map_err(app_error)?
                 .edit_core(CommandKind::AddEntry, |v| {
                     let group = target_group(v, login, at)?;
                     let id = v.add_entry(&group, at)?;
@@ -573,22 +615,37 @@ impl BrowserApp for VaultApp<'_> {
     fn totp(&mut self, url: &str, uuid: &str) -> Result<Zeroizing<String>, AppError> {
         let id = Uuid::from_hex(uuid).ok_or(AppError::NotFound)?;
         let at = now();
-        self.vault
-            .read_core(|v| {
-                // Bound to the site the user consented for: an entry of another site is "not found".
-                if !matching_entry(v, &id, url) {
-                    return Err(AppError::NotFound);
-                }
-                match v.otp(&id, at) {
-                    Ok(Some(code)) => Ok(Zeroizing::new(code.code.as_str().to_owned())),
-                    _ => Err(AppError::NotFound),
-                }
-            })
-            .map_err(app_error)?
+        self.read(|v| {
+            // Bound to the site the user consented for: an entry of another site is "not found".
+            if !matching_entry(v, &id, url) {
+                return Err(AppError::NotFound);
+            }
+            match v.otp(&id, at) {
+                Ok(Some(code)) => Ok(Zeroizing::new(code.code.as_str().to_owned())),
+                _ => Err(AppError::NotFound),
+            }
+        })
+        .map_err(app_error)?
+    }
+
+    fn entry_site(&self, uuid: &str) -> Option<String> {
+        let id = Uuid::from_hex(uuid)?;
+        self.read(|v| {
+            let url = browser_text(v, &id, "URL")?;
+            // Many entries hold a bare host name.
+            kpz_core::urlmatch::site_of(&url)
+                .or_else(|| kpz_core::urlmatch::site_of(&format!("https://{}", url.trim())))
+        })
+        .ok()
+        .flatten()
     }
 
     fn lock(&mut self) {
         self.host.lock_requested();
+    }
+
+    fn unlock_requested(&mut self) {
+        self.host.unlock_requested();
     }
 }
 

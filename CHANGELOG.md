@@ -2,6 +2,27 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-28_173111_1798475471 The browser extension checked for real, two recycle bins, and Windows: one program, an icon, several entries at once
+
+Not in a release yet. Decisions D47, D48 and D49.
+
+- **Browser, all desktop apps:** the unmodified KeePassXC-Browser extension was run for the first time, in Edge on Windows. One-time codes were never filled and generated passwords were
+  refused: our reading of the protocol page was too strict. Both work now, and the question about a code names the page the login went to.
+- **Also found that way and fixed:** after every save the extension went without an answer for several clicks, so connections now stay open; a page loaded while the database was locked
+  stayed dead after the unlock; pairing failed without a word when the database held a pairing of that name, from another PC for example; a click while everything is locked
+  now brings the unlock window up (Windows and Mac); Chrome and Edge start the relay through `cmd.exe`, so the question named that and not the browser.
+- **Recycle bins, all apps:** two devices that each deleted something before they first synced could never merge again. Now the first bin has the same ID everywhere, and two bins become one.
+  The review also found groups that stayed different on two devices for good, after one had deleted a group the other had moved something into.
+- **Android:** Settings says when Chrome ignores other autofill services and opens the page of Chrome where that is changed.
+- **Windows, one program:** a second start, or a database opened in Explorer, uses the program that runs. **Keep running beside the clock** and **Start with Windows** are new and off by default.
+- **Windows, several entries:** Ctrl, Shift, Ctrl+A; then move, tags, favorites, delete and restore for all of them as one save and one undo step. Dragging takes all chosen entries.
+- **Dragging onto the recycle bin** deletes entries on Windows and Linux. On Windows, letting go on a heading of the list did what the line below it does, and the right button that ended a drag
+  could open a menu for something else. Both were in no release.
+- **Tested:** 775 tests on the Mac and the slow ones, 557 on Windows (365 of them with real windows), 55 on Linux, the Swift packages, the Android apps' unit tests and lint, and 306 tests
+  on an emulator. A script went through pairing, filling, a code, a generated password, saving a login, locking and unlocking with the extension. Two bins made by KeePassXC and by us were merged and read again by KeePassXC.
+- **Not tested:** the extension in Firefox and Chrome and with the Mac and Linux apps; "On" from a real Chrome on a phone; signing out and in on Windows with the icon. The setup program was not
+  built again, although its message about a running KeePassZero changed.
+
 ## 2026-12-28_123255_1798457575 A setup program for Windows, and updates
 
 Not in a release yet. Decision D46; [how it works](docs/WINDOWS.md#setup-program).

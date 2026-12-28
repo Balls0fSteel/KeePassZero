@@ -148,6 +148,8 @@ FunctionEnd
 
 ; Goes on once KeePassZero is closed. A running program cannot be opened for writing. An update
 ; cannot ask, so it waits some seconds: the app or a virus scanner may be about to let go.
+; The app can run without a window, with only its icon beside the clock. It is never ended by
+; force: a database may be open in it.
 !macro APP_CLOSED UN
 Function ${UN}AppClosed
   StrCpy $3 0
@@ -162,7 +164,7 @@ Function ${UN}AppClosed
         Sleep 500
         Goto again
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "KeePassZero is open. Close all of its windows, then choose Retry." /SD IDCANCEL IDRETRY again
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "KeePassZero is open. Close all of its windows, then choose Retry.$\r$\n$\r$\nIf its icon is still beside the clock, right-click the icon and choose Quit KeePassZero." /SD IDCANCEL IDRETRY again
       Abort "KeePassZero is open."
     ${EndIf}
     FileClose $2

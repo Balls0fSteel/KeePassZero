@@ -4,6 +4,7 @@ use super::{
     session::{DB_LIMIT, Opened},
     sync,
 };
+use kpz_ffi::desktop::batch::Batch;
 use kpz_ffi::desktop::redo::{Made, Redo, keep_beside_browser};
 pub use kpz_ffi::desktop::{FAILED, FIELDS, export_encrypted, recover};
 use kpz_ffi::desktop::{pending_path, same_fields, stage};
@@ -185,6 +186,8 @@ pub enum Change {
         id: String,
         on: bool,
     },
+    /// The same for all chosen entries.
+    Batch(Batch),
 }
 
 /// Set or clear the favorite tag, starting from the tags the entry has in `vault`. `false`
@@ -272,6 +275,7 @@ impl Change {
             Change::Remove { id, what } => {
                 Some(Rebase::redo(before, Redo::Edit(id.clone(), vec![what.clone()]))?)
             }
+            Change::Batch(batch) => batch.redo().map(|r| Rebase::redo(before, r)).transpose()?,
             _ => None,
         })
     }
@@ -290,6 +294,7 @@ impl Change {
             | Change::DuplicateEntry { .. }
             | Change::Undo
             | Change::Redo
+            | Change::Batch(_)
             | Change::Favorite { .. } => return None,
             // `commands` splits this one up before it gets here.
             Change::Settings(SettingsChange { settings, .. }) => Command::SetDatabaseSettings { settings },
@@ -600,6 +605,18 @@ impl Write {
                     reapply_favorite: Some((id, on)),
                     ..Default::default()
                 });
+                String::new()
+            }
+            Target::Structure(Change::Batch(batch)) => {
+                // One undo step for all of them, or no change at all.
+                rebase = Change::Batch(batch.clone()).rebase(&vault)?;
+                if !batch
+                    .apply(&vault, now)
+                    .map_err(|_| "Cannot apply this change. Nothing was changed.")?
+                {
+                    return Err("No changes to save.".into());
+                }
+                applied += 1;
                 String::new()
             }
             Target::Structure(change) => {
@@ -3340,6 +3357,217 @@ mod tests {
         // The root cannot move either.
         assert!(commit(&d, &state, Change::MoveGroup { id: root, to: beta }, at + 2,).is_err());
         assert!(fs::read(&path)? == bytes);
+        Ok(())
+    }
+
+    use kpz_ffi::desktop::batch::Act;
+
+    /// The open file, its new entries and the group beside them.
+    type Several = (Opened, Vec<String>, String);
+
+    /// `n` entries in the root of the test file and a group "Work", saved at `start`.
+    fn several(
+        d: &Scratch,
+        n: usize,
+        start: i64,
+    ) -> std::result::Result<Several, Box<dyn std::error::Error>> {
+        let path = d.0.join("test.kdbx");
+        fs::copy(fixture(FAST), &path)?;
+        let vault = open(&path, false)?.vault;
+        let root = vault.info()?.root_group_id;
+        let mut ids = Vec::new();
+        for _ in 0..n {
+            let group_id = root.clone();
+            let made = vault.apply(Command::AddEntry { group_id }, start)?;
+            ids.push(made.created_id.ok_or(FAILED)?);
+        }
+        let name = "Work".to_owned();
+        let made = vault.apply(
+            Command::AddGroup {
+                parent_id: root,
+                name,
+            },
+            start,
+        )?;
+        fs::write(&path, encrypt(&vault, false, false)?)?;
+        Ok((open(&path, false)?, ids, made.created_id.ok_or(FAILED)?))
+    }
+
+    fn all(ids: &[String], act: Act) -> Change {
+        let ids = ids.to_vec();
+        Change::Batch(Batch { ids, act })
+    }
+
+    /// Change the file as another program would.
+    fn elsewhere(d: &Scratch, base: &Opened, commands: Vec<Command>, at: i64) -> Test {
+        let remote = base.vault.edit_snapshot()?;
+        for command in commands {
+            remote.apply(command, at)?;
+        }
+        fs::write(d.0.join("test.kdbx"), encrypt(&remote, false, false)?)?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_action_on_several_entries_is_one_save_and_one_undo_step() -> Test {
+        let d = Scratch::new()?;
+        let start = 1_800_000_000;
+        let (base, ids, work) = several(&d, 3, start)?;
+        let saved = commit(&d, &base, all(&ids, Act::Move(work.clone())), start + 1)?;
+        d.count("previous-", d.copies("previous-").len().min(1));
+        let disk = open(&d.0.join("test.kdbx"), false)?.vault;
+        for id in &ids {
+            assert!(disk.entry(id.clone())?.group_id == work);
+        }
+        // One step back takes them all back, and there is no second one.
+        let back = commit(&d, &saved.opened, Change::Undo, start + 2)?;
+        let state = back.opened.vault.undo_state()?;
+        assert!(!state.can_undo && state.can_redo);
+        let disk = open(&d.0.join("test.kdbx"), false)?.vault;
+        for id in &ids {
+            assert!(disk.entry(id.clone())?.group_id != work);
+        }
+        // One that is not there: nothing is written.
+        let bytes = fs::read(d.0.join("test.kdbx"))?;
+        let mut wrong = ids.clone();
+        wrong.push("0123456789abcdef0123456789abcdef".into());
+        assert!(commit(&d, &back.opened, all(&wrong, Act::Favorite(true)), start + 3).is_err());
+        assert!(fs::read(d.0.join("test.kdbx"))? == bytes);
+        d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
+    fn tags_of_several_entries_join_what_changed_in_the_file() -> Test {
+        let d = Scratch::new()?;
+        let start = 1_800_000_000;
+        let (base, ids, _) = several(&d, 3, start)?;
+        let [changed, gone, same] = ids.as_slice() else {
+            return Err("ids".into());
+        };
+        let entry_id = changed.clone();
+        let tags = Some("theirs".to_owned());
+        let changes = vec![set("Password", "rotated", None), EntryEdit::SetTags { tags }];
+        let entry = gone.clone();
+        elsewhere(
+            &d,
+            &base,
+            vec![
+                Command::EditEntry { entry_id, changes },
+                Command::DeleteEntry {
+                    entry_id: entry.clone(),
+                },
+                Command::DeleteEntry { entry_id: entry },
+            ],
+            start + 5,
+        )?;
+        // At the same second as the other change, which must not make rivals of the two.
+        let saved = commit(&d, &base, all(&ids, Act::AddTags(vec!["mine".into()])), start + 5)?;
+        assert!(saved.merged && !saved.draft_kept);
+        let disk = open(&d.0.join("test.kdbx"), false)?.vault;
+        assert_eq!(disk.entry(changed.clone())?.tags, ["theirs", "mine"]);
+        // The first version and the one of the other program, which was not written over.
+        assert_eq!(disk.entry(changed.clone())?.history_count, 2);
+        assert!(disk.reveal(changed.clone(), "Password".into())? == b"rotated");
+        assert!(disk.entry(gone.clone()).is_err());
+        assert_eq!(disk.entry(same.clone())?.tags, ["mine"]);
+        d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_several_for_good_spares_the_one_changed_elsewhere() -> Test {
+        let d = Scratch::new()?;
+        let start = 1_800_000_000;
+        let (base, ids, work) = several(&d, 4, start)?;
+        let binned = commit(&d, &base, all(&ids, Act::Delete { for_good: false }), start + 1)?;
+        let [changed, restored, one, two] = ids.as_slice() else {
+            return Err("ids".into());
+        };
+        assert!(binned.opened.vault.entry(one.clone())?.in_recycle_bin);
+        elsewhere(
+            &d,
+            &binned.opened,
+            vec![
+                Command::EditEntry {
+                    entry_id: changed.clone(),
+                    changes: vec![set("Password", "rotated", None)],
+                },
+                Command::MoveEntry {
+                    entry_id: restored.clone(),
+                    to_group_id: work.clone(),
+                },
+            ],
+            start + 5,
+        )?;
+        let delete = all(&ids, Act::Delete { for_good: true });
+        let saved = commit(&d, &binned.opened, delete, start + 10)?;
+        assert!(saved.merged && saved.report.message() == Some(kpz_ffi::desktop::redo::SPARED));
+        let disk = open(&d.0.join("test.kdbx"), false)?.vault;
+        assert!(disk.reveal(changed.clone(), "Password".into())? == b"rotated");
+        assert!(disk.entry(restored.clone())?.group_id == work);
+        assert!(disk.entry(one.clone()).is_err() && disk.entry(two.clone()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn entries_moved_or_recycled_together_keep_what_changed_in_the_file() -> Test {
+        for recycle in [false, true] {
+            let d = Scratch::new()?;
+            let start = 1_800_000_000;
+            let (base, ids, work) = several(&d, 3, start)?;
+            let changed = ids.first().ok_or("ids")?.clone();
+            elsewhere(
+                &d,
+                &base,
+                vec![Command::EditEntry {
+                    entry_id: changed.clone(),
+                    changes: vec![set("Password", "rotated", None)],
+                }],
+                start + 5,
+            )?;
+            let act = if recycle {
+                Act::Delete { for_good: false }
+            } else {
+                Act::Move(work.clone())
+            };
+            let saved = commit(&d, &base, all(&ids, act), start + 10)?;
+            assert!(saved.merged && !saved.draft_kept);
+            let disk = open(&d.0.join("test.kdbx"), false)?.vault;
+            for id in &ids {
+                let entry = disk.entry(id.clone())?;
+                assert!(entry.in_recycle_bin == recycle && (recycle || entry.group_id == work));
+            }
+            assert!(disk.reveal(changed, "Password".into())? == b"rotated");
+            d.none("pending-");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_hardware_key_is_asked_once_for_several_entries() -> Test {
+        let d = Scratch::new()?;
+        let bus = Fake::one();
+        let mut state = make_keyed(&d, &bus)?;
+        let mut ids = Vec::new();
+        for at in 0..3 {
+            let snapshot = state.vault.edit_snapshot()?;
+            let saved = d.write(&state)?.commit_at(snapshot, 1_800_000_000 + at)?;
+            ids.push(saved.selected);
+            state = saved.opened;
+        }
+        let asked = |state: &Opened, change, at| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let calls = bus.calls();
+            let saved = commit(&d, state, change, at)?;
+            Ok((bus.calls() - calls, saved.opened))
+        };
+        let (one, state) = asked(
+            &state,
+            all(ids.get(..1).ok_or("ids")?, Act::Favorite(true)),
+            1_800_000_010,
+        )?;
+        let (three, _) = asked(&state, all(&ids, Act::Delete { for_good: false }), 1_800_000_011)?;
+        assert!(one > 0 && one == three, "{one} and {three}");
         Ok(())
     }
 

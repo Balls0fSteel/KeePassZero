@@ -57,11 +57,15 @@ use windows_sys::Win32::System::Pipes::{
     CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_WAIT,
 };
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 
 pub const MAX_CLIENTS: usize = 8;
+/// How long a request waits for a window that is saving or locking.
+const CLOSED_WAIT: Duration = Duration::from_secs(3);
+const CLOSED_POLL: Duration = Duration::from_millis(10);
 pub const MAX_OPEN_PROMPTS: usize = 4;
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The name shown when the browser that started the proxy cannot be found.
@@ -109,6 +113,8 @@ pub enum BrowserEvent {
     SaveNeeded { database: Arc<Vault>, gate: Arc<Gate> },
     /// The browser asked to lock the database: save unsaved changes, then lock.
     LockRequested { database: Arc<Vault>, gate: Arc<Gate> },
+    /// The user clicked the extension while no database was open: show the unlock window.
+    UnlockRequested,
 }
 
 /// The database a connection talks to and the gate of its window (see `browser_gate`).
@@ -118,9 +124,18 @@ pub struct Binding {
     pub gate: Arc<Gate>,
 }
 
-/// Which database a new connection talks to: the unlocked one used last, or `None` (the
-/// connection is closed at once).
-pub type VaultProvider = Arc<dyn Fn() -> Option<Binding> + Send + Sync>;
+/// Which database a connection talks to now.
+pub enum Current {
+    /// The unlocked one used last.
+    Open(Binding),
+    /// One is unlocked, but its window is saving, locking or closing: over in a moment.
+    Busy,
+    /// None is unlocked. Every request is answered with "Database not opened", and the next
+    /// request looks again.
+    Locked,
+}
+
+pub type VaultProvider = Arc<dyn Fn() -> Current + Send + Sync>;
 
 pub struct ServerConfig {
     /// `\\.\pipe\...`; use [`ServerConfig::for_current_user`] outside tests.
@@ -188,8 +203,6 @@ struct Shared {
     clients: Mutex<Vec<(u64, Pipe, Arc<Activity>)>>,
     /// (before the first request, after it): how long a client may send nothing.
     idle_limits: Mutex<(Duration, Duration)>,
-    /// The gate each served client is bound to.
-    bound: Mutex<Vec<(u64, Arc<Gate>)>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -201,7 +214,6 @@ impl Shared {
             open_prompts: AtomicUsize::new(0),
             clients: Mutex::new(Vec::new()),
             idle_limits: Mutex::new((IDLE_BEFORE_FIRST, IDLE_AFTER_FIRST)),
-            bound: Mutex::new(Vec::new()),
             threads: Mutex::new(Vec::new()),
         })
     }
@@ -211,6 +223,8 @@ impl Shared {
 struct Activity {
     idle_since: Mutex<Option<Instant>>,
     served: AtomicBool,
+    /// Held for a whole frame: a reply and [`tell`] come from two threads.
+    writing: Mutex<()>,
 }
 
 impl Activity {
@@ -218,6 +232,7 @@ impl Activity {
         Arc::new(Activity {
             idle_since: Mutex::new(Some(Instant::now())),
             served: AtomicBool::new(false),
+            writing: Mutex::new(()),
         })
     }
     fn set_idle(&self, idle: bool) {
@@ -249,6 +264,7 @@ impl PipeServer {
         let first = create_instance(&wname, &sd, true)?;
         let shared = Shared::new();
         let stop = Arc::new(Event::new()?);
+        let vault = config.vault.clone();
         let accept = {
             let shared = shared.clone();
             let stop = stop.clone();
@@ -257,13 +273,16 @@ impl PipeServer {
                 .spawn(move || accept_loop(&config, &expected, &wname, &sd, first, &shared, &stop))?
         };
         let watchdog = {
+            let vault = vault.clone();
             let shared = shared.clone();
             let stop = stop.clone();
+            let mut open = !matches!(vault(), Current::Locked);
             thread::Builder::new()
                 .name("kpz-browser-idle".into())
                 .spawn(move || {
                     while !stop.wait(IDLE_CHECK) && !shared.stopped.load(Ordering::SeqCst) {
                         drop_idle_clients(&shared);
+                        tell_changes(&shared, &vault, &mut open);
                     }
                 })?
         };
@@ -295,22 +314,6 @@ impl PipeServer {
         let handles: Vec<_> = lock(&self.shared.threads).drain(..).collect();
         for h in handles {
             let _ = h.join();
-        }
-    }
-
-    /// Disconnect every client bound to `gate` (its vault was replaced, locked or closed), so
-    /// the browser reconnects to whichever database answers next.
-    pub fn disconnect_gate(&self, gate: &Arc<Gate>) {
-        let ids: Vec<u64> = lock(&self.shared.bound)
-            .iter()
-            .filter(|(_, g)| Arc::ptr_eq(g, gate))
-            .map(|(id, _)| *id)
-            .collect();
-        for (id, pipe, _) in lock(&self.shared.clients).iter() {
-            if ids.contains(id) {
-                pipe.shutdown();
-                pipe.disconnect();
-            }
         }
     }
 
@@ -433,10 +436,9 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
     let handle = thread::Builder::new()
         .name("kpz-browser-client".into())
         .spawn(move || {
-            serve(&shared2, id, &client, &activity, pid, &vault, events, timeout);
+            serve(&shared2, &client, &activity, pid, &vault, events, timeout);
             client.shutdown();
             client.disconnect();
-            lock(&shared2.bound).retain(|(i, _)| *i != id);
             lock(&shared2.clients).retain(|(i, _, _)| *i != id);
         });
     let mut threads = lock(&shared.threads);
@@ -450,7 +452,6 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
 #[allow(clippy::too_many_arguments)]
 fn serve(
     shared: &Arc<Shared>,
-    id: u64,
     pipe: &Pipe,
     activity: &Activity,
     pid: u32,
@@ -458,24 +459,13 @@ fn serve(
     events: Sender<BrowserEvent>,
     timeout: Duration,
 ) {
-    let Some(Binding { vault, gate }) = vault() else {
-        return;
-    };
-    lock(&shared.bound).push((id, gate.clone()));
+    let provider = vault;
     let state = Arc::new(ConnState::default());
-    let host = Arc::new(PromptHost {
-        shared: shared.clone(),
-        state: state.clone(),
-        events,
-        vault: vault.clone(),
-        gate: gate.clone(),
-        pid,
-        asked_by: OnceLock::new(),
-        timeout,
-    });
-    let Ok(connection) = BrowserConnection::new(vault, host) else {
+    let asked_by = Arc::new(OnceLock::new());
+    let Ok(connection) = BrowserConnection::new(None, Arc::new(LockedHost(events.clone()))) else {
         return;
     };
+    let mut bound: Option<Arc<Gate>> = None;
     let mut reader = pipe.clone();
     let mut writer = pipe.clone();
     loop {
@@ -483,19 +473,77 @@ fn serve(
         let read = framing::read_message(&mut reader);
         activity.set_idle(false);
         let Ok(Some(request)) = read else { break };
-        // A closed gate (the window is saving, locking or closing, or its database was
-        // replaced) answers "Database not opened" and the request never reaches the vault.
-        let reply = match gate.enter() {
-            Some(_inside) => connection.handle(request),
-            None => NOT_OPENED.to_vec(),
+        let since = Instant::now();
+        let reply = loop {
+            // The database was locked or replaced by a save: go on with the one that is open
+            // now. The connection stays, because the extension needs several clicks to notice
+            // a lost one.
+            if bound.as_ref().is_none_or(|g| g.is_retired()) {
+                match provider() {
+                    Current::Open(Binding { vault, gate }) => {
+                        let host = Arc::new(PromptHost {
+                            shared: shared.clone(),
+                            state: state.clone(),
+                            events: events.clone(),
+                            vault: vault.clone(),
+                            gate: gate.clone(),
+                            pid,
+                            asked_by: asked_by.clone(),
+                            timeout,
+                        });
+                        connection.attach(Some(vault), host);
+                        bound = Some(gate);
+                    }
+                    Current::Busy => {}
+                    Current::Locked => {
+                        bound = None;
+                        connection.attach(None, Arc::new(LockedHost(events.clone())));
+                        break connection.handle(request);
+                    }
+                }
+            }
+            if let Some(_inside) = bound.as_ref().and_then(|gate| gate.enter()) {
+                break connection.handle(request);
+            }
+            if shared.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            // The window is saving, locking or closing, which is over in a moment. The request
+            // never reaches a vault whose gate is closed.
+            if since.elapsed() >= CLOSED_WAIT {
+                break NOT_OPENED.to_vec();
+            }
+            thread::sleep(CLOSED_POLL);
         };
         if state.dropped.load(Ordering::SeqCst) || shared.stopped.load(Ordering::SeqCst) {
             return;
         }
-        if framing::write_message(&mut writer, &reply).is_err() {
+        let sent = {
+            let _whole = lock(&activity.writing);
+            framing::write_message(&mut writer, &reply)
+        };
+        if sent.is_err() {
             return;
         }
         activity.served.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Tell the browsers when a database opened, or when none is open any more. `open`: whether one
+/// was at the last look. A save is no lock.
+fn tell_changes(shared: &Shared, vault: &VaultProvider, open: &mut bool) {
+    let now = !matches!(vault(), Current::Locked);
+    if std::mem::replace(open, now) == now {
+        return;
+    }
+    let served: Vec<_> = (lock(&shared.clients).iter())
+        .filter(|(_, _, activity)| activity.served.load(Ordering::SeqCst))
+        .map(|(_, pipe, activity)| (pipe.clone(), activity.clone()))
+        .collect();
+    for (mut pipe, activity) in served {
+        let _whole = lock(&activity.writing);
+        // One that is gone ends its own thread.
+        let _ = framing::write_message(&mut pipe, kpz_browser::state_message(now));
     }
 }
 
@@ -543,6 +591,32 @@ impl Drop for Slot<'_> {
     }
 }
 
+/// The `BrowserHost` of a connection without a database: there is nothing to allow.
+struct LockedHost(Sender<BrowserEvent>);
+
+impl BrowserHost for LockedHost {
+    fn approve_pairing(&self, _fingerprint: String) -> Result<Option<String>, BrowserHostError> {
+        Ok(None)
+    }
+
+    fn consent(
+        &self,
+        _kind: BrowserConsentKind,
+        _site: String,
+        _association: String,
+    ) -> Result<BrowserConsent, BrowserHostError> {
+        Ok(BrowserConsent::Deny)
+    }
+
+    fn save_needed(&self) {}
+
+    fn lock_requested(&self) {}
+
+    fn unlock_requested(&self) {
+        let _ = self.0.send(BrowserEvent::UnlockRequested);
+    }
+}
+
 /// The `BrowserHost` of one connection: turns the callbacks into [`BrowserEvent`]s.
 struct PromptHost {
     shared: Arc<Shared>,
@@ -553,7 +627,7 @@ struct PromptHost {
     /// The proxy's process id.
     pid: u32,
     /// Who started it, found when the first question is asked.
-    asked_by: OnceLock<String>,
+    asked_by: Arc<OnceLock<String>>,
     timeout: Duration,
 }
 
@@ -650,6 +724,9 @@ impl BrowserHost for PromptHost {
             gate: self.gate.clone(),
         });
     }
+
+    /// The database was locked a moment ago and its window knows.
+    fn unlock_requested(&self) {}
 }
 
 // ------------------------------------------------------------------ the pipe and its DACL
@@ -774,6 +851,15 @@ fn parent_name(pid: u32) -> Option<String> {
     let Some(image) = process_image(parent).filter(|_| started_before(parent, pid)) else {
         return Some(unverified(&file_name));
     };
+    // Chrome and Edge start the proxy through the system's command interpreter, so the program
+    // above that one is asked for. A name still needs that program's own signature.
+    let (image, file_name) = match command_interpreter().filter(|c| same_path(c, &image)) {
+        Some(_) => parent_of(parent)
+            .filter(|(above, _)| started_before(*above, parent))
+            .and_then(|(above, name)| Some((process_image(above)?, name)))
+            .unwrap_or((image, file_name)),
+        None => (image, file_name),
+    };
     if authenticode_valid(&image)
         && let Some(name) = version_name(&image)
     {
@@ -783,6 +869,15 @@ fn parent_name(pid: u32) -> Option<String> {
         .file_name()
         .map_or(file_name, |n| n.to_string_lossy().into_owned());
     Some(unverified(&name))
+}
+
+/// `cmd.exe` in the system folder, as the system names it (not the environment).
+fn command_interpreter() -> Option<PathBuf> {
+    let mut buf = [0u16; 260];
+    // SAFETY: `buf` holds the length passed.
+    let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    let folder = buf.get(..len).filter(|f| !f.is_empty())?;
+    Some(PathBuf::from(String::from_utf16_lossy(folder)).join("cmd.exe"))
 }
 
 /// The unverified form: a marker line and the claimed file name.
@@ -797,6 +892,14 @@ pub fn unverified(file_name: &str) -> String {
 
 /// The parent's process id and its executable's file name (from a process snapshot).
 fn parent_of(pid: u32) -> Option<(u32, String)> {
+    let entries = processes()?;
+    let parent = entries.iter().find(|e| e.0 == pid)?.1;
+    let name = entries.iter().find(|e| e.0 == parent)?.2.clone();
+    Some((parent, name))
+}
+
+/// Every process: its id, its parent's id and its executable's file name.
+fn processes() -> Option<Vec<(u32, u32, String)>> {
     // SAFETY: plain call; the snapshot is closed below.
     let snap: HANDLE = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
     if snap == INVALID_HANDLE_VALUE {
@@ -821,9 +924,7 @@ fn parent_of(pid: u32) -> Option<(u32, String)> {
     }
     // SAFETY: opened above.
     unsafe { CloseHandle(snap) };
-    let parent = entries.iter().find(|e| e.0 == pid)?.1;
-    let name = entries.iter().find(|e| e.0 == parent)?.2.clone();
-    Some((parent, name))
+    Some(entries)
 }
 
 /// The creation time of a process, in FILETIME ticks.
@@ -1004,8 +1105,11 @@ mod tests {
             pipe_name: name.clone(),
             proxy_path: proxy,
             vault: Arc::new(move || {
-                calls2.fetch_add(1, Ordering::SeqCst);
-                Some(Binding {
+                // By a connection: the server itself looks, too, to tell browsers of a lock.
+                if thread::current().name() == Some("kpz-browser-client") {
+                    calls2.fetch_add(1, Ordering::SeqCst);
+                }
+                Current::Open(Binding {
                     vault: vault.clone(),
                     gate: gate.clone(),
                 })
@@ -1160,7 +1264,7 @@ mod tests {
         let second = PipeServer::start(ServerConfig {
             pipe_name: name,
             proxy_path: me(),
-            vault: Arc::new(|| None),
+            vault: Arc::new(|| Current::Locked),
             events: tx,
             prompt_timeout: PROMPT_TIMEOUT,
         });
@@ -1174,7 +1278,7 @@ mod tests {
         let r = PipeServer::start(ServerConfig {
             pipe_name: pipe_name("noproxy"),
             proxy_path: PathBuf::from(r"C:\kpz-no-such-folder\keepasszero-proxy.exe"),
-            vault: Arc::new(|| None),
+            vault: Arc::new(|| Current::Locked),
             events: tx,
             prompt_timeout: PROMPT_TIMEOUT,
         });
@@ -1242,7 +1346,7 @@ mod tests {
             vault: fixture_vault(),
             gate: Gate::new(1),
             pid: 0,
-            asked_by: OnceLock::from(String::from("Test browser")),
+            asked_by: Arc::new(OnceLock::from(String::from("Test browser"))),
             timeout,
         })
     }
@@ -1376,25 +1480,119 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_gate_answers_not_opened_without_touching_the_vault() {
-        let (mut server, name, _calls, _rx) = start("gate", me());
-        let mut client = Pipe::connect(&name).unwrap();
-        framing::write_message(&mut client, b"not json").unwrap();
-        let first = framing::read_message(&mut client).unwrap().unwrap();
-        assert!(String::from_utf8(first).unwrap().contains("error"));
-        let gate = lock(&server.shared.bound)
-            .first()
-            .map(|(_, g)| g.clone())
-            .unwrap();
+    fn a_connection_outlives_a_save_and_a_lock() {
+        let open = Arc::new(Mutex::new(Some(Binding {
+            vault: fixture_vault(),
+            gate: Gate::new(1),
+        })));
+        let replace = |vault: Option<Arc<Vault>>| {
+            let new = vault.map(|vault| Binding {
+                vault,
+                gate: Gate::new(1),
+            });
+            let old = std::mem::replace(&mut *lock(&open), new);
+            if let Some(old) = old {
+                old.gate.retire();
+            }
+        };
+        let (events, rx) = mpsc::channel();
+        let name = pipe_name("outlives");
+        let now = open.clone();
+        let mut server = PipeServer::start(ServerConfig {
+            pipe_name: name.clone(),
+            proxy_path: me(),
+            vault: Arc::new(move || match lock(&now).clone() {
+                Some(b) if b.gate.is_open() => Current::Open(b),
+                Some(_) => Current::Busy,
+                None => Current::Locked,
+            }),
+            events,
+            prompt_timeout: Duration::from_millis(300),
+        })
+        .unwrap();
+        let mut client = super::super::browser_ui::fake::Client::connect(&name).unwrap();
+        client.key_exchange();
+        let hash = |client: &mut super::super::browser_ui::fake::Client| {
+            let (outer, inner) = client.call("get-databasehash", serde_json::json!({})).unwrap();
+            (outer["errorCode"].clone(), inner.is_some())
+        };
+        assert!(hash(&mut client).1);
+
+        // A window that is saving: the request waits, and the new vault answers it.
+        let gate = lock(&open).as_ref().unwrap().gate.clone();
         gate.pause();
-        framing::write_message(&mut client, b"{}").unwrap();
-        let second = framing::read_message(&mut client).unwrap().unwrap();
-        assert_eq!(second, NOT_OPENED);
-        // Retiring and disconnecting ends the client.
-        gate.retire();
-        server.disconnect_gate(&gate);
-        assert!(framing::read_message(&mut client).map_or(true, |m| m.is_none()));
+        thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                replace(Some(fixture_vault()));
+            });
+            let start = Instant::now();
+            assert!(hash(&mut client).1);
+            assert!(start.elapsed() >= Duration::from_millis(150));
+        });
+        // One that does not finish: refused, without touching the vault.
+        let gate = lock(&open).as_ref().unwrap().gate.clone();
+        gate.pause();
+        assert_eq!(client.raw(b"{}").unwrap(), NOT_OPENED);
+        gate.resume();
+        assert!(hash(&mut client).1);
+        // A browser that comes during a save waits like the others, and is not told "locked".
+        gate.pause();
+        thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(200));
+                replace(Some(fixture_vault()));
+            });
+            let mut late = super::super::browser_ui::fake::Client::connect(&name).unwrap();
+            late.key_exchange();
+            assert!(hash(&mut late).1);
+        });
+        // Locked, and open again, on one connection. The browser is told both times, and was not
+        // told of the saves.
+        assert!(client.told.is_empty());
+        replace(None);
+        let (code, answered) = hash(&mut client);
+        assert!(!answered && !code.is_null());
+        assert_eq!(client.hear(), br#"{"action":"database-locked"}"#);
+        replace(Some(fixture_vault()));
+        assert!(hash(&mut client).1);
+        assert_eq!(client.hear(), br#"{"action":"database-unlocked"}"#);
+        // Not one question to unlock but for the request that came while it was locked.
+        let asked = rx
+            .try_iter()
+            .filter(|e| matches!(e, BrowserEvent::UnlockRequested));
+        assert!(asked.count() <= 1);
         server.stop();
+    }
+
+    #[test]
+    fn a_browser_that_uses_the_command_interpreter_is_asked_about_itself() {
+        // As Chrome and Edge start the proxy: cmd.exe between the browser and the proxy.
+        let mut shell = std::process::Command::new(command_interpreter().unwrap())
+            .args(["/d", "/c", "cmd.exe /d /c pause"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let inner = loop {
+            let found = processes()
+                .unwrap()
+                .into_iter()
+                .find(|(_, parent, name)| *parent == shell.id() && name.eq_ignore_ascii_case("cmd.exe"));
+            if let Some((pid, ..)) = found {
+                break Some(pid);
+            }
+            if Instant::now() > deadline {
+                break None;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        let name = inner.and_then(parent_name);
+        drop(shell.stdin.take());
+        let _ = shell.wait();
+        let own = me().file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name, Some(unverified(&own)));
     }
 
     #[test]

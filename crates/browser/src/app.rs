@@ -62,6 +62,8 @@ pub struct Login {
     pub login: String,
     pub password: Zeroizing<String>,
     pub expired: bool,
+    /// The entry can give a one-time code. The code itself is only given on request.
+    pub has_code: bool,
 }
 
 /// A login to create or update. `uuid` is empty for a new entry.
@@ -112,8 +114,16 @@ pub trait BrowserApp {
     /// same level as [`BrowserApp::find_logins`]; `NotFound` otherwise.
     fn totp(&mut self, url: &str, uuid: &str) -> Result<Zeroizing<String>, AppError>;
 
+    /// The address stored in entry `uuid`, when it is one of a website: the site a code is asked
+    /// for when the request names none and the entry was not filled in this session.
+    fn entry_site(&self, uuid: &str) -> Option<String>;
+
     /// Lock the database now.
     fn lock(&mut self);
+
+    /// The user asked for a login in the browser while no database is open. The request is
+    /// refused whatever the app does; it can bring its unlock window forward.
+    fn unlock_requested(&mut self);
 }
 
 /// Prefix of the database custom-data key that holds one association (the convention an

@@ -168,14 +168,6 @@
                             Button(L("Install…")) { choose(browser) }
                         }
                     }
-                    if !NativeMessagingManifest.extensionIDsVerified {
-                        Label(
-                            L("The extension identifiers in the file are not verified yet. If the browser says the helper is forbidden, they are wrong."),
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                    }
                     installLine
                 }
             }

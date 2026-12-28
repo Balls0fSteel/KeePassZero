@@ -75,6 +75,10 @@ pub struct Settings {
     pub backups: u32,
     /// Whether the search box also looks in protected fields.
     pub search_hidden: bool,
+    /// Closing the last window hides it behind an icon beside the clock, and whether the user was
+    /// told so. The start with Windows is not here: the registry has it.
+    pub keep_running: bool,
+    pub keep_running_told: bool,
     /// D46: an installed copy may ask the website once a day for a newer version, and whether
     /// the user was asked for that.
     pub update_check: bool,
@@ -106,6 +110,8 @@ impl Default for Settings {
             table: false,
             backups: BACKUPS_DEFAULT,
             search_hidden: false,
+            keep_running: false,
+            keep_running_told: false,
             update_check: false,
             update_asked: false,
             update_last: 0,
@@ -449,6 +455,12 @@ impl Settings {
         if let Some(b) = map.get("search_protected_fields").and_then(Value::as_bool) {
             self.search_hidden = b;
         }
+        if let Some(b) = map.get("keep_running").and_then(Value::as_bool) {
+            self.keep_running = b;
+        }
+        if let Some(b) = map.get("keep_running_told").and_then(Value::as_bool) {
+            self.keep_running_told = b;
+        }
         if let Some(b) = map.get("update_check").and_then(Value::as_bool) {
             self.update_check = b;
         }
@@ -535,6 +547,8 @@ impl Settings {
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
         extra.insert("backups_to_keep".into(), self.backups.into());
         extra.insert("search_protected_fields".into(), self.search_hidden.into());
+        extra.insert("keep_running".into(), self.keep_running.into());
+        extra.insert("keep_running_told".into(), self.keep_running_told.into());
         extra.insert("update_check".into(), self.update_check.into());
         extra.insert("update_asked".into(), self.update_asked.into());
         extra.insert("update_last".into(), self.update_last.into());
@@ -584,7 +598,9 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 20] = [
+const KNOWN: [&str; 22] = [
+    "keep_running",
+    "keep_running_told",
     "update_check",
     "update_asked",
     "update_last",
@@ -914,11 +930,12 @@ pub use dialog::edit;
 #[cfg(all(windows, test))]
 pub(crate) use dialog::{PLACES, items};
 #[cfg(all(windows, test))]
-pub(crate) use dialog::{browser_item, update_item};
+pub(crate) use dialog::{browser_item, start_item, update_item};
 
 #[cfg(windows)]
 mod dialog {
     use super::{AtStart, Settings, parse_backups, parse_clipboard, parse_idle};
+    use crate::autostart::{self, State};
     use crate::form::{self, Answers, Item};
     use crate::update::{Way, way};
     use windows_sys::Win32::Foundation::HWND;
@@ -933,11 +950,13 @@ mod dialog {
     const HELLO: usize = 16;
     const RECENT: usize = 18;
     const AT_START: usize = 20;
-    const BROWSER: usize = 22;
-    const UPDATES: usize = 25;
+    const KEEP: usize = 22;
+    const START: usize = 24;
+    const BROWSER: usize = 27;
+    const UPDATES: usize = 30;
     #[cfg(test)]
-    pub const PLACES: [usize; 10] = [
-        IDLE, NEVER, MINIMIZE, CLEAR, BACKUPS, HIDDEN, HELLO, RECENT, AT_START, BROWSER,
+    pub const PLACES: [usize; 12] = [
+        IDLE, NEVER, MINIMIZE, CLEAR, BACKUPS, HIDDEN, HELLO, RECENT, AT_START, BROWSER, KEEP, START,
     ];
 
     /// The Browser support switch; in the Store edition a greyed-out line that says why.
@@ -967,6 +986,28 @@ mod dialog {
         }
     }
 
+    /// "Start with Windows", as the registry has it.
+    pub(crate) fn start_item(found: State) -> Item {
+        match found {
+            State::Store => Item::Unavailable(autostart::NOT_IN_STORE.into()),
+            State::Disabled => Item::Unavailable(autostart::TURNED_OFF.into()),
+            State::On | State::Off | State::Other => Item::Check {
+                label: "Start with Windows".into(),
+                initial: found == State::On,
+            },
+        }
+    }
+
+    /// The start with Windows shows only the icon, so it needs it: a click on either switch
+    /// moves the other one along.
+    pub(crate) fn follow(a: &Answers, clicked: usize) -> Option<(usize, bool)> {
+        match clicked {
+            START if a.check(START) => Some((KEEP, true)),
+            KEEP if !a.check(KEEP) => Some((START, false)),
+            _ => None,
+        }
+    }
+
     /// "At start": two choices, or a greyed-out line that says why one is missing.
     fn at_start_item(now: &Settings) -> Item {
         if now.can_reopen() {
@@ -988,7 +1029,7 @@ mod dialog {
     }
 
     /// The settings in cards, one for each heading. The places above count in this list.
-    pub fn items(now: &Settings, note: &str) -> Vec<Item> {
+    pub fn items(now: &Settings, start: State, note: &str) -> Vec<Item> {
         vec![
             Item::Heading("Locking"),
             Item::Number {
@@ -1038,6 +1079,20 @@ mod dialog {
             },
             Item::Hint("Their locations are kept in settings.json."),
             at_start_item(now),
+            Item::Heading("Beside the clock"),
+            Item::Check {
+                label: "Keep running beside the clock when the window is closed".into(),
+                initial: now.keep_running,
+            },
+            Item::Hint(
+                "The browser can go on filling. A database that is open stays open until it locks as usual.",
+            ),
+            start_item(start),
+            Item::Hint(if start == State::Other {
+                "Another copy of KeePassZero starts with Windows now. This one would take its place."
+            } else {
+                "Shows only the icon. Nothing is unlocked or asked."
+            }),
             Item::Heading("Browser"),
             browser_item(crate::edition::packaged(), now.browser_support),
             Item::Hint(
@@ -1065,8 +1120,9 @@ mod dialog {
     }
 
     /// The Settings form. `Some` is the new values (the recent list is kept
-    /// or cleared by the caller's rules); `None` on Cancel.
-    pub fn edit(owner: HWND, now: &Settings) -> Option<Settings> {
+    /// or cleared by the caller's rules) and what to do about the start with Windows; `None` on
+    /// Cancel.
+    pub fn edit(owner: HWND, now: &Settings) -> Option<(Settings, Option<bool>)> {
         let note = if super::origin() == super::Origin::Newer {
             "The settings file was written by a newer version. Changes apply to the open windows only \
              and are not saved."
@@ -1077,8 +1133,15 @@ mod dialog {
             "Settings apply to every open window. Windows locking, disconnecting or going to sleep \
              always locks every database."
         };
-        let items = items(now, note);
-        let answers = form::run(owner, "Settings", items, "Save", check)?;
+        let start = autostart::state();
+        let items = items(now, start, note);
+        let rules = form::Rules {
+            check,
+            confirm: |_, _| true,
+            shown: |_, _| true,
+            follow,
+        };
+        let answers = form::run_with(owner, "Settings", items, "Save", rules)?;
         let mut next = now.clone();
         next.idle_minutes = if answers.check(NEVER) {
             None
@@ -1092,6 +1155,8 @@ mod dialog {
         next.set_remember_recent(answers.check(RECENT));
         next.browser_support = !crate::edition::packaged() && answers.check(BROWSER);
         next.windows_hello = answers.check(HELLO);
+        next.keep_running = answers.check(KEEP);
+        let start = autostart::wanted(start, next.keep_running, answers.check(START));
         if way() == Way::Own {
             next.update_check = answers.check(UPDATES);
         }
@@ -1100,7 +1165,7 @@ mod dialog {
         } else {
             AtStart::Recent
         });
-        Some(next)
+        Some((next, start))
     }
 }
 
@@ -1137,6 +1202,7 @@ mod tests {
         assert!(s.lock_on_minimize && s.remember_recent && !s.browser_support);
         assert!(s.windows_hello);
         assert!(s.recent.is_empty());
+        assert!(!s.keep_running && !s.keep_running_told);
     }
 
     #[test]
@@ -1189,6 +1255,8 @@ mod tests {
         store.settings.lock_on_minimize = false;
         store.settings.browser_support = true;
         store.settings.windows_hello = false;
+        store.settings.keep_running = true;
+        store.settings.keep_running_told = true;
         store.settings.record_recent(&abs("a.kdbx"));
         store.save()?;
         let back = Store::load(path);
@@ -1442,7 +1510,7 @@ mod tests {
     #[test]
     fn each_place_of_the_form_holds_its_setting() {
         use crate::form::Item;
-        let items = super::items(&Settings::default(), "note");
+        let items = super::items(&Settings::default(), crate::autostart::State::Off, "note");
         for (n, place) in super::PLACES.iter().enumerate() {
             let found = items.get(*place);
             let fits = match n {

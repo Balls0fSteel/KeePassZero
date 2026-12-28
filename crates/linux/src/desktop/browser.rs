@@ -25,7 +25,7 @@ mod setup;
 /// How long a save or a lock waits for requests that are already inside. Open questions
 /// refuse themselves sooner.
 const QUIET: Duration = Duration::from_millis(1500);
-/// A browser sends several requests in a row, and a save ends its connection. So save once it
+/// A browser sends several requests in a row, and a save makes them wait. So save once it
 /// has been silent this long, or between two requests after the longer time.
 const SETTLE: Duration = Duration::from_secs(1);
 const SETTLE_LIMIT: Duration = Duration::from_secs(10);

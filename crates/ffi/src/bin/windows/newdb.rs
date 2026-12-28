@@ -378,6 +378,7 @@ pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
                 .is_ok_and(|r| accepts(form, new_question(&r.key, a.check(NEW_HW_CHECK))))
         },
         shown,
+        follow: |_, _| None,
     };
     let answers = form::run_with(owner, "New database", items, "Create", rules)?;
     let mut request = check_new(&new_fields(&answers)).ok()?;
@@ -462,6 +463,7 @@ pub fn ask_key(
             })
         },
         shown,
+        follow: |_, _| None,
     };
     let answers = form::run_with(owner, "Change master key", items, "Change", rules)?;
     let wish = wish_in(&answers);

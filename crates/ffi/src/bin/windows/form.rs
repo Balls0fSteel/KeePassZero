@@ -144,6 +144,8 @@ pub struct Rules {
     /// Whether an item applies, given what is chosen now. One that does not is hidden, also for
     /// Tab and screen readers; it keeps what was typed in it.
     pub shown: fn(&Answers, usize) -> bool,
+    /// Another switch that a click on the one at this item moves along, and to where.
+    pub follow: fn(&Answers, usize) -> Option<(usize, bool)>,
 }
 
 struct State {
@@ -435,7 +437,18 @@ fn changed(dialog: HWND, item: usize, notice: u32) {
                 update_strength(dialog, &s.items);
             }
             Some(Item::Combo { .. }) if notice == CBN_SELCHANGE => relayout(dialog, s),
-            Some(Item::Check { .. }) if notice == BN_CLICKED => relayout(dialog, s),
+            Some(Item::Check { .. }) if notice == BN_CLICKED => {
+                if let Some((other, on)) = (s.rules.follow)(&collect(dialog, &s.items), item)
+                    && matches!(s.items.get(other), Some(Item::Check { .. }))
+                {
+                    // SAFETY: a switch of this dialog.
+                    unsafe {
+                        let c = control(dialog, EDIT_BASE + other as u16);
+                        SendMessageW(c, BM_SETCHECK, usize::from(on), 0);
+                    }
+                }
+                relayout(dialog, s)
+            }
             _ => {}
         }
     });
@@ -1345,8 +1358,8 @@ fn build(title: &str, items: &[Item], ok: &str, cancel: &str) -> Template {
     })
 }
 
-/// Show the form. `check` runs on OK; an `Err` stays on screen as its message.
-/// `None` on Cancel.
+/// A form with no rules but `check`.
+#[cfg(test)]
 pub fn run(
     owner: HWND,
     title: &str,
@@ -1358,11 +1371,13 @@ pub fn run(
         check,
         confirm: |_, _| true,
         shown: |_, _| true,
+        follow: |_, _| None,
     };
     run_with(owner, title, items, ok, rules)
 }
 
-/// As `run`, with every rule of the form.
+/// Show the form. `check` of the rules runs on OK; an `Err` stays on screen as its message.
+/// `None` on Cancel.
 pub fn run_with(owner: HWND, title: &str, items: Vec<Item>, ok: &str, rules: Rules) -> Option<Answers> {
     let template = build(title, &items, ok, "Cancel");
     open(owner, &template, items, rules, None)
@@ -1376,6 +1391,7 @@ pub fn run_page(owner: HWND, title: &str, items: Vec<Item>, focus: Option<usize>
         check: |_| Ok(()),
         confirm: |_, _| true,
         shown: |_, _| true,
+        follow: |_, _| None,
     };
     open(owner, &template, items, rules, focus)?.pressed
 }

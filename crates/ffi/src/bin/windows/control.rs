@@ -95,8 +95,19 @@ impl Control {
     pub fn first(self) {
         self.message(LB_SETCURSEL, 0, 0);
     }
+    /// The chosen line. `usize::MAX` without one, and when several are chosen: what is done with
+    /// one entry then finds none.
     pub fn index(self) -> usize {
-        self.message(LB_GETCURSEL, 0, 0) as usize
+        match self.message(LB_GETSELCOUNT, 0, 0) {
+            // A list of single choice.
+            -1 => self.message(LB_GETCURSEL, 0, 0) as usize,
+            1 => {
+                let mut line = -1i32;
+                self.message(LB_GETSELITEMS, 1, (&raw mut line) as isize);
+                line as usize
+            }
+            _ => usize::MAX,
+        }
     }
     /// Draw it again soon.
     pub fn redraw(self) {

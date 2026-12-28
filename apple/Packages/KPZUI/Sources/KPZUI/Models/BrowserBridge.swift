@@ -166,6 +166,8 @@
         @ObservationIgnored private var server: BrowserSocketServer?
         @ObservationIgnored private var tickets: [UUID: PromptTicket] = [:]
         @ObservationIgnored private var activeSessionID: UUID?
+        /// Whether the browsers were last told that a database is open.
+        @ObservationIgnored private var announced = false
         /// A socket path for tests (instead of the app group's).
         @ObservationIgnored var socketPathOverride: String?
         /// Replaces the peer check (tests: the test process is not the bundled proxy).
@@ -223,11 +225,29 @@
                 try server.start()
                 self.server = server
                 status = .listening
+                announced = targetSession() != nil
+                watchTarget(for: server)
             } catch BrowserSocketError.pathTooLong {
                 status = .unavailable(.pathTooLong)
             } catch {
                 status = .unavailable(.listenFailed)
             }
+        }
+
+        /// Tells the browsers when a database opened, or when none is open any more, so that a page
+        /// loaded while everything was locked goes on without being loaded again.
+        private func watchTarget(for watched: BrowserSocketServer) {
+            guard server === watched else { return }
+            let open = withObservationTracking {
+                targetSession() != nil
+            } onChange: { [weak self, weak watched] in
+                Task { @MainActor in
+                    if let watched { self?.watchTarget(for: watched) }
+                }
+            }
+            guard open != announced else { return }
+            announced = open
+            watched.announce(Self.stateMessage(open: open))
         }
 
         /// Closes the socket and refuses every waiting question (quit, setting turned off).
@@ -243,30 +263,35 @@
         /// The socket's path while listening (tests).
         var socketPath: String? { server?.path }
 
-        /// Runs on the accepting thread for each client: the vault of the target database
-        /// is bound to a new `BrowserConnection`. Nil (connection closed) when no database
-        /// is unlocked.
+        /// Runs on the accepting thread for each client. The connection finds its database
+        /// with each request, so it outlives a lock and works again after the next unlock.
         private func makeHandler(process: BrowserPeer.AskingProcess) -> BrowserFrameHandler? {
+            guard let channel = BrowserChannel(bridge: self, process: process) else { return nil }
+            return { channel.handle($0) }
+        }
+
+        /// The database that answers now.
+        fileprivate func binding() -> BrowserBinding? {
             guard let session = targetSession(), let vault = session.browserVault,
                 let gate = session.editor?.browserGate
             else { return nil }
-            let client = BrowserClient(process: process.name, processDetail: process.detail, gate: gate)
-            let host = BridgeHost(bridge: self, sessionID: session.id, client: client)
-            guard let connection = try? BrowserConnection(vault: vault, host: host) else { return nil }
-            return { request in
-                // A lock, tab close or quit is saving: nothing may reach the vault now (an
-                // edit after the last save decision would be dropped). Same answer as a
-                // locked database.
-                guard !client.dropped, gate.enter() else { return Self.lockedReply }
-                defer { gate.leave() }
-                let reply = Data(connection.handle(request: request))
-                return client.dropped ? nil : reply
-            }
+            return BrowserBinding(sessionID: session.id, vault: vault, gate: gate)
+        }
+
+        /// The user clicked the extension while nothing is unlocked.
+        fileprivate func unlockRequested() {
+            guard server != nil, targetSession() == nil else { return }
+            onNeedsAttention?()
         }
 
         /// The protocol's "Database not opened" error, as a plain reply.
         nonisolated static let lockedReply = Data(
             #"{"action":"","error":"Database not opened","errorCode":1}"#.utf8)
+
+        /// What browsers are told without asking, as `kpz_browser::state_message`.
+        nonisolated static func stateMessage(open: Bool) -> Data {
+            Data(#"{"action":"database-\#(open ? "unlocked" : "locked")"}"#.utf8)
+        }
 
         // MARK: Target database
 
@@ -417,6 +442,76 @@
         }
     }
 
+    /// An unlocked database as a connection sees it.
+    private struct BrowserBinding: Sendable {
+        let sessionID: UUID
+        let vault: Vault
+        let gate: BrowserGate
+    }
+
+    /// One browser connection: which database it talks to, and its protocol state. Used by
+    /// the connection's own thread only, one request after the other.
+    private final class BrowserChannel: @unchecked Sendable {
+        private weak var bridge: BrowserBridge?
+        private let process: BrowserPeer.AskingProcess
+        private let connection: BrowserConnection
+        /// The database that answered last, with the client its questions are counted under.
+        private var bound: BrowserClient?
+
+        init?(bridge: BrowserBridge, process: BrowserPeer.AskingProcess) {
+            guard let made = try? BrowserConnection(vault: nil, host: LockedHost(bridge: bridge))
+            else { return nil }
+            self.bridge = bridge
+            self.process = process
+            connection = made
+        }
+
+        func handle(_ request: Data) -> Data? {
+            guard let bridge else { return nil }
+            if bound?.gate.open != true { bind(bridge) }
+            guard let client = bound else { return Data(connection.handle(request: request)) }
+            // A lock, tab close or quit is saving: nothing may reach the vault now (an
+            // edit after the last save decision would be dropped). Same answer as a
+            // locked database.
+            guard !client.dropped, client.gate.enter() else { return BrowserBridge.lockedReply }
+            defer { client.gate.leave() }
+            let reply = Data(connection.handle(request: request))
+            return client.dropped ? nil : reply
+        }
+
+        /// The database this connection had is closed: take the one that is open now.
+        private func bind(_ bridge: BrowserBridge) {
+            guard let new = onMainThread({ bridge.binding() }) else {
+                guard bound != nil else { return }
+                bound = nil
+                connection.attach(vault: nil, host: LockedHost(bridge: bridge))
+                return
+            }
+            guard new.gate !== bound?.gate else { return }
+            let client = BrowserClient(process: process.name, processDetail: process.detail, gate: new.gate)
+            connection.attach(
+                vault: new.vault, host: BridgeHost(bridge: bridge, sessionID: new.sessionID, client: client))
+            bound = client
+        }
+    }
+
+    /// The host of a connection while no database is unlocked: there is nothing to allow.
+    private final class LockedHost: BrowserHost, @unchecked Sendable {
+        private weak var bridge: BrowserBridge?
+
+        init(bridge: BrowserBridge) { self.bridge = bridge }
+
+        func approvePairing(fingerprint _: String) throws -> String? { nil }
+        func consent(kind _: BrowserConsentKind, site _: String, association _: String) throws
+            -> BrowserConsent
+        { .deny }
+        func saveNeeded() {}
+        func lockRequested() {}
+        func unlockRequested() {
+            Task { @MainActor [weak bridge] in bridge?.unlockRequested() }
+        }
+    }
+
     /// The `BrowserHost` of one connection. Methods run on that connection's thread.
     private final class BridgeHost: BrowserHost, @unchecked Sendable {
         private weak var bridge: BrowserBridge?
@@ -464,6 +559,10 @@
         func lockRequested() {
             let id = sessionID
             Task { @MainActor [weak bridge] in bridge?.lockRequested(id) }
+        }
+
+        func unlockRequested() {
+            Task { @MainActor [weak bridge] in bridge?.unlockRequested() }
         }
     }
 

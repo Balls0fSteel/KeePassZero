@@ -13,6 +13,8 @@ use windows_sys::Win32::{
 pub struct Menus {
     pub main: HMENU,
     pub entry: HMENU,
+    /// For several chosen entries.
+    pub many: HMENU,
     pub group: HMENU,
     pub sort: HMENU,
     /// What the items point at while their menu lives.
@@ -314,6 +316,17 @@ pub fn give_way() {
     }
 }
 
+/// Run a menu that is not one of [`Menus`] (the one of the icon beside the clock) by the same
+/// rule: a lock does not wait for it.
+pub fn giving_way<R>(run: impl FnOnce() -> R) -> R {
+    modal::touch();
+    OPEN_NOW.set(true);
+    let done = run();
+    OPEN_NOW.set(false);
+    modal::touch();
+    done
+}
+
 impl Menus {
     pub fn new() -> Self {
         let mut all: Vec<(HMENU, Box<Item>)> = Vec::new();
@@ -381,6 +394,14 @@ impl Menus {
                 (0, ""),
                 (DELETE_ENTRY, "&Delete\tDel"),
             ]),
+            many: build(&[
+                (MOVE_ENTRY, "&Move to…"),
+                (ADD_TAG, "Add &tag…"),
+                (REMOVE_TAG, "&Remove tag…"),
+                (FAVORITE, "Add to &favorites"),
+                (0, ""),
+                (DELETE_ENTRY, "&Delete\tDel"),
+            ]),
             group: build(&[
                 (NEW_GROUP, "&New group…"),
                 (RENAME_GROUP, "&Rename…\tF2"),
@@ -415,8 +436,8 @@ impl Menus {
         }
     }
 
-    pub fn all(&self) -> [HMENU; 4] {
-        [self.main, self.entry, self.group, self.sort]
+    pub fn all(&self) -> [HMENU; 5] {
+        [self.main, self.entry, self.many, self.group, self.sort]
     }
 
     /// Whether the command can be chosen, in every menu that has it.

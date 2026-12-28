@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Tests the setup program and an update from end to end on this PC (D46): install, look for an
-  update, download, install it, busy files, uninstall.
+  update, download, install it, busy files, one program, uninstall.
 
 .DESCRIPTION
   Uses the client and the relay that package.ps1 built and an updater of its own with the test
@@ -32,6 +32,7 @@ $folder = if ($AllUsers) { "$env:ProgramFiles\KeePassZero" } else { "$env:LOCALA
 $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\KeePassZero'
 $programs = [Environment]::GetFolderPath($(if ($AllUsers) { 'CommonPrograms' } else { 'Programs' }))
 $data = "$env:LOCALAPPDATA\KeePassZero"
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Assert([bool]$Good, [string]$What) {
     if (-not $Good) { throw "FAILED: $What" }
@@ -43,6 +44,7 @@ function Wait-For([scriptblock]$Test, [int]$Seconds = 30) {
     [bool](& $Test)
 }
 function Installed { (Get-ItemProperty "$hive\$key" -ErrorAction SilentlyContinue).DisplayVersion }
+function Starts { (Get-ItemProperty $run -ErrorAction SilentlyContinue).KeePassZero }
 function Running { @(Get-Process KeePassZero -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$folder\KeePassZero.exe" }) }
 function Stop-App { Running | Stop-Process -Force; Wait-For { (Running).Count -eq 0 } | Out-Null }
 function Hash([string]$Path) { (Get-FileHash $Path).Hash }
@@ -55,6 +57,7 @@ function Updater([string[]]$Arguments) {
 }
 
 foreach ($h in 'HKCU:', 'HKLM:') { if (Test-Path "$h\$key") { throw 'KeePassZero is installed here: this test would replace it' } }
+if (Starts) { throw 'KeePassZero starts with Windows here: this test would remove that' }
 if (Test-Path $folder) { throw "$folder is there already" }
 foreach ($f in $app, $proxy) { if (-not (Test-Path $f)) { throw "$f is missing: run package.ps1 first" } }
 (Get-Content -Raw (Join-Path $root 'Cargo.toml')) -match '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"' | Out-Null
@@ -191,9 +194,22 @@ while ($true) {
         Assert (Wait-For { (Running).Count -eq 1 -and (Running)[0].Id -ne $first.Id }) 'and comes back'
         Assert (Wait-For { (Get-Content -Raw $settings) -match '"update_installing": null' }) 'and knows how the update went'
         Stop-App
+
+        # --- one program, also without a window
+        $first = Start-Process "$folder\KeePassZero.exe" -ArgumentList '--background' -PassThru
+        Assert (Wait-For { (Get-Content -Raw $settings) -match '"keep_running": true' }) 'it starts with only the icon'
+        Start-Sleep 2
+        Assert (-not $first.HasExited -and [KpzTest]::Find($first.Id, 'KeePassZero') -eq [IntPtr]::Zero) 'and shows no window'
+        Assert ((Setup $old) -ne 0 -and -not $first.HasExited) 'a setup gives up then, too, and does not end it'
+        $second = Start-Process "$folder\KeePassZero.exe" -PassThru
+        Assert ($second.WaitForExit(10000)) 'a second start ends'
+        Assert (Wait-For { [KpzTest]::Find($first.Id, 'KeePassZero') -ne [IntPtr]::Zero }) 'and the first one shows its window'
+        Assert ((Running).Count -eq 1) 'one program runs'
+        Stop-App
     } else { Write-Host 'SKIPPED: no desktop here for the menu of the app' }
 
     # --- gone again
+    Set-ItemProperty $run KeePassZero "`"$folder\KeePassZero.exe`" --background"
     Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
     Assert (Wait-For { -not (Test-Path "$hive\$key") }) 'the uninstaller ends'
     Assert (Wait-For { -not (Test-Path "$folder\uninstall.exe") }) 'and takes itself away'
@@ -202,16 +218,21 @@ while ($true) {
     Assert (-not (Test-Path "$folder\KeePassZero.exe") -and -not (Test-Path "$folder\keepasszero-proxy.exe")) 'the programs are gone'
     Assert (-not (Test-Path "$data\update")) 'the downloads are gone'
     Assert (Test-Path $marker) 'the backups stay'
+    Assert (-not (Starts)) 'the start with Windows is gone'
     Assert ((@(Get-ChildItem $folder -ErrorAction SilentlyContinue).Name -join ' ') -eq 'keepasszero-proxy.exe.old0') 'only the helper that still runs is left'
     $busy | Stop-Process -Force; $busy.WaitForExit(); $busy = $null
     Assert ((Setup $old) -eq 0 -and -not (Test-Path "$folder\*.old*")) 'the next setup clears it away'
+    $elsewhere = '"C:\Elsewhere\KeePassZero.exe" --background'
+    Set-ItemProperty $run KeePassZero $elsewhere
     Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
     Assert (Wait-For { -not (Test-Path $folder) }) 'without anything in use the folder goes, too'
     Assert (Test-Path $marker) 'and the backups still stay'
+    Assert ((Starts) -eq $elsewhere) 'and so does the start of a copy in another place'
     Write-Host 'PASSED'
 } finally {
     foreach ($p in $busy, $server) { if ($p -and -not $p.HasExited) { $p | Stop-Process -Force } }
     Stop-App
+    Remove-ItemProperty $run KeePassZero -ErrorAction SilentlyContinue
     if (Test-Path "$folder\uninstall.exe") { Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait; Wait-For { -not (Test-Path "$hive\$key") } | Out-Null }
     if (Test-Path $kept) { Copy-Item $kept $settings -Force }
     Remove-Item $marker, "$data\update\update.txt", "$data\update\keepasszero-setup-*" -ErrorAction SilentlyContinue

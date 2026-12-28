@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-28_152910_1798468150
+Updated: 2026-12-28_173111_1798475471
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -58,6 +58,10 @@ the App Store privacy answers.
 **New look of the Windows, Linux and terminal apps** is on `main` and in no release yet ([record](docs/work/done/desktop-look.md)). It needs a look on real
 hardware before the next beta: the [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#settings-recent-files-and-several-windows) for two displays, menus, icons and the table, and the
 Linux app on a real desktop, above all locking when minimized.
+
+**Browser, recycle bins and Windows** are on `main` and in no release yet: codes and passwords through the real extension (D47), two recycle bins become one (D48),
+one Windows program with an icon beside the clock (D49), several entries at once on Windows. Open: the new [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#one-program-and-the-icon-beside-the-clock),
+the Mac app and Firefox with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
 
 **Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
 ([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
@@ -115,16 +119,13 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Delete them after use and keep release archives in folders ending in `.noindex`.
 - Linux Clippy with the Windows UI enabled reports unused Win32-only helpers. Lint each native UI on its target.
-- Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file
-  confirmed in the extension (M6; the app asks since M4). Model parse and serialize still
-  recurse, bounded by the 128-level group limit; a tree built by hand can still overflow
-  on drop.
+- Open security items from the M2 and M3 reviews (details there): KDF cost of a hostile file confirmed in the extension (M6; the app
+  asks since M4). Model parse and serialize still recurse, bounded by the 128-level group limit; a tree built by hand can still overflow on drop.
 - Hardware keys: where the response enters the composite key is a belief until checked
   against a KeePassXC YubiKey database (docs/work/m7-hwkey.md).
-- Browser: 12 protocol details are guesses until checked against the real extension
-  (docs/work/m8-browser.md). `crypto_box` 0.9 adds a second `cipher` generation.
-- Merging stops for conflicting recycle bins, unsupported attachment references or
-  extensions that cannot be preserved. Keep both files for manual resolution. Equal
+- Browser: `crypto_box` 0.9 adds a second `cipher` generation. The extension was run in Edge only.
+- Merging stops for unsupported attachment references, extensions that cannot be preserved and a few cases of
+  recycle bins that contradict each other (D48). Keep both files for manual resolution. Equal
   modification times favor the merge destination (disk on Windows).
 - The gzip encoder's internal window is not wiped after a save (`flate2` keeps it).
 - A group deleted in another app comes back after a merge if that app does not record
@@ -133,12 +134,10 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - On the Mac, iPhone and Android two devices that change different fields of one entry: the newer entry wins whole, the other is in its
   history ([backlog](docs/BACKLOG.md#after-10)).
 - Two copies that change one entry in the same second produce two versions with one time after a merge.
-- Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra
-  URLs, browser-extension data, the favorites tag (before M5/M6/M8), and the hardware-key
-  challenge-response (before M7). One-time codes and references are verified.
-- A cancelled Argon2 run finishes in the background before its key copy is wiped
-  (documented limit). A search in the core cannot be cancelled (a lock makes the vault
-  refuse further reads).
+- Conventions in [docs/KDBX.md](docs/KDBX.md) not yet checked in desktop apps: passkeys, extra URLs, browser-extension data, the favorites tag
+  (before M5/M6/M8), and the hardware-key challenge-response (before M7). One-time codes and references are verified.
+- A cancelled Argon2 run finishes in the background before its key copy is wiped (documented limit). A search in the core cannot be
+  cancelled (a lock makes the vault refuse further reads).
 - M6 gaps: no password saving from AutoFill on the Mac (no macOS API); the extension's
   bookmarks need one open of each database in a signed build; a passkey whose sheet
   closes mid-save stays in the file without the site knowing.
@@ -147,4 +146,4 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
 
-Ideas are in [docs/BACKLOG.md](docs/BACKLOG.md), with a [gap review](docs/BACKLOG.md#gap-review-of-2026-12-28-read-from-the-code-nothing-run): browser codes and two recycle bins first.
+Ideas are in [docs/BACKLOG.md](docs/BACKLOG.md), with a [gap review](docs/BACKLOG.md#gap-review-of-2026-12-28-read-from-the-code-nothing-run).

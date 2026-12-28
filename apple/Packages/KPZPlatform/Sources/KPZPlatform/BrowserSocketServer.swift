@@ -60,9 +60,12 @@
             var requested = false
             var busy = false
             var lastActivity = Date()
+            /// Held for a whole frame: replies and `announce` come from different threads.
+            let writing = NSLock()
         }
         private var clients: [Int32: ClientState] = [:]
         private var acceptThread: Thread?
+        private let announcements = DispatchQueue(label: "KeePassZero.browser.announce", qos: .utility)
 
         /// - Parameters:
         ///   - path: the socket's path (a file name in the app-group container).
@@ -191,6 +194,25 @@
             unlink(path)
         }
 
+        /// Sends a frame nobody asked for to every client that has sent a request, from a
+        /// background queue. A client that is gone is skipped.
+        public func announce(_ body: Data) {
+            guard body.count <= Self.maxFrame else { return }
+            announcements.async { [weak self] in
+                guard let self else { return }
+                self.lock.lock()
+                // Copies of the descriptors: a client that leaves meanwhile closes only its own.
+                let open = self.clients.filter { $0.value.requested }.map { (dup($0.key), $0.value.writing) }
+                self.lock.unlock()
+                for (fd, writing) in open where fd >= 0 {
+                    writing.lock()
+                    _ = Self.writeFrame(fd, body)
+                    writing.unlock()
+                    close(fd)
+                }
+            }
+        }
+
         // MARK: Threads
 
         /// True when something accepts connections on `path`.
@@ -298,9 +320,19 @@
                 update(fd) { $0.requested = true; $0.busy = true }
                 let reply = handler(request)
                 update(fd) { $0.busy = false; $0.lastActivity = Date() }
-                guard let reply, reply.count <= Self.maxFrame, Self.writeFrame(fd, reply)
-                else { return }
+                guard let reply, reply.count <= Self.maxFrame, let writing = writingLock(fd) else { return }
+                writing.lock()
+                let sent = Self.writeFrame(fd, reply)
+                writing.unlock()
+                guard sent else { return }
             }
+        }
+
+        /// Nil when the client was evicted.
+        private func writingLock(_ fd: Int32) -> NSLock? {
+            lock.lock()
+            defer { lock.unlock() }
+            return clients[fd]?.writing
         }
 
         private func clientRequested(_ fd: Int32) -> Bool {

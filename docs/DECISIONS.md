@@ -709,3 +709,60 @@ to trust than it saves).
 
 **Known limits:** whoever controls the website can hide a new version by leaving the old list there. The setup program is not code-signed, so SmartScreen
 warns at the first download. Losing the key means that installed copies can no longer be updated by themselves.
+
+## D47 · Browser codes name the page the login went to, and a click shows the unlock window
+
+Changes the "needs the page's `url`" rule of the security review (m8-browser.md) after a check with the real extension. For all desktop apps.
+
+The extension asks for a one-time code with the entry's ID and nothing else, so the rule meant that no code was ever filled.
+
+- **The site in the question** is that of the page the login was last given to on this connection. An entry that was not given to a page yet is asked for
+  with the website stored in it, and one without a website gets no code. A request that does name a page is held to it. The entry must match the site, as before.
+- **A login says that it has a code** (`"totp": "1"`), because the extension offers none otherwise. The code is not sent along: it stays a question of its own.
+- **A locked database and a click.** While nothing is unlocked the app answers "Database not opened" instead of closing the connection. When the user clicked
+  the extension, the apps for Windows and Mac bring their window forward to unlock. Loading a page never does. The browser gets nothing by it:
+  the next click asks again, with the usual questions. The Linux app does not listen while everything is locked, so it cannot know.
+- **A connection outlives saves and locks** and goes on with the database that is open at the next request. Closing it, as before, left the extension
+  without an answer for many clicks. Nothing carries over: every use checks the pairing against the open database, and questions are asked anew.
+- **The browser is told when a database opens or closes** (`database-unlocked`, `database-locked`; Windows and Mac). Otherwise a page that was loaded while
+  everything was locked stays dead after the unlock. The message names nothing, and a browser can find out the same by asking.
+- **A pairing name that is taken gets a number.** The pairings travel with the database and every PC proposes the name of its browser. The older one is never replaced.
+
+**Why not:** sending the code with the login (one question less, but then every fill hands out both factors); sending the site as the extension's word for it
+(it has no field for that).
+
+## D48 · Two recycle bins become one
+
+Replaces the rule that a merge of two files with different recycle bins is refused. For all apps, as the merge is in `kpz-core`.
+
+A new database has no bin, and the first deletion made one with a random ID. So two devices that both deleted something before they first synced had files that
+could never be merged again.
+
+- **The first bin has the same ID everywhere:** the first 16 bytes of SHA-256 over a fixed label and the ID of the root group. It is an identifier, not a secret.
+  If that ID is taken, or was deleted once, the bin gets a random one as before.
+- **Two different bins become one.** The one that was made the bin last wins, on a tie the one with the smaller ID, so every device chooses the same. The other becomes a
+  plain group inside it. What was deleted on either side stays deleted.
+- **Still refused, changing nothing:** when an ordinary group of one file is the bin of the other and something the user did not delete would vanish in it, when an ID does not
+  name exactly one group, or when the bin of one file is the root of the other.
+- **A group deleted for good here comes back** when the other device had moved something into it that still exists here. Before, the two devices stayed different for good.
+  Nothing is lost by it, and the user can delete the group again.
+
+**Why not:** making the bin with the database (other apps show an empty bin then, and files that exist already are not helped); keeping two bins (the format has room
+for one); emptying the losing bin (deleted is not gone until the user says so).
+
+**Known limits:** two devices that move two groups into each other each keep their own nesting. How KeePassXC itself merges two bins was not checked.
+
+## D49 · Windows: one program, and an icon beside the clock when the user wants it
+
+- **One program** for one program file in one logon session. A second start hands over what a double click can ask for, a path or nothing, by a window message, and ends.
+  The receiver checks the path like its own argument. A copy in another folder and one that runs as administrator stay programs of their own.
+  If the first one does not answer, the second start runs by itself: opening a database must not depend on a program that hangs.
+- **The icon is off by default,** and then closing the last window ends the program, as before. With it, closing the last window only hides it. That is what lets the browser fill
+  without a window in the way. It makes nothing last longer: the idle time, the Windows lock and sleep lock a hidden database as a shown one.
+  Unsaved work is never hidden: a changed form becomes a draft and the database locks.
+- **Start with Windows** is off by default, too. It writes one value for the user (`HKCU\...\Run`) and shows only the icon. It opens and asks nothing. The registry is
+  the truth, so that a switch turned off in Windows stays off.
+- **The icon says "locked" or "unlocked" and nothing else:** no name of a database, as others can see the screen.
+
+**Why not:** the icon always on (a password manager that goes on after its window was closed must be the user's choice); a named pipe for the second start (a second way in to
+guard, for a message Windows can carry); a scheduled task or a service for the start (more rights than needed).

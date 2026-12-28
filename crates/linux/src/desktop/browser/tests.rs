@@ -354,10 +354,10 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
             && !ui.busy.get()
     });
     assert!(read(&s.db)?.vault.browser_associations() == Ok(vec![NAME.to_owned()]));
-    drop(client);
 
-    // Denied, and closing the window counts as a refusal too.
-    let (client, reply) = during(connect()?, fill(url), &|| press("Deny"))?;
+    // The save replaced the vault, and the same connection goes on with the new one. Denied,
+    // and closing the window counts as a refusal too.
+    let (client, reply) = during(client, fill(url), &|| press("Deny"))?;
     assert!(code(reply.as_ref()) == Some(15));
     let (client, reply) = during(client, fill(url), &|| {
         ui.close_dialog(&dialog()?);

@@ -29,4 +29,4 @@ pub use app::{
     AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin,
     association_custom_data_key, decode_association_value, encode_association_value,
 };
-pub use session::{ErrorCode, PROTOCOL_VERSION, Session};
+pub use session::{ErrorCode, PROTOCOL_VERSION, Session, state_message};

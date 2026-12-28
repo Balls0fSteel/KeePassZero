@@ -81,8 +81,19 @@ your databases are stored, so you can switch it off in Settings.
 **Several windows.** Menu > **New window** (Ctrl+Shift+N) opens another window. Each window
 holds one database and has its own lock, edits and idle timer. **Open database…** while one is
 open uses a new window too. Opening a database that
-another window already has brings that window forward. Closing the last window ends the
-program. Locking the Windows session, disconnecting or suspending locks every window.
+another window already has brings that window forward. Starting KeePassZero again, or opening a
+database from Explorer, uses the program that runs already. Closing the last window ends the
+program, unless you let it keep running (below). Locking the Windows session, disconnecting or suspending locks every window.
+
+**Beside the clock.** Turn on **Keep running beside the clock when the window is closed** in Settings, and
+closing the last window only hides it. The icon beside the clock (Windows may put it behind the
+small arrow there) shows whether a database is unlocked; it is grey while all are locked. Click it to open the window. A right
+click has **Lock all databases** and **Quit KeePassZero**. The database stays as it was: it locks after the
+usual time without input, and until then the browser can go on filling. If you were in the middle of an
+edit, it is kept as a draft and the database is locked.
+
+**Start with Windows** shows only the icon after you sign in. Nothing is unlocked or asked until you open
+the window. If Settings says that Windows has turned it off, turn it on in Windows Settings > Apps > Startup.
 
 ## Browse, search and copy
 
@@ -172,6 +183,14 @@ open and the line at the bottom says why.
   should go to. Deleting something already in the
   recycle bin (or anything when the recycle bin is off) removes it for good and asks first;
   the default answer is Cancel.
+- **Several entries at once.** Ctrl+click adds an entry to the choice or takes it out, Shift+click and Shift
+  with the arrow keys choose a range, and Ctrl+A chooses the whole list. By keyboard, Ctrl with the
+  arrows moves without choosing and Ctrl+Space chooses. The right side then shows how many are chosen, with **Move to…**,
+  **Add tag…**, **Remove tag…**, **Add to favorites** and **Delete** for all of them; a right click on one of them has the same.
+  Each is one save, and one **Undo** takes it back. Deleting for good asks once and names the number. In the recycle bin there are **Restore…** and
+  **Delete**. A click or an arrow key goes back to one entry. Copying, showing and editing need one entry.
+- **Drag** an entry, or all chosen ones, onto a group to move them, or onto the recycle bin to delete them. Escape
+  stops a drag.
 - **Duplicate** in the entry's menu makes a copy of the selected entry beside it, without its history, and
   selects the copy. The star puts the entry in the **Favorites** list, under **All
   entries**; the star again takes it out. A favorite is an entry with the tag `Favorite`,
@@ -326,6 +345,8 @@ Menu > **Settings…** (Ctrl+,) applies to every open window at once:
 - **Search also looks in hidden fields**: finds text in passwords and other protected fields. The list
   never shows what was found there.
 - **Remember recent database files**. Turning it off clears the list.
+- **Keep running beside the clock when the window is closed**, and **Start with Windows** (not in the
+  Store edition). The second needs the first and turns it on.
 - **Browser support** (portable edition).
 - **Unlock with Windows Hello after a password unlock**.
 - **At start**: show the recent files, or reopen the databases that were open (each one locked).

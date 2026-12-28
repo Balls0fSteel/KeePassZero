@@ -2,6 +2,10 @@
 //! Window callbacks enqueue actions (tagged with their window) only, so a
 //! nested message pump never borrows a session or aliases a Rust reference. What is drawn is
 //! apart from its window (`Panes`), so that the callbacks can paint and hide a shown value.
+#[path = "away.rs"]
+mod away;
+#[path = "chosen.rs"]
+mod chosen;
 #[path = "health.rs"]
 mod health;
 #[path = "layout.rs"]
@@ -12,13 +16,14 @@ mod menus;
 mod transfer;
 
 use super::{
-    attachments,
+    attachments, batch,
     browser_ui::{self, Next, Snap},
     clipboard::{self, Clipboard},
     control::{self, Control, Quiet, wide},
     cost, dbsettings, details, dialog, draw, edition, fields, genbox, glyphs, groups, hello, history, hwkey,
     iconbox, instances,
     listing::{self, Place, Sort},
+    listpick,
     localtime::{self, DateBox, Minute},
     modal, newdb, oldpass, otpsetup,
     panes::{self, Acts, Carried, Code, DetailList, Edges, Ids, Page, Panes, Part, REVEAL, Shown, Wish},
@@ -31,6 +36,8 @@ use super::{
     watch::Watch,
     widgets,
 };
+use crate::single::{self, Ask, Claim};
+use away::raise;
 use kpz_ffi::{
     AttachmentInfo, EntryDetail, EntryEdit, EntrySummary, GroupInfo, HealthReport, ImportFile, ImportSummary,
     SecretBytes, SecretString, Vault,
@@ -165,6 +172,9 @@ const VIEW_LIST: usize = 184;
 const VIEW_TABLE: usize = 185;
 /// Said when the table is chosen in a window too narrow for it.
 const TABLE_WAITS: &str = "The table appears when the window is wider.";
+/// What only several chosen entries have.
+const ADD_TAG: usize = 190;
+const REMOVE_TAG: usize = 191;
 /// The box for the expiry date in the editor.
 const EXPIRES: usize = 207;
 /// The switch before it.
@@ -207,6 +217,8 @@ enum Action {
     /// The window is on a display with another scale now.
     Scale,
     Resize,
+    /// The window is wanted in front; whether it was hidden.
+    Shown(bool),
     Tick,
     Close,
 }
@@ -220,6 +232,8 @@ enum Request {
     NewWindow,
     /// A window for this database.
     Open(PathBuf),
+    /// What a second start of the program was given: not checked yet.
+    Given(PathBuf),
 }
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
@@ -481,6 +495,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | EXPORT_CSV
                         | DUPLICATE
                         | FAVORITE
+                        | ADD_TAG
+                        | REMOVE_TAG
                         | SHOW
                         | COPY_VALUE
                         | OPEN_SITE
@@ -638,6 +654,8 @@ enum Head {
     Entry,
     /// An entry in the recycle bin.
     Binned,
+    /// Several entries.
+    Many,
 }
 
 struct Window {
@@ -668,6 +686,7 @@ struct Window {
     restore: Control,
     star: Control,
     more: Control,
+    many: chosen::Buttons,
     title: Control,
     status: Control,
     open: Control,
@@ -779,6 +798,8 @@ struct Window {
     notice: Option<&'static str>,
     emergency: Option<Vec<u8>>,
     closing: bool,
+    /// The last window was closed and hides when the save that runs has ended (`away.rs`).
+    leaving: bool,
     /// The window was locked while a hardware-key save was still running (R15): nothing is
     /// shown, the vault and the form stay in memory only until that save reports, then the
     /// lock goes on (an edit whose save failed becomes a draft first).
@@ -1117,7 +1138,7 @@ impl Window {
 
     fn edit_settings(&mut self) {
         let now = settings::current();
-        if let Some(next) = settings::edit(self.root, &now) {
+        if let Some((next, start)) = settings::edit(self.root, &now) {
             let result = settings::update(|s| {
                 s.idle_minutes = next.idle_minutes;
                 s.clipboard_seconds = next.clipboard_seconds;
@@ -1128,11 +1149,13 @@ impl Window {
                 s.windows_hello = next.windows_hello;
                 s.backups = next.backups;
                 s.search_hidden = next.search_hidden;
+                s.keep_running = next.keep_running;
                 if next.update_check != now.update_check {
                     s.update_check = next.update_check;
                     s.update_asked = true;
                 }
             });
+            let result = result.and(crate::autostart::follow(start));
             record_open_databases();
             if now.windows_hello && !next.windows_hello {
                 self.forget_hello_everywhere();
@@ -1564,6 +1587,7 @@ impl Window {
 
     fn unstaged(&mut self, message: &str) {
         self.closing = false;
+        self.leaving = false;
         self.finish_lock();
         self.status.set(&format!("Locked. Draft may be lost. {message}"));
     }
@@ -2049,6 +2073,10 @@ impl Window {
     /// modal to this window and refused when a lock or close is waiting.
     fn poll_browser(&mut self) {
         if self.vault.is_none() {
+            if self.link.take_unlock() && !self.closing {
+                raise(self.root);
+                bring_to_top(self.root);
+            }
             return;
         }
         // SAFETY: plain queries of window state on the UI thread.
@@ -2278,18 +2306,7 @@ impl Window {
             .map_err(|_| saving::FAILED)?;
         // The database may have changed since the mouse picked it up.
         let (change, done) = match what {
-            Carried::Entry { id, .. } => {
-                let row = (self.rows.iter().find(|r| r.id == id)).ok_or("That entry is no longer here.")?;
-                if !groups::takes(&self.folders, groups::Dragged::EntryIn(&row.group_id), &to) {
-                    return Ok(());
-                }
-                let done = if row.in_recycle_bin {
-                    "Entry restored."
-                } else {
-                    "Entry moved."
-                };
-                (Change::MoveEntry { id, to }, done)
-            }
+            Carried::Entries { ids, .. } => return self.drop_entries(&ids, to),
             Carried::Group(id) => {
                 if !groups::takes(&self.folders, groups::Dragged::Group(&id), &to) {
                     return Ok(());
@@ -2396,7 +2413,7 @@ impl Window {
     fn detail(&self) {
         let row = self.rows.get(self.entries.index());
         let head = match row {
-            None => Head::None,
+            None => self.head_without_one(),
             Some(row) if row.in_recycle_bin => Head::Binned,
             Some(_) => Head::Entry,
         };
@@ -2408,7 +2425,7 @@ impl Window {
         self.entry_menu();
         let group = self.selected_group();
         let ready = self.ready();
-        self.panes.movable.set(ready);
+        self.panes.movable.set(ready && !self.file_read_only);
         let on = |id: usize, on: bool| self.menus.enable(id, on && ready);
         on(EDIT, head == Head::Entry);
         for id in [MOVE_ENTRY, DELETE_ENTRY] {
@@ -2458,6 +2475,7 @@ impl Window {
             head == Head::Entry && !files.is_empty() && !self.recovering,
         );
         *self.attachments.borrow_mut() = files;
+        self.show_several();
     }
 
     /// Fill the details list. The chosen line and the scroll position stay while the same entry
@@ -2691,6 +2709,7 @@ impl Window {
 
     /// View > Sort by, and Reverse order. The chosen entry stays chosen.
     fn sort_command(&mut self, id: usize) {
+        let several = self.keep_several();
         let chosen = self.rows.get(self.entries.index()).map(|r| r.id.clone());
         let _ = settings::update(|s| match id {
             VIEW_LIST | VIEW_TABLE => s.table = id == VIEW_TABLE,
@@ -2716,7 +2735,9 @@ impl Window {
         if id == VIEW_TABLE && !self.panes.table.get() {
             self.status.set(TABLE_WAITS);
         }
-        if let Some(i) = self.rows.iter().position(|r| Some(&r.id) == chosen.as_ref()) {
+        if let Some(several) = several {
+            self.choose_again(&several);
+        } else if let Some(i) = self.rows.iter().position(|r| Some(&r.id) == chosen.as_ref()) {
             self.entries.message(LB_SETCURSEL, i, 0);
             self.detail();
         }
@@ -2917,6 +2938,7 @@ impl Window {
         self.menus.enable(FAVORITE, row.is_some());
         self.menus.enable(DUPLICATE, row.is_some());
         self.detail_buttons();
+        self.show_several();
     }
 
     /// File > Duplicate entry, and Add to or Remove from favorites. Each is one verified save.
@@ -4505,6 +4527,7 @@ impl Window {
                 } else {
                     Some(saved.selected.clone())
                 };
+                let several = self.keep_several().filter(|_| background);
                 let place = self.place();
                 self.watch = self
                     .path
@@ -4544,7 +4567,9 @@ impl Window {
                 self.go_to(&place);
                 self.layout();
                 self.refresh();
-                if let Some(i) = self
+                if let Some(several) = several {
+                    self.choose_again(&several);
+                } else if let Some(i) = self
                     .rows
                     .iter()
                     .position(|row| Some(&row.id) == selection.as_ref())
@@ -4567,6 +4592,8 @@ impl Window {
                     self.find.focus();
                 } else if !background {
                     self.entries.focus();
+                } else if structural.is_some() {
+                    self.keyboard_back();
                 }
                 let text = if self.watch.is_some() {
                     message
@@ -4601,6 +4628,7 @@ impl Window {
             }
             Err(Failure::InMemory(bytes)) => {
                 self.closing = false;
+                self.leaving = false;
                 self.emergency = Some(bytes);
                 self.finish_lock();
                 self.export.focus();
@@ -4848,7 +4876,12 @@ impl Window {
                 (Said::Ready(_), Some(v)) => {
                     self.status.set("The update is downloaded.");
                     // In the middle of something else, the menu has it.
-                    if self.editing.is_none() && self.pending.is_none() && self.writing.is_none() {
+                    if self.editing.is_none()
+                        && self.pending.is_none()
+                        && self.writing.is_none()
+                        // Not since the window that asked was hidden.
+                        && by_hand
+                    {
                         self.offer_install(&v);
                     }
                 }
@@ -5031,6 +5064,9 @@ impl Window {
             return;
         }
         if self.vault.is_some() {
+            if self.run_for_several(id) {
+                return;
+            }
             match id {
                 OPEN => self.open_elsewhere(),
                 MORE => self.open_menu(self.menus.entry, self.more),
@@ -5207,6 +5243,7 @@ impl Window {
         }
         let (menu, list) = match list {
             GROUP => (self.menus.group, self.groups),
+            ENTRY if listpick::count(self.entries) > 1 => (self.menus.many, self.entries),
             ENTRY => (self.menus.entry, self.entries),
             _ => (self.menus.entry, self.details),
         };
@@ -5217,7 +5254,8 @@ impl Window {
             || {
                 // Beside the chosen line.
                 let mut r = RECT::default();
-                list.message(LB_GETITEMRECT, list.index(), (&raw mut r) as isize);
+                let line = listpick::caret(list).unwrap_or(0);
+                list.message(LB_GETITEMRECT, line, (&raw mut r) as isize);
                 let mut at = POINT {
                     x: r.left + px(48),
                     y: r.bottom - px(8),
@@ -5306,6 +5344,9 @@ impl Window {
                 return false;
             }
             let browsing = self.vault.is_some() && self.editing.is_none() && self.writing.is_none();
+            if browsing && msg.hwnd == self.entries.0 && !down(VK_SHIFT) && self.choose_with_keys(key) {
+                return true;
+            }
             match key {
                 VK_B if browsing => self.command(USER),
                 VK_C if browsing && msg.hwnd == self.details.0 => self.command(COPY_VALUE),
@@ -5455,9 +5496,10 @@ fn reopen_databases(first: &mut Window, windows: &mut Vec<Window>) {
     }
     for path in paths {
         if let Some(mut w) = Window::create() {
-            // SAFETY: the window was created on this thread.
-            unsafe {
-                ShowWindow(w.root, SW_SHOW);
+            // At a start with only the icon the first one is hidden, and so is this one.
+            if away::visible(first.root) {
+                // SAFETY: the window was created on this thread.
+                unsafe { ShowWindow(w.root, SW_SHOW) };
             }
             w.choose_path(path, false);
             windows.push(w);
@@ -5470,14 +5512,16 @@ fn reopen_databases(first: &mut Window, windows: &mut Vec<Window>) {
     }
 }
 
-/// Bring a window forward, restoring it first if it is minimized.
-fn raise(window: HWND) {
+/// Put a window above the others although another program has the keyboard: Windows lets only
+/// the program in use give it away, and a window that comes up behind the browser is missed.
+fn bring_to_top(window: HWND) {
+    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     // SAFETY: plain calls on a window of this process.
     unsafe {
-        if IsIconic(window) != 0 {
-            ShowWindow(window, SW_RESTORE);
+        if GetForegroundWindow() != window {
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, how);
+            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, how);
         }
-        SetForegroundWindow(window);
     }
 }
 
@@ -5485,7 +5529,9 @@ fn raise(window: HWND) {
 /// and windows that have finished closing. Returns false once no window is left.
 fn step(windows: &mut Vec<Window>) -> bool {
     loop {
+        let mut ticked = false;
         while let Some(Event { window, action }) = QUEUE.with_borrow_mut(VecDeque::pop_front) {
+            let last = matches!(action, Action::Close) && away::is_last(windows, window);
             // An event for a window already gone is dropped.
             if let Some(w) = windows.iter_mut().find(|w| w.root == window) {
                 let _scale = theme::scoped(window);
@@ -5497,10 +5543,15 @@ fn step(windows: &mut Vec<Window>) -> bool {
                     Action::Look => w.follow_look(),
                     Action::Scale => w.follow_scale(),
                     Action::Resize => w.layout(),
+                    Action::Shown(hidden) => w.shown(hidden),
                     Action::Tick => {
+                        ticked = true;
                         w.tick();
-                        w.follow_update();
+                        if away::may_tell(window) {
+                            w.follow_update();
+                        }
                     }
+                    Action::Close if last && w.put_away() => {}
                     Action::Close => {
                         w.closing = true;
                         w.lock();
@@ -5510,15 +5561,18 @@ fn step(windows: &mut Vec<Window>) -> bool {
         }
         // Every lock that was queued has run: open dialogs need not close for it any more.
         modal::clear();
+        if ticked {
+            away::follow(windows);
+        }
         let mut more = false;
         while let Some(request) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
             more = true;
+            let Some(request) = away::settle(windows, request) else {
+                continue;
+            };
             match Window::create() {
                 Some(mut w) => {
-                    // SAFETY: the window was created on this thread.
-                    unsafe {
-                        ShowWindow(w.root, SW_SHOW);
-                    }
+                    raise(w.root);
                     w.open.focus();
                     if let Request::Open(path) = request {
                         let recovering = w.is_copy(&path);
@@ -5539,6 +5593,7 @@ fn step(windows: &mut Vec<Window>) -> bool {
         // Dropping a window locks it and destroys it.
         let before = windows.len();
         windows.retain(|w| !w.done);
+        away::quit_refused(windows);
         // A window that is not closing after all: the update waits for another time.
         if let Some(w) = windows.iter().find(|w| !w.closing)
             && update::with(|s| std::mem::take(&mut s.closing))
@@ -5572,6 +5627,12 @@ pub fn run() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
+    // Before anything is read or written: another start may be the program already.
+    let ask = Ask::from_argument(std::env::args_os().nth(1).as_deref());
+    let Claim::Run(name) = single::claim(&ask) else {
+        return;
+    };
+    let hidden = ask == Ask::Stay;
     settings::init(settings::startup_path(
         settings::default_path(),
         settings::legacy_path(),
@@ -5579,7 +5640,17 @@ pub fn run() {
     if let Some(store) = hello::Store::standard() {
         store.sweep(hello::now());
     }
-    browser_ui::start_at_launch();
+    let host = away::Host::create(name.as_deref());
+    // Without the icon nobody would find a hidden window.
+    let hidden = hidden && host.is_some();
+    if hidden {
+        if !settings::current().keep_running {
+            let _ = settings::update(|s| s.keep_running = true);
+        }
+    } else {
+        crate::autostart::repair();
+    }
+    let browser = browser_ui::start_at_launch(hidden);
     let Some(window) = Window::create() else {
         unsafe {
             MessageBoxW(
@@ -5593,31 +5664,27 @@ pub fn run() {
     };
     // SAFETY: dispatch on the thread that owns every window until the last one closes.
     unsafe {
-        ShowWindow(window.root, SW_SHOW);
-        window.open.focus();
-        window.show_store_guide_if_due();
+        if hidden {
+            away::start_hidden(browser);
+        } else {
+            ShowWindow(window.root, SW_SHOW);
+            window.open.focus();
+            window.show_store_guide_if_due();
+        }
         let mut windows = vec![window];
         if let Some(note) = settings::take_startup_note()
             && let Some(first) = windows.first_mut()
         {
             first.status.set(note);
         }
-        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from)
+        if let Some(path) = ask.path()
             && let Some(first) = windows.first_mut()
         {
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("kdbx"))
-                && !settings::is_remote(&path)
-                && let Ok(path) = std::path::absolute(path)
-                && !settings::is_remote(&path)
-                && let Some(path) =
-                    settings::files_within(vec![path], std::time::Duration::from_secs(2)).pop()
-            {
+            if let Some(path) = single::database(&path) {
                 let recovering = first.is_copy(&path);
                 first.choose_path(path, recovering);
             } else {
-                first.status.set("Use Open to select a KeePass database.");
+                first.status.set(single::NOT_A_DATABASE);
             }
         } else if settings::current().at_start == settings::AtStart::Reopen {
             let mut more = Vec::new();
@@ -5686,9 +5753,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    mod chosen;
     use super::*;
     use std::time::Duration;
     use windows_sys::Win32::UI::Controls::EM_SETSEL;
+
+    #[path = "away.rs"]
+    mod away_tests;
 
     const FAVORITES_LINE: usize = 1;
 
@@ -7812,6 +7883,7 @@ mod tests {
                 Action::Look => w.follow_look(),
                 Action::Scale => w.follow_scale(),
                 Action::Resize => w.layout(),
+                Action::Shown(hidden) => w.shown(hidden),
                 Action::Tick => w.tick(),
                 Action::Close => {
                     w.closing = true;
@@ -9226,6 +9298,10 @@ mod tests {
             assert_eq!(!code_shown(&coded).is_empty(), has_code);
             check(&coded, if has_code { "with a code" } else { "without a code" });
         }
+        listpick::all(coded.entries);
+        coded.command(ENTRY);
+        assert!(coded.head.get() == Head::Many);
+        check(&coded, "several entries");
         Ok(())
     }
 
@@ -9445,7 +9521,7 @@ mod tests {
         });
         let before = kpz_store::identity(&path)?;
         let mut seen = Vec::new();
-        let client = std::thread::spawn(move || -> Result<(), String> {
+        let client = std::thread::spawn(move || -> Result<fake::Client, String> {
             let mut c = fake::Client::connect(&name).map_err(|e| e.to_string())?;
             c.key_exchange();
             let paired = c.associate().ok_or("closed")?;
@@ -9463,18 +9539,10 @@ mod tests {
             if reply.is_none_or(|r| r["success"] != "true") {
                 return Err("set-login refused".into());
             }
-            // The save replaces the window's vault: this connection is closed afterwards.
-            let start = Instant::now();
-            while c.raw(b"{}").is_some() {
-                if start.elapsed() > Duration::from_secs(30) {
-                    return Err("not disconnected".into());
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Ok(())
+            Ok(c)
         });
         tick_until(&mut window, "browser client", &mut seen, |_| client.is_finished())?;
-        client.join().map_err(|_| "client panicked")??;
+        let mut client = client.join().map_err(|_| "client panicked")??;
         tick_until(&mut window, "save", &mut seen, |w| {
             w.writing.is_none() && !w.link.is_dirty(w.vault.as_deref())
         })?;
@@ -9486,7 +9554,9 @@ mod tests {
             seen.iter().any(|t| t.contains("changes made from the browser")),
             "statuses seen: {seen:?}"
         );
-        // A later browser connection reaches the new vault, and it is not dirty.
+        // The save replaced the window's vault: the same connection goes on with the new one.
+        let answer = client.call("get-databasehash", serde_json::json!({}));
+        assert!(answer.is_some_and(|(_, inner)| inner.is_some()));
         assert!(!window.link.is_dirty(window.vault.as_deref()));
         // Reopen from disk: the login and the pairing are there.
         let saved = reopen(&path)?;
@@ -9557,7 +9627,8 @@ mod tests {
         assert_eq!(refused, browser_gate::NOT_OPENED);
         window.lock();
         assert!(window.vault.is_none(), "the window is locked at once");
-        assert!(c.raw(b"{}").is_none(), "and its browser connections are closed");
+        let locked = c.raw(b"{}").ok_or("the connection stays")?;
+        assert!(String::from_utf8(locked)?.contains("error"));
         let start = Instant::now();
         while window.writing.is_some() {
             if start.elapsed() > Duration::from_secs(40) {
@@ -9610,7 +9681,16 @@ mod tests {
         b.lock();
         assert!(bound(&hub).is_none(), "every window locked: nothing answers");
         let mut c = fake::Client::connect(&name)?;
-        assert!(c.raw(b"{}").is_none(), "the connection is closed at once");
+        c.key_exchange();
+        let refused = c
+            .call("get-databasehash", serde_json::json!({}))
+            .ok_or("closed")?;
+        assert!(refused.1.is_none());
+        assert_eq!(refused.0.get("errorCode").and_then(|v| v.as_u64()), Some(1));
+        // A click on the extension brings the window used last forward, once.
+        c.click().ok_or("closed")?;
+        assert!(!b.link.take_unlock());
+        assert!(a.link.take_unlock() && !a.link.take_unlock());
         TEST_ANSWER.with_borrow_mut(|hook| *hook = None);
         hub.stop();
         Ok(())

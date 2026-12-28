@@ -6,13 +6,12 @@
 //! - **One server per process.** [`Hub`] owns the [`PipeServer`]; the Browser support setting
 //!   starts and stops it ([`follow_setting`]). Start failures come back as plain messages and
 //!   the caller turns the setting off again.
-//! - **Which database answers.** Every window keeps a [`Link`] into the hub. A new browser
-//!   connection is bound (when it connects) to the unlocked window used last: the one that
-//!   was in front, or took input, most recently; locked windows never answer, and with none
-//!   unlocked the connection is closed. The browser is never asked to pick: whichever
-//!   window is in front when the browser connects answers until the connection ends. When
-//!   that window saves, locks or closes, its connections are closed and the browser
-//!   reconnects to whichever window answers then.
+//! - **Which database answers.** Every window keeps a [`Link`] into the hub. A browser
+//!   connection is bound (with its first request) to the unlocked window used last: the one
+//!   that was in front, or took input, most recently; locked windows never answer. The browser
+//!   is never asked to pick. When that window saves, locks or closes, the connection stays and
+//!   its next request goes to whichever window answers then; with none unlocked the answer is
+//!   "Database not opened".
 //! - **Questions** (pairing, consent) go to the window that answers, are modal to it and
 //!   default to Deny. Anything but a click on Allow or Pair is a refusal: Escape, the close
 //!   box, two minutes without an answer, the window locking or closing, the idle time
@@ -23,7 +22,7 @@
 //!   ([`Link::is_dirty`]), not by a flag.
 //!
 //! Nothing here logs; no message carries a URL, user name, title or path.
-use super::browser::{Binding, BrowserEvent, PipeServer, ServerConfig, VaultProvider};
+use super::browser::{Binding, BrowserEvent, Current, PipeServer, ServerConfig, VaultProvider};
 use super::browser_registry as registry;
 use super::dialog::{Template, wide};
 use super::form;
@@ -101,12 +100,14 @@ pub fn global() -> Arc<Hub> {
     GLOBAL.get_or_init(Hub::new).clone()
 }
 
-fn gate_of(event: &BrowserEvent) -> &Arc<Gate> {
+/// The database an event belongs to; none for a request to unlock one.
+fn gate_of(event: &BrowserEvent) -> Option<&Arc<Gate>> {
     match event {
+        BrowserEvent::UnlockRequested => None,
         BrowserEvent::Pairing { gate, .. }
         | BrowserEvent::Consent { gate, .. }
         | BrowserEvent::SaveNeeded { gate, .. }
-        | BrowserEvent::LockRequested { gate, .. } => gate,
+        | BrowserEvent::LockRequested { gate, .. } => Some(gate),
     }
 }
 
@@ -159,7 +160,7 @@ impl Hub {
     }
 
     /// The rule: the unlocked window used last. See the module documentation.
-    fn pick_binding(&self) -> Option<Binding> {
+    fn pick_binding(&self) -> Current {
         let state = lock(&self.state);
         let candidates: Vec<Candidate> = state
             .slots
@@ -170,28 +171,31 @@ impl Hub {
                 stamp: s.stamp,
             })
             .collect();
-        let owner = rules::pick(&candidates)?;
-        let slot = state.slots.iter().find(|s| s.owner == owner)?;
-        Some(Binding {
-            vault: slot.vault.clone()?,
-            gate: slot.gate.clone()?,
-        })
+        let picked = rules::pick(&candidates).and_then(|owner| {
+            let slot = state.slots.iter().find(|s| s.owner == owner)?;
+            Some(Binding {
+                vault: slot.vault.clone()?,
+                gate: slot.gate.clone()?,
+            })
+        });
+        match picked {
+            Some(binding) => Current::Open(binding),
+            None if state.slots.iter().any(|s| s.vault.is_some()) => Current::Busy,
+            None => Current::Locked,
+        }
     }
 
     #[cfg(test)]
     pub fn pick_binding_for_test(&self) -> Option<Arc<Vault>> {
-        self.pick_binding().map(|b| b.vault)
+        match self.pick_binding() {
+            Current::Open(b) => Some(b.vault),
+            _ => None,
+        }
     }
 
     fn provider(self: &Arc<Self>) -> VaultProvider {
         let hub = self.clone();
         Arc::new(move || hub.pick_binding())
-    }
-
-    fn disconnect(&self, gate: &Arc<Gate>) {
-        if let Some(server) = &lock(&self.state).server {
-            server.disconnect_gate(gate);
-        }
     }
 
     pub fn running(&self) -> bool {
@@ -248,8 +252,28 @@ impl Hub {
     pub fn next_event(&self, owner: u64) -> Option<BrowserEvent> {
         let mut state = lock(&self.state);
         Self::sweep(&mut state);
-        let at = state.backlog.iter().position(|e| gate_of(e).owner() == owner)?;
+        let at = state
+            .backlog
+            .iter()
+            .position(|e| gate_of(e).is_some_and(|g| g.owner() == owner))?;
         state.backlog.remove(at)
+    }
+
+    /// Whether window `owner` is to come forward because the user clicked the extension while
+    /// every database was locked: the window used last does, once.
+    fn take_unlock(&self, owner: u64) -> bool {
+        let mut state = lock(&self.state);
+        Self::sweep(&mut state);
+        let last = state
+            .slots
+            .iter()
+            .max_by_key(|s| (s.stamp, std::cmp::Reverse(s.owner)));
+        if last.is_none_or(|s| s.owner != owner) {
+            return false;
+        }
+        let before = state.backlog.len();
+        state.backlog.retain(|e| gate_of(e).is_some());
+        state.backlog.len() != before
     }
 
     /// Drop what nobody can answer any more (see [`next_event`](Hub::next_event)). Dropping a
@@ -264,7 +288,9 @@ impl Hub {
             }
         }
         backlog.retain(|event| {
-            let gate = gate_of(event);
+            let Some(gate) = gate_of(event) else {
+                return slots.iter().all(|s| s.vault.is_none());
+            };
             let current = slots
                 .iter()
                 .any(|s| s.gate.as_ref().is_some_and(|g| Arc::ptr_eq(g, gate)));
@@ -333,10 +359,10 @@ impl Link {
         }
     }
 
-    /// A new visible vault (unlocked, or replaced by a save): the old gate is retired and
-    /// its browser connections closed, a fresh gate opens, and the revision is the clean one.
+    /// A new visible vault (unlocked, or replaced by a save): a fresh gate opens, the old one is
+    /// retired, and the revision is the clean one. Browsers go on with the new vault.
     pub fn attach(&mut self, vault: &Arc<Vault>) {
-        self.retire();
+        let old = self.gate.take();
         let gate = Gate::new(self.owner);
         self.clean = vault.revision().ok();
         self.snapped = None;
@@ -345,6 +371,10 @@ impl Link {
         self.unsaved_since = None;
         self.gate = Some(gate.clone());
         self.hub.publish(self.owner, Some((vault.clone(), gate)));
+        // Only now: a request that waits at the old gate finds the new one at once.
+        if let Some(old) = old {
+            old.retire();
+        }
     }
 
     /// The window is locked: nothing answers for it.
@@ -361,7 +391,6 @@ impl Link {
     fn retire(&mut self) {
         if let Some(gate) = self.gate.take() {
             gate.retire();
-            self.hub.disconnect(&gate);
         }
     }
 
@@ -506,6 +535,10 @@ impl Link {
         self.hub.next_event(self.owner)
     }
 
+    pub fn take_unlock(&self) -> bool {
+        self.hub.take_unlock(self.owner)
+    }
+
     #[cfg(test)]
     pub fn gate(&self) -> Option<Arc<Gate>> {
         self.gate.clone()
@@ -613,6 +646,8 @@ pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Nex
         }
         BrowserEvent::SaveNeeded { .. } => Next::Save,
         BrowserEvent::LockRequested { .. } => Next::Lock,
+        // Taken by `take_unlock`; no database's window gets it.
+        BrowserEvent::UnlockRequested => Next::Nothing,
     }
 }
 
@@ -841,6 +876,13 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
                 SetTimer(hwnd, TIMER, 200, None);
                 modal::touch();
+                // The window behind it may be hidden: nothing in the taskbar leads to the
+                // question then, so it stays on top.
+                let owner = GetWindow(hwnd, GW_OWNER);
+                if !owner.is_null() && IsWindowVisible(owner) == 0 {
+                    let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, how);
+                }
                 SetForegroundWindow(hwnd);
                 let deny = GetDlgItem(hwnd, IDCANCEL);
                 if !deny.is_null() {
@@ -1001,7 +1043,6 @@ fn page(
     proxy: bool,
     paired: Option<&[String]>,
     saving: bool,
-    checked_ids: bool,
 ) -> (Vec<form::Item>, Vec<Option<Press>>) {
     fn put(page: &mut (Vec<form::Item>, Vec<Option<Press>>), item: form::Item, press: Option<Press>) {
         page.0.push(item);
@@ -1084,17 +1125,6 @@ fn page(
             );
         }
     }
-    if !checked_ids {
-        put(
-            &mut page,
-            form::Item::Note(
-                "The extension IDs this version registers have not been checked against the real \
-                 extension. If a browser says access to the native messaging host is forbidden, that is why."
-                    .into(),
-            ),
-            None,
-        );
-    }
     if !proxy {
         put(
             &mut page,
@@ -1137,14 +1167,7 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
             })
             .map(|(b, _)| *b)
             .collect();
-        let (items, presses) = page(
-            &found,
-            &stale,
-            proxy.is_file(),
-            paired.as_deref(),
-            saving,
-            manifest::EXTENSION_IDS_VERIFIED,
-        );
+        let (items, presses) = page(&found, &stale, proxy.is_file(), paired.as_deref(), saving);
         let Some(item) = form::run_page(owner, "Browser integration", items, focus) else {
             return;
         };
@@ -1221,21 +1244,25 @@ pub fn warn_not_started(owner: HWND, text: &str) {
 }
 
 /// Start the server at launch when the setting is on. On failure the setting goes back off
-/// and the message is shown.
-pub fn start_at_launch() {
+/// and the message is shown, or with `quiet` given back for later.
+pub fn start_at_launch(quiet: bool) -> Option<&'static str> {
     if super::edition::packaged() {
         // A setting carried over from a portable copy must not stay on in the Store edition.
         if super::settings::current().browser_support {
             let _ = super::settings::update(|s| s.browser_support = false);
         }
-        return;
+        return None;
     }
     if super::settings::current().browser_support
         && let Err(text) = global().start()
     {
         let _ = super::settings::update(|s| s.browser_support = false);
+        if quiet {
+            return Some(text);
+        }
         warn_not_started(null_mut(), text);
     }
+    None
 }
 
 /// The program is ending: stop the server.
@@ -1265,6 +1292,8 @@ pub mod fake {
         host_key: Option<PublicKey>,
         id_secret: SecretKey,
         counter: u8,
+        /// What the app said without being asked.
+        pub told: std::collections::VecDeque<Vec<u8>>,
     }
 
     fn nonce(seed: u8, n: u8) -> [u8; 24] {
@@ -1281,13 +1310,26 @@ pub mod fake {
                 host_key: None,
                 id_secret: SecretKey::from([109; 32]),
                 counter: 0,
+                told: Default::default(),
             })
         }
 
         /// One plain request; `None` when the connection is closed.
         pub fn raw(&mut self, request: &[u8]) -> Option<Vec<u8>> {
             framing::write_message(&mut self.pipe, request).ok()?;
-            framing::read_message(&mut self.pipe).ok().flatten()
+            loop {
+                let message = framing::read_message(&mut self.pipe).ok().flatten()?;
+                if !message.starts_with(br#"{"action":"database-"#) {
+                    return Some(message);
+                }
+                self.told.push_back(message);
+            }
+        }
+
+        /// The next thing the app says, or said, without being asked.
+        pub fn hear(&mut self) -> Vec<u8> {
+            let next = self.told.pop_front();
+            next.unwrap_or_else(|| framing::read_message(&mut self.pipe).unwrap().unwrap())
         }
 
         pub fn key_exchange(&mut self) {
@@ -1314,7 +1356,17 @@ pub mod fake {
 
         /// An encrypted request: the outer reply, and the decrypted inner one when there is one.
         /// `None` when the connection was closed.
-        pub fn call(&mut self, action: &str, mut inner: Value) -> Option<(Value, Option<Value>)> {
+        pub fn call(&mut self, action: &str, inner: Value) -> Option<(Value, Option<Value>)> {
+            self.send(action, inner, json!({}))
+        }
+
+        /// What the extension sends when the user clicked its icon.
+        pub fn click(&mut self) -> Option<Value> {
+            let more = json!({ "triggerUnlock": "true" });
+            Some(self.send("get-databasehash", json!({}), more)?.0)
+        }
+
+        fn send(&mut self, action: &str, mut inner: Value, more: Value) -> Option<(Value, Option<Value>)> {
             self.counter += 1;
             let n = nonce(2, self.counter);
             inner["action"] = json!(action);
@@ -1322,11 +1374,14 @@ pub mod fake {
                 .bx()
                 .encrypt(&Nonce::from(n), serde_json::to_vec(&inner).unwrap().as_slice())
                 .unwrap();
-            let req = serde_json::to_vec(&json!({
+            let mut req = json!({
                 "action": action, "message": B64.encode(c), "nonce": B64.encode(n),
                 "clientID": "client-id-0123456789",
-            }))
-            .unwrap();
+            });
+            for (key, value) in more.as_object().unwrap() {
+                req[key] = value.clone();
+            }
+            let req = serde_json::to_vec(&req).unwrap();
             let outer: Value = serde_json::from_slice(&self.raw(&req)?).unwrap();
             let Some(msg) = outer.get("message") else {
                 return Some((outer, None));
@@ -1396,14 +1451,14 @@ mod tests {
     }
 
     fn answers(hub: &Arc<Hub>) -> Option<Arc<Vault>> {
-        hub.pick_binding().map(|b| b.vault)
+        hub.pick_binding_for_test()
     }
 
     #[test]
     fn the_frontmost_unlocked_window_answers_and_a_locked_one_never_does() {
         let hub = Hub::new();
         let (mut a, mut b) = (Link::new(hub.clone()), Link::new(hub.clone()));
-        assert!(answers(&hub).is_none(), "all locked: the connection is closed");
+        assert!(answers(&hub).is_none(), "all locked: nothing answers");
         let (va, vb) = (vault(), vault());
         a.attach(&va);
         b.attach(&vb);
@@ -1427,6 +1482,36 @@ mod tests {
         assert!(answers(&hub).is_some());
         drop(b);
         assert!(answers(&hub).is_none(), "a closed window is gone");
+    }
+
+    #[test]
+    fn a_click_while_all_is_locked_brings_the_window_used_last_forward_once() {
+        let hub = Hub::new();
+        let (tx, rx) = mpsc::channel();
+        lock(&hub.state).rx = Some(rx);
+        let (mut a, mut b) = (Link::new(hub.clone()), Link::new(hub.clone()));
+        assert!(!a.take_unlock() && !b.take_unlock());
+        let click = || tx.send(BrowserEvent::UnlockRequested).unwrap();
+        // Nothing was open yet: the first window.
+        click();
+        click();
+        assert!(!b.take_unlock());
+        assert!(a.take_unlock());
+        assert!(!a.take_unlock(), "two clicks are one request");
+        // B was open last, then both were locked.
+        a.attach(&vault());
+        b.attach(&vault());
+        a.detach();
+        b.detach();
+        click();
+        assert!(!a.take_unlock());
+        assert!(b.take_unlock());
+        // One of them is open by now: nothing comes forward, now or later.
+        click();
+        a.attach(&vault());
+        assert!(a.next_event().is_none());
+        a.detach();
+        assert!(!a.take_unlock() && !b.take_unlock());
     }
 
     #[test]
@@ -1650,6 +1735,33 @@ mod tests {
     }
 
     #[test]
+    fn a_browser_that_came_while_all_was_locked_is_answered_after_the_unlock() {
+        let hub = Hub::new();
+        let me = std::env::current_exe().unwrap();
+        let name = test_pipe("locked");
+        hub.start_with(test_config(name.clone(), me)).unwrap();
+        let mut link = Link::new(hub.clone());
+        let mut c = fake::Client::connect(&name).unwrap();
+        c.key_exchange();
+        // A page that was loaded says so, a click asks for the window as well.
+        let locked = c.call("get-databasehash", serde_json::json!({})).unwrap().0;
+        assert_eq!(locked["errorCode"], 1);
+        assert!(!link.take_unlock());
+        assert_eq!(c.click().unwrap()["errorCode"], 1);
+        assert!(link.take_unlock());
+        // The same connection has the database once it is open.
+        link.attach(&vault());
+        let (_, open) = c.call("get-databasehash", serde_json::json!({})).unwrap();
+        assert!(open.unwrap()["hash"].as_str().is_some_and(|h| h.len() == 64));
+        assert!(!link.take_unlock());
+        // Locked again: the connection stays, and is as at the start.
+        link.detach();
+        assert_eq!(c.click().unwrap()["errorCode"], 1);
+        assert!(link.take_unlock());
+        hub.stop();
+    }
+
+    #[test]
     fn the_store_edition_never_starts_a_pipe_and_resets_the_setting() {
         use crate::edition::{BROWSER_UNAVAILABLE, with_edition};
         with_edition(true, || {
@@ -1667,7 +1779,7 @@ mod tests {
             // A stored `true` is reset at launch, without a message.
             let before = crate::settings::current();
             crate::settings::update(|s| s.browser_support = true).unwrap();
-            start_at_launch();
+            assert_eq!(start_at_launch(true), None);
             assert!(!crate::settings::current().browser_support);
             crate::settings::update(|s| *s = before).unwrap();
         });
@@ -1837,7 +1949,7 @@ mod tests {
         };
         let notes = |items: &[form::Item]| items.iter().filter(|i| matches!(i, form::Item::Note(_))).count();
         let paired = vec!["Laptop".to_owned()];
-        let (items, presses) = page(&found, &[], true, Some(&paired), false, true);
+        let (items, presses) = page(&found, &[], true, Some(&paired), false);
         assert_eq!(items.len(), presses.len());
         assert_eq!(
             rows(&items),
@@ -1858,8 +1970,8 @@ mod tests {
                 Press::Revoke("Laptop".into()),
             ]
         );
-        // Without the helper nothing installs, removing still works, and both warnings show.
-        let (items, _) = page(&found, &[], false, Some(&paired), true, false);
+        // Without the helper nothing installs, removing still works, and the page says why.
+        let (items, _) = page(&found, &[], false, Some(&paired), true);
         assert_eq!(
             rows(&items),
             [
@@ -1870,16 +1982,16 @@ mod tests {
                 (None, false)
             ]
         );
-        assert_eq!(notes(&items), 3);
+        assert_eq!(notes(&items), 2);
         // A registration that names an old helper can be written again.
-        let (items, presses) = page(&found, &[Browser::Edge], true, None, false, true);
+        let (items, presses) = page(&found, &[Browser::Edge], true, None, false);
         assert_eq!(rows(&items).first(), Some(&(Some("Repair"), true)));
         assert_eq!(
             presses.into_iter().flatten().next(),
             Some(Press::Browser(Browser::Edge, Action::Install))
         );
         // No database, no card of pairings.
-        let (items, _) = page(&found, &[], true, None, false, true);
+        let (items, _) = page(&found, &[], true, None, false);
         assert_eq!(rows(&items).len(), 3);
     }
 

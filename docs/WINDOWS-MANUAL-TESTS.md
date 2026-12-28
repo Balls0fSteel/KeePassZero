@@ -30,7 +30,9 @@ Stop on any unexpected overwrite or missing recovery copy.
   back, says it was updated, and **Recover…** offers the form. Repeat with an all-users installation and answer No to the administrator prompt: the
   old version comes back and says so.
 - [ ] **Browser.** With browser support on and the browser open, update: filling works again after the update.
-- [ ] **Uninstall.** Databases, backups and drafts are still there. With the box ticked, settings and recent files are gone. The browser says that it cannot connect.
+- [ ] **Setup while only the icon is there.** Turn on **Keep running beside the clock**, close the window and run the setup, then the
+  uninstaller: each says that KeePassZero is open and names the icon's menu. Quit there, choose **Retry**: it goes on.
+- [ ] **Uninstall.** Databases, backups and drafts are still there. **Start with Windows** was on: its entry under `HKCU\...\Run` is gone. With the box ticked, settings and recent files are gone. The browser says that it cannot connect.
 
 ## Hardware keys (needs a real YubiKey; the VM has none)
 
@@ -116,6 +118,19 @@ Run on x64 and on ARM64.
   prompt names a permanent delete and Cancel (No) is the default. Choose No
   and nothing changes. Repeat and choose Yes. Check KeePassXC. Repeat for the
   recycle bin group and for a database with the recycle bin turned off.
+- [ ] **Several entries.** Choose with Ctrl+click, Shift+click, Shift with the arrows, Ctrl+A and Ctrl+Space.
+  The right side shows the number and no value of any entry. Ctrl+C, Ctrl+B, Ctrl+E and Ctrl+Shift+U
+  only say that one entry is needed, and the clipboard is unchanged. Sort: the same entries stay chosen. Search,
+  choose another group, or lock and unlock: they are not.
+- [ ] **Actions on several.** Move, add a tag, remove it, add to favorites, delete and restore. Each
+  is one save, and one Ctrl+Z takes it back. Delete for good inside the recycle bin: one question
+  with the number, and Enter is Cancel. With a hardware key each action asks for one touch at most.
+- [ ] **Several, changed elsewhere.** Choose entries in the recycle bin, change one of them in KeePassXC, then delete
+  them for good at once: the changed one stays, and the status says so.
+- [ ] **Dragging.** Drag one entry, then several, onto a group: the group under the mouse has a frame.
+  Drag to the lower edge of a long group list: it scrolls. Drop on a list or a tag, press Escape, or
+  press the right button: nothing moves. Drop on the recycle bin: they are deleted into it.
+- [ ] With Narrator, the entry list says which entries are chosen, also after Ctrl+Space and Shift with the arrows.
 - [ ] **Safe saving.** Do a group command with a changed file on disk
   (add an entry in KeePassXC first). Expect a merge message with both
   changes, a backup in **Recover…** and no pending file. Try it on a 3.1
@@ -514,6 +529,25 @@ Use a disposable database and a made-up export, such as a CSV file with the colu
 - [ ] While locked, while editing, and in a copy opened with Recover…, the three commands are grey.
 - [ ] At 150% scaling, no text or button in these dialogs is cut off.
 
+## One program and the icon beside the clock
+
+- [ ] **Second start.** With a database open, start KeePassZero from the Start menu: its window comes in front, also when it was
+  minimized or hidden, and Task Manager shows one KeePassZero. Double-click another `.kdbx` in Explorer (**Open with**): a new
+  window of the same program, in front. Double-click it again: the same window. A copy of the program in another folder starts on its own.
+- [ ] **As administrator.** With KeePassZero running normally, start it as administrator: a program of its own, no waiting.
+- [ ] **Hide.** Turn on **Keep running beside the clock**. The icon appears, sharp at 100, 150 and 200 percent and in the light and the dark
+  taskbar. Close the window: it hides, one message says once that it still runs, and the browser still fills. After the idle time the icon is grey.
+- [ ] **Icon.** Click, Win+B with the arrow keys and Enter, right click and the menu key. Narrator reads "KeePassZero: locked" or "unlocked".
+  The menu closes with Escape and with a click elsewhere.
+- [ ] **Unsaved work.** Type in a form and close: hidden and locked, and the form is in **Recover…**. Close during a slow save: the window
+  goes when the save has ended.
+- [ ] **Browser question while hidden.** Pair or fill with consent: the question appears on top and can be answered with the keyboard.
+- [ ] **Quit** in the icon's menu with two databases and **Reopen the databases that were open**: both are back, locked, at the next start.
+- [ ] **Explorer** ended and started again in Task Manager: the icon is back.
+- [ ] **Start with Windows.** Turn it on (the other switch follows), sign out and in: only the icon, no window and no question. Open it: the
+  focus is in the password box. Turn it off in Task Manager > Startup apps: Settings greys it out and says so.
+- [ ] **Sign out and shut down** while hidden with an unlocked database: Windows does not wait for KeePassZero.
+
 ## Settings, recent files and several windows
 
 Use two disposable synthetic databases.
@@ -709,6 +743,7 @@ the portable exe.
   Browser integration shows the same explanation in a message box instead of the dialog. No named
   pipe exists (`Get-ChildItem \\.\pipe\ | Where Name -like '*keepasszero*'` is empty). A
   `"browser_support": true` copied into the package's settings.json is switched back off at the next launch.
+- [ ] **Start with Windows is unavailable**: greyed out with the reason. **Keep running beside the clock** works.
 - [ ] **Store guide.** At the first start of a fresh Store install, "About the Microsoft Store
   version" appears once, over the visible main window (OK closes it). Restart: it does not appear
   again (`store_guide_shown` is `true` in settings.json). Menu > "About the Store version..." opens

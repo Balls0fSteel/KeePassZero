@@ -43,6 +43,8 @@ open window and apply at once.
 | Search also looks in hidden fields | off | the list never shows what was found |
 | Remember recent database files | on | |
 | At start | Show recent files | or **Reopen the databases that were open**; needs the line above |
+| Keep running beside the clock when the window is closed | off | see [Without a window](#without-a-window) |
+| Start with Windows | off | turns the line above on; not in the Store edition |
 | Browser support | off | starts the browser connection; see Browser support below |
 | Look for a new version once a day | off, asked at the first start | installed copies only; see [Updates](#updates) |
 | Unlock with Windows Hello | on | needs Windows Hello set up; see below |
@@ -106,10 +108,47 @@ locked, brings that window forward instead (same file under any name or link;
 the files are compared when asked, since a save can replace a file). Closing a
 window follows the single-window rules (an edit in progress is staged as a
 pending draft first, a running save finishes); closing the last window ends the
-program. Session lock, disconnect and suspend lock every window. A dialog or
+program, or hides it (see below). Session lock, disconnect and suspend lock every window. A dialog or
 file picker over one window delays the other windows' queued actions (including
 an idle lock) until it closes, as it did for the one window before. Shown values and copies
 still go on time in every window.
+
+**One program.** A second start of the same program file, from Explorer, the Start menu or by
+hand, gives its request to the program that runs and ends (`single.rs`). A database that is open
+already brings its window forward; else an empty window takes it, or a new one opens. Without a
+file every hidden window comes back and the one used last is in front. A mutex named after the
+logon session and the path of the file decides who is the one, so another copy in another folder
+is another program, as is one that runs as administrator. The request is a `WM_COPYDATA` message
+with a path or nothing. The sender checks that the receiver runs from the same file. The receiver
+takes exact requests only and checks a path as it checks its own argument (a local `.kdbx` file
+that exists), so nothing can be asked that a double click could not. If there is no answer within six seconds the second
+start becomes a program of its own. While the first one closes for an update the second start
+just ends, so that the setup finds the file free; while it quits, the second start waits for it. A window that was closed and only
+waits for its save stays, locked if closing had locked it, when a second start or the icon asks for it again.
+
+## Without a window
+
+With **Keep running beside the clock when the window is closed** on, the program has an icon in the notification
+area, and closing the last window hides it (`tray.rs`, `away.rs`). A hidden window is a window that is not
+shown: idle lock, Windows lock, sleep, copy expiry, saving and the browser connection go on as ever, so
+an unlocked database stays unlocked until it locks as usual, and the browser can fill from it.
+
+- **What hides.** Only the last window; one of several closes. An untouched form is dropped. A changed form
+  becomes a draft and the database locks first, as closing does. During a save the window stays until the save has
+  ended, and stays for good when the save was refused. A draft that is only in memory asks as
+  before. Without an icon (Explorer does not answer) nothing hides.
+- **The icon** says only "KeePassZero: locked" or "unlocked", and is grey while locked. A click or Enter shows the
+  windows again. Its menu has **Open KeePassZero**, **Lock all databases** and **Quit KeePassZero**. Quit
+  closes every window as its X does without the setting. A window that refuses comes forward, and the program goes on.
+- **Questions from the browser** appear alone, on top, and have the usual two minutes. An update is not offered
+  while the window is hidden; the menu has it afterwards.
+- **Start with Windows** writes `KeePassZero` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: the
+  quoted path and `--background` (`autostart.rs`). Such a start shows only the icon. It unlocks and asks nothing;
+  with **At start: reopen** the locked databases are there when the window is shown. The registry is the truth, not
+  `settings.json`. If Windows turned the entry off (Settings > Apps > Startup, or Task Manager), the
+  app says so and leaves it. If the program file was moved, the next normal start corrects the
+  path, but only in an entry this app wrote whose old file is gone while its drive is there. `--unregister` (the uninstaller) removes the
+  entry when it names this file. In the Store edition the switch is greyed out: Windows ignores such entries of a package.
 
 ## Details and the entry list
 
@@ -353,6 +392,30 @@ in a database with the recycle bin turned off removes it for good. That
 case asks first, and Cancel is the default. The root group cannot be deleted.
 **Move to…** lists every other group except the recycle bin. For an entry in
 the recycle bin a button reads **Restore…** and asks for the group to restore it to. Move a group with **Master key and database settings…**.
+
+### Several entries at once
+
+The entry list is a list box with extended selection (`LBS_EXTENDEDSEL`), so Shift and Ctrl work as in
+Explorer and a screen reader gets the states and events of an ordinary Windows list. `listpick.rs` adds what
+that list box lacks: Ctrl+A, Ctrl+Space, Ctrl with the arrows, Home and End, a press on one of several that does
+not drop the others, and dragging. `Control::index` finds no line while several are chosen, so every command for one entry
+finds none; the shortcuts for copying, showing and editing say in the status line that one entry is needed.
+
+`chosen.rs` fills the right side: the number of chosen entries and **Move to…** or **Restore…**, **Add tag…**,
+**Remove tag…**, the favorite button and **Delete**. The same commands are in the menu of the right click. A drag of the
+choice, or of one entry, onto a group moves it there; onto the recycle bin it deletes. Escape or the right
+button ends a drag, and so does a lock. The headings on the left take no drop. With entries from inside and outside the recycle bin together every command is off,
+because deleting would recycle the ones and destroy the others.
+
+An action on several entries is one change of the vault: one verified save, one hardware-key touch, one undo step, and no change at
+all when a part of it fails. The rules are in `crates/ffi/src/desktop/batch.rs`, without Win32. If the file changed meanwhile,
+they hold for each entry as for a single one (`redo.rs`): tags are added to and removed from the ones the entry has by
+then, and an entry that was to go for good stays when it was changed or restored elsewhere.
+
+The choice is kept by entry, not by line, over a sort, a save and a merge. Entries that are gone or no longer
+listed drop out of it. Another group, a search and a lock end it.
+
+### Saving
 
 Every one of these commands saves exactly like an entry edit: the same
 verified write, backups, merge with a changed file, lock and watch
@@ -667,11 +730,11 @@ uses, so both can be used side by side.
 | `/D=<folder>` | another folder; must be the last switch, without quotes |
 | `/UPDATE=<process>` | used by the updater: wait for that process, and start the app afterwards |
 
-- **Nothing is ended.** While KeePassZero is open the setup asks to close it; a silent one waits 15 seconds and
-  gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
+- **Nothing is ended.** While KeePassZero runs, also with only its icon beside the clock, the setup asks to close it
+  (**Quit KeePassZero** in the menu of the icon); a silent one waits 15 seconds and gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
   setup or the uninstaller.
 - **All or nothing.** New files are written beside the old ones first and then take their places, the client before the others.
-- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay,
+- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay and the start with Windows of this copy,
   for the user who uninstalls. A box, not ticked, also removes settings, recent files and Hello data. Databases, backups and drafts always stay;
   backups and drafts are in `%LOCALAPPDATA%\KeePassZero\Backups`.
 
@@ -724,6 +787,7 @@ counts as the portable edition.
 |---|---|---|
 | Browser support | Yes | No: the setting is greyed out with the reason, Menu > Browser integration explains it, no pipe is ever opened |
 | App data (settings, backups, Hello files) | The real `%LOCALAPPDATA%\KeePassZero` (settings, backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
+| Start with Windows | Yes | No: greyed out with the reason. The icon beside the clock works |
 | Windows Hello | Key `<SID>//KeePassZero//Hello1` | Key `<SID>//KeePassZeroStore//Hello1`; the key store is not redirected, so each edition has its own key and turning Hello off in one never breaks the other |
 | Settings | Its own | Its own; changing one edition does not change the other |
 | Updates | Manual download; the copy of the setup program [updates itself](#updates) after asking | Through the Store |
@@ -819,16 +883,18 @@ Microsoft Edge, Brave, Vivaldi, Firefox) and installs or removes the registratio
 value under HKCU plus a manifest in `%LOCALAPPDATA%\KeePassZero`; no administrator rights). The
 host name is KeePassXC's, so **Install replaces KeePassXC's registration**: when another program
 is registered, the dialog says so and asks (No is the default); **Remove only removes ours**. The
-extension IDs and host name are unverified until the owner's hand check
-(`EXTENSION_IDS_VERIFIED` is false) and the dialog says so.
+host name and the extension's IDs were checked against the running extension and its store
+pages on 2026-12-28.
 
-**Which database answers.** A browser connection is bound when it connects to the unlocked
+**Which database answers.** A browser connection is bound with its first request to the unlocked
 window that was used last (in front, or taking input; a window unlocked later counts as used
 then). A locked window never answers, nor does a window that is saving, locking or closing. With
-no unlocked window the connection is closed at once. The browser is not asked to choose. When
-the answering window saves (any save replaces its vault), locks or closes, its browser
-connections are closed and the extension reconnects to whichever window answers then (pairings
-are stored in the database, so a reconnect needs no new pairing).
+no unlocked window every request is answered "Database not opened", and the next request looks
+again. A click on the extension's icon then also brings the window used last forward (shown if it
+was hidden), so that the database can be unlocked; loading a page does not. The browser is not asked to choose. When
+the answering window saves (any save replaces its vault), locks or closes, the connection stays
+and its next request goes to whichever window answers then, if that database holds the pairing. A
+request that arrives during a save waits for it, at most three seconds.
 
 **Questions.** Pairing (names the connection, shows "Asked by <program>" and the key
 fingerprint) and Consent (site, kind: fill, save or one-time code, and the connection) are
@@ -841,7 +907,9 @@ Mac: 8 clients, one open question per connection, 4 open questions overall.
 **Who is asking.** "Asked by" shows the parent program's product name only when its
 executable has a valid embedded Authenticode signature (`WinVerifyTrust`, no revocation or
 network lookup; looked up only when a question is shown, because it can take a second and
-would keep other programs waiting at the pipe) and the parent started before the proxy; the name comes from the signed
+would keep other programs waiting at the pipe) and the parent started before the proxy. Chrome and
+Edge start the proxy through `cmd.exe`: when the parent is the one in the system folder, the
+program above it is named instead, by the same rules. The name comes from the signed
 file's version resource, never from a command line. Otherwise it reads "Unverified program"
 with the file name on a second line (and the default pairing name is "Browser"). Programs
 signed only by catalog count as unverified.

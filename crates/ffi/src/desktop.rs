@@ -1,5 +1,6 @@
 //! Platform-independent encrypted staging and exclusive recovery for desktop clients.
 pub mod attachments;
+pub mod batch;
 pub mod browser_gate;
 pub mod browser_manifest;
 pub mod cost;

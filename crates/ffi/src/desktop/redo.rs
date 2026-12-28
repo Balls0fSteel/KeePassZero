@@ -2,6 +2,7 @@
 //! the database settings mostly from the file, so a change that is merged as it stands can
 //! take back what another program changed, or be lost itself. The clients merge the vault
 //! from before the change instead and then use these.
+use super::batch::{Act, Batch, by_id, unique};
 use crate::command::CommandKind;
 use crate::{
     Command, DatabaseSettings, EntryDetail, EntryEdit, EntrySummary, GroupInfo, SearchOptions, SecretString,
@@ -19,6 +20,8 @@ pub enum Redo {
     DeleteEntry(String),
     DeleteGroup(String),
     EmptyRecycleBin,
+    /// A deletion or a change of tags of several entries.
+    Batch(Batch),
 }
 
 /// How a change came out on the merged file.
@@ -42,9 +45,16 @@ impl Redo {
     pub fn apply(&self, before: &Vault, merged: &Vault, now: i64) -> Result<Made, VaultError> {
         match self {
             Self::Edit(id, changes) => return edit(before, merged, id, changes.clone(), now),
-            Self::DeleteEntry(_) | Self::DeleteGroup(_) | Self::EmptyRecycleBin => {
-                return delete(before, merged, self, now);
+            Self::DeleteEntry(id) => {
+                return delete_entries(before, merged, std::slice::from_ref(id), now);
             }
+            Self::DeleteGroup(_) | Self::EmptyRecycleBin => return delete(before, merged, self, now),
+            Self::Batch(batch) => match batch.act {
+                Act::Delete { .. } => return delete_entries(before, merged, &batch.ids, now),
+                // `Batch::redo` leaves a move to the merge.
+                Act::Move(_) => Err(VaultError::Unsupported),
+                _ => batch.tag_again(merged, now),
+            },
             Self::RenameGroup(group_id, name) => merged
                 .apply(
                     Command::RenameGroup {
@@ -197,11 +207,10 @@ impl Tree {
         found
     }
 
-    /// Whether the entry or group is there, whether it is in the recycle bin, and whether
-    /// deleting it is for good. The rule is the core's (`delete_entry`, `delete_group`).
+    /// Whether the group is there, whether it is in the recycle bin, and whether deleting it is
+    /// for good. The rule is the core's (`delete_group`).
     fn fate(&self, what: &Redo) -> Option<(bool, bool)> {
         let (binned, holds_bin) = match what {
-            Redo::DeleteEntry(id) => (self.entries.iter().find(|e| e.id == *id)?.in_recycle_bin, false),
             Redo::DeleteGroup(id) => {
                 let inside = self.within(id);
                 let holds = self
@@ -218,9 +227,6 @@ impl Tree {
     /// What a deletion takes: groups, parents first, and entries.
     fn taken(&self, what: &Redo) -> (Vec<&GroupInfo>, Vec<&EntrySummary>) {
         let (top, keep_top) = match what {
-            Redo::DeleteEntry(id) => {
-                return (Vec::new(), self.entries.iter().filter(|e| e.id == *id).collect());
-            }
             Redo::DeleteGroup(id) => (Some(id.as_str()), false),
             _ => {
                 let bin = self.groups.iter().find(|g| g.is_recycle_bin);
@@ -240,7 +246,51 @@ impl Tree {
     }
 }
 
-/// Delete on the merged file. What goes for good must be as it was here: an entry that was
+/// Delete entries on the merged file, by the rule of `delete` for each. One that was deleted
+/// there too needs nothing.
+fn delete_entries(before: &Vault, merged: &Vault, ids: &[String], now: i64) -> Result<Made, VaultError> {
+    let (old, new) = (by_id(before)?, by_id(merged)?);
+    let bin = |v: &Vault| Ok::<_, VaultError>(v.database_settings()?.recycle_bin_enabled);
+    let (old_bin, new_bin) = (bin(before)?, bin(merged)?);
+    let mut going = Vec::new();
+    let mut spared = false;
+    for id in unique(ids) {
+        let was = old.get(id).ok_or(VaultError::NotFound)?;
+        let Some(there) = new.get(id) else { continue };
+        let for_good = was.in_recycle_bin || !old_bin;
+        let for_good_there = there.in_recycle_bin || !new_bin;
+        if !for_good && there.in_recycle_bin {
+            // In the recycle bin already. Once more would be for good.
+            continue;
+        }
+        if !for_good && for_good_there {
+            return Err(VaultError::MergeConflict);
+        }
+        // Into the recycle bin with all that changed, or for good if it is as it was.
+        let recycled = !for_good_there && !was.in_recycle_bin;
+        if recycled
+            || (there.group_id == was.group_id
+                && there.in_recycle_bin == was.in_recycle_bin
+                && unchanged(before, merged, id)?)
+        {
+            going.push(crate::command::uuid(id)?);
+        } else {
+            spared = true;
+        }
+    }
+    let at = crate::command::timestamp(now)?;
+    if !going.is_empty() {
+        merged.edit_core(CommandKind::DeleteEntry, |v| {
+            for id in &going {
+                v.delete_entry(id, at)?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(if spared { Made::Spared } else { Made::Whole })
+}
+
+/// Delete groups on the merged file. What goes for good must be as it was here: an entry that was
 /// taken out of the recycle bin, changed or added elsewhere stays, with its groups.
 fn delete(before: &Vault, merged: &Vault, what: &Redo, now: i64) -> Result<Made, VaultError> {
     let (old, new) = (Tree::of(before)?, Tree::of(merged)?);
@@ -259,7 +309,6 @@ fn delete(before: &Vault, merged: &Vault, what: &Redo, now: i64) -> Result<Made,
     if !for_good_there && !was_binned {
         // Into the recycle bin, with all that changed.
         let command = match what {
-            Redo::DeleteEntry(id) => Command::DeleteEntry { entry_id: id.clone() },
             Redo::DeleteGroup(id) => Command::DeleteGroup { group_id: id.clone() },
             _ => return Err(VaultError::Internal),
         };
@@ -338,7 +387,6 @@ fn delete(before: &Vault, merged: &Vault, what: &Redo, now: i64) -> Result<Made,
     let at = kpz_core::Timestamp::from_unix(now).ok_or(VaultError::InvalidArgument)?;
     let id = |id: &str| kpz_core::Uuid::from_hex(id).ok_or(VaultError::NotFound);
     let kind = match what {
-        Redo::DeleteEntry(_) => CommandKind::DeleteEntry,
         Redo::DeleteGroup(_) => CommandKind::DeleteGroup,
         _ => CommandKind::EmptyRecycleBin,
     };
@@ -573,5 +621,60 @@ mod tests {
         assert_eq!(merge("a;b", "b", "A;b;d").as_deref(), Some("b;d"));
         assert_eq!(merge("a", "", ""), None);
         assert_eq!(merge("a", "a;X", "a;x").as_deref(), Some("a;X"));
+    }
+
+    /// The recycle bin is emptied here while the file has another one: what was in the bin
+    /// here goes, and what was deleted elsewhere stays in the bin.
+    #[test]
+    fn emptying_the_bin_leaves_what_another_one_held() -> Result<(), VaultError> {
+        use crate::{Credentials, KdfSettings, NewVaultSettings, SaveOptions, SecretBytes};
+        let login = || Credentials {
+            password: Some(SecretBytes::new(b"x".to_vec())),
+            key_file: None,
+        };
+        let now = 1_760_000_000;
+        let settings = NewVaultSettings {
+            name: "T".into(),
+            cipher: None,
+            kdf: Some(KdfSettings::AesKdf { rounds: 10 }),
+            compression: None,
+        };
+        let here = Vault::create(settings, login(), now)?;
+        let root = here.info()?.root_group_id;
+        let add = |v: &Vault| {
+            let group_id = root.clone();
+            let made = v.apply(Command::AddEntry { group_id }, now)?;
+            made.created_id.ok_or(VaultError::Internal)
+        };
+        let bin = |v: &Vault| v.info()?.recycle_bin_id.ok_or(VaultError::NotFound);
+        let delete = |v: &Vault, id: &str, at| v.apply(Command::DeleteEntry { entry_id: id.into() }, at);
+        let (first, mine, theirs) = (add(&here)?, add(&here)?, add(&here)?);
+        // Once its bin was deleted for good, a database gets a different one on each device.
+        delete(&here, &first, now + 1)?;
+        here.apply(
+            Command::DeleteGroup {
+                group_id: bin(&here)?,
+            },
+            now + 2,
+        )?;
+        let there = Vault::open(here.save(SaveOptions::default(), None)?, login(), None)?;
+        delete(&here, &mine, now + 3)?;
+        delete(&there, &theirs, now + 4)?;
+        let (inner, outer) = (bin(&here)?, bin(&there)?);
+        assert_ne!(inner, outer);
+
+        let (merged, _) = here.merged_for_save(&there.save(SaveOptions::default(), None)?, now + 5)?;
+        assert_eq!(bin(&merged)?, outer);
+        let made = Redo::EmptyRecycleBin.apply(&here, &merged, now + 6)?;
+        assert_eq!(made, Made::Spared);
+        assert!(merged.entry(mine).is_err());
+        assert!(merged.entry(theirs)?.in_recycle_bin);
+        let inner = merged.groups()?.into_iter().find(|g| g.id == inner);
+        assert!(inner.is_some_and(|g| g.in_recycle_bin && !g.is_recycle_bin));
+        // Once more, now that both are together: everything goes.
+        merged.apply(Command::EmptyRecycleBin, now + 7)?;
+        assert_eq!(merged.info()?.entries_in_recycle_bin, 0);
+        assert_eq!(merged.groups()?.len(), 2);
+        Ok(())
     }
 }

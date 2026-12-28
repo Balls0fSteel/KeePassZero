@@ -120,6 +120,7 @@ pub fn ask_settings(owner: windows_sys::Win32::Foundation::HWND, current: Curren
         },
         confirm: |_, _| true,
         shown,
+        follow: |_, _| None,
     };
     let answers = form::run_with(owner, "Database settings", items, "Save", rules);
     let current = CURRENT.with_borrow_mut(Option::take);

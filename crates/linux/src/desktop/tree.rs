@@ -137,6 +137,10 @@ impl Library {
                 }
                 self.accept_drops(&row, id);
             }
+            // Entries are deleted by it.
+            if matches!(place, Place::Bin(_)) && top_of_bin && !self.recovery {
+                self.accept_drops(&row, id);
+            }
         }
         self.show_tree();
         let keys = gtk::EventControllerKey::new();
@@ -341,7 +345,8 @@ impl Library {
         gdk::ContentProvider::for_value(&drag.to_value())
     }
 
-    /// Whether this group takes what is dragged: where "Move to" would offer it.
+    /// Whether this group takes what is dragged: where "Move to" would offer it, and entries
+    /// also on the recycle bin.
     pub(super) fn may_drop(&self, drag: &Drag, onto: &str) -> bool {
         if drag.from != self.serial || !self.may_move() {
             return false;
@@ -350,7 +355,7 @@ impl Library {
         let dragged = match &drag.item {
             // What is dragged is in the list.
             Item::Entry(id) => match rows.iter().find(|e| &e.id == id) {
-                Some(entry) => Dragged::EntryIn(&entry.group_id),
+                Some(entry) => Dragged::EntriesIn(std::slice::from_ref(&entry.group_id)),
                 None => return false,
             },
             Item::Group(id) => Dragged::Group(id),
@@ -358,12 +363,23 @@ impl Library {
         groups::takes(&self.reader.all, dragged, onto)
     }
 
-    /// Do what "Move to" does.
+    /// Do what "Move to" does, or "Delete" on the recycle bin.
     fn drop_onto(&self, drag: &Drag, onto: &str) -> bool {
         let Some(ui) = self.ui.upgrade().filter(|_| self.may_drop(drag, onto)) else {
             return false;
         };
         let to = onto.to_owned();
+        if let Item::Entry(id) = &drag.item
+            && self.reader.all.iter().any(|g| g.is_recycle_bin && g.id == to)
+        {
+            let Ok(info) = self.reader.vault.info() else {
+                return false;
+            };
+            let removal = groups::entry_removal(false, info.recycle_bin_enabled);
+            let text = groups::confirm_text("entry", removal);
+            ui.delete(text, "Delete this entry?", Change::Delete(id.clone()));
+            return true;
+        }
         ui.change(match drag.item.clone() {
             Item::Entry(id) => Change::MoveEntry { id, to },
             Item::Group(id) => Change::MoveGroup { id, to },
@@ -633,9 +649,28 @@ pub(super) mod tests {
             .iter()
             .find(|g| g.is_recycle_bin)
             .map(|g| g.id.clone());
-        assert!(lib()?.go(&Place::Bin(bin.ok_or("no bin")?)));
+        let bin = bin.ok_or("no bin")?;
+        assert!(lib()?.go(&Place::Bin(bin.clone())));
+        assert!(
+            !lib()?.may_drop(&drag(Item::Entry(entry.clone()))?, &bin),
+            "it is in it"
+        );
         assert!(dropped(drag(Item::Entry(entry.clone()))?, &root)?);
         assert!(in_group(&entry)? == root);
+        // And into it again, as Delete does.
+        assert!(lib()?.go(&Place::All));
+        assert!(targets(&Place::Bin(bin.clone()))? == 1);
+        assert!(lib()?.drop_onto(&drag(Item::Entry(entry.clone()))?, &bin));
+        until(|| !ui.busy.get());
+        let binned = read(&s.db)?.vault.entries(
+            String::new(),
+            kpz_ffi::SearchOptions {
+                include_recycle_bin: true,
+                ..Default::default()
+            },
+        );
+        let binned = binned.map_err(|_| "entries")?;
+        assert!(binned.iter().any(|e| e.id == entry && e.group_id == bin));
 
         // A recovery copy stays as it is.
         let copy = Library::show(&ui, &win, read(&s.db)?, true);

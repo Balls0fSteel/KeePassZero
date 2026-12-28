@@ -1254,7 +1254,6 @@
     "The browser finds KeePassZero through a small file in its own folder. Choose the folder once; KeePassZero then writes the file. This replaces the same file written by KeePassXC, so use one of the two apps per browser.": {},
     "Installed": {},
     "Install…": {},
-    "The extension identifiers in the file are not verified yet. If the browser says the helper is forbidden, they are wrong.": {},
     "Listening for browsers": {},
     "Browser support needs a build signed with a developer team (it uses the app group).": {},
     "The folder name is too long for the local socket this needs.": {},

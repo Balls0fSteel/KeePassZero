@@ -209,7 +209,8 @@ impl Window {
                 let name = listing::COLUMNS.get(i).copied().unwrap_or("");
                 button!(COLUMN + i, name, Kind::Column, None, true)
             });
-            let entries = list!(ENTRY, LBS_OWNERDRAWFIXED);
+            // Of several, by the list box itself: a screen reader knows its choices and says them.
+            let entries = list!(ENTRY, LBS_OWNERDRAWFIXED | LBS_EXTENDEDSEL);
             let tile = part!(Part::Tile, "", true);
             let detail_label = part!(Part::Title, "", true);
             let group_path = part!(Part::Path, "", true);
@@ -217,6 +218,13 @@ impl Window {
             let restore = button!(MOVE_ENTRY, "Restore…", Normal, Some(theme::UNDO), true);
             let star = button!(FAVORITE, "Add to favorites", Sign, Some(theme::STAR), true);
             let more = button!(MORE, "More for this entry", Sign, Some(theme::MORE), true);
+            let many = chosen::Buttons {
+                move_to: button!(MOVE_ENTRY, "Move to…", Normal, Some(theme::FOLDER), true),
+                add_tag: button!(ADD_TAG, "Add tag…", Normal, Some(theme::TAG), true),
+                remove_tag: button!(REMOVE_TAG, "Remove tag…", Normal, Some(theme::TAG), true),
+                favorite: button!(FAVORITE, "Add to favorites", Normal, Some(theme::STAR), true),
+                delete: button!(DELETE_ENTRY, "Delete", Normal, Some(theme::DELETE), true),
+            };
             let details = list!(DETAILS, LBS_OWNERDRAWVARIABLE);
             // The form.
             let title = part!(Part::Heading, "", false);
@@ -326,6 +334,7 @@ impl Window {
                 restore,
                 star,
                 more,
+                many,
                 title,
                 status,
                 open,
@@ -413,6 +422,7 @@ impl Window {
                 notice: None,
                 emergency: None,
                 closing: false,
+                leaving: false,
                 file_read_only: false,
                 path: None,
                 key_path: None,
@@ -579,6 +589,7 @@ impl Window {
         let (w, h) = (r.right * 96 / self.scale, r.bottom * 96 / self.scale);
         let writing = self.writing.is_some();
         if page != Page::Browse || writing {
+            self.panes.end_drag();
             self.conceal();
         }
         // Where every control of this page goes; the others are hidden.
@@ -885,6 +896,20 @@ impl Window {
         let wide = w - b;
         let top = match self.head.get() {
             Head::None => BAR,
+            Head::Many => {
+                p.extend([
+                    at(self.detail_label, b + 20, BAR + 14, wide - 40, 40),
+                    at(self.group_path, b + 20, BAR + 58, wide - 40, 24),
+                ]);
+                if !self.recovering {
+                    let width = (wide - 40).min(240);
+                    for (i, button) in self.many.all().into_iter().enumerate() {
+                        let y = BAR + 98 + i as i32 * 44 + if i == 4 { 16 } else { 0 };
+                        p.push(at(button, b + 20, y, width, 36));
+                    }
+                }
+                foot
+            }
             head => {
                 let more = w - 12 - SIGN;
                 let mut left = more;
@@ -907,7 +932,9 @@ impl Window {
                 BAR + STRIP + 76
             }
         };
-        p.push(at(self.details, b + 1, top, wide - 1, foot - top));
+        if top < foot {
+            p.push(at(self.details, b + 1, top, wide - 1, foot - top));
+        }
         let waiting = self.writing.is_some() && self.key_in_use();
         p.push(at(
             self.status,

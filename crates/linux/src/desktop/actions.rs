@@ -374,7 +374,7 @@ impl Desktop {
     }
 
     /// Into the recycle bin at once (Undo and Restore bring it back), for good after a question.
-    fn delete(self: &Rc<Self>, text: Option<String>, question: &str, change: Change) {
+    pub(super) fn delete(self: &Rc<Self>, text: Option<String>, question: &str, change: Change) {
         match text {
             None => self.change(change),
             Some(text) => self.ask(question, &text, "Delete", |ui| ui.change(change)),

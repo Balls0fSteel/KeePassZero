@@ -154,7 +154,7 @@ pub struct Candidate {
 /// The rule for which database answers a new browser connection: among the windows that
 /// hold an unlocked database with an open gate, the one used last. A locked window (or
 /// one whose gate is closed because it is saving, locking or closing) never answers; with
-/// none left the connection is closed.
+/// none left the browser hears "Database not opened".
 pub fn pick(windows: &[Candidate]) -> Option<u64> {
     windows
         .iter()

@@ -67,7 +67,7 @@
     }
 
     @MainActor
-    @Test func aConnectionIsBoundToTheUnlockedDatabaseAndRefusedWhenLocked() async throws {
+    @Test func aConnectionOutlivesALockAndFindsTheDatabaseThatIsOpen() async throws {
         let t = TestApp()
         let path = shortSocketPath()
         t.app.browser.socketPathOverride = path
@@ -75,26 +75,46 @@
         t.app.settings.browserSupportEnabled = true
         defer { t.app.settings.browserSupportEnabled = false }
 
-        // Nothing unlocked: the connection is closed without an answer.
-        let refused = try #require(await off { connect(path) })
-        let none = await off {
-            _ = BrowserSocketServer.writeFrame(refused, Data("{}".utf8))
-            defer { close(refused) }
-            return BrowserSocketServer.readFrame(refused)
+        // One connection all the way. A broken request tells the two states apart: "database
+        // not opened" (1) comes from a closed gate, anything else from the protocol.
+        let client = try #require(await off { connect(path) })
+        defer { close(client) }
+        // What the app says without being asked is kept apart from the replies.
+        var told: [String] = []
+        func next() async throws -> [String: Any] {
+            let frame = try #require(await off { BrowserSocketServer.readFrame(client, timeout: 20) })
+            return try #require(JSONSerialization.jsonObject(with: frame) as? [String: Any])
         }
-        #expect(none == nil)
+        func ask(_ body: String) async throws -> [String: Any] {
+            _ = await off { BrowserSocketServer.writeFrame(client, Data(body.utf8)) }
+            while true {
+                let reply = try await next()
+                guard let action = reply["action"] as? String, action.hasPrefix("database-") else { return reply }
+                told.append(action)
+            }
+        }
+        func hear() async throws -> String? {
+            told.isEmpty ? try await next()["action"] as? String : told.removeFirst()
+        }
+        // Nothing unlocked: the protocol answers all the same, so the extension can say why.
+        #expect(try await ask("not json")["errorCode"] != nil)
+        #expect(t.app.browser.targetSession() == nil)
 
         let session = await t.unlocked()
-        let client = try #require(await off { connect(path) })
-        let reply = await off {
-            defer { close(client) }
-            _ = BrowserSocketServer.writeFrame(client, Data("not json".utf8))
-            return BrowserSocketServer.readFrame(client)
-        }
-        // An error reply of the protocol, not silence.
-        let body = try #require(reply)
-        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(object["errorCode"] != nil)
+        #expect(try await ask("not json")["errorCode"] as? Int != 1)
+        let gate = try #require(session.editor?.browserGate)
+        #expect(try await hear() == "database-unlocked")
+
+        session.lock()
+        #expect(try await hear() == "database-locked")
+        #expect(!gate.open)
+        #expect(try await ask("not json")["errorCode"] as? Int != 1)
+
+        // The next database that opens answers on the same connection.
+        let second = await t.unlocked()
+        #expect(second.editor?.browserGate !== gate)
+        #expect(try await hear() == "database-unlocked")
+        #expect(try await ask("not json")["errorCode"] as? Int != 1)
         withExtendedLifetime(session) {}
     }
 
@@ -271,11 +291,6 @@
         #expect(attention == 1)  // the app came forward once, not once per question
         t.app.settings.browserSupportEnabled = false
         for task in open { #expect(await task.value == .denied) }
-    }
-
-    @MainActor
-    @Test func anExtensionIdentifierNoteShowsWhileTheIdsAreUnverified() {
-        #expect(!NativeMessagingManifest.extensionIDsVerified)
     }
 
     /// Runs blocking socket code off the main actor.

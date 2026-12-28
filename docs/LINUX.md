@@ -49,7 +49,7 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - The side bar lists all entries, favorites, one-time codes, passkeys, groups, tags, entries that
   expire soon and the recycle bin. A group shows its own entries, not those of its subgroups.
 - Groups close and open with their arrow, or with **Left** and **Right**. Drag an entry or a group onto a group to
-  move it; a closed group opens when you hold the drag over it. Dragging works within one window, and not in
+  move it, or an entry onto the recycle bin to delete it; a closed group opens when you hold the drag over it. Dragging works within one window, and not in
   recovery copies, during a save or while an editor is open.
   **Ctrl+F** searches the whole database outside the recycle bin, whatever is chosen on the left:
   titles, usernames, websites, notes, tags and custom fields that are not protected, and passwords
@@ -247,7 +247,7 @@ extension. It is **off** until you turn it on. It opens no network connection.
   processes, one of them answers and another takes over when it closes.
   KDBX 3.1 files and recovery copies never answer.
 - **Paired with this database** in the same window lists the browsers and
-  revokes them. The extension may have to reconnect after a save.
+  revokes them.
 
 The helper `keepasszero-proxy` must be beside the app. Turning the feature on
 copies it to `$XDG_DATA_HOME/keepasszero` (`~/.local/share/keepasszero`), so the

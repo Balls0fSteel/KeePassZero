@@ -47,24 +47,18 @@
     public enum NativeMessagingManifest {
         /// The host name the KeePassXC-Browser extension connects to. The unmodified
         /// extension has it built in, so the manifest must carry exactly this name.
-        /// TODO-verify against the protocol document at the hand check.
+        /// Checked by running the extension on 2026-12-28.
         public static let hostName = "org.keepassxc.keepassxc_browser"
         public static let fileName = hostName + ".json"
         public static let folderName = "NativeMessagingHosts"
 
-        /// False until the extension ids below and the host name are checked against the real
-        /// extension at the hand check (docs/work/m8-browser.md). While false, the Browser
-        /// settings say so next to the install buttons. Set it to true only after that check.
-        public static let extensionIDsVerified = false
-
-        /// Origins of the KeePassXC-Browser extension in Chrome-family browsers (Chrome Web
-        /// Store ids). TODO-verify: from memory of the extension's store listings, not from
-        /// the protocol document; check them at the hand check.
+        /// Origins of the KeePassXC-Browser extension in Chrome-family browsers: its ids in the
+        /// Chrome Web Store and among the Edge add-ons, checked there on 2026-12-28.
         public static let chromeOrigins = [
             "chrome-extension://oboonakemofpalcgghocfoadofidjkkk/",
             "chrome-extension://pdffhmdngciaglkoonimfcmckehcpafo/",
         ]
-        /// The extension's id in Firefox. TODO-verify, as above.
+        /// The extension's id in Firefox, checked at addons.mozilla.org.
         public static let firefoxExtensions = ["keepassxc-browser@keepassxc.org"] // public extension ID; privacy-check: allow
 
         /// The manifest for `browser`, pointing at the proxy executable at `proxyPath`

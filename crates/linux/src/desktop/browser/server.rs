@@ -30,12 +30,15 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// How long a browser may be silent, before its first request and after it.
 const IDLE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(600));
 const TICK: Duration = Duration::from_millis(200);
+/// How long a request waits for a window that is saving or locking.
+const CLOSED_WAIT: Duration = Duration::from_secs(3);
+const CLOSED_POLL: Duration = Duration::from_millis(10);
 /// How soon a waiting question notices a lock.
 const POLL: Duration = Duration::from_millis(50);
 pub const UNKNOWN: &str = "Unknown process";
 pub const UNVERIFIED: &str = "Unverified program";
 
-/// The vault a connection talks to for as long as it lasts, and the gate in front of it.
+/// The vault a connection talks to until it is locked or replaced, and the gate in front of it.
 pub struct Binding {
     pub vault: Arc<Vault>,
     pub gate: Arc<Gate>,
@@ -84,7 +87,6 @@ pub enum Refused {
 
 struct Client {
     stream: UnixStream,
-    gate: Mutex<Option<Arc<Gate>>>,
     idle: Mutex<Option<Instant>>,
     served: AtomicBool,
     /// Asked two questions at once.
@@ -178,8 +180,7 @@ impl Drop for Server {
 }
 
 impl Shared {
-    /// Disconnect browsers whose database was locked or replaced, so that they connect again,
-    /// and silent ones.
+    /// Disconnect silent browsers.
     fn sweep(&self) {
         for client in lock(&self.clients).iter() {
             let limit = if client.served.load(Ordering::SeqCst) {
@@ -187,9 +188,7 @@ impl Shared {
             } else {
                 IDLE.0
             };
-            if lock(&client.gate).as_ref().is_some_and(|g| g.is_retired())
-                || lock(&client.idle).is_some_and(|t| t.elapsed() > limit)
-            {
+            if lock(&client.idle).is_some_and(|t| t.elapsed() > limit) {
                 let _ = client.stream.shutdown(Shutdown::Both);
             }
         }
@@ -201,7 +200,6 @@ fn admit(shared: &Arc<Shared>, stream: UnixStream, proxy: &Path, post: &Post) {
     let Ok(copy) = stream.try_clone() else { return };
     let client = Arc::new(Client {
         stream: copy,
-        gate: Mutex::default(),
         idle: Mutex::new(Some(Instant::now())),
         served: AtomicBool::default(),
         dropped: AtomicBool::default(),
@@ -278,21 +276,25 @@ fn wait<T>(answer: &Receiver<T>, limit: Duration, stop: impl Fn() -> bool) -> Op
 }
 
 fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid: i32, post: Post) {
-    let (tx, rx) = mpsc::channel();
-    post(Event::Bind(tx));
     let stopped = || shared.stopped.load(Ordering::SeqCst);
-    let Some(Binding { vault, gate }) = wait(&rx, Duration::from_secs(10), stopped) else {
+    // The database that is open now, and the host that asks its window.
+    let bind = || {
+        let (tx, rx) = mpsc::channel();
+        post(Event::Bind(tx));
+        let Binding { vault, gate } = wait(&rx, Duration::from_secs(10), stopped)?;
+        let host = Arc::new(Host {
+            shared: shared.clone(),
+            client: client.clone(),
+            gate: gate.clone(),
+            pid,
+            post: post.clone(),
+        });
+        Some((vault, gate, host))
+    };
+    let Some((vault, mut gate, host)) = bind() else {
         return;
     };
-    lock(&client.gate).replace(gate.clone());
-    let host = Arc::new(Host {
-        shared: shared.clone(),
-        client: client.clone(),
-        gate: gate.clone(),
-        pid,
-        post,
-    });
-    let Ok(connection) = BrowserConnection::new(vault, host) else {
+    let Ok(connection) = BrowserConnection::new(Some(vault), host) else {
         return;
     };
     loop {
@@ -300,9 +302,26 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
         let request = framing::read_message(&mut stream);
         lock(&client.idle).take();
         let Ok(Some(request)) = request else { return };
-        let reply = match gate.enter() {
-            Some(_inside) => connection.handle(request),
-            None => NOT_OPENED.to_vec(),
+        let since = Instant::now();
+        let reply = loop {
+            // Locked, or replaced by a save: go on with the database that is open now. The
+            // connection stays, because the extension needs several clicks to notice a lost one.
+            if gate.is_retired() {
+                let Some((vault, new, host)) = bind() else { return };
+                connection.attach(Some(vault), host);
+                gate = new;
+            }
+            if let Some(_inside) = gate.enter() {
+                break connection.handle(request);
+            }
+            if stopped() {
+                return;
+            }
+            // The window is saving or locking, which is over in a moment.
+            if since.elapsed() >= CLOSED_WAIT {
+                break NOT_OPENED.to_vec();
+            }
+            std::thread::sleep(CLOSED_POLL);
         };
         if stopped()
             || client.dropped.load(Ordering::SeqCst)
@@ -381,4 +400,7 @@ impl BrowserHost for Host {
     fn lock_requested(&self) {
         (self.post)(Event::Lock(self.gate.clone()));
     }
+
+    /// Nothing listens while no database is open, and this one was open a moment ago.
+    fn unlock_requested(&self) {}
 }

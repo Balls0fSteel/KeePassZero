@@ -37,6 +37,7 @@ struct HostState {
     pairing_asks: usize,
     saves: usize,
     locks: usize,
+    unlocks: usize,
 }
 
 #[derive(Default)]
@@ -79,6 +80,9 @@ impl BrowserHost for Host {
     }
     fn lock_requested(&self) {
         self.0.lock().unwrap().locks += 1;
+    }
+    fn unlock_requested(&self) {
+        self.0.lock().unwrap().unlocks += 1;
     }
 }
 
@@ -272,7 +276,7 @@ fn save_and_reopen(v: &Vault) -> Arc<Vault> {
 }
 
 fn connect(v: &Arc<Vault>, host: &Arc<Host>) -> Arc<BrowserConnection> {
-    BrowserConnection::new(v.clone(), host.clone()).unwrap()
+    BrowserConnection::new(Some(v.clone()), host.clone()).unwrap()
 }
 
 fn get_logins(c: &mut Client, conn: &BrowserConnection, url: &str) -> (Value, Option<Value>) {
@@ -447,17 +451,22 @@ fn pairing_ends_undo_so_it_cannot_be_undone_away_and_a_name_is_not_taken_over() 
     c.associate(&conn);
     assert!(!v.undo_state().unwrap().can_undo);
 
-    // A second browser asks for the same name with another key: refused, first stays.
+    // A second browser asks for the same name with another key: it gets a number, the first
+    // stays. The same browser again keeps its name.
     let conn2 = connect(&v, &host);
     let mut other = Client::new(8, 120);
     other.key_exchange(&conn2);
-    let (outer, inner) = other.call(
-        &conn2,
-        "associate",
-        json!({"key": B64.encode(other.secret.public_key().as_bytes()), "idKey": B64.encode(other.id_key())}),
-    );
-    assert!(inner.is_none());
-    assert!(outer.get("errorCode").is_some());
+    for _ in 0..2 {
+        let (_, inner) = other.call(
+            &conn2,
+            "associate",
+            json!({"key": B64.encode(other.secret.public_key().as_bytes()), "idKey": B64.encode(other.id_key())}),
+        );
+        assert_eq!(inner.unwrap()["id"], "laptop 2");
+    }
+    let second = v.database_custom_data("KPXC_BROWSER_laptop 2").unwrap().unwrap();
+    assert_eq!(B64.decode(second).unwrap(), other.id_key());
+    assert!(v.database_custom_data("KPXC_BROWSER_laptop 3").unwrap().is_none());
     let stored = v.database_custom_data("KPXC_BROWSER_laptop").unwrap().unwrap();
     assert_eq!(B64.decode(stored).unwrap(), c.id_key());
 }
@@ -735,8 +744,9 @@ fn a_code_is_bound_to_the_site_and_the_entry() {
     );
     let (host, conn, mut c) = paired(&v);
 
-    // No URL: refused before anything is asked.
-    let (outer, _) = c.call(&conn, "get-totp", json!({"uuid": bank}));
+    // An entry without a website: nothing to name in the question, so nothing is asked.
+    let loose = add_login(&v, "", "x", "y", vec![]);
+    let (outer, _) = c.call(&conn, "get-totp", json!({"uuid": loose}));
     assert_eq!(outer["errorCode"], 8);
     assert!(host.0.lock().unwrap().consents.is_empty());
 
@@ -756,6 +766,54 @@ fn a_code_is_bound_to_the_site_and_the_entry() {
         json!({"uuid": bank, "url": "https://bank.example.com/x"}),
     );
     assert_eq!(t.unwrap()["totp"].as_str().unwrap().len(), 6);
+
+    // The extension names the entry alone: the question then names the entry's own site.
+    let bare = add_login(
+        &v,
+        "shop.example.com",
+        "buyer",
+        "shop-pw",
+        vec![set("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP")],
+    );
+    let (_, t) = c.call(&conn, "get-totp", json!({"uuid": bare}));
+    assert_eq!(t.unwrap()["totp"].as_str().unwrap().len(), 6);
+    assert_eq!(
+        host.0.lock().unwrap().consents.last().unwrap().1,
+        "https://shop.example.com"
+    );
+    // Its login says that there is a code, and not what it is.
+    let (_, g) = get_logins(&mut c, &conn, "https://shop.example.com/");
+    assert_eq!(g.unwrap()["entries"][0]["totp"], "1");
+}
+
+#[test]
+fn a_connection_made_while_locked_gets_the_database_later() {
+    let (v, _) = setup_vault();
+    let (_, _, mut c) = paired(&v);
+    let locked = Host::new(None, false);
+    let conn = BrowserConnection::new(None, locked.clone()).unwrap();
+    c.key_exchange(&conn);
+    for (action, inner) in [
+        ("get-databasehash", json!({})),
+        ("generate-password", json!({})),
+        (
+            "get-logins",
+            json!({"url": "https://example.com/", "keys": c.keys("laptop")}),
+        ),
+    ] {
+        let (outer, inner) = c.call(&conn, action, inner);
+        assert!(inner.is_none());
+        assert_eq!(outer["errorCode"], 1);
+    }
+    let asked = locked.0.lock().unwrap();
+    assert_eq!((asked.consents.len(), asked.pairing_asks, asked.locks), (0, 0, 0));
+    drop(asked);
+    let host = Host::new(None, true);
+    conn.attach(Some(v.clone()), host.clone());
+    let (_, g) = get_logins(&mut c, &conn, "https://example.com/");
+    assert_ne!(g.unwrap()["count"], "0");
+    assert_eq!(host.0.lock().unwrap().consents.len(), 1);
+    assert!(locked.0.lock().unwrap().consents.is_empty());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use super::{
     control::{Control, Quiet},
     details::{self, Kind},
     draw::{self, Buffer, Mark, Picture, centred, fill, icon, inset, line, rect, round, rule},
-    fields, glyphs, listing, localtime, scroll, session,
+    fields, glyphs, listing, listpick, localtime, scroll, session,
     theme::{self, Face, look, px},
 };
 use kpz_ffi::desktop::groups::{self, Dragged, Tree};
@@ -21,7 +21,7 @@ use windows_sys::Win32::{
     Foundation::*,
     Graphics::Gdi::*,
     UI::{
-        Controls::{DRAWITEMSTRUCT, ODA_FOCUS, ODS_SELECTED, WM_MOUSELEAVE},
+        Controls::{DRAWITEMSTRUCT, ODA_FOCUS, ODS_FOCUS, ODS_SELECTED, WM_MOUSELEAVE},
         Input::KeyboardAndMouse::{GetCapture, GetFocus, ReleaseCapture, SetCapture},
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -798,18 +798,10 @@ fn choose_under_mouse(list: HWND, lp: LPARAM) {
     if let Some(at) = theme::line_at(list, lp) {
         let list = Control(list);
         list.focus();
-        if list.index() != at {
+        // One of several leaves them all chosen: the menu is for all.
+        if !listpick::is_chosen(list, at) {
             list.message(LB_SETCURSEL, at, 0);
-            // SAFETY: tells the parent, as the list does for a left click.
-            unsafe {
-                let id = GetDlgCtrlID(list.0) as usize;
-                SendMessageW(
-                    GetParent(list.0),
-                    WM_COMMAND,
-                    id | (LBN_SELCHANGE as usize) << 16,
-                    list.0 as isize,
-                );
-            }
+            listpick::notify(list);
         }
     }
 }
@@ -856,20 +848,19 @@ const ARROW: i32 = 14;
 unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize, from: usize) -> LRESULT {
     // SAFETY: as in `details_list`.
     let panes = unsafe { &*(from as *const Panes) };
+    if window == panes.entries.0
+        // SAFETY: the arguments of this very call.
+        && let Some(done) = unsafe { listpick::message(panes, msg, wp, lp) }
+    {
+        return done;
+    }
     match msg {
-        WM_RBUTTONDOWN => choose_under_mouse(window, lp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            // The heading above a line is part of the list's line, but not of what it stands for.
             if window == panes.places.0
-                && let Some(at) = theme::line_at(window, lp)
-                && let Ok(places) = panes.place_looks.try_borrow()
-                && places.get(at).is_some_and(|p| p.heading.is_some())
+                && theme::line_at(window, lp).is_some()
+                && panes.place_at(lp).is_none()
             {
-                let mut r = RECT::default();
-                panes.places.message(LB_GETITEMRECT, at, (&raw mut r) as isize);
-                if ((lp >> 16) as i16 as i32) < r.bottom - px(PLACE) {
-                    return 0;
-                }
+                return 0;
             }
             if window != panes.recent.0
                 && let Some(line) = theme::line_at(window, lp)
@@ -892,27 +883,36 @@ unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize,
                     && let Some(what) = panes.carried(window, line)
                 {
                     // Choose the line now: the list would follow the mouse with its choice.
-                    // SAFETY: the messages of a click, for this very list, and the mouse for it.
-                    unsafe {
+                    // SAFETY: the messages of a click, for this very list.
+                    let done = unsafe {
                         let done = DefSubclassProc(window, msg, wp, lp);
                         DefSubclassProc(window, WM_LBUTTONUP, 0, lp);
-                        SetCapture(window);
-                        let from = on_screen(window, lp);
-                        *panes.drag.borrow_mut() = Some(Drag {
-                            what,
-                            list: window,
-                            from,
-                            moving: false,
-                            at: from,
-                            over: None,
-                            since: Instant::now(),
-                            onto: None,
-                        });
-                        return done;
-                    }
+                        done
+                    };
+                    panes.pick_up(window, lp, what, None);
+                    return done;
                 }
             }
         }
+        // The other button ends a drag and nothing else: it comes up here too, and is no menu for
+        // whatever is under the mouse.
+        WM_RBUTTONDOWN if panes.drag.borrow().is_some() => {
+            panes.end_drag();
+            panes.muted.set(true);
+            // SAFETY: a list of this thread.
+            unsafe { SetCapture(window) };
+            return 0;
+        }
+        WM_RBUTTONUP if panes.muted.take() => {
+            // SAFETY: gives back what was taken above, if it is still held.
+            unsafe {
+                if GetCapture() == window {
+                    ReleaseCapture();
+                }
+            }
+            return 0;
+        }
+        WM_RBUTTONDOWN => choose_under_mouse(window, lp),
         WM_MOUSEMOVE if panes.drag.borrow().is_some() => {
             if wp & MK_LBUTTON == 0 {
                 panes.end_drag();
@@ -926,18 +926,26 @@ unsafe fn plain_mouse(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM, id: usize,
             return 0;
         }
         WM_LBUTTONUP if panes.drag.borrow().is_some() => {
-            if let Some(drag) = panes.take_drag()
-                && drag.moving
-                && let Some(onto) = drag.onto
-            {
-                panes.wish(Wish::Drop {
-                    what: drag.what,
-                    onto,
-                });
+            match panes.take_drag() {
+                Some(Drag {
+                    moving: true,
+                    what,
+                    onto: Some(onto),
+                    ..
+                }) => panes.wish(Wish::Drop { what, onto }),
+                Some(Drag {
+                    moving: false,
+                    alone: Some(id),
+                    ..
+                }) => panes.choose_alone(&id),
+                _ => {}
             }
             return 0;
         }
-        WM_CAPTURECHANGED | WM_CANCELMODE => panes.end_drag(),
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            panes.muted.set(false);
+            panes.end_drag();
+        }
         WM_LBUTTONUP if window == panes.recent.0 => {
             // One click opens a database, like a button.
             // SAFETY: the arguments of this very call; the parent gets what a double click sends.
@@ -1084,13 +1092,20 @@ pub enum Wish {
 /// What is dragged, by its number in the database. Nothing of it leaves the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Carried {
-    Entry { id: String, group: String },
+    /// The chosen ones, and the groups they are in.
+    Entries {
+        ids: Vec<String>,
+        groups: Vec<String>,
+    },
     Group(String),
 }
 
 /// The left button went down on a line, and may be dragging it.
 struct Drag {
     what: Carried,
+    /// It went down on one of several chosen entries: when it comes up without a drag, this one
+    /// is chosen alone.
+    alone: Option<String>,
     list: HWND,
     from: POINT,
     /// The mouse went far enough to mean it.
@@ -1167,6 +1182,8 @@ pub struct Panes {
     /// Entries and groups may be moved now.
     pub movable: Cell<bool>,
     drag: RefCell<Option<Drag>>,
+    /// The right button ended a drag: it opens no menu when it comes up.
+    muted: Cell<bool>,
     pub wishes: RefCell<Vec<Wish>>,
     /// How strong the typed password is, 0 to 4, or `None` while there is none.
     pub strength: Cell<Option<u8>>,
@@ -1220,6 +1237,7 @@ impl Panes {
             folders: RefCell::default(),
             movable: Cell::new(false),
             drag: RefCell::default(),
+            muted: Cell::new(false),
             wishes: RefCell::default(),
             strength: Cell::new(None),
             done: RefCell::default(),
@@ -1265,6 +1283,10 @@ impl Panes {
 
     /// The looks of the entries, in the order of their lines. `now` tells the expired ones.
     pub fn set_entries(&self, rows: &[EntrySummary], now: i64) {
+        // Lines move under the mouse: entries that were held are let go.
+        if (self.drag.borrow().as_ref()).is_some_and(|d| d.list == self.entries.0) {
+            self.end_drag();
+        }
         *self.entry_looks.borrow_mut() = rows
             .iter()
             .map(|r| {
@@ -1378,21 +1400,42 @@ impl Panes {
     }
 
     /// What the line at this point of a list carries when it is dragged.
-    fn carried(&self, list: HWND, line: usize) -> Option<Carried> {
+    pub fn carried(&self, list: HWND, line: usize) -> Option<Carried> {
         if !self.movable.get() {
             return None;
         }
         if list == self.entries.0 {
             let looks = self.entry_looks.try_borrow().ok()?;
-            return looks.get(line).map(|e| Carried::Entry {
-                id: e.id.clone(),
-                group: e.group.clone(),
-            });
+            let lines = listpick::lines(self.entries);
+            let (mut ids, mut groups) = (Vec::with_capacity(lines.len()), Vec::new());
+            for entry in lines.into_iter().filter_map(|at| looks.get(at)) {
+                ids.push(entry.id.clone());
+                if !groups.contains(&entry.group) {
+                    groups.push(entry.group.clone());
+                }
+            }
+            return (!ids.is_empty()).then_some(Carried::Entries { ids, groups });
         }
         let id = self.place_looks.try_borrow().ok()?.get(line)?.group.clone()?;
         let folders = self.folders.try_borrow().ok()?;
         let group = folders.iter().find(|g| g.id == id)?;
         (group.parent_id.is_some() && !group.is_recycle_bin).then_some(Carried::Group(id))
+    }
+
+    /// The line on the left under the mouse. The heading above a line is part of the list's
+    /// line, but not of what it stands for.
+    pub fn place_at(&self, lp: LPARAM) -> Option<usize> {
+        let at = theme::line_at(self.places.0, lp)?;
+        let headed = (self.place_looks.try_borrow())
+            .is_ok_and(|places| places.get(at).is_some_and(|p| p.heading.is_some()));
+        if headed {
+            let mut r = RECT::default();
+            self.places.message(LB_GETITEMRECT, at, (&raw mut r) as isize);
+            if ((lp >> 16) as i16 as i32) < r.bottom - px(PLACE) {
+                return None;
+            }
+        }
+        Some(at)
     }
 
     /// The group whose arrow is at this point of the list on the left.
@@ -1421,9 +1464,56 @@ impl Panes {
         };
     }
 
+    /// Follow the mouse with this from here on. Nothing is dragged until it has moved.
+    pub fn pick_up(&self, list: HWND, lp: LPARAM, what: Carried, alone: Option<String>) {
+        let from = on_screen(list, lp);
+        // SAFETY: the mouse for a list of this thread. Before the drag is noted: the list may lose
+        // the mouse first.
+        unsafe { SetCapture(list) };
+        *self.drag.borrow_mut() = Some(Drag {
+            what,
+            alone,
+            list,
+            from,
+            moving: false,
+            at: from,
+            over: None,
+            since: Instant::now(),
+            onto: None,
+        });
+    }
+
+    /// A press on one of several chosen entries: they stay chosen and may be dragged. `false`: it
+    /// is a click like any other.
+    pub fn press_chosen(&self, line: usize, lp: LPARAM) -> bool {
+        let id = (self.entry_looks.try_borrow().ok()).and_then(|l| Some(l.get(line)?.id.clone()));
+        let Some(id) = id else { return false };
+        match self.carried(self.entries.0, line) {
+            Some(what) => self.pick_up(self.entries.0, lp, what, Some(id)),
+            None => return false,
+        }
+        true
+    }
+
+    /// Choose this entry and no other, as a click does.
+    fn choose_alone(&self, id: &str) {
+        let line = (self.entry_looks.borrow().iter()).position(|e| e.id == *id);
+        if let Some(line) = line {
+            listpick::only(self.entries, line);
+            listpick::notify(self.entries);
+        }
+    }
+
     /// Something is being dragged now.
     pub fn dragging(&self) -> bool {
         self.drag.borrow().as_ref().is_some_and(|d| d.moving)
+    }
+
+    /// The line of a group that would take what is dragged now.
+    #[cfg(test)]
+    pub fn drop_line(&self) -> Option<usize> {
+        let drag = self.drag.borrow();
+        drag.as_ref().filter(|d| d.moving && d.onto.is_some())?.over
     }
 
     /// Stop following the mouse. Returns what was dragged.
@@ -1464,10 +1554,10 @@ impl Panes {
         let mut p = at;
         // SAFETY: a plain query.
         unsafe { ScreenToClient(self.places.0, &mut p) };
-        let over = theme::line_at(self.places.0, (p.y as isize) << 16 | (p.x as isize & 0xFFFF));
+        let over = self.place_at((p.y as isize) << 16 | (p.x as isize & 0xFFFF));
         let group = over.and_then(|line| self.place_looks.borrow().get(line)?.group.clone());
         let what = match &drag.what {
-            Carried::Entry { group, .. } => Dragged::EntryIn(group),
+            Carried::Entries { groups, .. } => Dragged::EntriesIn(groups),
             Carried::Group(id) => Dragged::Group(id),
         };
         let onto = group.filter(|onto| groups::takes(&self.folders.borrow(), what, onto));
@@ -1582,8 +1672,9 @@ impl Panes {
     /// `WM_DRAWITEM`. Whether it was for something drawn here.
     pub fn draw_item(&self, item: &DRAWITEMSTRUCT) -> bool {
         let id = item.CtlID as usize;
-        if item.itemAction == ODA_FOCUS && id < Part::App as usize {
-            // The choice is drawn with the line; there is no dotted box to add.
+        if item.itemAction == ODA_FOCUS && id < Part::App as usize && id != self.ids.entries {
+            // The choice is drawn with the line; there is no dotted box to add. Among several
+            // chosen entries the line of the keyboard has a ring.
             return true;
         }
         if id == self.ids.boxed {
@@ -1606,20 +1697,28 @@ impl Panes {
     /// the text and of the quieter text on it.
     fn ground(&self, dc: HDC, item: &DRAWITEMSTRUCT, r: &RECT) -> (u32, u32) {
         let look = look();
-        if item.itemState & ODS_SELECTED != 0 {
+        let chosen = item.itemState & ODS_SELECTED != 0;
+        // Among the entries the line of the keyboard need not be the only one chosen, nor chosen
+        // at all.
+        let several = item.CtlID as usize == self.ids.entries;
+        let keyboard = !several && chosen || several && item.itemState & ODS_FOCUS != 0;
+        let ring = || {
+            if keyboard && theme::focus_shown(item.hwndItem) {
+                let color = match (look.contrast, chosen) {
+                    (true, true) => look.on_chosen,
+                    (true, false) => look.text,
+                    _ => look.accent,
+                };
+                round(dc, r, px(6), None, Some((color, px(2).max(1))));
+            }
+        };
+        if chosen {
             // Softer while the keyboard is somewhere else.
             // SAFETY: a plain query.
             let here = unsafe { GetFocus() } == item.hwndItem;
             let area = if here { look.chosen } else { look.chosen_idle };
             round(dc, r, px(6), Some(area), None);
-            if theme::focus_shown(item.hwndItem) {
-                let color = if look.contrast {
-                    look.on_chosen
-                } else {
-                    look.accent
-                };
-                round(dc, r, px(6), None, Some((color, px(2).max(1))));
-            }
+            ring();
             return (
                 look.on_chosen,
                 if look.contrast { look.on_chosen } else { look.quiet },
@@ -1634,6 +1733,7 @@ impl Panes {
             };
             round(dc, r, px(6), Some(area), None);
         }
+        ring();
         (look.text, look.quiet)
     }
 

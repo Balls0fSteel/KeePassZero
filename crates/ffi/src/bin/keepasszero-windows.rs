@@ -3,8 +3,11 @@
 
 // The rules shared with the Linux client.
 #[cfg(any(windows, test))]
-use kpz_ffi::desktop::{attachments, cost, fields, groups, history, otpsetup, passgen};
+use kpz_ffi::desktop::{attachments, batch, cost, fields, groups, history, otpsetup, passgen};
 
+#[cfg(any(windows, test))]
+#[path = "windows/autostart.rs"]
+mod autostart;
 #[cfg(windows)]
 #[path = "windows/browser.rs"]
 mod browser;
@@ -60,6 +63,9 @@ mod instances;
 #[path = "windows/listing.rs"]
 mod listing;
 #[cfg(windows)]
+#[path = "windows/listpick.rs"]
+mod listpick;
+#[cfg(windows)]
 #[path = "windows/localtime.rs"]
 mod localtime;
 #[cfg(windows)]
@@ -90,11 +96,17 @@ mod session;
 #[path = "windows/settings.rs"]
 mod settings;
 #[cfg(any(windows, test))]
+#[path = "windows/single.rs"]
+mod single;
+#[cfg(any(windows, test))]
 #[path = "windows/sync.rs"]
 mod sync;
 #[cfg(windows)]
 #[path = "windows/theme.rs"]
 mod theme;
+#[cfg(any(windows, test))]
+#[path = "windows/tray.rs"]
+mod tray;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
@@ -115,6 +127,7 @@ fn main() {
     // The uninstaller calls this before it removes the program (packaging/windows/keepasszero.nsi).
     if std::env::args_os().nth(1).is_some_and(|a| a == "--unregister") {
         browser_ui::unregister();
+        autostart::unregister();
         return;
     }
     ui::run();

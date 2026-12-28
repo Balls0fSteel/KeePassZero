@@ -19,6 +19,14 @@ const NONCE_MEMORY: usize = 4096;
 const MAX_URL: usize = 8192;
 const MAX_FIELD: usize = 65_536;
 const MAX_NAME: usize = 256;
+/// Longest `requestID` that is sent back; the description says eight characters.
+const MAX_REQUEST_ID: usize = 64;
+/// How many entries a session remembers the page of (see `Session::given`).
+const MAX_GIVEN: usize = 1024;
+/// The `totp` value of a login that has a one-time code. The extension offers a code only for
+/// logins that carry this field, then asks for the code itself with `get-totp`, which is a
+/// question of its own for the user. So this only says that there is one.
+const HAS_CODE: &str = "1";
 
 /// `errorCode` values. Only `DatabaseNotOpened` (1) is in the protocol description; the
 /// others are our own numbers and must be checked against the real extension.
@@ -77,6 +85,9 @@ pub struct Session {
     /// the identification key proven under it. Every use re-checks the key against the
     /// association stored now, so a revoked or replaced pairing loses its rights at once.
     verified: BTreeMap<String, [u8; KEY_LEN]>,
+    /// The page each entry was last handed to in this session, by the entry's id: a request for
+    /// a code names the entry only.
+    given: BTreeMap<String, String>,
 }
 
 impl Session {
@@ -93,6 +104,7 @@ impl Session {
             seen: HashSet::new(),
             order: VecDeque::new(),
             verified: BTreeMap::new(),
+            given: BTreeMap::new(),
         }
     }
 
@@ -118,6 +130,18 @@ impl Session {
     }
 
     fn dispatch(&mut self, app: &mut dyn BrowserApp, req: &Map<String, Value>) -> Value {
+        let mut reply = self.answer(app, req);
+        // The extension tells by this which request failed.
+        if let Some(id) = str_of(req, "requestID").filter(|id| id.len() <= MAX_REQUEST_ID)
+            && let Some(reply) = reply.as_object_mut()
+            && reply.contains_key("errorCode")
+        {
+            reply.insert("requestID".into(), json!(id));
+        }
+        reply
+    }
+
+    fn answer(&mut self, app: &mut dyn BrowserApp, req: &Map<String, Value>) -> Value {
         let action = str_of(req, "action").unwrap_or_default().to_owned();
         if action == "change-public-keys" {
             return self.change_public_keys(req);
@@ -159,6 +183,11 @@ impl Session {
             return error_reply(&action, ErrorCode::UnknownAction, Some(reply_nonce));
         }
         let Some(hash) = app.database_identity().map(|id| hex(&Sha256::digest(&id))) else {
+            // Set when the user clicked the extension's icon or one of its buttons, not when a
+            // page was loaded.
+            if str_of(req, "triggerUnlock") == Some("true") {
+                app.unlock_requested();
+            }
             return error_reply(&action, ErrorCode::DatabaseNotOpened, Some(reply_nonce));
         };
 
@@ -221,6 +250,7 @@ impl Session {
         self.client_key = Some(key);
         self.client_id = Some(id.to_owned());
         self.verified.clear();
+        self.given.clear();
         let reply_nonce = increment_nonce(&nonce);
         self.remember(nonce);
         self.remember(reply_nonce);
@@ -302,6 +332,11 @@ impl Session {
         } else {
             Vec::new()
         };
+        for l in &logins {
+            if self.given.len() < MAX_GIVEN || self.given.contains_key(&l.uuid) {
+                self.given.insert(l.uuid.clone(), url.to_owned());
+            }
+        }
         let entries: Vec<Value> = logins
             .iter()
             .map(|l| {
@@ -311,6 +346,9 @@ impl Session {
                     ("password", json!(l.password.as_str())),
                     ("uuid", json!(l.uuid)),
                 ]);
+                if l.has_code {
+                    e.insert("totp".into(), json!(HAS_CODE));
+                }
                 if l.expired {
                     e.insert("expired".into(), json!("true"));
                 }
@@ -384,23 +422,29 @@ impl Session {
     fn generate_password(&mut self, app: &mut dyn BrowserApp) -> Reply {
         self.any_verified(app)?;
         let pw = app.generate_password()?;
-        Ok(obj([
-            ("password", json!(pw.as_str())),
-            ("entries", json!([{ "password": pw.as_str() }])),
-        ]))
+        // Nothing but `password`: with an `entries` list, as versions before 2.7 sent it, the
+        // extension types "[object Object]" into the page.
+        Ok(obj([("password", json!(pw.as_str()))]))
     }
 
     fn get_totp(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>) -> Reply {
         let assoc = self.any_verified(app)?;
-        // A code is bound to a site and an entry: the request must name the page's URL, the
-        // consent names that site, and the app only answers for an entry that matches it.
-        let url = str_of(inner, "url").unwrap_or_default();
-        let site = site_of(url).ok_or(Failure(ErrorCode::NoUrl))?;
         let uuid = str_of(inner, "uuid")
             .filter(|s| !s.is_empty() && s.len() <= MAX_NAME)
             .ok_or(Failure(ErrorCode::BadRequest))?;
+        // A code is bound to a site and an entry: the consent names the site, and the app only
+        // answers for an entry that matches it. The extension names the entry alone, so the site
+        // is that of the page the entry was last handed to in this session, else the entry's own.
+        let url = match str_of(inner, "url").filter(|u| !u.is_empty()) {
+            Some(url) => url.to_owned(),
+            None => match self.given.get(uuid) {
+                Some(url) => url.clone(),
+                None => app.entry_site(uuid).ok_or(Failure(ErrorCode::NoUrl))?,
+            },
+        };
+        let site = site_of(&url).ok_or(Failure(ErrorCode::NoUrl))?;
         ask(app, ConsentKind::Totp, &site, &assoc)?;
-        let code = app.totp(url, uuid)?;
+        let code = app.totp(&url, uuid)?;
         Ok(obj([("totp", json!(code.as_str()))]))
     }
 
@@ -454,6 +498,17 @@ fn hex(bytes: &[u8]) -> String {
             let _ = write!(s, "{b:02x}");
             s
         })
+}
+
+/// What the app tells every browser when a database opened, or when none is open any more. A
+/// page that was loaded while everything was locked goes on by itself then; without it the page
+/// has to be loaded again. Not encrypted, and says nothing else.
+pub fn state_message(open: bool) -> &'static [u8] {
+    if open {
+        br#"{"action":"database-unlocked"}"#
+    } else {
+        br#"{"action":"database-locked"}"#
+    }
 }
 
 fn valid_name(n: &str) -> bool {

@@ -14,21 +14,19 @@
 //! - The registry root is a parameter, so tests use their own subkey and never touch the
 //!   real browser keys.
 //!
-//! The extension ids are from memory of the store listings (as on the Mac) and
-//! [`EXTENSION_IDS_VERIFIED`] stays false until the hand check; the UI must say so.
+//! The host name and the extension's ids were checked on 2026-12-28: the name by running the
+//! extension, the ids in the stores of Chrome, Edge and Firefox.
 
 use std::path::{Path, PathBuf};
 
-/// The host name the KeePassXC-Browser extension connects to. TODO-verify at the hand check.
+/// The host name the KeePassXC-Browser extension connects to.
 pub const HOST_NAME: &str = "org.keepassxc.keepassxc_browser";
-/// False until the ids below and the host name are checked against the real extension.
-pub const EXTENSION_IDS_VERIFIED: bool = false;
-/// Chrome Web Store ids of the extension. TODO-verify.
+/// The extension's ids in the Chrome Web Store and among the Edge add-ons.
 pub const CHROME_ORIGINS: [&str; 2] = [
     "chrome-extension://oboonakemofpalcgghocfoadofidjkkk/",
     "chrome-extension://pdffhmdngciaglkoonimfcmckehcpafo/",
 ];
-/// The extension's id in Firefox. TODO-verify.
+/// The extension's id in Firefox.
 pub const FIREFOX_EXTENSIONS: [&str; 1] = ["keepassxc-browser@keepassxc.org"]; // public extension ID; privacy-check: allow
 /// The registry root below HKCU for real use.
 pub const REGISTRY_ROOT: &str = "Software";

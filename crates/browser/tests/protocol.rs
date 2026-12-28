@@ -28,6 +28,10 @@ struct FakeApp {
     consent_log: Vec<(ConsentKind, String, String)>,
     saved: Vec<(String, String, String)>,
     lock_called: bool,
+    codes: bool,            // the login has a one-time code
+    site: Option<String>,   // the address stored in every entry
+    code_urls: Vec<String>, // the pages codes were given for
+    unlock_asked: usize,
 }
 
 impl BrowserApp for FakeApp {
@@ -67,6 +71,7 @@ impl BrowserApp for FakeApp {
             login: "alice".into(),
             password: Zeroizing::new("hunter2".into()),
             expired: false,
+            has_code: self.codes,
         }])
     }
     fn save_login(&mut self, l: &SaveLogin) -> Result<(), AppError> {
@@ -79,7 +84,14 @@ impl BrowserApp for FakeApp {
     }
     fn totp(&mut self, url: &str, _u: &str) -> Result<Zeroizing<String>, AppError> {
         assert!(url.starts_with("https://"));
+        self.code_urls.push(url.to_owned());
         Ok(Zeroizing::new("123456".into()))
+    }
+    fn entry_site(&self, _u: &str) -> Option<String> {
+        self.site.clone()
+    }
+    fn unlock_requested(&mut self) {
+        self.unlock_asked += 1;
     }
     fn lock(&mut self) {
         self.lock_called = true;
@@ -579,6 +591,8 @@ fn save_generate_totp_lock() {
         .1
         .unwrap();
     assert_eq!(g["password"], "generated-pw");
+    // The extension types an `entries` list into the page as "[object Object]".
+    assert!(g.get("entries").is_none());
     let t = c
         .call(
             &mut s,
@@ -676,36 +690,93 @@ fn change_public_keys_keeps_the_nonce_memory() {
 }
 
 #[test]
-fn totp_needs_a_url_and_names_the_site() {
+fn a_code_names_the_page_the_login_was_given_to() {
+    // The extension's own request: the entry's id and nothing else.
+    let ask = json!({"uuid": "u-1"});
     let (mut s, mut app, mut c) = setup(true);
     c.associate(&mut s, &mut app);
-    for inner in [
-        json!({"uuid": "u-1"}),
-        json!({"uuid": "u-1", "url": ""}),
-        json!({"uuid": "u-1", "url": "javascript:alert(1)"}),
-    ] {
-        let (o, _) = c.call(&mut s, &mut app, "get-totp", inner);
-        assert_eq!(o["errorCode"], 8);
-    }
+    // Not handed out in this session, and no address in the entry: no site to ask about.
+    let (o, _) = c.call(&mut s, &mut app, "get-totp", ask.clone());
+    assert_eq!(o["errorCode"], 8);
     assert!(app.consent_log.is_empty());
-    let t = c
-        .call(
-            &mut s,
-            &mut app,
-            "get-totp",
-            json!({"uuid": "u-1", "url": "https://Example.com:8443/x"}),
-        )
-        .1
-        .unwrap();
+    // The entry's own address, then.
+    app.site = Some("https://own.example".into());
+    let t = c.call(&mut s, &mut app, "get-totp", ask.clone()).1.unwrap();
     assert_eq!(t["totp"], "123456");
-    assert_eq!(
-        app.consent_log,
-        vec![(
-            ConsentKind::Totp,
-            "https://example.com:8443".into(),
-            "laptop".into()
-        )]
-    );
+    // Once the login was given to a page, that page is the site.
+    let keys = c.keys("laptop");
+    let page = json!({"url": "https://Example.com:8443/x", "keys": keys});
+    assert!(c.call(&mut s, &mut app, "get-logins", page).1.is_some());
+    assert!(c.call(&mut s, &mut app, "get-totp", ask.clone()).1.is_some());
+    // A page that is named is the site, and a bad one is refused.
+    let named = json!({"uuid": "u-1", "url": "https://other.example/"});
+    assert!(c.call(&mut s, &mut app, "get-totp", named).1.is_some());
+    let bad = json!({"uuid": "u-1", "url": "javascript:alert(1)"});
+    assert_eq!(c.call(&mut s, &mut app, "get-totp", bad).0["errorCode"], 8);
+    let asked: Vec<_> = app
+        .consent_log
+        .iter()
+        .filter(|(kind, ..)| *kind == ConsentKind::Totp)
+        .map(|(_, site, name)| (site.as_str(), name.as_str()))
+        .collect();
+    let sites = [
+        "https://own.example",
+        "https://example.com:8443",
+        "https://other.example",
+    ];
+    assert_eq!(asked, sites.map(|site| (site, "laptop")));
+    let given = [
+        "https://own.example",
+        "https://Example.com:8443/x",
+        "https://other.example/",
+    ];
+    assert_eq!(app.code_urls, given);
+    // Refused by the user: no code.
+    app.consent = None;
+    let (o, i) = c.call(&mut s, &mut app, "get-totp", ask);
+    assert!(i.is_none());
+    assert_eq!(o["errorCode"], 15);
+    assert_eq!(app.code_urls.len(), 3);
+}
+
+#[test]
+fn a_login_says_that_it_has_a_code_but_not_the_code() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    for codes in [false, true] {
+        app.codes = codes;
+        let keys = c.keys("laptop");
+        let page = json!({"url": "https://example.com/", "keys": keys});
+        let g = c.call(&mut s, &mut app, "get-logins", page).1.unwrap();
+        assert_eq!(g["entries"][0].get("totp"), codes.then_some(&json!("1")));
+    }
+    assert!(app.code_urls.is_empty());
+}
+
+#[test]
+fn a_click_while_locked_asks_for_the_unlock_window() {
+    let (mut s, mut app, mut c) = setup(true);
+    app.locked = true;
+    for (n, trigger, asked) in [(1, None, 0), (2, Some("false"), 0), (3, Some("true"), 1)] {
+        let mut req: Value =
+            serde_json::from_slice(&c.build("get-databasehash", json!({}), nonce(9, n))).unwrap();
+        if let Some(t) = trigger {
+            req["triggerUnlock"] = json!(t);
+        }
+        req["requestID"] = json!("abcd1234");
+        let r: Value =
+            serde_json::from_slice(&s.handle(&mut app, &serde_json::to_vec(&req).unwrap())).unwrap();
+        assert_eq!(r["errorCode"], 1);
+        assert_eq!(r["requestID"], "abcd1234");
+        assert_eq!(app.unlock_asked, asked);
+    }
+    // Open: nothing to ask for.
+    app.locked = false;
+    let mut req: Value =
+        serde_json::from_slice(&c.build("get-databasehash", json!({}), nonce(9, 4))).unwrap();
+    req["triggerUnlock"] = json!("true");
+    s.handle(&mut app, &serde_json::to_vec(&req).unwrap());
+    assert_eq!(app.unlock_asked, 1);
 }
 
 #[test]
@@ -764,4 +835,12 @@ fn a_site_without_a_login_is_answered_without_a_question() {
         .unwrap();
     assert_eq!(g["count"], "0");
     assert!(app.consent_log.is_empty());
+}
+
+#[test]
+fn what_the_app_says_unasked_is_plain_json_with_an_action_alone() {
+    for (open, action) in [(true, "database-unlocked"), (false, "database-locked")] {
+        let said: Value = serde_json::from_slice(kpz_browser::state_message(open)).unwrap();
+        assert_eq!(said, json!({ "action": action }));
+    }
 }

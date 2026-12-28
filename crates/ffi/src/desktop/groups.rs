@@ -175,15 +175,28 @@ pub fn has_below(folders: &[GroupInfo], index: usize) -> bool {
 /// What is dragged onto a group of the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dragged<'a> {
-    /// An entry, by the group it is in.
-    EntryIn(&'a str),
+    /// Entries, by the groups they are in.
+    EntriesIn(&'a [String]),
     Group(&'a str),
 }
 
-/// Whether what is dragged may be dropped on this group: where "Move to" would offer it.
+/// Whether what is dragged may be dropped on this group: where "Move to" would offer it, and
+/// entries also on the recycle bin, which deletes them. Entries from inside and outside the bin
+/// go nowhere together.
 pub fn takes(folders: &[GroupInfo], dragged: Dragged, onto: &str) -> bool {
     let targets = match dragged {
-        Dragged::EntryIn(group) => move_targets(folders, group),
+        Dragged::EntriesIn(from) => {
+            let binned =
+                |id: &String| find(folders, id).is_some_and(|g| g.is_recycle_bin || g.in_recycle_bin);
+            let deleted = from.iter().filter(|id| binned(id)).count();
+            let Some(onto) = find(folders, onto).filter(|_| deleted == 0 || deleted == from.len()) else {
+                return false;
+            };
+            if onto.is_recycle_bin {
+                return deleted == 0 && !from.is_empty();
+            }
+            return !onto.in_recycle_bin && from.iter().any(|id| *id != onto.id);
+        }
         // The bin stays where it is.
         Dragged::Group(id) if find(folders, id).is_none_or(|g| g.is_recycle_bin) => return false,
         Dragged::Group(id) => super::dbsettings::move_group_targets(folders, id),
@@ -294,13 +307,21 @@ mod tests {
     #[test]
     fn a_drop_is_taken_where_move_to_would_offer_it() {
         let t = tree();
-        assert!(takes(&t, Dragged::EntryIn("work"), "deep"));
-        assert!(takes(&t, Dragged::EntryIn("old"), "work"), "back from the bin");
-        assert!(!takes(&t, Dragged::EntryIn("work"), "work"));
-        assert!(
-            !takes(&t, Dragged::EntryIn("work"), "bin"),
-            "deleting is the way in"
-        );
+        let entries = |from: &[&str], onto: &str| {
+            let from: Vec<String> = from.iter().map(|id| (*id).to_owned()).collect();
+            takes(&t, Dragged::EntriesIn(&from), onto)
+        };
+        assert!(entries(&["work"], "deep"));
+        assert!(entries(&["old"], "work"), "back from the bin");
+        assert!(!entries(&["work"], "work"));
+        assert!(entries(&["work", "deep"], "work"), "one of them moves");
+        assert!(entries(&["work", "deep"], "bin"), "the bin deletes");
+        assert!(!entries(&["old"], "bin") && !entries(&["bin"], "bin"));
+        assert!(!entries(&["work"], "old"), "only the bin itself");
+        for onto in ["bin", "work", "deep"] {
+            assert!(!entries(&["work", "old"], onto), "a mix goes nowhere");
+        }
+        assert!(!entries(&[], "work") && !entries(&["work"], "missing"));
         assert!(takes(&t, Dragged::Group("deep"), "root"));
         assert!(!takes(&t, Dragged::Group("deep"), "work"), "it is there already");
         assert!(!takes(&t, Dragged::Group("work"), "deep"), "not into itself");
