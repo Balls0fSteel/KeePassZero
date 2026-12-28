@@ -334,9 +334,16 @@ impl Vault {
     }
 
     pub(crate) fn entry_item(&self, uuid: &Uuid) -> Option<EntryItem<'_>> {
-        self.entries(true)
-            .into_iter()
-            .find(|i| i.entry.uuid.as_ref() == Some(uuid))
+        // Only the entry asked for is copied out: many lookups in a row stay quick.
+        self.groups().into_iter().find_map(|g| {
+            let entry = g.group.entries.iter().find(|e| e.uuid.as_ref() == Some(uuid))?;
+            Some(EntryItem {
+                entry,
+                group: g.group,
+                path: g.path,
+                in_recycle_bin: g.in_recycle_bin,
+            })
+        })
     }
 
     // ------------------------------------------------------------ snapshots and secrets

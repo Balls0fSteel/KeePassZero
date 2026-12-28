@@ -598,6 +598,78 @@ fn delete_entry_creates_the_bin_then_removes_for_good() {
 }
 
 #[test]
+fn two_devices_make_the_same_first_bin() {
+    let mut a = new_vault();
+    // The UUID is part of what other devices expect: it must not change between versions.
+    a.file.root.group.uuid = Some(Uuid([7; 16]));
+    let root = a.root_id();
+    let x = a.add_entry(&root, at(1)).unwrap();
+    let y = a.add_entry(&root, at(1)).unwrap();
+    let mut b = a.clone();
+    a.delete_entry(&x, at(2)).unwrap();
+    b.delete_entry(&y, at(5)).unwrap();
+    let bin = a.recycle_bin().unwrap();
+    assert_eq!(bin.to_string(), "1b59e076646f2ff1d7447f82e9ab2f87");
+    assert_eq!(b.recycle_bin(), Some(bin));
+    a.merge(&b, at(9)).unwrap();
+    assert!(a.entries(false).is_empty());
+    assert_eq!(a.counts().groups, 2);
+    // Another database gets another one.
+    let mut other = new_vault();
+    let e = other.add_entry(&other.root_id(), at(1)).unwrap();
+    other.delete_entry(&e, at(2)).unwrap();
+    assert_ne!(other.recycle_bin(), Some(bin));
+}
+
+#[test]
+fn a_bin_id_that_is_taken_or_was_deleted_gives_way_to_a_random_one() {
+    let first_bin = |v: &mut Vault, n| {
+        let e = v.add_entry(&v.root_id(), at(n)).unwrap();
+        v.delete_entry(&e, at(n)).unwrap();
+        v.recycle_bin().unwrap()
+    };
+    let base = new_vault();
+    let derived = first_bin(&mut base.clone(), 1);
+
+    // An entry or a group has it.
+    let mut v = base.clone();
+    let e = v.add_entry(&v.root_id(), at(1)).unwrap();
+    v.entry_mut(&e).unwrap().uuid = Some(derived);
+    assert_ne!(first_bin(&mut v, 2), derived);
+    assert_eq!(v.uuid_uses(&derived), (0, 1));
+    let mut v = base.clone();
+    let g = v.add_group(&v.root_id(), "G", at(1)).unwrap();
+    v.group_mut(&g).unwrap().uuid = Some(derived);
+    assert_ne!(first_bin(&mut v, 2), derived);
+
+    // The root group has no UUID.
+    let mut v = base.clone();
+    v.file.root.group.uuid = None;
+    assert!(!v.new_bin_id().unwrap().is_nil());
+    assert_ne!(v.new_bin_id().unwrap(), v.new_bin_id().unwrap());
+
+    // Deleted for good and made again on one side: the other device, which knows the old
+    // bin and put something new in it, keeps that deleted.
+    let mut a = base.clone();
+    let bin = first_bin(&mut a, 1);
+    assert_eq!(bin, derived);
+    let mut b = a.clone();
+    a.delete_group(&bin, at(3)).unwrap();
+    let again = first_bin(&mut a, 4);
+    assert_ne!(again, derived);
+    let e = b.add_entry(&b.root_id(), at(2)).unwrap();
+    b.delete_entry(&e, at(2)).unwrap();
+    let mut other = b.clone();
+    other.merge(&a, at(9)).unwrap();
+    a.merge(&b, at(9)).unwrap();
+    for v in [&a, &other] {
+        assert_eq!(v.recycle_bin(), Some(again));
+        assert_eq!(parent_of(v, &e), derived);
+        assert!(v.entries(false).is_empty());
+    }
+}
+
+#[test]
 fn delete_with_bin_disabled_removes_for_good() {
     let mut v = new_vault();
     v.file.meta.as_mut().unwrap().recycle_bin_enabled = Some(false);

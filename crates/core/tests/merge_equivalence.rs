@@ -2,7 +2,8 @@
 //! result (document, binary pool, report, second merge) is hashed and compared with a
 //! recorded value. The recorded values were taken from the linear-lookup merge before it
 //! was indexed (see docs/reviews/m2-engine.md), so this test proves the indexed merge
-//! gives exactly the same result. UUIDs are random per run; the dump replaces each by the
+//! gives exactly the same result; those that involve two recycle bins, or a bin only one
+//! side kept, were recorded again when the merge learned to join them. UUIDs are random per run; the dump replaces each by the
 //! number of its first appearance in document order, so the hash does not depend on them.
 //!
 //! To record again after a deliberate change of merge rules:
@@ -29,7 +30,9 @@ use kpz_kdbx::secret::{SecretBytes, SecretString};
 use kpz_kdbx::xml::{Element, Value};
 
 const BASE: i64 = 1_800_000_000;
-const CASES: u64 = 300;
+const CASES: u64 = 400;
+/// From this case on the two sides make different recycle bins.
+const TWO_BINS: u64 = 300;
 const GOLDEN: &str = "tests/merge_equivalence.golden";
 
 struct Rng(u64);
@@ -194,6 +197,7 @@ struct Plan {
     start_b: i64,
     stride_a: i64,
     stride_b: i64,
+    two_bins: bool,
 }
 
 fn plan(case: u64) -> Plan {
@@ -215,6 +219,7 @@ fn plan(case: u64) -> Plan {
         start_b,
         stride_a,
         stride_b,
+        two_bins: case >= TWO_BINS,
     }
 }
 
@@ -225,11 +230,16 @@ fn diverged(p: &Plan) -> (Vault, Vault) {
     for i in 0..p.base_steps {
         step(&mut base, &mut rng, ts(BASE + 1 + i64::try_from(i).unwrap()));
     }
-    // Both sides share one recycle bin (two different bins refuse to merge, which a few
-    // cases still reach through emptying and deleting it).
+    // Both sides share one recycle bin; a few of these cases still come to have two by
+    // deleting it.
     let root = base.root().id();
     let tmp = base.add_entry(&root, ts(BASE + 500)).unwrap();
     base.delete_entry(&tmp, ts(BASE + 501)).unwrap();
+    if p.two_bins {
+        // After the bin was deleted for good, each side makes one with a random UUID.
+        let bin = base.recycle_bin().unwrap();
+        base.delete_group(&bin, ts(BASE + 502)).unwrap();
+    }
     let bytes = base.save(&key(), &VaultSaveOptions::default()).unwrap();
     let mut a = Vault::open(&bytes, &key()).unwrap();
     let mut b = Vault::open(&bytes, &key()).unwrap();
@@ -248,10 +258,41 @@ fn diverged(p: &Plan) -> (Vault, Vault) {
             ts(p.start_b + p.stride_b * i64::try_from(i).unwrap()),
         );
     }
-    (a, b)
+    let mut ids = HashMap::new();
+    (renumbered(&a, &mut ids), renumbered(&b, &mut ids))
+}
+
+/// The same vault with every UUID replaced by one made from the number of its first
+/// appearance: a merge breaks some ties by the order of UUIDs, and random ones would make
+/// the result differ from run to run.
+fn renumbered(v: &Vault, ids: &mut HashMap<String, String>) -> Vault {
+    fn walk(e: &mut Element, ids: &mut HashMap<String, String>) {
+        if let Value::Text(t) = &e.value
+            && is_uuid_text(t.as_str())
+            && t.as_str() != NIL
+        {
+            let n = u128::try_from(ids.len()).unwrap() + 1;
+            let new = ids.entry(t.as_str().to_owned()).or_insert_with(|| {
+                Uuid(
+                    n.wrapping_mul(0x9E37_79B9_7F4A_7C15_F39C_C060_5CED_C835)
+                        .to_be_bytes(),
+                )
+                .to_base64()
+            });
+            e.value = Value::Text(new.as_str().into());
+        }
+        for c in &mut e.children {
+            walk(c, ids);
+        }
+    }
+    let mut document = v.to_document();
+    walk(&mut document.root, ids);
+    Vault::from_parts(v.header().clone(), v.inner_header().cloned(), document).unwrap()
 }
 
 // ------------------------------------------------------------------ dump and hash
+
+const NIL: &str = "AAAAAAAAAAAAAAAAAAAAAA==";
 
 fn is_uuid_text(s: &str) -> bool {
     s.len() == 24
@@ -266,7 +307,7 @@ fn dump_element(e: &Element, out: &mut String, labels: &mut HashMap<String, usiz
         let _ = write!(out, " {k}={v:?}");
     }
     let text = |s: &str, labels: &mut HashMap<String, usize>| -> String {
-        if is_uuid_text(s) && s != "AAAAAAAAAAAAAAAAAAAAAA==" {
+        if is_uuid_text(s) && s != NIL {
             let n = labels.len();
             format!("#{}", labels.entry(s.to_owned()).or_insert(n))
         } else {

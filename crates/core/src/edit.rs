@@ -12,6 +12,7 @@ use kpz_kdbx::header::{Compression, OuterHeader};
 use kpz_kdbx::inner_header::InnerHeader;
 use kpz_kdbx::secret::{SecretBytes, SecretString, Text};
 use kpz_kdbx::xml::Value;
+use sha2::{Digest as _, Sha256};
 
 use crate::model::{
     Attachment, AutoType, CustomData, CustomIcons, DeletedObject, DeletedObjects, Entry, Field, Group,
@@ -617,11 +618,34 @@ impl Vault {
 
     /// The recycle bin's UUID when `Meta` names one and such a group exists (whether or not
     /// the bin is enabled).
-    fn bin_group(&self) -> Option<Uuid> {
+    pub(crate) fn bin_group(&self) -> Option<Uuid> {
         let id = self.meta().recycle_bin_uuid.and_then(Uuid::non_nil)?;
         // A bin that names the root group would make every delete permanent and
         // "empty the bin" wipe the database: treat it as no bin.
         (id != self.root_id() && self.uuid_uses(&id).0 > 0).then_some(id)
+    }
+
+    /// The UUID for a new recycle bin. It follows from the root group's UUID, so two devices
+    /// that each delete something first in their copy of one database make the same bin. This
+    /// is an identifier, not a secret. After the bin was deleted for good its record would
+    /// speak against a new one of the same UUID on other devices, so that one, like any UUID
+    /// in use, gives way to a random one; a merge puts two different bins together.
+    pub(crate) fn new_bin_id(&self) -> Result<Uuid, EditError> {
+        let root = self.root_id();
+        let mut id = [0u8; 16];
+        let hash = Sha256::new()
+            .chain_update(b"KeePassZero recycle bin\0")
+            .chain_update(root.0)
+            .finalize();
+        for (to, from) in id.iter_mut().zip(hash) {
+            *to = from;
+        }
+        let id = Uuid(id);
+        let free = !root.is_nil()
+            && !id.is_nil()
+            && self.uuid_uses(&id) == (0, 0)
+            && !self.deleted_objects().iter().any(|d| d.uuid == Some(id));
+        if free { Ok(id) } else { Uuid::random() }
     }
 
     /// The recycle bin, created under the root group on first use.
@@ -630,7 +654,7 @@ impl Vault {
             return Ok(id);
         }
         let root = self.root_id();
-        let id = Uuid::random()?;
+        let id = self.new_bin_id()?;
         let mut g = Group::new(id, RECYCLE_BIN_NAME, now);
         g.icon_id = Some(ICON_RECYCLE_BIN);
         g.is_expanded = Some(false);

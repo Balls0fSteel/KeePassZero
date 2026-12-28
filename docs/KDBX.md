@@ -170,9 +170,32 @@ Rows marked **verified** were checked black-box against `keepassxc-cli` 2.8.0
 | Extra URLs | Attributes `KP2A_URL`, `KP2A_URL_1`, ... as used by several apps for additional URLs to match. |
 | Browser extension | Association keys and per-entry browser settings in custom data, under the keys KeePassXC-Browser uses, so an already paired browser keeps working. |
 | Password checks | An entry with `QualityCheck` set to `False` (KDBX 4.1) is left out of the health report, as is one with the older custom-data item `KnownBad`. Leaving an entry out writes `QualityCheck`. |
-| Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. |
+| Recycle bin | The `Meta` recycle-bin settings; deleting moves to the bin when enabled and records deleted objects when removed for good. See "Recycle bins and merging" below. |
 | Favourites | KDBX has none. The tag `Favorite` marks one, also in imports; `Favorites`, `Favourite` and `Favourites` in any case count too. Not checked yet against another app's favourites. |
 | References and placeholders | **Verified** for `{REF:U@T:..}` / `{REF:P@T:..}` (M3): KeePassXC resolves references we store. `{REF:...}` with every letter of KeePass's help page and the entry, URL-part, group and database placeholders are resolved for display, copy and AutoFill, and stored unresolved. Environment variables, commands, date/time and auto-type key codes are never resolved. Search looks at stored, unresolved text. |
+
+## Recycle bins and merging
+
+A file names at most one recycle bin, so copies of one database that each make their own are
+a trap. Rule 7 in `crates/core/src/merge.rs` has the details.
+
+- **The first bin has the same UUID on every device:** the first 16 bytes of the SHA-256 of
+  the bytes `KeePassZero recycle bin`, a zero byte and the root group's UUID. An identifier,
+  not a secret. If that UUID is in use or a deletion record names it (the bin was deleted for
+  good or its creation undone), or the root group has none, the UUID is random.
+- **Two different bins** still come from such cases and from other apps. The merge keeps the
+  one with the later `RecycleBinChanged` (on a tie the smaller UUID). The other one becomes a
+  plain group directly inside it, so what either side deleted stays deleted, and emptying the
+  bin takes both. Its `LocationChanged` is the winner's `RecycleBinChanged`, unless it moved
+  later: no time comes from the clock. Bins already inside each other change places when
+  needed, and a bin that is switched off joins in the same way. **Verified**: `keepassxc-cli`
+  opens such a file and lists the inner group.
+- **A bin only one side has** stays the bin, also when the other side changed its bin setting
+  later or deleted the bin without knowing everything in it.
+- **Refused**, with both copies left as they were: one side's bin is an ordinary group on the
+  other and holds something there that the first side never had in its bin (it would be
+  deleted by the merge); a bin's UUID does not name exactly one group; one side's bin is the
+  other's root group; or the inner bin would nest deeper than 128 groups.
 
 ## Passkeys
 

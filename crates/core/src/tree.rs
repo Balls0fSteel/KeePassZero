@@ -34,7 +34,8 @@ pub enum EditError {
     AmbiguousName,
     /// Converting or merging the binary pool could lose an attachment.
     CannotConvertPool,
-    /// Only one group can be the recycle bin in a KDBX file.
+    /// Two copies use different recycle bins and making one of them would hide something that
+    /// was not deleted, or bring back something that was (merge rule 7).
     ConflictingRecycleBins,
     /// The incoming file carries extensions a merge would discard.
     UnmergeableExtensions,
@@ -64,7 +65,9 @@ impl std::fmt::Display for EditError {
                 f.write_str("the entry has several fields or attachments of that name")
             }
             EditError::CannotConvertPool => f.write_str("attachments cannot be transferred without loss"),
-            EditError::ConflictingRecycleBins => f.write_str("the copies use different recycle bins"),
+            EditError::ConflictingRecycleBins => {
+                f.write_str("the recycle bins of the two copies cannot be combined")
+            }
             EditError::UnmergeableExtensions => f.write_str("cannot preserve extensions during merge"),
             EditError::TooDeep => f.write_str("groups would nest too deep"),
             EditError::NoSuchIcon => f.write_str("no such custom icon"),

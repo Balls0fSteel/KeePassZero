@@ -227,3 +227,50 @@ fn a_change_is_never_older_than_the_last_one() {
     device.merge(&v, at(1000)).unwrap();
     assert!(device.entry(&ids.first).is_none());
 }
+
+#[test]
+fn an_undone_merge_of_two_bins_is_the_old_state_again() {
+    let (base, ids) = base();
+    let mut v = base.clone();
+    v.delete_entry(&ids.first, at(5)).unwrap();
+    // The other copy has a bin of its own.
+    let mut other = base.clone();
+    other.delete_entry(&ids.second, at(6)).unwrap();
+    let bin = other.recycle_bin().unwrap();
+    other.delete_group(&bin, at(7)).unwrap();
+    other.delete_group(&ids.inner, at(8)).unwrap();
+    assert!(other.recycle_bin() != v.recycle_bin());
+
+    let before = seen(&v);
+    let mut step = v.clone();
+    v.merge(&other, at(1000)).unwrap();
+    let merged = seen(&v);
+    let mut device = v.clone();
+    for want in [&before, &merged] {
+        assert!(v.restore_content(&mut step));
+        assert!(seen(&v) == *want);
+        device.merge(&v, at(1000)).unwrap();
+        assert!(seen(&device) == *want, "the other device follows");
+    }
+}
+
+#[test]
+fn an_undone_first_deletion_leaves_the_bin_of_another_device_alone() {
+    let (mut v, ids) = base();
+    let mut device = v.clone();
+    let mut step = v.clone();
+    v.delete_entry(&ids.first, at(10)).unwrap();
+    device.delete_entry(&ids.second, at(5)).unwrap();
+    assert!(device.recycle_bin() == v.recycle_bin(), "the same bin on both");
+    assert!(v.restore_content(&mut step));
+    assert!(v.recycle_bin().is_none());
+    // Undone, then deleted something else: the UUID is used up here.
+    v.delete_group(&ids.inner, at(12)).unwrap();
+    let mut other = v.clone();
+    other.merge(&device, at(1000)).unwrap();
+    device.merge(&v, at(1000)).unwrap();
+    assert!(seen(&other) == seen(&device));
+    let live = |id: &Uuid| device.entries(false).iter().any(|e| e.entry.id() == *id);
+    assert!(live(&ids.first) && !live(&ids.second));
+    assert!(device.entry(&ids.second).is_some());
+}

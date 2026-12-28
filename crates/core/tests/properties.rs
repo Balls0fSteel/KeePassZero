@@ -467,7 +467,6 @@ proptest! {
         b.apply(&sb);
         let (mut a, b) = (a.v, b.v);
 
-        let a_before = summary(&a);
         let a_deleted: HashSet<Uuid> = a.deleted_objects().iter().filter_map(|d| d.uuid).collect();
         let a_ids: HashSet<Uuid> = a.entries(true).iter().map(|e| e.entry.id()).collect();
         let b_ids: Vec<Uuid> = b.entries(true).iter().map(|e| e.entry.id()).collect();
@@ -476,19 +475,21 @@ proptest! {
         let b_cur: BTreeMap<Uuid, Vec<(String, String)>> =
             b.entries(true).iter().map(|e| (e.entry.id(), fields_of(&b, e.entry))).collect();
 
-        let bins = (a.recycle_bin(), b.recycle_bin());
-        let distinct_bins = matches!(bins, (Some(x), Some(y))
-            if x != y && a.group(&x).is_some() && b.group(&y).is_some());
-        let groups_before = group_ids(&a);
-        let result = a.merge(&b, ts(BASE + 10_000_000));
-        if distinct_bins {
-            prop_assert_eq!(result.unwrap_err(), kpz_core::EditError::ConflictingRecycleBins);
-            prop_assert!(summary(&a) == a_before);
-            prop_assert!(group_ids(&a) == groups_before);
-            prop_assert!(a.recycle_bin() == bins.0);
-            return Ok(());
+        // Entries deleted by themselves (not with their group) on the only side that has
+        // them, or on both: still in the (one) recycle bin after the merge.
+        let direct = |v: &Vault| -> HashSet<Uuid> {
+            let bin = v.recycle_bin();
+            let entries = v.entries(true);
+            entries.iter().filter(|e| Some(e.group.id()) == bin).map(|e| e.entry.id()).collect()
+        };
+        let (a_gone, b_gone) = (direct(&a), direct(&b));
+        a.merge(&b, ts(BASE + 10_000_000)).unwrap();
+        for e in a.entries(false) {
+            let id = e.entry.id();
+            let still = (a_gone.contains(&id) && (!b_ids.contains(&id) || b_gone.contains(&id)))
+                || (b_gone.contains(&id) && !a_ids.contains(&id));
+            prop_assert!(!still, "a deleted entry came back");
         }
-        result.unwrap();
         prop_assert!(a.duplicate_uuids().is_empty());
 
         let merged_ids: HashSet<Uuid> = a.entries(true).iter().map(|e| e.entry.id()).collect();
@@ -516,7 +517,6 @@ proptest! {
                 }
             }
         }
-        let _ = (a_before, a_ids);
 
         // Merging again: nothing to do.
         let r = a.merge(&b, ts(BASE + 10_000_100)).unwrap();

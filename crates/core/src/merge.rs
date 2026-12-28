@@ -15,7 +15,9 @@
 //!    parent, when that parent exists here and the move makes no cycle; a move records
 //!    `PreviousParentGroup`. Only in `other`: added (its parent here, else our root),
 //!    unless our `DeletedObjects` deleted it at or after its last change and nothing
-//!    inside it changed after that; then it and its subtree stay deleted.
+//!    inside it changed after that; then it and its subtree stay deleted. A deleted group
+//!    that `other` moved something into that we still have elsewhere is added all the same:
+//!    the reverse of the rule in 4.
 //! 3. **Entries.** In both: the newer `LastModificationTime` gives the current version;
 //!    equal times keep ours. Histories are the union of both, plus the losing current
 //!    version; a version is identified by its `LastModificationTime` and content (access
@@ -34,6 +36,26 @@
 //!    union by UUID or key, the newer `LastModificationTime` winning where both have one
 //!    (an icon only in `other` stays out when a deletion record names it at or after its
 //!    last change); everything else stays ours.
+//! 7. **Recycle bins** (after 4). A bin here is the group `Meta/RecycleBinUUID` names, if it
+//!    exists and is not the root group, whether or not the bin is switched on. What one side
+//!    deleted must not come back as a live entry:
+//!    - Two different bins become one. The later `RecycleBinChanged` wins, and on a tie the
+//!      smaller UUID, so every device picks the same. The other bin becomes a plain group
+//!      directly inside the winner, with the winner's `RecycleBinChanged` as its
+//!      `LocationChanged` unless it moved later. A winner that lay inside the other bin
+//!      moves to the root group first.
+//!    - A bin that only one side has or names stays the bin, also when the other side has no
+//!      bin and a newer `RecycleBinChanged`. Only a side that still has the group and later
+//!      stopped using it as the bin decides otherwise.
+//!    - Where "equal keeps ours" would leave two devices with different places: with two
+//!      bins, or when both sides deleted the object, equal `LocationChanged` prefers a place
+//!      in a bin, then the smaller UUID of the parent.
+//!    - Refused with [`EditError::ConflictingRecycleBins`], changing nothing: the bin of one
+//!      side is an ordinary group on the other and holds something there that is in no bin
+//!      and that the first side does not know as deleted (it would vanish into the bin); a
+//!      bin's UUID does not name exactly one group; a bin is the other side's root group.
+//!      With [`EditError::TooDeep`]: the inner bin would nest deeper than
+//!      [`crate::MAX_GROUP_DEPTH`].
 //!
 //! The merge never stamps a time of its own: every time written comes from one of the two
 //! files, so merging the same file twice changes nothing the second time.
@@ -325,6 +347,114 @@ fn without_history(e: &Entry) -> Entry {
     let mut c = e.clone();
     c.history = None;
     c
+}
+
+// ------------------------------------------------------------------ recycle bins
+
+/// The recycle bins of the two sides and the groups in them, the bins included.
+struct Bins {
+    ours: Option<Uuid>,
+    theirs: Option<Uuid>,
+    in_ours: HashSet<Uuid>,
+    in_theirs: HashSet<Uuid>,
+}
+
+impl Bins {
+    fn of(ours: &Vault, theirs: &Vault) -> Bins {
+        let inside = |v: &Vault, bin: Option<Uuid>| {
+            let mut out = HashSet::new();
+            let mut todo: Vec<&Group> = bin.and_then(|b| find_group(v.root(), &b)).into_iter().collect();
+            while let Some(g) = todo.pop() {
+                out.insert(g.id());
+                todo.extend(g.groups.iter());
+            }
+            out
+        };
+        let (a, b) = (ours.bin_group(), theirs.bin_group());
+        Bins {
+            ours: a,
+            theirs: b,
+            in_ours: inside(ours, a),
+            in_theirs: inside(theirs, b),
+        }
+    }
+
+    /// Both sides have a bin, and not the same one.
+    fn two(&self) -> bool {
+        matches!((self.ours, self.theirs), (Some(a), Some(b)) if a != b)
+    }
+}
+
+/// Whether using `bin`, the recycle bin of `other`, as one in `v` too would hide something
+/// that is in no bin: an object in that group, outside the bin of `v` (`in_bin`), that
+/// `other` neither has in its bin (`in_other_bin`) nor moved elsewhere later nor deleted.
+fn hides_live(
+    v: &Vault,
+    in_bin: &HashSet<Uuid>,
+    bin: &Uuid,
+    other: &Vault,
+    in_other_bin: &HashSet<Uuid>,
+    other_deleted: &HashMap<Uuid, Timestamp>,
+) -> bool {
+    if in_bin.contains(bin) {
+        return false;
+    }
+    let Some(top) = find_group(v.root(), bin) else {
+        return false;
+    };
+    // For each object of `other`: whether it is in the bin there, and its last move.
+    let mut there: HashMap<Uuid, (bool, Option<Timestamp>)> = HashMap::new();
+    let mut todo = vec![other.root()];
+    while let Some(g) = todo.pop() {
+        let binned = in_other_bin.contains(&g.id());
+        there.insert(g.id(), (binned, loc(g.times.as_ref())));
+        for e in &g.entries {
+            there.insert(e.id(), (binned, loc(e.times.as_ref())));
+        }
+        todo.extend(g.groups.iter());
+    }
+    let safe = |id: &Uuid, times: Option<&Times>| match there.get(id) {
+        Some((binned, moved)) => *binned || *moved > loc(times),
+        None => deletion_wins(other_deleted.get(id).copied(), touched(times)),
+    };
+    let mut todo = vec![top];
+    while let Some(g) = todo.pop() {
+        if g.entries.iter().any(|e| !safe(&e.id(), e.times.as_ref())) {
+            return true;
+        }
+        for c in g.groups.iter().filter(|c| !in_bin.contains(&c.id())) {
+            if !safe(&c.id(), c.times.as_ref()) {
+                return true;
+            }
+            todo.push(c);
+        }
+    }
+    false
+}
+
+/// Move group `id` into `to`, if it is not there, and date its place `at` unless that is
+/// older. Returns whether it moved.
+fn put_group(
+    v: &mut Vault,
+    pos: &mut Locator,
+    id: &Uuid,
+    to: &Uuid,
+    at: Option<&Time>,
+) -> Result<bool, EditError> {
+    let from = pos.group_parent(v, id)?;
+    let moves = from != *to;
+    if moves {
+        let mut g = pos.take_group(v, id)?;
+        if !from.is_nil() {
+            g.previous_parent_group = Some(from);
+        }
+        pos.push_group(v, to, g)?;
+    }
+    let g = pos.group_mut(v, id)?;
+    if tv(at) > loc(g.times.as_ref()) {
+        set_location(&mut g.times, at.cloned());
+    }
+    Ok(moves)
 }
 
 // ------------------------------------------------------------------ locating objects
@@ -691,14 +821,20 @@ impl Vault {
     /// `now` is accepted for the interface; the merge takes every time it writes from one
     /// of the two files.
     pub fn merge(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
-        let result = self.merge_from(other, now);
+        let bins = Bins::of(self, other);
+        // Two bins can turn out to nest too deep only at the end: go back then.
+        let before = bins.two().then(|| self.clone());
+        let result = self.merge_from(other, &bins, now);
+        if let (Err(_), Some(before)) = (&result, before) {
+            *self = before;
+        }
         // Everything taken from `other` under our key (D12), also after a refused step.
         let key = self.key.clone();
         self.file.seal(&key);
         result
     }
 
-    fn merge_from(&mut self, other: &Vault, now: Timestamp) -> Result<MergeReport, EditError> {
+    fn merge_from(&mut self, other: &Vault, bins: &Bins, now: Timestamp) -> Result<MergeReport, EditError> {
         let _ = now;
         let mut r = MergeReport::default();
         // Importing an attachment moves a 3.1 pool to KDBX 4 form; refuse up front when
@@ -711,15 +847,6 @@ impl Vault {
 
         let ours = Index::of(self);
         let theirs = Index::of(other);
-        // Choosing either bin by timestamp would turn the other's deleted entries
-        // into live credentials. Refuse before importing any groups or attachments.
-        if let (Some(a), Some(b)) = (self.recycle_bin(), other.recycle_bin())
-            && a != b
-            && ours.groups.contains(&a)
-            && theirs.groups.contains(&b)
-        {
-            return Err(EditError::ConflictingRecycleBins);
-        }
         let mut ambiguous: HashSet<Uuid> = self
             .duplicate_uuids()
             .into_iter()
@@ -735,9 +862,26 @@ impl Vault {
         let their_root = other.root_id();
         let our_deleted = deletions(self);
         let their_deleted = deletions(other);
+        let unsafe_bins = bins.ours == Some(their_root)
+            || bins.theirs == Some(our_root)
+            || bins.two()
+                && ([bins.ours, bins.theirs]
+                    .iter()
+                    .flatten()
+                    .any(|b| ambiguous.contains(b))
+                    || bins.theirs.is_some_and(|b| {
+                        hides_live(self, &bins.in_ours, &b, other, &bins.in_theirs, &their_deleted)
+                    })
+                    || bins.ours.is_some_and(|b| {
+                        hides_live(other, &bins.in_theirs, &b, self, &bins.in_ours, &our_deleted)
+                    }));
+        if unsafe_bins {
+            return Err(EditError::ConflictingRecycleBins);
+        }
         let mut pos = Locator::of(self);
         let m = Merger {
             other,
+            bins,
             ambiguous: &ambiguous,
             our_root,
             their_root,
@@ -767,18 +911,19 @@ impl Vault {
             };
             if pos.uses(self, &id) == (1, 0) {
                 m.group_content(self, &mut pos, og, &mut r)?;
-                m.group_location(self, &mut pos, og, target, &mut r)?;
+                m.group_location(self, &mut pos, og, &parent.id(), target, &mut r)?;
             } else if parent_gone
                 || group_deletion_wins(og, our_deleted.get(&id).copied(), &|x| {
                     our_deleted.contains_key(x) || ours.contains(x)
-                })
+                }) && !m.fills(self, &mut pos, og)
             {
                 skipped.insert(id);
             } else {
                 let mut g = og.clone();
                 g.entries.clear();
                 g.groups.clear();
-                pos.push_group(self, &target.unwrap_or(our_root), g)?;
+                let to = target.unwrap_or_else(|| m.lost_and_found(self, &mut pos, &parent.id()));
+                pos.push_group(self, &to, g)?;
                 r.groups_added += 1;
             }
         }
@@ -799,12 +944,13 @@ impl Vault {
             };
             if pos.uses(self, &id) == (0, 1) {
                 m.entry_content(self, &mut pos, oe, &mut r)?;
-                m.entry_location(self, &mut pos, oe, target, &mut r)?;
+                m.entry_location(self, &mut pos, oe, &pid, target, &mut r)?;
             } else if !parent_gone
                 && !deletion_wins(our_deleted.get(&id).copied(), touched(oe.times.as_ref()))
             {
                 let e = m.import(self, oe);
-                pos.push_entry(self, &target.unwrap_or(our_root), e)?;
+                let to = target.unwrap_or_else(|| m.lost_and_found(self, &mut pos, &pid));
+                pos.push_entry(self, &to, e)?;
                 r.entries_added += 1;
             }
         }
@@ -845,13 +991,69 @@ impl Vault {
             r.entries_deleted += entries;
         }
 
+        // 7. One recycle bin (what is left of the two decides).
+        let bin = self.join_bins(other, bins, &mut pos, &ours, &theirs, &mut r)?;
+
         // 5. Deletion records.
         r.deleted_records = self.merge_deleted_objects(other);
 
         // 6. Meta.
-        r.meta_updated = self.merge_meta(other);
+        r.meta_updated = self.merge_meta(other, bin);
 
         Ok(r)
+    }
+
+    /// The group that is the recycle bin of the merged vault, with the other side's bin
+    /// moved into it. Nil: there was one and it is deleted. `None`: the newer settings decide.
+    fn join_bins(
+        &mut self,
+        other: &Vault,
+        bins: &Bins,
+        pos: &mut Locator,
+        ours: &Index,
+        theirs: &Index,
+        r: &mut MergeReport,
+    ) -> Result<Option<Uuid>, EditError> {
+        let our_time = self.meta().recycle_bin_changed.clone();
+        let their_time = other.meta().recycle_bin_changed.clone();
+        let (a, b) = (tv(our_time.as_ref()), tv(their_time.as_ref()));
+        let mut left = |bin: Option<Uuid>| bin.filter(|id| pos.uses(self, id) == (1, 0));
+        let (x, y) = match (left(bins.ours), left(bins.theirs)) {
+            (Some(x), Some(y)) if x != y => (x, y),
+            (Some(x), None) => {
+                let dropped = bins.theirs.is_none() && theirs.groups.contains(&x) && b > a;
+                return Ok((!dropped).then_some(x));
+            }
+            (None, Some(y)) => {
+                let dropped = bins.ours.is_none() && ours.groups.contains(&y) && a > b;
+                return Ok((!dropped).then_some(y));
+            }
+            (Some(x), _) => return Ok(Some(x)),
+            (None, None) => {
+                // A name that never led to a group stays as it is.
+                let had = bins.ours.is_some() || bins.theirs.is_some();
+                return Ok(had.then_some(Uuid::NIL));
+            }
+        };
+        let (winner, inner, at) = if b > a || (a == b && y < x) {
+            (y, x, their_time)
+        } else {
+            (x, y, our_time)
+        };
+        let mut moved = |id: &Uuid, moves: bool| {
+            // One that is new here counts as added only.
+            r.groups_moved += usize::from(moves && ours.groups.contains(id));
+        };
+        if pos.is_within(self, &winner, &inner) {
+            let root = self.root_id();
+            moved(&winner, put_group(self, pos, &winner, &root, at.as_ref())?);
+        }
+        moved(&inner, put_group(self, pos, &inner, &winner, at.as_ref())?);
+        let levels = pos.group(self, &inner).map_or(0, crate::tree::height);
+        if self.group_depth(&winner).unwrap_or(0) + levels > crate::tree::MAX_GROUP_DEPTH {
+            return Err(EditError::TooDeep);
+        }
+        Ok(Some(winner))
     }
 
     /// These containers have no field-level merge rules for extensions. Accept
@@ -969,7 +1171,8 @@ impl Vault {
         changes
     }
 
-    fn merge_meta(&mut self, other: &Vault) -> bool {
+    /// `bin`: the recycle bin as [`Vault::join_bins`] found it.
+    fn merge_meta(&mut self, other: &Vault, bin: Option<Uuid>) -> bool {
         let Some(om) = other.file.meta.as_ref() else {
             return false;
         };
@@ -991,7 +1194,17 @@ impl Vault {
         newer!(database_name_changed: database_name);
         newer!(database_description_changed: database_description);
         newer!(default_user_name_changed: default_user_name);
+        let same_time = tv(om.recycle_bin_changed.as_ref()) == tv(m.recycle_bin_changed.as_ref());
         newer!(recycle_bin_changed: recycle_bin_enabled, recycle_bin_uuid);
+        if bin.is_some() && m.recycle_bin_uuid != bin {
+            m.recycle_bin_uuid = bin;
+            changed = true;
+        }
+        // Switched off on one side only, at the same second: on hides what was deleted.
+        if same_time && m.recycle_bin_enabled == Some(false) && om.recycle_bin_enabled != Some(false) {
+            m.recycle_bin_enabled = om.recycle_bin_enabled;
+            changed = true;
+        }
         newer!(entry_templates_group_changed: entry_templates_group);
 
         if let Some(icons) = &om.custom_icons {
@@ -1070,6 +1283,7 @@ impl Vault {
 /// What every step of one merge needs to know about the two vaults.
 struct Merger<'a> {
     other: &'a Vault,
+    bins: &'a Bins,
     ambiguous: &'a HashSet<Uuid>,
     our_root: Uuid,
     their_root: Uuid,
@@ -1086,6 +1300,69 @@ impl Merger<'_> {
         } else {
             None
         }
+    }
+
+    /// Where an object goes whose `parent` in `other` is not here: our root, or a recycle bin
+    /// when it is in one there.
+    fn lost_and_found(&self, v: &Vault, pos: &mut Locator, parent: &Uuid) -> Uuid {
+        if !self.bins.in_theirs.contains(parent) {
+            return self.our_root;
+        }
+        [self.bins.theirs, self.bins.ours]
+            .into_iter()
+            .flatten()
+            .find_map(|b| self.place(v, pos, &b))
+            .unwrap_or(self.our_root)
+    }
+
+    /// Whether the place in `other` (last move `theirs`, in the group `their_parent`, which
+    /// is `to` here) wins over ours.
+    fn moves(
+        &self,
+        theirs: Option<Timestamp>,
+        their_parent: &Uuid,
+        to: &Uuid,
+        ours: Option<Timestamp>,
+        from: &Uuid,
+    ) -> bool {
+        let there = self.bins.in_theirs.contains(their_parent);
+        let here = self.bins.in_ours.contains(from);
+        theirs > ours
+            || theirs == ours
+                && to != from
+                && (self.bins.two() || (there && here))
+                && (there, from) > (here, to)
+    }
+
+    /// Whether `other` moved something into the group `og` (at any depth) that we have in
+    /// another place.
+    fn fills(&self, v: &Vault, pos: &mut Locator, og: &Group) -> bool {
+        let mut todo = vec![og];
+        while let Some(g) = todo.pop() {
+            let into = g.id();
+            for e in &g.entries {
+                let id = e.id();
+                if let Ok(from) = pos.entry_parent(v, &id) {
+                    let ours = pos.entry(v, &id).and_then(|e| loc(e.times.as_ref()));
+                    if self.moves(loc(e.times.as_ref()), &into, &into, ours, &from) {
+                        return true;
+                    }
+                }
+            }
+            for c in &g.groups {
+                let id = c.id();
+                if let Ok(from) = pos.group_parent(v, &id) {
+                    let ours = pos.group(v, &id).and_then(|c| loc(c.times.as_ref()));
+                    if self.moves(loc(c.times.as_ref()), &into, &into, ours, &from) {
+                        return true;
+                    }
+                    // It stays where it is here, and what is in it goes there.
+                    continue;
+                }
+                todo.push(c);
+            }
+        }
+        false
     }
 
     /// A copy of an entry of `other` (history included) whose attachments refer to our
@@ -1165,6 +1442,7 @@ impl Merger<'_> {
         v: &mut Vault,
         pos: &mut Locator,
         og: &Group,
+        their_parent: &Uuid,
         target: Option<Uuid>,
         r: &mut MergeReport,
     ) -> Result<(), EditError> {
@@ -1174,7 +1452,7 @@ impl Merger<'_> {
         let id = og.id();
         let from = pos.group_parent(v, &id)?;
         let ours = pos.group(v, &id).and_then(|g| loc(g.times.as_ref()));
-        if loc(og.times.as_ref()) <= ours {
+        if !self.moves(loc(og.times.as_ref()), their_parent, &to, ours, &from) {
             return Ok(());
         }
         if to == from {
@@ -1294,6 +1572,7 @@ impl Merger<'_> {
         v: &mut Vault,
         pos: &mut Locator,
         oe: &Entry,
+        their_parent: &Uuid,
         target: Option<Uuid>,
         r: &mut MergeReport,
     ) -> Result<(), EditError> {
@@ -1303,7 +1582,7 @@ impl Merger<'_> {
         let id = oe.id();
         let from = pos.entry_parent(v, &id)?;
         let ours = pos.entry(v, &id).and_then(|e| loc(e.times.as_ref()));
-        if loc(oe.times.as_ref()) <= ours {
+        if !self.moves(loc(oe.times.as_ref()), their_parent, &to, ours, &from) {
             return Ok(());
         }
         if to == from {

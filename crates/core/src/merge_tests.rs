@@ -215,32 +215,363 @@ fn merge(a: &mut Vault, b: &Vault) -> MergeReport {
     a.merge(b, ts(10_000)).unwrap()
 }
 
+// ------------------------------------------------------------------ recycle bins
+
+/// A vault that names `bin` as its recycle bin since minute `since`.
+fn binned(bin: u8, since: i64, children: Vec<Element>, deleted: &[(u8, i64)]) -> Vault {
+    let meta = vec![u("RecycleBinUUID", bin), at("RecycleBinChanged", since)];
+    vault_with(document(children, deleted, meta), &[])
+}
+
+fn switch_bin_off(v: &mut Vault) {
+    v.meta_mut().recycle_bin_enabled = Some(false);
+}
+
+fn group_moved(v: &Vault, id: u8) -> Option<Timestamp> {
+    crate::merge::loc(v.group(&uid(id)).expect("group present").times.as_ref())
+}
+
+/// Both directions, then each result into the other: the same tree and the same bin, and
+/// nothing left to do. Returns `a` with `b` merged into it.
+fn merged_both_ways(a: &Vault, b: &Vault) -> Vault {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    merge(&mut x, b);
+    merge(&mut y, a);
+    for v in [&x, &y] {
+        assert!(entry_state(v) == entry_state(&x) && group_state(v) == group_state(&x));
+        assert!(v.meta().recycle_bin_uuid == x.meta().recycle_bin_uuid);
+        assert!(v.meta().recycle_bin_enabled == x.meta().recycle_bin_enabled);
+        for g in x.groups() {
+            let moved = |v: &Vault| crate::merge::loc(v.group(&g.group.id()).unwrap().times.as_ref());
+            assert_eq!(moved(v), moved(&x));
+        }
+    }
+    for (v, from) in [(&x, b), (&y, a), (&x, &y), (&y, &x)] {
+        let (mut v, before) = (v.clone(), v.to_document());
+        let r = merge(&mut v, from);
+        assert!(!r.changed(), "{r:?}");
+        assert!(v.to_document() == before);
+    }
+    x
+}
+
+/// The merge is refused in both directions and changes nothing.
+fn refused_both_ways(a: &Vault, b: &Vault, why: &crate::EditError) {
+    for (ours, theirs) in [(a, b), (b, a)] {
+        let mut v = ours.clone();
+        assert_eq!(v.merge(theirs, ts(10_000)).unwrap_err(), *why);
+        assert!(v.to_document() == ours.to_document());
+    }
+}
+
 #[test]
-fn independent_recycle_bins_refuse_before_import_in_both_directions() {
-    let copy = |bin, id| {
-        vault_with(
-            document(
-                vec![group(bin, "Bin", 1, 1, vec![entry(id, "Deleted", 1)])],
-                &[],
-                vec![u("RecycleBinUUID", bin), at("RecycleBinChanged", i64::from(bin))],
-            ),
+fn the_older_of_two_bins_goes_into_the_later_one() {
+    let a = binned(7, 3, vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])], &[]);
+    let b = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1)])], &[]);
+    let v = merged_both_ways(&a, &b);
+    assert_eq!(v.recycle_bin(), Some(uid(8)));
+    assert_eq!(group_parent(&v, 8), uid(ROOT));
+    assert_eq!(group_parent(&v, 7), uid(8));
+    assert_eq!((entry_parent(&v, 21), entry_parent(&v, 22)), (uid(7), uid(8)));
+    // The time of the move comes from the files.
+    assert_eq!(group_moved(&v, 7), Some(ts(5)));
+    assert_eq!(v.group(&uid(7)).unwrap().previous_parent_group, Some(uid(ROOT)));
+
+    // Everything that asks sees the inner bin as deleted, and emptying takes it along.
+    assert!(v.entries(false).is_empty());
+    assert_eq!(v.counts().entries_in_recycle_bin, 2);
+    let inner = v
+        .group_snapshots()
+        .into_iter()
+        .find(|g| g.uuid == uid(7))
+        .unwrap();
+    assert!(inner.in_recycle_bin && !inner.is_recycle_bin);
+    let all = crate::SearchOptions::default();
+    assert!(v.search("a", &all).is_empty());
+    let mut v = v;
+    v.empty_recycle_bin(ts(20)).unwrap();
+    assert!(!has_group(&v, 7) && !has_entry(&v, 21) && !has_entry(&v, 22));
+    // Also on the devices that still have the two bins.
+    for old in [&a, &b] {
+        let v = merged_both_ways(&v, old);
+        assert_eq!(v.recycle_bin(), Some(uid(8)));
+        assert!(!has_group(&v, 7) && v.entries(true).is_empty());
+    }
+}
+
+#[test]
+fn two_bins_of_the_same_second_or_without_a_time_go_by_uuid() {
+    let side = |bin, id| {
+        binned(
+            bin,
+            5,
+            vec![group(bin, "Bin", 5, 5, vec![entry(id, "x", 1)])],
             &[],
         )
     };
-    for (a, b) in [(7, 8), (8, 7)] {
-        let mut ours = copy(a, 21);
-        let theirs = copy(b, 22);
-        assert_eq!(
-            ours.merge(&theirs, ts(10_000)).unwrap_err(),
-            crate::EditError::ConflictingRecycleBins
+    let v = merged_both_ways(&side(7, 21), &side(8, 22));
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert_eq!(group_parent(&v, 8), uid(7));
+
+    let untimed = |bin, id| {
+        let mut v = side(bin, id);
+        v.meta_mut().recycle_bin_changed = None;
+        v
+    };
+    let v = merged_both_ways(&untimed(7, 21), &untimed(8, 22));
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert_eq!(group_moved(&v, 8), Some(ts(5)));
+}
+
+#[test]
+fn an_entry_deleted_into_both_bins_ends_in_the_same_one() {
+    let side = |bin, since, moved| {
+        let e = entry_full(20, "x", 1, moved, vec![], vec![]);
+        binned(bin, since, vec![group(bin, "Bin", since, since, vec![e])], &[])
+    };
+    let v = merged_both_ways(&side(7, 3, 6), &side(8, 5, 5));
+    assert_eq!(entry_parent(&v, 20), uid(7));
+    let v = merged_both_ways(&side(7, 5, 5), &side(8, 5, 5));
+    assert_eq!(entry_parent(&v, 20), uid(7));
+    // Deleted here and moved there in the same second: deleted.
+    let live = binned(
+        8,
+        3,
+        vec![
+            group(8, "Bin", 3, 3, vec![]),
+            group(2, "G", 0, 0, vec![entry_full(20, "x", 1, 6, vec![], vec![])]),
+        ],
+        &[],
+    );
+    let v = merged_both_ways(&side(7, 5, 6), &live);
+    assert_eq!(entry_parent(&v, 20), uid(7));
+}
+
+#[test]
+fn a_restored_entry_stays_restored_with_two_bins() {
+    let restored = entry_full(20, "x", 1, 9, vec![], vec![]);
+    let a = binned(7, 3, vec![restored, group(7, "Bin", 3, 3, vec![])], &[]);
+    let gone = entry_full(20, "x", 1, 6, vec![], vec![]);
+    let b = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![gone])], &[]);
+    let v = merged_both_ways(&a, &b);
+    assert_eq!(entry_parent(&v, 20), uid(ROOT));
+    assert_eq!(group_parent(&v, 7), uid(8));
+}
+
+#[test]
+fn bins_already_inside_each_other_change_places() {
+    // `a` has 7 inside 8. The other copy still uses 7 and changed that setting later.
+    let nested = group(7, "Bin", 3, 5, vec![entry(21, "a", 1)]);
+    let a = binned(
+        8,
+        5,
+        vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1), nested])],
+        &[],
+    );
+    let b = binned(7, 9, vec![group(7, "Bin", 3, 3, vec![entry(23, "c", 1)])], &[]);
+    let v = merged_both_ways(&a, &b);
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert_eq!(group_parent(&v, 7), uid(ROOT));
+    assert_eq!(group_parent(&v, 8), uid(7));
+    assert!(v.entries(false).is_empty() && v.counts().entries == 3);
+
+    // An older setting there: nothing moves here.
+    let b = binned(7, 4, vec![group(7, "Bin", 3, 3, vec![entry(23, "c", 1)])], &[]);
+    let v = merged_both_ways(&a, &b);
+    assert_eq!(v.recycle_bin(), Some(uid(8)));
+    assert_eq!(entry_parent(&v, 23), uid(7));
+    assert!(v.entries(false).is_empty());
+}
+
+#[test]
+fn a_bin_that_is_an_ordinary_group_elsewhere() {
+    let bin = |since, children| binned(8, since, vec![group(8, "Trash", 0, 0, children)], &[]);
+    let ordinary = |children| {
+        let bin = group(7, "Bin", 3, 3, vec![entry(21, "a", 1)]);
+        binned(7, 3, vec![bin, group(8, "Trash", 0, 0, children)], &[])
+    };
+    // Everything in it is deleted on the side that uses it as the bin, whichever wins.
+    for since in [2, 5] {
+        let v = merged_both_ways(
+            &ordinary(vec![entry(22, "b", 1)]),
+            &bin(since, vec![entry(22, "b", 1), entry(23, "c", 1)]),
         );
-        assert_eq!(ours.recycle_bin(), Some(uid(a)));
-        assert!(ours.entry(&uid(22)).is_none());
-        assert!(ours.entries(false).is_empty());
-        assert_eq!(entry_parent(&ours, 21), uid(a));
-        merge(&mut ours, &copy(a, 22));
-        assert_eq!(entry_parent(&ours, 22), uid(a));
-        assert!(ours.entries(false).is_empty());
+        assert_eq!(v.recycle_bin(), Some(uid(if since == 2 { 7 } else { 8 })));
+        assert!(v.entries(false).is_empty() && v.counts().entries == 3);
+        // An entry added there in the meantime would be deleted by the merge.
+        refused_both_ways(
+            &ordinary(vec![entry(22, "b", 1), entry(24, "new", 4)]),
+            &bin(since, vec![entry(22, "b", 1)]),
+            &crate::EditError::ConflictingRecycleBins,
+        );
+        // Also inside a group.
+        refused_both_ways(
+            &ordinary(vec![group(9, "Sub", 4, 4, vec![])]),
+            &bin(since, vec![entry(22, "b", 1)]),
+            &crate::EditError::ConflictingRecycleBins,
+        );
+    }
+    // Known there and moved out later, or deleted for good: no objection.
+    let out = binned(
+        8,
+        5,
+        vec![
+            entry_full(24, "moved", 1, 6, vec![], vec![]),
+            group(8, "Trash", 0, 0, vec![]),
+        ],
+        &[(25, 6)],
+    );
+    let v = merged_both_ways(&ordinary(vec![entry(24, "moved", 1), entry(25, "gone", 1)]), &out);
+    assert_eq!(entry_parent(&v, 24), uid(ROOT));
+    assert!(!has_entry(&v, 25));
+}
+
+#[test]
+fn bins_without_a_clear_identity_are_refused() {
+    let a = binned(7, 3, vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])], &[]);
+    // The UUID names two groups, or an entry on the other side.
+    let twice = vec![group(8, "Bin", 5, 5, vec![]), group(8, "Bin", 5, 5, vec![])];
+    let refused = crate::EditError::ConflictingRecycleBins;
+    refused_both_ways(&a, &binned(8, 5, twice, &[]), &refused);
+    let entry_seven = vec![entry(7, "seven", 1), group(8, "Bin", 5, 5, vec![])];
+    refused_both_ways(&a, &binned(8, 5, entry_seven, &[]), &refused);
+
+    // The bin is the root group of the other file.
+    let mut other_root = binned(9, 5, vec![entry(22, "live", 1)], &[]);
+    other_root.file.root.group.uuid = Some(uid(7));
+    refused_both_ways(&a, &other_root, &refused);
+
+    // A file that names its own root has no bin.
+    let own_root = binned(ROOT, 9, vec![entry(22, "live", 1)], &[]);
+    let v = merged_both_ways(&own_root, &a);
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert_eq!((entry_parent(&v, 21), entry_parent(&v, 22)), (uid(7), uid(ROOT)));
+}
+
+#[test]
+fn a_bin_that_is_switched_off_joins_the_other() {
+    let a = binned(7, 3, vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])], &[]);
+    let mut b = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1)])], &[]);
+    switch_bin_off(&mut b);
+    // The newer setting is off: as with one bin, but the two are together.
+    let v = merged_both_ways(&a, &b);
+    assert!(v.recycle_bin().is_none() && v.meta().recycle_bin_uuid == Some(uid(8)));
+    assert_eq!(group_parent(&v, 7), uid(8));
+    // The older one is off.
+    let mut b = binned(8, 2, vec![group(8, "Bin", 2, 2, vec![entry(22, "b", 1)])], &[]);
+    switch_bin_off(&mut b);
+    let v = merged_both_ways(&a, &b);
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert!(v.entries(false).is_empty());
+    // The same second: on.
+    let mut b = a.clone();
+    switch_bin_off(&mut b);
+    assert_eq!(merged_both_ways(&a, &b).recycle_bin(), Some(uid(7)));
+}
+
+#[test]
+fn a_bin_the_other_side_never_had_or_deleted_stays_the_bin() {
+    let a = binned(7, 3, vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])], &[]);
+    let none = |since, deleted: &[(u8, i64)]| {
+        let mut v = binned(9, since, vec![], deleted);
+        v.meta_mut().recycle_bin_uuid = Some(Uuid::NIL);
+        v
+    };
+    // Never had one, and a newer or equal time of its own.
+    for since in [3, 9] {
+        let v = merged_both_ways(&a, &none(since, &[]));
+        assert_eq!(v.recycle_bin(), Some(uid(7)));
+        assert!(v.entries(false).is_empty());
+    }
+    // Deleted it for good, without knowing what else was in it.
+    let v = merged_both_ways(&a, &none(9, &[(7, 9)]));
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert!(v.entries(false).is_empty() && has_entry(&v, 21));
+    // Knowing everything: it is gone, and Meta names none.
+    let v = merged_both_ways(&a, &none(9, &[(7, 9), (21, 9)]));
+    assert!(!has_group(&v, 7) && !has_entry(&v, 21));
+    assert_eq!(v.meta().recycle_bin_uuid, Some(Uuid::NIL));
+    // And made a new one: the old bin goes in with what is left of it.
+    let anew = binned(8, 10, vec![group(8, "Bin", 10, 10, vec![])], &[(7, 9)]);
+    let v = merged_both_ways(&a, &anew);
+    assert_eq!((group_parent(&v, 7), entry_parent(&v, 21)), (uid(8), uid(7)));
+    // The later bin is the one that is gone.
+    let old = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1)])], &[]);
+    let knows = binned(
+        7,
+        3,
+        vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])],
+        &[(8, 9), (22, 9)],
+    );
+    let v = merged_both_ways(&knows, &old);
+    assert_eq!(v.recycle_bin(), Some(uid(7)));
+    assert!(!has_group(&v, 8) && v.entries(false).is_empty());
+}
+
+#[test]
+fn a_deleted_entry_without_a_place_goes_to_the_bin() {
+    // Group 2 is ambiguous there, so the entry has no parent here. It was in the bin.
+    let twin = || group(2, "dup", 1, 1, vec![]);
+    let bin = group(
+        8,
+        "Bin",
+        5,
+        5,
+        vec![group(2, "dup", 1, 1, vec![entry(20, "x", 1)]), twin()],
+    );
+    let mut v = vault(vec![]);
+    let r = merge(&mut v, &binned(8, 5, vec![bin], &[]));
+    assert_eq!(r.skipped_ambiguous, 1);
+    assert_eq!(entry_parent(&v, 20), uid(8));
+}
+
+#[test]
+fn two_bins_too_deep_to_nest_are_refused_without_a_change() {
+    let deep = |levels: usize| {
+        let bin = (1..levels).fold(None, |inner: Option<Element>, n| {
+            let id = u8::try_from(n).unwrap() + 100;
+            Some(group(id, "deep", 1, 1, inner.into_iter().collect()))
+        });
+        group(7, "Bin", 3, 3, bin.into_iter().collect())
+    };
+    let b = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1)])], &[]);
+    let limit = crate::MAX_GROUP_DEPTH;
+    let a = binned(7, 3, vec![deep(limit)], &[]);
+    refused_both_ways(&a, &b, &crate::EditError::TooDeep);
+    let v = merged_both_ways(&binned(7, 3, vec![deep(limit - 1)], &[]), &b);
+    let key = kpz_kdbx::CompositeKey::new().with_password(b"x");
+    let bytes = v.save(&key, &crate::VaultSaveOptions::default()).unwrap();
+    assert!(Vault::open(&bytes, &key).is_ok());
+}
+
+#[test]
+fn two_bins_merge_in_a_kdbx3_file_too() {
+    fn iso(e: &mut Element) {
+        if let Value::Text(text) = &e.value
+            && let Some(time) = Timestamp::parse_kdbx4(text.as_str())
+        {
+            e.value = Value::Text(time.to_rfc3339().as_str().into());
+        }
+        e.children.iter_mut().for_each(iso);
+    }
+    let old = |v: &Vault| {
+        let mut doc = v.to_document();
+        iso(&mut doc.root);
+        Vault::from_parts(header(3, 1), None, doc).unwrap()
+    };
+    let a = binned(7, 3, vec![group(7, "Bin", 3, 3, vec![entry(21, "a", 1)])], &[]);
+    let b = binned(8, 5, vec![group(8, "Bin", 5, 5, vec![entry(22, "b", 1)])], &[]);
+    let (a3, b3) = (old(&a), old(&b));
+    assert_eq!(group_moved(&a3, 7), Some(ts(3)));
+    for (mut v, from) in [(a3.clone(), &b3), (b3.clone(), &a), (a3, &b)] {
+        merge(&mut v, from);
+        assert_eq!(v.recycle_bin(), Some(uid(8)));
+        assert_eq!(group_parent(&v, 7), uid(8));
+        assert_eq!(group_moved(&v, 7), Some(ts(5)));
+        assert!(!merge(&mut v, from).changed());
+        let saved = Vault::from_kdbx(v.to_kdbx4()).unwrap();
+        assert_eq!(group_moved(&saved, 7), Some(ts(5)));
+        assert!(saved.entries(false).is_empty());
     }
 }
 
@@ -870,10 +1201,11 @@ fn older_location_does_not_move() {
 }
 
 #[test]
-fn newer_location_into_a_missing_group_stays() {
-    // Their target group was deleted here after its last change: it is not re-added, the
-    // entry stays where it is.
-    let mut a = vault_with(
+fn newer_location_into_a_group_deleted_here_brings_the_group_back() {
+    // They moved an entry that we still have into a group that we deleted. The other
+    // direction keeps the group for it (rule 4), so this one does too: otherwise the two
+    // devices would never agree on where the entry is.
+    let a = vault_with(
         document(
             vec![group(
                 2,
@@ -897,11 +1229,22 @@ fn newer_location_into_a_missing_group_stays() {
             vec![entry_full(20, "e", 5, 9, Vec::new(), Vec::new())],
         ),
     ]);
-    // Nothing in group 3 changed after its deletion here (the move at 9 is before 50).
-    let r = merge(&mut a, &b);
-    assert!(!has_group(&a, 3));
-    assert!(entry_parent(&a, 20) == uid(2));
-    assert_eq!(r.entries_moved, 0);
+    let v = merged_both_ways(&a, &b);
+    assert!(entry_parent(&v, 20) == uid(3));
+
+    // An older move does not: the group stays deleted.
+    let b = vault(vec![
+        group(2, "A", 1, 0, Vec::new()),
+        group(
+            3,
+            "B",
+            1,
+            0,
+            vec![entry_full(20, "e", 5, 4, Vec::new(), Vec::new())],
+        ),
+    ]);
+    let v = merged_both_ways(&a, &b);
+    assert!(!has_group(&v, 3) && entry_parent(&v, 20) == uid(2));
 }
 
 #[test]

@@ -419,6 +419,72 @@ fn keepassxc_merges_our_newer_copy_without_conflicts() {
     kpz(&["verify", s(&theirs), "--password-stdin"], "");
 }
 
+/// Two copies of one database whose recycle bins were made apart, one by KeePassXC and one
+/// here: the merged file opens there and shows one bin inside the other.
+#[test]
+fn keepassxc_shows_two_merged_recycle_bins_nested() {
+    if !have_keepassxc() {
+        return;
+    }
+    let dir = TempDir::new();
+    let mine = dir.path("mine.kdbx");
+    let theirs = dir.path("theirs.kdbx");
+    kpz(
+        &[
+            "create",
+            s(&mine),
+            "--password-stdin",
+            "--kdf",
+            "aes:1000",
+            "--script",
+        ],
+        "add-group\t/\tWork\nadd-entry\tWork\tKept\nadd-entry\tWork\tOne\nadd-entry\tWork\tTwo\n",
+    );
+    std::fs::copy(&mine, &theirs).unwrap();
+    next_second();
+    kpz(
+        &["edit", s(&mine), "--password-stdin", "--script"],
+        "delete-entry\tWork/One\n",
+    );
+    next_second();
+    xc(&["rm", "-q", s(&theirs), "Work/Two"], "");
+
+    // Both directions give the same tree; KeePassXC's bin is the later one.
+    let mut merged = Vec::new();
+    for (name, into, from) in [("a.kdbx", &mine, &theirs), ("b.kdbx", &theirs, &mine)] {
+        let db = dir.path(name);
+        std::fs::copy(into, &db).unwrap();
+        kpz(&["merge", s(&db), s(from), "--password-stdin"], "");
+        kpz(&["verify", s(&db), "--password-stdin"], "");
+        let mut list: Vec<String> = xc_out(&["ls", "-q", "-R", "-f", s(&db)])
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        list.sort();
+        assert_eq!(
+            list,
+            [
+                "Recycle Bin/",
+                "Recycle Bin/Recycle Bin/",
+                "Recycle Bin/Recycle Bin/One",
+                "Recycle Bin/Two",
+                "Work/",
+                "Work/Kept",
+            ]
+        );
+        // Neither app offers what is in there, and nothing is left to merge.
+        assert!(!kpz(&["ls", s(&db), "--password-stdin"], "").contains("One"));
+        assert!(!xc_out(&["search", "-q", s(&db), "Kept"]).contains("Recycle"));
+        merged.push(db);
+    }
+    let again = kpz(&["merge", s(&merged[0]), s(&merged[1]), "--password-stdin"], "");
+    assert!(again.contains("entries +0 ~0 >0 -0"), "{again}");
+    // KeePassXC goes on with the outer bin.
+    xc(&["rm", "-q", s(&merged[0]), "Work/Kept"], "");
+    let list = xc_out(&["ls", "-q", "-R", "-f", s(&merged[0])]);
+    assert!(list.lines().any(|l| l == "Recycle Bin/Kept"), "{list}");
+}
+
 fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
