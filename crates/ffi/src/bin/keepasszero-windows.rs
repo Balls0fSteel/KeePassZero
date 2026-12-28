@@ -124,10 +124,18 @@ mod widgets;
 fn main() {
     // No OS error, field value or path in a crash diagnostic.
     std::panic::set_hook(Box::new(|_| {}));
-    // The uninstaller calls this before it removes the program (packaging/windows/keepasszero.nsi).
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--unregister") {
-        browser_ui::unregister();
-        autostart::unregister();
+    // The uninstaller calls this (packaging/windows/keepasszero.nsi). It can be a copy of the program
+    // that runs: then the folder that was removed comes after it.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == "--unregister") {
+        let program = match args.next() {
+            Some(folder) => Some(std::path::Path::new(&folder).join("KeePassZero.exe")),
+            None => std::env::current_exe().ok(),
+        };
+        if let Some(program) = program {
+            browser_ui::unregister(&program);
+            autostart::unregister(&program);
+        }
         return;
     }
     ui::run();

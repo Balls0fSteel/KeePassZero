@@ -170,15 +170,54 @@ fn the_socket_is_private_and_has_one_owner() -> Outcome<()> {
 
     // Another program of the user gets nothing; the proxy gets as far as the vault.
     let mut other = std::os::unix::net::UnixStream::connect(&path).map_err(io)?;
+    let _ = framing::write_message(&mut other, b"{}");
     assert!(!matches!(framing::read_message(&mut other), Ok(Some(_))));
     assert!(asked.try_recv().is_err());
-    assert!(Client::start(&program, &folder).is_none(), "nothing is unlocked");
+    let mut client = Client::start(&program, &folder).ok_or("no key exchange")?;
+    assert!(code(client.call("get-databasehash", json!({})).as_ref()) == Some(1));
     assert!(asked.recv_timeout(Duration::from_secs(5)) == Ok(true));
 
     drop(server);
     assert!(!path.exists());
     drop(start().map_err(|_| "cannot listen again")?);
     fs::remove_dir_all(&folder).map_err(io)
+}
+
+/// While every window saves or locks nobody answers `Bind`. The connection waits and stays.
+#[test]
+fn a_connection_waits_for_a_window_that_can_answer() -> Outcome<()> {
+    let s = Scratch::new()?;
+    // Kept: dropping it locks the vault.
+    let opened = read(&s.db)?;
+    let vault = opened.vault.clone();
+    let runtime = s.db.parent().ok_or("no folder")?.join("run");
+    let program = proxy()?;
+    let gate = Arc::new(std::sync::Mutex::new(Gate::new(0)));
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (now, count) = (gate.clone(), asked.clone());
+    let post: Post = Arc::new(move |event| {
+        if let Event::Bind(reply) = event
+            && count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 4 == 3
+            && let Ok(gate) = now.lock()
+        {
+            let (vault, gate) = (vault.clone(), gate.clone());
+            let _ = reply.send(Binding { vault, gate });
+        }
+    });
+    let _server = Server::start(&runtime.join("keepasszero/kpz-b.sock"), program.clone(), post)
+        .map_err(|_| "cannot listen")?;
+    let looks = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    let mut client = Client::start(&program, &runtime).ok_or("a new connection was cut")?;
+    assert!(looks() == 4);
+    let mut answered = || {
+        let reply = client.call("get-databasehash", json!({}));
+        reply.is_some_and(|r| r.get("hash").is_some())
+    };
+    assert!(answered());
+    let old = std::mem::replace(&mut *gate.lock().map_err(|_| "poisoned")?, Gate::new(0));
+    old.retire();
+    assert!(answered() && looks() == 8);
+    Ok(())
 }
 
 /// What the browser changed is saved, and a pairing revoked, although the file changed since.

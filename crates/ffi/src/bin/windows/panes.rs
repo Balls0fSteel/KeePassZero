@@ -1489,7 +1489,11 @@ impl Panes {
         let id = (self.entry_looks.try_borrow().ok()).and_then(|l| Some(l.get(line)?.id.clone()));
         let Some(id) = id else { return false };
         match self.carried(self.entries.0, line) {
-            Some(what) => self.pick_up(self.entries.0, lp, what, Some(id)),
+            Some(what) => {
+                // The list does not see this press, so it does not take the keyboard itself.
+                self.entries.focus();
+                self.pick_up(self.entries.0, lp, what, Some(id));
+            }
             None => return false,
         }
         true

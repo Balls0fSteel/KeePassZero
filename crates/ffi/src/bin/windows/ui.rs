@@ -4865,8 +4865,16 @@ impl Window {
             };
             update::with(|s| {
                 s.job = None;
-                s.found = version.clone();
-                s.ready = version.clone().filter(|_| matches!(said, Said::Ready(_)));
+                // What was downloaded stays good until there is something newer.
+                s.ready = match &said {
+                    Said::Ready(v) => Some(v.clone()),
+                    Said::Newer(v) => s.ready.take().filter(|r| r == v),
+                    Said::Failed(..) => s.ready.take(),
+                    _ => None,
+                };
+                // Without a connection nothing was found out.
+                let known = s.found.take().filter(|_| matches!(said, Said::Failed(_, true)));
+                s.found = version.clone().or_else(|| s.ready.clone()).or(known);
             });
             if by_hand {
                 self.status.set("");
@@ -4929,12 +4937,22 @@ impl Window {
         if self.ask_update(&text, IDNO) != IDYES {
             return;
         }
-        if update::another_runs() {
-            self.say_update(
-                "KeePassZero was started more than once. Close the other KeePassZero windows, then choose \
-                 the update in the menu again.",
-            );
-            return;
+        match update::others() {
+            update::Others::No => {}
+            update::Others::Yes => {
+                self.say_update(
+                    "KeePassZero was started more than once. Close the other KeePassZero windows, then \
+                     choose the update in the menu again.",
+                );
+                return;
+            }
+            update::Others::Maybe => {
+                let text = "Another user of this PC has KeePassZero open. The update does not work until it is \
+                            closed there, too.\n\nTry it now all the same?";
+                if self.ask_update(text, IDNO) != IDYES {
+                    return;
+                }
+            }
         }
         // The app is closing, as far as the list of databases to reopen goes.
         SHUTTING_DOWN.set(true);
@@ -5565,7 +5583,11 @@ fn step(windows: &mut Vec<Window>) -> bool {
             away::follow(windows);
         }
         let mut more = false;
-        while let Some(request) = REQUESTS.with_borrow_mut(VecDeque::pop_front) {
+        // Not while every window closes: a new one would call that off. If a window stays, the
+        // requests are taken in the next step.
+        while !away::ending()
+            && let Some(request) = REQUESTS.with_borrow_mut(VecDeque::pop_front)
+        {
             more = true;
             let Some(request) = away::settle(windows, request) else {
                 continue;
@@ -5600,6 +5622,8 @@ fn step(windows: &mut Vec<Window>) -> bool {
         {
             SHUTTING_DOWN.set(false);
             record_open_databases();
+            // It can be hidden, and what it says about the change that was not saved is in it.
+            raise(w.root);
             // SAFETY: a message box on this thread.
             let _scale = theme::scoped(w.root);
             w.say_update(
@@ -5629,9 +5653,16 @@ pub fn run() {
     }
     // Before anything is read or written: another start may be the program already.
     let ask = Ask::from_argument(std::env::args_os().nth(1).as_deref());
+    if update::under_way() {
+        return;
+    }
     let Claim::Run(name) = single::claim(&ask) else {
         return;
     };
+    // The one before may have ended for an update while this start waited for it.
+    if update::under_way() {
+        return;
+    }
     let hidden = ask == Ask::Stay;
     settings::init(settings::startup_path(
         settings::default_path(),
@@ -8731,24 +8762,65 @@ mod tests {
         assert!(menu(&windows[0]).starts_with("Install the") && windows[0].vault.is_some());
 
         // Another KeePassZero would keep the program file busy.
-        script::OTHERS.set(Some(true));
+        script::OTHERS.set(Some(update::Others::Yes));
         let driver = answer_updates(vec![IDYES, IDOK]);
         windows[0].command(UPDATE);
         assert!(driver.join().map_err(|_| "driver")?[1].contains("more than once"));
         assert!(step(&mut windows) && windows.len() == 2);
+        script::OTHERS.set(Some(update::Others::Maybe));
+        let driver = answer_updates(vec![IDYES, IDNO]);
+        windows[0].command(UPDATE);
+        assert!(driver.join().map_err(|_| "driver")?[1].contains("Another user"));
+        assert!(step(&mut windows) && windows.len() == 2 && !update::with(|s| s.closing));
 
-        // A window that does not close calls it off.
+        // The check of the next day does not throw away what is downloaded.
+        for (said, kept) in [
+            (Said::Newer(known.clone()), true),
+            (Said::Failed("No connection.", true), true),
+            (Said::Newer("99.1.0".into()), false),
+        ] {
+            update::with(|s| {
+                s.by_hand = false;
+                s.ready = Some(known.clone());
+                script::SCRIPT.with_borrow_mut(|s| s.push(("check", vec![said])));
+                s.job = Some(update::Job::start("check"));
+            });
+            let _ = settings::update(|s| s.update_seen = Some("99.1.0".into()));
+            windows[0].follow_update();
+            let text = menu(&windows[0]);
+            assert!(
+                text.starts_with(if kept { "Install the" } else { "Get the" }),
+                "{text}"
+            );
+        }
+        update::with(|s| (s.found, s.ready) = (Some(known.clone()), Some(known.clone())));
+
+        // A window that does not close calls it off, and comes to light if it was hidden.
+        // SAFETY: hides a window of this thread.
+        unsafe { ShowWindow(windows[0].root, SW_HIDE) };
+        windows[1].closing = true;
         update::with(|s| s.closing = true);
         let driver = answer_updates(vec![IDOK]);
         assert!(step(&mut windows) && !update::with(|s| s.closing) && !SHUTTING_DOWN.get());
         assert!(driver.join().map_err(|_| "driver")?[0].contains("not installed"));
+        step(&mut windows);
+        // SAFETY: a query about a window of this thread.
+        assert!(unsafe { IsWindowVisible(windows[0].root) } != 0);
+        windows[1].closing = false;
 
         // Yes: every window locks and closes, then the setup may start.
-        script::OTHERS.set(Some(false));
+        script::OTHERS.set(Some(update::Others::No));
         let driver = answer_updates(vec![IDYES]);
         windows[0].command(UPDATE);
         assert!(driver.join().is_ok());
+        // A file that was opened while the question was there does not call it off.
+        std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), dir.0.join("late.kdbx"))?;
+        REQUESTS.with_borrow_mut(|r| {
+            r.extend([Request::Given(dir.0.join("late.kdbx")), Request::NewWindow]);
+        });
         assert!(!step(&mut windows) && windows.is_empty());
+        assert!(update::with(|s| s.closing));
+        REQUESTS.take();
         assert!(settings::current().update_installing.is_none());
         update::finish();
         assert_eq!(settings::current().update_installing.as_deref(), Some("99.0.0"));
@@ -9416,7 +9488,6 @@ mod tests {
 
     use crate::browser::ServerConfig;
     use crate::browser_ui::{Answer, Ask, Hub, Link, TEST_ANSWER, fake};
-    use kpz_ffi::desktop::browser_gate;
     use kpz_ffi::{Command, Credentials, MatchOptions, SaveOptions};
 
     fn test_pipe(tag: &str) -> String {
@@ -9624,7 +9695,7 @@ mod tests {
         // Closing starts: requests are refused at once, before the save begins.
         window.link.stop_requests();
         let refused = c.raw(b"{}").ok_or("closed early")?;
-        assert_eq!(refused, browser_gate::NOT_OPENED);
+        assert!(String::from_utf8(refused)?.contains("error"));
         window.lock();
         assert!(window.vault.is_none(), "the window is locked at once");
         let locked = c.raw(b"{}").ok_or("the connection stays")?;

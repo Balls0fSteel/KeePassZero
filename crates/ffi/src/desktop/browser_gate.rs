@@ -1,6 +1,6 @@
 //! The rules of browser support on Windows and Linux (no system calls here, so they are
 //! tested on any host): the per-database [`Gate`], the choice of which window answers a new browser
-//! connection ([`pick`]) and the live dirty check ([`dirty`]).
+//! connection ([`pick`]), what a connection does while no gate is open ([`Client`]) and the live dirty check ([`dirty`]).
 //!
 //! - **The gate** is what keeps a browser edit from landing after the final save of a
 //!   window's database. Every browser request enters the gate of the vault it is bound to.
@@ -11,6 +11,7 @@
 //!   holds every browser edit and nothing can change the vault behind it.
 //! - **Which window answers:** the unlocked window that was in front last ([`pick`]).
 //! - **Dirty** is read live from the vault's revision, never from a flag ([`dirty`]).
+use crate::{BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -22,8 +23,11 @@ const RETIRED: usize = 2;
 const STATE: usize = 3;
 const ONE: usize = 4;
 
-/// The plain reply for a request the gate refused: the protocol's "Database not opened".
-pub const NOT_OPENED: &[u8] = br#"{"action":"","error":"Database not opened","errorCode":1}"#;
+/// How long a request waits for a window that is saving or locking.
+const CLOSED_WAIT: Duration = Duration::from_secs(3);
+const CLOSED_POLL: Duration = Duration::from_millis(10);
+/// The same while there is no gate to look at. On Linux each look is a message to the main thread.
+const FIND_POLL: Duration = Duration::from_millis(50);
 
 /// Admission of browser requests to one database (one unlocked session of one window).
 pub struct Gate {
@@ -141,6 +145,115 @@ impl Gate {
     }
 }
 
+/// Which database answers now.
+pub enum Found {
+    /// This one, until its gate is retired. `host` asks its window.
+    Open {
+        vault: Arc<Vault>,
+        gate: Arc<Gate>,
+        host: Arc<dyn BrowserHost>,
+    },
+    /// One is unlocked, but its window is saving, locking or closing: over in a moment.
+    Busy,
+    /// None is unlocked. The next request looks again.
+    Locked,
+}
+
+/// One browser's connection. It outlives saves and locks, because the extension needs several
+/// clicks to notice a lost one.
+pub struct Client {
+    connection: Arc<BrowserConnection>,
+    /// Of the database it is attached to.
+    gate: Option<Arc<Gate>>,
+    nobody: Arc<dyn BrowserHost>,
+}
+
+impl Client {
+    /// `unlock` runs when the user clicked the extension while no database answered. `None`
+    /// when the system's random generator fails.
+    pub fn new(unlock: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let nobody: Arc<dyn BrowserHost> = Arc::new(Nobody(unlock));
+        Some(Client {
+            connection: BrowserConnection::new(None, nobody.clone()).ok()?,
+            gate: None,
+            nobody,
+        })
+    }
+
+    /// Answer from the database that is open now. While its window is busy the request waits, and
+    /// after [`CLOSED_WAIT`] it is answered as if everything were locked: it never reaches a vault
+    /// whose gate is shut. `None` when `stopped` says so.
+    pub fn answer(
+        &mut self,
+        request: Vec<u8>,
+        find: &dyn Fn() -> Found,
+        stopped: &dyn Fn() -> bool,
+    ) -> Option<Vec<u8>> {
+        let since = Instant::now();
+        loop {
+            if self.gate.as_ref().is_none_or(|g| g.is_retired()) {
+                self.gate = None;
+                match find() {
+                    Found::Open { vault, gate, host } => {
+                        self.connection.attach(Some(vault), host);
+                        self.gate = Some(gate);
+                    }
+                    Found::Busy => {}
+                    Found::Locked => return Some(self.refuse(request)),
+                }
+            }
+            if let Some(_inside) = self.gate.as_ref().and_then(|g| g.enter()) {
+                return Some(self.connection.handle(request));
+            }
+            if stopped() {
+                return None;
+            }
+            if since.elapsed() >= CLOSED_WAIT {
+                return Some(self.refuse(request));
+            }
+            std::thread::sleep(if self.gate.is_some() {
+                CLOSED_POLL
+            } else {
+                FIND_POLL
+            });
+        }
+    }
+
+    /// Answer without a database: the key exchange still works, and an error names its request.
+    fn refuse(&mut self, request: Vec<u8>) -> Vec<u8> {
+        // Forgotten, so that the next request attaches a database again.
+        self.gate = None;
+        self.connection.attach(None, self.nobody.clone());
+        self.connection.handle(request)
+    }
+}
+
+/// The [`BrowserHost`] of a connection without a database: there is nothing to allow.
+struct Nobody<F>(F);
+
+impl<F: Fn() + Send + Sync> BrowserHost for Nobody<F> {
+    fn approve_pairing(&self, _fingerprint: String) -> Result<Option<String>, BrowserHostError> {
+        Ok(None)
+    }
+
+    fn consent(
+        &self,
+        _kind: BrowserConsentKind,
+        _site: String,
+        _association: String,
+    ) -> Result<BrowserConsent, BrowserHostError> {
+        Ok(BrowserConsent::Deny)
+    }
+
+    fn save_needed(&self) {}
+
+    fn lock_requested(&self) {}
+
+    fn unlock_requested(&self) {
+        (self.0)();
+    }
+}
+
 /// A window as the provider sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Candidate {
@@ -182,8 +295,12 @@ pub fn dirty(revision: Option<u64>, covered: Option<u64>) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD as B64};
+    use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
+    use serde_json::{Value, json};
 
     fn c(owner: u64, answers: bool, stamp: u64) -> Candidate {
         Candidate {
@@ -268,6 +385,140 @@ mod tests {
         assert!(paused.send(()).is_ok());
         assert!(gate.wait_quiet(Duration::from_secs(5)));
         assert!(t.join().is_ok());
+    }
+
+    /// A browser that seals its requests itself, and the vaults it can reach.
+    struct Browser {
+        client: Client,
+        host_key: [u8; 32],
+        count: u8,
+        found: std::cell::RefCell<Vec<Found>>,
+        looks: std::cell::Cell<usize>,
+        unlocks: Arc<AtomicUsize>,
+    }
+
+    impl Browser {
+        fn new() -> Self {
+            let unlocks = Arc::new(AtomicUsize::new(0));
+            let clicks = unlocks.clone();
+            let click = move || {
+                clicks.fetch_add(1, Ordering::SeqCst);
+            };
+            Browser {
+                client: Client::new(click).unwrap(),
+                host_key: [0; 32],
+                count: 0,
+                found: Default::default(),
+                looks: Default::default(),
+                unlocks,
+            }
+        }
+
+        fn ask(&mut self, request: Value) -> Value {
+            let find = || {
+                self.looks.set(self.looks.get() + 1);
+                self.found.borrow_mut().pop().unwrap_or(Found::Busy)
+            };
+            let bytes = serde_json::to_vec(&request).unwrap();
+            let reply = self.client.answer(bytes, &find, &|| false).unwrap();
+            serde_json::from_slice(&reply).unwrap()
+        }
+
+        fn key_exchange(&mut self) {
+            let reply = self.ask(json!({
+                "action": "change-public-keys",
+                "publicKey": B64.encode(SecretKey::from([9; 32]).public_key().as_bytes()),
+                "nonce": B64.encode([1u8; 24]),
+                "clientID": "test-client",
+            }));
+            assert_eq!(reply["success"], "true");
+            let key = B64.decode(reply["publicKey"].as_str().unwrap()).unwrap();
+            self.host_key = key.try_into().unwrap();
+        }
+
+        /// Asks for the hash of the database, as a click on the extension does.
+        fn hash(&mut self) -> Value {
+            self.count += 1;
+            let nonce = [self.count + 1; 24];
+            let secrets = SalsaBox::new(&PublicKey::from(self.host_key), &SecretKey::from([9; 32]));
+            let plain = br#"{"action":"get-databasehash"}"#;
+            let sealed = secrets.encrypt(&Nonce::from(nonce), plain.as_slice()).unwrap();
+            self.ask(json!({
+                "action": "get-databasehash",
+                "message": B64.encode(sealed),
+                "nonce": B64.encode(nonce),
+                "clientID": "test-client",
+                "requestID": "abcd1234",
+                "triggerUnlock": "true",
+            }))
+        }
+    }
+
+    fn open(gate: &Arc<Gate>) -> Found {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/k40_aeskdf10_aes_pw.kdbx"
+        );
+        let credentials = crate::Credentials {
+            password: Some(crate::SecretBytes::new(b"demopass".to_vec())),
+            key_file: None,
+        };
+        Found::Open {
+            vault: Vault::open(std::fs::read(path).unwrap(), credentials, None).unwrap(),
+            gate: gate.clone(),
+            host: Arc::new(Nobody(|| {})),
+        }
+    }
+
+    #[test]
+    fn a_shut_gate_delays_a_request_and_then_the_error_names_it() {
+        let mut browser = Browser::new();
+        let gate = Gate::new(1);
+        // Nothing to talk to yet: the keys are exchanged all the same.
+        browser.key_exchange();
+        browser.found.replace(vec![open(&gate)]);
+        assert!(browser.hash()["message"].is_string());
+        gate.pause();
+        let start = Instant::now();
+        let refused = browser.hash();
+        assert!(start.elapsed() >= CLOSED_WAIT);
+        assert_eq!(refused["errorCode"], 1);
+        assert_eq!(refused["action"], "get-databasehash");
+        assert_eq!(refused["requestID"], "abcd1234");
+        // Open again: the same connection reaches the vault.
+        gate.resume();
+        browser.found.replace(vec![open(&gate)]);
+        assert!(browser.hash()["message"].is_string());
+    }
+
+    #[test]
+    fn a_request_waits_until_a_database_is_found() {
+        let mut browser = Browser::new();
+        let (first, second) = (Gate::new(1), Gate::new(2));
+        let soon = |gate| vec![open(gate), Found::Busy, Found::Busy];
+        browser.found.replace(soon(&first));
+        browser.key_exchange();
+        assert_eq!(browser.looks.get(), 3);
+        first.retire();
+        browser.found.replace(soon(&second));
+        assert!(browser.hash()["message"].is_string());
+        assert_eq!(browser.looks.get(), 6);
+        // Its gate is open: no other look.
+        assert!(browser.hash()["message"].is_string());
+        assert_eq!(browser.looks.get(), 6);
+        assert_eq!(browser.unlocks.load(Ordering::SeqCst), 0);
+        // All locked: refused at once.
+        second.retire();
+        browser.found.replace(vec![Found::Locked]);
+        assert_eq!(browser.hash()["errorCode"], 1);
+        assert_eq!(browser.looks.get(), 7);
+        assert_eq!(browser.unlocks.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_server_that_stops_ends_the_wait() {
+        let mut client = Client::new(|| {}).unwrap();
+        assert!(client.answer(b"{}".to_vec(), &|| Found::Busy, &|| true).is_none());
     }
 
     #[test]

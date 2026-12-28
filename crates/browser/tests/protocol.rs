@@ -780,6 +780,20 @@ fn a_click_while_locked_asks_for_the_unlock_window() {
 }
 
 #[test]
+fn a_login_that_comes_after_the_lock_is_refused() {
+    let (mut s, mut app, mut c) = setup(true);
+    c.associate(&mut s, &mut app);
+    app.locked = true;
+    let login = json!({"url": "https://example.com/", "id": "laptop", "login": "bob", "password": "made-up"});
+    let (outer, inner) = c.call(&mut s, &mut app, "set-login", login);
+    assert_eq!(
+        (&outer["errorCode"], &outer["action"]),
+        (&json!(1), &json!("set-login"))
+    );
+    assert!(inner.is_none() && app.saved.is_empty());
+}
+
+#[test]
 fn saving_a_reference_is_refused() {
     let (mut s, mut app, mut c) = setup(true);
     c.associate(&mut s, &mut app);

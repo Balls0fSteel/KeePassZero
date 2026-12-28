@@ -47,11 +47,14 @@
         public static let idleTimeout: TimeInterval = 600
         /// Once a frame has begun, a pause between its pieces may last this long.
         public static let stallTimeout: TimeInterval = 30
+        /// A client that takes nothing of a frame for this long is dropped.
+        public static let sendTimeout: TimeInterval = 10
         private let makeHandler: @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
         private let verifier: BrowserPeerVerifier?
         private let clientLimit: Int
         private let firstTimeout: TimeInterval
         private let idleLimit: TimeInterval
+        private let sendLimit: TimeInterval
         private let lock = NSLock()
         private var listenFD: Int32 = -1
         private var running = false
@@ -62,10 +65,11 @@
             var lastActivity = Date()
             /// Held for a whole frame: replies and `announce` come from different threads.
             let writing = NSLock()
+            /// One queue per client: one that does not read holds up only its own.
+            let announcements = DispatchQueue(label: "KeePassZero.browser.announce", qos: .utility)
         }
         private var clients: [Int32: ClientState] = [:]
         private var acceptThread: Thread?
-        private let announcements = DispatchQueue(label: "KeePassZero.browser.announce", qos: .utility)
 
         /// - Parameters:
         ///   - path: the socket's path (a file name in the app-group container).
@@ -80,6 +84,7 @@
             maxClients: Int = BrowserSocketServer.maxClients,
             firstFrameTimeout: TimeInterval = BrowserSocketServer.firstFrameTimeout,
             idleTimeout: TimeInterval = BrowserSocketServer.idleTimeout,
+            sendTimeout: TimeInterval = BrowserSocketServer.sendTimeout,
             makeHandler: @escaping @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
         ) {
             self.path = path
@@ -87,6 +92,7 @@
             self.clientLimit = maxClients
             self.firstTimeout = firstFrameTimeout
             self.idleLimit = idleTimeout
+            self.sendLimit = sendTimeout
             self.makeHandler = makeHandler
         }
 
@@ -194,23 +200,32 @@
             unlink(path)
         }
 
-        /// Sends a frame nobody asked for to every client that has sent a request, from a
-        /// background queue. A client that is gone is skipped.
+        /// Sends a frame nobody asked for to every client that has sent a request, from
+        /// background queues. A client that is gone is skipped.
         public func announce(_ body: Data) {
             guard body.count <= Self.maxFrame else { return }
-            announcements.async { [weak self] in
-                guard let self else { return }
-                self.lock.lock()
-                // Copies of the descriptors: a client that leaves meanwhile closes only its own.
-                let open = self.clients.filter { $0.value.requested }.map { (dup($0.key), $0.value.writing) }
-                self.lock.unlock()
-                for (fd, writing) in open where fd >= 0 {
-                    writing.lock()
-                    _ = Self.writeFrame(fd, body)
-                    writing.unlock()
+            lock.lock()
+            defer { lock.unlock() }
+            for (client, state) in clients where state.requested {
+                // A copy of the descriptor: a client that leaves meanwhile closes only its own.
+                let fd = dup(client)
+                guard fd >= 0 else { continue }
+                let writing = state.writing
+                state.announcements.async {
+                    _ = Self.send(fd, body, writing)
                     close(fd)
                 }
             }
+        }
+
+        /// Writes one whole frame. When that fails the connection is cut, as the client may
+        /// have a part of it and would take the next frame for the rest.
+        private static func send(_ fd: Int32, _ body: Data, _ writing: NSLock) -> Bool {
+            writing.lock()
+            defer { writing.unlock() }
+            if writeFrame(fd, body) { return true }
+            shutdown(fd, SHUT_RDWR)
+            return false
         }
 
         // MARK: Threads
@@ -255,6 +270,10 @@
                 var noSigPipe: Int32 = 1
                 setsockopt(
                     client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                var limit = timeval(
+                    tv_sec: Int(sendLimit), tv_usec: Int32(sendLimit.truncatingRemainder(dividingBy: 1) * 1_000_000))
+                setsockopt(
+                    client, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
                 // Only this user's processes (the socket is 0600 and in a private folder
                 // already; this is the second lock).
                 var uid: uid_t = 0
@@ -321,10 +340,7 @@
                 let reply = handler(request)
                 update(fd) { $0.busy = false; $0.lastActivity = Date() }
                 guard let reply, reply.count <= Self.maxFrame, let writing = writingLock(fd) else { return }
-                writing.lock()
-                let sent = Self.writeFrame(fd, reply)
-                writing.unlock()
-                guard sent else { return }
+                guard Self.send(fd, reply, writing) else { return }
             }
         }
 

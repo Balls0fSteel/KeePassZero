@@ -10,10 +10,10 @@
 //!   4 overall, 1 MiB frames, two minutes without an answer is a refusal.
 //!
 //! Nothing here logs; no event carries a user name, title or path.
-use super::rules::{Gate, NOT_OPENED};
+use super::rules::{self, Found, Gate};
 use gtk4::{gio, prelude::*};
 use kpz_browser::framing;
-use kpz_ffi::{BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use std::fs::{self, File};
 use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -30,9 +30,6 @@ const LIMIT: Duration = Duration::from_secs(120);
 /// How long a browser may be silent, before its first request and after it.
 const IDLE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(600));
 const TICK: Duration = Duration::from_millis(200);
-/// How long a request waits for a window that is saving or locking.
-const CLOSED_WAIT: Duration = Duration::from_secs(3);
-const CLOSED_POLL: Duration = Duration::from_millis(10);
 /// How soon a waiting question notices a lock.
 const POLL: Duration = Duration::from_millis(50);
 pub const UNKNOWN: &str = "Unknown process";
@@ -277,11 +274,14 @@ fn wait<T>(answer: &Receiver<T>, limit: Duration, stop: impl Fn() -> bool) -> Op
 
 fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid: i32, post: Post) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
-    // The database that is open now, and the host that asks its window.
-    let bind = || {
+    // The database that is open now, and the host that asks its window. No answer: all are saving
+    // or locking. (Once none is unlocked, nobody listens any more.)
+    let find = || {
         let (tx, rx) = mpsc::channel();
         post(Event::Bind(tx));
-        let Binding { vault, gate } = wait(&rx, Duration::from_secs(10), stopped)?;
+        let Some(Binding { vault, gate }) = wait(&rx, Duration::from_secs(10), stopped) else {
+            return Found::Busy;
+        };
         let host = Arc::new(Host {
             shared: shared.clone(),
             client: client.clone(),
@@ -289,12 +289,10 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
             pid,
             post: post.clone(),
         });
-        Some((vault, gate, host))
+        Found::Open { vault, gate, host }
     };
-    let Some((vault, mut gate, host)) = bind() else {
-        return;
-    };
-    let Ok(connection) = BrowserConnection::new(Some(vault), host) else {
+    // Nothing to do for a click: one was unlocked a moment ago.
+    let Some(mut session) = rules::Client::new(|| {}) else {
         return;
     };
     loop {
@@ -302,26 +300,8 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
         let request = framing::read_message(&mut stream);
         lock(&client.idle).take();
         let Ok(Some(request)) = request else { return };
-        let since = Instant::now();
-        let reply = loop {
-            // Locked, or replaced by a save: go on with the database that is open now. The
-            // connection stays, because the extension needs several clicks to notice a lost one.
-            if gate.is_retired() {
-                let Some((vault, new, host)) = bind() else { return };
-                connection.attach(Some(vault), host);
-                gate = new;
-            }
-            if let Some(_inside) = gate.enter() {
-                break connection.handle(request);
-            }
-            if stopped() {
-                return;
-            }
-            // The window is saving or locking, which is over in a moment.
-            if since.elapsed() >= CLOSED_WAIT {
-                break NOT_OPENED.to_vec();
-            }
-            std::thread::sleep(CLOSED_POLL);
+        let Some(reply) = session.answer(request, &find, &stopped) else {
+            return;
         };
         if stopped()
             || client.dropped.load(Ordering::SeqCst)

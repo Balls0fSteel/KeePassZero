@@ -278,6 +278,58 @@
         #expect(Date().timeIntervalSince(started) < 3)
     }
 
+    @Test func aClientThatDoesNotReadHoldsUpNoAnnouncementForOthers() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let big = Data(count: BrowserSocketServer.maxFrame)
+        let server = BrowserSocketServer(path: dir.appending(path: "s.sock").path, sendTimeout: 60) { _ in
+            { $0 == Data("big".utf8) ? big : $0 }
+        }
+        try server.start()
+        defer { server.stop() }
+        // Several, so that one of them comes before the reader in whatever order is used.
+        var stuck: [Int32] = []
+        defer { for fd in stuck { close(fd) } }
+        for _ in 0..<5 {
+            let fd = try #require(connectClient(server.path))
+            stuck.append(fd)
+            #expect(BrowserSocketServer.writeFrame(fd, Data("big".utf8)))
+        }
+        let reader = try #require(connectClient(server.path))
+        defer { close(reader) }
+        #expect(roundTrip(reader))
+        usleep(200_000)  // the big replies fill their buffers
+        for word in ["one", "two"] { server.announce(Data(word.utf8)) }
+        #expect(BrowserSocketServer.readFrame(reader) == Data("one".utf8))
+        #expect(BrowserSocketServer.readFrame(reader) == Data("two".utf8))
+    }
+
+    @Test func aClientThatDoesNotReadIsCutOffAfterTheSendTimeout() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let big = Data(count: BrowserSocketServer.maxFrame)
+        let server = BrowserSocketServer(path: dir.appending(path: "s.sock").path, sendTimeout: 0.3) { _ in
+            { $0 == Data("big".utf8) ? big : $0 }
+        }
+        try server.start()
+        defer { server.stop() }
+        // Stuck in a reply.
+        let asking = try #require(connectClient(server.path))
+        defer { close(asking) }
+        #expect(BrowserSocketServer.writeFrame(asking, Data("big".utf8)))
+        // Stuck in an announcement.
+        let told = try #require(connectClient(server.path))
+        defer { close(told) }
+        #expect(roundTrip(told))
+        server.announce(big)
+        usleep(1_500_000)
+        // Each finds a part of the frame and then the end, not the test's 5 s receive timeout.
+        let started = Date()
+        #expect(BrowserSocketServer.readFrame(asking) == nil)
+        #expect(BrowserSocketServer.readFrame(told) == nil)
+        #expect(Date().timeIntervalSince(started) < 3)
+    }
+
     @Test func aSecondServerOnALivePathIsRefusedAndTheFirstKeepsWorking() throws {
         let dir = try shortDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

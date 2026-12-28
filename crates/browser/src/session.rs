@@ -174,12 +174,16 @@ impl Session {
         let reply_nonce = increment_nonce(&nonce);
         self.remember(reply_nonce);
 
-        let mut inner = match serde_json::from_slice::<Value>(&plain) {
-            Ok(Value::Object(m)) => m,
-            _ => return error_reply(&action, ErrorCode::BadRequest, Some(reply_nonce)),
+        // The request can hold a password (`set-login`): its strings are wiped on every way out.
+        // What remains in memory: serde_json's own parse buffers and the copies the OS and
+        // the socket layer make, which we do not control.
+        let mut parsed = serde_json::from_slice::<Value>(&plain).unwrap_or_default();
+        let parsed = Wiped(&mut parsed);
+        let Value::Object(inner) = &*parsed.0 else {
+            return error_reply(&action, ErrorCode::BadRequest, Some(reply_nonce));
         };
         // If the payload names an action it must be the one on the outside.
-        if str_of(&inner, "action").is_some_and(|a| a != action) {
+        if str_of(inner, "action").is_some_and(|a| a != action) {
             return error_reply(&action, ErrorCode::UnknownAction, Some(reply_nonce));
         }
         let Some(hash) = app.database_identity().map(|id| hex(&Sha256::digest(&id))) else {
@@ -193,19 +197,15 @@ impl Session {
 
         let result = match action.as_str() {
             "get-databasehash" => Ok(obj([("action", json!("hash")), ("hash", json!(hash))])),
-            "associate" => self.associate(app, &inner, &client_key, &hash),
-            "test-associate" => self.test_associate(app, &inner, &hash),
-            "get-logins" => self.get_logins(app, &inner, &hash),
-            "set-login" => self.set_login(app, &inner, &hash),
+            "associate" => self.associate(app, inner, &client_key, &hash),
+            "test-associate" => self.test_associate(app, inner, &hash),
+            "get-logins" => self.get_logins(app, inner, &hash),
+            "set-login" => self.set_login(app, inner, &hash),
             "generate-password" => self.generate_password(app),
-            "get-totp" => self.get_totp(app, &inner),
+            "get-totp" => self.get_totp(app, inner),
             "lock-database" => self.lock_database(app),
             _ => Err(Failure(ErrorCode::UnknownAction)),
         };
-        // The request's JSON tree can hold a password (`set-login`): wipe its strings now.
-        // What remains in memory: serde_json's own parse buffers and the copies the OS and
-        // the socket layer make, which we do not control.
-        wipe_map(&mut inner);
         match result {
             Ok(mut body) => {
                 body.insert("version".into(), json!(PROTOCOL_VERSION));
@@ -537,8 +537,13 @@ fn ct_eq(a: &[u8; KEY_LEN], b: &[u8; KEY_LEN]) -> bool {
     a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
-fn wipe_map(m: &mut Map<String, Value>) {
-    m.values_mut().for_each(wipe);
+/// Wipes the value when dropped.
+struct Wiped<'a>(&'a mut Value);
+
+impl Drop for Wiped<'_> {
+    fn drop(&mut self) {
+        wipe(self.0);
+    }
 }
 
 /// Overwrite every string inside `v` with zeros before it is dropped.
@@ -554,7 +559,8 @@ fn wipe(v: &mut Value) {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use super::site_of;
+    use super::{Wiped, site_of};
+    use serde_json::json;
 
     #[test]
     fn sites() {
@@ -567,5 +573,12 @@ mod tests {
         assert!(site_of("https:///x").is_none());
         assert!(site_of("example.com").is_none());
         assert!(site_of("https://a b").is_none());
+    }
+
+    #[test]
+    fn a_request_is_wiped_when_it_goes_out_of_scope() {
+        let mut request = json!({"password": "made-up", "keys": [{"id": "a"}], "count": 1});
+        drop(Wiped(&mut request));
+        assert_eq!(request, json!({"password": "", "keys": [{"id": ""}], "count": 1}));
     }
 }

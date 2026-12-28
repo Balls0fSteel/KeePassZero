@@ -726,7 +726,8 @@ The extension asks for a one-time code with the entry's ID and nothing else, so 
   without an answer for many clicks. Nothing carries over: every use checks the pairing against the open database, and questions are asked anew.
 - **The browser is told when a database opens or closes** (`database-unlocked`, `database-locked`; Windows and Mac). Otherwise a page that was loaded while
   everything was locked stays dead after the unlock. The message names nothing, and a browser can find out the same by asking.
-- **A pairing name that is taken gets a number.** The pairings travel with the database and every PC proposes the name of its browser. The older one is never replaced.
+- **A pairing name that is taken gets a number.** The pairings travel with the database and every PC proposes the name of its browser. A pairing that
+  this copy of the database already has is never replaced. Two devices that pair under the same name before they sync keep the newer one, and the other browser pairs again.
 
 **Why not:** sending the code with the login (one question less, but then every fill hands out both factors); sending the site as the extension's word for it
 (it has no field for that).

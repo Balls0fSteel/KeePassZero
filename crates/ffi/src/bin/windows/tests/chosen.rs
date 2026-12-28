@@ -762,6 +762,25 @@ fn native_the_keyboard_is_back_on_the_entries_after_a_save() -> Result<(), Faile
     Ok(())
 }
 
+/// The list does not see the press on one of several chosen entries. With the keyboard still on the
+/// groups, Del would delete the group and not the entry that is shown.
+#[test]
+fn native_a_press_on_a_chosen_entry_takes_the_keyboard() -> Result<(), Failed> {
+    let dir = scratch()?;
+    let mut w = window_with(&dir, 5)?;
+    // SAFETY: shows a window of this thread, which then has the focus of this thread.
+    unsafe { ShowWindow(w.root, SW_SHOW) };
+    choose(&mut w, &["Pick 001", "Pick 002", "Pick 003"])?;
+    w.groups.focus();
+    let focus = || unsafe { GetFocus() };
+    assert!(focus() == w.groups.0 && chosen(&w).len() == 3);
+    let line = line_of(&w, "Pick 002")?;
+    click(&mut w, &[], line)?;
+    assert!(focus() == w.entries.0);
+    assert_eq!(chosen(&w), ["Pick 002"]);
+    Ok(())
+}
+
 #[test]
 fn native_an_older_file_is_asked_about_once_for_all_entries() -> Result<(), Failed> {
     let dir = scratch()?;

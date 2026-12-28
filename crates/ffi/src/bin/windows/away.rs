@@ -344,6 +344,11 @@ pub(super) fn follow(windows: &mut [Window]) {
     }
 }
 
+/// Every window is closing, for an update or because the user quits.
+pub(super) fn ending() -> bool {
+    QUITTING.get() || update::with(|s| s.closing)
+}
+
 /// A window did not close, because it has something that is not saved: the program goes on.
 /// Quit can be chosen while a step runs, in a dialog: then the windows are yet to be asked.
 pub(super) fn quit_refused(windows: &[Window]) {

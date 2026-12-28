@@ -248,37 +248,92 @@ pub fn menu_text() -> String {
 }
 pub const MENU: &str = "Check for u&pdates…";
 
-/// Whether another KeePassZero runs from the same file: the setup could not replace it.
-pub fn another_runs() -> bool {
+/// Whether an update of this copy is being installed. A start would keep the setup program from
+/// replacing the file, and the app comes back by itself. The updater and the setup program hold
+/// the mark (`Mark` in `crates/update/src/windows/place.rs`).
+pub fn under_way() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    if way() != Way::Own {
+        return false;
+    }
+    // SAFETY: a name that ends in a NUL; the handle is closed here.
+    unsafe {
+        let mark = OpenMutexW(
+            SYNCHRONIZATION_SYNCHRONIZE,
+            0,
+            windows_sys::core::w!("Local\\KeePassZeroUpdate"),
+        );
+        !mark.is_null() && CloseHandle(mark) != 0
+    }
+}
+
+/// Whether the users of this PC share this copy: it is not in the folder of one of them.
+fn shared() -> bool {
+    let own = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let me = std::env::current_exe().ok();
+    own.zip(me).is_some_and(|(own, me)| !within(&me, &own))
+}
+
+fn within(file: &Path, folder: &Path) -> bool {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    lower(file).starts_with(lower(folder))
+}
+
+/// Another KeePassZero that runs from the same file: the setup could not replace it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Others {
+    No,
+    Yes,
+    /// Another user of this PC runs a KeePassZero. Windows does not say from which file.
+    Maybe,
+}
+
+/// `same` is what Windows said about a program with our name: from the same file or not.
+fn other(same: Option<bool>, shared: bool) -> Others {
+    match same {
+        Some(true) => Others::Yes,
+        None if shared => Others::Maybe,
+        _ => Others::No,
+    }
+}
+
+pub fn others() -> Others {
     // Tests run side by side from one file.
     #[cfg(test)]
     if let Some(others) = tests::OTHERS.get() {
         return others;
     }
+    use Others::{Maybe, No, Yes};
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
     let me = std::env::current_exe().ok();
     let Some(name) = me.as_deref().and_then(Path::file_name) else {
-        return false;
+        return No;
     };
+    let shared = shared();
     // SAFETY: a snapshot that is closed here, and a structure whose size is given.
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == INVALID_HANDLE_VALUE {
-            return false;
+            return No;
         }
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
+        let mut found = No;
         let mut more = Process32FirstW(list, &mut entry) != 0;
-        while more && !found {
+        while more && found != Yes {
             let file = kpz_browser::winpipe::string_from_wide(entry.szExeFile.as_ptr());
             if entry.th32ProcessID != std::process::id() && name.eq_ignore_ascii_case(&file) {
-                found = super::single::same_program(entry.th32ProcessID);
+                match other(super::single::same_file(entry.th32ProcessID), shared) {
+                    No => {}
+                    Yes => found = Yes,
+                    Maybe => found = Maybe,
+                }
             }
             more = Process32NextW(list, &mut entry) != 0;
         }
@@ -298,12 +353,18 @@ pub fn finish() {
         return;
     };
     let _ = settings::update(|s| s.update_installing = Some(version));
-    let _ = std::process::Command::new(program)
+    let updater = std::process::Command::new(program)
         .args(["install", &std::process::id().to_string()])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
+    // Another start takes over as soon as this process ends, unless it sees the updater's mark.
+    let Ok(mut updater) = updater else { return };
+    let end = Instant::now() + Duration::from_secs(5);
+    while !under_way() && matches!(updater.try_wait(), Ok(None)) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// What became of the update that ended the last run. Said once.
@@ -315,7 +376,12 @@ pub fn outcome() -> Option<String> {
     } else {
         format!(
             "The update to {version} was not installed. Close every KeePassZero window, then choose \
-             Menu > Check for updates to try again."
+             Menu > Check for updates to try again.{}",
+            if shared() {
+                " If another user of this PC has it open, it must be closed there, too."
+            } else {
+                ""
+            }
         )
     })
 }
@@ -327,7 +393,7 @@ pub mod tests {
 
     thread_local! {
         pub static WAY: Cell<Option<Way>> = const { Cell::new(None) };
-        pub static OTHERS: Cell<Option<bool>> = const { Cell::new(None) };
+        pub static OTHERS: Cell<Option<Others>> = const { Cell::new(None) };
         /// What the updater says in this test, by its command.
         pub static SCRIPT: RefCell<Vec<(&'static str, Vec<Said>)>> = const { RefCell::new(Vec::new()) };
     }
@@ -380,6 +446,27 @@ pub mod tests {
         ] {
             assert!(!matches!(failure(word), Said::Failed(BROKEN, _)), "{word}");
         }
+    }
+
+    #[test]
+    fn a_program_of_another_user_counts_only_for_a_shared_copy() {
+        assert_eq!(other(Some(true), false), Others::Yes);
+        assert_eq!(other(Some(false), true), Others::No);
+        assert_eq!(other(None, true), Others::Maybe);
+        assert_eq!(other(None, false), Others::No);
+        let mine = Path::new(r"D:\Home\a\AppData\Local");
+        assert!(within(
+            Path::new(r"d:\home\A\AppData\Local\Programs\KeePassZero\KeePassZero.exe"),
+            mine
+        ));
+        assert!(!within(
+            Path::new(r"C:\Program Files\KeePassZero\KeePassZero.exe"),
+            mine
+        ));
+        assert!(!within(
+            Path::new(r"D:\Home\a\AppData\Locally\KeePassZero.exe"),
+            mine
+        ));
     }
 
     #[test]

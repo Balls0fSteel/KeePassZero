@@ -174,6 +174,7 @@
             .formStyle(.grouped)
             .onAppear { bridge.refreshAssociations() }
             .onChange(of: bridge.prompts) { bridge.refreshAssociations() }
+            .onChange(of: bridge.targetSession()?.id) { bridge.refreshAssociations() }
         }
 
         @ViewBuilder

@@ -2,6 +2,28 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-28_190243_1798480963 The Windows setup built and tested again; what a review of the last changes found
+
+Not in a release yet.
+
+- **Installing for all users did not work** for anyone who was not running as administrator already: instead of the administrator prompt, Windows said it could not find "C". The setup called
+  the variant of a Windows function that takes no Unicode text. The earlier tests were started as administrator and so never came there. `test-setup.ps1 -AllUsers` now goes the way a normal user
+  goes, only without the prompt itself.
+- **Uninstalling for all users with another person's administrator account** cleaned up that person: their start entry and, with the box ticked, their settings and Hello data. The first copy
+  of the uninstaller, which runs as the user, now does that part, after the program is gone.
+- **Updates:** a start of the app while the setup runs ends at once and no longer makes the update fail. A database opened while **Install now?** is on screen does not call it off. The daily check keeps
+  an update that is already downloaded. If another user of the PC has KeePassZero open, a copy for all users asks before anything closes. A hidden window that calls the update off comes into sight.
+- **After Retry** the setup gives KeePassZero two seconds to end before it asks again.
+- **Windows, several entries:** a click on one of several chosen entries takes the keyboard to the list. With the groups still in focus, Del moved the whole group to the recycle bin.
+- **Browser:** Mac: **Revoke** removes the pairing from the database that is shown, not from the one that came to the front meanwhile. After a long save, errors name their request and a new browser
+  still gets its keys. A browser that stops reading is cut off after 10 seconds and holds up no other. Windows announces an unlock only when the database answers. Linux keeps a connection that comes during a save.
+  The password in a refused save request is wiped, too.
+- **The test script** puts the settings back as they were, also when there were none.
+- **Tested:** both setups were built from the final code. `test-setup.ps1` passes for one user and for all; the x64 setup was installed and removed under emulation, with the messages
+  about a running KeePassZero answered by hand (Cancel, Quit and Retry), and an all-users copy was uninstalled with the box ticked. 780 tests on the Mac and the slow ones, 1,093 on Windows, 56 on Linux and the
+  Swift packages pass.
+- **Not tested:** two real Windows accounts and the administrator prompt itself; the browser changes with the real extension (over the real pipe and sockets only).
+
 ## 2026-12-28_173111_1798475471 The browser extension checked for real, two recycle bins, and Windows: one program, an icon, several entries at once
 
 Not in a release yet. Decisions D47, D48 and D49.

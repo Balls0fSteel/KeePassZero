@@ -165,7 +165,9 @@
         @ObservationIgnored var sessions: @MainActor () -> [DatabaseSession] = { [] }
         @ObservationIgnored private var server: BrowserSocketServer?
         @ObservationIgnored private var tickets: [UUID: PromptTicket] = [:]
-        @ObservationIgnored private var activeSessionID: UUID?
+        private var activeSessionID: UUID?
+        /// The database `associations` was read from.
+        @ObservationIgnored private var listedSessionID: UUID?
         /// Whether the browsers were last told that a database is open.
         @ObservationIgnored private var announced = false
         /// A socket path for tests (instead of the app group's).
@@ -284,10 +286,6 @@
             onNeedsAttention?()
         }
 
-        /// The protocol's "Database not opened" error, as a plain reply.
-        nonisolated static let lockedReply = Data(
-            #"{"action":"","error":"Database not opened","errorCode":1}"#.utf8)
-
         /// What browsers are told without asking, as `kpz_browser::state_message`.
         nonisolated static func stateMessage(open: Bool) -> Data {
             Data(#"{"action":"database-\#(open ? "unlocked" : "locked")"}"#.utf8)
@@ -317,21 +315,26 @@
             guard let session = targetSession(), let vault = session.browserVault else {
                 associations = []
                 targetName = nil
+                listedSessionID = nil
                 return
             }
+            listedSessionID = session.id
             targetName = session.displayName
             associations = (try? vault.browserAssociations()) ?? []
         }
 
-        /// Removes the pairing `name` from the target database; the database is then saved
-        /// like after an edit. The browser's next request is refused.
+        /// Removes the pairing `name` from the database the list was read from, which need
+        /// not be the target any more; the database is then saved like after an edit. The
+        /// browser's next request is refused.
         public func revoke(_ name: String) {
-            guard let session = targetSession(), let vault = session.browserVault else { return }
+            defer { refreshAssociations() }
+            guard let session = sessions().first(where: { $0.id == listedSessionID }),
+                let vault = session.browserVault
+            else { return }
             let now = Int64(Date.now.timeIntervalSince1970)
             if (try? vault.revokeBrowserAssociation(name: name, nowUnix: now)) == true {
                 session.editor?.changed()
             }
-            refreshAssociations()
         }
 
         // MARK: Questions
@@ -469,29 +472,38 @@
         func handle(_ request: Data) -> Data? {
             guard let bridge else { return nil }
             if bound?.gate.open != true { bind(bridge) }
-            guard let client = bound else { return Data(connection.handle(request: request)) }
-            // A lock, tab close or quit is saving: nothing may reach the vault now (an
-            // edit after the last save decision would be dropped). Same answer as a
-            // locked database.
-            guard !client.dropped, client.gate.enter() else { return BrowserBridge.lockedReply }
-            defer { client.gate.leave() }
-            let reply = Data(connection.handle(request: request))
-            return client.dropped ? nil : reply
+            if let client = bound {
+                if client.dropped { return nil }
+                if client.gate.enter() {
+                    defer { client.gate.leave() }
+                    let reply = Data(connection.handle(request: request))
+                    return client.dropped ? nil : reply
+                }
+                // Closed since `bind` looked.
+                unbind(bridge)
+            }
+            // Without a vault: a key exchange works, the rest is "database not opened".
+            return Data(connection.handle(request: request))
         }
 
-        /// The database this connection had is closed: take the one that is open now.
+        /// The database this connection had is closed: take the one that is open now. While
+        /// a lock, tab close or quit is saving there is none: nothing may reach the vault
+        /// then (an edit after the last save decision would be dropped).
         private func bind(_ bridge: BrowserBridge) {
-            guard let new = onMainThread({ bridge.binding() }) else {
-                guard bound != nil else { return }
-                bound = nil
-                connection.attach(vault: nil, host: LockedHost(bridge: bridge))
+            guard let new = onMainThread({ bridge.binding() }), new.gate.open else {
+                unbind(bridge)
                 return
             }
-            guard new.gate !== bound?.gate else { return }
             let client = BrowserClient(process: process.name, processDetail: process.detail, gate: new.gate)
             connection.attach(
                 vault: new.vault, host: BridgeHost(bridge: bridge, sessionID: new.sessionID, client: client))
             bound = client
+        }
+
+        private func unbind(_ bridge: BrowserBridge) {
+            guard bound != nil else { return }
+            bound = nil
+            connection.attach(vault: nil, host: LockedHost(bridge: bridge))
         }
     }
 

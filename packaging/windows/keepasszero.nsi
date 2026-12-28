@@ -22,7 +22,12 @@
 ;   /DESKTOPSHORTCUT         a desktop shortcut in a silent installation
 ;   /UPDATE=<process>        an update by the app: wait up to a minute for that process to end,
 ;                            and start KeePassZero afterwards whether it worked or not. With /S.
+;   /MARK=<handle>           with it: the sign that keeps KeePassZero from starting meanwhile, held
+;                            from the updater on and closed before KeePassZero is started
 ; Internal, for the copy with administrator rights: /ELEVATED, /CONTINUE.
+;
+; /DREHEARSE makes a setup for tools\windows\test-setup.ps1 only: started as administrator, it
+; acts as if it were not and starts the copy with administrator rights, without a question.
 
 Unicode true
 
@@ -47,6 +52,8 @@ Unicode true
 !define ICON "${__FILEDIR__}\KeePassZero.ico"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KeePassZero"
 !define PROGID "KeePassZero.kdbx"
+; How the copy with administrator rights says that it is done and the box for the settings was ticked.
+!define DONE_WITH_DATA 100
 !define SITE "https://balls0fsteel.github.io/KeePassZero/"
 !define RELEASES "https://github.com/Balls0fSteel/KeePassZero/releases"
 ; Windows wants four numbers: 1.0.0-beta.4 is 1.0.0.0.
@@ -84,6 +91,7 @@ Var PrevDir    ; the installation that is there, if any
 Var Upgrade    ; 1: installing over it
 Var OptDesktop ; 1: /DESKTOPSHORTCUT
 Var UpdatePid  ; /UPDATE=; "" otherwise
+Var UpdateMark ; /MARK=; "" otherwise
 Var UsersMe
 Var UsersAll
 
@@ -133,7 +141,8 @@ Function ${UN}RunElevated
   StrCpy $1 ""
   ; SHELLEXECUTEINFO with SEE_MASK_NOCLOSEPROCESS, for the process to wait for
   System::Call '*(&l4, i 0x40, p $HWNDPARENT, t "runas", t "$EXEPATH", t "$0", p 0, i 1, p, p, p, p, i, p, p) p .r2'
-  System::Call 'shell32::ShellExecuteEx(p r2) i .r3'
+  ; W by name: shell32 has a function without a letter, too, which takes ANSI text.
+  System::Call 'shell32::ShellExecuteExW(p r2) i .r3'
   ${If} $3 <> 0
     System::Call '*$2(i, i, p, p, p, p, p, i, p, p, p, p, i, p, p .r3)'
     System::Call 'kernel32::WaitForSingleObject(p r3, i -1)'
@@ -149,22 +158,29 @@ FunctionEnd
 ; Goes on once KeePassZero is closed. A running program cannot be opened for writing. An update
 ; cannot ask, so it waits some seconds: the app or a virus scanner may be about to let go.
 ; The app can run without a window, with only its icon beside the clock. It is never ended by
-; force: a database may be open in it.
+; force: a database may be open in it. After Retry, too, it gets two seconds to end.
 !macro APP_CLOSED UN
 Function ${UN}AppClosed
+  StrCpy $4 ""
+  ${If} $Mode == all
+    StrCpy $4 "$\r$\n$\r$\nIf another user of this PC is signed in, KeePassZero may be open there, too."
+  ${EndIf}
   StrCpy $3 0
+  ${IfNot} ${Silent}
+    StrCpy $3 30
+  ${EndIf}
   again:
   ${If} ${FileExists} "$INSTDIR\KeePassZero.exe"
     ClearErrors
     FileOpen $2 "$INSTDIR\KeePassZero.exe" a
     ${If} ${Errors}
-      ${If} ${Silent}
-      ${AndIf} $3 < 30
+      ${If} $3 < 30
         IntOp $3 $3 + 1
         Sleep 500
         Goto again
       ${EndIf}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "KeePassZero is open. Close all of its windows, then choose Retry.$\r$\n$\r$\nIf its icon is still beside the clock, right-click the icon and choose Quit KeePassZero." /SD IDCANCEL IDRETRY again
+      StrCpy $3 26
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "KeePassZero is open. Close all of its windows, then choose Retry.$\r$\n$\r$\nIf its icon is still beside the clock, right-click the icon and choose Quit KeePassZero.$4" /SD IDCANCEL IDRETRY again
       Abort "KeePassZero is open."
     ${EndIf}
     FileClose $2
@@ -191,6 +207,11 @@ FunctionEnd
   ${If} $0 == "Admin"
     StrCpy $IsAdmin 1
   ${EndIf}
+!ifdef REHEARSE
+  ${If} $Elevated != 1
+    StrCpy $IsAdmin 0
+  ${EndIf}
+!endif
 !macroend
 
 ; Explorer reads the file types again.
@@ -350,6 +371,11 @@ Function .onInit
   ${GetOptions} $R0 "/DESKTOPSHORTCUT" $R1
   ${IfNot} ${Errors}
     StrCpy $OptDesktop 1
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/MARK=" $R1
+  ${IfNot} ${Errors}
+    StrCpy $UpdateMark $R1
   ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/UPDATE=" $R1
@@ -561,6 +587,10 @@ FunctionEnd
 
 ; With administrator rights, Explorer starts the app, as the user who is signed in.
 Function LaunchApp
+  ${If} $UpdateMark != ""
+    System::Call 'kernel32::CloseHandle(p $UpdateMark)'
+    StrCpy $UpdateMark ""
+  ${EndIf}
   ; What starts here gets this as its working folder, and would keep the uninstaller from removing it.
   SetOutPath "$WINDIR"
   ${If} $IsAdmin == 1
@@ -596,6 +626,27 @@ FunctionEnd
   Call un.DeleteProgram
 !macroend
 
+; The downloaded updates of the user who runs this.
+Function un.UserFiles
+  SetShellVarContext current
+  Delete "$LOCALAPPDATA\KeePassZero\update\keepasszero-setup-*"
+  Delete "$LOCALAPPDATA\KeePassZero\update\update.txt"
+  RMDir "$LOCALAPPDATA\KeePassZero\update"
+  RMDir "$LOCALAPPDATA\KeePassZero"
+FunctionEnd
+
+; By name; the backups and unsaved changes in Backups are not among them.
+Function un.UserData
+  SetShellVarContext current
+  Delete "$LOCALAPPDATA\KeePassZero\settings.json"
+  Delete "$APPDATA\KeePassZero\settings.json"
+  RMDir "$APPDATA\KeePassZero"
+  Delete "$LOCALAPPDATA\KeePassZero\quick\*.bin"
+  Delete "$LOCALAPPDATA\KeePassZero\quick\.tmp-*"
+  RMDir "$LOCALAPPDATA\KeePassZero\quick"
+  RMDir "$LOCALAPPDATA\KeePassZero"
+FunctionEnd
+
 Function un.onInit
   SetRegView 64
   ${GetParameters} $R0
@@ -619,12 +670,25 @@ Function un.onInit
   ${If} $Mode == all
   ${AndIf} $IsAdmin != 1
     ${If} $Elevated != 1
+      ; What is the user's own is removed by this copy, and only when the program is gone: the
+      ; administrator who is asked for can be another user. The program that knows how is kept for it.
+      InitPluginsDir
+      CopyFiles /SILENT "$INSTDIR\KeePassZero.exe" "$PLUGINSDIR\KeePassZero.exe"
       ; _?= keeps the copy in the temporary folder that runs now, so uninstall.exe can go
       StrCpy $0 "/ELEVATED _?=$INSTDIR"
       ${If} ${Silent}
         StrCpy $0 "/S $0"
       ${EndIf}
       Call un.RunElevated
+      ${If} $1 == 0
+      ${OrIf} $1 == ${DONE_WITH_DATA}
+        ExecWait '"$PLUGINSDIR\KeePassZero.exe" --unregister "$INSTDIR"'
+        Call un.UserFiles
+        ${If} $1 == ${DONE_WITH_DATA}
+          Call un.UserData
+        ${EndIf}
+        StrCpy $1 0
+      ${EndIf}
       ${If} $1 != ""
         SetErrorLevel $1
         Quit
@@ -639,8 +703,11 @@ FunctionEnd
 Section "un.KeePassZero" SecUnMain
   SectionIn RO
   Call un.AppClosed
-  ; The browsers' entries that name this folder's helper (crates/ffi/src/bin/windows/browser.rs).
-  ExecWait '"$INSTDIR\KeePassZero.exe" --unregister' $0
+  ; The browsers' entries that name this folder's helper and the start with Windows of this
+  ; program (crates/ffi/src/bin/keepasszero-windows.rs). See un.onInit for the other case.
+  ${If} $Elevated != 1
+    ExecWait '"$INSTDIR\KeePassZero.exe" --unregister' $0
+  ${EndIf}
   ${UnpinShortcut} "$SMPROGRAMS\KeePassZero.lnk"
   Delete "$SMPROGRAMS\KeePassZero.lnk"
   Delete "$DESKTOP\KeePassZero.lnk"
@@ -666,26 +733,16 @@ Section "un.KeePassZero" SecUnMain
   DeleteRegKey SHCTX "Software\Classes\${PROGID}"
   !insertmacro TYPES_CHANGED
   DeleteRegKey SHCTX "${UNINST_KEY}"
-  ; Downloaded updates of the user who runs this.
-  SetShellVarContext current
-  Delete "$LOCALAPPDATA\KeePassZero\update\keepasszero-setup-*"
-  Delete "$LOCALAPPDATA\KeePassZero\update\update.txt"
-  RMDir "$LOCALAPPDATA\KeePassZero\update"
-  RMDir "$LOCALAPPDATA\KeePassZero"
-  ${If} $Mode == all
-    SetShellVarContext all
+  ${If} $Elevated != 1
+    Call un.UserFiles
   ${EndIf}
 SectionEnd
 
-; Not ticked. By name, for the user who runs this; the backups and unsaved changes in
-; Backups are not among them.
+; Not ticked. For the user who uninstalls.
 Section /o "un.Settings, recent databases and Windows Hello unlock data" SecUnData
-  SetShellVarContext current
-  Delete "$LOCALAPPDATA\KeePassZero\settings.json"
-  Delete "$APPDATA\KeePassZero\settings.json"
-  RMDir "$APPDATA\KeePassZero"
-  Delete "$LOCALAPPDATA\KeePassZero\quick\*.bin"
-  Delete "$LOCALAPPDATA\KeePassZero\quick\.tmp-*"
-  RMDir "$LOCALAPPDATA\KeePassZero\quick"
-  RMDir "$LOCALAPPDATA\KeePassZero"
+  ${If} $Elevated == 1
+    SetErrorLevel ${DONE_WITH_DATA}
+  ${Else}
+    Call un.UserData
+  ${EndIf}
 SectionEnd

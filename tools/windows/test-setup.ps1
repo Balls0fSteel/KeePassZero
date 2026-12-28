@@ -9,8 +9,9 @@
   Two setups are made from the same files, one with this version and one that says 99.0.0.
 
   It installs for real, so it refuses to run where KeePassZero is installed, and it ends the
-  KeePassZero it started. The user's settings and backups are not touched. For all users
-  (-AllUsers) it must run as administrator.
+  KeePassZero it started. The user's settings are put back and the backups are not touched. For all
+  users (-AllUsers) it must run as administrator; its setups then start a second copy with these
+  rights, as they do for a user who has none, only without the question of Windows.
 
 .EXAMPLE
   pwsh tools\windows\package.ps1 -SkipMsix; pwsh tools\windows\test-setup.ps1
@@ -85,6 +86,8 @@ $settings = "$data\settings.json"
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 $desktop = @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId).Count
 $kept = "$work\settings.json"
+$had = Test-Path $settings
+if ($had) { Copy-Item $settings $kept }
 Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class KpzTest {
@@ -110,7 +113,7 @@ public static class KpzTest {
 try {
     $old = "$work\keepasszero-setup-$version-$arch.exe"
     $new = "$site\v99.0.0\keepasszero-setup-99.0.0-$arch.exe"
-    $make = @{ Arch = $arch; App = $app; Proxy = $proxy; Updater = $updater; MakeNsis = $MakeNsis }
+    $make = @{ Arch = $arch; App = $app; Proxy = $proxy; Updater = $updater; MakeNsis = $MakeNsis; Rehearse = $AllUsers }
     & "$PSScriptRoot\setup.ps1" @make -Version $version -OutFile $old
     & "$PSScriptRoot\setup.ps1" @make -Version '99.0.0' -OutFile $new
     Copy-Item $new "$site\v99.0.0\keepasszero-setup-99.0.0-$other.exe"
@@ -168,9 +171,11 @@ while ($true) {
     Assert ((Updater 'install', "$($busy.Id)") -eq 'started') 'the updater starts the setup'
     Start-Sleep 3
     Assert ((Installed) -eq $version) 'which waits for the app to end'
+    $early = Start-Process "$folder\KeePassZero.exe" -PassThru
+    Assert ($early.WaitForExit(10000) -and (Installed) -eq $version) 'a start in the meantime ends at once'
     $busy | Stop-Process -Force
     Assert (Wait-For { (Installed) -eq '99.0.0' }) 'and then installs the new version'
-    if ($admin -and -not $desktop) { Write-Host 'SKIPPED: no desktop here on which the app could start again'; Start-Process "$folder\KeePassZero.exe" }
+    if ($admin -and -not $desktop -and -not $AllUsers) { Write-Host 'SKIPPED: no desktop here on which the app could start again'; Start-Process "$folder\KeePassZero.exe" }
     Assert (Wait-For { (Running).Count -eq 1 }) 'and starts the app again'
 
     # --- files in use
@@ -185,7 +190,6 @@ while ($true) {
 
     # --- an update from the menu of the app, with a yes to every question
     if ($desktop) {
-        Copy-Item $settings $kept -ErrorAction SilentlyContinue
         Remove-Item "$data\update\*" -ErrorAction SilentlyContinue
         $first = Start-Process "$folder\KeePassZero.exe" -PassThru
         Assert (Wait-For { [KpzTest]::Find($first.Id, 'KeePassZero') -ne [IntPtr]::Zero }) 'the app starts'
@@ -196,6 +200,7 @@ while ($true) {
         Stop-App
 
         # --- one program, also without a window
+        if (Test-Path $settings) { [IO.File]::WriteAllText($settings, (Get-Content -Raw $settings).Replace('"keep_running": true', '"keep_running": false')) }
         $first = Start-Process "$folder\KeePassZero.exe" -ArgumentList '--background' -PassThru
         Assert (Wait-For { (Get-Content -Raw $settings) -match '"keep_running": true' }) 'it starts with only the icon'
         Start-Sleep 2
@@ -216,9 +221,9 @@ while ($true) {
     Assert (-not (Test-Path "$hive\Software\Classes\KeePassZero.kdbx")) 'the file type is gone'
     Assert (-not (Test-Path "$programs\KeePassZero.lnk")) 'the shortcut is gone'
     Assert (-not (Test-Path "$folder\KeePassZero.exe") -and -not (Test-Path "$folder\keepasszero-proxy.exe")) 'the programs are gone'
-    Assert (-not (Test-Path "$data\update")) 'the downloads are gone'
+    Assert (Wait-For { -not (Test-Path "$data\update") }) 'the downloads are gone'
     Assert (Test-Path $marker) 'the backups stay'
-    Assert (-not (Starts)) 'the start with Windows is gone'
+    Assert (Wait-For { -not (Starts) }) 'the start with Windows is gone'
     Assert ((@(Get-ChildItem $folder -ErrorAction SilentlyContinue).Name -join ' ') -eq 'keepasszero-proxy.exe.old0') 'only the helper that still runs is left'
     $busy | Stop-Process -Force; $busy.WaitForExit(); $busy = $null
     Assert ((Setup $old) -eq 0 -and -not (Test-Path "$folder\*.old*")) 'the next setup clears it away'
@@ -234,7 +239,7 @@ while ($true) {
     Stop-App
     Remove-ItemProperty $run KeePassZero -ErrorAction SilentlyContinue
     if (Test-Path "$folder\uninstall.exe") { Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait; Wait-For { -not (Test-Path "$hive\$key") } | Out-Null }
-    if (Test-Path $kept) { Copy-Item $kept $settings -Force }
+    if ($had) { Copy-Item $kept $settings -Force } else { Remove-Item $settings -ErrorAction SilentlyContinue }
     Remove-Item $marker, "$data\update\update.txt", "$data\update\keepasszero-setup-*" -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     Remove-Item Env:KPZ_UPDATE_TEST_* -ErrorAction SilentlyContinue

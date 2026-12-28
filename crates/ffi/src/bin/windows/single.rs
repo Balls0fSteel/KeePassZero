@@ -292,9 +292,13 @@ mod win {
     /// Whether the process runs from the same file as this one. Windows is asked about both in
     /// the same way: the path that a start was given can lead through a link or a short name.
     pub fn same_program(process: u32) -> bool {
-        file_of(std::process::id())
-            .zip(file_of(process))
-            .is_some_and(|(me, other)| me.eq_ignore_ascii_case(other))
+        same_file(process) == Some(true)
+    }
+
+    /// The same, or `None` when Windows does not say: a process of another user.
+    pub fn same_file(process: u32) -> Option<bool> {
+        let (me, other) = file_of(std::process::id()).zip(file_of(process))?;
+        Some(me.eq_ignore_ascii_case(other))
     }
 
     /// The file a process runs from.

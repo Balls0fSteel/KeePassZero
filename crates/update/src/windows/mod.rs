@@ -5,7 +5,7 @@ mod place;
 use crate::list::{File, LARGEST_LIST, LARGEST_SETUP, List, Refused, measure, setup_name};
 use crate::version::Version;
 use crate::{ARCH, keys};
-use place::Installed;
+use place::{Installed, Mark};
 use std::fs;
 use std::io::{self, Write};
 use std::os::windows::fs::OpenOptionsExt;
@@ -193,6 +193,9 @@ fn fetch_setup(
 /// file is measured while nobody else can write, rename or delete it. The setup program inherits
 /// that hold, so it lasts also while an installation for all users waits for the administrator.
 pub fn install(app: u32) -> Result<(), Problem> {
+    // First of all: the app ends as soon as it is there. After a problem it is gone again before
+    // `start_app`.
+    let mark = Mark::set();
     let me = current().ok_or(Problem::List)?;
     let place = place::installed().ok_or(Problem::NotInstalled)?;
     let folder = folder()?;
@@ -207,6 +210,7 @@ pub fn install(app: u32) -> Result<(), Problem> {
     place::let_inherit(&file).map_err(|_| Problem::Start)?;
     Command::new(&path)
         .args(setup_arguments(place, app))
+        .args(mark.as_ref().map(|m| format!("/MARK={}", m.number())))
         .current_dir(&folder)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

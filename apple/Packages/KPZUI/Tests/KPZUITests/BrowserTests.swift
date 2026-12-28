@@ -2,6 +2,7 @@
 // unlocked database, questions are never answered by default, and the views render.
 
 #if os(macOS)
+    import AppKit
     import Darwin
     import Foundation
     import KPZCore
@@ -10,33 +11,6 @@
     import Testing
 
     @testable import KPZUI
-
-    private func shortSocketPath() -> String { "/tmp/kpzb-\(UUID().uuidString.prefix(8)).sock" }
-
-    private func connect(_ path: String) -> Int32? {
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(path.utf8)
-        withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            for (i, b) in bytes.enumerated() { raw[i] = b }
-            raw[bytes.count] = 0
-        }
-        let result = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        if result != 0 {
-            close(fd)
-            return nil
-        }
-        var noSigPipe: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-        return fd
-    }
 
     @MainActor
     @Test func browserSupportIsOffByDefaultAndNeedsAnAppGroup() {
@@ -77,7 +51,7 @@
 
         // One connection all the way. A broken request tells the two states apart: "database
         // not opened" (1) comes from a closed gate, anything else from the protocol.
-        let client = try #require(await off { connect(path) })
+        let client = try #require(await off { connectBrowser(path) })
         defer { close(client) }
         // What the app says without being asked is kept apart from the replies.
         var told: [String] = []
@@ -193,6 +167,95 @@
         #expect(session.editor?.hasUnsavedChanges == false)
     }
 
+    /// Two unlocked copies of a database, each paired with a browser under the name "Chrome".
+    @MainActor
+    private func twoPaired(_ t: TestApp, in folder: URL) async throws -> (DatabaseSession, DatabaseSession) {
+        let path = shortSocketPath()
+        let bridge = t.app.browser
+        bridge.socketPathOverride = path
+        bridge.peerVerifierOverride = { _ in true }
+        t.app.settings.autoSave = false
+        t.app.settings.browserSupportEnabled = true
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var sessions: [DatabaseSession] = []
+        for name in ["A", "B"] {
+            let url = folder.appending(path: "\(name).kdbx")
+            try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+            let session = t.app.open(url: url)
+            session.unlockForm.password = fastPassword
+            await session.unlock()
+            bridge.noteActive(session.id)
+            let client = try await BrowserTestClient(path: path)
+            defer { client.disconnect() }
+            _ = try await client.exchangeKeys()
+            let pairing = Task { try await client.send(.associate) }
+            let prompt = try #require(await waitFor { bridge.prompt(for: session.id) })
+            bridge.answer(prompt, allow: true, name: "Chrome")
+            #expect(try await pairing.value.errorCode == nil)
+            #expect(try session.browserVault?.browserAssociations() == ["Chrome"])
+            sessions.append(session)
+        }
+        return (sessions[0], sessions[1])
+    }
+
+    @MainActor
+    @Test func revokeRemovesThePairingOfTheDatabaseThatIsListed() async throws {
+        let t = TestApp()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "KPZUIRevoke-\(UUID().uuidString)")
+        defer {
+            t.app.settings.browserSupportEnabled = false
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let (a, b) = try await twoPaired(t, in: folder)
+        let bridge = t.app.browser
+
+        // Another database comes to the front after the list was read.
+        bridge.noteActive(a.id)
+        bridge.refreshAssociations()
+        #expect(bridge.targetName == a.displayName)
+        bridge.noteActive(b.id)
+        bridge.revoke("Chrome")
+        #expect(try a.browserVault?.browserAssociations() == [])
+        #expect(try b.browserVault?.browserAssociations() == ["Chrome"])
+        #expect(bridge.targetName == b.displayName)
+
+        // The listed database locks: the click must not fall through to the other one.
+        bridge.noteActive(a.id)
+        bridge.refreshAssociations()
+        a.lock()
+        bridge.revoke("Chrome")
+        #expect(try b.browserVault?.browserAssociations() == ["Chrome"])
+        #expect(bridge.targetName == b.displayName)
+        b.lock()
+    }
+
+    @MainActor
+    @Test func theOpenSettingsFollowTheDatabaseInFront() async throws {
+        let t = TestApp()
+        t.app.settings.autoSave = false
+        let first = await t.unlocked()
+        let second = await t.unlocked(otpFixture, password: otpPassword)
+        #expect(first.displayName != second.displayName)
+        let bridge = t.app.browser
+        bridge.noteActive(first.id)
+        // In a real window that stays off screen: changes reach only a view that is shown.
+        let window = NSWindow(
+            contentRect: NSRect(x: -6000, y: -4000, width: 480, height: 580),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(
+            rootView: BrowserSettings(settings: t.app.settings, bridge: bridge))
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        #expect(await waitFor { bridge.targetName == first.displayName ? true : nil } == true)
+        bridge.noteActive(second.id)
+        #expect(await waitFor { bridge.targetName == second.displayName ? true : nil } == true)
+        second.lock()
+        #expect(await waitFor { bridge.targetName == first.displayName ? true : nil } == true)
+        first.lock()
+        #expect(await waitFor { bridge.targetName == nil ? true : nil } == true)
+    }
+
     @MainActor
     @Test func promptAndBrowserSettingsSnapshots() throws {
         let app = TestApp().app
@@ -222,7 +285,7 @@
         t.app.settings.browserSupportEnabled = true
         defer { t.app.settings.browserSupportEnabled = false }
         let session = await t.unlocked()
-        let client = try #require(await off { connect(path) })
+        let client = try #require(await off { connectBrowser(path) })
         let reply = await off {
             defer { close(client) }
             _ = BrowserSocketServer.writeFrame(client, Data("not json".utf8))

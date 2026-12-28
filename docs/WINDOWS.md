@@ -728,14 +728,15 @@ uses, so both can be used side by side.
 | `/S` | silent; no desktop shortcut unless `/DESKTOPSHORTCUT` |
 | `/CURRENTUSER`, `/ALLUSERS` | for whom; without one, as the installation that is there, else the current user |
 | `/D=<folder>` | another folder; must be the last switch, without quotes |
-| `/UPDATE=<process>` | used by the updater: wait for that process, and start the app afterwards |
+| `/UPDATE=<process>`, `/MARK=<handle>` | used by the updater: wait for that process, and start the app afterwards; until then a start of the app ends at once |
 
 - **Nothing is ended.** While KeePassZero runs, also with only its icon beside the clock, the setup asks to close it
   (**Quit KeePassZero** in the menu of the icon); a silent one waits 15 seconds and gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
   setup or the uninstaller.
 - **All or nothing.** New files are written beside the old ones first and then take their places, the client before the others.
-- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay and the start with Windows of this copy,
-  for the user who uninstalls. A box, not ticked, also removes settings, recent files and Hello data. Databases, backups and drafts always stay;
+- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay and the start with Windows of this copy.
+  A box, not ticked, also removes settings, recent files and Hello data. Both are for the user who uninstalls, also when
+  another one gives the administrator rights: what other users of the PC have stays. Databases, backups and drafts always stay;
   backups and drafts are in `%LOCALAPPDATA%\KeePassZero\Backups`.
 
 `tools\windows\test-setup.ps1` runs a real installation, an update from a local server, files in use and the
@@ -757,7 +758,9 @@ shown is in `update.rs` and `ui.rs`.
    The setup waits for the client to end, replaces the files and starts it again. The first window says how it went. If anything
    fails, the old version starts.
 
-A second running copy, or a window that cannot close, stops step 3 before anything happens. The settings
+A second running copy, or a window that cannot close, stops step 3 before anything happens. If another user of the PC has
+a KeePassZero open, a copy for all users asks first: Windows does not say whether it is the same one, which would stop the setup. A start
+of the app during step 3 ends at once, because it would keep the file busy; the app comes back by itself. The settings
 `update_check`, `update_asked`, `update_last`, `update_seen` and `update_installing` belong to this.
 
 **The list** is plain text; the format is in `crates/update/src/list.rs`. `kpz-release` makes the key and signs:

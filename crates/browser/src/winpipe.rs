@@ -12,7 +12,7 @@ use std::io::{self, Read, Write};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::Foundation::{
@@ -278,7 +278,12 @@ impl Pipe {
         self.0.handle
     }
 
-    fn overlapped(&self, start: impl FnOnce(*mut OVERLAPPED) -> i32) -> io::Result<usize> {
+    /// Starts an operation and waits for it, until `end` when there is one.
+    fn overlapped(
+        &self,
+        end: Option<Instant>,
+        start: impl FnOnce(*mut OVERLAPPED) -> i32,
+    ) -> io::Result<usize> {
         if self.0.closed.load(Ordering::SeqCst) {
             return Err(io::Error::from(io::ErrorKind::ConnectionAborted));
         }
@@ -293,8 +298,9 @@ impl Pipe {
                 return Err(map_error(code));
             }
         }
+        let late = end.is_some_and(|end| !event.wait(end.saturating_duration_since(Instant::now())));
         // A shutdown that raced with the start would miss this operation: cancel again.
-        if self.0.closed.load(Ordering::SeqCst) {
+        if late || self.0.closed.load(Ordering::SeqCst) {
             // SAFETY: valid handle and overlapped structure.
             unsafe { CancelIoEx(self.0.handle, &ov) };
         }
@@ -375,7 +381,7 @@ impl Pipe {
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let ptr = buf.as_mut_ptr();
         let h = self.0.handle;
-        match self.overlapped(|ov| {
+        match self.overlapped(None, |ov| {
             // SAFETY: `buf` stays borrowed until the operation completes.
             unsafe { ReadFile(h, ptr.cast(), len, null_mut(), ov) }
         }) {
@@ -385,16 +391,44 @@ impl Pipe {
     }
 
     pub fn write_some(&self, buf: &[u8]) -> io::Result<usize> {
+        self.write_until(None, buf)
+    }
+
+    /// Writes that fail once `limit` is over. A frame may be cut off then, so the connection has
+    /// to end.
+    pub fn writer(&self, limit: Duration) -> TimedWriter<'_> {
+        TimedWriter {
+            pipe: self,
+            end: Instant::now() + limit,
+        }
+    }
+
+    fn write_until(&self, end: Option<Instant>, buf: &[u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let ptr = buf.as_ptr();
         let h = self.0.handle;
-        self.overlapped(|ov| {
+        self.overlapped(end, |ov| {
             // SAFETY: as in `read_some`.
             unsafe { WriteFile(h, ptr.cast(), len, null_mut(), ov) }
         })
+    }
+}
+
+/// See [`Pipe::writer`].
+pub struct TimedWriter<'a> {
+    pipe: &'a Pipe,
+    end: Instant,
+}
+
+impl Write for TimedWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.pipe.write_until(Some(self.end), buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

@@ -33,8 +33,8 @@ use std::time::{Duration, Instant};
 
 use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
-use kpz_ffi::desktop::browser_gate::{Gate, NOT_OPENED};
-use kpz_ffi::{BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::desktop::browser_gate::{Client, Found, Gate};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     LocalFree,
@@ -63,9 +63,10 @@ use windows_sys::Win32::System::Threading::{
 };
 
 pub const MAX_CLIENTS: usize = 8;
-/// How long a request waits for a window that is saving or locking.
-const CLOSED_WAIT: Duration = Duration::from_secs(3);
-const CLOSED_POLL: Duration = Duration::from_millis(10);
+/// How long a browser may take to read a reply, and an announcement. The second is short because
+/// the others wait for it; a pipe has room for it unless its browser stopped reading.
+const REPLY_LIMIT: Duration = Duration::from_secs(10);
+const TELL_LIMIT: Duration = Duration::from_secs(1);
 pub const MAX_OPEN_PROMPTS: usize = 4;
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The name shown when the browser that started the proxy cannot be found.
@@ -223,8 +224,10 @@ impl Shared {
 struct Activity {
     idle_since: Mutex<Option<Instant>>,
     served: AtomicBool,
-    /// Held for a whole frame: a reply and [`tell`] come from two threads.
+    /// Held for a whole frame: a reply and an announcement come from two threads.
     writing: Mutex<()>,
+    /// Has not heard yet that a database opened or that all are locked.
+    untold: AtomicBool,
 }
 
 impl Activity {
@@ -233,6 +236,7 @@ impl Activity {
             idle_since: Mutex::new(Some(Instant::now())),
             served: AtomicBool::new(false),
             writing: Mutex::new(()),
+            untold: AtomicBool::new(false),
         })
     }
     fn set_idle(&self, idle: bool) {
@@ -276,7 +280,7 @@ impl PipeServer {
             let vault = vault.clone();
             let shared = shared.clone();
             let stop = stop.clone();
-            let mut open = !matches!(vault(), Current::Locked);
+            let mut open = matches!(vault(), Current::Open(_));
             thread::Builder::new()
                 .name("kpz-browser-idle".into())
                 .spawn(move || {
@@ -459,68 +463,47 @@ fn serve(
     events: Sender<BrowserEvent>,
     timeout: Duration,
 ) {
-    let provider = vault;
     let state = Arc::new(ConnState::default());
     let asked_by = Arc::new(OnceLock::new());
-    let Ok(connection) = BrowserConnection::new(None, Arc::new(LockedHost(events.clone()))) else {
-        return;
+    let unlock = events.clone();
+    let client = Client::new(move || {
+        let _ = unlock.send(BrowserEvent::UnlockRequested);
+    });
+    let Some(mut client) = client else { return };
+    let find = || match vault() {
+        Current::Open(Binding { vault, gate }) => Found::Open {
+            host: Arc::new(PromptHost {
+                shared: shared.clone(),
+                state: state.clone(),
+                events: events.clone(),
+                vault: vault.clone(),
+                gate: gate.clone(),
+                pid,
+                asked_by: asked_by.clone(),
+                timeout,
+            }),
+            vault,
+            gate,
+        },
+        Current::Busy => Found::Busy,
+        Current::Locked => Found::Locked,
     };
-    let mut bound: Option<Arc<Gate>> = None;
+    let stopped = || shared.stopped.load(Ordering::SeqCst);
     let mut reader = pipe.clone();
-    let mut writer = pipe.clone();
     loop {
         activity.set_idle(true);
         let read = framing::read_message(&mut reader);
         activity.set_idle(false);
         let Ok(Some(request)) = read else { break };
-        let since = Instant::now();
-        let reply = loop {
-            // The database was locked or replaced by a save: go on with the one that is open
-            // now. The connection stays, because the extension needs several clicks to notice
-            // a lost one.
-            if bound.as_ref().is_none_or(|g| g.is_retired()) {
-                match provider() {
-                    Current::Open(Binding { vault, gate }) => {
-                        let host = Arc::new(PromptHost {
-                            shared: shared.clone(),
-                            state: state.clone(),
-                            events: events.clone(),
-                            vault: vault.clone(),
-                            gate: gate.clone(),
-                            pid,
-                            asked_by: asked_by.clone(),
-                            timeout,
-                        });
-                        connection.attach(Some(vault), host);
-                        bound = Some(gate);
-                    }
-                    Current::Busy => {}
-                    Current::Locked => {
-                        bound = None;
-                        connection.attach(None, Arc::new(LockedHost(events.clone())));
-                        break connection.handle(request);
-                    }
-                }
-            }
-            if let Some(_inside) = bound.as_ref().and_then(|gate| gate.enter()) {
-                break connection.handle(request);
-            }
-            if shared.stopped.load(Ordering::SeqCst) {
-                return;
-            }
-            // The window is saving, locking or closing, which is over in a moment. The request
-            // never reaches a vault whose gate is closed.
-            if since.elapsed() >= CLOSED_WAIT {
-                break NOT_OPENED.to_vec();
-            }
-            thread::sleep(CLOSED_POLL);
+        let Some(reply) = client.answer(request, &find, &stopped) else {
+            return;
         };
-        if state.dropped.load(Ordering::SeqCst) || shared.stopped.load(Ordering::SeqCst) {
+        if state.dropped.load(Ordering::SeqCst) || stopped() {
             return;
         }
         let sent = {
             let _whole = lock(&activity.writing);
-            framing::write_message(&mut writer, &reply)
+            framing::write_message(&mut pipe.writer(REPLY_LIMIT), &reply)
         };
         if sent.is_err() {
             return;
@@ -530,20 +513,36 @@ fn serve(
 }
 
 /// Tell the browsers when a database opened, or when none is open any more. `open`: whether one
-/// was at the last look. A save is no lock.
+/// was at the last look. A save is no lock, and a database counts as open once its gate is: the
+/// extension asks again at once.
 fn tell_changes(shared: &Shared, vault: &VaultProvider, open: &mut bool) {
-    let now = !matches!(vault(), Current::Locked);
-    if std::mem::replace(open, now) == now {
-        return;
-    }
+    let now = match vault() {
+        Current::Open(_) => true,
+        Current::Locked => false,
+        Current::Busy => return,
+    };
+    let changed = std::mem::replace(open, now) != now;
     let served: Vec<_> = (lock(&shared.clients).iter())
         .filter(|(_, _, activity)| activity.served.load(Ordering::SeqCst))
         .map(|(_, pipe, activity)| (pipe.clone(), activity.clone()))
         .collect();
-    for (mut pipe, activity) in served {
-        let _whole = lock(&activity.writing);
-        // One that is gone ends its own thread.
-        let _ = framing::write_message(&mut pipe, kpz_browser::state_message(now));
+    for (pipe, activity) in served {
+        if changed {
+            activity.untold.store(true, Ordering::SeqCst);
+        }
+        if !activity.untold.load(Ordering::SeqCst) {
+            continue;
+        }
+        // Never wait for a reply that its browser does not read: the next look tries again.
+        let Ok(_whole) = activity.writing.try_lock() else {
+            continue;
+        };
+        activity.untold.store(false, Ordering::SeqCst);
+        if framing::write_message(&mut pipe.writer(TELL_LIMIT), kpz_browser::state_message(now)).is_err() {
+            // Perhaps half a frame: nothing may follow it.
+            pipe.shutdown();
+            pipe.disconnect();
+        }
     }
 }
 
@@ -588,32 +587,6 @@ impl Drop for Slot<'_> {
         if self.counted_total {
             self.shared.open_prompts.fetch_sub(1, Ordering::SeqCst);
         }
-    }
-}
-
-/// The `BrowserHost` of a connection without a database: there is nothing to allow.
-struct LockedHost(Sender<BrowserEvent>);
-
-impl BrowserHost for LockedHost {
-    fn approve_pairing(&self, _fingerprint: String) -> Result<Option<String>, BrowserHostError> {
-        Ok(None)
-    }
-
-    fn consent(
-        &self,
-        _kind: BrowserConsentKind,
-        _site: String,
-        _association: String,
-    ) -> Result<BrowserConsent, BrowserHostError> {
-        Ok(BrowserConsent::Deny)
-    }
-
-    fn save_needed(&self) {}
-
-    fn lock_requested(&self) {}
-
-    fn unlock_requested(&self) {
-        let _ = self.0.send(BrowserEvent::UnlockRequested);
     }
 }
 
@@ -1533,7 +1506,9 @@ mod tests {
         // One that does not finish: refused, without touching the vault.
         let gate = lock(&open).as_ref().unwrap().gate.clone();
         gate.pause();
-        assert_eq!(client.raw(b"{}").unwrap(), NOT_OPENED);
+        let (refused, _) = client.call("get-databasehash", serde_json::json!({})).unwrap();
+        assert_eq!(refused["errorCode"], 1);
+        assert_eq!(refused["action"], "get-databasehash");
         gate.resume();
         assert!(hash(&mut client).1);
         // A browser that comes during a save waits like the others, and is not told "locked".
@@ -1563,6 +1538,109 @@ mod tests {
             .filter(|e| matches!(e, BrowserEvent::UnlockRequested));
         assert!(asked.count() <= 1);
         server.stop();
+    }
+
+    /// A server whose database is what the test says: `None` is busy.
+    fn switched(tag: &str, open: bool) -> (PipeServer, String, Arc<Mutex<Option<bool>>>) {
+        let state = Arc::new(Mutex::new(Some(open)));
+        let (now, vault, gate) = (state.clone(), fixture_vault(), Gate::new(1));
+        let name = pipe_name(tag);
+        let server = PipeServer::start(ServerConfig {
+            pipe_name: name.clone(),
+            proxy_path: me(),
+            vault: Arc::new(move || match *lock(&now) {
+                Some(true) => Current::Open(Binding {
+                    vault: vault.clone(),
+                    gate: gate.clone(),
+                }),
+                Some(false) => Current::Locked,
+                None => Current::Busy,
+            }),
+            events: mpsc::channel().0,
+            prompt_timeout: Duration::from_millis(300),
+        })
+        .unwrap();
+        (server, name, state)
+    }
+
+    #[test]
+    fn a_browser_hears_of_an_unlock_once_the_gate_is_open_and_not_of_a_save() {
+        let (mut server, name, state) = switched("told", false);
+        let mut client = super::super::browser_ui::fake::Client::connect(&name).unwrap();
+        client.raw(b"x").unwrap();
+        // Long enough for the watchdog to look.
+        let set = |now| {
+            *lock(&state) = now;
+            thread::sleep(IDLE_CHECK * 3);
+        };
+        set(None);
+        client.raw(b"x").unwrap();
+        assert!(client.told.is_empty(), "the check after the unlock still runs");
+        set(Some(true));
+        assert_eq!(client.hear(), br#"{"action":"database-unlocked"}"#);
+        set(None);
+        set(Some(true));
+        client.raw(b"x").unwrap();
+        assert!(client.told.is_empty(), "a save is no news");
+        set(Some(false));
+        assert_eq!(client.hear(), br#"{"action":"database-locked"}"#);
+        server.stop();
+    }
+
+    #[test]
+    fn a_browser_that_does_not_read_keeps_no_news_from_the_others() {
+        let (mut server, name, state) = switched("deaf", true);
+        let sent = Arc::new(AtomicUsize::new(0));
+        let mut deaf = Pipe::connect(&name).unwrap();
+        let count = sent.clone();
+        let flood = thread::spawn(move || {
+            while framing::write_message(&mut deaf, b"x").is_ok() {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let mut other = Pipe::connect(&name).unwrap();
+        framing::write_message(&mut other, b"x").unwrap();
+        assert!(framing::read_message(&mut other).unwrap().is_some());
+        // Until nothing moves any more: the server waits for the one that does not read.
+        let mut before = 0;
+        loop {
+            thread::sleep(Duration::from_millis(500));
+            let now = sent.load(Ordering::SeqCst);
+            if now > 0 && now == before {
+                break;
+            }
+            before = now;
+        }
+        *lock(&state) = Some(false);
+        let (tx, rx) = mpsc::channel();
+        let hears = thread::spawn(move || tx.send(framing::read_message(&mut other).ok().flatten()));
+        let news = rx.recv_timeout(Duration::from_secs(6));
+        // The one that does not read is cut off.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !flood.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let cut = flood.is_finished();
+        server.stop();
+        let _ = (flood.join(), hears.join());
+        assert_eq!(
+            news.ok().flatten().as_deref(),
+            Some(kpz_browser::state_message(false))
+        );
+        assert!(cut);
+    }
+
+    #[test]
+    fn a_write_that_nobody_reads_ends_in_time() {
+        let sd = SecurityDescriptor::current_user_only().unwrap();
+        let name = pipe_name("full");
+        let pipe = create_instance(&winpipe::wide(&name), &sd, true).unwrap();
+        let _silent = Pipe::connect(&name).unwrap();
+        assert!(pipe.wait_connect(&Event::new().unwrap()).unwrap());
+        let start = Instant::now();
+        let body = vec![b'x'; 8 * PIPE_BUFFER as usize];
+        assert!(framing::write_message(&mut pipe.writer(Duration::from_millis(200)), &body).is_err());
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

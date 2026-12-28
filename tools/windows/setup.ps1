@@ -15,7 +15,9 @@ param(
     [Parameter(Mandatory)][string]$Proxy,
     [Parameter(Mandatory)][string]$Updater,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$MakeNsis
+    [string]$MakeNsis,
+    # For test-setup.ps1 only: see /DREHEARSE in the script.
+    [switch]$Rehearse
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -25,6 +27,7 @@ $found = @($MakeNsis, $env:MAKENSIS, (Get-Command makensis.exe -ErrorAction Sile
 if (-not $found) { throw 'makensis.exe not found: get NSIS 3 (nsis.sourceforge.io) and set MAKENSIS to it, or use -SkipSetup' }
 foreach ($f in @($App, $Proxy, $Updater)) { if (-not (Test-Path $f)) { throw "Missing build output: $f" } }
 $defines = @("/DVERSION=$Version", "/DARCH=$Arch", "/DAPP=$App", "/DPROXY=$Proxy", "/DUPDATER=$Updater", "/DOUTFILE=$OutFile")
+if ($Rehearse) { $defines += '/DREHEARSE' }
 # A warning can be a file or a string that is not in the setup: it counts as an error.
 & $found /V2 /WX /NOCD /INPUTCHARSET UTF8 @defines (Join-Path $root 'packaging\windows\keepasszero.nsi') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makensis failed for $Arch" }

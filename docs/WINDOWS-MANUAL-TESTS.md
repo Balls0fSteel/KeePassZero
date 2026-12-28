@@ -23,6 +23,10 @@ Stop on any unexpected overwrite or missing recovery copy.
 
 - [ ] **Setup.** Run the downloaded setup: SmartScreen warns, **More info** > **Run anyway** works. Install for yourself: no
   administrator prompt. Install for all users on another PC or after uninstalling: one prompt, and the app itself runs without administrator rights.
+- [ ] **For all users, two people.** Sign in as a user without administrator rights, turn on **Start with Windows** and
+  Browser support, then uninstall with the password of an administrator who uses KeePassZero, too: the first user's start
+  entry and browser entries are gone, and the administrator's settings are still there. With KeePassZero open in the
+  session of another user, installing an update asks first.
 - [ ] **Look.** The pages at 100 % and 200 % scale; the icon in the Start menu, the taskbar and Settings > Apps.
 - [ ] **Open with.** A `.kdbx` file still opens with the program it opened with before; KeePassZero is in the list.
 - [ ] **First start.** One question about looking for updates. Answer No: it does not come back, and nothing goes online.

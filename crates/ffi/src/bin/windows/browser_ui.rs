@@ -966,11 +966,9 @@ pub fn status_text(registration: &io::Result<Registration>) -> &'static str {
 
 /// Before the program is removed: take out every registration that starts this folder's helper.
 /// One that starts a helper elsewhere, or is another program's, stays.
-pub fn unregister() {
-    if let (Some(dir), Ok(proxy)) = (
-        manifest::default_manifest_dir(),
-        super::browser::default_proxy_path(),
-    ) {
+pub fn unregister(program: &Path) {
+    if let Some(dir) = manifest::default_manifest_dir() {
+        let proxy = program.with_file_name("keepasszero-proxy.exe");
         unregister_all(manifest::REGISTRY_ROOT, &proxy, &dir);
     }
 }

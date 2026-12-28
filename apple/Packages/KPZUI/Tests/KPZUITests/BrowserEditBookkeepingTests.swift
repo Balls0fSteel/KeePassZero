@@ -128,45 +128,29 @@ private func browserSave(_ vault: Vault, title: String) throws {
 @MainActor
 @Test func aClosingEditorAnswersTheBrowserAsLocked() async throws {
     let t = TestApp()
-    let path = "/tmp/kpzb-\(UUID().uuidString.prefix(8)).sock"
+    let path = shortSocketPath()
     t.app.browser.socketPathOverride = path
     t.app.browser.peerVerifierOverride = { _ in true }
     t.app.settings.browserSupportEnabled = true
     defer { t.app.settings.browserSupportEnabled = false }
     let session = await t.unlocked()
     let editor = try #require(session.editor)
-    func ask() async -> Int? {
-        await onThread {
-            let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-            var address = sockaddr_un()
-            address.sun_family = sa_family_t(AF_UNIX)
-            let bytes = Array(path.utf8)
-            withUnsafeMutableBytes(of: &address.sun_path) { raw in
-                for (i, b) in bytes.enumerated() { raw[i] = b }
-                raw[bytes.count] = 0
-            }
-            let result = withUnsafePointer(to: &address) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            defer { close(fd) }
-            guard result == 0 else { return nil }
-            var noSigPipe: Int32 = 1
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-            var timeout = timeval(tv_sec: 5, tv_usec: 0)
-            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            _ = BrowserSocketServer.writeFrame(fd, Data("not json".utf8))
-            guard let body = BrowserSocketServer.readFrame(fd) else { return nil }
-            let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-            return object?["errorCode"] as? Int
-        }.value
-    }
-    let open = await ask()
-    #expect(open != nil && open != 1)  // the protocol answered (a malformed request)
+    let client = try await BrowserTestClient(path: path)
+    defer { client.disconnect() }
     editor.beginClosing()
-    let closing = await ask()
-    #expect(closing == 1)  // "Database not opened"
+    // A browser that connects now gets its keys, and its requests an answer it can match.
+    let keys = try await client.exchangeKeys()
+    #expect(keys.errorCode == nil && keys.publicKey != nil)
+    let refused = try await client.send(.hash, id: "r1")
+    #expect(refused.errorCode == 1)  // "Database not opened"
+    #expect(refused.action == "get-databasehash")
+    #expect(refused.nonce == BrowserTestClient.Sealed.hash.replyNonce)
+    #expect(refused.requestID == "r1")
+    // The lock was refused: the same connection reaches the database again.
+    editor.resumeAfterRefusedLock()
+    let answered = try await client.send(.hashAgain, id: "r2")
+    #expect(answered.errorCode == nil && answered.message != nil)
+    session.lock()
 }
 
 @MainActor

@@ -253,11 +253,9 @@ mod win {
         }
     }
 
-    /// The uninstaller asks for this.
-    pub fn unregister() {
-        if let Some(me) = me() {
-            Keys::real().retire(&me);
-        }
+    /// The uninstaller asks for this. `program` is what it removes.
+    pub fn unregister(program: &Path) {
+        Keys::real().retire(program);
     }
 }
 
