@@ -49,6 +49,27 @@ without one.
 **Android and iPhone** now also reach OneDrive, Dropbox and Google Drive directly (D35-D37, D39). The item stays open for the Mac
 and for other providers.
 
+### Gap review of 2026-12-28 (read from the code, nothing run)
+
+What people who switch would miss and no list had yet. Order is the suggested one.
+
+- **Browser protocol:** `get-totp` is refused without a page `url`, and `generate-password` without an encrypted `message`, but the public protocol page
+  shows both requests without them. Our tests add them themselves. Try the real extension first (M8), then fix; the `url` rule was a security choice.
+- **Recycle bins:** a new database has none, and the first deletion makes one with a random ID. Two devices that both delete before they sync can then not merge.
+  Make the bin with the database; later, merge two bins without bringing deleted entries back to life.
+- **Android and Chrome:** Chrome ignores other autofill services until its own setting "Autofill using another service" is on. The app should detect that and link to it.
+- **YubiKey:** the MIT crate `keepass` has a test database with a public software secret. It can check our challenge convention without a real key.
+- **Browser and a locked database:** a request does not bring up the unlock window (Windows, Linux).
+- **Windows:** a second start (a file opened in Explorer) runs a second program instead of using the first; no tray icon and no start with Windows; window size
+  and place are forgotten; no setting against screen capture, which D12 promises; files cannot be dropped on the window; status messages are perhaps not read aloud.
+- **All desktop apps:** only one entry can be chosen at a time, so nothing can be moved, deleted or tagged in bulk; nothing can be copied to another database.
+- **Passkeys through the browser extension** (`passkeys-get`, `passkeys-register`) would bring them to Windows and Linux without a packaged app.
+- **Mac:** no guide to turning AutoFill on in the app (the iPhone has a button); no unlock with Apple Watch, though SECURITY_DESIGN.md mentions it.
+- **Android:** no password generator while filling a sign-up form. **Both phones:** attachments can only be saved out, not viewed.
+- **Merging:** a revoked browser pairing in the other copy comes back; changed database settings can lose to the other copy without a word.
+- **Languages:** the Windows, Linux and terminal apps have no mechanism for translations, against UX.md.
+- **Release:** publish the Linux AppImage and static terminal builds; an outside security review (SECURITY_DESIGN.md asks for one before 1.0).
+
 ### Smaller items
 
 - Favourites: which tag or convention other apps use (KDBX.md).

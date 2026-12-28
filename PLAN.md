@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-28_123255_1798457575
+Updated: 2026-12-28_152910_1798468150
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -147,4 +147,4 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - Still plain in RAM: group names, tags, field names, snapshot strings, one-time codes on
   their way to Swift; UniFFI buffers and Swift copies are not wiped (SECURITY_DESIGN.md).
 
-Ideas are in [docs/BACKLOG.md](docs/BACKLOG.md).
+Ideas are in [docs/BACKLOG.md](docs/BACKLOG.md), with a [gap review](docs/BACKLOG.md#gap-review-of-2026-12-28-read-from-the-code-nothing-run): browser codes and two recycle bins first.
