@@ -21,9 +21,13 @@ Stop on any unexpected overwrite or missing recovery copy.
 
 `tools\windows\test-setup.ps1` covers the silent ways. By hand, on x64 and ARM64 and once on Windows 10:
 
+Done on a virtual x64 PC (Windows Server 2025, 2026-12-28), with a user without administrator rights and an administrator signed in at the
+same time: **For all users, two people**, installing for all users, updating such a copy, and No to the administrator prompt
+of the setup and of the uninstaller (not of an update).
+
 - [ ] **Setup.** Run the downloaded setup: SmartScreen warns, **More info** > **Run anyway** works. Install for yourself: no
   administrator prompt. Install for all users on another PC or after uninstalling: one prompt, and the app itself runs without administrator rights.
-- [ ] **For all users, two people.** Sign in as a user without administrator rights, turn on **Start with Windows** and
+- [x] **For all users, two people.** Sign in as a user without administrator rights, turn on **Start with Windows** and
   Browser support, then uninstall with the password of an administrator who uses KeePassZero, too: the first user's start
   entry and browser entries are gone, and the administrator's settings are still there. With KeePassZero open in the
   session of another user, installing an update asks first.
@@ -677,8 +681,9 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
 ## Browser support (M8, D24)
 
 Needs the unmodified KeePassXC-Browser extension in Chrome, Edge and Firefox, and a demo
-database. Nothing here has been run against a real browser yet; the tests cover the pipe, the
-prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.exe` with
+database. Nothing here has been done by hand yet; the tests cover the pipe, the
+prompts, the gate and the saves with a fake client. (Edge with the extension, unpacked, has been tried on
+virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.) Use a portable `KeePassZero.exe` with
 `keepasszero-proxy.exe` in the same folder.
 
 - [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
@@ -702,6 +707,7 @@ prompts, the gate and the saves with a fake client. Use a portable `KeePassZero.
 - [ ] **Save a login.** Submit a new login in the browser: consent (save), then the status says
   "Saved changes made from the browser" and the new entry is in the list under "Browser Passwords" and in
   the file after lock and reopen. The extension reconnects by itself afterwards (a save closes its connection).
+  Use a real site: when the next page comes at once, as from a server on the same PC, the extension offers nothing.
 - [ ] **One-time code.** An entry with a code on the site: consent (one-time code) and the code is filled.
 - [ ] **Two windows.** Unlock two databases; the one last in front answers. Lock it: the
   extension reconnects to the other. Lock both: the extension says the database is not open.

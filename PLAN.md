@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-28_190243_1798480963
+Updated: 2026-12-28_201001_1798485001
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -64,7 +64,7 @@ one Windows program with an icon beside the clock (D49), several entries at once
 the Mac app and Firefox with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
 
 **Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
-and with two Windows accounts ([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
+([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
 
 The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
 

@@ -484,7 +484,9 @@ fn an_attachment_goes_to_a_new_file_only() {
     let db = create(&dir);
     let from = dir.path("in.bin");
     std::fs::write(&from, [0u8, 1, 2, 255]).unwrap();
-    edit_ok(&db, &format!("attach\tWork/Mail\tdata.bin\t{}\n", s(&from)));
+    // A backslash of a Windows path would start an escape in the script.
+    let named = s(&from).replace('\\', r"\\");
+    edit_ok(&db, &format!("attach\tWork/Mail\tdata.bin\t{named}\n"));
     let to = dir.path("out.bin");
     let save = |name: &str| {
         kpz(

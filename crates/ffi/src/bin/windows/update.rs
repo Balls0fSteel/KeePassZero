@@ -373,15 +373,15 @@ pub fn outcome() -> Option<String> {
     let _ = settings::update(|s| s.update_installing = None);
     Some(if version == VERSION {
         format!("KeePassZero was updated to {version}.")
+    } else if shared() {
+        format!(
+            "The update to {version} was not installed. It needs an administrator, and KeePassZero \
+             closed for every user of this PC. Choose Menu > Check for updates to try again."
+        )
     } else {
         format!(
             "The update to {version} was not installed. Close every KeePassZero window, then choose \
-             Menu > Check for updates to try again.{}",
-            if shared() {
-                " If another user of this PC has it open, it must be closed there, too."
-            } else {
-                ""
-            }
+             Menu > Check for updates to try again."
         )
     })
 }

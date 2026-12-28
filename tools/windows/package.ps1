@@ -159,7 +159,8 @@ function Get-Needles {
         if ($p -and $p.Length -ge 4) { $n.Add($p) }
     }
     $u = $env:USERNAME
-    if ($u -and $u.Length -ge 4) { $n.Add($u) }
+    # The built-in account has the name of a word that the programs use. Its folder counts below.
+    if ($u -and $u.Length -ge 4 -and $u -ne 'Administrator') { $n.Add($u) }
     if ($u) { $n.Add("\Users\$u\"); $n.Add("/Users/$u/") }
     $n | Select-Object -Unique
 }

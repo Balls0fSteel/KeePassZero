@@ -116,7 +116,8 @@ Page custom UsersPage UsersPageLeave
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
 !insertmacro MUI_PAGE_FINISH
 
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "KeePassZero will be removed from this PC. Your databases, backups and unsaved changes stay. The backups are in $LOCALAPPDATA\KeePassZero\Backups."
+; %LOCALAPPDATA% as it is: for all users, $LOCALAPPDATA is another folder here.
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "KeePassZero will be removed from this PC. Your databases, backups and unsaved changes stay. Your backups are in %LOCALAPPDATA%\KeePassZero\Backups."
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_COMPONENTS
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -134,13 +135,13 @@ VIAddVersionKey "LegalCopyright" "PolyForm Noncommercial 1.0.0"
 ;--------------------------------
 ; Shared by the installer and the uninstaller
 
-; Starts this program again as administrator with $0 as its arguments and waits for it: $1 is
+; Starts $R2, a copy of this program, as administrator with $0 as its arguments and waits for it: $1 is
 ; its exit code, or "" when it did not start (the question of Windows was answered with No).
 !macro RUN_ELEVATED UN
 Function ${UN}RunElevated
   StrCpy $1 ""
   ; SHELLEXECUTEINFO with SEE_MASK_NOCLOSEPROCESS, for the process to wait for
-  System::Call '*(&l4, i 0x40, p $HWNDPARENT, t "runas", t "$EXEPATH", t "$0", p 0, i 1, p, p, p, p, i, p, p) p .r2'
+  System::Call '*(&l4, i 0x40, p $HWNDPARENT, t "runas", t "$R2", t "$0", p 0, i 1, p, p, p, p, i, p, p) p .r2'
   ; W by name: shell32 has a function without a letter, too, which takes ANSI text.
   System::Call 'shell32::ShellExecuteExW(p r2) i .r3'
   ${If} $3 <> 0
@@ -469,6 +470,7 @@ Function Elevate
       StrCpy $0 "$0 /D=$INSTDIR"
     ${EndIf}
     HideWindow
+    StrCpy $R2 "$EXEPATH"
     Call RunElevated
     ; An update starts the app from this copy, which runs as the user: the new version, or the
     ; old one when it did not work.
@@ -674,7 +676,10 @@ Function un.onInit
       ; administrator who is asked for can be another user. The program that knows how is kept for it.
       InitPluginsDir
       CopyFiles /SILENT "$INSTDIR\KeePassZero.exe" "$PLUGINSDIR\KeePassZero.exe"
-      ; _?= keeps the copy in the temporary folder that runs now, so uninstall.exe can go
+      ; Windows shows the name of the file in its question. The one that runs now is called Un.exe.
+      StrCpy $R2 "$PLUGINSDIR\Uninstall KeePassZero.exe"
+      CopyFiles /SILENT "$EXEPATH" "$R2"
+      ; _?= lets it run from there, so uninstall.exe can go
       StrCpy $0 "/ELEVATED _?=$INSTDIR"
       ${If} ${Silent}
         StrCpy $0 "/S $0"
@@ -694,7 +699,7 @@ Function un.onInit
         Quit
       ${EndIf}
     ${EndIf}
-    MessageBox MB_ICONSTOP "KeePassZero is installed for all users: removing it needs an administrator." /SD IDOK
+    MessageBox MB_ICONSTOP|MB_SETFOREGROUND|MB_TOPMOST "KeePassZero is installed for all users: removing it needs an administrator." /SD IDOK
     SetErrorLevel 740 ; ERROR_ELEVATION_REQUIRED
     Quit
   ${EndIf}
@@ -739,7 +744,7 @@ Section "un.KeePassZero" SecUnMain
 SectionEnd
 
 ; Not ticked. For the user who uninstalls.
-Section /o "un.Settings, recent databases and Windows Hello unlock data" SecUnData
+Section /o "un.My settings, recent files and Hello data" SecUnData
   ${If} $Elevated == 1
     SetErrorLevel ${DONE_WITH_DATA}
   ${Else}

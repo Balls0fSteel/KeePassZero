@@ -214,6 +214,7 @@ while ($true) {
     } else { Write-Host 'SKIPPED: no desktop here for the menu of the app' }
 
     # --- gone again
+    if (-not (Test-Path $run)) { New-Item $run | Out-Null } # a new user has none
     Set-ItemProperty $run KeePassZero "`"$folder\KeePassZero.exe`" --background"
     Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
     Assert (Wait-For { -not (Test-Path "$hive\$key") }) 'the uninstaller ends'

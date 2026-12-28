@@ -2,6 +2,23 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-28_201001_1798485001 The Windows setup with two real accounts, on x64
+
+Not in a release yet. On a rented x64 server (Windows Server 2025, deleted afterwards), with a user without administrator rights and an
+administrator signed in at the same time.
+
+- **Works:** installing for all users with the other person's permission; the app then runs as the user, not as the administrator. An update asks when the other
+  person has KeePassZero open, fails without harm if it is tried all the same, and goes through once it is closed there. No to the administrator prompt of the setup or the
+  uninstaller leaves everything as it was. Uninstalling with the box ticked removes the user's entries and settings and keeps the backups; nothing of the administrator's changes.
+- **Fixed:** the uninstaller of a copy for all users named a wrong folder for the backups (`C:\ProgramData`). Windows asked about a program called "Un.exe"; now it is "Uninstall KeePassZero.exe".
+  The answer to a No came up behind other windows. The box for the settings was cut off, and so was the message after a failed update of a copy for all users.
+- **Browser:** the whole way with the real extension in Edge, on such an installation: pair, fill, code, save, lock, unlock, generate. The extension offers no saving when the next page comes at once,
+  as from a server on the same PC (0 of 7 times, 7 of 7 with half a second between); KeePassZero is not asked then.
+- **Tools:** `package.ps1` can be run by the account "Administrator": its name is a word in the programs, and the privacy scan stopped there. `test-setup.ps1` works for a user who has no `Run` key yet.
+- **Tested:** `test-setup.ps1` for one user and for all with the final files (51 checks each); the whole test suite in the session of a normal user on x64. Its two failures there are explained: two window tests with a time limit
+  were too slow while the server compiled and pass alone, and one `kpz` test wrote a Windows path into a script without doubling the backslashes (corrected).
+- **Not tested:** No to the administrator prompt of an update; real hardware, Windows 10, Chrome and Firefox.
+
 ## 2026-12-28_190243_1798480963 The Windows setup built and tested again; what a review of the last changes found
 
 Not in a release yet.

@@ -723,7 +723,8 @@ impl Window {
         const WIDE: i32 = 440;
         let x = (w - WIDE) / 2;
         let head = 72 + 12 + 44 + 4 + 40 + 24 + 40;
-        let foot = 24 + 32 + 16 + 36 + 8;
+        // Three lines for a message.
+        let foot = 24 + 32 + 16 + 54 + 8;
         // The recent databases take what is left: at most five, and none rather than half a one.
         let room = (h - 24 - head - foot - 24 - 28) / panes::RECENT;
         let lines = (self.recent_paths.len().min(5) as i32).min(room).max(0);
@@ -755,7 +756,7 @@ impl Window {
             y += 28 + lines * panes::RECENT + 24;
         }
         p.push(at(self.recover, x + (WIDE - 200) / 2, y, 200, 32));
-        p.push(at(self.status, x, (y + 48).min(h - 40), WIDE, 36));
+        p.push(at(self.status, x, (y + 48).min(h - 58), WIDE, 54));
         p
     }
 
