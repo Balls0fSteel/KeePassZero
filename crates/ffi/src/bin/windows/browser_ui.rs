@@ -922,6 +922,28 @@ pub fn status_text(registration: &io::Result<Registration>) -> &'static str {
     }
 }
 
+/// Before the program is removed: take out every registration that starts this folder's helper.
+/// One that starts a helper elsewhere, or is another program's, stays.
+pub fn unregister() {
+    if let (Some(dir), Ok(proxy)) = (
+        manifest::default_manifest_dir(),
+        super::browser::default_proxy_path(),
+    ) {
+        unregister_all(manifest::REGISTRY_ROOT, &proxy, &dir);
+    }
+}
+
+fn unregister_all(root: &str, proxy: &Path, dir: &Path) {
+    // The Chrome family shares one file, which goes with the first of them.
+    let ours: Vec<_> = Browser::ALL
+        .into_iter()
+        .filter(|b| registry::is_current(*b, proxy, dir))
+        .collect();
+    for browser in ours {
+        let _ = registry::remove(root, browser, dir);
+    }
+}
+
 /// Install or remove the registration of `browser` under `root` (the real one is
 /// `manifest::REGISTRY_ROOT`; tests use their own key). Installing over another program's
 /// registration needs `replace()` to say yes; removing never touches another program's.
@@ -1663,6 +1685,15 @@ mod tests {
             browser_item(false, true),
             form::Item::Check { initial: true, .. }
         ));
+        // Only an installed copy can look for updates by itself.
+        use crate::{settings::update_item, update::Way};
+        assert!(matches!(
+            update_item(Way::Own, true),
+            form::Item::Check { initial: true, .. }
+        ));
+        for way in [Way::ByHand, Way::Store] {
+            assert!(matches!(update_item(way, true), form::Item::Unavailable(_)));
+        }
     }
 
     #[test]
@@ -1732,6 +1763,19 @@ mod tests {
         assert!(apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).is_ok());
         assert!(registry::is_current(Browser::Edge, &proxy, &dir));
         assert!(!registry::is_current(Browser::Edge, &dir.join("moved.exe"), &dir));
+        // The uninstaller of a copy elsewhere leaves it, the one of this copy takes all of its own.
+        assert!(apply(&root, Browser::Chrome, Action::Install, &proxy, &dir, &no).is_ok());
+        assert!(apply(&root, Browser::Firefox, Action::Install, &proxy, &dir, &no).is_ok());
+        unregister_all(&root, &dir.join("moved.exe"), &dir);
+        assert!(registry::is_current(Browser::Firefox, &proxy, &dir));
+        unregister_all(&root, &proxy, &dir);
+        for b in [Browser::Edge, Browser::Chrome, Browser::Firefox] {
+            assert_eq!(
+                registry::registration(&root, b, &dir).unwrap(),
+                Registration::None
+            );
+        }
+        assert!(!dir.join(Browser::Edge.manifest_file_name()).exists());
         // Another program's registration (KeePassXC): kept unless the user says replace.
         let theirs = r"C:\Other\other.json";
         registry::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();

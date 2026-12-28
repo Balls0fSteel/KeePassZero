@@ -99,5 +99,6 @@ and for other providers.
 - **Android app, later:** hardware keys (USB and NFC), a
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
+- **Windows setup, later:** a code-signing certificate against the SmartScreen warning, winget, the setup in more languages.
 - **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
   packaged app), an open dialog that follows a change of the display's scale.

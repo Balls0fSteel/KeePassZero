@@ -515,6 +515,21 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   database, says "This database needs its hardware key. Open it in KeePassZero." instead of
   asking for a password; passkey registration leaves those databases out of its list.
 
+## Updates on Windows (D46)
+
+The threat is someone who can answer for the website or GitHub: a stolen account, a hostile build, a proxy with a trusted certificate.
+
+- **Trust comes from one signature.** The list of versions carries an ECDSA P-256 signature by the owner's key. The signed text starts with a fixed
+  line, so nothing else signed with that key passes as a list. It is checked before anything in it is read. HTTPS is used throughout, but is not relied on.
+- **The list pins the setup** by size and SHA-256. Both are checked after the download and again right before the start, on a handle that keeps others from
+  writing, renaming or deleting the file until the setup has ended.
+- **No way back:** a version that is not newer is never offered, whatever the list says.
+- **Bounded:** 16 KiB for the list, 64 MiB for a setup, time limits, HTTPS-only redirects, no cookies and no Windows sign-in.
+- **The client stays offline.** The updater is a separate process with no access to the vault. It gets one word as argument and answers in words; the client shows only
+  its own sentences and a version made of letters, digits, dots and hyphens.
+- **Left open:** a program of the same user can replace an installation in the user's own folder, as it could any program there. An installation for all users
+  is protected by Program Files. Whoever controls the website can withhold an update. The setup is not code-signed.
+
 ## Supply chain (D17)
 
 - Few dependencies, pinned by `Cargo.lock`, checked for licence and advisories in CI.

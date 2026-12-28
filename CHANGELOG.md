@@ -2,6 +2,22 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-28_123255_1798457575 A setup program for Windows, and updates
+
+Not in a release yet. Decision D46; [how it works](docs/WINDOWS.md#setup-program).
+
+- **Setup program** (NSIS, x64 and ARM64, 2.7 MB): for one user without an administrator, or for all. It ends no running program and replaces files in one step;
+  uninstalling leaves databases, backups and drafts.
+- **Updates** for installed copies: **Menu > Check for updates…**, or once a day after a yes. Downloading and installing are asked about each time; then the windows close
+  and the app starts again as the new version. The portable and Store editions never look.
+- **Safety:** the network code is in a program of its own, `keepasszero-updater.exe`; the app still opens no connection. It accepts only a list signed with the owner's
+  key, which is on no server, and the setup files that list names. The key's public half is in `crates/update/src/keys.rs`.
+- **Tested** on Windows 11 on ARM: `tools/windows/test-setup.ps1` installs, updates also from the menu of the app, tampers, keeps files in use and uninstalls, for one user and for all.
+  The x64 setup was installed, started and removed under emulation there. The packaging workflow now runs the script, too, but that has not run yet.
+- **Fixed on the way:** Windows takes a program with "update" in its name for an installer and wants an administrator, so the updater has a manifest.
+  The programs contain the C runtime now: on a new Windows without it they would not have started. The program file has an icon.
+- **NSIS's LZMA module is not used,** as it is under the Common Public License.
+
 ## 2026-12-27_210450_1798401890 Groups that close, and dragging onto a group, on Windows and Linux
 
 Not in a release yet. A last look at the new apps as a user found that the Mac could do both and these two could not.

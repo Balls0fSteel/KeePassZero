@@ -348,6 +348,10 @@ impl Menus {
             (BROWSER, "&Browser integration…"),
             (RECENT_CLEAR, "&Clear recent list"),
         ];
+        let updates = update::menu_text();
+        if update::way() != update::Way::Store {
+            main.push((UPDATE, &updates));
+        }
         if edition::packaged() {
             main.push((STORE_GUIDE, "&About the Store version…"));
         }

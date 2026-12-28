@@ -42,7 +42,8 @@ Rules that keep the layers honest:
 ## Rust workspace
 
 Edition 2024, resolver 3, toolchain pinned in `rust-toolchain.toml`, workspace lints, one
-`Cargo.lock` committed. `#![forbid(unsafe_code)]` in every crate except `kpz-ffi` (D17).
+`Cargo.lock` committed. `#![forbid(unsafe_code)]` in every crate except `kpz-ffi` (D17) and the Windows modules of `kpz-browser` (D24)
+and `kpz-update` (D46).
 
 | Crate | Path | Job |
 |---|---|---|
@@ -52,6 +53,7 @@ Edition 2024, resolver 3, toolchain pinned in `rust-toolchain.toml`, workspace l
 | `kpz-hwkey` | `crates/hwkey` | Challenge-response protocol for hardware keys: `ChallengeResponse` transport trait (the platform implements it), the one place the response enters the composite key, unlock and save flows, and `SoftwareKey`, a fake device for tests and the CLI (`--hwkey-fake`, test only). The FFI exposes it as the `HardwareKey` callback interface (`crates/ffi/src/hwkey.rs`); the Mac transport (D15) is still to come. |
 | `kpz-browser` | `crates/browser` | KeePassXC-Browser native-messaging protocol (D16) as a pure state machine: framing (4-byte length + JSON, 1 MiB limit), NaCl-box envelope with nonce checks, `Session::handle` for change-public-keys, get-databasehash, associate, test-associate, get-logins, set-login, generate-password, get-totp, lock-database, and the `BrowserApp` trait (pairing, per-site consent, search, save, lock) the app implements. No network. Also `relay` (Unix only: copies frames between stdio and a Unix socket, size-bounded) and the `keepasszero-proxy` binary on top of it (socket path from `--socket`, `KEEPASSZERO_BROWSER_SOCKET`, or computed from the app-group identifier fixed at build time (`KPZ_BROWSER_GROUP`) by `socket.rs`, which the app uses too through the FFI; exit codes in the source header). The `BrowserApp` implementation over a vault lives in `kpz-ffi` (`browser.rs`: `BrowserConnection` and the `BrowserHost` callback interface, so the engine stays free of `kpz-core`); database custom data for pairings is `kpz-core`'s `Vault::database_custom_data` and `set_database_custom_data`. See `docs/work/m8-browser.md`. |
 | `kpz-ffi` | `crates/ffi` | UniFFI surface over the crates above (D7), plus the bin that generates the Swift bindings. |
+| `kpz-update` | `crates/update` | Updates of the installed Windows app (D46): the signed list, the `keepasszero-updater` program, which is the only one that opens a connection, and the owner's signing tool `kpz-release`. Nothing else links it. See [WINDOWS.md](WINDOWS.md#updates). |
 | `kpz-cli` | `crates/cli` | The `kpz` dispatcher and optional Linux `tui` feature, packaged together as [kpz-static](LINUX-TERMINAL.md). |
 | `kpz-linux` | `crates/linux` | The `session` feature shares reading and saving between terminal and desktop. Only `linux-ui` adds GTK. |
 | fuzz targets | `fuzz/` | `cargo-fuzz` targets for every parser that reads untrusted bytes. |

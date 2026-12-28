@@ -44,6 +44,7 @@ open window and apply at once.
 | Remember recent database files | on | |
 | At start | Show recent files | or **Reopen the databases that were open**; needs the line above |
 | Browser support | off | starts the browser connection; see Browser support below |
+| Look for a new version once a day | off, asked at the first start | installed copies only; see [Updates](#updates) |
 | Unlock with Windows Hello | on | needs Windows Hello set up; see below |
 
 "Never lock because of inactivity" is a separate, explicit box and is not
@@ -573,12 +574,14 @@ as missing: the defaults are used for the session and the file is never overwrit
 
 ## Packaging
 
-Two artifacts per architecture (D22). Both come from one script, run from the
-repository root in PowerShell 7 or Windows PowerShell 5.1:
+Three artifacts per architecture (D22, D46): the portable programs, the setup program and the
+MSIX package. They come from one script, run from the repository root in PowerShell 7 or
+Windows PowerShell 5.1. The setup needs NSIS 3: `makensis.exe` in `PATH`, or named in the variable
+`MAKENSIS` (its unpacked zip is enough):
 
 ```powershell
-.\tools\windows\package.ps1            # x64 and ARM64, portable exe and MSIX
-.\tools\windows\package.ps1 -Arch x64 -SkipMsix
+.\tools\windows\package.ps1            # x64 and ARM64, everything but the bundle
+.\tools\windows\package.ps1 -Arch x64 -SkipMsix -SkipSetup
 .\tools\windows\package.ps1 -Bundle    # also one .msixbundle
 ```
 
@@ -586,10 +589,13 @@ It builds with `--locked` and the path-remapping flags above (plus `/PDBALTPATH`
 debug directory holds only a file name), builds the client and the browser relay
 (`keepasszero-proxy`, `-p kpz-browser`), copies the executables to
 `dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe` and, beside each,
-`dist\keepasszero-proxy-<version>-x64.exe` and `...-arm64.exe`, writes
+`dist\keepasszero-proxy-<version>-x64.exe` and `...-arm64.exe`, makes
+`dist\keepasszero-setup-<version>-x64.exe` and `...-arm64.exe`, writes
 `dist\LICENSE.md` and `dist\THIRD-PARTY-NOTICES.md`, writes `dist\SHA256SUMS` (`sha256sum`
-format: both files per architecture and the two text files) and scans every shipped
-file for the builder's user name and home path. A match fails the run. The MSIX packages land in
+format: every program and the two text files) and scans every shipped
+file for the builder's user name and home path. It also checks that the C runtime is inside the
+programs (a new Windows has no `VCRUNTIME140.dll`), that the client and the relay use no network
+library, and that the updater has no test channel. A match fails the run. The MSIX packages land in
 `dist\store\` and need `makeappx.exe` from the Windows SDK. `dist\` and
 `packaging\windows\build\` are untracked. The GitHub workflow `windows-package.yml` runs
 the same script on manual dispatch and `v*` tags and uploads `dist\` as an artifact. It
@@ -642,9 +648,75 @@ Add-AppxPackage .\copy-of.msix
 
 The owner's release steps are in [work/windows-release.md](work/windows-release.md).
 
+## Setup program
+
+`packaging/windows/keepasszero.nsi` (NSIS 3, English). For the current user, without administrator
+rights, into `%LOCALAPPDATA%\Programs\KeePassZero`, or for all users into Program Files, which asks
+for an administrator. A later setup finds the installation and replaces it in the same place. It needs Windows 10
+version 1809 or later; the ARM64 one needs Windows on ARM.
+
+It installs the client as `KeePassZero.exe`, the relay, the updater, the licence and the notices, a Start menu
+entry, a desktop shortcut if wanted, an entry in Settings > Apps, and **Open with** for `.kdbx` files. The
+program that opens them now stays the default. Settings and backups are the ones the portable app
+uses, so both can be used side by side.
+
+| Switch | Meaning |
+|---|---|
+| `/S` | silent; no desktop shortcut unless `/DESKTOPSHORTCUT` |
+| `/CURRENTUSER`, `/ALLUSERS` | for whom; without one, as the installation that is there, else the current user |
+| `/D=<folder>` | another folder; must be the last switch, without quotes |
+| `/UPDATE=<process>` | used by the updater: wait for that process, and start the app afterwards |
+
+- **Nothing is ended.** While KeePassZero is open the setup asks to close it; a silent one waits 15 seconds and
+  gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
+  setup or the uninstaller.
+- **All or nothing.** New files are written beside the old ones first and then take their places, the client before the others.
+- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay,
+  for the user who uninstalls. A box, not ticked, also removes settings, recent files and Hello data. Databases, backups and drafts always stay;
+  backups and drafts are in `%LOCALAPPDATA%\KeePassZero\Backups`.
+
+`tools\windows\test-setup.ps1` runs a real installation, an update from a local server, files in use and the
+uninstaller on the PC it is started on (`-AllUsers` as administrator). It refuses a PC where KeePassZero is
+installed. The packaging workflow runs both.
+
+## Updates
+
+D46. Only a copy the setup program installed updates itself. `keepasszero-updater.exe` (`crates/update`) does everything that
+touches the network, through WinHTTP. The client starts it and reads its words; what is asked and
+shown is in `update.rs` and `ui.rs`.
+
+1. **Check:** by **Menu > Check for updates…**, or once a day if the user allowed it. It fetches
+   `update.txt` from the website and checks its signature with the keys in `crates/update/src/keys.rs`.
+2. **Download:** after a yes. The setup of this architecture comes from the GitHub release into
+   `%LOCALAPPDATA%\KeePassZero\update`, and its size and SHA-256 must be those of the list.
+3. **Install:** after another yes. Every window closes as if the user closed it, so open forms become drafts. Then the updater
+   checks list and file once more, holds the file against changes and starts the setup with `/S /UPDATE`.
+   The setup waits for the client to end, replaces the files and starts it again. The first window says how it went. If anything
+   fails, the old version starts.
+
+A second running copy, or a window that cannot close, stops step 3 before anything happens. The settings
+`update_check`, `update_asked`, `update_last`, `update_seen` and `update_installing` belong to this.
+
+**The list** is plain text; the format is in `crates/update/src/list.rs`. `kpz-release` makes the key and signs:
+
+```
+cargo run --release -p kpz-update --features release-tool --bin kpz-release -- sign KEY-FILE update.txt DIST-FOLDER
+```
+
+`DIST-FOLDER` has both setup programs and `SHA256SUMS`. A second folder can be given, to list a release and a test version together. The
+list must always name **every** version that is still to be offered: signing only a test version takes the release out. `show update.txt` checks
+a list with the keys of this source. `-` as `KEY-FILE` reads the key from standard input.
+
+**The key** is the owner's. It is a PEM file outside the repository with a copy in a password manager, and never on GitHub or in a
+workflow. To change it, make a new one (`keygen`), add its public half to `TRUSTED` beside the old one, ship that version,
+and sign with the new key only when nobody runs an older version any more. A leaked key needs the same, at once.
+
+**Test channel.** With the feature `test-channel` the updater takes the list, the files and the key from `KPZ_UPDATE_TEST_LIST`, `_FILES` and
+`_KEY`, also from `http://127.0.0.1`. `package.ps1` never builds it and refuses an updater that has it.
+
 ## Editions
 
-D25. One binary, two ways to get it. At run time the program asks Windows whether it has a package
+D25, D46. One binary, three ways to get it: the setup program installs the portable program together with its updater. At run time the program asks Windows whether it has a package
 identity (`GetCurrentPackageFullName`); nothing a user can set changes the answer, and any error
 counts as the portable edition.
 
@@ -654,7 +726,7 @@ counts as the portable edition.
 | App data (settings, backups, Hello files) | The real `%LOCALAPPDATA%\KeePassZero` (settings, backups, Hello files), shared with every portable copy | The package's private store (`%LOCALAPPDATA%\Packages\<package family>\LocalCache\Roaming` and `...\Local`; Windows redirects the app's own `AppData` file and `HKCU` writes); removed when the app is uninstalled |
 | Windows Hello | Key `<SID>//KeePassZero//Hello1` | Key `<SID>//KeePassZeroStore//Hello1`; the key store is not redirected, so each edition has its own key and turning Hello off in one never breaks the other |
 | Settings | Its own | Its own; changing one edition does not change the other |
-| Updates | Manual download | Through the Store |
+| Updates | Manual download; the copy of the setup program [updates itself](#updates) after asking | Through the Store |
 | SmartScreen | Warns on first start (unsigned) | No warning |
 | Databases | Anywhere | Anywhere; written normally, never inside the package, and untouched by uninstalling |
 

@@ -27,6 +27,7 @@ use super::{
     session::{self, Pending},
     settings,
     theme::{self, Face, px},
+    update,
     watch::Watch,
     widgets,
 };
@@ -116,6 +117,7 @@ const HELLO: usize = 143;
 const HELLO_FORGET: usize = 144;
 const BROWSER: usize = 145;
 const STORE_GUIDE: usize = 146;
+const UPDATE: usize = 129;
 /// The "Use a hardware key" box on the unlock screen, its key and slot lists, Refresh, and the
 /// Cancel that ends a wait for the key during a save.
 const HW_CHECK: usize = 147;
@@ -470,6 +472,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | HELLO
                         | HELLO_FORGET
                         | STORE_GUIDE
+                        | UPDATE
                         | HW_CHECK
                         | HW_REFRESH
                         | HW_CANCEL
@@ -1125,6 +1128,10 @@ impl Window {
                 s.windows_hello = next.windows_hello;
                 s.backups = next.backups;
                 s.search_hidden = next.search_hidden;
+                if next.update_check != now.update_check {
+                    s.update_check = next.update_check;
+                    s.update_asked = true;
+                }
             });
             record_open_databases();
             if now.windows_hello && !next.windows_hello {
@@ -4722,6 +4729,188 @@ impl Window {
         }
     }
 
+    /// Menu > Check for updates, or what is known about one already (D46).
+    fn update_wanted(&mut self) {
+        if update::way() == update::Way::ByHand {
+            let text = format!(
+                "This is KeePassZero {}, the portable version. It does not look for updates. Open the \
+                 download page in your browser?",
+                update::VERSION
+            );
+            if self.ask_update(&text, IDNO) == IDYES && !open_in_browser(self.root, update::DOWNLOADS) {
+                self.status.set("The browser could not be opened.");
+            }
+            return;
+        }
+        let (busy, ready, found) = update::with(|s| (s.job.is_some(), s.ready.clone(), s.found.clone()));
+        if busy {
+            update::with(|s| s.by_hand = true);
+            self.status.set("Looking for updates…");
+        } else if let Some(version) = ready {
+            self.offer_install(&version);
+        } else if let Some(version) = found {
+            self.offer_download(&version);
+        } else {
+            update::with(|s| {
+                s.by_hand = true;
+                s.job = Some(update::Job::start("check"));
+            });
+            self.status.set("Looking for updates…");
+        }
+    }
+
+    fn ask_update(&self, text: &str, closing: i32) -> i32 {
+        let text = wide(text);
+        modal::message_box(
+            self.root,
+            text.as_ptr(),
+            w!("KeePassZero update"),
+            MB_YESNO,
+            closing,
+        )
+    }
+
+    fn say_update(&self, text: &str) {
+        let text = wide(text);
+        modal::message_box(self.root, text.as_ptr(), w!("KeePassZero update"), MB_OK, IDOK);
+    }
+
+    /// Whether a question that the user did not ask for may come now: this window is in front,
+    /// nothing is being typed, and no form or work is open in it.
+    fn is_calm(&self) -> bool {
+        let front = unsafe { GetForegroundWindow() } == self.root;
+        front
+            && self.last.elapsed() > std::time::Duration::from_secs(3)
+            && !self.closing
+            && !self.locking
+            && self.pending.is_none()
+            && self.writing.is_none()
+            && self.editing.is_none()
+            && self.emergency.is_none()
+    }
+
+    /// On the timer of every window: what the updater said, and the questions that wait.
+    fn follow_update(&mut self) {
+        if update::way() != update::Way::Own || self.closing || self.locking {
+            return;
+        }
+        let before = modal::touched();
+        self.update_questions();
+        if modal::touched() != before {
+            self.count_input();
+        }
+    }
+
+    fn update_questions(&mut self) {
+        use update::Said;
+        let set = settings::current();
+        if !set.update_asked
+            && update::with(|s| s.job.is_none())
+            && self.is_calm()
+            && !update::with(|s| std::mem::replace(&mut s.asked, true))
+        {
+            let answer = self.ask_update(
+                "May KeePassZero look for a new version once a day? It asks the KeePassZero website. \
+                 Nothing about you or your databases is sent, and nothing is installed without asking \
+                 you.\n\nYou can change this in Settings and look yourself with Menu > Check for updates.",
+                IDCANCEL,
+            );
+            // Closed without an answer, by a lock for example: asked again at the next start.
+            if answer != IDCANCEL {
+                let _ = settings::update(|s| {
+                    s.update_asked = true;
+                    s.update_check = answer == IDYES;
+                });
+            }
+            return;
+        }
+        update::check_if_due();
+        let (said, by_hand) = update::with(|s| (s.job.as_ref().and_then(update::Job::poll), s.by_hand));
+        if let Some(said) = said {
+            if let Said::Progress(part) = said {
+                self.status.set(&format!("Downloading the update… {part}%"));
+                return;
+            }
+            let version = match &said {
+                Said::Newer(v) | Said::Ready(v) => Some(v.clone()),
+                _ => None,
+            };
+            update::with(|s| {
+                s.job = None;
+                s.found = version.clone();
+                s.ready = version.clone().filter(|_| matches!(said, Said::Ready(_)));
+            });
+            if by_hand {
+                self.status.set("");
+            }
+            match (said, version) {
+                (Said::Newer(_), Some(v)) if by_hand => self.offer_download(&v),
+                (Said::Ready(_), Some(v)) => {
+                    self.status.set("The update is downloaded.");
+                    // In the middle of something else, the menu has it.
+                    if self.editing.is_none() && self.pending.is_none() && self.writing.is_none() {
+                        self.offer_install(&v);
+                    }
+                }
+                (Said::Current, _) if by_hand => {
+                    self.say_update(&format!("KeePassZero {} is the newest version.", update::VERSION))
+                }
+                (Said::Failed(text, _), _) if by_hand => self.say_update(text),
+                (Said::Failed(_, true), _) => update::sooner(),
+                _ => {}
+            }
+            return;
+        }
+        // Each version is told about once; after that the menu has it.
+        let found = update::with(|s| s.found.clone().filter(|_| s.job.is_none() && s.ready.is_none()));
+        if let Some(version) = found.filter(|v| set.update_seen.as_ref() != Some(v))
+            && self.is_calm()
+        {
+            self.offer_download(&version);
+        }
+    }
+
+    fn offer_download(&mut self, version: &str) {
+        let seen = version.to_owned();
+        let _ = settings::update(|s| s.update_seen = Some(seen));
+        let text = format!(
+            "KeePassZero {version} is available. You have {}.\n\nDownload it now? You are asked again \
+             before it is installed.",
+            update::VERSION
+        );
+        if self.ask_update(&text, IDNO) == IDYES {
+            update::with(|s| {
+                s.by_hand = true;
+                s.job = Some(update::Job::start("download"));
+            });
+            self.status.set("Downloading the update…");
+        }
+    }
+
+    fn offer_install(&mut self, version: &str) {
+        let text = format!(
+            "Install KeePassZero {version} now?\n\nAll windows of KeePassZero close first: databases are \
+             locked, and a form that is open is kept as a draft. KeePassZero starts again when the update \
+             is done."
+        );
+        if self.ask_update(&text, IDNO) != IDYES {
+            return;
+        }
+        if update::another_runs() {
+            self.say_update(
+                "KeePassZero was started more than once. Close the other KeePassZero windows, then choose \
+                 the update in the menu again.",
+            );
+            return;
+        }
+        // The app is closing, as far as the list of databases to reopen goes.
+        SHUTTING_DOWN.set(true);
+        update::with(|s| s.closing = true);
+        for (window, _) in VIEWS.with_borrow(|v| v.clone()) {
+            send(window, Action::Close);
+        }
+    }
+
     /// Take over the last input a dialog of this window saw. When the idle time closed the
     /// dialog, that is the input before it ran out, and the next tick locks.
     fn count_input(&mut self) {
@@ -4774,11 +4963,16 @@ impl Window {
                 return;
             }
             MENU => {
+                self.menus.name(UPDATE, &update::menu_text());
                 self.open_menu(self.menus.main, self.menu_button);
                 return;
             }
             EYE | EYE_FORM => {
                 self.turn_eye(self.eyes.get().is_none());
+                return;
+            }
+            UPDATE => {
+                self.update_wanted();
                 return;
             }
             STORE_GUIDE if edition::packaged() => {
@@ -5303,7 +5497,10 @@ fn step(windows: &mut Vec<Window>) -> bool {
                     Action::Look => w.follow_look(),
                     Action::Scale => w.follow_scale(),
                     Action::Resize => w.layout(),
-                    Action::Tick => w.tick(),
+                    Action::Tick => {
+                        w.tick();
+                        w.follow_update();
+                    }
                     Action::Close => {
                         w.closing = true;
                         w.lock();
@@ -5342,6 +5539,18 @@ fn step(windows: &mut Vec<Window>) -> bool {
         // Dropping a window locks it and destroys it.
         let before = windows.len();
         windows.retain(|w| !w.done);
+        // A window that is not closing after all: the update waits for another time.
+        if let Some(w) = windows.iter().find(|w| !w.closing)
+            && update::with(|s| std::mem::take(&mut s.closing))
+        {
+            SHUTTING_DOWN.set(false);
+            record_open_databases();
+            // SAFETY: a message box on this thread.
+            let _scale = theme::scoped(w.root);
+            w.say_update(
+                "The update was not installed, because this window has something that is not saved.",
+            );
+        }
         if !more && windows.len() == before && QUEUE.with_borrow(VecDeque::is_empty) {
             return !windows.is_empty();
         }
@@ -5417,11 +5626,18 @@ pub fn run() {
             }
             windows.append(&mut more);
         }
+        if let Some(note) = update::outcome()
+            && let Some(first) = windows.first_mut()
+        {
+            first.status.set(&note);
+        }
+        update::begin();
         let mut msg = MSG::default();
         let mut click = (0u32, POINT::default());
         loop {
             if !step(&mut windows) {
                 browser_ui::shutdown();
+                update::finish();
                 return;
             }
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
@@ -8351,6 +8567,121 @@ mod tests {
         assert!(!escape(&mut w) && w.vault.is_some());
         w.lock();
         assert!(!escape(&mut w));
+        Ok(())
+    }
+
+    /// Answer the update questions as they come, and say what they asked.
+    fn answer_updates(buttons: Vec<i32>) -> std::thread::JoinHandle<Vec<String>> {
+        std::thread::spawn(move || {
+            let mut asked = Vec::new();
+            for button in buttons {
+                let Some(dialog) = dialog::wait_open("KeePassZero update") else {
+                    break;
+                };
+                let mut text = [0u16; 512];
+                // SAFETY: queries and a posted message to a dialog of this process.
+                unsafe {
+                    let label = GetWindow(dialog, GW_CHILD);
+                    let n = SendMessageW(label, WM_GETTEXT, text.len(), text.as_mut_ptr() as isize);
+                    asked.push(String::from_utf16_lossy(text.get(..n as usize).unwrap_or(&[])));
+                    PostMessageW(dialog, WM_COMMAND, button as usize, 0);
+                    while IsWindow(dialog) != 0 {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+            }
+            asked
+        })
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn native_an_update_is_offered_downloaded_and_installed_after_every_window_closed() -> Result<(), Failed>
+    {
+        use update::{Said, tests as script};
+        let dir = scratch()?;
+        let open = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "update.kdbx")?;
+        let mut windows = vec![open, Window::create().ok_or("no Windows desktop")?];
+        wait(&mut windows[0])?;
+        let known = "99.0.0".to_owned();
+        let menu = |w: &Window| {
+            w.menus.name(UPDATE, &update::menu_text());
+            let mut text = [0u16; 64];
+            // SAFETY: a query of this window's menu; the buffer has the length passed.
+            let n =
+                unsafe { GetMenuStringW(w.menus.main, UPDATE as u32, text.as_mut_ptr(), 64, MF_BYCOMMAND) };
+            String::from_utf16_lossy(text.get(..n as usize).unwrap_or(&[]))
+        };
+
+        // The portable version opens the download page, and only if told to.
+        let driver = answer_updates(vec![IDNO, IDYES]);
+        windows[0].command(UPDATE);
+        assert!(OPENED.with_borrow(Vec::is_empty));
+        windows[0].command(UPDATE);
+        assert_eq!(OPENED.take(), [update::DOWNLOADS]);
+        assert!(
+            driver
+                .join()
+                .map_err(|_| "driver")?
+                .iter()
+                .all(|t| t.contains("portable"))
+        );
+
+        script::WAY.set(Some(update::Way::Own));
+        // The question of the first start was closed without an answer: the menu works all the same.
+        assert!(!settings::current().update_asked);
+        update::with(|s| s.asked = true);
+        let say = |command, said: Vec<Said>| script::SCRIPT.with_borrow_mut(|s| s.push((command, said)));
+        // Nothing new, and a problem, are told to one who asked.
+        say("check", vec![Said::Current]);
+        say("check", vec![Said::Failed("No connection.", true)]);
+        let driver = answer_updates(vec![IDOK, IDOK]);
+        for _ in 0..2 {
+            windows[0].command(UPDATE);
+            assert_eq!(status(&windows[0]), "Looking for updates…");
+            windows[0].follow_update();
+        }
+        let told = driver.join().map_err(|_| "driver")?;
+        assert!(told[0].contains("is the newest version") && told[1] == "No connection.");
+
+        // No to the installation: the update stays in the menu of every window.
+        say("check", vec![Said::Newer(known.clone())]);
+        say("download", vec![Said::Progress(50), Said::Ready(known.clone())]);
+        let driver = answer_updates(vec![IDYES, IDNO]);
+        windows[0].command(UPDATE);
+        windows[1].follow_update();
+        assert_eq!(settings::current().update_seen.as_deref(), Some("99.0.0"));
+        windows[1].follow_update();
+        assert_eq!(status(&windows[1]), "Downloading the update… 50%");
+        windows[1].follow_update();
+        let told = driver.join().map_err(|_| "driver")?;
+        assert!(told[0].contains("99.0.0 is available") && told[1].contains("Install KeePassZero 99.0.0"));
+        assert!(menu(&windows[0]).starts_with("Install the") && windows[0].vault.is_some());
+
+        // Another KeePassZero would keep the program file busy.
+        script::OTHERS.set(Some(true));
+        let driver = answer_updates(vec![IDYES, IDOK]);
+        windows[0].command(UPDATE);
+        assert!(driver.join().map_err(|_| "driver")?[1].contains("more than once"));
+        assert!(step(&mut windows) && windows.len() == 2);
+
+        // A window that does not close calls it off.
+        update::with(|s| s.closing = true);
+        let driver = answer_updates(vec![IDOK]);
+        assert!(step(&mut windows) && !update::with(|s| s.closing) && !SHUTTING_DOWN.get());
+        assert!(driver.join().map_err(|_| "driver")?[0].contains("not installed"));
+
+        // Yes: every window locks and closes, then the setup may start.
+        script::OTHERS.set(Some(false));
+        let driver = answer_updates(vec![IDYES]);
+        windows[0].command(UPDATE);
+        assert!(driver.join().is_ok());
+        assert!(!step(&mut windows) && windows.is_empty());
+        assert!(settings::current().update_installing.is_none());
+        update::finish();
+        assert_eq!(settings::current().update_installing.as_deref(), Some("99.0.0"));
+        assert!(update::outcome().is_some_and(|t| t.contains("not installed")));
+        script::WAY.set(None);
         Ok(())
     }
 

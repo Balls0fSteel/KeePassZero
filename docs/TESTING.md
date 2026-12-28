@@ -29,6 +29,10 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
   `tools/android-relay.py <serial>` passes one file between the phone, `kpz` and KeePassXC,
   with a lost save and a conflict copy in between. `tools/check-apk.sh` refuses a finished
   package with any permission not on its list.
+- Windows setup and updates: `tools\windows\test-setup.ps1` after `package.ps1`, and again with `-AllUsers` as
+  administrator. It installs, updates from a server on 127.0.0.1 with a key made for the run, tampers with the download, keeps files in use
+  and uninstalls. Its updater has the feature `test-channel` and is built apart from the release.
+  Without a desktop, as over SSH, it leaves out the parts that need the app's window and says so.
 - Heavy commands always run at low priority. Tests need no network and must not use it.
 - Tests show no windows. A check that needs the running app starts it in the background
   (`open -g`) and quits it afterwards. Simulators are booted one at a time and shut down.

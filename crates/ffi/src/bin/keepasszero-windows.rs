@@ -98,6 +98,9 @@ mod theme;
 #[cfg(windows)]
 #[path = "windows/ui.rs"]
 mod ui;
+#[cfg(windows)]
+#[path = "windows/update.rs"]
+mod update;
 #[cfg(any(windows, test))]
 #[path = "windows/watch.rs"]
 mod watch;
@@ -109,6 +112,11 @@ mod widgets;
 fn main() {
     // No OS error, field value or path in a crash diagnostic.
     std::panic::set_hook(Box::new(|_| {}));
+    // The uninstaller calls this before it removes the program (packaging/windows/keepasszero.nsi).
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--unregister") {
+        browser_ui::unregister();
+        return;
+    }
     ui::run();
 }
 

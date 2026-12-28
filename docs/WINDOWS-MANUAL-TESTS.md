@@ -17,6 +17,21 @@ Stop on any unexpected overwrite or missing recovery copy.
 - [ ] Quit and reopen with recent files on. Repeat with Windows Hello. Clear
       the recent list and verify the next launch forgets those selections.
 
+## Setup program and updates (D46)
+
+`tools\windows\test-setup.ps1` covers the silent ways. By hand, on x64 and ARM64 and once on Windows 10:
+
+- [ ] **Setup.** Run the downloaded setup: SmartScreen warns, **More info** > **Run anyway** works. Install for yourself: no
+  administrator prompt. Install for all users on another PC or after uninstalling: one prompt, and the app itself runs without administrator rights.
+- [ ] **Look.** The pages at 100 % and 200 % scale; the icon in the Start menu, the taskbar and Settings > Apps.
+- [ ] **Open with.** A `.kdbx` file still opens with the program it opened with before; KeePassZero is in the list.
+- [ ] **First start.** One question about looking for updates. Answer No: it does not come back, and nothing goes online.
+- [ ] **Update.** From an older installed version with an unlocked database and an open entry form: check, download, install. The database is locked, the app comes
+  back, says it was updated, and **Recover…** offers the form. Repeat with an all-users installation and answer No to the administrator prompt: the
+  old version comes back and says so.
+- [ ] **Browser.** With browser support on and the browser open, update: filling works again after the update.
+- [ ] **Uninstall.** Databases, backups and drafts are still there. With the box ticked, settings and recent files are gone. The browser says that it cannot connect.
+
 ## Hardware keys (needs a real YubiKey; the VM has none)
 
 Run on x64 and on ARM64.

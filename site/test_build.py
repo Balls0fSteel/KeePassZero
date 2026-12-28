@@ -12,7 +12,8 @@ REL = [
     {"tag_name": "v1.2.3", "draft": False, "prerelease": False,
      "html_url": "https://github.com/o/n/releases/tag/v1.2.3",
      "assets": [{"name": n, "browser_download_url": f"https://github.com/o/n/releases/download/v1.2.3/{n}"}
-                for n in ("keepasszero-windows-1.2.3-x64.exe", "keepasszero-proxy-1.2.3-x64.exe",
+                for n in ("keepasszero-setup-1.2.3-x64.exe", "keepasszero-setup-1.2.3-arm64.exe",
+                          "keepasszero-windows-1.2.3-x64.exe", "keepasszero-proxy-1.2.3-x64.exe",
                           "keepasszero-windows-1.2.3-arm64.exe", "keepasszero-proxy-1.2.3-arm64.exe",
                           "SHA256SUMS", "other.msix")]},
 ]
@@ -81,7 +82,7 @@ class Tests(unittest.TestCase):
         self.addCleanup(d.cleanup)
         page = (out / "download.html").read_text()
         self.assertIn("v1.0.0-beta.1</a> (pre-release)", page)
-        for kind in ("windows", "proxy"):
+        for kind in ("setup", "windows", "proxy"):
             for arch in ("x64", "arm64"):
                 self.assertIn(f"/keepasszero-{kind}-1.0.0-beta.1-{arch}.exe", page)
         self.assertIn("SHA256SUMS", page)

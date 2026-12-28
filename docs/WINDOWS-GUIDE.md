@@ -1,29 +1,44 @@
 # KeePassZero for Windows • user guide
 
-KeePassZero opens, edits and saves KeePass databases (KDBX). It never connects to the
-internet and has no account. Until you have checked your own routine, practise on a copy
+KeePassZero opens, edits and saves KeePass databases (KDBX). It has no account and does not
+connect to the internet, except to look for updates if you allow that. Until you have checked your own routine, practise on a copy
 of a database and keep an independent backup of the real one. Developers: see
 [WINDOWS.md](WINDOWS.md).
 
-## Two editions
+## Three ways to get it
 
-The [1.0 beta](BETA.md) includes only the portable app. The Microsoft Store
-column describes the planned edition for the stable release.
+The [1.0 betas](BETA.md) up to Beta 4 have only the portable app; the setup program comes with the next one. The Microsoft
+Store column describes the planned edition for the stable release.
 
-| | Portable (GitHub) | Microsoft Store |
-|---|---|---|
-| Get it | One `.exe` per kind of PC (x64, or ARM64 on Snapdragon-type PCs), from the GitHub releases page | The Store app |
-| Browser support | Yes (needs `keepasszero-proxy-<version>-<arch>.exe` in the same folder) | No: the setting is greyed out and says so |
-| Updates | You download a new file; the app never checks | Through the Store |
-| First start | Windows SmartScreen warns, because the file is not code-signed | No warning |
-| Settings, backups, Windows Hello | Kept for your Windows user | Kept inside the app's package and **removed if you uninstall it** |
-| Your databases | Anywhere you put them | Anywhere you put them; never inside the package and untouched by uninstalling |
+| | Setup program (GitHub) | Portable (GitHub) | Microsoft Store |
+|---|---|---|---|
+| Get it | `keepasszero-setup-<version>-<arch>.exe` | One `.exe` per kind of PC | The Store app |
+| Browser support | Yes | Yes (needs `keepasszero-proxy-<version>-<arch>.exe` in the same folder) | No: the setting is greyed out and says so |
+| Updates | [Offered by the app](#updates) | You download a new file; the app never checks | Through the Store |
+| First start | SmartScreen warns about the setup, because it is not code-signed | SmartScreen warns, for the same reason | No warning |
+| Settings, backups, Windows Hello | Kept for your Windows user | The same ones as the setup program's copy | Kept inside the app's package and **removed if you uninstall it** |
+| Your databases | Anywhere you put them | Anywhere you put them | Anywhere you put them; never inside the package and untouched by uninstalling |
 
-You can install both. Each keeps its own settings and its own Windows Hello setup, and both
+Take the x64 file for most PCs and the arm64 file for PCs with an ARM processor, such as Snapdragon. If in doubt, take the setup program.
+
+**The setup program** installs KeePassZero for you alone, without an administrator, or for everyone who uses the PC. To remove it, use Windows
+Settings > Apps. Your databases, the backups and unsaved changes stay; a box removes the settings too.
+
+You can use the Store version beside the others. It keeps its own settings and its own Windows Hello setup, and both
 can open and save the same database safely. The Store version shows a short guide the first
 time it starts; Menu > **About the Store version…** shows it again.
 
-**Check a portable download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
+### Updates
+
+This is about the version from the setup program. The first time it starts, it asks whether it may look for a new version once a day. You can change the
+answer in **Settings**, and look at any time with Menu > **Check for updates…**. It asks the KeePassZero website for a list of versions. Nothing about
+you or your databases is sent.
+
+When there is a new version, KeePassZero asks before it downloads it and again before it installs it. All its windows then close: databases are
+locked, and an open form is kept as a draft that **Recover…** offers. After a few seconds KeePassZero starts again and says that it was updated. If it was installed for
+all users, Windows asks for an administrator. Only setup files with the project's own signature are accepted, wherever they come from.
+
+**Check a download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
 download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
 and compare the long number with the line for that file. If it differs, delete the file and
 download it again. SmartScreen may warn about unsigned files. A matching checksum

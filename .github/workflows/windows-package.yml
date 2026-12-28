@@ -1,8 +1,9 @@
 name: Windows package
 
-# Builds the portable executables and unsigned MSIX packages (D22). Manual runs and version
-# tags only. Nothing is published and no secret is used: the Store signs the MSIX, and a
-# GitHub release is made by hand from the artifact.
+# Builds the portable executables, the setup programs and unsigned MSIX packages (D22, D46), and
+# tests the setup and an update on the runner. Manual runs and version tags only. Nothing is published and no secret is used: the Store signs the MSIX, and a
+# GitHub release is made by hand from the artifact. The list that offers it to installed copies is
+# signed on the owner's computer, never here.
 on:
   workflow_dispatch:
   push:
@@ -13,6 +14,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  NSIS_URL: https://downloads.sourceforge.net/project/nsis/NSIS%203/3.13/nsis-3.13-setup.exe
+  NSIS_SHA256: DB9A1038BBC0E53FEF24F423FD609979BD578E942F1BE1198DB186D1C42652A3
 
 jobs:
   package:
@@ -26,6 +29,16 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
+      - name: Install pinned NSIS
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'nsis-setup.exe'
+          $folder = Join-Path $env:RUNNER_TEMP 'nsis'
+          curl.exe -fsSL --retry 5 --retry-all-errors -o $setup $env:NSIS_URL
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS could not be downloaded' }
+          if ((Get-FileHash -Algorithm SHA256 $setup).Hash -ne $env:NSIS_SHA256) { throw 'NSIS is not the pinned file' }
+          Start-Process $setup -ArgumentList '/S', "/D=$folder" -Wait
+          "MAKENSIS=$folder\makensis.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Build, hash and package
         shell: pwsh
         run: ./tools/windows/package.ps1 -Bundle
@@ -37,10 +50,17 @@ jobs:
             $actual = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
             if ($actual -ne $hash) { throw "Hash mismatch for $name" }
           }
+      - name: Install, update and uninstall for one user
+        shell: powershell
+        run: ./tools/windows/test-setup.ps1
+      - name: Install, update and uninstall for all users
+        shell: powershell
+        run: ./tools/windows/test-setup.ps1 -AllUsers
       - uses: actions/upload-artifact@v4
         with:
           name: keepasszero-windows-dist
           path: |
+            dist/keepasszero-setup-*.exe
             dist/keepasszero-windows-*.exe
             dist/keepasszero-proxy-*.exe
             dist/SHA256SUMS

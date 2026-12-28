@@ -10,7 +10,7 @@ A free, native password manager for KeePass databases.
 > changes on both devices before trusting a sync provider. Never share real
 > data in bug reports.
 
-Windows has portable x64 and ARM64 downloads, and Android has two apps: one with cloud sign-in and one that
+Windows has portable x64 and ARM64 downloads (from the next beta on also a setup program with updates), and Android has two apps: one with cloud sign-in and one that
 cannot use the internet at all. Linux is available to build
 from source. Mac and iPhone builds remain invitation-only through TestFlight.
 The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
@@ -60,7 +60,7 @@ a keyboard editor in one static executable for each architecture. Use
 - Zero accounts: nothing to sign up for.
 - Zero telemetry: the app does not report anything to anyone.
 - Zero network use by default: no connections at all, except that the Android and iPhone apps can sign in
-  to your cloud storage, when you ask them to.
+  to your cloud storage, when you ask them to, and that the installed Windows app can look for updates, if you allow it.
 
 ## Roadmap
 

@@ -1,0 +1,57 @@
+[package]
+name = "kpz-update"
+description = "KeePassZero updates for Windows: the signed list of versions, the updater program and the release tool"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# For tests only, never in a release (tools/windows/package.ps1 looks for it): the list, the files and
+# the trusted key come from the environment (KPZ_UPDATE_TEST_LIST, _FILES, _KEY), http to this PC is allowed.
+test-channel = []
+# The owner's tool that makes the key and signs the list: `kpz-release`.
+release-tool = ["dep:getrandom"]
+
+[[bin]]
+name = "keepasszero-updater"
+path = "src/bin/keepasszero-updater.rs"
+
+[[bin]]
+name = "kpz-release"
+path = "src/bin/kpz-release.rs"
+required-features = ["release-tool"]
+
+[dependencies]
+base64.workspace = true
+p256.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+getrandom = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Networking_WinHttp", "Win32_System_Registry",
+] }
+
+[dev-dependencies]
+getrandom.workspace = true
+
+# The workspace set, except `unsafe_code`: only `windows` (WinHTTP, the registry, handles; D46) has
+# unsafe, and a workspace-level `forbid` cannot be lifted for one module.
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+todo = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"

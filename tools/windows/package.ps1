@@ -1,17 +1,21 @@
 <#
 .SYNOPSIS
-  Builds the KeePassZero Windows client and packages it (D22): portable executables with
-  SHA256SUMS for GitHub, and unsigned MSIX packages for the Microsoft Store.
+  Builds the KeePassZero Windows client and packages it (D22, D46): portable executables
+  and setup programs with SHA256SUMS for GitHub, and unsigned MSIX packages for the Microsoft
+  Store.
 
 .DESCRIPTION
   Run from anywhere; the repository root is found from this script. Works in PowerShell 7
   and Windows PowerShell 5.1. Needs the MSVC Rust toolchain with the x86_64 and aarch64
-  targets, the Visual C++ build tools and the Windows SDK (makeappx.exe).
+  targets, the Visual C++ build tools, the Windows SDK (makeappx.exe) and NSIS 3 (see setup.ps1).
 
   Output (untracked):
     dist\keepasszero-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
     dist\keepasszero-proxy-<version>-x64.exe, ...-arm64.exe (the browser relay; keep it in
       the same folder as the client: the client finds it by name)
+    dist\keepasszero-setup-<version>-x64.exe, ...-arm64.exe (client, relay and updater). They are
+      made only when crates\update\src\keys.rs has a key: without one the installed app could
+      never update itself. The updater is in no other file.
     dist\LICENSE.md, dist\THIRD-PARTY-NOTICES.md (separate release files, also in SHA256SUMS;
       the same two files are inside every MSIX)
     dist\store\KeePassZero-<version>-<arch>.msix (and .msixbundle with -Bundle)
@@ -33,6 +37,8 @@ param(
     [string]$IdentityName,
     [string]$Publisher,
     [string]$PublisherDisplayName,
+    [string]$MakeNsis,
+    [switch]$SkipSetup,
     [switch]$SkipMsix,
     [switch]$Bundle,
     [switch]$SkipBuild
@@ -61,9 +67,16 @@ if ($env:CARGO_HOME) { $flags += "--remap-path-prefix=$($env:CARGO_HOME)=cargo" 
 if ($env:RUSTUP_HOME) { $flags += "--remap-path-prefix=$($env:RUSTUP_HOME)=rustup" }
 if ($env:USERPROFILE) { $flags += "--remap-path-prefix=$($env:USERPROFILE)=build" }
 $flags += '-Clink-arg=/PDBALTPATH:%_PDB%'   # the debug directory keeps only the file name
+# The C runtime is inside: a new Windows has no VCRUNTIME140.dll.
+$flags += '-Ctarget-feature=+crt-static'
 $env:CARGO_ENCODED_RUSTFLAGS = ($flags -join $sep)
 Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
 $env:CARGO_INCREMENTAL = '0'
+$keys = Get-Content -Raw (Join-Path $root 'crates\update\src\keys.rs')
+if (-not $SkipSetup -and $keys -notmatch 'TRUSTED: &\[&str\] =\s*&\[\s*"[A-Za-z0-9+/=]{88}"') {
+    Write-Warning 'No update key in crates\update\src\keys.rs: no setup programs are made (docs/WINDOWS.md, Updates).'
+    $SkipSetup = $true
+}
 $targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 
 # --- build -------------------------------------------------------------------------------
@@ -81,6 +94,11 @@ try {
             # The relay the browser starts (D24): Browser support needs it beside the client.
             & cargo build --locked --release --target $t -p kpz-browser --bin keepasszero-proxy
             if ($LASTEXITCODE -ne 0) { throw "cargo build (keepasszero-proxy) failed for $t" }
+            if (-not $SkipSetup) {
+                # Without features: neither the test channel nor the signing tool.
+                & cargo build --locked --release --target $t -p kpz-update --bin keepasszero-updater
+                if ($LASTEXITCODE -ne 0) { throw "cargo build (keepasszero-updater) failed for $t" }
+            }
         }
     }
 } finally { Pop-Location }
@@ -89,9 +107,11 @@ try {
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Get-ChildItem $OutDir -Filter 'keepasszero-windows-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 Get-ChildItem $OutDir -Filter 'keepasszero-proxy-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter 'keepasszero-setup-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 $sums = @()
 $exes = @{}
 $proxies = @{}
+$updaters = @{}
 foreach ($a in $Arch) {
     $builtDir = Join-Path $targetDir "$($targets[$a])\release"
     foreach ($item in @(
@@ -103,6 +123,18 @@ foreach ($a in $Arch) {
         if ($item.Kind -eq 'exe') { $exes[$a] = $dest } else { $proxies[$a] = $dest }
         $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
         $sums += "$hash  $($item.Name)"
+    }
+}
+if (-not $SkipSetup) {
+    foreach ($a in $Arch) {
+        $updater = Join-Path $targetDir "$($targets[$a])\release\keepasszero-updater.exe"
+        $name = "keepasszero-setup-$fullVersion-$a.exe"
+        $dest = Join-Path $OutDir $name
+        & (Join-Path $PSScriptRoot 'setup.ps1') -Version $fullVersion -Arch $a -App $exes[$a] -Proxy $proxies[$a] `
+            -Updater $updater -OutFile $dest -MakeNsis $MakeNsis
+        $updaters[$a] = $updater
+        $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
+        $sums += "$hash  $name"
     }
 }
 # The licence and the third-party notices travel with every release: separate files beside
@@ -145,8 +177,27 @@ function Test-Private([string]$Path) {
         throw "Privacy scan failed: $Path contains $($hits.Count) builder-specific string(s)"
     }
 }
+# What a program says about itself: which system libraries it asks for, and built-in names.
+function Test-Contains([string]$Path, [string]$Word) {
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
+    $text.IndexOf($Word, [StringComparison]::OrdinalIgnoreCase) -ge 0
+}
 foreach ($a in $Arch) {
-    foreach ($f in @($exes[$a], $proxies[$a])) { Test-Private $f; Write-Host "privacy scan ok: $(Split-Path -Leaf $f)" }
+    # The setup is compressed, so its contents are looked at before they go in.
+    foreach ($f in @($exes[$a], $proxies[$a], $updaters[$a]) | Where-Object { $_ }) {
+        Test-Private $f
+        if (Test-Contains $f 'VCRUNTIME140') { throw "$f needs the Visual C++ runtime" }
+        Write-Host "privacy scan ok: $(Split-Path -Leaf $f)"
+    }
+    # D1, D46: only the updater can open a connection, and only to the addresses it has built in.
+    foreach ($library in @('winhttp.dll', 'wininet.dll', 'ws2_32.dll')) {
+        foreach ($f in @($exes[$a], $proxies[$a])) {
+            if (Test-Contains $f $library) { throw "$(Split-Path -Leaf $f) asks for $library" }
+        }
+    }
+    if ($updaters[$a] -and (Test-Contains $updaters[$a] 'KPZ_UPDATE_TEST')) { throw 'The updater has the test channel' }
+    # Without this manifest Windows takes it for an installer and wants an administrator for it.
+    if ($updaters[$a] -and -not (Test-Contains $updaters[$a] "level='asInvoker'")) { throw 'The updater has no manifest' }
 }
 
 if ($SkipMsix) { Write-Host "dist: $OutDir"; return }

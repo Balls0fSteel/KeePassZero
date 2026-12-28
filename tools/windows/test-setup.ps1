@@ -1,0 +1,220 @@
+<#
+.SYNOPSIS
+  Tests the setup program and an update from end to end on this PC (D46): install, look for an
+  update, download, install it, busy files, uninstall.
+
+.DESCRIPTION
+  Uses the client and the relay that package.ps1 built and an updater of its own with the test
+  channel: the list comes from a server on 127.0.0.1 and is signed with a key made for the test.
+  Two setups are made from the same files, one with this version and one that says 99.0.0.
+
+  It installs for real, so it refuses to run where KeePassZero is installed, and it ends the
+  KeePassZero it started. The user's settings and backups are not touched. For all users
+  (-AllUsers) it must run as administrator.
+
+.EXAMPLE
+  pwsh tools\windows\package.ps1 -SkipMsix; pwsh tools\windows\test-setup.ps1
+#>
+[CmdletBinding()]
+param([switch]$AllUsers, [string]$MakeNsis)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+$other = if ($arch -eq 'arm64') { 'x64' } else { 'arm64' }
+$triple = if ($arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+$target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
+$app = Join-Path $target "$triple\release\keepasszero-windows.exe"
+$proxy = Join-Path $target "$triple\release\keepasszero-proxy.exe"
+$hive = if ($AllUsers) { 'HKLM:' } else { 'HKCU:' }
+$mode = if ($AllUsers) { '/ALLUSERS' } else { '/CURRENTUSER' }
+$folder = if ($AllUsers) { "$env:ProgramFiles\KeePassZero" } else { "$env:LOCALAPPDATA\Programs\KeePassZero" }
+$key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\KeePassZero'
+$programs = [Environment]::GetFolderPath($(if ($AllUsers) { 'CommonPrograms' } else { 'Programs' }))
+$data = "$env:LOCALAPPDATA\KeePassZero"
+
+function Assert([bool]$Good, [string]$What) {
+    if (-not $Good) { throw "FAILED: $What" }
+    Write-Host "ok: $What"
+}
+function Wait-For([scriptblock]$Test, [int]$Seconds = 30) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) { if (& $Test) { return $true }; Start-Sleep -Milliseconds 200 }
+    [bool](& $Test)
+}
+function Installed { (Get-ItemProperty "$hive\$key" -ErrorAction SilentlyContinue).DisplayVersion }
+function Running { @(Get-Process KeePassZero -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$folder\KeePassZero.exe" }) }
+function Stop-App { Running | Stop-Process -Force; Wait-For { (Running).Count -eq 0 } | Out-Null }
+function Hash([string]$Path) { (Get-FileHash $Path).Hash }
+function Setup([string]$Path) { (Start-Process $Path -ArgumentList '/S', $mode -Wait -PassThru).ExitCode }
+function Updater([string[]]$Arguments) {
+    # Not through a pipe, nor with -Wait: both would also wait for the app that it may start.
+    $p = Start-Process "$folder\keepasszero-updater.exe" -ArgumentList $Arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput "$work\said.txt"
+    if (-not $p.WaitForExit(30000)) { $p | Stop-Process -Force; throw 'the updater does not end' }
+    Get-Content "$work\said.txt" | Select-Object -Last 1
+}
+
+foreach ($h in 'HKCU:', 'HKLM:') { if (Test-Path "$h\$key") { throw 'KeePassZero is installed here: this test would replace it' } }
+if (Test-Path $folder) { throw "$folder is there already" }
+foreach ($f in $app, $proxy) { if (-not (Test-Path $f)) { throw "$f is missing: run package.ps1 first" } }
+(Get-Content -Raw (Join-Path $root 'Cargo.toml')) -match '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"' | Out-Null
+$version = $Matches[1]
+
+# The updater with the test channel is built apart, so that it cannot end up in a release.
+$env:CARGO_INCREMENTAL = '0'
+$apart = Join-Path $target 'setup-test'
+Push-Location $root
+try {
+    & cargo build --locked --release --target-dir $apart -p kpz-update --features 'test-channel,release-tool'
+    if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+} finally { Pop-Location }
+$updater = "$apart\release\keepasszero-updater.exe"
+$release = "$apart\release\kpz-release.exe"
+
+$work = Join-Path ([IO.Path]::GetTempPath()) "kpz-setup-test-$PID"
+$site = "$work\site"
+New-Item -ItemType Directory -Force "$site\v99.0.0" | Out-Null
+$port = 20000 + $PID % 20000
+$server = $null; $busy = $null
+$marker = "$data\Backups\setup-test-$PID.txt"
+$settings = "$data\settings.json"
+# A setup with administrator rights lets Explorer start it, without them. That needs a desktop.
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$desktop = @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId).Count
+$kept = "$work\settings.json"
+Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class KpzTest {
+    delegate bool Each(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
+    public static IntPtr Find(int process, string title) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((window, data) => {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            var text = new StringBuilder(100); GetWindowText(window, text, 100);
+            if (owner != process || !IsWindowVisible(window) || text.ToString() != title) return true;
+            found = window; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static void Command(IntPtr window, int id) { if (window != IntPtr.Zero) PostMessage(window, 0x111, (IntPtr)id, IntPtr.Zero); }
+}
+'@
+try {
+    $old = "$work\keepasszero-setup-$version-$arch.exe"
+    $new = "$site\v99.0.0\keepasszero-setup-99.0.0-$arch.exe"
+    $make = @{ Arch = $arch; App = $app; Proxy = $proxy; Updater = $updater; MakeNsis = $MakeNsis }
+    & "$PSScriptRoot\setup.ps1" @make -Version $version -OutFile $old
+    & "$PSScriptRoot\setup.ps1" @make -Version '99.0.0' -OutFile $new
+    Copy-Item $new "$site\v99.0.0\keepasszero-setup-99.0.0-$other.exe"
+    $sums = Get-ChildItem "$site\v99.0.0\*.exe" | ForEach-Object { "$((Hash $_.FullName).ToLower())  $($_.Name)" }
+    [IO.File]::WriteAllText("$site\v99.0.0\SHA256SUMS", (($sums -join "`n") + "`n"))
+    $env:KPZ_UPDATE_TEST_KEY = @(& $release keygen "$work\key.pem")[-1]
+    & $release sign "$work\key.pem" "$site\update.txt" "$site\v99.0.0" | Out-Null
+    Assert ($LASTEXITCODE -eq 0) 'the list is signed'
+    $env:KPZ_UPDATE_TEST_LIST = "http://127.0.0.1:$port/update.txt"
+    $env:KPZ_UPDATE_TEST_FILES = "http://127.0.0.1:$port"
+    $serve = @'
+param($Site, $Port)
+$l = New-Object Net.HttpListener; $l.Prefixes.Add("http://127.0.0.1:$Port/"); $l.Start()
+while ($true) {
+    $c = $l.GetContext(); $p = $Site + $c.Request.Url.AbsolutePath.Replace('/', '\')
+    if (Test-Path $p -PathType Leaf) { $b = [IO.File]::ReadAllBytes($p); $c.Response.ContentLength64 = $b.Length; $c.Response.OutputStream.Write($b, 0, $b.Length) }
+    else { $c.Response.StatusCode = 404 }
+    $c.Response.Close()
+}
+'@
+    [IO.File]::WriteAllText("$work\serve.ps1", $serve)
+    $server = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$work\serve.ps1`"", "`"$site`"", $port
+    New-Item -ItemType Directory -Force "$data\Backups", "$work\same" | Out-Null
+    # A list with nothing but the version that is installed.
+    foreach ($a in $arch, $other) { Copy-Item $old "$work\same\keepasszero-setup-$version-$a.exe" }
+    $sums = Get-ChildItem "$work\same\*.exe" | ForEach-Object { "$((Hash $_.FullName).ToLower())  $($_.Name)" }
+    [IO.File]::WriteAllText("$work\same\SHA256SUMS", (($sums -join "`n") + "`n"))
+    & $release sign "$work\key.pem" "$site\same.txt" "$work\same" | Out-Null
+    Set-Content $marker 'stays'
+
+    # --- a new installation
+    Assert ((Setup $old) -eq 0) 'the setup ends well'
+    Assert ((Installed) -eq $version) 'Settings > Apps has the version'
+    Assert ((Hash "$folder\KeePassZero.exe") -eq (Hash $app) -and (Hash "$folder\keepasszero-proxy.exe") -eq (Hash $proxy)) 'the programs are there'
+    foreach ($f in 'keepasszero-updater.exe', 'LICENSE.md', 'THIRD-PARTY-NOTICES.md', 'uninstall.exe') { Assert (Test-Path "$folder\$f") "$f is there" }
+    Assert (Test-Path "$programs\KeePassZero.lnk") 'the Start menu has it'
+    Assert ((Get-ItemProperty "$hive\Software\Classes\KeePassZero.kdbx\shell\open\command").'(default)' -eq "`"$folder\KeePassZero.exe`" `"%1`"") 'databases can be opened with it'
+    Assert ((Running).Count -eq 0) 'a silent setup starts nothing'
+
+    # --- an update
+    $list = $env:KPZ_UPDATE_TEST_LIST
+    $env:KPZ_UPDATE_TEST_LIST = $list.Replace('update.txt', 'same.txt')
+    Assert (Wait-For { (Updater 'check') -eq 'current' }) 'the installed version is not offered again'
+    $env:KPZ_UPDATE_TEST_LIST = $list
+    Assert (Wait-For { (Updater 'check') -eq 'newer 99.0.0' }) 'the updater finds the newer version'
+    Assert ((Updater 'download') -eq 'ready 99.0.0') 'and downloads it'
+    $got = "$data\update\keepasszero-setup-99.0.0-$arch.exe"
+    Assert ((Hash $got) -eq (Hash $new)) 'as it is on the server'
+    $bytes = [IO.File]::ReadAllBytes($got); $bytes[5000] = $bytes[5000] -bxor 1; [IO.File]::WriteAllBytes($got, $bytes)
+    Assert ((Updater 'install', '4') -eq 'failed file') 'a file that was changed afterwards is not started'
+    Assert (Wait-For { (Running).Count -eq 1 }) 'the app comes back instead'
+    Stop-App
+    Assert ((Updater 'download') -eq 'ready 99.0.0') 'it is downloaded again'
+    $busy = Start-Process ping -ArgumentList '-t', '127.0.0.1' -PassThru -WindowStyle Hidden
+    Assert ((Updater 'install', "$($busy.Id)") -eq 'started') 'the updater starts the setup'
+    Start-Sleep 3
+    Assert ((Installed) -eq $version) 'which waits for the app to end'
+    $busy | Stop-Process -Force
+    Assert (Wait-For { (Installed) -eq '99.0.0' }) 'and then installs the new version'
+    if ($admin -and -not $desktop) { Write-Host 'SKIPPED: no desktop here on which the app could start again'; Start-Process "$folder\KeePassZero.exe" }
+    Assert (Wait-For { (Running).Count -eq 1 }) 'and starts the app again'
+
+    # --- files in use
+    Assert ((Setup $old) -ne 0) 'a setup gives up while the app is open'
+    Assert ((Installed) -eq '99.0.0' -and -not (Get-ChildItem "$folder\*.new")) 'and leaves everything as it was'
+    Stop-App
+    Copy-Item "$env:SystemRoot\System32\PING.EXE" "$folder\keepasszero-proxy.exe" -Force
+    $busy = Start-Process "$folder\keepasszero-proxy.exe" -ArgumentList '-t', '127.0.0.1' -PassThru -WindowStyle Hidden
+    Assert ((Setup $old) -eq 0) 'a helper that a browser uses does not stop the setup'
+    Assert ((Hash "$folder\keepasszero-proxy.exe") -eq (Hash $proxy) -and (Test-Path "$folder\keepasszero-proxy.exe.old0")) 'the old one is moved aside'
+    Assert (-not $busy.HasExited) 'and still runs'
+
+    # --- an update from the menu of the app, with a yes to every question
+    if ($desktop) {
+        Copy-Item $settings $kept -ErrorAction SilentlyContinue
+        Remove-Item "$data\update\*" -ErrorAction SilentlyContinue
+        $first = Start-Process "$folder\KeePassZero.exe" -PassThru
+        Assert (Wait-For { [KpzTest]::Find($first.Id, 'KeePassZero') -ne [IntPtr]::Zero }) 'the app starts'
+        [KpzTest]::Command([KpzTest]::Find($first.Id, 'KeePassZero'), 129)
+        Assert (Wait-For { [KpzTest]::Command([KpzTest]::Find($first.Id, 'KeePassZero update'), 6); (Installed) -eq '99.0.0' } 60) 'it checks, downloads, closes and is replaced'
+        Assert (Wait-For { (Running).Count -eq 1 -and (Running)[0].Id -ne $first.Id }) 'and comes back'
+        Assert (Wait-For { (Get-Content -Raw $settings) -match '"update_installing": null' }) 'and knows how the update went'
+        Stop-App
+    } else { Write-Host 'SKIPPED: no desktop here for the menu of the app' }
+
+    # --- gone again
+    Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
+    Assert (Wait-For { -not (Test-Path "$hive\$key") }) 'the uninstaller ends'
+    Assert (Wait-For { -not (Test-Path "$folder\uninstall.exe") }) 'and takes itself away'
+    Assert (-not (Test-Path "$hive\Software\Classes\KeePassZero.kdbx")) 'the file type is gone'
+    Assert (-not (Test-Path "$programs\KeePassZero.lnk")) 'the shortcut is gone'
+    Assert (-not (Test-Path "$folder\KeePassZero.exe") -and -not (Test-Path "$folder\keepasszero-proxy.exe")) 'the programs are gone'
+    Assert (-not (Test-Path "$data\update")) 'the downloads are gone'
+    Assert (Test-Path $marker) 'the backups stay'
+    Assert ((@(Get-ChildItem $folder -ErrorAction SilentlyContinue).Name -join ' ') -eq 'keepasszero-proxy.exe.old0') 'only the helper that still runs is left'
+    $busy | Stop-Process -Force; $busy.WaitForExit(); $busy = $null
+    Assert ((Setup $old) -eq 0 -and -not (Test-Path "$folder\*.old*")) 'the next setup clears it away'
+    Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait
+    Assert (Wait-For { -not (Test-Path $folder) }) 'without anything in use the folder goes, too'
+    Assert (Test-Path $marker) 'and the backups still stay'
+    Write-Host 'PASSED'
+} finally {
+    foreach ($p in $busy, $server) { if ($p -and -not $p.HasExited) { $p | Stop-Process -Force } }
+    Stop-App
+    if (Test-Path "$folder\uninstall.exe") { Start-Process "$folder\uninstall.exe" -ArgumentList '/S' -Wait; Wait-For { -not (Test-Path "$hive\$key") } | Out-Null }
+    if (Test-Path $kept) { Copy-Item $kept $settings -Force }
+    Remove-Item $marker, "$data\update\update.txt", "$data\update\keepasszero-setup-*" -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+    Remove-Item Env:KPZ_UPDATE_TEST_* -ErrorAction SilentlyContinue
+}

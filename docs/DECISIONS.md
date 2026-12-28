@@ -228,7 +228,7 @@ outside the app (D1) and avoids a separate direct download build and updater.
 
 The Windows client ships with 1.0. It is distributed through the Microsoft Store as an
 MSIX package, which the Store signs. It is also published on GitHub Releases as a plain
-executable per architecture (x64, ARM64) with a `SHA256SUMS` file. The GitHub executable
+executable per architecture (x64, ARM64) with a `SHA256SUMS` file (D46 adds a setup program with updates). The GitHub executable
 is unsigned, so SmartScreen warns on first start; the guide says so and shows how to check
 the hash. Updates come from the Store, or by downloading a new release; the app never
 checks for updates itself (D1). D21 stays the rule for the Mac.
@@ -679,3 +679,33 @@ On the phones and the Mac a new passkey always made a new entry, so an account e
 - **When the site is told that saving failed,** the new passkey is taken out again. An entry that was there before is never deleted for it.
   When the database locks or the system closes the sheet during that save, the passkey can stay without the site knowing it. The user removes it from
   the entry; until then a new one for the site gets an entry of its own.
+
+## D46 · Windows: a setup program, and updates signed by the owner
+
+Changes D22 for the copies the setup program installs, and is the decision D1 asks for before anything goes online. The portable download
+and the Store package stay as they are and never look for updates.
+
+A password manager that nobody updates is a risk of its own, and until now a Windows user had to look at GitHub. But a program that fetches and
+runs programs is also the best way in for an attacker, so most of this is about what the updater must not do.
+
+- **A program of its own.** `keepasszero-updater.exe` (`crates/update`) has all the network code. The app starts it, reads a few words from it and never
+  links it, so the process that holds the passwords still opens no connection. Only the setup program installs the updater, and it works
+  only in the folder the setup recorded.
+- **Asked first.** The daily check is off until the user says yes to a question at the first start or in Settings. **Menu > Check for updates** works
+  without it. Downloading and installing are asked about each time.
+- **A signed list.** The website has `update.txt`: the newest release, the newest test version, and size and SHA-256 of their setup programs.
+  It is signed with a P-256 key that only the owner has. It is not on GitHub and not in the hosted build. Whoever takes over the website, the
+  release page or the build cannot make an installed copy run anything. The public half is in `keys.rs`, which can hold two, to change keys.
+- **Checked again at the last moment.** The setup file is measured once more while nobody else can write to it, and that hold lasts until it ends. An
+  older version is never offered. Test versions are offered only to those who run one.
+- **Nothing is sent** but the request itself: no version, no identifier, no cookie. GitHub sees an IP address, as with every visit.
+- **The setup program** (NSIS) installs for one user without administrator rights, or for all. It ends no running program, puts new files in
+  place in one step, and leaves the old version when that does not work. Uninstalling never removes databases, backups or drafts.
+
+**Why not:** the Store alone (no browser support there, D25); a check inside the app (network code beside the passwords); trusting HTTPS and
+`SHA256SUMS` (both are under whoever controls the account); a code-signing certificate instead (still wanted against SmartScreen, but it costs money each year and
+says who signed, not which version is the newest); silent updates (D1: the user decides); an MSI or a framework such as WiX, Velopack or WinSparkle (more
+to trust than it saves).
+
+**Known limits:** whoever controls the website can hide a new version by leaving the old list there. The setup program is not code-signed, so SmartScreen
+warns at the first download. Losing the key means that installed copies can no longer be updated by themselves.

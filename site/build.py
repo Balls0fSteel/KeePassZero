@@ -29,7 +29,7 @@ PUBLIC_FILES = (
     "index.html", "download.html", "privacy.html", "support.html", "donate.html", "404.html",
     "css/style.css", "img/favicon.png", "img/icon-128.png", "img/icon-512.png",
 )
-ASSET_RE = re.compile(r"^keepasszero-(windows|proxy)-(.+)-(x64|arm64)\.exe$")
+ASSET_RE = re.compile(r"^keepasszero-(setup|windows|proxy)-(.+)-(x64|arm64)\.exe$")
 PLACEHOLDER_RE = re.compile(r"\{\{[^}]*\}\}")
 BLOCK_RE = re.compile(r"<!-- build:release -->.*?<!-- /build:release -->", re.S)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -89,7 +89,7 @@ def release_block(release: dict | None, releases_url: str) -> tuple[str, str]:
     rows = []
     for arch, label in (("x64", "Most PCs (x64)"), ("arm64", "ARM PCs (arm64)")):
         parts = []
-        for kind in ("windows", "proxy"):
+        for kind in ("setup", "windows", "proxy"):
             for name, url in links.items():
                 m = ASSET_RE.match(name)
                 if m and m.group(1) == kind and m.group(3) == arch:

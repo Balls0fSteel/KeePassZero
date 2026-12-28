@@ -14,6 +14,7 @@ root of the independent `gh-pages` branch. English only for now.
 | `site/donate.html` | Optional donations, separate from product support |
 | `site/404.html` | Not-found page (links are made root-relative at build time) |
 | `site/css/style.css`, `site/img/` | One stylesheet (light and dark); the Mac app icon's PNGs (no metadata) |
+| `update.txt` | Not in `site/`: the signed list of Windows versions (D46). It is made for a release and exists only on `gh-pages`, see below |
 | `site/partials/` | Header and footer, inserted into every page |
 | `site/build.py`, `site/test_build.py` | The build and its unit tests (standard library only) |
 
@@ -30,7 +31,7 @@ The build ignores other files and refuses symlinks in its inputs.
 `{{REPO_URL}}`, `{{SITE_URL}}`, `{{RELEASES_URL}}` from `GITHUB_REPOSITORY` (set by
 Actions) or `--repo owner/name`, and `{{VERSION}}`. In `download.html` the block between
 `<!-- build:release -->` and `<!-- /build:release -->` is replaced with the newest
-non-draft release's `keepasszero-windows-<v>-{x64,arm64}.exe`,
+non-draft release's `keepasszero-setup-<v>-{x64,arm64}.exe`, `keepasszero-windows-<v>-{x64,arm64}.exe`,
 `keepasszero-proxy-<v>-{x64,arm64}.exe` and `SHA256SUMS` links, read from the GitHub
 releases API or a reviewed JSON file. With no release it shows "No release yet" and links
 the releases page. Only `https://github.com/` asset URLs are used. A placeholder left
@@ -65,6 +66,10 @@ looks for `tools/privacy-check.sh`, which this branch lacks: put an untracked co
 for the commit and remove it afterwards. Review the
 rendered diff and every outgoing commit before pushing only `gh-pages`. Check the
 Pages deployment commit and live HTTPS links, including the privacy and support pages.
+
+**The update list.** Installed Windows copies read `update.txt` at the root of the site. Refreshing the pages must keep it. A new one is signed on the owner's
+computer after the GitHub release is out ([steps](work/windows-release.md#github-release-checklist-owner)) and added as it is: it has
+no front matter, and a changed byte makes every copy refuse it. Git must not change its line endings.
 
 The Mac draft uses the Pages root for marketing, `privacy.html` for the policy and
 `support.html` for help. TestFlight uses the same marketing and privacy URLs.

@@ -1,9 +1,10 @@
 // Windows executable metadata, only for the native client on MSVC: the application
-// manifest (common controls v6, asInvoker, DPI, long paths) and a VERSIONINFO resource.
+// manifest (common controls v6, asInvoker, DPI, long paths), the icon and a VERSIONINFO resource.
 use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=windows/keepasszero.manifest");
+    println!("cargo:rerun-if-changed=../../packaging/windows/KeePassZero.ico");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var_os("CARGO_FEATURE_WINDOWS_UI").is_none()
         || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
@@ -21,11 +22,11 @@ fn main() {
     if let Some(res) = version_resource() {
         println!("cargo:rustc-link-arg-bin=keepasszero-windows={}", res.display());
     } else {
-        println!("cargo:warning=rc.exe not found: the executable has no version resource");
+        println!("cargo:warning=rc.exe not found: the executable has no icon and no version resource");
     }
 }
 
-/// Compiles a VERSIONINFO resource with the Windows SDK's rc.exe (no extra crates).
+/// Compiles the icon and a VERSIONINFO resource with the Windows SDK's rc.exe (no extra crates).
 fn version_resource() -> Option<PathBuf> {
     let out = PathBuf::from(std::env::var_os("OUT_DIR")?);
     let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
@@ -37,8 +38,14 @@ fn version_resource() -> Option<PathBuf> {
         parts.next().unwrap_or(0),
         parts.next().unwrap_or(0),
     );
+    let icon = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR")?)
+        .join("../../packaging/windows/KeePassZero.ico")
+        .to_string_lossy()
+        .replace('\\', "/");
+    // The icon with the lowest number is the one Explorer shows.
     let rc = format!(
         "#include <winver.h>\n\
+         1 ICON \"{icon}\"\n\
          1 VERSIONINFO\n FILEVERSION {a},{b},{c},0\n PRODUCTVERSION {a},{b},{c},0\n\
          FILEOS VOS_NT_WINDOWS32\n FILETYPE VFT_APP\n\
          BEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n BLOCK \"040904B0\"\n BEGIN\n\

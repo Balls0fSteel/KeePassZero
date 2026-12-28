@@ -11,7 +11,7 @@ a cloud provider has finished uploading your changes.
 - **Windows** — Download the unsigned portable app for x64 (Intel or AMD)
   or ARM64. For browser integration only, put the matching proxy next to the
   executable and keep both filenames unchanged. See the [Windows guide](WINDOWS-GUIDE.md).
-  The app has no update checker. Return to GitHub for new versions.
+  Beta 4 has no update checker. Return to GitHub for new versions.
 - **Android** — Download one of two APK files for Android 9 or later. `keepasszero-android` can sign in to OneDrive,
   Dropbox and Google Drive. `keepasszero-android-offline` has no internet permission and opens files on the
   phone. Android asks before it installs an app from a browser. Both are previews with an app ID of their own: the

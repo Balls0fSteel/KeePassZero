@@ -1451,6 +1451,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kpz-update"
+version = "1.0.0-beta.4"
+dependencies = [
+ "base64 0.23.1",
+ "getrandom",
+ "p256",
+ "sha2",
+ "windows-sys",
+ "zeroize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

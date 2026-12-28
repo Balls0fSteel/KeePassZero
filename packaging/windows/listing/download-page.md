@@ -6,21 +6,27 @@ reference of the same text; keep the two in step. Nothing here is published by i
 
 ## Which Windows download?
 
-There are two Windows versions of KeePassZero. Both open the same databases.
+There are three. All open the same databases.
 
-| | Portable (GitHub) | Microsoft Store |
-|---|---|---|
-| Browser extension (KeePassXC-Browser) | Yes | **No** |
-| Updates | Download each new release yourself | Automatic |
-| First start | Windows SmartScreen warns, because the file is not signed | No warning |
-| Settings, Windows Hello, backups and drafts | In your user folder; kept if you delete the app | Inside the app; **removed when you uninstall it** |
-| Your databases | Anywhere you choose | Anywhere you choose |
+| | Setup program (GitHub) | Portable (GitHub) | Microsoft Store |
+|---|---|---|---|
+| Browser extension (KeePassXC-Browser) | Yes | Yes | **No** |
+| Updates | Offered by the app, after asking | Download each new release yourself | Automatic |
+| First start | SmartScreen warns about the setup, because it is not signed | SmartScreen warns, for the same reason | No warning |
+| Settings, Windows Hello, backups and drafts | In your user folder; backups and drafts are kept when you uninstall | In your user folder; kept if you delete the app | Inside the app; **removed when you uninstall it** |
+| Your databases | Anywhere you choose | Anywhere you choose | Anywhere you choose |
 
 Choose the Store version if you do not need the browser extension and want automatic
-updates. Choose the portable version if you want your browser to fill in passwords.
+updates. Choose the setup program if you want your browser to fill in passwords, and the portable version
+if you do not want to install anything.
 
-You can install both. Each keeps its own settings and Windows Hello, so set them up in
+The Store version can be used beside the others. It keeps its own settings and Windows Hello, so set them up in
 each. Both can open and save the same database safely.
+
+## Setup program
+
+`keepasszero-setup-<version>-x64.exe` for most PCs, `keepasszero-setup-<version>-arm64.exe` for PCs with an ARM
+processor. It needs no administrator unless you install for all users.
 
 ## Portable download
 
@@ -49,6 +55,6 @@ not, delete the file and download it again.
 
 ### The SmartScreen warning
 
-The portable files are not code-signed, so on first start Windows may say "Windows
+The setup program and the portable files are not code-signed, so on first start Windows may say "Windows
 protected your PC". If the hash matched, choose **More info**, then **Run anyway**. The
 Store version does not show this warning.

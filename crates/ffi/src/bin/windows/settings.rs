@@ -75,6 +75,15 @@ pub struct Settings {
     pub backups: u32,
     /// Whether the search box also looks in protected fields.
     pub search_hidden: bool,
+    /// D46: an installed copy may ask the website once a day for a newer version, and whether
+    /// the user was asked for that.
+    pub update_check: bool,
+    pub update_asked: bool,
+    /// When it last looked, in seconds since 1970, and the version the user was last told about.
+    pub update_last: u64,
+    pub update_seen: Option<String>,
+    /// The version whose setup program was started when the app last closed.
+    pub update_installing: Option<String>,
 }
 
 impl Default for Settings {
@@ -97,6 +106,11 @@ impl Default for Settings {
             table: false,
             backups: BACKUPS_DEFAULT,
             search_hidden: false,
+            update_check: false,
+            update_asked: false,
+            update_last: 0,
+            update_seen: None,
+            update_installing: None,
         }
     }
 }
@@ -435,6 +449,21 @@ impl Settings {
         if let Some(b) = map.get("search_protected_fields").and_then(Value::as_bool) {
             self.search_hidden = b;
         }
+        if let Some(b) = map.get("update_check").and_then(Value::as_bool) {
+            self.update_check = b;
+        }
+        if let Some(b) = map.get("update_asked").and_then(Value::as_bool) {
+            self.update_asked = b;
+        }
+        if let Some(n) = map.get("update_last").and_then(Value::as_u64) {
+            self.update_last = n;
+        }
+        let version = |key| {
+            let text = map.get(key).and_then(Value::as_str);
+            text.filter(|t| t.len() <= 32).map(str::to_owned)
+        };
+        self.update_seen = version("update_seen");
+        self.update_installing = version("update_installing");
         if self.remember_recent && map.get("at_start").and_then(Value::as_str) == Some("reopen") {
             self.at_start = AtStart::Reopen;
             if let Some(Value::Array(items)) = map.get("open_databases") {
@@ -506,6 +535,14 @@ impl Settings {
         extra.insert("store_guide_shown".into(), self.store_guide_shown.into());
         extra.insert("backups_to_keep".into(), self.backups.into());
         extra.insert("search_protected_fields".into(), self.search_hidden.into());
+        extra.insert("update_check".into(), self.update_check.into());
+        extra.insert("update_asked".into(), self.update_asked.into());
+        extra.insert("update_last".into(), self.update_last.into());
+        extra.insert("update_seen".into(), serde_json::json!(self.update_seen));
+        extra.insert(
+            "update_installing".into(),
+            serde_json::json!(self.update_installing),
+        );
         extra.insert("entry_sort".into(), self.sort.key().into());
         extra.insert("entry_sort_reversed".into(), self.sort_reversed.into());
         extra.insert("entry_table".into(), self.table.into());
@@ -547,7 +584,12 @@ pub struct Store {
     extra: Map<String, Value>,
 }
 
-const KNOWN: [&str; 15] = [
+const KNOWN: [&str; 20] = [
+    "update_check",
+    "update_asked",
+    "update_last",
+    "update_seen",
+    "update_installing",
     "entry_sort",
     "entry_sort_reversed",
     "entry_table",
@@ -867,17 +909,18 @@ pub fn update(change: impl FnOnce(&mut Settings)) -> Result<(), &'static str> {
     })
 }
 
-#[cfg(all(windows, test))]
-pub(crate) use dialog::browser_item;
 #[cfg(windows)]
 pub use dialog::edit;
 #[cfg(all(windows, test))]
 pub(crate) use dialog::{PLACES, items};
+#[cfg(all(windows, test))]
+pub(crate) use dialog::{browser_item, update_item};
 
 #[cfg(windows)]
 mod dialog {
     use super::{AtStart, Settings, parse_backups, parse_clipboard, parse_idle};
     use crate::form::{self, Answers, Item};
+    use crate::update::{Way, way};
     use windows_sys::Win32::Foundation::HWND;
 
     /// Where each setting is among the items of the form.
@@ -891,6 +934,7 @@ mod dialog {
     const RECENT: usize = 18;
     const AT_START: usize = 20;
     const BROWSER: usize = 22;
+    const UPDATES: usize = 25;
     #[cfg(test)]
     pub const PLACES: [usize; 10] = [
         IDLE, NEVER, MINIMIZE, CLEAR, BACKUPS, HIDDEN, HELLO, RECENT, AT_START, BROWSER,
@@ -905,6 +949,21 @@ mod dialog {
                 label: "Browser support".into(),
                 initial,
             }
+        }
+    }
+
+    /// The daily check of an installed copy; the others get a line that says how they are updated.
+    pub(crate) fn update_item(way: Way, initial: bool) -> Item {
+        match way {
+            Way::Own => Item::Check {
+                label: "Look for a new version once a day".into(),
+                initial,
+            },
+            Way::ByHand => Item::Unavailable(
+                "This portable version never looks for updates. The version from the setup program can."
+                    .into(),
+            ),
+            Way::Store => Item::Unavailable("The Microsoft Store keeps this version up to date.".into()),
         }
     }
 
@@ -984,6 +1043,15 @@ mod dialog {
             Item::Hint(
                 "Lets the KeePassXC-Browser extension use the open database. See Menu > Browser integration.",
             ),
+            Item::Heading("Updates"),
+            update_item(way(), now.update_check),
+            Item::Hint(match way() {
+                Way::Own => {
+                    "Asks the KeePassZero website. Nothing about you or your databases is sent, and nothing is installed without asking you."
+                }
+                Way::ByHand => "Menu > Check for updates opens the download page.",
+                Way::Store => "",
+            }),
             Item::Note(note.into()),
         ]
     }
@@ -1024,6 +1092,9 @@ mod dialog {
         next.set_remember_recent(answers.check(RECENT));
         next.browser_support = !crate::edition::packaged() && answers.check(BROWSER);
         next.windows_hello = answers.check(HELLO);
+        if way() == Way::Own {
+            next.update_check = answers.check(UPDATES);
+        }
         next.set_at_start(if now.can_reopen() && answers.choice(AT_START) == 1 {
             AtStart::Reopen
         } else {

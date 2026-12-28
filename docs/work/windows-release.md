@@ -1,7 +1,7 @@
 # Windows release (D22)
 
 Goal: ship the Windows client with 1.0 through the Microsoft Store (MSIX, signed by the
-Store) and as portable executables with `SHA256SUMS` on GitHub Releases.
+Store) and as a setup program and portable executables with `SHA256SUMS` on GitHub Releases.
 
 Done when: a Store submission passed certification, and a GitHub release holds both
 executables and `SHA256SUMS`. Every step below needs the owner's word; no agent registers
@@ -9,7 +9,7 @@ accounts, submits, tags or publishes.
 
 How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
 `tools/windows/package.ps1` makes `dist/` (portable exe and the `keepasszero-proxy-<version>-<arch>.exe`
-beside it, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
+beside it, `keepasszero-setup-<version>-<arch>.exe`, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
 all of them) and `dist/store/` (MSIX per architecture, optional bundle; each MSIX also carries
 `LICENSE.md` and `THIRD-PARTY-NOTICES.md` beside `KeePassZero.exe`). The `windows-package.yml` workflow does the same
 on `v*` tags and manual runs. Its artifact includes only matching packages, executables,
@@ -67,12 +67,17 @@ notices and checksums from `dist/`.
 - [ ] Tag `v<version>` on the release commit (the owner pushes the tag).
 - [ ] Wait for the `Windows package` workflow; download `keepasszero-windows-dist`.
 - [ ] Check the hashes with `Get-FileHash` against `SHA256SUMS`.
-- [ ] Create the release; attach only `keepasszero-windows-<version>-{x64,arm64}.exe`,
+- [ ] Create the release; attach only `keepasszero-setup-<version>-{x64,arm64}.exe`,
+      `keepasszero-windows-<version>-{x64,arm64}.exe`,
       `keepasszero-proxy-<version>-{x64,arm64}.exe`, `LICENSE.md`, `THIRD-PARTY-NOTICES.md` and
       `SHA256SUMS` (the plain exe stays a single-file download; the two notice files are
       separate assets, listed in `SHA256SUMS`). Do not attach the MSIX files (Store only).
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,
-      Store link, that the app never checks for updates (D1), and which edition to choose.
+      Store link, how each edition is updated (D46), and which edition to choose.
+- [ ] **Then** offer it to installed copies ([how](../WINDOWS.md#updates)): sign `update.txt` with the owner's key from the files that were
+      published, and put it on the `gh-pages` branch beside the pages. Name the release and the newest test version if both are to be offered. Fetch it from the live
+      site and check it with `kpz-release show`. Last, let an installed older version update itself. Taking the file back withdraws
+      the offer.
 - [ ] Download page: `site/download.html` fills in the version and links from the
       release by itself (refresh the independent Pages branch after publication); check
       the page afterwards. Its text mirrors

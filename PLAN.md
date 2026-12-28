@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-27_210450_1798401890
+Updated: 2026-12-28_123255_1798457575
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -35,7 +35,6 @@ and the [privacy](docs/work/done/release-privacy.md) of all later changes, the t
 trials with the Mac OneDrive client. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especially
 [locked and closed sessions](docs/WINDOWS-MANUAL-TESTS.md#locked-closed-and-conflict-copies)
 with two independent clients and actual OneDrive-generated conflicts.
-Mac 1.0 remains separate.
 
 **Android preview.** The [app](docs/ANDROID.md) opens, edits, saves, fills logins and keeps
 passkeys. OneDrive is built in (D35) and works with a real account. Dropbox (D36) is
@@ -60,6 +59,9 @@ the App Store privacy answers.
 hardware before the next beta: the [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#settings-recent-files-and-several-windows) for two displays, menus, icons and the table, and the
 Linux app on a real desktop, above all locking when minimized.
 
+**Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
+([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
+
 The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
 
 **Questions for the owner:**
@@ -73,9 +75,7 @@ The website and the store texts have no pictures of the apps yet; the stores nee
 0c. **Android:** the final app ID (the betas keep the preview one) and whether to publish on Google Play,
    which needs a developer account. A verified publisher at
    Microsoft, without which work and school accounts cannot sign in to OneDrive.
-1. **Common-password list:** the strength estimate uses a hand-written list of about 700.
-   A larger list from a permissively licensed source (for example SecLists, MIT) would
-   catch more; it needs a download. Wanted?
+1. **Common-password list:** about 700 written by hand. A larger one (for example SecLists, MIT) needs a download. Wanted?
 
 ## Milestones
 

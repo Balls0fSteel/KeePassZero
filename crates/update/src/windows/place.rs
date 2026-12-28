@@ -1,0 +1,75 @@
+//! Whether and how the setup program installed the copy this program belongs to.
+use std::io;
+use std::os::windows::io::AsRawHandle;
+use std::path::Path;
+use std::ptr::null_mut;
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE_FLAG_INHERIT, SetHandleInformation};
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW,
+};
+
+/// The entry of the setup program in Settings > Apps (`packaging/windows/keepasszero.nsi`).
+const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeePassZero";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Installed {
+    ForMe,
+    ForAll,
+}
+
+/// The entry that names the folder of this program: a copy of the folder elsewhere has none.
+pub fn installed() -> Option<Installed> {
+    let me = std::env::current_exe().ok()?;
+    let folder = me.parent()?;
+    [
+        (HKEY_CURRENT_USER, Installed::ForMe),
+        (HKEY_LOCAL_MACHINE, Installed::ForAll),
+    ]
+    .into_iter()
+    .find(|(root, _)| location(*root).is_some_and(|l| same_folder(Path::new(&l), folder)))
+    .map(|(_, how)| how)
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn location(root: HKEY) -> Option<String> {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(ENTRY), wide("InstallLocation"));
+    let mut buffer = vec![0u16; 32768];
+    let mut bytes = (buffer.len() * 2) as u32;
+    // SAFETY: names that end in a NUL, and a buffer whose size in bytes is given. The function
+    // ends the text with a NUL and sets the size to what it wrote.
+    let code = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    if code != ERROR_SUCCESS {
+        return None;
+    }
+    let text = buffer.split(|unit| *unit == 0).next()?;
+    String::from_utf16(text).ok().filter(|t| !t.is_empty())
+}
+
+/// Let a program that is started next keep this file open, too.
+pub fn let_inherit(file: &std::fs::File) -> io::Result<()> {
+    // SAFETY: an open handle of this process.
+    let done =
+        unsafe { SetHandleInformation(file.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+    if done == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}

@@ -47,7 +47,8 @@ State and next steps: [PLAN.md](PLAN.md).
 4. **No secrets in logs, errors, panics, test output or crash reports.** That covers
    passwords, keys, field values, entry titles, user names, URLs and file paths of databases.
 5. **No network (D1).** Nothing in 1.0 opens a connection, except the Android app's `:cloud`
-   module and the iPhone app's `KPZCloud` package to the cloud service the user signed in to (D35, D39). Any other feature that needs one is
+   module and the iPhone app's `KPZCloud` package to the cloud service the user signed in to (D35, D39), and the
+   separate updater of the installed Windows app, `crates/update`, off until the user agrees (D46). Any other feature that needs one is
    opt-in, off by default, and needs a decision entry first.
 6. **Dependencies (D17):** few, permissive licences only, justified in the commit that adds
    them, listed in `THIRD-PARTY-NOTICES.md` (created with the first dependency).
@@ -69,8 +70,8 @@ State and next steps: [PLAN.md](PLAN.md).
   `fuzz/README.md`). Nightly and `cargo-fuzz` are installed on the development Mac.
 - Layout: `crates/kdbx` (container, crypto wiring, lossless XML tree, session-key
   sealing), `crates/core` (model and services; data files in `crates/core/data`),
-  `crates/store` (safe save), `crates/ffi` (UniFFI surface; with `kpz-browser`'s Windows pipe module (D24), the only
-  `unsafe`), `crates/cli` (`kpz`), `apple/Packages/KPZCore` (Swift package),
+  `crates/store` (safe save), `crates/ffi` (UniFFI surface; with `kpz-browser`'s Windows pipe module (D24) and `kpz-update`'s Windows
+  modules (D46), the only `unsafe`), `crates/update` (the Windows updater and `kpz-release`, which signs its list), `crates/cli` (`kpz`), `apple/Packages/KPZCore` (Swift package),
   `tests/fixtures` (corpus + `MANIFEST.md`); the fixture table the tests use is
   `crates/kdbx/tests/common/mod.rs`, shared by `crates/core/tests`.
 - Gotcha: KDBX 3.1 has no header check before the KDF, so a damaged rounds field costs
@@ -98,6 +99,8 @@ State and next steps: [PLAN.md](PLAN.md).
 - Windows preview: [docs/WINDOWS.md](docs/WINDOWS.md). The optional
   `windows-ui` feature builds `keepasszero-windows` inside the FFI package.
   Its Win32 calls stay in the binary. Native control tests need a logged-in desktop.
+  `tools/windows/package.ps1` makes the portable files, the setup programs (needs NSIS 3) and the MSIX;
+  `tools/windows/test-setup.ps1` tests install, update and uninstall on a real Windows.
 - Details and the rules for fixtures: [docs/TESTING.md](docs/TESTING.md).
 
 ## Privacy before commits and pushes

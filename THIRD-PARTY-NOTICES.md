@@ -30,7 +30,7 @@ copyright, and the last section holds the full licence texts.
 | `quick-xml` | MIT | Reading (and in M2 writing) the XML document | Streaming, keeps full control over order and text |
 | `base64` | MIT OR Apache-2.0 | Base64 in XML and key files | De-facto standard |
 | `getrandom` | MIT OR Apache-2.0 | OS random generator for seeds, IVs, stream keys, salts, UUIDs (`kpz-kdbx`, `kpz-store`) | The standard thin wrapper over the OS source, already in the RustCrypto tree |
-| `windows-sys` | MIT OR Apache-2.0 | Windows FFI and desktop client | Microsoft bindings to crash policy, file replacement, native controls, clipboard, session notifications and the proxy's named pipe (with its `windows-link` helper). Windows client and proxy only. |
+| `windows-sys` | MIT OR Apache-2.0 | Windows FFI and desktop client | Microsoft bindings to crash policy, file replacement, native controls, clipboard, session notifications and the proxy's named pipe, and to WinHTTP for the updater (with its `windows-link` helper). Windows client, proxy and updater only. |
 | `sha1` | MIT OR Apache-2.0 | HMAC-SHA-1 for one-time codes (RFC 4226/6238 default) | RustCrypto |
 | `psl` | MIT OR Apache-2.0 (code); the embedded public-suffix list is MPL-2.0, unmodified (D19) | Registrable domains for URL matching | Compiles the list into code, no runtime parsing, no network |
 | `uniffi` (and its `uniffi_*` crates) | MPL-2.0, unmodified (D19) | Swift bindings for `kpz-ffi` (D7) | The binding generator D7 chose; proc-macros, no IDL file |
@@ -70,6 +70,8 @@ build edges) for each shipped artifact and target:
 - **Windows client**: `kpz-ffi --features windows-ui --bin keepasszero-windows`, for
   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
 - **Proxy**: `keepasszero-proxy` (package `kpz-browser`), for the same Mac and Windows targets.
+- **Updater**: `keepasszero-updater` (package `kpz-update`), for the Windows targets, installed by the setup program. Its crates are those of
+  `p256`, `sha2` and `base64` in the first table and the two of the Windows client and proxy; it has none of its own (2026-12-28).
 
 The two architectures of each platform have the same crates except for CPU-feature helpers
 (`cpufeatures`, `curve25519-dalek-derive`), which appear only where the target needs them. The
@@ -191,7 +193,7 @@ https://github.com/mozilla/uniffi-rs at the version shown.
 | `uniffi_core` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
 | `uniffi_pipeline` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
 
-### Linked in: Windows client, Proxy (Windows)
+### Linked in: Windows client, Proxy (Windows), Updater
 
 | Crate | Version | Licence (as declared) | Copyright lines in its licence file |
 |---|---|---|---|
@@ -389,6 +391,23 @@ releaseRuntimeClasspath` prints all of them.
 
 Tests only, never in the app: JUnit 4 (EPL-1.0), AndroidX Test and UI Automator, and
 `com.vaadin.external.google:android-json` (all Apache-2.0).
+
+### Windows setup program
+
+The setup programs and the uninstaller are made with NSIS 3.13 (https://nsis.sourceforge.io) and contain its
+stub, its `System`, `nsDialogs` and `UserInfo` plug-ins and its zlib compression module, all under the zlib/libpng licence.
+The LZMA and bzip2 modules, which have other licences, are not used. Copyright (C) 1999-2026 Contributors.
+
+> This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held
+> liable for any damages arising from the use of this software.
+>
+> Permission is granted to anyone to use this software for any purpose, including commercial applications, and to
+> alter it and redistribute it freely, subject to the following restrictions:
+>
+> 1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If
+>    you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
+> 2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+> 3. This notice may not be removed or altered from any source distribution.
 
 ## Data
 
