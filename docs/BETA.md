@@ -27,7 +27,9 @@ a cloud provider has finished uploading your changes.
   before it looks, downloads or installs. The portable app never looks.
 - **Windows:** one program for all databases, which can stay beside the clock and start with Windows (both off at first).
   Several entries can be moved, tagged, deleted and restored at once.
-- **A new look for Windows, Linux and the terminal app,** with a table, icons to choose and groups that close and take dragged entries.
+- **A new look for Windows and Linux,** with a table, icons to choose and groups that close and take dragged entries.
+- **Linux** now locks when its window is minimized. You can turn this off in the preferences. On GNOME and KDE with Wayland it has no effect.
+- **Terminal app:** a new look, sorting, tags, recent files, settings and the mouse.
 - **Browsers:** one-time codes and generated passwords work with the KeePassXC-Browser extension now. It goes on by itself after an unlock.
 - **Android:** an unfinished edit survives when the system ends the app.
 - **iPhone:** Settings shows the licences.
@@ -44,7 +46,9 @@ Beta 5 also fixes errors that could cost data. Use it on **every** device that o
 - On Windows, a save that had to wait for another program could overwrite what that program had just saved.
 - Two devices that each deleted something before their first sync could never merge again.
 - On the Mac, changes to a file that was read-only when it was opened were kept, but never offered again.
-- The iPhone app could crash after an attachment was saved, and the Android app when it filled a login on Android 9.
+- An export from Enpass was imported wrongly: a login could be missing and a password could become the name of a field. Beta 5 refuses these files. If you imported one, compare the entries with Enpass.
+- Android: the keyboard could learn from what you typed in the filling pages, and files you had never unlocked were offered for filling.
+- The iPhone app could crash when you came back to it while the window for saving an attachment was open. The Android app could crash when it filled a login from a locked database on Android 9 and possibly 10.
 
 If a password seems to have gone back to an old one, or a field is empty, look in the history of the entry first.
 

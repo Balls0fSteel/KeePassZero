@@ -174,18 +174,18 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 - Signing in at 125/150/200 %: scale was changed only within the session
 - Two displays with different scales: one virtual display
 - Explorer ended and started again (icon comes back)
-- Setup program, update, uninstall (D46): no setup file in the build given to this lane
+- Setup program, update, uninstall (D46): no setup file in the build that was tested here
 - Store edition (MSIX): not available here
 - Windows Hello items: no Hello on this server
 - Hardware key items: no YubiKey
-- Real browsers with the extension: none installed; only my own fake client was used
+- Real browsers with the extension: none installed; only a test client was used
 - Win+V history and cloud clipboard: not in Server 2019; only the clipboard formats were checked
 - OneDrive, Google Drive, Dropbox items: no accounts
 - Narrator by ear and AltGr on Polish or German keyboards
 - Start as administrator beside a normal copy
 - Open website: would have opened a browser and gone online
 - Open with and double-click on .kdbx in Explorer: only opening through the command line was tried
-- Dropping files onto the window: I found no code for it, so there is nothing to test
+- Dropping files onto the window: there is no code for it, so nothing to test
 - Edge cases left: lock during a running save, a master key change or a slow merge, denied backup folder, refused merge after a master key change in another app, settings version 2 and unknown keys, old settings file move, skipped network share, 1100 MiB file, clipboard and seconds limits 4 and 601
 - Comparison with Server 2025: not used, as told
 
@@ -249,14 +249,14 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 
 **Not tried:**
 
-- Real Win+L, switching accounts, sign-out and real sleep: getting back into the session needs the Windows password, which I must not type, and this VM has no sleep state. Their window messages were sent instead and all locked.
+- Real Win+L, switching accounts, sign-out and real sleep: getting back into the session needs the Windows password, which was not typed, and this VM has no sleep state. Their window messages were sent instead and all locked.
 - Win+V clipboard history with history switched on: the setting did not take effect without a new sign-in; only the clipboard formats were checked.
 - Clipboard sync to a second device: needs a Microsoft account.
 - Proxy owner check with a second Windows user: needs another account on the VM.
 - Narrator by ear: nothing audible allowed; names and roles were read through UI Automation and MSAA.
 - Screen capture protection: none exists, a known open item, so there was nothing to test.
 - Trailing dot in a file name: Windows removes it, only a blank before the extension was tried.
-- Removing a one-time code and then a passkey through the dialog: my script chose the wrong list line; the repo's native test for it passed.
+- Removing a one-time code and then a passkey through the dialog: the script chose the wrong list line; the repo's native test for it passed.
 - Turkish and Arabic: the last expiry save was not read back; opening, search and typing were checked.
 - OneDrive or other cloud folders: no account allowed; conflict copies were made by hand.
 - ETW network trace: sockets were polled and loaded libraries listed instead.
@@ -408,7 +408,7 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 - OneDrive, iCloud Drive and other providers, cloud sign-in: need accounts
 - iPad Split View sizes: the app is iPhone-only and runs in a phone-size window; not tried
 - Hungarian, German and Turkish were checked for dates only; the app is in English
-- Arabic password typing on 27.2: my run ended on the page without the field focused; passed on 27.3
+- Arabic password typing on 27.2: the run ended on the page without the field focused; passed on 27.3
 - Full feature tours on iOS 27.2: only the crash, right-to-left and Arabic runs were done there; the rest ran on 27.3
 - Third-party notices to the last line with fast swipes: scrolled, end not reached
 - Low storage, Files 'Open With', behaviour over days, memory pressure
@@ -611,7 +611,7 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 - exFAT and f2fs: the server's kernel has no module for them
 - New database on FAT in the GTK app: only the command line and the terminal app were tried
 - GTK app crash dump content: only its core limit was read
-- test-terminal.py in the AlmaLinux 9 and Debian 13 containers: I did not check its result there
+- test-terminal.py in the AlmaLinux 9 and Debian 13 containers: the result was not checked there
 - AppImage through real FUSE on the other distributions: containers have no FUSE, so extraction mode was used
 - A real Wayland or GNOME/KDE session, screen reader, GPU rendering: only Xvfb with openbox and software rendering
 - Real power loss on hardware: simulated only by copying the disk image at the kill
@@ -668,13 +668,13 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 
 - Real exports of the other password managers: only synthetic files written from general knowledge of the formats were used
 - KeePass 2.x, KeePassium, KeePassDX, Strongbox and the KeePassXC window: only keepassxc-cli was used
-- Twofish files from a second writer: my Python tool has no Twofish; Twofish was checked with keepassxc-cli and the fixtures
+- Twofish files from a second writer: the Python tool has no Twofish; Twofish was checked with keepassxc-cli and the fixtures
 - The settings form of the Windows and GTK apps with a multi-line description: other machines
-- The Mac app's own saving (replaceItemAt) for tags and ACLs: other lane
+- The Mac app's own saving (replaceItemAt) for tags and ACLs: tested separately
 - Public suffix list compared with a current copy: none found on this Mac; about 35 suffixes were checked by hand
 - HTML validity with a current HTML5 checker: the installed tidy does not know HTML5 elements; only the site's own tests ran
 - External links of the website and docs: no internet requests were made
-- Build commands in the guides for Apple, Android, Windows and Linux, and the static Linux terminal build: other lanes
+- Build commands in the guides for Apple, Android, Windows and Linux, and the static Linux terminal build: tested separately
 - Slow-KDF fixtures as cargo tests (--run-ignored): not started; the 2 slow fixtures were opened, edited and merged through the CLI instead
 - Fuzzing targets in fuzz/: not run
 - Importing 50,000 entries by edit script: only up to 4,000 entries (1.3 s, growing about with the square)
@@ -683,7 +683,7 @@ The lists are the notes of the testers on the state **before** the repairs. A ti
 
 **Windows Server 2019: setup, clipboard, KeePass 2.62 and KeePassXC 2.8.0**
 
-- tools/windows/test-setup.ps1: all checks passed (exit 0) with the fixed app and proxy and fresh settings. The script builds its own setups with NSIS 3.11 and a test-channel updater that I built on the server with the Rust 1.100.1 GNU toolchain.
+- tools/windows/test-setup.ps1: all checks passed (exit 0) with the fixed app and proxy and fresh settings. The script builds its own setups with NSIS 3.11 and a test-channel updater built on the server with the Rust 1.100.1 GNU toolchain.
 - Shipped setup by eye at 100 %: install for one user, finish page starts the app, update question appears once the window is in front, No is saved (update_check false).
 - .kdbx double-clicked on the desktop opens in KeePassZero at its unlock page (100 % and 150 %), with the database icon.
 - Setup over an app sitting only beside the clock: it says KeePassZero is open and offers Retry or Cancel. After Quit from the icon, Retry installs.

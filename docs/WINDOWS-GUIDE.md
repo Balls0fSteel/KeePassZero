@@ -36,7 +36,8 @@ you or your databases is sent.
 
 When there is a new version, KeePassZero asks before it downloads it and again before it installs it. All its windows then close: databases are
 locked, and an open form is kept as a draft that **Recover…** offers. After a few seconds KeePassZero starts again and says that it was updated. If it was installed for
-all users, Windows asks for an administrator. Only setup files with the project's own signature are accepted, wherever they come from.
+all users, Windows asks for an administrator. The app installs only a setup file that is named in a list signed by the project. A setup file you
+download yourself is not checked this way: compare it with `SHA256SUMS`.
 
 **Check a download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
 download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
@@ -291,13 +292,14 @@ Hello** deletes it for that database. It is also deleted when you change the mas
 switch Hello off in Settings. It is not used for databases opened from Recover. Each
 edition (portable or Store) has its own Hello setup.
 
-## Browser support (portable edition only)
+## Browser support (not in the Store edition)
 
 Browser support lets the KeePassXC-Browser extension fill and save logins from the
 unlocked database. It is off until you turn on **Browser support** in Settings, and the
 Store edition does not have it.
 
-1. Keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder as the client.
+1. Portable app only: keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
+   installed it.
 2. Turn on Browser support in Menu > **Settings…**.
 3. Choose Menu > **Browser integration…** and then **Install** beside your browser (Google Chrome, Chromium,
    Microsoft Edge, Brave, Vivaldi or Firefox). It replaces KeePassXC's registration for that browser, and asks first if
@@ -350,7 +352,7 @@ Menu > **Settings…** (Ctrl+,) applies to every open window at once:
 - **Remember recent database files**. Turning it off clears the list.
 - **Keep running beside the clock when the window is closed**, and **Start with Windows** (not in the
   Store edition). The second needs the first and turns it on.
-- **Browser support** (portable edition).
+- **Browser support** (not in the Store edition).
 - **Unlock with Windows Hello after a password unlock**.
 - **At start**: show the recent files, or reopen the databases that were open (each one locked).
   It needs **Remember recent database files**.

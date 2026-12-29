@@ -12,6 +12,7 @@ copyright, and the last section holds the full licence texts.
 
 | Crate | Licence | Used for | Why this one |
 |---|---|---|---|
+| `rustix` | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Safe saving (Mac, Linux) | Renaming without replacing, extended attributes and access lists; already in the tree |
 | `rpassword` | Apache-2.0 | CLI | Password prompt without echo |
 | `crossterm` | MIT | Linux terminal | Terminal modes, keyboard events and bracketed paste |
 | `signal-hook` | MIT OR Apache-2.0 | Linux terminal | Signal flags for cleanup and suspension |
