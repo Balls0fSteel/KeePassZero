@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-29_095021_1798534221 1.0 Beta 5 prepared
+
+- Version 1.0.0-beta.5 for all crates and both Android apps, and build 13 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new
+  and why every device should get the update. Nothing is published; [state and steps](docs/work/beta-5.md).
+- **All four earlier betas** for Windows leave copied passwords on the clipboard, not only Beta 4: their code reads the number of the clipboard at the same place.
+- The website source names Beta 5. This is the first release with the setup program, so also the first that can be offered as an update later.
+
 ## 2026-12-29_074106_1798526466 Everything that had never been tried, on every platform
 
 Not in a release yet. Nine testers worked through the open checklists and beyond on virtual machines, simulators, emulators and rented servers (deleted afterwards), with synthetic databases.

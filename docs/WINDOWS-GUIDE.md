@@ -7,7 +7,7 @@ of a database and keep an independent backup of the real one. Developers: see
 
 ## Three ways to get it
 
-The [1.0 betas](BETA.md) up to Beta 4 have only the portable app; the setup program comes with the next one. The Microsoft
+The setup program is new in [1.0 Beta 5](BETA.md); earlier betas have only the portable app. The Microsoft
 Store column describes the planned edition for the stable release.
 
 | | Setup program (GitHub) | Portable (GitHub) | Microsoft Store |

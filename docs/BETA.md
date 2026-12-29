@@ -1,6 +1,6 @@
-# KeePassZero 1.0 Beta 4
+# KeePassZero 1.0 Beta 5
 
-[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4)
+[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.5)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -8,10 +8,9 @@ a cloud provider has finished uploading your changes.
 
 ## Choose a platform
 
-- **Windows** — Download the unsigned portable app for x64 (Intel or AMD)
-  or ARM64. For browser integration only, put the matching proxy next to the
-  executable and keep both filenames unchanged. See the [Windows guide](WINDOWS-GUIDE.md).
-  Beta 4 has no update checker. Return to GitHub for new versions.
+- **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs KeePassZero with browser support and,
+  if you allow it, looks for new versions. Without installing, use the portable app; for browser integration put the matching
+  proxy next to it and keep both filenames unchanged. All are unsigned. See the [Windows guide](WINDOWS-GUIDE.md).
 - **Android** — Download one of two APK files for Android 9 or later. `keepasszero-android` can sign in to OneDrive,
   Dropbox and Google Drive. `keepasszero-android-offline` has no internet permission and opens files on the
   phone. Android asks before it installs an app from a browser. Both are previews with an app ID of their own: the
@@ -22,31 +21,32 @@ a cloud provider has finished uploading your changes.
   have separate version numbers. Independent Apple distribution continues
   through TestFlight. The GitHub release includes Apple source only.
 
-## New in Beta 4
+## New in Beta 5
 
-- **A new look in every app**, with fewer steps to find, copy and edit an entry. Windows changed most: it has a dark
-  look, a start page, an unlock page and one **…** menu.
-- **Password health, import, export and favorites.** The apps list reused, weak and expired passwords and read exports of
-  browsers and other password managers. An export as CSV is **not encrypted**: delete it after use.
-- **Linux** has caught up with the other apps: new databases, groups, attachments, history, browser integration and YubiKeys.
-- **An unfinished edit survives a lock** on the Mac and Android. It waits encrypted and is offered after the unlock.
-- **Browsers:** no question when no login matches, and **Allow until locked** beside Allow once.
-- **Passkeys:** a new passkey goes into the login of that account, not into a second entry.
-- **iPhone:** new databases, groups and database settings. A copied password outlives leaving the app until its time is up.
-  From iOS 26.2 AutoFill also saves new logins.
+- **Windows has a setup program,** for you alone or for everyone on the PC. The installed app can look for new versions; it asks
+  before it looks, downloads or installs. The portable app never looks.
+- **Windows:** one program for all databases, which can stay beside the clock and start with Windows (both off at first).
+  Several entries can be moved, tagged, deleted and restored at once.
+- **A new look for Windows, Linux and the terminal app,** with a table, icons to choose and groups that close and take dragged entries.
+- **Browsers:** one-time codes and generated passwords work with the KeePassXC-Browser extension now. It goes on by itself after an unlock.
+- **Android:** an unfinished edit survives when the system ends the app.
+- **iPhone:** Settings shows the licences.
 
 ## Please update from an earlier beta
 
-Beta 4 fixes errors that could cost data. Use it on **every** device that opens the same database.
+**Windows: earlier betas never clear a copied password from the clipboard.** It stays after the time is up, after a lock and
+after closing the app, until something else is copied. Beta 5 clears it.
 
-- Another device could take back an Undo, or delete an entry again that had been restored.
-- On Windows, a save could take back what another device had changed in the same entry, and a YubiKey swapped between two saves
-  could become the only one that opens the database.
-- A control character in pasted text made every later save fail.
-- When a change of the master key could not be saved, the app did not say that the file still had the old key.
-- On Windows, the button **Unlock with Windows Hello** did nothing.
+Beta 5 also fixes errors that could cost data. Use it on **every** device that opens the same database.
 
-Earlier passwords of an entry are in its history. If a password seems to have gone back to an old one, look there first.
+- Editing an entry dropped a password that was part of its web address (`https://name:password@site`).
+- On Windows, editing a custom field called "password" or the like could empty it, and Ctrl+L did nothing during a save.
+- On Windows, a save that had to wait for another program could overwrite what that program had just saved.
+- Two devices that each deleted something before their first sync could never merge again.
+- On the Mac, changes to a file that was read-only when it was opened were kept, but never offered again.
+- The iPhone app could crash after an attachment was saved, and the Android app when it filled a login on Android 9.
+
+If a password seems to have gone back to an old one, or a field is empty, look in the history of the entry first.
 
 Beta 1 also wrote databases with the AES-KDF key derivation in a form that KeePassium refuses. No data is lost.
 Open and save such a file once to repair it. Databases with Argon2, the default for new ones, are not affected.
@@ -57,7 +57,7 @@ Download SHA256SUMS from the same release. In PowerShell, run the following
 in the download folder, substituting the exact filename you downloaded.
 
 ```powershell
-Get-FileHash .\keepasszero-windows-1.0.0-beta.4-x64.exe -Algorithm SHA256
+Get-FileHash .\keepasszero-setup-1.0.0-beta.5-x64.exe -Algorithm SHA256
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. Repeat for

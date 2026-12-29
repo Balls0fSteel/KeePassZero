@@ -2,15 +2,15 @@
 
 A free, native password manager for KeePass databases.
 
-## 1.0 Beta 4
+## 1.0 Beta 5
 
-[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.4) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.5) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real
 > data in bug reports.
 
-Windows has portable x64 and ARM64 downloads (from the next beta on also a setup program with updates), and Android has two apps: one with cloud sign-in and one that
+Windows has a setup program with updates and portable downloads, each for x64 and ARM64, and Android has two apps: one with cloud sign-in and one that
 cannot use the internet at all. Linux is available to build
 from source. Mac and iPhone builds remain invitation-only through TestFlight.
 The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.
