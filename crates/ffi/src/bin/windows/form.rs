@@ -235,6 +235,9 @@ fn wipe(dialog: HWND, items: &[Item]) {
 fn show_error(dialog: HWND, message: &str) {
     // SAFETY: the error line belongs to this dialog.
     unsafe { SetWindowTextW(control(dialog, ERROR_ID), wide(message).as_ptr()) };
+    if !message.is_empty() {
+        scroll(dialog, i32::MAX);
+    }
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
@@ -693,6 +696,13 @@ fn pictures(dialog: HWND, items: &[Item]) {
         // SAFETY: a control of this dialog; the subclass removes itself with it.
         unsafe { SetWindowSubclass(c, Some(followed), 7, 0) };
     }
+    for id in [IDOK, IDCANCEL] {
+        let button = control(dialog, id as u16);
+        if !button.is_null() {
+            // SAFETY: as above.
+            unsafe { SetWindowSubclass(button, Some(followed), 7, 0) };
+        }
+    }
     let eye = control(dialog, EYE_ID);
     if !eye.is_null() {
         theme::style_button(eye, theme::Kind::Sign, Some(theme::EYE), true);
@@ -797,7 +807,12 @@ fn scroll(dialog: HWND, to: i32) {
                 std::ptr::null_mut(),
                 SW_SCROLLCHILDREN,
             );
-            InvalidateRect(dialog, std::ptr::null(), 1);
+            RedrawWindow(
+                dialog,
+                std::ptr::null(),
+                null_mut(),
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME,
+            );
         }
     }
 }
@@ -1042,7 +1057,8 @@ fn place_box(dialog: HWND, i: usize, c: HWND, mut frame: RECT) {
     let holds = !eye.is_null() && beside(c, GW_HWNDNEXT) == eye;
     theme::place_edit(c, &frame, 0, if holds { px(34) } else { 0 });
     if holds {
-        let side = px(30);
+        // Inside the frame, which is thicker with the focus.
+        let side = px(26);
         put(
             eye,
             frame.right - side - px(3),

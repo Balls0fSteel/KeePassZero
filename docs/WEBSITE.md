@@ -51,6 +51,9 @@ open -g _site/index.html
 
 ## Website-only publication
 
+`site/` describes the next release. The setup program text in `site/download.html` goes out
+only with the first release that has a setup program.
+
 The beta site has its own branch history. Never merge application source into it.
 The workflow checks the site without deploying. For an approved release,
 save the public releases API response outside the tracked tree, verify the tag

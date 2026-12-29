@@ -1,6 +1,7 @@
 //! The M3 commands: search, one-time codes, generator and strength estimate.
 
-use std::io::{BufRead, Write};
+use std::collections::HashMap;
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -136,8 +137,12 @@ fn search(vault: &Vault, query: &str, protected: bool) -> ExitCode {
         include_protected: protected,
         ..SearchOptions::default()
     };
+    let mut items = HashMap::new();
+    for item in vault.entries(false) {
+        items.entry(item.entry.id()).or_insert(item);
+    }
     for id in vault.search(query, &options) {
-        let Some(item) = vault.entries(false).into_iter().find(|i| i.entry.id() == id) else {
+        let Some(item) = items.get(&id) else {
             continue;
         };
         let title = item.entry.plain("Title").unwrap_or("");
@@ -218,12 +223,14 @@ fn generate_password(args: &Args) -> ExitCode {
 /// Reads one line from stdin; prints `bits`, `rating` and `weaknesses`, never the password.
 fn strength() -> ExitCode {
     let mut line = Zeroizing::new(String::with_capacity(1024));
-    match std::io::stdin().lock().read_line(&mut line) {
-        Ok(0) | Err(_) => {
-            eprintln!("kpz: no password on stdin");
-            return ExitCode::from(5);
-        }
-        Ok(_) => {}
+    let read = if std::io::stdin().is_terminal() {
+        crate::prompt_password("Password: ").map(|pw| *line = pw).is_ok()
+    } else {
+        std::io::stdin().lock().read_line(&mut line).is_ok_and(|n| n > 0)
+    };
+    if !read {
+        eprintln!("kpz: no password on stdin");
+        return ExitCode::from(5);
     }
     let pw = line.strip_suffix('\n').unwrap_or(&line);
     let pw = pw.strip_suffix('\r').unwrap_or(pw);

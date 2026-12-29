@@ -494,7 +494,7 @@ and while browsing. Recognized examples include `Vault-DESKTOP-123.kdbx`,
 outside these patterns. File names alone cannot prove how a copy was made.
 
 For a custom computer name, a numbered duplicate or an unexpected suffix,
-open the primary and use **Merge copy…** to select the other KDBX. Check
+open the primary and use **Merge a copy…** to select the other KDBX. Check
 the status and inspect the resulting entries. Keep the original copy until
 you have independently verified the result. The app never moves or deletes
 a conflict file. Unchanged copies can stay in place.
@@ -689,10 +689,8 @@ untracked `packaging\windows\store-identity.local.json`
 (`{"Name": "...", "Publisher": "CN=...", "PublisherDisplayName": "..."}`). Never commit
 them. Without them the package carries `Placeholder` values and cannot be submitted.
 
-**Testing an MSIX on a machine.** The package is unsigned. Either install it unsigned
-where the PowerShell on that Windows build supports it
-(`(Get-Command Add-AppxPackage).Parameters.ContainsKey('AllowUnsigned')`; then
-`Add-AppxPackage -Path <msix> -AllowUnsigned`, which may need Developer Mode), or sign a
+**Testing an MSIX on a machine.** The package is unsigned, and `Add-AppxPackage -AllowUnsigned`
+does not take it: Windows refuses unsigned packages that start a program of their own. Sign a
 copy with a throwaway certificate. Create the certificate locally, never commit it, and
 remove it afterwards. The publisher in the certificate subject must equal the package's
 `Publisher`:
@@ -918,9 +916,9 @@ with the file name on a second line (and the default pairing name is "Browser").
 signed only by catalog count as unverified.
 
 **Idle connections.** A client that sends no complete frame for 60 s before its first
-completed request, or 10 min after one, is disconnected (a watchdog looks every 0.5 s). When
-all 8 slots are taken, a new client replaces the one that has waited longest for its next
-frame; clients busy with a question are not replaced.
+completed request is disconnected (a watchdog looks every 0.5 s); after one it stays. When
+all 8 slots are taken, a new client replaces one that never asked, else the one that has waited
+longest for its next frame; clients busy with a question are not replaced.
 
 **Edits from the browser** (a new login, a pairing) change the open vault outside the edit form.
 They are saved through the normal verified path (`saving::Flush`: encrypt, recovery copy, replace

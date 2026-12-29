@@ -1,5 +1,7 @@
 package app.keepasszero.pages
 
+import app.keepasszero.fill.ui.ownDirection
+import app.keepasszero.fill.ui.leftToRight
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -35,9 +37,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -98,16 +102,20 @@ fun EntryScreen(page: EntryPage) {
     // The page begins with the title; the bar takes over once that has scrolled away.
     val header = with(LocalDensity.current) { 56.dp.roundToPx() }
     val scrolled by remember(page, header) { derivedStateOf { page.scroll.value > header } }
+    // On a phone held sideways a round button would lie over the copy buttons.
+    val isLow = LocalConfiguration.current.screenHeightDp < 480
+    val canEdit = loaded != null && !loaded.entry.inRecycleBin
     PageFrame(
         title, app::back,
         actions = {
+            if (isLow && canEdit) IconAction(R.drawable.ic_edit, stringResource(R.string.edit), onClick = page::edit)
             if (loaded != null && !loaded.entry.inRecycleBin) Star(loaded.entry.tags.any(::isFavoriteTag), page::setFavorite)
             IconAction(R.drawable.ic_lock, stringResource(R.string.lock), onClick = app::lock)
             if (loaded != null) EntryMenu(page, loaded)
         },
         bottom = { SaveLine(app) },
         floating = {
-            if (loaded != null && !loaded.entry.inRecycleBin) {
+            if (!isLow && canEdit) {
                 FloatingActionButton(page::edit) { Icon(painterResource(R.drawable.ic_edit), stringResource(R.string.edit)) }
             }
         },
@@ -286,9 +294,13 @@ private fun FieldLine(page: EntryPage, field: FieldInfo) {
         if (value == null) {
             Text(DOTS, Modifier.semantics { contentDescription = hiddenText }, style = MaterialTheme.typography.bodyLarge, letterSpacing = 2.sp)
         } else if (field.isConcealed) {
-            Text(passwordText(value), style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
+            Text(passwordText(value), style = MaterialTheme.typography.bodyLarge.leftToRight(), fontFamily = FontFamily.Monospace)
         } else {
-            Text(if (app != null) remember(app) { appName(context, app) } else value, style = MaterialTheme.typography.bodyLarge)
+            val style = MaterialTheme.typography.bodyLarge
+            Text(
+                if (app != null) remember(app) { appName(context, app) } else value,
+                style = if (field.name == USER_NAME || field.name == URL) style.leftToRight() else style.ownDirection(),
+            )
         }
     }
 }
@@ -312,7 +324,7 @@ private fun CodeLine(page: EntryPage, code: OtpCode, isCounter: Boolean) {
     ) {
         Text(
             grouped(code.code), Modifier.testTag("code"), color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.headlineMedium.leftToRight(), fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -346,7 +358,7 @@ private enum class Doing { MOVE, DELETE }
 @Composable
 private fun EntryMenu(page: EntryPage, loaded: EntryPage.Loaded) {
     var open by remember { mutableStateOf(false) }
-    var doing by remember { mutableStateOf<Doing?>(null) }
+    var doing by rememberSaveable { mutableStateOf<Doing?>(null) }
     val inBin = loaded.entry.inRecycleBin
     Box {
         IconAction(R.drawable.ic_more, stringResource(R.string.more)) { open = true }

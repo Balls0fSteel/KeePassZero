@@ -130,7 +130,15 @@ pub fn remove(root: &str, browser: Browser, manifest_dir: &Path) -> io::Result<b
         }
         Registration::None | Registration::Other(_) => false,
     };
-    if removed {
+    // The Chrome family shares one file: it goes with the last of them.
+    let shared = Browser::ALL.into_iter().any(|other| {
+        other.manifest_file_name() == browser.manifest_file_name()
+            && !matches!(
+                registration(root, other, manifest_dir),
+                Ok(Registration::None | Registration::Other(_))
+            )
+    });
+    if removed && !shared {
         match std::fs::remove_file(browser.manifest_path(manifest_dir)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
@@ -199,10 +207,19 @@ mod tests {
         }
         // Installing again is fine.
         install(&root, Browser::Chrome, proxy, &dir).unwrap();
-        for b in Browser::ALL {
+        for (at, b) in Browser::ALL.into_iter().enumerate() {
             assert!(remove(&root, b, &dir).unwrap());
             assert_eq!(registration(&root, b, &dir).unwrap(), Registration::None);
-            assert!(!b.manifest_path(&dir).exists());
+            // The others go on working: the file they share stays for them.
+            let rest = Browser::ALL.get(at + 1..).unwrap();
+            for other in rest {
+                assert_eq!(registration(&root, *other, &dir).unwrap(), Registration::Ours);
+                assert!(other.manifest_path(&dir).exists());
+            }
+            let used = rest
+                .iter()
+                .any(|o| o.manifest_file_name() == b.manifest_file_name());
+            assert_eq!(b.manifest_path(&dir).exists(), used);
             assert!(!remove(&root, b, &dir).unwrap());
         }
         delete_tree(&root);

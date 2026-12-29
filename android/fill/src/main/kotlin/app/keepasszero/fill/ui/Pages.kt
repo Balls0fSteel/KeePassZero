@@ -122,7 +122,7 @@ internal fun Busy(text: String, modifier: Modifier = Modifier) {
 internal fun Fact(label: String, value: String) {
     Column(Modifier.semantics(mergeDescendants = true) {}) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyLarge)
+        Text(value, style = MaterialTheme.typography.bodyLarge.ownDirection())
     }
 }
 

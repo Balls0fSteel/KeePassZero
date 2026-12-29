@@ -56,6 +56,10 @@ crypto_box = { version = "0.9", default-features = false, features = ["alloc", "
 # JSON for the browser protocol messages (M8)
 serde_json = "1"
 
+# Safe saving on Unix: rename without replacing, extended attributes, access lists and the
+# user id, which the standard library does not have, in a safe wrapper (already in the tree through crossterm)
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process"] }
+
 # Randomness for seeds, IVs, keys and UUIDs (OS generator)
 getrandom = "0.4"
 

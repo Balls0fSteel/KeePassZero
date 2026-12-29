@@ -42,6 +42,19 @@ final class FakeFileAccess: DatabaseFileAccess {
         isReadOnlyGrant(url) ? .readOnlyGrant : FileWriteAccess.of(url)
     }
 
+    /// Paths whose file gives no read-write bookmark (no write permission).
+    private let readOnlyFiles = Mutex<Set<String>>([])
+    func refuseReadWriteBookmark(_ url: URL) { readOnlyFiles.withLock { _ = $0.insert(url.path) } }
+
+    /// How often the file at a path was deleted and made again: older bookmarks lead nowhere.
+    private let remade = Mutex<[String: Int]>([:])
+    func breakBookmarks(of url: URL) { remade.withLock { $0[url.path, default: 0] += 1 } }
+    private func parts(_ bookmark: Data) -> (path: String, made: Int) {
+        let parts = String(decoding: bookmark, as: UTF8.self).components(separatedBy: "#")
+        return (parts[0], parts.count > 1 ? Int(parts[1]) ?? 0 : 0)
+    }
+    func storedPath(_ bookmark: Data) -> String? { parts(bookmark).path }
+
     /// Every read waits this long first (to catch an unlock in flight).
     func setDelay(_ delay: Duration?) { state.withLock { $0.delay = delay } }
 
@@ -55,8 +68,12 @@ final class FakeFileAccess: DatabaseFileAccess {
     }
 
     func makeBookmark(for url: URL, readWrite: Bool) -> Data? {
-        if readWrite { readOnlyGrants.withLock { _ = $0.remove(url.path) } }
-        return Data(url.path.utf8)
+        if readWrite {
+            if readOnlyFiles.withLock({ $0.contains(url.path) }) { return nil }
+            readOnlyGrants.withLock { _ = $0.remove(url.path) }
+        }
+        let made = remade.withLock { $0[url.path] ?? 0 }
+        return Data((made == 0 ? url.path : "\(url.path)#\(made)").utf8)
     }
 
     /// The shared bookmark is the path too (plain), as the AutoFill fakes read it.
@@ -65,7 +82,9 @@ final class FakeFileAccess: DatabaseFileAccess {
     }
 
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark {
-        ResolvedBookmark(url: URL(filePath: String(decoding: bookmark, as: UTF8.self)), isStale: false)
+        let (path, made) = parts(bookmark)
+        guard made == remade.withLock({ $0[path] ?? 0 }) else { throw PlatformError.bookmarkFailed }
+        return ResolvedBookmark(url: URL(filePath: path), isStale: false)
     }
 
     /// Counted as a read; the identity comes from the real reader.

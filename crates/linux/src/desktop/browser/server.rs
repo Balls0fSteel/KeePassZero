@@ -6,8 +6,13 @@
 //!   socket decides which process listens, so a socket found while holding it is stale.
 //! - **Peer check:** same user (`SO_PEERCRED`), and the program must be the installed proxy.
 //!   The second check is a speed bump against other programs of the same user, not a boundary.
+//! - **Locked:** the connection stays and hears that the database is not opened. Nothing but
+//!   that state leaves the app; every browser is told when it changes (D47).
+//! - **Several processes:** one that waits for the socket with an open database holds
+//!   [`waiting`], and an owner with nothing open gives the socket up for it.
 //! - **Limits (as on the Mac and Windows):** 8 browsers, one open question per connection,
-//!   4 overall, 1 MiB frames, two minutes without an answer is a refusal.
+//!   4 overall, 1 MiB frames, two minutes without an answer is a refusal. One browser more
+//!   drops the one that has been silent longest, never one with a request.
 //!
 //! Nothing here logs; no event carries a user name, title or path.
 use super::rules::{self, Found, Gate};
@@ -27,11 +32,15 @@ use std::time::{Duration, Instant};
 const MAX_CLIENTS: usize = 8;
 const MAX_QUESTIONS: usize = 4;
 const LIMIT: Duration = Duration::from_secs(120);
-/// How long a browser may be silent, before its first request and after it.
-const IDLE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(600));
+/// How long a browser may be silent before its first request. After it there is no limit: the
+/// extension does not come back by itself, so a browser left alone would need its Reload.
+const IDLE: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(200);
 /// How soon a waiting question notices a lock.
 const POLL: Duration = Duration::from_millis(50);
+/// How long one write may take: a reply, and what every browser is told.
+const REPLY_LIMIT: Duration = Duration::from_secs(10);
+const TELL_LIMIT: Duration = Duration::from_secs(1);
 pub const UNKNOWN: &str = "Unknown process";
 pub const UNVERIFIED: &str = "Unverified program";
 
@@ -67,7 +76,10 @@ pub struct Question {
 pub const UNTIL_LOCKED: &str = "until locked";
 
 pub enum Event {
-    Bind(Sender<Binding>),
+    /// Which database answers? `None`: none is unlocked. Dropped: its window is busy.
+    Bind(Sender<Option<Binding>>),
+    /// The user clicked the extension while none was unlocked.
+    Unlock,
     Question(Question),
     /// The browser asked to lock this database.
     Lock(Arc<Gate>),
@@ -89,11 +101,17 @@ struct Client {
     /// Asked two questions at once.
     dropped: AtomicBool,
     asking: AtomicBool,
+    /// Held for a whole frame: a reply and an announcement come from two threads.
+    writing: Mutex<()>,
+    /// Has not heard yet that a database opened or that all are locked.
+    untold: AtomicBool,
 }
 
 #[derive(Default)]
 struct Shared {
     stopped: AtomicBool,
+    /// Whether a database is open; what the browsers are told.
+    open: AtomicBool,
     questions: AtomicUsize,
     clients: Mutex<Vec<Arc<Client>>>,
 }
@@ -109,9 +127,27 @@ pub struct Server {
     _owner: File,
 }
 
+/// The mark of a process that has an open database and waits for the socket at `path`. It
+/// lasts as long as the file is held.
+pub fn wait_for_turn(path: &Path) -> Option<File> {
+    let file = turn(path)?;
+    file.try_lock_shared().is_ok().then_some(file)
+}
+
+/// Whether another process holds that mark.
+pub fn waiting(path: &Path) -> bool {
+    turn(path).is_some_and(|f| matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)))
+}
+
+fn turn(path: &Path) -> Option<File> {
+    let mut how = File::options();
+    how.write(true).create(true).truncate(false).mode(0o600);
+    how.open(path.with_extension("turn")).ok()
+}
+
 impl Server {
-    /// Listen at `path`. Only the program at `proxy` may connect.
-    pub fn start(path: &Path, proxy: PathBuf, post: Post) -> Result<Self, Refused> {
+    /// Listen at `path`. Only the program at `proxy` may connect. `open`: a database is.
+    pub fn start(path: &Path, proxy: PathBuf, open: bool, post: Post) -> Result<Self, Refused> {
         let fail = |_| Refused::Failed;
         let folder = path.parent().ok_or(Refused::Failed)?;
         fs::DirBuilder::new()
@@ -143,7 +179,10 @@ impl Server {
         }
         let listener = UnixListener::bind(path).map_err(fail)?;
         let server = Self {
-            shared: Arc::default(),
+            shared: Arc::new(Shared {
+                open: AtomicBool::new(open),
+                ..Shared::default()
+            }),
             path: path.into(),
             _owner: owner,
         };
@@ -153,16 +192,23 @@ impl Server {
         std::thread::Builder::new()
             .name("kpz-browser".into())
             .spawn(move || {
+                let mut told = open;
                 while !shared.stopped.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => admit(&shared, stream, &proxy, &post),
                         Err(_) => std::thread::sleep(TICK),
                     }
                     shared.sweep();
+                    shared.tell(&mut told);
                 }
             })
             .map_err(fail)?;
         Ok(server)
+    }
+
+    /// Whether a database is open now. The browsers are told when it changes.
+    pub fn set_open(&self, open: bool) {
+        self.shared.open.store(open, Ordering::SeqCst);
     }
 }
 
@@ -177,15 +223,40 @@ impl Drop for Server {
 }
 
 impl Shared {
-    /// Disconnect silent browsers.
+    /// Tell the browsers when a database opened, or when none is open any more. `told`: what
+    /// was so at the last look.
+    fn tell(&self, told: &mut bool) {
+        let now = self.open.load(Ordering::SeqCst);
+        let changed = std::mem::replace(told, now) != now;
+        let clients = lock(&self.clients).clone();
+        for client in clients.iter().filter(|c| c.served.load(Ordering::SeqCst)) {
+            if changed {
+                client.untold.store(true, Ordering::SeqCst);
+            }
+            if !client.untold.load(Ordering::SeqCst) {
+                continue;
+            }
+            // Never wait for a reply that its browser does not read: the next look tries again.
+            let Ok(_whole) = client.writing.try_lock() else {
+                continue;
+            };
+            client.untold.store(false, Ordering::SeqCst);
+            let mut stream = &client.stream;
+            let sent = stream.set_write_timeout(Some(TELL_LIMIT)).is_ok()
+                && framing::write_message(&mut stream, kpz_browser::state_message(now)).is_ok()
+                && stream.set_write_timeout(Some(REPLY_LIMIT)).is_ok();
+            if !sent {
+                // Perhaps half a frame: nothing may follow it.
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    /// Disconnect what connected and never asked anything.
     fn sweep(&self) {
         for client in lock(&self.clients).iter() {
-            let limit = if client.served.load(Ordering::SeqCst) {
-                IDLE.1
-            } else {
-                IDLE.0
-            };
-            if lock(&client.idle).is_some_and(|t| t.elapsed() > limit) {
+            if !client.served.load(Ordering::SeqCst) && lock(&client.idle).is_some_and(|t| t.elapsed() > IDLE)
+            {
                 let _ = client.stream.shutdown(Shutdown::Both);
             }
         }
@@ -201,11 +272,22 @@ fn admit(shared: &Arc<Shared>, stream: UnixStream, proxy: &Path, post: &Post) {
         served: AtomicBool::default(),
         dropped: AtomicBool::default(),
         asking: AtomicBool::default(),
+        writing: Mutex::default(),
+        untold: AtomicBool::default(),
     });
     {
         let mut clients = lock(&shared.clients);
-        if clients.len() >= MAX_CLIENTS || shared.stopped.load(Ordering::SeqCst) {
+        if shared.stopped.load(Ordering::SeqCst) {
             return;
+        }
+        if clients.len() >= MAX_CLIENTS {
+            // One that never asked anything first, else the one that has been silent longest.
+            let silent = clients.iter().enumerate().filter_map(|(at, c)| {
+                let since = (*lock(&c.idle))?;
+                Some(((c.served.load(Ordering::SeqCst), since), at))
+            });
+            let Some((_, at)) = silent.min() else { return };
+            let _ = clients.swap_remove(at).stream.shutdown(Shutdown::Both);
         }
         clients.push(client.clone());
     }
@@ -228,7 +310,7 @@ fn peer(stream: &UnixStream, proxy: &Path) -> Option<i32> {
     let peer = socket.credentials().ok()?;
     // Wrapping the shared socket made it non-blocking.
     stream.set_nonblocking(false).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(10))).ok()?;
+    stream.set_write_timeout(Some(REPLY_LIMIT)).ok()?;
     gio::Credentials::new().is_same_user(&peer).ok()?;
     let pid = peer.unix_pid().ok()?;
     let program = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
@@ -274,13 +356,15 @@ fn wait<T>(answer: &Receiver<T>, limit: Duration, stop: impl Fn() -> bool) -> Op
 
 fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid: i32, post: Post) {
     let stopped = || shared.stopped.load(Ordering::SeqCst);
-    // The database that is open now, and the host that asks its window. No answer: all are saving
-    // or locking. (Once none is unlocked, nobody listens any more.)
+    // The database that is open now, and the host that asks its window. No answer: it is saving
+    // or locking.
     let find = || {
         let (tx, rx) = mpsc::channel();
         post(Event::Bind(tx));
-        let Some(Binding { vault, gate }) = wait(&rx, Duration::from_secs(10), stopped) else {
-            return Found::Busy;
+        let Binding { vault, gate } = match wait(&rx, Duration::from_secs(10), stopped) {
+            Some(Some(binding)) => binding,
+            Some(None) => return Found::Locked,
+            None => return Found::Busy,
         };
         let host = Arc::new(Host {
             shared: shared.clone(),
@@ -291,8 +375,8 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
         });
         Found::Open { vault, gate, host }
     };
-    // Nothing to do for a click: one was unlocked a moment ago.
-    let Some(mut session) = rules::Client::new(|| {}) else {
+    let clicked = post.clone();
+    let Some(mut session) = rules::Client::new(move || clicked(Event::Unlock)) else {
         return;
     };
     loop {
@@ -303,10 +387,14 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
         let Some(reply) = session.answer(request, &find, &stopped) else {
             return;
         };
-        if stopped()
-            || client.dropped.load(Ordering::SeqCst)
-            || framing::write_message(&mut stream, &reply).is_err()
-        {
+        if stopped() || client.dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        let sent = {
+            let _whole = lock(&client.writing);
+            framing::write_message(&mut stream, &reply)
+        };
+        if sent.is_err() {
             return;
         }
         client.served.store(true, Ordering::SeqCst);
@@ -378,9 +466,11 @@ impl BrowserHost for Host {
     fn save_needed(&self) {}
 
     fn lock_requested(&self) {
+        // At once: a request behind this one must not be served before the window locks.
+        self.gate.pause();
         (self.post)(Event::Lock(self.gate.clone()));
     }
 
-    /// Nothing listens while no database is open, and this one was open a moment ago.
+    /// The database was locked a moment ago and its window knows.
     fn unlock_requested(&self) {}
 }

@@ -93,6 +93,7 @@ struct RecentDatabasesList: View {
                 .accessibilityAddTraits(.isHeader)
             // The window scrolls: no list of its own height inside it.
             VStack(spacing: 0) {
+                let folders = items.foldersOfRepeatedNames
                 ForEach(items) { item in
                     if item.id != items.first?.id { Divider().padding(.leading, 38) }
                     Button {
@@ -103,9 +104,14 @@ struct RecentDatabasesList: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18)
                                 .accessibilityHidden(true)
-                            Text(verbatim: item.displayName)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(verbatim: item.displayName)
+                                if let folder = folders[item.id] {
+                                    Text(verbatim: folder).font(.callout).foregroundStyle(.secondary)
+                                }
+                            }
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                             Spacer(minLength: 12)
                             Text(item.lastOpened, format: .relative(presentation: .named))
                                 .font(.callout)

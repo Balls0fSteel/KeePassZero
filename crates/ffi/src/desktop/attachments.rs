@@ -88,7 +88,7 @@ pub fn size_text(bytes: u64) -> String {
 }
 
 pub fn confirm_remove() -> &'static str {
-    "Remove this attachment from the entry? The change is saved at once. The previous version stays in the entry history and in Recover."
+    "Remove this attachment from the entry? The change is saved at once. The previous version stays in Recover, and in the entry history if it fits the size limit there."
 }
 
 /// A suggested file name for Save as: the attachment name with path

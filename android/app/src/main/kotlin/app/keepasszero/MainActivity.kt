@@ -38,6 +38,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 30) {
             window.decorView.importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
         }
+        // After a restart no page is the one that asked.
+        savedInstanceState?.getString(FILE_WINDOW)?.let {
+            if (model.fileWindow == null) model.fileWindow = FileWindow(FileWindow.Kind.valueOf(it), null)
+        }
         model.begin(withFile = savedInstanceState == null && receive(intent))
         setContent { Root(model) }
     }
@@ -54,7 +58,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) model.wasAway = true
+        if (!isChangingConfigurations) model.left()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        model.fileWindow?.let { outState.putString(FILE_WINDOW, it.kind.name) }
+    }
+
+    /**
+     * The file window can answer a page that is gone: the app was ended behind it, or locked.
+     * Nothing would hear the answer, so it is dealt with here.
+     */
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val asked = model.fileWindow
+        model.fileWindow = null
+        if (asked != null && asked.page !in model.pages) {
+            data?.data?.takeIf { resultCode == RESULT_OK }?.let { model.unheard(asked.kind, it, applicationContext) }
+        } else {
+            @Suppress("DEPRECATION")
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun onUserInteraction() {
@@ -82,5 +107,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         return false
+    }
+
+    private companion object {
+        const val FILE_WINDOW = "fileWindow"
     }
 }

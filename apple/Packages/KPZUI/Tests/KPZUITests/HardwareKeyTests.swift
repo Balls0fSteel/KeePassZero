@@ -708,7 +708,8 @@ private func openPlain(_ k: KeyApp) async throws -> (DatabaseSession, URL) {
         do { _ = try second.respond(challenge: challenge) } catch HardwareKeyError.Cancelled { return true } catch {}
         return false
     }
-    try await Task.sleep(for: .milliseconds(100))
+    let waits = await waitFor { @MainActor in gate.isAwaited ? true : nil }
+    #expect(waits == true)
     // The second one has not reached the key: only one exchange was started.
     #expect(key.asked == 1)
     #expect(gate.isBusy)

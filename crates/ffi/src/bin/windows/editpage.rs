@@ -65,6 +65,8 @@ impl Window {
         }
         y = card(y, title_h);
 
+        /// The height of the eye: inside the frame of the password, focus or not.
+        const EYE: i32 = 28;
         // The sign-in: user name, password and website.
         let mut at_y = y + pad;
         for i in [1, 3, 2] {
@@ -76,10 +78,10 @@ impl Window {
                 p.push(field(*control, left, at_y, width - 124, row, 34));
                 p.push(at(
                     self.form_eye,
-                    left + width - 124 - 34,
-                    at_y + (row - SIGN) / 2,
+                    left + width - 124 - SIGN - 2,
+                    at_y + (row - EYE) / 2,
                     SIGN,
-                    SIGN,
+                    EYE,
                 ));
                 p.push(at(self.generate, left + width - 112, at_y, 112, row));
                 p.push(at(self.strength, left, at_y + row + 2, width - 124, 26));

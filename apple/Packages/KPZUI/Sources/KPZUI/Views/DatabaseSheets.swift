@@ -22,11 +22,17 @@ public struct DatabaseSettingsView: View {
         VStack(spacing: 0) {
             Form {
                 Section(L("General")) {
-                    TextField(text: $model.name) { Text(L("Name")) }
-                    TextField(text: $model.descriptionText, axis: .vertical) { Text(L("Description")) }
-                        .lineLimit(2...4)
-                    TextField(text: $model.defaultUserName) { Text(L("Default user name")) }
-                        .help(Text(L("Filled in for new entries.")))
+                    CaptionedField(L("Name")) {
+                        TextField(text: $model.name) { Text(L("Name")) }
+                    }
+                    CaptionedField(L("Description")) {
+                        TextField(text: $model.descriptionText, axis: .vertical) { Text(L("Description")) }
+                            .lineLimit(2...4)
+                    }
+                    CaptionedField(L("Default user name")) {
+                        TextField(text: $model.defaultUserName) { Text(L("Default user name")) }
+                            .help(Text(L("Filled in for new entries.")))
+                    }
                 }
                 Section(L("Recycle Bin and History")) {
                     Toggle(isOn: $model.recycleBinEnabled) { Text(L("Move deleted items to the recycle bin")) }
@@ -90,7 +96,8 @@ public struct DatabaseSettingsView: View {
                 } footer: {
                     Text(L("The cipher encrypts the file; ChaCha20 and AES-256 are both strong, Twofish is for older apps. The key derivation makes each password guess slow: more memory and iterations slow attackers down, and unlocking too. Argon2id is recommended; AES-KDF is for apps that know nothing newer."))
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        // A footer is grey by itself; `.secondary` would halve it again.
+                        .foregroundStyle(Color.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -134,6 +141,8 @@ public struct DatabaseSettingsView: View {
         #if os(macOS)
             .frame(minWidth: 460, idealWidth: 500, minHeight: 560)
         #endif
+        // Else the label goes to the buttons.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L("Database Settings")))
     }
 
@@ -274,7 +283,8 @@ public struct ChangeMasterKeyView: View {
                 } footer: {
                     Text(L("From the next save on, only the new password and key file open this database, also on other devices. Backups keep the old key."))
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        // A footer is grey by itself; `.secondary` would halve it again.
+                        .foregroundStyle(Color.secondary)
                 }
                 #if os(macOS)  // The iPhone app has no way to a hardware key.
                 Section {
@@ -321,7 +331,7 @@ public struct ChangeMasterKeyView: View {
                     retry: { Task { if await model.retry() { dismiss() } } })
             } else {
                 SheetButtons(
-                    confirmTitle: L("Change Master Key"),
+                    confirmTitle: Self.confirmTitle,
                     canConfirm: model.isComplete && !model.isApplying, isBusy: model.isApplying,
                     cancel: {
                         model.close()
@@ -341,7 +351,18 @@ public struct ChangeMasterKeyView: View {
         #if os(macOS)
             .frame(minWidth: 440, minHeight: 440)
         #endif
+        // Else the label goes to the buttons.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L("Change Master Key")))
+    }
+
+    /// Short on the phone, where it stands beside the title.
+    private static var confirmTitle: LocalizedStringResource {
+        #if os(macOS)
+            L("Change Master Key")
+        #else
+            L("Change")
+        #endif
     }
 
     private var hardwareKeyFooter: LocalizedStringResource {
@@ -434,7 +455,8 @@ public struct NewDatabaseView: View {
                 } footer: {
                     Text(L("A YubiKey slot set up for challenge-response (HMAC-SHA1). With it on, a password is optional. Keep a backup key: if you lose the key, the database cannot be opened by anyone, including you."))
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        // A footer is grey by itself; `.secondary` would halve it again.
+                        .foregroundStyle(Color.secondary)
                 }
             }
             .formStyle(.grouped)
@@ -460,6 +482,8 @@ public struct NewDatabaseView: View {
         .masterKeyQuestion($question, go: choose)
         .onDisappear { model.close() }
         .frame(minWidth: 440, minHeight: 520)
+        // Else the label goes to the buttons.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(Text(L("New Database")))
     }
 
@@ -499,15 +523,24 @@ private struct NotSavedNotice: View {
                     .accessibilityHidden(true)
             }
             SaveFailureBanner.text(failure).font(.callout).foregroundStyle(.secondary)
-            HStack {
-                if isBusy { ProgressView().controlSize(.small) }
-                Spacer()
-                Button(L("Close"), action: close).keyboardShortcut(.cancelAction)
-                Button(L("Try Again"), action: retry).keyboardShortcut(.defaultAction).disabled(isBusy)
-            }
+            #if os(macOS)
+                HStack {
+                    if isBusy { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button(L("Close"), action: close).keyboardShortcut(.cancelAction)
+                    Button(L("Try Again"), action: retry).keyboardShortcut(.defaultAction).disabled(isBusy)
+                }
+            #endif
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding()
+        #if os(iOS)
+            .toolbar {
+                SheetToolbar(
+                    cancelTitle: L("Close"), confirmTitle: L("Try Again"), canConfirm: !isBusy,
+                    isBusy: isBusy, cancel: close, confirm: retry)
+            }
+        #endif
     }
 }
 
@@ -581,7 +614,34 @@ extension MasterKeyQuestion {
     }
 }
 
-/// Cancel and a default button, with a spinner while busy.
+#if os(iOS)
+    /// The buttons of a sheet in the bar of its navigation stack: at the bottom of a sheet the
+    /// window controls of an iPad cover them.
+    struct SheetToolbar: ToolbarContent {
+        var cancelTitle: LocalizedStringResource = L("Cancel")
+        let confirmTitle: LocalizedStringResource
+        let canConfirm: Bool
+        var isBusy = false
+        let cancel: () -> Void
+        let confirm: () -> Void
+
+        var body: some ToolbarContent {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(action: cancel) { Text(cancelTitle) }.keyboardShortcut(.cancelAction)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                if isBusy {
+                    ProgressView().accessibilityLabel(Text(L("Working…")))
+                } else {
+                    Button(action: confirm) { Text(confirmTitle) }.disabled(!canConfirm)
+                }
+            }
+        }
+    }
+#endif
+
+/// Cancel and a default button, with a spinner while busy: below the form on the Mac, in the
+/// bar of the sheet's navigation stack on the phone.
 struct SheetButtons: View {
     let confirmTitle: LocalizedStringResource
     let canConfirm: Bool
@@ -589,21 +649,31 @@ struct SheetButtons: View {
     let cancel: () -> Void
     let confirm: () -> Void
 
-    var body: some View {
-        HStack {
-            if isBusy {
-                ProgressView().controlSize(.small)
-                    .accessibilityLabel(Text(L("Working…")))
+    #if os(iOS)
+        var body: some View {
+            Color.clear.frame(height: 0).toolbar {
+                SheetToolbar(
+                    confirmTitle: confirmTitle, canConfirm: canConfirm, isBusy: isBusy,
+                    cancel: cancel, confirm: confirm)
             }
-            Spacer()
-            Button(L("Cancel"), action: cancel)
-                .keyboardShortcut(.cancelAction)
-            Button(action: confirm) { Text(confirmTitle) }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!canConfirm)
         }
-        .padding()
-    }
+    #else
+        var body: some View {
+            HStack {
+                if isBusy {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel(Text(L("Working…")))
+                }
+                Spacer()
+                Button(L("Cancel"), action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                Button(action: confirm) { Text(confirmTitle) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canConfirm)
+            }
+            .padding()
+        }
+    #endif
 }
 
 #if os(macOS)

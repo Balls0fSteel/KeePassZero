@@ -207,7 +207,8 @@ struct PhoneRoot: View {
                 .listRowBackground(Color.clear)
             } else {
                 Section("Recent Databases") {
-                    ForEach(recents) { recentRow($0) }
+                    let folders = recents.foldersOfRepeatedNames
+                    ForEach(recents) { recentRow($0, folder: folders[$0.id]) }
                 }
             }
             Section {
@@ -231,8 +232,7 @@ struct PhoneRoot: View {
                 }
             }
             if phone.indexFailed {
-                Text("AutoFill could not update its database list. Reopen KeePassZero after unlocking your phone.")
-                    .foregroundStyle(.orange)
+                WarningLabel(Text("AutoFill could not update its database list. Reopen KeePassZero after unlocking your phone."))
             }
             if !autoFillIsOn {
                 Section {
@@ -257,7 +257,7 @@ struct PhoneRoot: View {
         }
     }
 
-    private func recentRow(_ recent: RecentDatabase) -> some View {
+    private func recentRow(_ recent: RecentDatabase, folder: String?) -> some View {
         let service = PhoneCloud.service(of: recent)
         let opened = recent.lastOpened.formatted(.relative(presentation: .named))
         return Button {
@@ -265,7 +265,7 @@ struct PhoneRoot: View {
             requestOffer()
         } label: {
             HomeRow(
-                recent.displayName, detail: service.map { "\($0.name) · \(opened)" } ?? opened,
+                recent.displayName, detail: (service?.name ?? folder).map { "\($0) · \(opened)" } ?? opened,
                 symbol: service == nil ? "lock.fill" : "cloud.fill")
         }
         .swipeActions {
@@ -321,15 +321,9 @@ struct PhoneGenerator: View {
 
     var body: some View {
         NavigationStack {
-            GeneratorView(model: model)
-                .safeAreaInset(edge: .bottom) {
-                    Text("A copied password stays on the clipboard for the time set in Settings. Save it in an entry as well, so you do not lose it.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .padding(.horizontal, 20)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(.bar)
-                }
+            GeneratorView(
+                model: model,
+                note: Text("A copied password stays on the clipboard for the time set in Settings. Save it in an entry as well, so you do not lose it."))
                 .navigationTitle("Password Generator")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done", action: done) }

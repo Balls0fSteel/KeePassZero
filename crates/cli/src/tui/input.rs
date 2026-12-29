@@ -143,6 +143,15 @@ pub(super) struct Form {
     tags: Vec<String>,
 }
 
+/// The web addresses in `stored` can hold a password.
+impl Drop for Form {
+    fn drop(&mut self) {
+        for field in &mut self.stored {
+            field.value.zeroize();
+        }
+    }
+}
+
 fn time(unix: Option<i64>) -> String {
     let text = unix.map(|t| history::time_text(Some(t))).unwrap_or_default();
     text.strip_suffix(" UTC").unwrap_or(&text).to_owned()
@@ -165,6 +174,21 @@ impl Form {
                 Target::Entry(id) => Some(r.vault.entry(id.clone()).ok()?),
                 _ => None,
             };
+            // Snapshots leave out a password written inside a web address. The form edits the
+            // address as it is stored, so that saving a change to it keeps that password.
+            let entry = entry.map(|mut e| {
+                for field in &mut e.fields {
+                    let url = field.name == "URL" || field.name.starts_with("KP2A_URL");
+                    if url
+                        && field.value.is_some()
+                        && let Ok(value) = r.vault.reveal(e.id.clone(), field.name.clone())
+                        && let Ok(value) = String::from_utf8(value)
+                    {
+                        field.value = Some(value);
+                    }
+                }
+                e
+            });
             for name in FIELDS {
                 let f = entry
                     .as_ref()

@@ -49,6 +49,25 @@ without one.
 **Android and iPhone** now also reach OneDrive, Dropbox and Google Drive directly (D35-D37, D39). The item stays open for the Mac
 and for other providers.
 
+### From the test round of December 2026
+
+Found in the [test round](work/done/test-round-2026-12.md) and left, each for the reason given:
+
+- **Android passkeys always claim that the user was verified,** also when the database was unlocked minutes ago. The honest way asks for the fingerprint, screen lock or
+  master password whenever a site requires it. Owner's decision, because sign-ins would ask more often.
+- **Linux, KDE:** Klipper keeps copied passwords in its history, on disk, whatever the app says to it. The app warns. A cure needs an own way to the clipboard on KDE.
+- **Linux:** locking when minimized does nothing on GNOME and KDE under Wayland; the signal that arrives there also comes when the workspace changes. XScreenSaver (LXQt) is not noticed.
+- **Firefox before version 164 on Linux** with a new profile does not find the app (D41). Debian 13's Firefox ESR is one. The app says so; copying the manifest to `~/.mozilla` helps.
+- **Terminal app:** a pasted master password stays in the memory of the input library after locking. It needs an own reader for the terminal.
+- **History limit:** one earlier version that is larger than the limit pushes out all the others. Dropping the large one first would be kinder.
+- **Two devices, one file:** a message about another version can still come although our edit is safe in the history (an extra copy, nothing lost).
+- **Windows:** the expiry box follows a Thai or Arabic calendar while the rest does not; several files given at the start open only the first; the buttons of tall forms scroll with the form.
+- **Mac:** no warning at quit when changes were only kept, not saved. They are offered after the next unlock.
+- **Android:** a fill suggestion does not show the port, so several services on one host differ only by title; "Pick again" with a moved file opens it as another database.
+- **iPhone:** when an open file was deleted and made again, the message after the lock promises a merge that only opening the file again brings.
+- **Enpass:** its exports are refused now instead of being imported wrongly. An importer is open.
+- **Replaced file:** a different database put at the same path, while the bookmark still works, keeps the Touch ID choice of the old one on the Mac and iPhone.
+
 ### Gap review of 2026-12-28 (read from the code, nothing run)
 
 What people who switch would miss and no list had yet. Order is the suggested one. Done since
@@ -56,7 +75,6 @@ and no longer listed: browser codes and passwords (D47), two recycle bins (D48),
 and several entries at once.
 
 - **YubiKey:** the MIT crate `keepass` has a test database with a public software secret. It can check our challenge convention without a real key.
-- **Browser and a locked database on Linux:** the app does not listen while everything is locked, so a click in the browser cannot bring up the unlock window.
 - **Windows:** window size and place are forgotten; no setting against screen capture, which D12 promises; files cannot be dropped on the window; status
   messages are perhaps not read aloud.
 - **Several entries at once** on the Mac, Linux and the phones: Windows has it, and its rules (`desktop::batch`) are ready for Linux. No app can copy entries to
@@ -100,8 +118,6 @@ and several entries at once.
   an idle lock starts at 10 minutes on the Mac and 5 elsewhere.
 - **References in plain fields** (`{REF:...}` in a user name or address) show as stored on the Mac, iPhone and Android; Copy resolves them.
 - **Terminal app, later:** hardware keys (its saves must then use `commit_or_keep`, as the GTK app does).
-- **Android: an export while the app locks.** If it locks while the system's file window is open, that window may leave an empty
-  file behind. It should be removed, or a message should say that nothing was exported.
 - **Entry templates**, and a large-type view of a password for typing it elsewhere.
 - **Auto-Type** and global hotkeys (needs Accessibility permission; check store rules).
 - **Menu-bar quick search.**

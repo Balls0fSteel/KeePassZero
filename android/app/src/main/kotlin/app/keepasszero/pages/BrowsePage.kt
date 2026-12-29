@@ -24,6 +24,7 @@ import app.keepasszero.ffi.TagInfo
 import app.keepasszero.ffi.UndoState
 import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
+import app.keepasszero.ui.Generator
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.mergeWords
 import app.keepasszero.ui.words
@@ -199,6 +200,8 @@ class BrowsePage(app: AppModel, session: Session, val place: Place) : VaultPage(
     fun run(build: (Vault) -> List<Command>) {
         scope.launch { if (!app.change(build)) app.problem = Words(R.string.change_refused) }
     }
+
+    var generator: Generator? = null
 
     fun revise(redo: Boolean) {
         scope.launch {

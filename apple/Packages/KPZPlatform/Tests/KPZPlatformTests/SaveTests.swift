@@ -502,3 +502,29 @@ func aReplaceWithoutPermissionIsAccessDenied(error: any Error) async throws {
     defer { try? FileManager.default.removeItem(at: url) }
     #expect(throws: PlatformError.readFailed) { try store.availableKeys() }
 }
+
+@Test func aFullDiskIsNamed() async throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("db.kdbx")
+    let original = bytes(1)
+    try original.write(to: file)
+    let snapshot = try await FileReader().read(file)
+    let full: [any Error] = [
+        NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)), CocoaError(.fileWriteOutOfSpace),
+        NSError(domain: NSCocoaErrorDomain, code: 512, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EDQUOT))
+        ]),
+    ]
+    for error in full {
+        #expect(DatabaseFileWriter.isDiskFull(error))
+    }
+    let writer = DatabaseFileWriter(faultInjection: {
+        if $0 == .write { throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOSPC)) }
+    })
+    await #expect(throws: PlatformError.diskFull) {
+        try await writer.save(
+            data: bytes(5), to: file, expected: snapshot.identity, verify: { _ in }, backups: nil)
+    }
+    #expect(try Data(contentsOf: file) == original)
+}

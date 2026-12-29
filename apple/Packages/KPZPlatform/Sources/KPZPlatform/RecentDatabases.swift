@@ -37,6 +37,25 @@ public struct RecentDatabase: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
+extension Collection<RecentDatabase> {
+    /// The folder of each database that shares its name with another one of the list, to tell
+    /// them apart. Nothing where the folder is unknown or has no name a user would know.
+    public var foldersOfRepeatedNames: [UUID: String] {
+        let sameName = Dictionary(grouping: self, by: \.displayName).values.filter { $0.count > 1 }
+        var folders: [UUID: String] = [:]
+        for item in sameName.joined() {
+            guard let path = BookmarkStore.storedPath(item.bookmark) else { continue }
+            let folder = URL(filePath: path).deletingLastPathComponent().lastPathComponent
+            switch folder {
+            case "", "/", "File Provider Storage": continue
+            case "com~apple~CloudDocs": folders[item.id] = "iCloud Drive"
+            default: folders[item.id] = folder
+            }
+        }
+        return folders
+    }
+}
+
 /// The ordered recent list (newest first), persisted in UserDefaults as JSON.
 @MainActor
 @Observable

@@ -15,6 +15,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
+    Graphics::Gdi::{DT_EDITCONTROL, DT_NOPREFIX, DT_WORDBREAK},
     System::LibraryLoader::GetModuleHandleW,
     UI::{Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
 };
@@ -47,11 +48,30 @@ fn set_text(hwnd: HWND, id: u16, value: &str) {
     }
 }
 
+/// Whether the whole password has room in the dialog.
+fn fits(hwnd: HWND, password: &str) -> bool {
+    use super::{
+        draw,
+        theme::{self, Face},
+    };
+    let _scale = theme::scoped(hwnd);
+    let text = Zeroizing::new(password.encode_utf16().collect::<Vec<_>>());
+    let mut r = RECT::default();
+    // SAFETY: a query of a control of this dialog.
+    unsafe { GetClientRect(GetDlgItem(hwnd, i32::from(VALUE)), &mut r) };
+    let flags = DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
+    draw::measure(&text, Face::Mono, Some(r.right), flags).cy <= r.bottom
+}
+
 /// Show the password, or dots again.
 fn show(hwnd: HWND, s: &mut State, on: bool) {
     s.shown = on.then(Instant::now);
     set_text(hwnd, VALUE, if on { &s.password } else { DOTS });
     set_text(hwnd, SHOW, if on { "Hide password" } else { "Show password" });
+    if !fits(hwnd, &s.password) {
+        let note = "Only the start is shown. Copy takes the whole password.";
+        set_text(hwnd, NOTE, if on { note } else { "" });
+    }
 }
 
 /// The password on a card, the line about copying under it, then the buttons.

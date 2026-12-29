@@ -32,7 +32,7 @@ internal class FillFields(
         intent.putExtra("user", userName).putExtra("password", password)
             .putExtra("new", newPassword).putExtra("code", oneTimeCode)
         when (target) {
-            is FillTarget.Site -> intent.putExtra("url", target.url)
+            is FillTarget.Site -> intent.putExtra("url", target.url).putExtra("anyPort", target.anyPort)
             is FillTarget.App -> intent.putExtra("app", target.packageName)
             is FillTarget.Claimed -> intent.putExtra("app", target.packageName).putExtra("web", true).putExtra("site", target.site)
         }
@@ -44,7 +44,7 @@ internal class FillFields(
             val app = intent.getStringExtra("app")
             val site = intent.getStringExtra("site")
             val target = when {
-                url != null -> FillTarget.Site(url)
+                url != null -> FillTarget.Site(url, intent.getBooleanExtra("anyPort", false))
                 app == null -> return null
                 intent.getBooleanExtra("web", false) -> FillTarget.Claimed(app, site)
                 else -> FillTarget.App(app)

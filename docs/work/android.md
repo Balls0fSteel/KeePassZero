@@ -96,13 +96,12 @@ Read on 2026-12-22 in the providers' own documentation:
 ## Known gaps
 
 - Not tried yet: a real fingerprint, the passkey exchange with a computer, other cloud
-  apps than OneDrive, TalkBack, Android 9 to 13.
+  apps than OneDrive, TalkBack by ear, Android 10 to 13.
 - **On one Xiaomi phone (HyperOS 4, Android 17)** the switch that turns KeePassZero on for
   passkeys moved when tapped through USB, but the system did not store it. A finger is untested.
 - OneDrive's app offers opening files but not creating them. Make a new database on the phone
   and move it to OneDrive.
 - An app's own login form matches only entries with an `androidapp://` address.
-- Edits typed but not saved are lost when the database locks.
 - An older version put back on purpose at the provider is merged with the newer one again.
 - Android 14 may not say whether KeePassZero is turned on for passkeys (its own check failed
   with a system error on the emulator). Settings says so and the scanner goes ahead.

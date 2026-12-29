@@ -31,6 +31,18 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+/// As the standard macros, which panic when the reader went away (`kpz ls | head`), also
+/// after a save that worked.
+macro_rules! println {
+    ($($arg:tt)*) => { $crate::say(format_args!($($arg)*)) };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), $($arg)*);
+    }};
+}
+
 mod commands;
 mod dates;
 mod script;
@@ -48,6 +60,7 @@ use std::ffi::OsString;
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kpz_hwkey::SoftwareKey;
 use kpz_kdbx::CompositeKey;
@@ -342,6 +355,11 @@ fn parse_inner(raw: impl IntoIterator<Item = OsString>) -> Result<Option<Args>, 
         "create" | "edit" | "passwd" | "settings" | "verify" | "merge" | "report" | "import" | "export" => {}
         _ => return Err("unknown command"),
     }
+    // The Linux terminal build keeps backups without being asked.
+    #[cfg(not(all(feature = "tui", target_os = "linux")))]
+    if args.keep.is_some() && args.backups.is_none() {
+        return Err("--keep needs --backups");
+    }
     if args.no_password && args.password_stdin {
         return Err("--no-password and --password-stdin exclude each other");
     }
@@ -443,6 +461,21 @@ pub(crate) fn read_key(
     }
 }
 
+/// Set for a command that changes a file.
+static SAVED: AtomicBool = AtomicBool::new(false);
+/// Set when standard output could not take a line, for another reason than a closed pipe.
+static OUTPUT_FAILED: AtomicBool = AtomicBool::new(false);
+
+fn say(line: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    if let Err(e) = writeln!(std::io::stdout(), "{line}")
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+        && !OUTPUT_FAILED.swap(true, Ordering::Relaxed)
+    {
+        eprintln!("kpz: cannot write the output");
+    }
+}
+
 fn usage() -> String {
     #[cfg(all(feature = "tui", target_os = "linux"))]
     return format!(
@@ -469,11 +502,25 @@ fn bounded(path: &std::path::Path, limit: u64) -> Result<Vec<u8>, &'static str> 
 }
 
 fn main() -> ExitCode {
+    if !kpz_ffi::harden_process() {
+        return ExitCode::from(5);
+    }
+    #[cfg(target_os = "linux")]
+    if !kpz_ffi::deny_memory_access() {
+        return ExitCode::from(5);
+    }
+    let code = run();
+    // A command that saved says so with its exit code, whatever became of its output.
+    let saved = SAVED.load(Ordering::Relaxed);
+    if OUTPUT_FAILED.load(Ordering::Relaxed) && !saved && code == ExitCode::SUCCESS {
+        return ExitCode::from(5);
+    }
+    code
+}
+
+fn run() -> ExitCode {
     #[cfg(all(feature = "tui", target_os = "linux"))]
     {
-        if !kpz_ffi::harden_process() {
-            return ExitCode::from(5);
-        }
         std::panic::set_hook(Box::new(|_| tui::restore_on_panic()));
         if std::env::args_os().nth(1).is_some_and(|v| v == "tui") {
             return tui::run(std::env::args_os().skip(2));
@@ -498,6 +545,7 @@ fn main() -> ExitCode {
         args.command.as_str(),
         "create" | "edit" | "merge" | "passwd" | "settings" | "verify" | "import"
     ) {
+        SAVED.store(args.command != "verify", Ordering::Relaxed);
         return write::run(&args);
     }
     // Paths are not echoed: a database path is private (AGENTS.md, rule 4).
@@ -563,6 +611,8 @@ mod tests {
         assert!(p("show db.kdbx").is_usage());
         assert!(p("ls db.kdbx extra").is_usage());
         assert!(p("frob db.kdbx").is_usage());
+        #[cfg(not(all(feature = "tui", target_os = "linux")))]
+        assert_eq!(usage("edit db.kdbx --keep 2"), "--keep needs --backups");
         assert!(p("info db.kdbx --no-password --password-stdin --key-file k").is_usage());
     }
 

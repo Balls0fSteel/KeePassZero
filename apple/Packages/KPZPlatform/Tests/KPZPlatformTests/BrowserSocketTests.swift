@@ -242,7 +242,7 @@
         let dir = try shortDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let server = BrowserSocketServer(
-            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 0.2, idleTimeout: 0.2
+            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 0.2
         ) { _ in { $0 } }
         try server.start()
         defer { server.stop() }
@@ -254,14 +254,14 @@
         #expect(Date().timeIntervalSince(started) < 3)
     }
 
-    @Test func anIdleClientIsDroppedAfterTheIdleTimeoutButNotWhileAHandlerWaits() throws {
+    @Test func aClientThatAskedOnceStaysHoweverLongItIsSilent() throws {
         let dir = try shortDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let server = BrowserSocketServer(
-            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 5, idleTimeout: 0.3
+            path: dir.appending(path: "s.sock").path, firstFrameTimeout: 0.3
         ) { _ in
             { request in
-                // A slow answer (a prompt) is longer than the idle timeout and must not count.
+                // A slow answer (a prompt) is longer than the limit and must not count.
                 if request == Data("slow".utf8) { usleep(600_000) }
                 return request
             }
@@ -272,10 +272,10 @@
         defer { close(client) }
         #expect(BrowserSocketServer.writeFrame(client, Data("slow".utf8)))
         #expect(BrowserSocketServer.readFrame(client) == Data("slow".utf8))
-        // Now idle: after the idle timeout the server closes the connection.
-        let started = Date()
-        #expect(BrowserSocketServer.readFrame(client) == nil)
-        #expect(Date().timeIntervalSince(started) < 3)
+        // Now silent for longer than the limit before the first request.
+        usleep(900_000)
+        #expect(BrowserSocketServer.writeFrame(client, Data("again".utf8)))
+        #expect(BrowserSocketServer.readFrame(client) == Data("again".utf8))
     }
 
     @Test func aClientThatDoesNotReadHoldsUpNoAnnouncementForOthers() throws {

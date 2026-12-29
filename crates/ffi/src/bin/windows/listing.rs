@@ -189,7 +189,14 @@ pub fn sort(rows: &mut [EntrySummary], by: Sort, reversed: bool, order: impl Fn(
             if reversed { at } else { at.saturating_neg() }
         }),
         Sort::User | Sort::Website => {
-            let value = |r: &EntrySummary| of(if by == Sort::User { &r.user_name } else { &r.url });
+            let value = |r: &EntrySummary| {
+                if by == Sort::User {
+                    of(&r.user_name)
+                } else {
+                    // By the address as the table shows it.
+                    of(&r.url.as_deref().map(|u| site(u).to_owned()))
+                }
+            };
             if reversed {
                 rows.sort_by_cached_key(|r| std::cmp::Reverse(value(r)));
             } else {
@@ -359,6 +366,16 @@ mod tests {
         assert_eq!(sorted(Sort::User, false), "adbC");
         assert_eq!(sorted(Sort::User, true), "badC");
         assert_eq!(sorted(Sort::Website, false), "abCd");
+        let mut rows = vec![entry("m", "", 0), entry("b", "", 0), entry("d", "", 0)];
+        for (row, url) in rows.iter_mut().zip([
+            "http://media.example:8096",
+            "https://www.backup.example",
+            "postgres://db.example",
+        ]) {
+            row.url = Some(url.into());
+        }
+        sort(&mut rows, Sort::Website, false, |t| t.to_lowercase().into_bytes());
+        assert_eq!(rows.into_iter().map(|r| r.id).collect::<String>(), "bdm");
         assert_eq!(sorted(Sort::Changed, false), "bdaC");
         assert_eq!(sorted(Sort::Changed, true), "Cabd");
         for by in Sort::ALL {

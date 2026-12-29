@@ -90,6 +90,15 @@ pub(super) fn lock_actions(win: &gtk::ApplicationWindow) {
     }
 }
 
+/// GNOME and KDE do not tell a Wayland app that its window was minimized.
+fn minimize_hint(desktop: &str, wayland: bool) -> &'static str {
+    if wayland && desktop.split(':').any(|d| d == "GNOME" || d == "KDE") {
+        "Does not work on this desktop. Use Ctrl+L or the time above."
+    } else {
+        "Not every desktop tells the app."
+    }
+}
+
 pub(super) fn is_text(widget: &gtk::Widget) -> bool {
     widget.is::<gtk::Editable>() || widget.is::<gtk::TextView>()
 }
@@ -105,6 +114,14 @@ fn prefers_dark(value: &glib::Variant) -> Option<bool> {
         2 => Some(false),
         _ => None,
     }
+}
+
+/// Whether the `contrast` value of the portal asks for more (1), wrapped like the others.
+fn higher_contrast(value: &glib::Variant) -> bool {
+    if value.is_type(glib::VariantTy::VARIANT) {
+        return value.as_variant().is_some_and(|v| higher_contrast(&v));
+    }
+    value.get::<u32>() == Some(1)
 }
 
 /// The `accent-color` of the portal, wrapped like the other value.
@@ -511,6 +528,7 @@ impl Desktop {
         const SPACE: &str = "org.freedesktop.appearance";
         const KEY: &str = "color-scheme";
         const ACCENT: &str = "accent-color";
+        const CONTRAST: &str = "contrast";
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let portal = gio::DBusProxy::for_bus_future(
@@ -528,12 +546,16 @@ impl Desktop {
                 portal.call_future("Read", Some(&what), gio::DBusCallFlags::NONE, 2_000)
             };
             let (now, accent) = (read(KEY).await, read(ACCENT).await);
+            let contrast = read(CONTRAST).await;
             let Some(ui) = weak.upgrade() else { return };
             if let Ok(value) = now {
                 ui.system_theme(&value.child_value(0));
             }
             if let Ok(value) = accent {
                 look::set_accent(accent_colour(&value.child_value(0)));
+            }
+            if let Ok(value) = contrast {
+                look::set_contrast(higher_contrast(&value.child_value(0)));
             }
             let changed = Rc::downgrade(&ui);
             portal.connect_local("g-signal", false, move |values| {
@@ -548,6 +570,7 @@ impl Desktop {
                 match args.child_value(1).str()? {
                     KEY => changed.upgrade()?.system_theme(&args.child_value(2)),
                     ACCENT => look::set_accent(accent_colour(&args.child_value(2))),
+                    CONTRAST => look::set_contrast(higher_contrast(&args.child_value(2))),
                     _ => {}
                 }
                 None
@@ -591,7 +614,10 @@ impl Desktop {
                 minimize: switch(
                     &locking,
                     "Lock when the window is minimized",
-                    "Not every desktop tells the app.",
+                    minimize_hint(
+                        &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+                        gtk::prelude::WidgetExt::display(&form).type_().name() == "GdkWaylandDisplay",
+                    ),
                     s.lock_on_minimize,
                 ),
                 clipboard: spin(
@@ -812,6 +838,16 @@ pub(super) mod tests {
         assert_eq!(prefers_dark(&"dark".to_variant()), None);
     }
 
+    #[test]
+    fn contrast_and_the_minimize_hint_follow_the_desktop() {
+        assert!(higher_contrast(&glib::Variant::from_variant(&1u32.to_variant())));
+        assert!(!higher_contrast(&0u32.to_variant()));
+        assert!(minimize_hint("ubuntu:GNOME", true).starts_with("Does not work"));
+        assert!(minimize_hint("KDE", true).starts_with("Does not work"));
+        assert!(minimize_hint("KDE", false).starts_with("Not every"));
+        assert!(minimize_hint("XFCE", true).starts_with("Not every"));
+    }
+
     /// Press keys on the X server of the test, with python3-xlib. `false` without it.
     fn tap(keys: &str) -> bool {
         const PRESS: &str = "\
@@ -897,6 +933,14 @@ d.sync()
         lib()?.filter();
         library::focus_selected(list()?.upcast_ref());
         press("Control_L+Shift_L+z", (1, true, false));
+        // Ctrl+L locks while a question is open, too.
+        until(ready);
+        ui.ask("A question?", "For the test.", "Yes", |_| {});
+        let question = passgen::tests::top(&ui)?;
+        until(|| question.is_active());
+        tap("Control_L+l");
+        until(|| lib().is_err());
+        assert!(!question.is_visible());
         win.close();
         Ok(())
     }

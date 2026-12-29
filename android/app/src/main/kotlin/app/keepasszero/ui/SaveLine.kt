@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.AppModel
+import app.keepasszero.FileWindow
 import app.keepasszero.R
 import app.keepasszero.core.Failure
 import app.keepasszero.core.SaveState
@@ -57,6 +59,8 @@ fun SaveLine(app: AppModel) {
     val pending = state as? SaveState.Pending
     val context = LocalContext.current
     val cloud = app.cloudOf(session.database)
+    // Here, so that it is still there to answer when the bar has changed meanwhile.
+    val chooseAgain = rememberOpenFile(app, FileWindow.Kind.OPEN) { app.chooseAgain(it) }
     if (cloud != null) {
         val signIn by cloud.signIn.collectAsStateWithLifecycle()
         LaunchedEffect(signIn) {
@@ -67,7 +71,7 @@ fun SaveLine(app: AppModel) {
         }
     }
     if (pending != null) {
-        Pending(app, pending.reason, cloud?.let { { app.signIn(context, it) } })
+        Pending(app, pending.reason, cloud?.let { { app.signIn(context, it) } }, chooseAgain.takeIf { cloud == null })
         return
     }
     val provider = session.database.provider.takeIf { !session.database.isOnDevice }
@@ -111,7 +115,7 @@ private fun Label(isSaving: Boolean, text: String) = Surface(
 
 /** Stays until the file has the change, with the way to get there. */
 @Composable
-private fun Pending(app: AppModel, reason: Failure, signIn: (() -> Unit)?) = Surface(
+private fun Pending(app: AppModel, reason: Failure, signIn: (() -> Unit)?, chooseAgain: (() -> Unit)?) = Surface(
     Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
     color = MaterialTheme.colorScheme.errorContainer,
 ) {
@@ -131,12 +135,15 @@ private fun Pending(app: AppModel, reason: Failure, signIn: (() -> Unit)?) = Sur
             if (!isRepair) Text(
                 stringResource(R.string.save_kept), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall,
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 val ink = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current)
                 // Trying again does not help until the file may be changed. The kept copy is there.
                 val database = app.session?.database
                 if (reason == Failure.READ_ONLY && database != null && app.pages.lastOrNull() !is BackupsPage) {
                     TextButton({ app.push(BackupsPage(app, database)) }, colors = ink) { Text(stringResource(R.string.backups)) }
+                }
+                if (chooseAgain != null && (reason == Failure.NO_ACCESS || reason == Failure.FILE_MISSING)) {
+                    TextButton(chooseAgain, colors = ink) { Text(stringResource(R.string.pick_again)) }
                 }
                 when {
                     reason == Failure.UPGRADE_NEEDED -> TextButton({ app.asksUpgrade = true }, colors = ink) { Text(stringResource(R.string.upgrade)) }

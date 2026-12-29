@@ -116,11 +116,12 @@ impl Window {
             }
             // The lists of the window have a thin scroll bar of their own (see `scroll`).
             macro_rules! list {
-                ($id:expr, $draw:expr) => {
+                ($id:expr, $name:expr, $draw:expr) => {
+                    // The name is not drawn: it is for screen readers.
                     child(
                         w!("LISTBOX"),
                         $id,
-                        "",
+                        $name,
                         WS_TABSTOP | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | $draw) as u32,
                     )
                 };
@@ -161,7 +162,7 @@ impl Window {
             let open = button!(OPEN, "Open database…", Primary, None, false);
             let new_db = button!(NEW_DB, "New database…", Normal, None, false);
             let recent_label = label!("Recent", Face::SmallStrong, Tone::Quiet);
-            let recent = list!(RECENT, LBS_OWNERDRAWFIXED);
+            let recent = list!(RECENT, "Recent databases", LBS_OWNERDRAWFIXED);
             let recent_clear = button!(RECENT_CLEAR, "Clear list", Flat, None, false);
             let file = part!(Part::FileName, "", false);
             let folder = part!(Part::Folder, "", false);
@@ -198,7 +199,7 @@ impl Window {
             let hello_forget = button!(HELLO_FORGET, "Forget Windows Hello", Flat, None, false);
             let recover = button!(RECOVER, "Recover…", Flat, Some(theme::HISTORY), false);
             // Browsing: the list on the left, the entries, the details.
-            let groups = list!(GROUP, LBS_OWNERDRAWVARIABLE);
+            let groups = list!(GROUP, "Groups", LBS_OWNERDRAWVARIABLE);
             let new_group = button!(NEW_GROUP, "New group", Flat, Some(theme::ADD), false);
             theme::align_left(new_group.0);
             let group_more = button!(GROUP_MORE, "More for this group", Sign, Some(theme::MORE), false);
@@ -210,7 +211,7 @@ impl Window {
                 button!(COLUMN + i, name, Kind::Column, None, true)
             });
             // Of several, by the list box itself: a screen reader knows its choices and says them.
-            let entries = list!(ENTRY, LBS_OWNERDRAWFIXED | LBS_EXTENDEDSEL);
+            let entries = list!(ENTRY, "Entries", LBS_OWNERDRAWFIXED | LBS_EXTENDEDSEL);
             let tile = part!(Part::Tile, "", true);
             let detail_label = part!(Part::Title, "", true);
             let group_path = part!(Part::Path, "", true);
@@ -225,7 +226,7 @@ impl Window {
                 favorite: button!(FAVORITE, "Add to favorites", Normal, Some(theme::STAR), true),
                 delete: button!(DELETE_ENTRY, "Delete", Normal, Some(theme::DELETE), true),
             };
-            let details = list!(DETAILS, LBS_OWNERDRAWVARIABLE);
+            let details = list!(DETAILS, "Entry details", LBS_OWNERDRAWVARIABLE);
             // The form.
             let title = part!(Part::Heading, "", false);
             let fields = ["Title", "Username", "Website", "New password", "Notes"];
@@ -261,7 +262,7 @@ impl Window {
             widgets::switch(expires_on.0);
             let expires = child(DATETIMEPICK_CLASSW, EXPIRES, "", WS_TABSTOP);
             let cf_label = label!("Custom fields", Face::Body, Tone::Quiet);
-            let cf_list = list!(CF_LIST, LBS_OWNERDRAWFIXED);
+            let cf_list = list!(CF_LIST, "Custom fields", LBS_OWNERDRAWFIXED);
             SetWindowLongPtrW(
                 cf_list.0,
                 GWL_STYLE,
@@ -386,6 +387,8 @@ impl Window {
                 pending_copies: Cell::new(0),
                 eyes: Cell::new(None),
                 turned: Cell::new(None),
+                making: false,
+                focused: null_mut(),
                 done: false,
                 custom: Vec::new(),
                 stored_fields: Vec::new(),

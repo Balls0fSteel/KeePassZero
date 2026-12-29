@@ -115,16 +115,21 @@ public enum PhoneExport {
             self.done = done
         }
 
-        public func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        /// The system may build the picker again after a lock has removed the file, which UIKit
+        /// answers with an exception: then there is nothing to show.
+        public func makeUIViewController(context: Context) -> UIViewController {
+            guard FileManager.default.fileExists(atPath: file.url.path(percentEncoded: false)) else {
+                return UIViewController()
+            }
             let picker = UIDocumentPickerViewController(forExporting: [file.url], asCopy: !file.moves)
             picker.delegate = context.coordinator
             return picker
         }
 
-        public func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+        public func updateUIViewController(_ picker: UIViewController, context: Context) {}
 
         public static func dismantleUIViewController(
-            _ picker: UIDocumentPickerViewController, coordinator: Coordinator
+            _ picker: UIViewController, coordinator: Coordinator
         ) {
             coordinator.finish(nil, tell: false)
         }

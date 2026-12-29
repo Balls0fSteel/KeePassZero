@@ -71,7 +71,11 @@ fn run(program: &str, args: &[&str], stdin: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    // A program may end without reading everything; its output and exit code tell the rest.
+    match child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+        r => r.unwrap(),
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -530,7 +534,15 @@ fn keepassxc_and_we_agree_on_one_time_codes_and_references() {
         ],
         &script,
     );
-    for entry in ["Uri", "Uri512", "TimeOtp", "Legacy"] {
+    // KeePassXC 2.7.6 does not read the TimeOtp fields; 2.7.10 does.
+    let version = text(&Command::new(XC).arg("--version").output().unwrap().stdout);
+    let version: Vec<u32> = version.trim().split('.').filter_map(|n| n.parse().ok()).collect();
+    let old = version.as_slice() < [2, 7, 10].as_slice();
+    if old {
+        eprintln!("skipped: the TimeOtp entry needs keepassxc-cli 2.7.10");
+    }
+    let entries = ["Uri", "Uri512", "Legacy", "TimeOtp"];
+    for entry in entries.into_iter().take(if old { 3 } else { 4 }) {
         // Ask both inside one period; retry once if a period boundary fell in between.
         let mut agreed = false;
         for _ in 0..3 {

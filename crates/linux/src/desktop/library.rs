@@ -78,7 +78,7 @@ pub(super) struct Library {
 fn place_row(name: &str, icon: &str, depth: u32, count: usize) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.set_margin_start(14 * depth.min(5) as i32);
-    row.append(&gtk::Image::from_icon_name(icon));
+    row.append(&look::icon(&[icon]));
     let text = label(name, "body");
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
     text.set_hexpand(true);
@@ -542,7 +542,11 @@ impl Library {
                 .accessible_role(gtk::AccessibleRole::Status)
                 .build(),
             count: label("", "caption"),
-            otp: label("", "otp"),
+            otp: {
+                let code = label("", "otp");
+                look::ltr(&code);
+                code
+            },
             remaining: label("", "caption"),
             left: gtk::ProgressBar::new(),
             copied: RefCell::default(),
@@ -608,6 +612,8 @@ impl Library {
             .vault
             .info()
             .ok()
+            // Its advice is Database settings, which a recovery copy does not offer.
+            .filter(|_| !lib.recovery)
             .and_then(|i| dbsettings::unlock_warning(&i));
         if let Some(text) = lib.reader.notice.map(str::to_owned).or(warning) {
             lib.status.set_text(&text);
@@ -772,6 +778,7 @@ impl Library {
                 .find(|s| !s.is_empty());
             sub.set_text(&line(second.map_or("", |s| s)));
             sub.set_visible(second.is_some());
+            look::ltr(sub);
         }
         set_marks(row, entry);
     }
@@ -1649,6 +1656,9 @@ impl Library {
         value.set_selectable(!secret);
         // Selectable labels take the focus and would select all their text with it.
         value.set_focusable(false);
+        if f.name != "Notes" {
+            look::ltr(&value);
+        }
         stack.append(&value);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.add_css_class("row");
@@ -2560,7 +2570,8 @@ mod tests {
         assert!(!shown() && !show.is_active());
         show.set_active(true);
         act("shortcuts")?;
-        assert!(ui.dialogs.borrow().len() == 1);
+        // The shortcuts, over the question about deleting that nobody answered.
+        assert!(ui.dialogs.borrow().len() == 2);
         let asking = ui.asking.borrow().clone();
         ui.lock();
         assert!(!shown() && ui.dialogs.borrow().is_empty() && asking.is_cancelled());

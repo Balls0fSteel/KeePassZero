@@ -60,26 +60,37 @@ impl Item {
         item
     }
 
-    /// Give the menu the item's look, data and text, and have it measured again.
-    fn put(&self, menu: HMENU, at: u32, new: bool) {
+    /// Insert the item with its look, data and text, in this state.
+    fn put(&self, menu: HMENU, at: u32, state: u32) {
         let mut text = wide(&self.text);
         let line = self.text.is_empty();
         let info = MENUITEMINFOW {
             cbSize: size_of::<MENUITEMINFOW>() as u32,
-            fMask: MIIM_FTYPE | MIIM_DATA | MIIM_STRING | if new { MIIM_ID } else { 0 },
+            fMask: MIIM_FTYPE | MIIM_DATA | MIIM_STRING | MIIM_ID | MIIM_STATE,
             fType: MFT_OWNERDRAW | if line { MFT_SEPARATOR } else { 0 },
+            fState: state & (MFS_GRAYED | MFS_CHECKED),
             wID: self.id as u32,
             dwItemData: std::ptr::from_ref(self) as usize,
             dwTypeData: text.as_mut_ptr(),
             ..Default::default()
         };
         // SAFETY: a menu of this thread; the text is copied, the data outlives the menu.
-        unsafe {
-            if new {
-                InsertMenuItemW(menu, at, 1, &info);
-            } else {
-                SetMenuItemInfoW(menu, at, 1, &info);
-            }
+        unsafe { InsertMenuItemW(menu, at, 1, &info) };
+    }
+
+    /// Put `new` where this item is. Windows measures an item once: only one that is taken out
+    /// and inserted again gets the size of its new text or scale.
+    fn replace(&self, menu: HMENU, new: &Self) {
+        // SAFETY: a query of a menu of this thread.
+        let count = unsafe { GetMenuItemCount(menu) }.max(0) as u32;
+        let place = (0..count).find_map(|at| {
+            let (state, other) = item_at(menu, at)?;
+            std::ptr::eq(other, self).then_some((at, state))
+        });
+        if let Some((at, state)) = place {
+            // SAFETY: an item of a menu of this thread; it has no submenu.
+            unsafe { RemoveMenu(menu, at, MF_BYPOSITION) };
+            new.put(menu, at, state);
         }
     }
 }
@@ -182,9 +193,9 @@ pub unsafe fn measure(item: &mut MEASUREITEMSTRUCT) {
     let apart = if keys.is_empty() { 0 } else { px(APART) };
     let lead = if own.ticks { TICK } else { SIDE };
     let whole = px(lead + SIDE) + width(words) + apart + width(keys);
-    // Windows adds the room of its own tick.
+    // Windows adds the room of its own tick, in the scale of the session and not of the window.
     // SAFETY: a plain query.
-    let added = unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, theme::dpi() as u32) };
+    let added = unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, GetDpiForSystem()) };
     item.itemWidth = (whole - added).max(px(120)) as u32;
     item.itemHeight = px(TALL) as u32;
 }
@@ -336,7 +347,7 @@ impl Menus {
             let ticks = items.iter().any(|(id, _)| *id == VIEW_TABLE);
             for (at, (id, text)) in items.iter().enumerate() {
                 let item = Item::new(*id, text, ticks);
-                item.put(menu, at as u32, true);
+                item.put(menu, at as u32, 0);
                 all.push((menu, item));
             }
             menu
@@ -426,13 +437,7 @@ impl Menus {
     /// Measure the items again: the scale or the fonts changed.
     pub fn remeasure(&self) {
         for (menu, item) in self.items.borrow().iter() {
-            // SAFETY: a query of a menu of this window.
-            let count = unsafe { GetMenuItemCount(*menu) }.max(0) as u32;
-            let at = (0..count)
-                .find(|at| item_at(*menu, *at).is_some_and(|(_, other)| std::ptr::eq(other, item.as_ref())));
-            if let Some(at) = at {
-                item.put(*menu, at, false);
-            }
+            item.replace(*menu, item);
         }
     }
 
@@ -461,16 +466,10 @@ impl Menus {
             if item.id != id || item.text == text {
                 continue;
             }
-            // SAFETY: a query of a menu of this window.
-            let count = unsafe { GetMenuItemCount(*menu) }.max(0) as u32;
-            let at = (0..count)
-                .find(|at| item_at(*menu, *at).is_some_and(|(_, other)| std::ptr::eq(other, item.as_ref())));
-            if let Some(at) = at {
-                // The old one stays until the menu points at the new one.
-                let new = Item::new(id, text, item.ticks);
-                new.put(*menu, at, false);
-                *item = new;
-            }
+            // The old one stays until the menu points at the new one.
+            let new = Item::new(id, text, item.ticks);
+            item.replace(*menu, &new);
+            *item = new;
         }
     }
 
@@ -549,6 +548,19 @@ mod tests {
         // SAFETY: as above.
         let state = unsafe { GetMenuState(menus.entry, SHOW as u32, MF_BYCOMMAND) };
         assert!(state & MF_GRAYED != 0, "a new name keeps the state");
+        let place = |id: usize| {
+            // SAFETY: queries of this menu.
+            unsafe {
+                (0..GetMenuItemCount(menus.sort)).position(|at| GetMenuItemID(menus.sort, at) == id as u32)
+            }
+        };
+        let before = place(VIEW_LIST);
+        menus.check(VIEW_LIST, true);
+        menus.remeasure();
+        assert!(before.is_some() && place(VIEW_LIST) == before);
+        // SAFETY: as above.
+        let state = unsafe { GetMenuState(menus.sort, VIEW_LIST as u32, MF_BYCOMMAND) };
+        assert!(state & MF_CHECKED != 0, "a new size keeps the state");
         assert!(letter(menus.group, u16::from(b'R')) != 0);
         assert_eq!(letter(menus.group, u16::from(b'q')), 0);
     }

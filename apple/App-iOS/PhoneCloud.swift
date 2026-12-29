@@ -74,7 +74,7 @@ struct PhoneCloudBrowser: View {
         NavigationStack(path: $path) {
             List {
                 if let problem = cloud.problem {
-                    Label(problem.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    WarningLabel(Text(problem.message))
                 }
                 ForEach(cloud.storage.services) { service in
                     Section(service.name) {
@@ -147,7 +147,7 @@ struct PhoneCloudFolder: View {
         let files = (items ?? []).filter { item in item.isDatabase && !found.contains { $0.id == item.id } }
         List {
             if let problem = problem ?? cloud.problem {
-                Label(problem.message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                WarningLabel(Text(problem.message))
                 if problem == .signIn {
                     Button("Sign In to \(service.name)") { signIn(picking: false) }
                 } else {
@@ -266,10 +266,9 @@ struct PhoneCloudNotice: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(message(owner.service), systemImage: state == .signIn ? "person.crop.circle.badge.exclamationmark" : "icloud.slash")
                 if otherAccount {
-                    Text("This database belongs to another \(owner.service.name) account. Sign in to that one.")
-                        .foregroundStyle(.orange)
+                    WarningLabel(Text("This database belongs to another \(owner.service.name) account. Sign in to that one."))
                 }
-                if let problem = cloud.problem { Text(problem.message).foregroundStyle(.orange) }
+                if let problem = cloud.problem { WarningLabel(Text(problem.message)) }
                 if isWorking {
                     ProgressView()
                 } else if state == .signIn {

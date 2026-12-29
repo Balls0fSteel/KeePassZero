@@ -173,6 +173,12 @@ impl Pending {
         Ok((Self(path), file))
     }
 
+    /// An own temporary file in `dir`. [`sweep`] knows this name.
+    fn temp(dir: &Path) -> io::Result<(Self, File)> {
+        let suffix = u64::from_be_bytes(random()?);
+        Self::create(dir.join(format!(".kpz-{suffix:016x}.tmp")))
+    }
+
     fn keep(mut self) {
         self.0.clear();
     }
@@ -221,21 +227,9 @@ fn backup(path: &Path, policy: &Backups, expected: Option<&FileIdentity>) -> io:
     }
     builder.create(&policy.dir)?;
     let prefix = backup_prefix(path)?;
-    // A name collision (a coarse clock and the same random suffix) tries a new name.
-    let mut attempt = 0;
-    let (pending, mut dest, new_path) = loop {
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_nanos();
-        let suffix = u16::from_be_bytes(random()?);
-        let new_path = policy.dir.join(format!("{prefix}{nanos:039}-{suffix:04x}.bak"));
-        match Pending::create(new_path.clone()) {
-            Ok((p, f)) => break (p, f, new_path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && attempt < 3 => attempt += 1,
-            Err(e) => return Err(e),
-        }
-    };
+    // Only a complete, checked copy gets a backup's name: an interruption must not leave
+    // half a file that counts as a backup.
+    let (pending, mut dest) = Pending::temp(&policy.dir)?;
     let mut source = File::open(path)?;
     let len = source.metadata()?.len();
     if expected.is_some_and(|id| id.len != len) {
@@ -264,6 +258,22 @@ fn backup(path: &Path, policy: &Backups, expected: Option<&FileIdentity>) -> io:
         return Err(io::ErrorKind::InvalidData.into());
     }
     drop(dest);
+    // A name collision (a coarse clock and the same random suffix) tries a new name.
+    let new_path = loop {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let suffix = u16::from_be_bytes(random()?);
+        let new_path = policy.dir.join(format!("{prefix}{nanos:039}-{suffix:04x}.bak"));
+        if fs::symlink_metadata(&new_path).is_err() {
+            break new_path;
+        }
+    };
+    rename(plain_rename, &pending.0, &new_path, || Ok(())).map_err(|e| match e {
+        StoreError::Io { kind, .. } => io::Error::from(kind),
+        _ => io::ErrorKind::Other.into(),
+    })?;
     pending.keep();
     #[cfg(unix)]
     File::open(&policy.dir)?.sync_all()?;
@@ -280,6 +290,8 @@ fn prune(policy: &Backups, prefix: &str, new_path: &Path) -> io::Result<()> {
             && n.ends_with(b".bak")
             && entry.path() != new_path
             && entry.file_type().is_ok_and(|t| t.is_file())
+            // Older versions could leave an empty one; it must not push a real one out.
+            && entry.metadata().is_ok_and(|m| m.len() > 0)
         {
             files.push(entry.path());
         }
@@ -298,9 +310,233 @@ fn prune(policy: &Backups, prefix: &str, new_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn plain_rename(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
+
+/// Rename, or the platform's own `step` for it. On Windows a virus scanner, indexer or sync client can hold a file for a
+/// moment, so "access denied" and sharing or lock violations are tried again for about 2 s.
+/// The one that held it may also have saved: `check` runs before every new try.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn rename(step: ReplaceFn, from: &Path, to: &Path, check: impl Fn() -> Result<()>) -> Result<()> {
+    let result = step(from, to);
+    #[cfg(windows)]
+    let result = {
+        let mut result = result;
+        for pause in [20, 40, 80, 160, 320, 640, 1000] {
+            match &result {
+                // 1175: `ReplaceFileW` could not remove the old file; both are as they were.
+                Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33 | 1175)) => {}
+                _ => break,
+            }
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+            match check() {
+                Ok(()) => result = step(from, to),
+                // Not readable at the moment.
+                Err(StoreError::Io { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        result
+    };
+    Step::Replace.check(result)
+}
+
+/// Give the verified temporary file its final name, which must be free. Returns the new
+/// identity when the bytes had to be written again.
+fn place_new(temp: Pending, path: &Path, bytes: &[u8]) -> Result<Option<FileIdentity>> {
+    // One step that never replaces, and never leaves the file with two names.
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        match renameat_with(CWD, &temp.0, CWD, path, RenameFlags::NOREPLACE) {
+            Ok(()) => {
+                temp.keep();
+                return Ok(None);
+            }
+            Err(rustix::io::Errno::EXIST) => return Err(StoreError::Exists),
+            Err(_) => {}
+        }
+    }
+    // A link fails when the name exists; the temporary name then goes on drop.
+    match fs::hard_link(&temp.0, path) {
+        Ok(()) => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(StoreError::Exists),
+        // FAT and exFAT have no links.
+        Err(_) => write_new(path, bytes).map(Some),
+    }
+}
+
+/// Write `bytes` straight to a new file at `path`; a failure removes it again.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<FileIdentity> {
+    let (pending, mut file) = match Pending::create(path.to_owned()) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(StoreError::Exists),
+        r => Step::Replace.check(r)?,
+    };
+    let written = Step::Replace.check((|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        read_handle(&mut file, bytes.len() as u64)
+    })())?;
+    if written.bytes != bytes {
+        return Err(StoreError::Verify);
+    }
+    pending.keep();
+    Ok(written.identity)
+}
+
+/// Keeps other savers of this user out from the last check to the replacement; the one that
+/// waited then finds the new file and answers `Changed`. The lock is on a file of its own in
+/// the temporary folder: on the database it would get in the way of other programs, and the
+/// Linux apps already hold one on their state folder. No lock where the system has none.
+fn lock(folder: &Path, path: &Path) -> Result<Option<File>> {
+    // By database, so that a save stuck on a dead network drive does not stop all others. Two
+    // digits keep the files few and say nothing about the path.
+    let digest = path_digest(path).unwrap_or_default();
+    let part = digest.get(..2).unwrap_or("00");
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    let name = {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+        // NONBLOCK: opening a pipe that somebody put there would wait for a reader.
+        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        options.custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32);
+        format!(
+            "keepasszero-save-{}-{part}.lock",
+            rustix::process::geteuid().as_raw()
+        )
+    };
+    #[cfg(not(unix))]
+    let name = format!("keepasszero-save-{part}.lock");
+    let file = options.open(folder.join(name));
+    // The folder may be shared: nobody else's file.
+    #[cfg(unix)]
+    let file = file.and_then(|f| match f.metadata()? {
+        m if m.is_file()
+            && std::os::unix::fs::MetadataExt::uid(&m) == rustix::process::geteuid().as_raw() =>
+        {
+            Ok(f)
+        }
+        _ => Err(io::ErrorKind::PermissionDenied.into()),
+    });
+    let Ok(file) = file else {
+        return Ok(None);
+    };
+    for _ in 0..1000 {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            Err(fs::TryLockError::Error(_)) => return Ok(None),
+        }
+    }
+    Step::Replace.check(Err(io::ErrorKind::WouldBlock.into()))
+}
+
+/// Remove what interrupted saves left in `dir`: regular files of the same owner, named as
+/// [`Pending::temp`] names them and untouched for a day (another process or device may be
+/// writing a younger one). Best effort: a save never fails here.
+fn sweep(dir: &Path, saved: &Path, owner: Option<u32>) {
+    const AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    let ours = |name: &[u8]| {
+        name.strip_prefix(b".kpz-")
+            .and_then(|n| n.strip_suffix(b".tmp"))
+            .is_some_and(|n| n.len() == 16 && n.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !ours(entry.file_name().as_encoded_bytes())
+            || entry.file_name() == saved.file_name().unwrap_or_default()
+        {
+            continue;
+        }
+        // Not followed when it is a link.
+        let Ok(meta) = entry.metadata() else { continue };
+        #[cfg(unix)]
+        let owned = owner == Some(std::os::unix::fs::MetadataExt::uid(&meta));
+        #[cfg(not(unix))]
+        let owned = owner.is_none();
+        let old = (meta.modified().ok()).and_then(|t| SystemTime::now().duration_since(t).ok());
+        if meta.is_file() && owned && old.is_some_and(|age| age > AGE) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Give the new file what the old one carried: owner and group, extended attributes, the
+/// access list (Linux), the creation date (Apple) and the mode. What the system refuses is
+/// left out, but rights meant for the old group or list never go to another group.
+#[cfg(unix)]
+fn carry_over(old: &File, new: &File) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    let (was, is) = (old.metadata()?, new.metadata()?);
+    let mut group_kept = true;
+    if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
+        group_kept = fchown(new, Some(was.uid()), Some(was.gid()))
+            .or_else(|_| fchown(new, None, Some(was.gid())))
+            .is_ok()
+            || was.gid() == is.gid();
+    }
+    let list_kept = copy_attributes(old, new, group_kept);
+    #[cfg(target_vendor = "apple")]
+    if let Ok(created) = was.created() {
+        use std::os::darwin::fs::FileTimesExt;
+        let _ = new.set_times(fs::FileTimes::new().set_created(created));
+    }
+    let mut mode = was.permissions().mode();
+    if !(group_kept && list_kept) {
+        mode &= !0o070;
+    }
+    new.set_permissions(fs::Permissions::from_mode(mode))
+}
+
+/// Copy the extended attributes, best effort. `false` when the old file has an access list and
+/// the new one did not get it.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+fn copy_attributes(old: &File, new: &File, group_kept: bool) -> bool {
+    use rustix::fs::{XattrFlags, fgetxattr, flistxattr, fremovexattr, fsetxattr};
+    const LIST: &[u8] = b"system.posix_acl_access";
+    // Larger ones are left out.
+    let read = |get: &dyn Fn(&mut [u8]) -> rustix::io::Result<usize>| {
+        [1 << 12, 1 << 16, 1 << 24].into_iter().find_map(|size| {
+            let mut buf = vec![0; size];
+            let n = get(&mut buf).ok()?;
+            buf.truncate(n);
+            Some(buf)
+        })
+    };
+    let names = read(&|b| flistxattr(old, b)).unwrap_or_default();
+    let copy = |name: &[u8]| {
+        read(&|b| fgetxattr(old, name, b))
+            .is_some_and(|value| fsetxattr(new, name, &value, XattrFlags::empty()).is_ok())
+    };
+    let mut has_list = false;
+    for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        if name == LIST {
+            has_list = true;
+        } else if cfg!(target_vendor = "apple") || name.starts_with(b"user.") {
+            copy(name);
+        }
+    }
+    let list_kept = has_list && group_kept && copy(LIST);
+    if !list_kept && cfg!(any(target_os = "linux", target_os = "android")) {
+        // One the folder gave the new file; the old file did not have it.
+        let _ = fremovexattr(new, LIST);
+    }
+    list_kept || !has_list
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_vendor = "apple"))
+))]
+fn copy_attributes(_: &File, _: &File, _: bool) -> bool {
+    true
+}
+
 /// Write, sync and verify a sibling file before replacing the destination.
-/// An expected identity enables optimistic change detection. Callers must
-/// coordinate concurrent writers for exclusion across the final check and rename.
+/// An expected identity enables optimistic change detection, and savers that use this
+/// crate wait for each other from the last check to the replacement.
 ///
 /// Until rename succeeds, failures leave the original in place and cleanup
 /// is best effort. A SyncDir error means replacement succeeded but durability
@@ -317,9 +553,9 @@ pub fn save(
 
 /// Save a new file: as [`save`], but the final step never replaces anything. When a file
 /// appears at `path` meanwhile (or a dangling link points there), [`StoreError::Exists`]
-/// and that file is untouched. Needs a file system with hard links.
+/// and that file is untouched.
 pub fn save_new(path: &Path, bytes: &[u8], verify: impl FnOnce(&[u8]) -> bool) -> Result<FileIdentity> {
-    save_inner(path, bytes, None, None, verify, &mut |_| Ok(()), None)
+    save_inner(path, bytes, None, None, verify, &mut |_| Ok(()), Put::New)
 }
 
 #[doc(hidden)]
@@ -331,22 +567,23 @@ pub fn save_with_hook(
     verify: impl FnOnce(&[u8]) -> bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
 ) -> Result<FileIdentity> {
-    save_inner(
-        path,
-        bytes,
-        expected,
-        backups,
-        verify,
-        hook,
-        Some(|from, to| fs::rename(from, to)),
-    )
+    save_inner(path, bytes, expected, backups, verify, hook, Put::Rename)
 }
 
 type ReplaceFn = fn(&Path, &Path) -> io::Result<()>;
 
+/// How the verified file gets its final name.
+enum Put {
+    /// Never over an existing file.
+    New,
+    Rename,
+    With(ReplaceFn),
+}
+
 /// Platform replacement (e.g. Windows ReplaceFileW). The callback receives the
 /// verified temporary path and existing destination, in that order. It must
-/// consume the temporary file on success, without a delete-and-copy fallback.
+/// consume the temporary file on success, without a delete-and-copy fallback, and try only
+/// once: another try has to look first whether whoever held the file has saved, which is done here.
 pub fn replace_verified(
     path: &Path,
     bytes: &[u8],
@@ -362,7 +599,7 @@ pub fn replace_verified(
         Some(backups),
         verify,
         &mut |_| Ok(()),
-        Some(replace),
+        Put::With(replace),
     )
 }
 
@@ -373,10 +610,10 @@ fn save_inner(
     backups: Option<&Backups>,
     verify: impl FnOnce(&[u8]) -> bool,
     hook: &mut dyn FnMut(Step) -> io::Result<()>,
-    replace: Option<ReplaceFn>,
+    put: Put,
 ) -> Result<FileIdentity> {
     use Step::*;
-    if replace.is_none() && fs::symlink_metadata(path).is_ok() {
+    if matches!(put, Put::New) && fs::symlink_metadata(path).is_ok() {
         return Err(StoreError::Exists);
     }
     // A symlinked database is saved where the link points; the link itself stays.
@@ -406,15 +643,21 @@ fn save_inner(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     start(CreateTemp)?;
-    let suffix = u64::from_be_bytes(CreateTemp.check(random())?);
-    let (temp, mut file) = CreateTemp.check(Pending::create(dir.join(format!(".kpz-{suffix:016x}.tmp"))))?;
+    let (temp, mut file) = CreateTemp.check(Pending::temp(dir))?;
+    #[cfg(unix)]
+    let owner = file
+        .metadata()
+        .ok()
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m));
+    #[cfg(not(unix))]
+    let owner = None;
     start(WriteTemp)?;
     WriteTemp.check(file.write_all(bytes))?;
     start(SyncTemp)?;
     SyncTemp.check(file.sync_all())?;
 
     start(ReadBack)?;
-    let written = ReadBack.check(read_handle(&mut file, bytes.len() as u64))?;
+    let mut written = ReadBack.check(read_handle(&mut file, bytes.len() as u64))?;
     start(Verify)?;
     if !verify(&written.bytes) || written.bytes != bytes {
         return Err(StoreError::Verify);
@@ -431,26 +674,48 @@ fn save_inner(
     };
 
     start(Replace)?;
+    let guard = match put {
+        Put::New => None,
+        _ => lock(&std::env::temp_dir(), path)?,
+    };
     // Verification may take long enough for another app to save.
     if let Some(id) = expected {
         check_expected(path, id)?;
     }
     // The original's mode goes on only now: the temporary file stays readable to us
     // through read-back and verify.
-    if let Some(mode) = &permissions {
-        Replace.check(file.set_permissions(mode.clone()))?;
+    if let Some(mode) = permissions {
+        #[cfg(unix)]
+        let old = File::open(path).ok();
+        #[cfg(not(unix))]
+        let old: Option<File> = None;
+        match old {
+            #[cfg(unix)]
+            Some(old) => Replace.check(carry_over(&old, &file))?,
+            _ => Replace.check(file.set_permissions(mode))?,
+        }
+        // Attributes can touch the time on some network file systems.
+        written.identity.modified = file.metadata().and_then(|m| m.modified()).ok();
     }
     drop(file);
-    if let Some(replace) = replace {
-        Replace.check(replace(&temp.0, path))?;
-        temp.keep();
-    } else {
-        // A link fails when the name exists; the temporary name then goes on drop.
-        match fs::hard_link(&temp.0, path) {
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(StoreError::Exists),
-            r => Replace.check(r)?,
+    match put {
+        Put::New => {
+            if let Some(id) = place_new(temp, path, bytes)? {
+                written.identity = id;
+            }
+        }
+        Put::Rename | Put::With(_) => {
+            let step = match put {
+                Put::With(replace) => replace,
+                _ => plain_rename,
+            };
+            rename(step, &temp.0, path, || {
+                expected.map_or(Ok(()), |id| check_expected(path, id))
+            })?;
+            temp.keep();
         }
     }
+    drop(guard);
     #[cfg(unix)]
     {
         start(SyncDir)?;
@@ -459,7 +724,9 @@ fn save_inner(
     // A failed replace must never rotate a good backup out of the store.
     if let Some((policy, (prefix, new_path))) = rotation {
         let _ = prune(policy, &prefix, &new_path);
+        sweep(&policy.dir, path, owner);
     }
+    sweep(dir, path, owner);
     // On Windows last-write time can settle only when the writer closes.
     #[cfg(windows)]
     {
@@ -469,4 +736,42 @@ fn save_inner(
     }
     #[cfg(not(windows))]
     Ok(written.identity)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// What another user can put into a shared temporary folder must not hold a save up.
+    #[test]
+    fn a_strange_lock_file_is_left_alone() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let suffix = u64::from_be_bytes(random()?);
+        let dir = std::env::temp_dir().join(format!("kpz-lock-test-{suffix:016x}"));
+        fs::create_dir(&dir)?;
+        let database = dir.join("target");
+        fs::write(&database, b"x")?;
+        let held = lock(&dir, &database)?.ok_or("no lock")?;
+        let file = fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "lock"))
+            .ok_or("no lock file")?;
+        assert!(File::open(&file)?.try_lock().is_err());
+        drop(held);
+        fs::remove_file(&file)?;
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&file)
+                .status()?
+                .success()
+        );
+        let start = std::time::Instant::now();
+        assert!(lock(&dir, &database)?.is_none());
+        fs::remove_file(&file)?;
+        std::os::unix::fs::symlink(&database, &file)?;
+        assert!(lock(&dir, &database)?.is_none());
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
 }

@@ -32,6 +32,9 @@ fn cell(id: &str) -> gtk::Box {
     let text = label("", if id == "title" { "title" } else { "sub" });
     text.set_ellipsize(gtk::pango::EllipsizeMode::End);
     text.set_hexpand(true);
+    if id == "username" || id == "website" {
+        look::ltr(&text);
+    }
     if id == "changed" {
         text.add_css_class("numeric");
     }

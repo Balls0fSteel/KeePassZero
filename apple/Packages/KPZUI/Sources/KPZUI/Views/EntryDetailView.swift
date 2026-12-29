@@ -101,7 +101,11 @@ public struct EntryDetailView: View {
             .padding(.bottom, 24)
             // Keeps the copy and reveal buttons near their values on a wide pane.
             .frame(maxWidth: 640, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            #if os(macOS)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            #else
+                .frame(maxWidth: .infinity)
+            #endif
         }
         .background(Self.pageColor)
         .showsCopies(of: detail)
@@ -121,7 +125,6 @@ public struct EntryDetailView: View {
                 if detail.title.isEmpty { Text(L("Untitled")) } else { Text(verbatim: detail.title) }
             }
             .font(.title2.weight(.semibold))
-            .lineLimit(4)
             .textSelection(.enabled)
             .accessibilityAddTraits(.isHeader)
             #if os(iOS)
@@ -377,7 +380,8 @@ struct OneTimeCodeRow: View {
     }
 
     private var digits: some View {
-        Text(Self.grouped(code))
+        // Kept left to right: a right-to-left layout would swap the two groups.
+        Text(verbatim: "\u{2066}" + Self.grouped(code) + "\u{2069}")
             .font(.system(.title2, design: .rounded).weight(.medium).monospacedDigit())
             .fixedSize()
             .textSelection(.disabled)

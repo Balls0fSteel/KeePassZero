@@ -187,12 +187,11 @@ public struct CodeSetupView: View {
         if model.failed {
             AutoFillErrorLine(message: String(localized: L("The code could not be added. Try again.")))
         } else if model.replacesCode {
-            Label(
-                L("This entry already has a one-time code. The new one replaces it."),
-                systemImage: "exclamationmark.triangle.fill"
+            WarningLabel(
+                Text(L("This entry already has a one-time code. The new one replaces it.")),
+                symbol: "exclamationmark.triangle.fill"
             )
             .font(.callout)
-            .foregroundStyle(.orange)
             .fixedSize(horizontal: false, vertical: true)
         }
     }

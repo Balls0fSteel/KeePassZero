@@ -63,6 +63,8 @@ internal class RecentDatabases(
             // Lent before it was picked: a second line for it would only confuse.
             namesakes.filter { isLent(it) && !hasUnsaved(it) }.forEach { forget(it.id) }
         }
+        // Only the newest file that was never unlocked is kept: others could fill the list.
+        _items.value.filter { it.id != id && it.lastOpened == 0L && !hasUnsaved(it) }.forEach { forget(it.id) }
         change { listOf(item) + it.filter { other -> other.id != id } }
         item
     }
@@ -119,7 +121,7 @@ internal class RecentDatabases(
         if (old != null) release(old)
     }
 
-    fun opened(id: String) = change { list ->
+    override fun opened(id: String) = change { list ->
         val item = list.firstOrNull { it.id == id } ?: return@change list
         listOf(item.copy(lastOpened = System.currentTimeMillis())) + (list - item)
     }

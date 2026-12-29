@@ -60,7 +60,9 @@ pub fn run() -> glib::ExitCode {
             Desktop::launch(app, None);
         }
     });
-    app.run()
+    let code = app.run();
+    browser::stop();
+    code
 }
 
 fn label(text: &str, style: &str) -> gtk::Label {
@@ -695,6 +697,7 @@ impl Desktop {
             .sensitive(!busy)
             .build();
         password.add_css_class("big");
+        password.update_property(&[gtk::accessible::Property::Label("Password")]);
         page.append(&password);
         let button = if busy {
             action_button("Cancel Unlock", "win.lock")

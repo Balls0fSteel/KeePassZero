@@ -2,6 +2,7 @@
 
 package app.keepasszero.ui
 
+import app.keepasszero.fill.ui.leftToRight
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,7 +75,7 @@ fun MasterPasswordField(
         textObfuscationMode = if (shown) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password, imeAction = imeAction),
         onKeyboardAction = onAction,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace).leftToRight(),
         trailingIcon = { RevealAction(shown, label) { shown = !shown } },
     )
 }

@@ -3,8 +3,6 @@
 package app.keepasszero.ui
 
 import android.os.Build
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -34,13 +32,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -52,6 +47,7 @@ import app.keepasszero.AppModel
 import app.keepasszero.R
 import app.keepasszero.core.SaveState
 import app.keepasszero.fill.ui.AppTheme
+import app.keepasszero.fill.ui.PrivateTyping
 import app.keepasszero.pages.BrowsePage
 import app.keepasszero.pages.EntryPage
 import kotlinx.coroutines.CancellationException
@@ -70,21 +66,6 @@ fun Root(app: AppModel) = AppTheme {
         }
     }
 }
-
-/** Asks every keyboard not to learn from what is typed anywhere in the app. */
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-private fun PrivateTyping(content: @Composable () -> Unit) = InterceptPlatformTextInput(
-    interceptor = { request, next ->
-        next.startInputMethod(object : PlatformTextInputMethodRequest {
-            override fun createInputConnection(outAttributes: EditorInfo): InputConnection =
-                request.createInputConnection(outAttributes).also {
-                    outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-                }
-        })
-    },
-    content = content,
-)
 
 private val WIDE = 840.dp
 private const val LIST_PART = 0.4f

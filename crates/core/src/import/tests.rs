@@ -171,6 +171,15 @@ fn refuses_what_it_cannot_read() {
     );
     assert_eq!(err(b"{\"a\":1}"), ImportError::NotRecognized);
     assert_eq!(err(b"{\"items\":["), ImportError::Damaged);
+    // Shaped like an Enpass export: no header, names beside the values; items without a kind.
+    assert_eq!(
+        err(b"A,Username,ann,Password,pw-one,Website,https://a.example\nB,Username,bob,Password,pw-two,Website,https://b.example\n"),
+        ImportError::NotRecognized
+    );
+    assert_eq!(
+        err(br#"{"folders":[],"items":[{"title":"A","fields":[{"label":"Password","type":"password","value":"x"}]}]}"#),
+        ImportError::NotRecognized
+    );
     assert_eq!(err(b"PK\x03\x04"), ImportError::Damaged);
 }
 

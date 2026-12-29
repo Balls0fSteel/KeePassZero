@@ -332,14 +332,19 @@ pub fn measure(text: &[u16], face: Face, width: Option<i32>, flags: DRAW_TEXT_FO
     }
 }
 
-/// The three signs the icon font lacks, from round shapes on a grid of 16.
-fn own_icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
-    let side = match face {
+/// The size of a sign drawn here.
+fn sign_side(face: Face) -> i32 {
+    match face {
         Face::Sign(side) => side,
         Face::SmallIcon => px(12),
         Face::LargeIcon => px(40),
         _ => px(16),
-    };
+    }
+}
+
+/// The three signs the icon font lacks, from round shapes on a grid of 16.
+fn own_icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
+    let side = sign_side(face);
     if glyph == glyphs::LETTER_W {
         let flags = DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX | DT_NOCLIP;
         units(dc, &[u16::from(b'W')], r, Face::Letter(side), color, flags);
@@ -367,6 +372,29 @@ fn own_icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
 
 /// A sign of the icon font, in the middle of `r`.
 pub fn icon(dc: HDC, glyph: char, r: &RECT, face: Face, color: u32) {
+    if glyph == super::theme::EYE_OFF {
+        // The font of older Windows 10 lacks this one: the eye with a line through it.
+        icon(dc, super::theme::EYE, r, face, color);
+        let all = centred(r, sign_side(face));
+        let inside = (all.right - all.left) / 8;
+        smooth(dc, |g| {
+            let mut pen = null_mut();
+            // SAFETY: the pen is made and deleted here.
+            unsafe {
+                GdipCreatePen1(argb(color), px(3) as f32 / 2.0, UnitPixel, &mut pen);
+                GdipDrawLineI(
+                    g,
+                    pen,
+                    all.left + inside,
+                    all.top + inside,
+                    all.right - inside,
+                    all.bottom - inside,
+                );
+                GdipDeletePen(pen);
+            }
+        });
+        return;
+    }
     if matches!(glyph, glyphs::PAW | glyphs::APPLE | glyphs::LETTER_W) {
         return own_icon(dc, glyph, r, face, color);
     }
@@ -399,8 +427,14 @@ pub fn tile(dc: HDC, r: &RECT, title: &str, mark: &Mark, dark: bool) {
         picture.draw(dc, r, radius);
         return;
     }
-    let badge = kpz_ffi::entry_badge(title.to_owned(), dark);
-    round(dc, r, radius, Some(badge.background), None);
+    let mut badge = kpz_ffi::entry_badge(title.to_owned(), dark);
+    let look = super::theme::look();
+    let line = look.contrast.then(|| {
+        // A contrast theme shows only its own colours.
+        (badge.background, badge.text) = (look.field, look.text);
+        (look.line, px(1).max(1))
+    });
+    round(dc, r, radius, Some(badge.background), line);
     let glyph = match mark {
         Mark::Glyph(glyph) => Some(*glyph),
         _ if badge.letter.is_empty() => Some(super::theme::KEY),

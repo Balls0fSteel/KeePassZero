@@ -48,7 +48,7 @@ list of their own in the sidebar. A favorite is an entry with the tag `Favorite`
 as a tag. Control-click a group to rename, move or delete it.
 
 **Save** or Command-Return applies that draft to the database. Command-S also
-writes the database to disk. Closing a changed editor with Command-W lets you
+writes the database to disk. Closing a changed editor window with Command-W, **Cancel** or Escape lets you
 save, discard or go back. When the database locks by itself, unfinished edits go into
 an encrypted recovery copy and are offered after the next unlock; the database file stays as it was. If a newer version prevents saving, copy any edits
 you need before cancelling and reopening the entry.

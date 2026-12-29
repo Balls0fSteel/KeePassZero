@@ -66,7 +66,8 @@ class Phone {
         val name = "test${System.nanoTime()}.kdbx"
         val source = InstrumentationRegistry.getInstrumentation().context.assets.open(fixture)
         source.use { from -> File(context.filesDir, name).outputStream().use { from.copyTo(it) } }
-        return runBlocking { core.recents.add(TestFiles.uri(name)) }
+        // As one that was unlocked before: only those are offered.
+        return runBlocking { core.recents.add(TestFiles.uri(name)).also { core.recents.opened(it.id) } }
     }
 
     fun tearDown() {
@@ -172,6 +173,8 @@ class Phone {
     }
 
     fun unlockByHand(password: String = "demopass") {
+        // "Password" is on the test app's form too: wait for what only the unlock page has.
+        see("Unlock")
         see("Password")
         type(password)
         tap("Unlock")

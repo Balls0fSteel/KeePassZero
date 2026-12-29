@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -29,7 +30,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun KeyFileLine(app: AppModel, chosen: Uri?, enabled: Boolean = true, onChange: (Uri?) -> Unit) {
     val context = LocalContext.current
-    val pick = rememberOpenFile(app, onChange)
+    val pick = rememberOpenFile(app, onPicked = onChange)
     val name by produceState("", chosen) {
         value = if (chosen == null) "" else withContext(Dispatchers.IO) { fileName(context, chosen) }
     }
@@ -99,7 +100,7 @@ class KeyFileChoice(private val app: AppModel, private val scope: CoroutineScope
 @Composable
 fun KeyFileForm(app: AppModel, choice: KeyFileChoice, newName: String, enabled: Boolean) {
     val context = LocalContext.current
-    var asks by remember { mutableStateOf(false) }
+    var asks by rememberSaveable { mutableStateOf(false) }
     val place = rememberNewFile(app) { choice.make(context.applicationContext, it) }
     val free = enabled && !choice.working
     Panel(modifier = Modifier.padding(top = 8.dp)) {

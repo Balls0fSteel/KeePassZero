@@ -118,7 +118,7 @@ const CARD_RIGHT: i32 = 12;
 const PAD: i32 = 14;
 const GAP: i32 = 10;
 /// A line of the small print under the cards.
-const STAMP: i32 = 19;
+const STAMP: i32 = 23;
 
 /// The space above the card a row starts, and below the card it ends, in 96ths.
 fn edges(rows: &[details::Row], at: usize) -> (bool, bool) {
@@ -2125,7 +2125,12 @@ impl Panes {
         for i in 0..5 {
             let on = level.is_some_and(|l| i <= i32::from(l));
             let at = rect(track.left + i * (part + gap), track.top, part, px(4));
-            round(dc, &at, px(2), Some(if on { color } else { look.line }), None);
+            // A contrast theme has one colour for lines and levels: what is off is an outline.
+            if on || !look.contrast {
+                round(dc, &at, px(2), Some(if on { color } else { look.line }), None);
+            } else {
+                round(dc, &at, px(2), None, Some((look.line, px(1).max(1))));
+            }
         }
         let words = rect(r.left, track.bottom + px(2), r.right - r.left, px(18));
         line(dc, text, &words, Face::Small, look.quiet, 0);

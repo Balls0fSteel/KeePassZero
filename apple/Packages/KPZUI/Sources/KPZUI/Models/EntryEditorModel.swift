@@ -92,13 +92,15 @@ public struct EntryDraft: Sendable, Equatable {
         self.passkey = passkey
     }
 
-    /// The tags as a list: split at commas and semicolons, trimmed, empty ones left out.
+    /// The tags as a list: split at commas and semicolons, trimmed, empty and repeated ones
+    /// left out.
     /// The favorite's tag follows unless it was typed too.
     public var tags: [String] {
         let typed = tagsText.split(whereSeparator: { $0 == "," || $0 == ";" })
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        return typed + favoriteTags.filter { !typed.contains($0) }
+        var seen = Set<String>()
+        return (typed + favoriteTags).filter { seen.insert($0).inserted }
     }
 
     /// Empties every string (Swift strings cannot be wiped; this drops our references).
@@ -216,7 +218,10 @@ public final class EntryEditorModel {
         // draft for as long as the editor is open.
         func value(_ field: FieldInfo) throws -> String {
             guard field.hasValue else { return "" }
-            if let value = field.value { return value }
+            // Also web addresses: a snapshot shows them without a password inside them, which
+            // a save must not lose.
+            let isAddress = field.name == "URL" || field.name.hasPrefix("KP2A_URL")
+            if !isAddress, let value = field.value { return value }
             return try vault.revealString(id: id, field: field.name)
         }
         draft.code = try OneTimeCodeDraft.load(entry, vault: vault)

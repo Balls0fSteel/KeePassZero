@@ -2,6 +2,49 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-29_074106_1798526466 Everything that had never been tried, on every platform
+
+Not in a release yet. Nine testers worked through the open checklists and beyond on virtual machines, simulators, emulators and rented servers (deleted afterwards), with synthetic databases.
+A second tester repeated each finding; all but one of about 150 held. The [record](docs/work/done/test-round-2026-12.md) lists what worked, what was found and what was not tried.
+What was left on purpose is in the [backlog](docs/BACKLOG.md#from-the-test-round-of-december-2026).
+
+**Serious, and in Beta 4 where that has the feature**
+
+- **Windows never cleared a copied password from the clipboard:** not after the time, not on a lock, not on quitting. Windows changes the number of the clipboard when it is closed, and the app had read it before.
+  It then took its own copy for another program's. Seen on three versions of Windows. The tests had not looked at the clipboard itself; now they do.
+- **Windows: Ctrl+L did nothing while a save was running,** so the database stayed unlocked.
+- **All apps: editing an entry dropped the password inside a web address** (`https://name:password@host`), because the form was filled with the text that hides it.
+- **Windows: a custom field called "password"** or the like lost its value when it was edited.
+- **Two saves at the same moment** (`kpz` twice) could lose a change that was reported as saved. A save now holds a lock from the last look at the file to its replacement.
+- **Windows: a save that had to wait** for another program that held the file did not look again whether that program had saved. This also held for the app's own replacement.
+- **Mac:** a banner above the list could empty the window; a database whose locked window was closed could not be opened again before a restart; edits of a file that was read-only when opened were kept
+  but never offered; Command-Delete reached the entry behind a sheet; several files opened at once lost some.
+- **iPhone:** a crash on coming back to the save window of an attachment; the generator of the entry form was an empty page. **iPad:** the window buttons covered Save and Cancel.
+- **Android:** an unsaved edit was lost when the system ended the app (now an encrypted draft that is offered again); a crash on Android 9 when filling from a locked database; logins on a site with its own port were not
+  offered; the keyboard could learn from the filling pages; files that were never unlocked were offered for filling.
+
+**Also repaired**
+
+- **Saving** (Linux, `kpz`): the file's group, access list, attributes and creation date stay; a backup gets its name only when it is complete; leftovers of an interrupted save go after a day; a new database works on a FAT stick; a full disk is named.
+- **Windows:** the keyboard focus after dialogs and after an outside change; Tab in Notes; false "another version won"; small screens; removing the browser support of one Chromium browser broke the others;
+  unreachable shares; menus after a scale change; dark title bars and missing symbols on Windows 10 1809; names for screen readers; contrast themes.
+- **Linux:** the browser extension goes on by itself after an unlock (D47 now holds there, too); no steady CPU use; Ctrl+Q and Ctrl+L in dialogs; right-to-left languages; a file type for `.kdbx`; a clear message from the AppImage on old systems.
+- **Browsers, all desktop apps:** one that was quiet for ten minutes is not dropped any more, since the extension does not come back by itself; its list for updating a login names the group instead of `[undefined]`.
+- **Mac and iPhone:** group names in the sidebar, new groups, labels for VoiceOver, contrast, large text, touch targets, keyboard shortcuts, databases with the same name.
+- **`kpz`:** a closed pipe is no crash any more, `strength` hides what is typed, `search` is quick in large files. Neither it nor the terminal app leaves a crash dump on Linux any more.
+- **Import and merge:** Enpass exports are refused instead of being imported wrongly; a copy that KeePassXC saved makes no equal versions in the history; a file with an unusual Argon2 memory size opens.
+
+**Reviewed again.** Each area of the repairs was read by someone who had not written it. That found faults in the repairs themselves, all corrected before this entry: among them a lost edit without a message on Windows, a login
+for https offered on an http page and a delete question over the wrong group on Android, and Touch ID that would have carried over to another file at the same path.
+
+- **Second round on the repaired builds:** setup, update and uninstall on Windows Server 2019; files both ways with KeePass 2.62 and KeePassXC 2.8.0, with deletions and merges; the real extension in Firefox ESR and Chromium on Linux.
+- **New dependency:** `rustix` (already in the tree through others) directly in `kpz-store` for renaming without replacing, attributes and access lists, all without `unsafe`. `field-offset` 0.3.8 replaces a withdrawn version.
+- **Tests at the end:** Mac 797 Rust tests and 183 of the Windows app's; Linux x64 806 and the 61 of the GTK app; Windows 11 on ARM64 all 1,182; `kpz-store` and `kpz` on Windows Server 2019; Swift 15, 97, 23 and 323; Android's
+  unit tests and lint, and all five suites on Android 16. On Android 9 and 15 each test that failed at first passed after its repair, but the app suites were not run in full again. `test-setup.ps1` for one user and for all. After that run
+  only the retry of the Windows save and the ten-minute rule changed; the setup program was not built again since.
+- **Not tested:** real devices (Touch ID, Face ID, fingerprint, YubiKey, cameras), real cloud accounts, a real Windows 10 PC, signed Mac builds with the browser helper and AutoFill, screen readers by ear, sleep, and
+  Firefox with the extension on Windows (its first start asks to accept terms).
+
 ## 2026-12-28_201001_1798485001 The Windows setup with two real accounts, on x64
 
 Not in a release yet. On a rented x64 server (Windows Server 2025, deleted afterwards), with a user without administrator rights and an

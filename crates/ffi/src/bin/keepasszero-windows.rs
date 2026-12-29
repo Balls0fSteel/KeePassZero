@@ -78,6 +78,9 @@ mod newdb;
 #[path = "windows/oldpass.rs"]
 mod oldpass;
 #[cfg(windows)]
+#[path = "windows/openfile.rs"]
+mod openfile;
+#[cfg(windows)]
 #[path = "windows/panes.rs"]
 mod panes;
 #[cfg(any(windows, test))]

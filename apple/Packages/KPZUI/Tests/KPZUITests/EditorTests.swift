@@ -397,3 +397,83 @@ private func openEditable() async throws -> (TestApp, DatabaseSession, DatabaseE
     #expect(model.save())
     #expect(try editor.vault.entry(id: id).tags == ["work", "Favourite"])
 }
+
+@MainActor
+@Test func aPasswordInsideAWebAddressSurvivesAnEdit() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    try editor.apply(.editEntry(entryId: id, changes: [
+        .setField(name: "URL", value: "https://demo:inner@nas.example/x", protect: nil), // made up; privacy-check: allow
+        .setField(name: "KP2A_URL_1", value: "https://demo:inner@two.example/", protect: nil), // made up; privacy-check: allow
+    ]))
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    #expect(!model.isDirty)
+    model.draft.url += "1"
+    let field = try #require(model.draft.fields.first { $0.name == "KP2A_URL_1" })
+    model.setName("KP2A_URL_2", of: field.id)
+    #expect(model.save())
+    #expect(try editor.vault.revealString(id: id, field: "URL") == "https://demo:inner@nas.example/x1") // made up; privacy-check: allow
+    #expect(try editor.vault.revealString(id: id, field: "KP2A_URL_2") == "https://demo:inner@two.example/") // made up; privacy-check: allow
+}
+
+/// The phone passes `close` as a trailing closure; as `cancel` the form would stay open.
+@MainActor
+@Test func aTrailingClosureClosesTheEditor() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let model = try #require(EntryEditorModel(editor: editor, entryID: id))
+    var closed = false
+    let view = EntryEditorView(model: model) { closed = true }
+    view.close()
+    #expect(closed && view.cancel == nil)
+}
+
+@Test func aTagTypedTwiceIsKeptOnce() {
+    #expect(EntryDraft(tagsText: "alpha, beta; alpha").tags == ["alpha", "beta"])
+}
+
+@MainActor
+@Test func anEmptyPasswordIsNotCopied() async throws {
+    let (t, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let library = try #require(session.library)
+    library.selectedEntryID = id
+    #expect(library.detail?.copyPassword() == true)
+    #expect(t.clipboard.contents == "hunter2")
+    try editor.apply(.editEntry(entryId: id, changes: [.setField(name: "Password", value: "", protect: nil)]))
+    #expect(library.detail?.copyPassword() == false)
+    #expect(t.clipboard.contents == "hunter2")
+    let actions = SessionActions(library: library, editor: editor, ui: SessionUIState())
+    #expect(!actions.hasPassword(id))
+}
+
+@MainActor
+@Test func theCommandsForTheListWaitWhileASheetIsOpen() async throws {
+    let (_, session, editor, id) = try await openEditable()
+    defer { session.lock() }
+    let library = try #require(session.library)
+    library.selectedEntryID = id
+    let ui = SessionUIState()
+    let actions = SessionActions(library: library, editor: editor, ui: ui)
+    #expect(actions.canDeleteSelectedEntry && actions.canMerge)
+    ui.sheet = .health
+    #expect(!actions.canDeleteSelectedEntry && !actions.canMerge)
+    ui.sheet = nil
+    ui.confirmation = .emptyRecycleBin
+    #expect(!actions.canDeleteSelectedEntry && !actions.canMerge)
+    ui.confirmation = nil
+    #expect(actions.canDeleteSelectedEntry && actions.canMerge)
+}
+
+@MainActor
+@Test func aNewGroupOpensItsParent() async throws {
+    let (_, session, editor, _) = try await openEditable()
+    defer { session.lock() }
+    let library = try #require(session.library)
+    let actions = SessionActions(library: library, editor: editor, ui: SessionUIState())
+    let outer = try #require(actions.newGroup())
+    library.expandedGroups.remove(outer)
+    library.selection = .group(outer)
+    #expect(actions.newGroup() != nil)
+    #expect(library.expandedGroups.contains(outer))
+}

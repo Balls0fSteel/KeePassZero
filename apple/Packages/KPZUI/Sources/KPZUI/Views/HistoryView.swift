@@ -105,7 +105,7 @@ public struct HistoryView: View {
     private var columns: some View {
         VStack(spacing: 0) {
             if model.versions.isEmpty {
-                noVersions
+                noVersions.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HStack(spacing: 0) {
                     versionList
@@ -155,10 +155,12 @@ public struct HistoryView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(L("Selected version"))
-                        .font(.title2.weight(.semibold))
-                        .padding(.bottom, 6)
-                        .accessibilityAddTraits(.isHeader)
+                    #if os(macOS)  // The phone's page has it as its title.
+                        Text(L("Selected version"))
+                            .font(.title2.weight(.semibold))
+                            .padding(.bottom, 6)
+                            .accessibilityAddTraits(.isHeader)
+                    #endif
                     ForEach(model.fields) { field in
                         HistoryFieldRow(model: model, field: field)
                         Divider()
@@ -200,24 +202,28 @@ public struct HistoryView: View {
 
     private var bottomBar: some View {
         HStack {
-            Button(role: .destructive) {
-                confirmDelete = true
-            } label: {
-                Text(L("Delete Version…"))
+            if !model.versions.isEmpty {
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    Text(L("Delete Version…"))
+                }
+                .disabled(model.selection == nil)
             }
-            .disabled(model.selection == nil)
             if model.failed {
                 Label(L("The history could not be changed."), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
                     .font(.callout)
             }
             Spacer()
-            Button {
-                if model.restoreSelected() { done() }
-            } label: {
-                Text(L("Restore This Version"))
+            if !model.versions.isEmpty {
+                Button {
+                    if model.restoreSelected() { done() }
+                } label: {
+                    Text(L("Restore This Version"))
+                }
+                .disabled(model.selection == nil)
             }
-            .disabled(model.selection == nil)
             Button {
                 done()
             } label: {
@@ -285,7 +291,7 @@ struct HistoryFieldRow: View {
                     Button {
                         model.reveal(field.id)
                     } label: {
-                        Image(systemName: isRevealed ? "eye.slash" : "eye")
+                        Image(systemName: isRevealed ? "eye.slash" : "eye").tapTarget()
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(

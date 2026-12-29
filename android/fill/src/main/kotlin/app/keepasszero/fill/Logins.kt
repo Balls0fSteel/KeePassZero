@@ -11,7 +11,7 @@ import java.net.URISyntaxException
 /** What a login is wanted for. It decides which entries are offered without a search. */
 internal sealed interface FillTarget {
     /** A site, on the word of a trusted browser. */
-    data class Site(val url: String) : FillTarget
+    data class Site(val url: String, val anyPort: Boolean = false) : FillTarget
 
     /** An app's own form. */
     data class App(val packageName: String) : FillTarget
@@ -54,9 +54,18 @@ internal object Logins {
         return when (target) {
             is FillTarget.Site -> {
                 val byId = entries.associateBy { it.id }
-                vault.matchUrl(target.url, MatchOptions()).mapNotNull { byId[it.entryId] }
-                    // A login kept for https stays off a page anybody on the way can change.
-                    .filter { !target.url.startsWith("http://") || urls(vault, it).any { url -> url.startsWith("http://") } }
+                // Android gives an app's web page without its port. A bare host matches any.
+                val host = hostOf(target.url).takeIf { target.anyPort }
+                val matches = vault.matchUrl(host ?: target.url, MatchOptions()).mapNotNull { byId[it.entryId] }
+                if (!target.url.startsWith("http://")) return matches.map { row(vault, it) }
+                // A login kept for https stays off a page anybody on the way can change. The bare host has
+                // no scheme: what only it finds needs an http address of this very host.
+                val plain = if (host == null) null else vault.matchUrl(target.url, MatchOptions()).map { it.entryId }.toSet()
+                matches.filter { entry ->
+                    urls(vault, entry).any { url ->
+                        url.startsWith("http://") && (plain == null || entry.id in plain || hostOf(url).equals(host, ignoreCase = true))
+                    }
+                }
             }
             is FillTarget.App -> {
                 val wantedUrl = appUrl(target.packageName)

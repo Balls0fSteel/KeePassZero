@@ -76,6 +76,7 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
         metaUpdated: false, skippedAmbiguous: 0, changed: true, needsWriteBack: false, revision: 3)
     let failures: [SaveFailure] = [
         .readOnly, .noWriteAccess, .fileMissing, .otherCredentials, .cannotMerge, .keptWithOtherKey, .writeFailed,
+        .diskFull,
     ]
     let banners = VStack(spacing: 0) {
         KeptChangesBanner(
@@ -93,5 +94,6 @@ private func snap(_ view: some View, _ name: String, size: CGSize) throws {
         Spacer()
     }
     try snap(banners, "Banners", size: CGSize(width: 720, height: 640))
+    try snap(banners, "Banners-narrow", size: CGSize(width: 300, height: 1500))
     #expect(MergeBanner.summary(report).contains("2"))
 }

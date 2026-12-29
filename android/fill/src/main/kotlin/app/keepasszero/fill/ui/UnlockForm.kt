@@ -1,5 +1,6 @@
 package app.keepasszero.fill.ui
 
+import androidx.compose.material3.LocalTextStyle
 import android.net.Uri
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -132,6 +133,7 @@ fun UnlockForm(
             enabled = !busy,
             label = { Text(stringResource(R.string.fill_password)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Go),
+            textStyle = LocalTextStyle.current.leftToRight(),
             onKeyboardAction = { withPassword() },
         )
         if (busy) {

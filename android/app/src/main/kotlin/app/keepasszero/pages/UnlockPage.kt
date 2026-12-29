@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import app.keepasszero.AppModel
+import app.keepasszero.FileWindow
 import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.core.DatabaseRef
@@ -153,7 +154,7 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
                 { unusual = null }, onConfirm = goOn,
             )
         }
-        val again = rememberOpenFile(app) { app.open(it) }
+        val again = rememberOpenFile(app, FileWindow.Kind.OPEN) { app.open(it) }
         val isWrong = problem != null && reason == Failure.WRONG_CREDENTIALS
         FormFrame(stringResource(R.string.unlock_title, database.title), app::back, actions = { Menu() }, showsTitle = false) {
             LinkBanner(app)
@@ -198,7 +199,9 @@ class UnlockPage(app: AppModel, val database: DatabaseRef) : Page(app) {
             }
             // Said before any change is made that could not be saved.
             if (remember { app.core.recents.isLent(database) }) {
-                Warning(stringResource(R.string.lent_file, database.provider ?: stringResource(R.string.other_app)))
+                Warning(
+                    database.provider?.let { stringResource(R.string.lent_file, it) } ?: stringResource(R.string.lent_file_unnamed),
+                )
                 TextButton(again, Modifier.padding(horizontal = 16.dp)) { Text(stringResource(R.string.lent_pick)) }
             }
             // Below the button: most databases have none.

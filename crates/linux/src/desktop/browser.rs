@@ -1,9 +1,10 @@
 //! Browser integration (D16): the KeePassXC-Browser extension fills, saves and gets codes
 //! through `keepasszero-proxy` and the socket in `server`. Off until the user turns it on.
 //!
-//! - **Who answers.** A process listens while it has an unlocked database that can be saved.
-//!   The first one to unlock listens; the next takes over when it locks or quits. Inside a
-//!   process the window used last answers, and keeps the connection until it saves or locks.
+//! - **Who answers.** One process listens, also while all its databases are locked (D47): the
+//!   browser hears "Database not opened" then, and a click on the extension brings the window
+//!   forward. If another process has an unlocked database, it takes over once this one has
+//!   none. Inside a process the unlocked window used last answers.
 //! - **Edits from the browser** change the open vault, not a snapshot. The window notices the
 //!   new revision, waits until the browser is silent, and saves like any other change
 //!   (`Change::Browser`). Locking saves first. The gate in [`Link`] keeps requests out from
@@ -137,6 +138,8 @@ struct Hub {
     places: Option<Places>,
     server: Option<Server>,
     refused: Option<Refused>,
+    /// Held while this process has an open database and another one listens.
+    turn: Option<std::fs::File>,
 }
 
 // GTK runs on one thread, and so do all windows of the process.
@@ -159,25 +162,44 @@ pub(super) fn register(ui: &Rc<Desktop>) {
     HUB.with_borrow_mut(|h| h.windows.push(Rc::downgrade(ui)));
 }
 
+/// The program ends: disconnect the browsers and remove the socket.
+pub(super) fn stop() {
+    HUB.with_borrow_mut(|h| h.server = None);
+}
+
 fn listening() -> bool {
     HUB.with_borrow(|h| h.server.is_some())
 }
 
-/// Listen while the setting is on and a database can answer.
+/// Listen while the setting is on, and say whether a database is open.
 pub(super) fn update() {
     let places = places();
-    let wanted = places.proxy_ready()
-        && windows()
-            .iter()
-            .any(|ui| ui.settings.borrow().browser && ui.answering().is_some());
+    let windows = windows();
+    let wanted = places.proxy_ready() && windows.iter().any(|ui| ui.settings.borrow().browser);
     if !wanted {
         HUB.with_borrow_mut(|h| {
             h.server = None;
             h.refused = None;
+            h.turn = None;
         });
         return;
     }
+    let open = windows.iter().any(|ui| ui.answering().is_some());
+    if !open {
+        let waited = places.socket.as_deref().is_some_and(|path| {
+            HUB.with_borrow_mut(|h| h.turn = None);
+            server::waiting(path)
+        });
+        if waited {
+            HUB.with_borrow_mut(|h| {
+                h.server = None;
+                h.refused = Some(Refused::InUse);
+            });
+            return;
+        }
+    }
     if listening() {
+        HUB.with_borrow(|h| h.server.iter().for_each(|s| s.set_open(open)));
         return;
     }
     if HUB.with_borrow(|h| h.refused.is_none()) {
@@ -188,12 +210,17 @@ pub(super) fn update() {
         glib::idle_add_once(move || handle(event));
     };
     let started = match &places.socket {
-        Some(path) => Server::start(path, places.proxy.clone(), Arc::new(post)),
+        Some(path) => Server::start(path, places.proxy.clone(), open, Arc::new(post)),
         None => Err(Refused::Failed),
     };
     HUB.with_borrow_mut(|h| {
         h.refused = started.as_ref().err().copied();
         h.server = started.ok();
+        if h.refused != Some(Refused::InUse) {
+            h.turn = None;
+        } else if open && h.turn.is_none() {
+            h.turn = places.socket.as_deref().and_then(server::wait_for_turn);
+        }
     });
 }
 
@@ -208,16 +235,37 @@ fn handle(event: Event) {
     };
     match event {
         Event::Bind(reply) => {
-            let last = windows()
+            let open: Vec<_> = windows()
                 .into_iter()
                 .filter_map(|ui| Some((ui.last_event.get(), ui.answering()?)))
+                .collect();
+            if open.is_empty() {
+                let _ = reply.send(None);
+                return;
+            }
+            let last = open
+                .into_iter()
                 .filter(|(_, lib)| lib.link.gate.is_open())
                 .max_by_key(|(used, _)| *used);
             if let Some((_, lib)) = last {
-                let _ = reply.send(Binding {
+                let _ = reply.send(Some(Binding {
                     vault: lib.reader.vault.clone(),
                     gate: lib.link.gate.clone(),
-                });
+                }));
+            }
+        }
+        Event::Unlock => {
+            let windows = windows();
+            // One may have been opened since the click.
+            if windows.iter().any(|ui| ui.answering().is_some()) {
+                return;
+            }
+            let locked = windows.iter().filter(|ui| ui.library.borrow().is_none());
+            let last = locked
+                .filter_map(|ui| Some((ui.last_event.get(), ui.window.upgrade()?)))
+                .max_by_key(|(used, _)| *used);
+            if let Some((_, window)) = last {
+                window.present();
             }
         }
         Event::Question(question) => {
@@ -253,7 +301,8 @@ impl Desktop {
     /// The open database, if browsers can use it.
     fn answering(&self) -> Option<Rc<Library>> {
         let lib = self.library.borrow().clone()?;
-        let ready = !lib.recovery && lib.reader.vault.info().is_ok_and(|i| !i.needs_upgrade);
+        // Not `info()`, which counts the whole database, and this runs once a second.
+        let ready = !lib.recovery && lib.reader.vault.needs_upgrade().is_ok_and(|old| !old);
         ready.then_some(lib)
     }
 
@@ -336,6 +385,7 @@ impl Desktop {
         // A change is confirmed every time.
         let lasting = matches!(&ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save);
         let name = gtk::Entry::builder().max_length(64).build();
+        name.update_property(&[gtk::accessible::Property::Label("Connection name")]);
         let pairing = match &ask {
             Ask::Pairing { fingerprint } => {
                 let text = "A browser extension wants to connect to this database.";
@@ -485,6 +535,9 @@ impl Desktop {
         for browser in browsers {
             let title = browser.title();
             let (state, button) = match places.registration(browser) {
+                Registration::Ours if places.needs_firefox_164(browser) => {
+                    ("Set up. Needs Firefox 164 or later.", None)
+                }
                 Registration::Ours => ("Set up", None),
                 Registration::None => ("Not set up", Some("Set Up")),
                 Registration::Other(_) => (

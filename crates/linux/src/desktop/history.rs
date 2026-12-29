@@ -224,6 +224,7 @@ impl Desktop {
         let value = message("body");
         value.set_wrap_mode(gtk::pango::WrapMode::Char);
         look::no_hyphens(&value);
+        look::ltr(&value);
         value.set_hexpand(true);
         let show = gtk::ToggleButton::builder()
             .icon_name("view-reveal-symbolic")

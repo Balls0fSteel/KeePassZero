@@ -3,6 +3,8 @@
 Use **only disposable databases** until every part below passes, and keep another copy of each.
 What the emulators cover is in [android.md](work/android.md).
 
+Tried on emulators on 2026-12-29 (Android 9, 14, 15 and 16); see the [record](work/done/test-round-2026-12.md). The boxes stay open for a real phone.
+
 ## First: does this phone allow it?
 
 - [ ] **Settings → Autofill → Passkeys** opens a page where KeePassZero can be turned on. On

@@ -1,6 +1,7 @@
 // The app's state: open databases (one per tab, D8), the recent list, settings and the
 // platform services the models use.
 
+import CryptoKit
 import Foundation
 import KPZCore
 import KPZPlatform
@@ -174,27 +175,62 @@ public final class AppModel {
             open.grantWriteAccess(to: url)
             return open
         }
+        // A read-only file gives no read-write bookmark. Without any, the next open would
+        // take it for another database and not offer the changes kept for it.
         let bookmark = services.files.makeBookmark(for: url, readWrite: true)
-        let known = recents.items.first { recent in
-            guard let resolved = try? services.files.resolve(recent.bookmark) else {
-                return false
-            }
-            return sameFile(resolved.url, url)
-        }
+            ?? services.files.makeBookmark(for: url, readWrite: false)
+        let (known, isSameFile) = recent(for: url)
         if let known, let open = sessions.first(where: { $0.id == known.id }) {
             open.grantWriteAccess(to: url)
             return open
         }
         let name = fileName ?? (CloudAddress.isCloud(url) ? known?.displayName ?? "" : url.lastPathComponent)
         let session = DatabaseSession(
-            id: known?.id ?? UUID(),
+            id: known?.id ?? newID(for: url),
             displayName: fileName == nil && CloudAddress.isCloud(url)
                 ? name : (name as NSString).deletingPathExtension,
             fileURL: url, bookmark: bookmark, keyFileBookmark: known?.keyFileBookmark,
             services: services)
+        // Known by its place alone, it can be another database than the one Touch ID was
+        // turned on for: that has to be asked for again (D20).
+        if !isSameFile { session.setQuickUnlockEnabled(false) }
         add(session)
         record(session)
         return session
+    }
+
+    /// The recent database at `url`: the same file, or (`isSameFile` false) one that was
+    /// deleted and made again at the same place, so its bookmark leads nowhere now.
+    private func recent(for url: URL) -> (known: RecentDatabase?, isSameFile: Bool) {
+        var gone: RecentDatabase?
+        for recent in recents.items {
+            if let resolved = try? services.files.resolve(recent.bookmark) {
+                if sameFile(resolved.url, url) { return (recent, true) }
+                guard resolved.url.pathComponents.contains(".Trash") else { continue }
+            }
+            if gone == nil, url.isFileURL, let path = services.files.storedPath(recent.bookmark),
+                sameFile(URL(filePath: path), url)
+            {
+                gone = recent
+            }
+        }
+        return (gone, false)
+    }
+
+    /// The id of a database the recent list does not know. While that list is off, or when
+    /// changes wait under it, the id follows from the file's place: what a lock kept is
+    /// filed under the id and has to be found again.
+    private func newID(for url: URL) -> UUID {
+        let place = url.isFileURL
+            ? url.standardizedFileURL.resolvingSymlinksInPath().path : url.absoluteString
+        var bytes = Array(SHA256.hash(data: Data(place.utf8)).prefix(16))
+        bytes[6] = bytes[6] & 0x0F | 0x80  // version 8 (custom), RFC 9562
+        bytes[8] = bytes[8] & 0x3F | 0x80
+        let id = bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
+        // Taken by a database that was moved away from here.
+        guard !recents.contains(id: id), !sessions.contains(where: { $0.id == id }) else { return UUID() }
+        let kept = try? services.backupStore()?.list(key: DatabaseEditor.unsavedKey(id.uuidString))
+        return !recents.isEnabled || kept?.isEmpty == false ? id : UUID()
     }
 
     /// Opens a recent database from its bookmark (or selects its tab).

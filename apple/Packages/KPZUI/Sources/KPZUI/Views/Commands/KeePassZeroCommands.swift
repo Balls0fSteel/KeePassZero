@@ -25,11 +25,14 @@
             let editingSession = controller.editingSession
             let entry = editingSession?.library?.entryWindows.focused
             let lockTarget = editingSession ?? session
+            // Nil while a sheet or question is over the tab.
+            let actions = front
             // File. Replacing `.newItem` also removes "New Window" (Command-N is New Entry
             // from M5). The system's Close (Command-W) closes the tab, which closes and
             // locks its database.
-            // Help: the licence and the notices of what the app is built from.
-            CommandGroup(after: .help) {
+            // Help: the licence and the notices of what the app is built from. It replaces the
+            // system's item, which needs a help book.
+            CommandGroup(replacing: .help) {
                 Button(L("Licence and Third-Party Notices")) {
                     openWindow(id: LicenceWindow.windowID)
                 }
@@ -58,11 +61,11 @@
                             Task { await editor.save() }
                         }
                     } else {
-                        actions?.save()
+                        self.actions?.save()
                     }
                 }
                 .keyboardShortcut("s")
-                .disabled(!(entry?.model.canSave ?? (actions?.canSave == true)))
+                .disabled(!(entry?.model.canSave ?? (self.actions?.canSave == true)))
                 Divider()
                 Button(L("Lock")) { lockTarget?.requestLock() }
                     .keyboardShortcut("l")
@@ -191,13 +194,20 @@
             }
         }
 
+        /// The tab's actions, unless a sheet or question is over it.
+        private var front: SessionActions? {
+            guard let actions, !actions.ui.isCovered else { return nil }
+            return actions
+        }
+
         /// The group selected in the sidebar of the key window's tab.
         private var selectedGroup: String? {
-            guard actions != nil, case .group(let id) = actions?.library.selection else { return nil }
+            guard case .group(let id) = front?.library.selection else { return nil }
             return id
         }
 
         private func undo(redo: Bool) {
+            let actions = CommandRouting.sheetIsOpen() ? nil : front
             let databaseCan = redo ? actions?.canRedo == true : actions?.canUndo == true
             switch CommandRouting.undoRoute(
                 textEditing: CommandRouting.textIsEditing(), databaseCan: databaseCan)
@@ -211,7 +221,8 @@
             switch CommandRouting.deleteRoute(textEditing: CommandRouting.textIsEditing()) {
             case .text:
                 CommandRouting.sendEditAction(#selector(NSResponder.deleteToBeginningOfLine(_:)))
-            case .entry: actions?.deleteSelectedEntry()
+            // Also behind a sheet the tab's own state does not know (New Database, History).
+            case .entry: if !CommandRouting.sheetIsOpen() { front?.deleteSelectedEntry() }
             }
         }
 

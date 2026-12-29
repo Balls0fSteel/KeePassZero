@@ -618,6 +618,8 @@ Extends D15 and D24 to Linux. The GTK app follows the Windows app, with the same
   Windows and Linux, and used by the terminal app where it fits. Each app keeps only its windows and system calls.
 - **Browsers: a Unix socket** in `$XDG_RUNTIME_DIR/keepasszero`, in a folder only the user can open, with the peer's user checked. The
   proxy is copied to the user's data folder, because an AppImage has another path at every start.
+  One process listens, also while its databases are locked (D47). If it has none open and another process of the user has, it gives the
+  socket up to that one.
 - **Another program's registration is never dropped.** It is replaced only after a question, kept beside ours and put back.
 - **`~/.mozilla` is never created.** Since version 147 Firefox takes that folder as a sign of an old profile and would start with it.
   Without it the manifest goes to `~/.config/mozilla`, which Firefox reads from version 164.
@@ -719,12 +721,15 @@ The extension asks for a one-time code with the entry's ID and nothing else, so 
 - **The site in the question** is that of the page the login was last given to on this connection. An entry that was not given to a page yet is asked for
   with the website stored in it, and one without a website gets no code. A request that does name a page is held to it. The entry must match the site, as before.
 - **A login says that it has a code** (`"totp": "1"`), because the extension offers none otherwise. The code is not sent along: it stays a question of its own.
+- **A login names the group of its entry,** only after the user allowed it, like the login itself. Amended: without it the extension's list for updating a
+  login showed `[undefined]`.
 - **A locked database and a click.** While nothing is unlocked the app answers "Database not opened" instead of closing the connection. When the user clicked
   the extension, the apps for Windows and Mac bring their window forward to unlock. Loading a page never does. The browser gets nothing by it:
-  the next click asks again, with the usual questions. The Linux app does not listen while everything is locked, so it cannot know.
+  the next click asks again, with the usual questions. Amended: the Linux app does the same; it used to stop listening while everything was locked.
 - **A connection outlives saves and locks** and goes on with the database that is open at the next request. Closing it, as before, left the extension
   without an answer for many clicks. Nothing carries over: every use checks the pairing against the open database, and questions are asked anew.
-- **The browser is told when a database opens or closes** (`database-unlocked`, `database-locked`; Windows and Mac). Otherwise a page that was loaded while
+  Amended: a browser that was quiet for ten minutes is not dropped any more either; only a ninth one makes room for itself.
+- **The browser is told when a database opens or closes** (`database-unlocked`, `database-locked`). Otherwise a page that was loaded while
   everything was locked stays dead after the unlock. The message names nothing, and a browser can find out the same by asking.
 - **A pairing name that is taken gets a number.** The pairings travel with the database and every PC proposes the name of its browser. A pairing that
   this copy of the database already has is never replaced. Two devices that pair under the same name before they sync keep the newer one, and the other browser pairs again.

@@ -322,6 +322,7 @@ fn pair_test_associate_and_get_logins_skip_recycle_bin_expired_and_other_sites()
     assert_eq!(g["entries"][0]["login"], "alice");
     assert_eq!(g["entries"][0]["password"], SENTINEL_PASSWORD);
     assert_eq!(g["entries"][0]["uuid"], live);
+    assert_eq!(g["entries"][0]["group"], "Root");
     assert!(g["entries"][0].get("expired").is_none());
     let consents = host.0.lock().unwrap().consents.clone();
     assert_eq!(

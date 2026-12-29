@@ -25,6 +25,8 @@ protocol DatabaseFileAccess: Sendable {
     func makeBookmark(for url: URL, readWrite: Bool) -> Data?
     /// Resolves a stored bookmark.
     func resolve(_ bookmark: Data) throws -> ResolvedBookmark
+    /// Where the file was when the bookmark was made, also when it is gone; nil when unknown.
+    func storedPath(_ bookmark: Data) -> String?
     /// Reads a database with the identity it was read at (change detection, D11).
     func readSnapshot(_ url: URL) async throws -> FileSnapshot
     /// Safe save (D11): throws `PlatformError.fileChanged` with the newer file when the
@@ -51,6 +53,8 @@ extension DatabaseFileAccess {
     }
 
     func writeAccess(_ url: URL) -> FileWriteAccess { .writable }
+
+    func storedPath(_ bookmark: Data) -> String? { nil }
 
     func makeBookmark(for url: URL) -> Data? { makeBookmark(for: url, readWrite: false) }
 
@@ -103,6 +107,8 @@ struct PlatformFileAccess: DatabaseFileAccess {
         try bookmarks.resolve(bookmark)
     }
 
+    func storedPath(_ bookmark: Data) -> String? { BookmarkStore.storedPath(bookmark) }
+
     func readSnapshot(_ url: URL) async throws -> FileSnapshot {
         let started = bookmarks.startAccess(url)
         defer { if started { bookmarks.stopAccess(url) } }
@@ -149,6 +155,10 @@ struct CloudFileAccess: DatabaseFileAccess {
             return ResolvedBookmark(url: url, isStale: false)
         }
         return try base.resolve(bookmark)
+    }
+
+    func storedPath(_ bookmark: Data) -> String? {
+        CloudAddress.url(fromBookmark: bookmark) == nil ? base.storedPath(bookmark) : nil
     }
 
     func readSnapshot(_ url: URL) async throws -> FileSnapshot {

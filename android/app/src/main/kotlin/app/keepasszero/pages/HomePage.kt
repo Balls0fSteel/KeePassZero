@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.keepasszero.AppModel
+import app.keepasszero.FileWindow
 import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.core.DatabaseRef
@@ -94,7 +96,7 @@ class HomePage(app: AppModel) : Page(app) {
     /** At the bottom, where the thumb is. */
     @Composable
     private fun Actions(isFirstStart: Boolean) {
-        val pick = rememberOpenFile(app) { app.open(it) }
+        val pick = rememberOpenFile(app, FileWindow.Kind.OPEN) { app.open(it) }
         val open = { if (app.core.clouds.isEmpty()) pick() else app.push(PlacesPage(app) { app.open(it) }) }
         Surface {
             Column(
@@ -112,12 +114,13 @@ class HomePage(app: AppModel) : Page(app) {
     @Composable
     private fun Recent(database: DatabaseRef) {
         var menu by remember { mutableStateOf(false) }
-        var forgets by remember { mutableStateOf(false) }
-        val opened = ago(database.lastOpened)
+        var forgets by rememberSaveable { mutableStateOf(false) }
+        val opened = if (database.lastOpened > 0) ago(database.lastOpened) else null
         Line(
             database.title,
             Modifier.clickable { app.open(database) },
-            database.place()?.let { stringResource(R.string.provider_and_time, it, opened) } ?: opened,
+            database.place()?.let { place -> opened?.let { stringResource(R.string.provider_and_time, place, it) } ?: place }
+                ?: opened ?: stringResource(R.string.not_opened),
             icon = R.drawable.ic_database, strong = true,
             trailing = {
                 Row {

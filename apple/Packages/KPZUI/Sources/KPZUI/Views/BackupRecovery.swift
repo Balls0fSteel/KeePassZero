@@ -4,11 +4,19 @@ import UniformTypeIdentifiers
 
 /// Recovery remains available when the original database cannot be opened.
 struct BackupRecoveryButton: View {
+    /// They give the copies their names.
+    var recents: [RecentDatabase] = []
     @State private var showing = false
 
     var body: some View {
         Button(L("Recover a Backup…")) { showing = true }
-            .sheet(isPresented: $showing) { BackupRecoveryView() }
+            .sheet(isPresented: $showing) {
+                // The button stands in the value part of a form row, whose colour and
+                // alignment the sheet would take over.
+                BackupRecoveryView(recents: recents)
+                    .foregroundStyle(Color.primary)
+                    .multilineTextAlignment(.leading)
+            }
     }
 }
 
@@ -34,8 +42,29 @@ public struct BackupRecoveryView: View {
     @State private var message: LocalizedStringResource?
 
     public var body: some View {
+        #if os(iOS)
+            NavigationStack {
+                page
+                    .navigationTitle(Text(L("Recover a Backup")))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { doneButton }
+                    }
+            }
+        #else
+            page
+        #endif
+    }
+
+    private var doneButton: some View {
+        Button(L("Done")) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+    }
+
+    private var page: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("Recover a Backup")).font(.headline)
+            #if os(macOS)
+                Text(L("Recover a Backup")).font(.headline)
+            #endif
             Text(L("Save an encrypted copy to a folder, then open it with the key used at the time. The original stays unchanged."))
             List(copies) { copy in
                 #if os(iOS)
@@ -71,11 +100,15 @@ public struct BackupRecoveryView: View {
                 if busy { ProgressView() }
                 else if copies.isEmpty && message == nil { Text(L("No local backups found.")) }
             }
-            HStack {
+            #if os(iOS)
                 if let message { Text(message).accessibilityAddTraits(.isStaticText) }
-                Spacer()
-                Button(L("Done")) { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
-            }
+            #else
+                HStack {
+                    if let message { Text(message).accessibilityAddTraits(.isStaticText) }
+                    Spacer()
+                    doneButton
+                }
+            #endif
         }
         .padding()
         #if os(macOS)

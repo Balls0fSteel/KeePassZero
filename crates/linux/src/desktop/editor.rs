@@ -3,7 +3,7 @@ use crate::saving::{Change, Write};
 use kpz_ffi::desktop::{fields, groups, passgen as strength};
 use kpz_ffi::{EntryDetail, EntryEdit, FieldInfo, SecretString, Vault};
 use passgen::{inner, message, show_button};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The fields every entry has, in the order people fill them in.
 const ORDER: [&str; 5] = ["Title", "UserName", "Password", "URL", "Notes"];
@@ -48,7 +48,8 @@ enum Input {
 
 struct Field {
     name: &'static str,
-    original: String,
+    /// A web address can hold a password.
+    original: Zeroizing<String>,
     input: Input,
     generate: Option<gtk::Button>,
 }
@@ -76,6 +77,9 @@ impl Field {
         let mut generate = None;
         let input = if secret {
             let entry = gtk::PasswordEntry::new();
+            if let Some(text) = inner(&entry) {
+                look::ltr(&text);
+            }
             entry.set_placeholder_text(Some(if existing {
                 "Leave blank to keep the password"
             } else {
@@ -114,6 +118,9 @@ impl Field {
         } else {
             let entry = gtk::Entry::new();
             entry.set_enable_undo(false);
+            if name == "UserName" || name == "URL" {
+                look::ltr(&entry);
+            }
             entry.set_text(&original);
             caption.set_mnemonic_widget(Some(&entry));
             form.append(&entry);
@@ -121,7 +128,7 @@ impl Field {
         };
         Self {
             name,
-            original,
+            original: Zeroizing::new(original),
             input,
             generate,
         }
@@ -138,7 +145,7 @@ impl Field {
             }
             Input::Notes(buffer) => all_text(buffer),
         };
-        (value != self.original).then_some(value)
+        (value != *self.original).then_some(value)
     }
 
     fn wipe(&self) {
@@ -308,10 +315,9 @@ impl Expiry {
             }
         });
         let weak = calendar.downgrade();
-        let button = gtk::MenuButton::builder()
-            .icon_name("x-office-calendar-symbolic")
-            .popover(&popover)
-            .build();
+        let button = gtk::MenuButton::builder().popover(&popover).build();
+        button.set_child(Some(&look::icon(&["x-office-calendar-symbolic"])));
+        button.add_css_class("image-button");
         button.add_css_class("flat");
         button.set_tooltip_text(Some("Choose a day"));
         button.update_property(&[gtk::accessible::Property::Label("Choose a day")]);
@@ -521,6 +527,21 @@ fn reveal(vault: &Vault, id: &str, name: &str) -> Option<Zeroizing<String>> {
         .map(|s| Zeroizing::new(s.to_owned()))
 }
 
+/// Snapshots leave out a password written inside a web address. The form edits the address as
+/// it is stored, so that saving a change to it keeps that password.
+fn in_full(vault: &Vault, mut entry: EntryDetail) -> EntryDetail {
+    for field in &mut entry.fields {
+        let url = field.name == "URL" || field.name.starts_with("KP2A_URL");
+        if url
+            && field.value.is_some()
+            && let Some(value) = reveal(vault, &entry.id, &field.name)
+        {
+            field.value = Some(value.to_string());
+        }
+    }
+    entry
+}
+
 /// The parts of the form that only entries have.
 struct Extra {
     tags: gtk::Entry,
@@ -534,6 +555,15 @@ struct Extra {
     add: gtk::Button,
     rows: RefCell<Vec<Rc<Row>>>,
     stored: Vec<FieldInfo>,
+}
+
+/// The web addresses in `stored` can hold a password.
+impl Drop for Extra {
+    fn drop(&mut self) {
+        for field in &mut self.stored {
+            field.value.zeroize();
+        }
+    }
 }
 
 impl Extra {
@@ -958,11 +988,11 @@ impl Desktop {
             };
             fields.push(Field::new(&look::section(&form, ""), "Name", name, false, false));
         } else {
-            let entry = if let Target::Entry(id) = &target {
+            let mut entry = if let Target::Entry(id) = &target {
                 let Ok(e) = lib.reader.vault.entry(id.clone()) else {
                     return;
                 };
-                Some(e)
+                Some(in_full(&lib.reader.vault, e))
             } else {
                 None
             };
@@ -1013,6 +1043,9 @@ impl Desktop {
                 }
             }
             extra = Some(Extra::new(&form, entry.as_ref()));
+            for field in entry.iter_mut().flat_map(|e| &mut e.fields) {
+                field.value.zeroize();
+            }
         }
         page.append(&scroll(&form));
         let remove = matches!(target, Target::Entry(_)).then(|| {
@@ -1111,36 +1144,30 @@ impl Desktop {
             remove.connect_clicked(move |_| {
                 let Some((ui, e)) = get() else { return };
                 let detail = e.delete_text(&ui);
-                let dialog = gtk::AlertDialog::builder()
-                    .message("Delete this entry?")
-                    .detail(detail)
-                    .buttons(["Cancel", "Delete"])
-                    .cancel_button(0)
-                    .default_button(0)
-                    .modal(true)
-                    .build();
                 let get = get.clone();
-                dialog.choose(Some(&e.win), gio::Cancellable::NONE, move |choice| {
-                    if matches!(choice, Ok(1))
-                        && let Some((ui, e)) = get()
-                    {
-                        e.submit(&ui, true);
-                    }
-                });
+                let over = Some(&e.win);
+                ui.put_question(
+                    over,
+                    "Delete this entry?",
+                    &detail,
+                    &["Cancel", "Delete"],
+                    move |_, _| {
+                        if let Some((ui, e)) = get() {
+                            e.submit(&ui, true);
+                        }
+                    },
+                );
             });
         }
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let get = resolve.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
-            if state.contains(gdk::ModifierType::CONTROL_MASK)
-                && let Some((ui, e)) = get()
-            {
-                if key == gdk::Key::l {
-                    ui.lock();
+            if let Some((ui, e)) = get() {
+                if ui.lock_or_quit(key, state) {
                     return glib::Propagation::Stop;
                 }
-                if key == gdk::Key::s {
+                if key == gdk::Key::s && state.contains(gdk::ModifierType::CONTROL_MASK) {
                     e.submit(&ui, false);
                     return glib::Propagation::Stop;
                 }
@@ -1174,23 +1201,20 @@ impl Desktop {
             self.dismiss(editor, false);
             return;
         }
-        let dialog = gtk::AlertDialog::builder()
-            .message("Discard the changes?")
-            .detail("What you typed is not saved. A draft goes to Recover, encrypted.")
-            .buttons(["Keep Editing", "Keep a Draft", "Discard"])
-            .cancel_button(0)
-            .default_button(0)
-            .modal(true)
-            .build();
-        let (ui, weak) = (Rc::downgrade(self), Rc::downgrade(editor));
-        dialog.choose(Some(&editor.win), gio::Cancellable::NONE, move |choice| {
-            if let Ok(choice @ (1 | 2)) = choice
-                && let (Some(ui), Some(editor)) = (ui.upgrade(), weak.upgrade())
-                && !editor.saving.get()
-            {
-                ui.dismiss(&editor, choice == 1);
-            }
-        });
+        let weak = Rc::downgrade(editor);
+        self.put_question(
+            Some(&editor.win),
+            "Discard the changes?",
+            "What you typed is not saved. A draft goes to Recover, encrypted.",
+            &["Keep Editing", "Keep a Draft", "Discard"],
+            move |ui, choice| {
+                if let Some(editor) = weak.upgrade()
+                    && !editor.saving.get()
+                {
+                    ui.dismiss(&editor, choice == 1);
+                }
+            },
+        );
     }
 
     fn dismiss(self: &Rc<Self>, editor: &Rc<Editor>, keep: bool) {
@@ -1442,6 +1466,40 @@ pub(super) mod tests {
         save(&ui, &e)?;
         let tags = stored(&id)?.tags;
         assert!(fields::is_favorite(&tags) && tags.contains(&"home".to_owned()));
+        // A password written inside a web address is in the form, and stays with an edit.
+        let website = |e: &Editor| match e.fields.iter().find(|f| f.name == "URL").map(|f| &f.input) {
+            Some(Input::Plain(entry)) => Ok(entry.clone()),
+            _ => Err("no website"),
+        };
+        let full = "https://bob:s3cret@nas.example/x"; // made up; privacy-check: allow
+        let e = open("edit")?;
+        website(&e)?.set_text(full);
+        let extra = e.extra.as_ref().ok_or("no extra")?;
+        extra.add.emit_clicked();
+        let added = extra.rows.borrow().last().cloned().ok_or("no row")?;
+        added.name.set_text("KP2A_URL");
+        added.line.set_text(full);
+        save(&ui, &e)?;
+        let e = open("edit")?;
+        let entry = website(&e)?;
+        // Left to right in every language.
+        assert!(entry.text() == full && entry.direction() == gtk::TextDirection::Ltr);
+        let inner = entry.delegate().ok_or("no text")?;
+        assert!(inner.direction() == gtk::TextDirection::Ltr);
+        let extra = e.extra.as_ref().ok_or("no extra")?;
+        let added = extra
+            .rows
+            .borrow()
+            .iter()
+            .find(|r| r.name.text() == "KP2A_URL")
+            .cloned();
+        let added = added.ok_or("no row")?;
+        assert!(added.line.text() == full);
+        entry.set_text(&format!("{full}1"));
+        added.name.set_text("KP2A_URL_1");
+        save(&ui, &e)?;
+        assert!(*secret(&id, "URL")? == format!("{full}1"));
+        assert!(*secret(&id, "KP2A_URL_1")? == full);
         // Another icon from the grid, and back; then a time of day.
         let pick = |e: &Editor, at: i32| {
             let icon = e.icon.as_ref().ok_or("no icon")?;

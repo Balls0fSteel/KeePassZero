@@ -83,6 +83,12 @@ pub fn entry_removal(in_recycle_bin: bool, bin_enabled: bool) -> Removal {
     }
 }
 
+/// A group's name, indented by its depth. Very deep groups share the last step, so that the
+/// name stays in view.
+pub fn indented(group: &GroupInfo) -> String {
+    format!("{}{}", "  ".repeat(group.depth.min(8) as usize), group.name)
+}
+
 /// Groups an entry in `current` can move to: everything but its own group and
 /// the recycle bin (deleting is the way in). Leaving the bin restores the entry.
 /// Returns each group's id and an indented label.
@@ -90,12 +96,7 @@ pub fn move_targets(folders: &[GroupInfo], current: &str) -> Vec<(String, String
     folders
         .iter()
         .filter(|g| g.id != current && !g.is_recycle_bin && !g.in_recycle_bin)
-        .map(|g| {
-            (
-                g.id.clone(),
-                format!("{}{}", "  ".repeat(g.depth as usize), g.name),
-            )
-        })
+        .map(|g| (g.id.clone(), indented(g)))
         .collect()
 }
 
@@ -243,6 +244,13 @@ mod tests {
             group("bin", Some("root"), 1, true, false),
             group("old", Some("bin"), 2, false, true),
         ]
+    }
+
+    #[test]
+    fn the_name_of_a_very_deep_group_stays_in_view() {
+        let at = |depth| indented(&group("x", None, depth, false, false));
+        assert_eq!(at(2), "    x");
+        assert_eq!(at(126), at(8));
     }
 
     #[test]

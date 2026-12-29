@@ -39,7 +39,8 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   backups, merge, import and export.
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
   without use. Turn on **quick unlock** under **… → Database** to open with a fingerprint or face for a few days.
-  An entry you were editing is kept, encrypted, and offered after the next unlock.
+  An entry you were editing is kept, encrypted, and offered after the next unlock. The same copy is
+  made when you only switch to another app, in case Android ends KeePassZero there.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
   to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. Chrome ignores such
   a service until you also choose **Autofill using another service** in Chrome, under **Settings → Autofill
@@ -73,6 +74,11 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   **Scan QR code** here. Bluetooth must be on. The phone's own camera often shows the code
   only as text. Google Play services does the exchange with the computer, and Android asks
   where to keep the passkey: choose KeePassZero.
+
+Android does not say which port a web page has. So for an address without a domain name, such as
+`http://localhost:8123` or `https://192.0.2.7:5001`, every entry for that host is offered, whatever its port.
+
+A database is offered for filling and for passkeys once it has been unlocked in the app.
 
 An entry fills an app's own login form when one of its addresses is `androidapp://` and the
 app's id. Otherwise use the search in the suggestion; it warns when an entry belongs elsewhere.

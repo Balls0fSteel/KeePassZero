@@ -23,21 +23,7 @@ public struct ImportView: View {
     ].compactMap { $0 }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                Section {
-                    content
-                    if let problem = model.problem {
-                        Label(Self.message(problem), systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.red)
-                    }
-                } header: {
-                    Text(L("Import from Another App"))
-                }
-            }
-            .formStyle(.grouped)
-            buttons
-        }
+        page
         .fileImporter(isPresented: $picking, allowedContentTypes: Self.types) { result in
             switch result {
             case .success(let url): Task { await model.read(url) }
@@ -49,6 +35,59 @@ public struct ImportView: View {
         #if os(macOS)
             .frame(width: 460, height: 380)
         #endif
+    }
+
+    #if os(macOS)
+        private var page: some View {
+            VStack(spacing: 0) {
+                Form {
+                    Section { steps } header: { Text(L("Import from Another App")) }
+                }
+                .formStyle(.grouped)
+                buttons
+            }
+        }
+    #else
+        private var page: some View {
+            NavigationStack {
+                Form {
+                    Section { steps }
+                    if case .ready = model.step {
+                        Button(L("Choose Another File…")) { picking = true }
+                    }
+                }
+                .navigationTitle(Text(L("Import from Another App")))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+            }
+        }
+
+        @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+            if case .done = model.step {
+                ToolbarItem(placement: .confirmationAction) { Button(L("Done")) { dismiss() } }
+            } else {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L("Cancel")) { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(model.step == .importing)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if case .ready = model.step {
+                        Button(L("Import")) { start() }.disabled(!model.canImport)
+                    } else {
+                        Button(L("Choose File…")) { picking = true }.disabled(model.isBusy)
+                    }
+                }
+            }
+        }
+    #endif
+
+    @ViewBuilder private var steps: some View {
+        content
+        if let problem = model.problem {
+            Label(Self.message(problem), systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.red)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -67,11 +106,7 @@ public struct ImportView: View {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             }
             Text(L("They are in a new group named “Imported”. Undo takes them out again."))
-            Label(
-                L("The exported file is not encrypted. Delete it now, and empty the trash."),
-                systemImage: "exclamationmark.triangle"
-            )
-            .foregroundStyle(.orange)
+            WarningLabel(Text(L("The exported file is not encrypted. Delete it now, and empty the trash.")))
         }
     }
 
@@ -113,6 +148,7 @@ public struct ImportView: View {
         Label(text, systemImage: "info.circle").foregroundStyle(.secondary)
     }
 
+    #if os(macOS)
     private var buttons: some View {
         HStack {
             if case .done = model.step {
@@ -137,6 +173,7 @@ public struct ImportView: View {
         }
         .padding()
     }
+    #endif
 
     private func start() {
         Task { if await model.importEntries() { imported() } }

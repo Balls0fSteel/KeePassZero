@@ -12,5 +12,8 @@ publish.workspace = true
 sha2.workspace = true
 getrandom.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true

@@ -61,6 +61,8 @@ pub struct Login {
     pub name: String,
     pub login: String,
     pub password: Zeroizing<String>,
+    /// The name of the group it is in. The extension's list for updating a login shows it.
+    pub group: String,
     pub expired: bool,
     /// The entry can give a one-time code. The code itself is only given on request.
     pub has_code: bool,

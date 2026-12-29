@@ -3,6 +3,7 @@ package app.keepasszero.fill
 import app.keepasszero.core.now
 import app.keepasszero.ffi.Command
 import app.keepasszero.ffi.EntryEdit
+import app.keepasszero.ffi.SearchOptions
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +39,24 @@ class LoginsTest {
         add("Plain", "http://example.com/x")
         assertEquals(listOf("Plain"), offered(FillTarget.Site("http://login.example.com")))
         assertEquals(listOf("Plain", "Secure"), offered(FillTarget.Site("https://login.example.com")))
+    }
+
+    /** Android gives an app's web page without its port: a router or NAS on a port is still offered. */
+    @Test
+    fun aPortAndroidDoesNotGiveDoesNotHideALogin() {
+        phone.unlock()
+        add("Router", "https://192.0.2.7:5001/login")
+        add("Local", "http://localhost:8123/login.html")
+        assertEquals(listOf("Router"), offered(FillTarget.Site("https://192.0.2.7", anyPort = true)))
+        assertEquals(listOf("Local"), offered(FillTarget.Site("http://localhost", anyPort = true)))
+        // An http address of another host does not open an https login to a page without encryption.
+        add("Bank", "https://bank.example")
+        val bank = runBlocking { phone.session().read { it.entries("Bank", SearchOptions()).single().id } }
+        runBlocking { remember(phone.session(), bank, FillTarget.Site("http://other.example")) }
+        assertEquals(emptyList<String>(), offered(FillTarget.Site("http://bank.example", anyPort = true)))
+        assertEquals(listOf("Bank"), offered(FillTarget.Site("https://bank.example", anyPort = true)))
+        // A port that is known still has to be the entry's.
+        assertEquals(emptyList<String>(), offered(FillTarget.Site("https://192.0.2.7")))
     }
 
     @Test

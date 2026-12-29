@@ -20,8 +20,8 @@
 //!   `0300.0.2.1` are all `192.0.2.1`); it is turned into dotted form, or refused when it
 //!   is not a valid address (`example.0x1`).
 //! - **Ports.** A missing port means the default of the scheme (80 for `http`, 443 for
-//!   `https`). A stored URL without scheme and port matches any port only when the
-//!   request has no scheme either.
+//!   `https`). A stored address without scheme and port (`192.0.2.1`, `localhost`)
+//!   matches any port, at `Host` level.
 //! - **Paths** lose their dot segments (`.`, `..`, also as `%2e`) before the prefix test,
 //!   so `/app1/../app2` is `/app2`. A `\` counts as a `/`.
 //! - **Schemes.** A stored URL without scheme matches `http` and `https` requests (and a

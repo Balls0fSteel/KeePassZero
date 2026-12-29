@@ -18,9 +18,28 @@ sha256sum -c "$app.sha256" && chmod +x "$app" && "./$app"
 
 These builds need a graphical desktop with **system GTK 4.10 or later** and
 compatible GNU/Linux libraries. GTK is dynamically linked and isn't bundled.
+With an older or a missing GTK the AppImage says so and ends; on a system
+without the GNU C library (Alpine) it does not start at all. The icons come from
+the Adwaita icon theme and need the SVG loader of gdk-pixbuf, which a minimal
+installation can lack (`gdk-pixbuf-loader-rsvg` on openSUSE).
 The builds were made on Debian 13. When FUSE mounting is unavailable, try
 `APPIMAGE_EXTRACT_AND_RUN=1 "./$app"`. This still requires the system libraries.
 The local checksums detect transfer errors. They do not authenticate a publisher.
+
+### Open databases from the file manager
+
+Desktops do not know the `.kdbx` type by themselves. From the source folder,
+install the type and the desktop file for your user:
+
+```bash
+xdg-mime install --mode user packaging/linux/keepasszero-kdbx.xml
+install -Dm644 packaging/linux/org.keepasszero.KeePassZero.desktop \
+  -t ~/.local/share/applications
+```
+
+Then edit `Exec=` in the installed desktop file to the full path of the AppImage
+or the program, keeping `%f`, and run
+`update-desktop-database ~/.local/share/applications`.
 
 ## Open and browse
 
@@ -39,8 +58,8 @@ The local checksums detect transfer errors. They do not authenticate a publisher
 - **New Window** in the main menu opens another database beside this one. One database opens in one window only,
   also when you reach it through a link. **Quit** (Ctrl+Q) closes all windows. If the preferences reopen databases
   at the start, those that were open then come back, each locked.
-- Minimizing a window locks it where the desktop tells the app, which not every Wayland desktop does.
-  Do not rely on it: use **Ctrl+L**, or a short idle time in the preferences.
+- Minimizing a window locks it where the desktop tells the app. GNOME and KDE on Wayland do not.
+  There, use **Ctrl+L** or a short idle time in the preferences.
 - Supply a password, a key file, a [hardware key](#hardware-key), or several of them. Leave
   the password blank for the others alone.
   The app limits databases to 512 MiB and key files to 16 MiB. It asks before an unlock
@@ -63,17 +82,22 @@ The local checksums detect transfer errors. They do not authenticate a publisher
   update every second, with the time they have left. A message says what was copied and when it is
   cleared. Clipboard clearing only applies
   while the app owns the copied item. A save does not shorten the time, a lock clears at once.
-  Clipboard history tools may retain copies.
+  Clipboard history tools may retain copies. **KDE's Klipper does**: it keeps copied passwords in
+  its history, in clear text on disk (`~/.local/share/klipper`), also after the app cleared the
+  clipboard or locked. The hint that asks a history to leave a value out does not reach it. Turn
+  the history off, or clear it in Klipper, if that matters. GNOME's clipboard extensions and tools
+  such as Diodon may do the same.
 - **Ctrl+L** locks. The app also locks when it was not used for a while and
   listens for GTK screensaver and system login manager events.
-  Desktop support varies. Lock manually before leaving. The file selection
+  Desktop support varies. A screen locked by XScreenSaver (the LXQt default on Debian) is not
+  seen. Lock manually before leaving, or set a short idle time. The file selection
   stays in the window for unlocking. Closing the window forgets the selection.
 - **Preferences** (**Ctrl+,**) sets the time until locking (5 minutes at first) and until the clipboard
   is cleared, locking when minimized, light or dark, whether recent files are remembered and whether the
   databases that were open come back at the next start (locked), searching in hidden fields and how many
   backups to keep. The appearance and the accent
-  colour follow the desktop through its portal. A GTK theme of your own, also one with high
-  contrast, keeps its colours. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
+  colour follow the desktop through its portal, and so does the request for higher contrast.
+  A GTK theme of your own, also one with high contrast, keeps its colours. Settings are in `$XDG_CONFIG_HOME/keepasszero`. They hold
   file paths while recent files are on, never passwords or key files.
 - Use a fully downloaded local copy in a synced folder. The provider handles
   transfers. The app works on local files without signing in to any service.
@@ -240,11 +264,15 @@ extension. It is **off** until you turn it on. It opens no network connection.
   starting the helper program. Use a browser package of your distribution.
 - KeePassZero asks before it fills or saves. **Deny**, closing the question,
   locking and two minutes without an answer all refuse the request.
-- Locking or closing the database ends the browser's access at once. What a
+- Locking or closing the database ends the browser's access at once. The extension
+  stays connected and hears only that no database is open. A click on it brings the
+  window forward to unlock, where the desktop lets a program do that, and after the
+  unlock it goes on without **Reload**. What a
   browser saved goes through the same verified save as your own edits. If you
   lock just after it, the save finishes in the background.
-- The unlocked database you used last answers. With several windows in separate
-  processes, one of them answers and another takes over when it closes.
+- The unlocked database you used last answers. When you started the app several
+  times, one of these processes answers. Another with an open database takes over when the
+  first has none open any more or ends; then press **Reload** in the extension.
   KDBX 3.1 files and recovery copies never answer.
 - **Paired with this database** in the same window lists the browsers and
   revokes them.
@@ -306,7 +334,8 @@ unneeded copies. Moving a database changes its identifier.
   invalid input or unavailable storage can prevent it. The app locks even if
   draft creation fails. If an ordinary save reports a storage problem and
   leaves the form open, correct the problem and retry before closing.
-- Read-only and multiply linked files are refused for replacement. Keep
+- Read-only and multiply linked files are refused for replacement, and the
+  message says which it was, as it does for a full disk. Keep
   independent backups while testing. A recovery folder on the same disk
   cannot protect against loss of the disk.
 
@@ -314,7 +343,8 @@ unneeded copies. Moving a database changes its identifier.
 
 Use the repository's Rust toolchain, a C toolchain, pkg-config and GTK 4
 development files (at least 4.10). The tests also need Xvfb, xauth and
-dbus-run-session. Run these commands at the repository root.
+dbus-run-session; with python3-xlib installed they also press keys. Run these
+commands at the repository root.
 
 ```bash
 export CARGO_INCREMENTAL=0

@@ -134,7 +134,7 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The login was not saved.", bundle: .module)
         case .saveFailed(.cloud(let problem)):
             problem.message + " " + String(localized: "The login was not saved.", bundle: .module)
-        case .saveFailed(.writeFailed), .saveFailed(.hardwareKey):
+        case .saveFailed(.writeFailed), .saveFailed(.diskFull), .saveFailed(.hardwareKey):
             String(localized: "The login could not be saved. The database file is unchanged.", bundle: .module)
         }
     }
@@ -163,7 +163,7 @@ public enum AutoFillFailure: Sendable, Equatable {
             String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cloud(let problem)):
             problem.message + " " + String(localized: "The passkey was not saved.", bundle: .module)
-        case .saveFailed(.writeFailed), .saveFailed(.hardwareKey):
+        case .saveFailed(.writeFailed), .saveFailed(.diskFull), .saveFailed(.hardwareKey):
             String(localized: "The passkey could not be saved. The database file is unchanged.", bundle: .module)
         }
     }

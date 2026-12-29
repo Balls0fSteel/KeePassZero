@@ -15,8 +15,7 @@ struct PhoneSaveStatus: View {
                     !editor.keptChanges.isEmpty || editor.lastMerge != nil || editor.mergeWasCut {
             VStack(alignment: .leading, spacing: 8) {
                 if let failure = editor.lastFailure {
-                    Label(message(failure), systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
+                    WarningLabel(Text(message(failure)))
                 }
                 if editor.hasUnsavedChanges {
                     if editor.lastFailure == .needsUpgrade || !editor.allowUpgrade {
@@ -43,7 +42,11 @@ struct PhoneSaveStatus: View {
                     Button("Dismiss") { editor.dismissMergeWasCut() }
                 }
                 if let summary = editor.lastMergeSummary {
-                    Label("Merged changes from another app or device: \(summary).", systemImage: "arrow.triangle.merge")
+                    Label(
+                        editor.lastMergeWasKept
+                            ? "Recovered changes merged: \(summary)."
+                            : "Merged changes from another app or device: \(summary).",
+                        systemImage: "arrow.triangle.merge")
                     Button("Dismiss") { editor.dismissMergeNotice() }
                 }
             }
@@ -78,6 +81,7 @@ struct PhoneSaveStatus: View {
         case .cannotMerge: "The copies could not be merged safely. Keep both versions."
         case .keptWithOtherKey: "Some kept changes are encrypted with another master key, an older or a newer one. Use Recover a Backup, save a copy and open it with the key you used then."
         case .writeFailed: "Save failed. Check free space and provider access."
+        case .diskFull: "Save failed: there is no free space. The file is unchanged. Free some space, then try again."
         case .needsUpgrade: "This database needs an upgrade before saving."
         case .hardwareKey: "The database needs a hardware key."
         case .cloud(let problem): problem.message

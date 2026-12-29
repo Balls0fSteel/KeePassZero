@@ -121,7 +121,7 @@
     <string name="failure_bad_key_file">The key file cannot be read or is not valid. Choose it again.</string>
     <string name="lent_file">%1$s only lets KeePassZero read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from %1$s works in full.</string>
     <string name="lent_pick">Choose the file</string>
-    <string name="other_app">The other app</string>
+    <string name="lent_file_unnamed">The other app only lets KeePassZero read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from the other app works in full.</string>
     <string name="failure_sign_in">The cloud service wants you to sign in again.</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_out">Sign out</string>
@@ -158,7 +158,7 @@
     <string name="finish_edit_first">Save or discard the entry you are editing first.</string>
     <string name="edit_waits">Locked. Your edit is kept: unlock to go on.</string>
     <string name="edit_waits_title">Finish your edit?</string>
-    <string name="edit_waits_text">The database locked while you were editing an entry. Save those changes now? If the entry changed elsewhere meanwhile, that version stays under Earlier versions.</string>
+    <string name="edit_waits_text">You were editing an entry and had not saved it. Save those changes now? If the entry changed elsewhere meanwhile, that version stays under Earlier versions.</string>
     <string name="edit_waits_save">Save changes</string>
     <string name="edit_not_restored">Your changes could not be saved. They are still kept on this phone. Lock and unlock the database to try again.</string>
     <string name="edit_lost">The database locked while you were editing. The text you had not saved is gone.</string>
@@ -235,6 +235,9 @@
     <string name="no_browser">No app on this phone opens this address.</string>
     <string name="attachment_damaged">Damaged</string>
     <string name="file_saved">File saved.</string>
+    <string name="nothing_saved">Nothing was saved: KeePassZero was closed or locked meanwhile. Please try again.</string>
+    <string name="file_not_used">The file was not used: KeePassZero was closed or locked meanwhile. Please try again.</string>
+    <string name="not_opened">Not opened yet</string>
     <string name="file_not_saved">The file could not be saved. Try another place.</string>
     <string name="expired_on">Expired on %1$s</string>
     <string name="expires_on">Expires on %1$s</string>

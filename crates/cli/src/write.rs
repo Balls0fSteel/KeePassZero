@@ -406,7 +406,21 @@ fn save<T>(
         )
     };
     #[cfg(not(all(feature = "tui", target_os = "linux")))]
-    let backups = backups(args);
+    let backups = {
+        // A save puts a new file in place: it would undo a write protection, and another name
+        // of the same file would keep the old content.
+        let meta = std::fs::metadata(path).map_err(|_| Failure::other("file unavailable"))?;
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::MetadataExt::nlink(&meta) > 1;
+        #[cfg(not(unix))]
+        let linked = false;
+        if linked || meta.permissions().readonly() {
+            return Err(Failure::other(
+                "cannot replace a read-only or multiply linked file",
+            ));
+        }
+        backups(args)
+    };
     for attempt in 0..2 {
         let (bytes, full) = encrypt(&opened.vault, key, hw.as_ref(), &options)?;
         if bytes.len() as u64 > crate::DB_LIMIT {

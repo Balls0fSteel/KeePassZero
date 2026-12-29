@@ -75,6 +75,12 @@ pub fn text(unix: i64) -> String {
     )
 }
 
+/// [`text`] with the seconds, for versions made within a minute.
+pub fn text_with_seconds(unix: i64) -> String {
+    let seconds = local(unix).map_or(0, |t| t.wSecond);
+    format!("{}:{seconds:02}", text(unix))
+}
+
 /// Bytes that compare the way the user's language sorts `text`: accents and case count only
 /// between texts that are the same without them, and numbers go by their value.
 pub fn sort_key(text: &str) -> Vec<u8> {

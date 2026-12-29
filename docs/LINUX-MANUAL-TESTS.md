@@ -10,6 +10,9 @@ For the static binary, start with the [terminal checklist](#static-cli-and-tui).
 Run the [Nextcloud](#nextcloud) and [OneDrive](#onedrive-and-late-changes)
 checks in both the AppImage and the static terminal editor.
 
+Tried on virtual machines on 2026-12-29 (GNOME, KDE, Cinnamon, LXQt; the AppImage on six distributions); see the [record](work/done/test-round-2026-12.md).
+The boxes stay open for a real computer: suspend, several screens, a YubiKey, Orca by ear.
+
 ## Desktop sessions
 
 - [ ] Open two disposable databases through the file manager or AppImage.

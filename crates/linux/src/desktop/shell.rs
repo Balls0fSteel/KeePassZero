@@ -103,8 +103,7 @@ impl Desktop {
             let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) else {
                 return glib::Propagation::Proceed;
             };
-            if key == gdk::Key::l && state.contains(gdk::ModifierType::CONTROL_MASK) {
-                ui.lock();
+            if ui.lock_or_quit(key, state) {
             } else if key == gdk::Key::Escape && win.is_sensitive() {
                 ui.close_dialog(&win);
             } else {
@@ -178,25 +177,81 @@ impl Desktop {
         button: &str,
         then: impl FnOnce(&Rc<Self>) + 'static,
     ) {
-        let dialog = gtk::AlertDialog::builder()
-            .message(message)
-            .detail(detail.replace("\r\n", "\n"))
-            .buttons(["Cancel", button])
-            .cancel_button(0)
-            .default_button(0)
-            .modal(true)
-            .build();
-        let weak = Rc::downgrade(self);
-        let asking = self.asking.borrow().clone();
-        let guard = asking.clone();
-        dialog.choose(self.front().as_ref(), Some(&asking), move |choice| {
-            if matches!(choice, Ok(1))
-                && !guard.is_cancelled()
-                && let Some(ui) = weak.upgrade()
-            {
-                then(&ui);
+        let then = std::cell::Cell::new(Some(then));
+        let over = self.front();
+        self.put_question(
+            over.as_ref(),
+            message,
+            detail,
+            &["Cancel", button],
+            move |ui, _| {
+                if let Some(then) = then.take() {
+                    then(ui);
+                }
+            },
+        );
+    }
+
+    /// A question over `over` with `buttons`, of which the first cancels and is the default.
+    /// `then` gets the number of another one. A window of our own, not `gtk::AlertDialog`,
+    /// so that Ctrl+L and Ctrl+Q work in it too.
+    pub(super) fn put_question(
+        self: &Rc<Self>,
+        over: Option<&gtk::Window>,
+        message: &str,
+        detail: &str,
+        buttons: &[&str],
+        then: impl Fn(&Rc<Self>, usize) + 'static,
+    ) {
+        let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        pad(&page, 20);
+        for (text, style) in [(message, "heading"), (&detail.replace("\r\n", "\n"), "body")] {
+            let text = label(text, style);
+            text.set_wrap(true);
+            text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+            text.set_max_width_chars(48);
+            page.append(&text);
+        }
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_halign(gtk::Align::End);
+        row.set_margin_top(8);
+        page.append(&row);
+        let win = self.dialog("KeePassZero", (440, -1), &page);
+        if let Some(over) = over {
+            win.set_transient_for(Some(over));
+        }
+        let then = Rc::new(then);
+        for (number, name) in buttons.iter().enumerate() {
+            let button = gtk::Button::with_label(name);
+            row.append(&button);
+            if number == 0 {
+                win.set_default_widget(Some(&button));
+                button.grab_focus();
             }
-        });
+            let (ui, weak, then) = (Rc::downgrade(self), win.downgrade(), then.clone());
+            button.connect_clicked(move |_| {
+                let (Some(ui), Some(win)) = (ui.upgrade(), weak.upgrade()) else {
+                    return;
+                };
+                ui.close_dialog(&win);
+                if number > 0 {
+                    then(&ui, number);
+                }
+            });
+        }
+    }
+
+    /// Ctrl+L and Ctrl+Q, which work in every window of ours. `true`: it was one of them.
+    pub(super) fn lock_or_quit(self: &Rc<Self>, key: gdk::Key, state: gdk::ModifierType) -> bool {
+        if !state.contains(gdk::ModifierType::CONTROL_MASK) {
+            return false;
+        }
+        match key.to_lower() {
+            gdk::Key::l => self.lock(),
+            gdk::Key::q => self.quit(),
+            _ => return false,
+        }
+        true
     }
 
     /// Let the user pick a local file to read, or with `name` a new file to write. Nothing

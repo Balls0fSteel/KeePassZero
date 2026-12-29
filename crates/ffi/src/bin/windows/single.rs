@@ -90,22 +90,28 @@ fn name_of(session: u64, path: &str) -> String {
 }
 
 /// The database a start was given: a KDBX file that is there, on this PC. A network location is
-/// never contacted because of an argument.
-pub fn database(path: &Path) -> Option<PathBuf> {
+/// never contacted because of an argument. Else what to tell the user.
+pub fn database(path: &Path) -> Result<PathBuf, &'static str> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("kdbx"))
-        || settings::is_remote(path)
     {
-        return None;
+        return Err(NOT_A_DATABASE);
     }
-    let path = std::path::absolute(path).ok()?;
+    if settings::is_remote(path) {
+        return Err(REMOTE);
+    }
+    let path = std::path::absolute(path).map_err(|_| NOT_FOUND)?;
     if settings::is_remote(&path) {
-        return None;
+        return Err(REMOTE);
     }
-    settings::files_within(vec![path], Duration::from_secs(2)).pop()
+    settings::files_within(vec![path], Duration::from_secs(2))
+        .pop()
+        .ok_or(NOT_FOUND)
 }
-pub const NOT_A_DATABASE: &str = "Use Open to select a KeePass database.";
+const NOT_A_DATABASE: &str = "That is not a .kdbx file. Use Open to select a KeePass database.";
+const NOT_FOUND: &str = "The database file was not found. Use Open to select it.";
+const REMOTE: &str = "That database is on a network location. Use Open to select it.";
 
 #[cfg(windows)]
 pub use win::*;
@@ -380,7 +386,16 @@ pub mod tests {
             database(&dir),
         ];
         std::fs::remove_dir_all(&dir)?;
-        assert_eq!(found, [Some(good), None, None, None, None]);
+        assert_eq!(
+            found,
+            [
+                Ok(good),
+                Err(NOT_A_DATABASE),
+                Err(NOT_FOUND),
+                Err(REMOTE),
+                Err(NOT_A_DATABASE)
+            ]
+        );
         Ok(())
     }
 

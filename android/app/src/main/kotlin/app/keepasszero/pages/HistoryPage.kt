@@ -1,5 +1,8 @@
 package app.keepasszero.pages
 
+import androidx.compose.material3.LocalTextStyle
+import app.keepasszero.fill.ui.ownDirection
+import app.keepasszero.fill.ui.leftToRight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,7 +124,7 @@ class VersionPage(app: AppModel, session: Session, private val entryId: String, 
 
     @Composable
     override fun Content() {
-        var deletes by remember { mutableStateOf(false) }
+        var deletes by rememberSaveable { mutableStateOf(false) }
         val old = loaded?.previous
         FormFrame(
             old?.modified?.let(::dateTime) ?: stringResource(R.string.history), app::back,
@@ -174,7 +178,11 @@ class VersionPage(app: AppModel, session: Session, private val entryId: String, 
                 )
                 val value = if (field.isConcealed) shown[field.name] else field.value.orEmpty()
                 if (value == null) Text(DOTS, Modifier.semantics { contentDescription = hiddenText })
-                else Text(value, fontFamily = if (field.isConcealed) FontFamily.Monospace else null)
+                else Text(
+                    value, fontFamily = if (field.isConcealed) FontFamily.Monospace else null,
+                    style = if (field.isConcealed || field.name == USER_NAME || field.name == URL) LocalTextStyle.current.leftToRight()
+                    else LocalTextStyle.current.ownDirection(),
+                )
             }
             if (field.isConcealed) RevealAction(shown[field.name] != null, label) { reveal(field.name) }
         }

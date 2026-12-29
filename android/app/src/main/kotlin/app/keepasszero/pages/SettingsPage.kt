@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -201,7 +202,7 @@ class SettingsPage(app: AppModel) : Page(app) {
 
     @Composable
     private fun RememberPart(now: Settings) {
-        var asks by remember { mutableStateOf(false) }
+        var asks by rememberSaveable { mutableStateOf(false) }
         SwitchLine(stringResource(R.string.remember_databases), now.rememberDatabases, stringResource(R.string.remember_databases_hint)) {
             if (it) set { s -> s.copy(rememberDatabases = true) } else asks = true
         }

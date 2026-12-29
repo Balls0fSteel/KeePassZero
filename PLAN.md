@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-28_201001_1798485001
+Updated: 2026-12-29_074106_1798526466
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -53,15 +53,16 @@ the App Store privacy answers.
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
-- look at the Windows app on a real screen with high DPI, with a contrast theme, with Narrator and on Windows 10.
+- look at the Windows app on a real screen with high DPI, with Narrator and on Windows 10.
 
-**New look of the Windows, Linux and terminal apps** is on `main` and in no release yet ([record](docs/work/done/desktop-look.md)). It needs a look on real
-hardware before the next beta: the [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#settings-recent-files-and-several-windows) for two displays, menus, icons and the table, and the
-Linux app on a real desktop, above all locking when minimized.
+**New look of the Windows, Linux and terminal apps** is on `main` and in no release yet ([record](docs/work/done/desktop-look.md)). It needs a look on two real displays.
 
 **Browser, recycle bins and Windows** are on `main` and in no release yet: codes and passwords through the real extension (D47), two recycle bins become one (D48),
-one Windows program with an icon beside the clock (D49), several entries at once on Windows. Open: the new [Windows checks](docs/WINDOWS-MANUAL-TESTS.md#one-program-and-the-icon-beside-the-clock),
-the Mac app and Firefox with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
+one Windows program with an icon beside the clock (D49), several entries at once on Windows. Open: the Mac app with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
+
+**Everything untested was tested** on virtual machines ([record](docs/work/done/test-round-2026-12.md)); about 140 findings are repaired and in no release yet.
+**Beta 4 for Windows never clears a copied password from the clipboard,** so a new beta should come soon. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
+and what needs real devices: fingerprint and face, YubiKey, real cloud accounts, a real Windows 10 PC, screen readers by ear, sleep.
 
 **Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
 ([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
@@ -70,6 +71,7 @@ The website and the store texts have no pictures of the apps yet; the stores nee
 
 **Questions for the owner:**
 
+00. **Android passkeys:** ask for the fingerprint or master password whenever a site requires a verified user? Today the app always claims it.
 0. **M8 for the Mac 1.0:** required before release, or can it follow? (Windows answers
    are D22 and D23.)
 0b. **Before App Store submission:** confirm the App Store seller identity and support
@@ -123,14 +125,13 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
   asks since M4). Model parse and serialize still recurse, bounded by the 128-level group limit; a tree built by hand can still overflow on drop.
 - Hardware keys: where the response enters the composite key is a belief until checked
   against a KeePassXC YubiKey database (docs/work/m7-hwkey.md).
-- Browser: `crypto_box` 0.9 adds a second `cipher` generation. The extension was run in Edge only.
+- Browser: `crypto_box` 0.9 adds a second `cipher` generation. The extension was run in Edge, and on Linux in Firefox ESR and Chromium.
 - Merging stops for unsupported attachment references, extensions that cannot be preserved and a few cases of
   recycle bins that contradict each other (D48). Keep both files for manual resolution. Equal
   modification times favor the merge destination (disk on Windows).
 - The gzip encoder's internal window is not wiped after a save (`flate2` keeps it).
 - A group deleted in another app comes back after a merge if that app does not record
-  the group's contents as deleted (safe by design). KeePassXC records them; KeePass 2.x
-  is unchecked (needs Windows or Mono).
+  the group's contents as deleted (safe by design). KeePassXC and KeePass 2.x record them.
 - On the Mac, iPhone and Android two devices that change different fields of one entry: the newer entry wins whole, the other is in its
   history ([backlog](docs/BACKLOG.md#after-10)).
 - Two copies that change one entry in the same second produce two versions with one time after a merge.

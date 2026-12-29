@@ -118,9 +118,11 @@ impl Report {
 
     pub fn message(&self) -> Option<&'static str> {
         if self.checkpoint_failed {
-            Some("Local checkpoint unavailable. Check Recover before closing.")
+            Some(
+                "The last local copy could not be read, perhaps because of a new master key. Look at it in Recover.",
+            )
         } else if self.skipped {
-            Some("Some copies could not be merged. Originals kept. Review with Merge copy…")
+            Some("Some copies could not be merged. Originals kept. Review with Merge a copy…")
         } else if self.spared {
             Some(super::redo::SPARED)
         } else if self.imported > 0 {

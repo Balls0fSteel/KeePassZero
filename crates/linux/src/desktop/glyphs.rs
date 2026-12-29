@@ -32,6 +32,33 @@ pub(super) enum Glyph {
     Apple,
     LetterW,
     Dollar,
+    // Not for entries: signs that desktop themes draw in colour, or one like another.
+    Star,
+    StarOutline,
+    Tag,
+    Calendar,
+    Undo,
+    Redo,
+}
+
+/// The corners of a five-pointed star.
+fn star() -> [(f64, f64); 10] {
+    std::array::from_fn(|i| {
+        let r = if i % 2 == 0 { 7.4 } else { 3.3 };
+        let (y, x) = (i as f64 * PI / 5. - FRAC_PI_2).sin_cos();
+        (8. + r * x, 8.4 + r * y)
+    })
+}
+
+/// An arrow that turns back to the left.
+fn back(c: &Context) -> Result<(), Error> {
+    c.set_line_width(1.8);
+    c.move_to(5., 5.5);
+    c.line_to(9.5, 5.5);
+    c.arc(9.5, 9.5, 4., -FRAC_PI_2, FRAC_PI_2);
+    c.line_to(6., 13.5);
+    c.stroke()?;
+    shape(c, &[(1.2, 5.5), (6., 1.5), (6., 9.5)])
 }
 
 fn line(c: &Context, points: &[(f64, f64)]) -> Result<(), Error> {
@@ -118,8 +145,23 @@ fn cut(c: &Context, draw: impl FnOnce(&Context) -> Result<(), Error>) -> Result<
 }
 
 impl Glyph {
+    /// Our own picture for a themed icon that does not look the same on every desktop.
+    /// `mirrored` for a right-to-left language, where the arrows of undo and redo turn round.
+    pub(super) fn instead_of(name: &str, mirrored: bool) -> Option<Self> {
+        Some(match name {
+            "starred-symbolic" => Self::Star,
+            "non-starred-symbolic" => Self::StarOutline,
+            "user-bookmarks-symbolic" => Self::Tag,
+            "x-office-calendar-symbolic" => Self::Calendar,
+            "edit-undo-symbolic" if !mirrored => Self::Undo,
+            "edit-redo-symbolic" if mirrored => Self::Undo,
+            "edit-undo-symbolic" | "edit-redo-symbolic" => Self::Redo,
+            _ => return None,
+        })
+    }
+
     #[cfg(test)]
-    pub(super) const ALL: [Self; 21] = [
+    pub(super) const ALL: [Self; 27] = [
         Self::Globe,
         Self::KeyRing,
         Self::Bolt,
@@ -141,6 +183,12 @@ impl Glyph {
         Self::Apple,
         Self::LetterW,
         Self::Dollar,
+        Self::Star,
+        Self::StarOutline,
+        Self::Tag,
+        Self::Calendar,
+        Self::Undo,
+        Self::Redo,
     ];
 
     /// Draw on the 16 by 16 grid with the colour that is set.
@@ -149,6 +197,37 @@ impl Glyph {
         c.set_line_cap(LineCap::Round);
         c.set_line_join(LineJoin::Round);
         match self {
+            Self::Star => shape(c, &star()),
+            Self::StarOutline => {
+                c.set_line_width(1.2);
+                for (x, y) in star() {
+                    c.line_to(x, y);
+                }
+                c.close_path();
+                c.stroke()
+            }
+            Self::Tag => {
+                shape(c, &[(1.5, 1.5), (8., 1.5), (14.8, 8.3), (8.3, 14.8), (1.5, 8.)])?;
+                cut(c, |c| dot(c, 5., 5., 1.5))
+            }
+            Self::Calendar => {
+                rounded(c, 2., 3., 12., 11.5, 1.5);
+                c.stroke()?;
+                line(c, &[(2., 6.8), (14., 6.8)])?;
+                for x in [5., 11.] {
+                    line(c, &[(x, 1.5), (x, 3.5)])?;
+                }
+                for (x, y) in [(5., 9.5), (8., 9.5), (11., 9.5), (5., 12.), (8., 12.)] {
+                    dot(c, x, y, 0.9)?;
+                }
+                Ok(())
+            }
+            Self::Undo => back(c),
+            Self::Redo => {
+                c.translate(16., 0.);
+                c.scale(-1., 1.);
+                back(c)
+            }
             Self::Globe => {
                 ring(c, 8., 8., 6.5)?;
                 oval(c, 8., 8., (3., 6.5))?;

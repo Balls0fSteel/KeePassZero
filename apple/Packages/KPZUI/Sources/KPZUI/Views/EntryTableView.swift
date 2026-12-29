@@ -143,6 +143,7 @@ public struct EntryTableView: View {
             Button(L("Copy User Name")) { detail(id)?.copyUserName() }
                 .disabled(row?.userName.isEmpty != false)
             Button(L("Copy Password")) { detail(id)?.copyPassword() }
+                .disabled(!actions.hasPassword(id))
             if row?.hasOneTimeCode == true {
                 Button(L("Copy One-Time Code")) { detail(id)?.copyOneTimeCode() }
             }

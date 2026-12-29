@@ -275,7 +275,7 @@ fn arrange(hwnd: HWND, passphrase: bool) {
     let y = y + line + px(8);
     cards.rules.push(draw::rect(0, y, width, px(1).max(1)));
     let y = y + px(16);
-    put(AGAIN, margin, y, px(132), px(34));
+    put(AGAIN, margin, y, px(112), px(34));
     put(IDCANCEL as u16, width - margin - px(92), y, px(92), px(34));
     put(IDOK as u16, width - margin - px(92 * 2 + 8), y, px(92), px(34));
     put(COPY, width - margin - px(92 * 3 + 16), y, px(92), px(34));
@@ -318,6 +318,9 @@ fn generate(hwnd: HWND, state: &mut State, number_ok: bool) {
                         }
                         Err(_) => "Cannot generate a password.".to_owned(),
                     },
+                    Err(_) if !state.settings.passphrase && state.settings.length < 4 => {
+                        "Too short: every chosen kind of character needs a place.".to_owned()
+                    }
                     Err(_) => "Cannot generate a password with these choices.".to_owned(),
                 }
             }

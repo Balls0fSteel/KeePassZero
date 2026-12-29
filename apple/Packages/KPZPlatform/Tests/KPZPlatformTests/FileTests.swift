@@ -129,3 +129,21 @@ import Testing
     #expect(FileWriteAccess.of(dir.appendingPathComponent("gone.kdbx")) == .lockedFile)
     // `.readOnlyGrant` needs a sandbox; the signed app's hand check covers it.
 }
+
+@MainActor
+@Test func databasesOfOneNameAreToldApartByTheirFolders() throws {
+    let dir = try makeTemporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func recent(_ folder: String, _ name: String) throws -> RecentDatabase {
+        let parent = dir.appendingPathComponent(folder)
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        let file = parent.appendingPathComponent("\(name).kdbx")
+        try Data([1]).write(to: file)
+        let bookmark = try file.bookmarkData()
+        // Also for a file that is gone.
+        try FileManager.default.removeItem(at: file)
+        return RecentDatabase(displayName: name, bookmark: bookmark)
+    }
+    let items = [try recent("Home", "demo"), try recent("Work", "demo"), try recent("Work", "other")]
+    #expect(items.foldersOfRepeatedNames == [items[0].id: "Home", items[1].id: "Work"])
+}

@@ -74,6 +74,9 @@ interface Recents {
     /** The database unlocked last, unless another app lent its file for that one time only. */
     fun lastUsed(): DatabaseRef?
 
+    /** [id] was unlocked just now. Filling and passkeys offer only databases that were. */
+    fun opened(id: String)
+
     /** Null forgets it. The access it needs is kept as long as it is listed or in use. */
     fun setKeyFile(id: String, keyFile: Uri?)
 
@@ -227,6 +230,12 @@ interface Session {
      * never into the file by itself (D43).
      */
     var unfinished: (() -> ((Vault) -> List<Command>)?)?
+
+    /** Keeps the [unfinished] edit like a lock does, while the form stays: the app may be ended in the background. */
+    fun keepAside()
+
+    /** The form is in front again: what [keepAside] kept goes. */
+    fun dropAside()
 
     /** A lock cut a change off, and it can still be made with [restoreDraft]. */
     val hasDraft: Boolean

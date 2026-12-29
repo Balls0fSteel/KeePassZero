@@ -10,9 +10,12 @@ import SwiftUI
 public struct GeneratorView: View {
     @Bindable var model: GeneratorModel
     var use: ((Data) -> Void)?
+    /// Said below the phone's form.
+    var note: Text?
 
-    public init(model: GeneratorModel, use: ((Data) -> Void)? = nil) {
+    public init(model: GeneratorModel, note: Text? = nil, use: ((Data) -> Void)? = nil) {
         self.model = model
+        self.note = note
         self.use = use
     }
 
@@ -49,7 +52,7 @@ public struct GeneratorView: View {
                 } header: {
                     kind.textCase(nil).padding(.bottom, 10)
                 }
-                Section { controls }
+                Section { controls } footer: { note }
             }
         }
     #endif
@@ -143,14 +146,18 @@ public struct GeneratorView: View {
         Toggle(isOn: $model.digits) { Text(L("Digits (0–9)")) }
         Toggle(isOn: $model.symbols) { Text(L("Symbols (!@#…)")) }
         Toggle(isOn: $model.excludeLookalikes) { Text(L("Avoid look-alikes (l, 1, O, 0…)")) }
-        TextField(text: $model.exclude) { Text(L("Never use")) }
+        CaptionedField(L("Never use")) {
+            TextField(text: $model.exclude) { Text(L("Never use")) }
+        }
     }
 
     @ViewBuilder private var passphraseControls: some View {
         Stepper(value: $model.words, in: GeneratorModel.wordRange) {
             Text(L("Words: \(model.words)"))
         }
-        TextField(text: $model.separator) { Text(L("Separator")) }
+        CaptionedField(L("Separator")) {
+            TextField(text: $model.separator) { Text(L("Separator")) }
+        }
         Toggle(isOn: $model.capitalize) { Text(L("Capitalize words")) }
         Toggle(isOn: $model.addDigit) { Text(L("Add a digit")) }
     }
@@ -163,25 +170,37 @@ public struct StrengthMeter: View {
     public init(estimate: StrengthEstimate?) { self.estimate = estimate }
 
     public var body: some View {
-        let level = estimate.map { Self.level($0.rating) } ?? 0
-        HStack(spacing: 8) {
-            Gauge(value: Double(level), in: 0...5) { EmptyView() }
-                .gaugeStyle(.accessoryLinearCapacity)
-                .tint(Self.color(level))
-                .frame(maxWidth: 160)
-                .accessibilityHidden(true)
-            if let estimate {
-                Text(Self.name(estimate.rating))
-                    .font(.callout)
-                    .fixedSize()
-                Text(L("\(Int(estimate.bits.rounded())) bits"))
-                    .font(.callout).foregroundStyle(.secondary).monospacedDigit()
-                    .fixedSize()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                gauge
+                words.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                gauge
+                words
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(L("Strength")))
         .accessibilityValue(estimate.map { Text(Self.name($0.rating)) } ?? Text(verbatim: ""))
+    }
+
+    private var gauge: some View {
+        let level = estimate.map { Self.level($0.rating) } ?? 0
+        return Gauge(value: Double(level), in: 0...5) { EmptyView() }
+            .gaugeStyle(.accessoryLinearCapacity)
+            .tint(Self.color(level))
+            .frame(minWidth: 40, maxWidth: 160)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var words: some View {
+        if let estimate {
+            Text(Self.name(estimate.rating))
+                .font(.callout)
+            Text(L("\(Int(estimate.bits.rounded())) bits"))
+                .font(.callout).foregroundStyle(.secondary).monospacedDigit()
+        }
     }
 
     static func level(_ rating: StrengthRating) -> Int {

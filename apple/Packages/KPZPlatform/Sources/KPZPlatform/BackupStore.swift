@@ -90,7 +90,10 @@ public struct BackupStore: Sendable {
             } catch let error as CocoaError where error.code == .fileWriteFileExists {
                 continue
             } catch {
-                throw PlatformError.writeFailed(.backup)
+                guard DatabaseFileWriter.isDiskFull(error) else { throw PlatformError.writeFailed(.backup) }
+                // The part that found room is no backup.
+                try? FileManager.default.removeItem(at: url)
+                throw PlatformError.diskFull
             }
         }
         guard let written else { throw PlatformError.writeFailed(.backup) }

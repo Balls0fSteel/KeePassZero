@@ -87,7 +87,8 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 $desktop = @(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId).Count
 $kept = "$work\settings.json"
 $had = Test-Path $settings
-if ($had) { Copy-Item $settings $kept }
+# Clean settings: a database opened again at the start would change the title of the window.
+if ($had) { Copy-Item $settings $kept; Remove-Item $settings }
 Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class KpzTest {

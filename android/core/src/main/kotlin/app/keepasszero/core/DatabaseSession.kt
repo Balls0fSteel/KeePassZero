@@ -165,11 +165,70 @@ internal class DatabaseSession(
                 vault.transact(now(), build)
                 // The same key as the file has: deriving another one would hold the lock up.
                 val bytes = vault.save(SaveOptions(allowUpgrade = true, renewKdfSeed = false), null)
-                parts.copies.keepDraft(id, bytes, restored)
+                parts.copies.keepDraft(id, bytes, restored + listOfNotNull(aside?.first))
+                aside = null
             }
         } catch (_: Exception) {
             // Refused, or no room: lost, and said so after the next unlock.
         } catch (_: OutOfMemoryError) {
+        }
+    }
+
+    // The edit that was kept while the form stays open, and the call that asked for it. Guarded by [late].
+    private var aside: Pair<Copy, Int>? = null
+
+    /** Counts [keepAside] and [dropAside]; odd: the app is away. */
+    @Volatile
+    private var asides = 0
+
+    /**
+     * The edit goes into a second vault opened from the bytes of this one: the open database is
+     * not touched, so nothing of an unsaved edit can reach the file.
+     */
+    @Synchronized
+    override fun keepAside() {
+        val build = runCatching { unfinished?.invoke() }.getOrNull() ?: return
+        if (asides % 2 == 0) asides++ else asides += 2
+        val asked = asides
+        parts.scope.launch(Dispatchers.IO) {
+            synchronized(late) {
+                if (asked != asides || synchronized(gate) { closed }) return@synchronized
+                try {
+                    val options = SaveOptions(allowUpgrade = true, renewKdfSeed = false)
+                    val material = vault.quickUnlockMaterial()
+                    val bytes = try {
+                        Vault.openWithQuickUnlock(vault.save(options, null), material, null).use { other ->
+                            try {
+                                other.transact(now(), build)
+                                other.save(options, null)
+                            } finally {
+                                other.lock()
+                            }
+                        }
+                    } finally {
+                        material.fill(0)
+                    }
+                    aside = parts.copies.keepDraft(id, bytes, listOfNotNull(aside?.first)) to asked
+                } catch (_: Exception) {
+                    // No room, or the form changed under us: a lock still asks for the text.
+                } catch (_: OutOfMemoryError) {
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    override fun dropAside() {
+        if (asides % 2 == 0) return
+        val asked = ++asides
+        parts.scope.launch(Dispatchers.IO) {
+            synchronized(late) {
+                // A later keepAside may have run first.
+                aside?.takeIf { it.second < asked }?.let {
+                    parts.copies.remove(id, it.first)
+                    aside = null
+                }
+            }
         }
     }
 

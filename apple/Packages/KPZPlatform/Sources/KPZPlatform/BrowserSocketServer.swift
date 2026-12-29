@@ -38,13 +38,10 @@
         /// been idle longest (one that never sent a request first) is closed to make room
         /// for the new one, so idle connections cannot lock the real extension out (R11).
         public static let maxClients = 8
-        /// A client that has not completed a frame this long after connecting is dropped.
+        /// A client that has not completed a frame this long after connecting is dropped. After
+        /// the first there is no limit: the extension does not come back by itself, so a browser
+        /// left alone would need its Reload (D47).
         public static let firstFrameTimeout: TimeInterval = 60
-        /// A client that sent requests before is dropped after this long without the next
-        /// one. The timeout runs only while the app waits for the client's message: a
-        /// consent prompt is answered on the app side, inside the handler, and is not
-        /// counted (the prompt has its own 2-minute limit). The extension simply reconnects.
-        public static let idleTimeout: TimeInterval = 600
         /// Once a frame has begun, a pause between its pieces may last this long.
         public static let stallTimeout: TimeInterval = 30
         /// A client that takes nothing of a frame for this long is dropped.
@@ -53,7 +50,6 @@
         private let verifier: BrowserPeerVerifier?
         private let clientLimit: Int
         private let firstTimeout: TimeInterval
-        private let idleLimit: TimeInterval
         private let sendLimit: TimeInterval
         private let lock = NSLock()
         private var listenFD: Int32 = -1
@@ -83,7 +79,6 @@
             path: String, peerVerifier: BrowserPeerVerifier? = nil,
             maxClients: Int = BrowserSocketServer.maxClients,
             firstFrameTimeout: TimeInterval = BrowserSocketServer.firstFrameTimeout,
-            idleTimeout: TimeInterval = BrowserSocketServer.idleTimeout,
             sendTimeout: TimeInterval = BrowserSocketServer.sendTimeout,
             makeHandler: @escaping @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
         ) {
@@ -91,7 +86,6 @@
             self.verifier = peerVerifier
             self.clientLimit = maxClients
             self.firstTimeout = firstFrameTimeout
-            self.idleLimit = idleTimeout
             self.sendLimit = sendTimeout
             self.makeHandler = makeHandler
         }
@@ -334,7 +328,7 @@
         private func serve(_ fd: Int32, _ handler: BrowserFrameHandler) {
             defer { release(fd) }
             while true {
-                let wait = (clientRequested(fd) ? idleLimit : firstTimeout)
+                let wait = clientRequested(fd) ? .infinity : firstTimeout
                 guard let request = Self.readFrame(fd, timeout: wait) else { return }
                 update(fd) { $0.requested = true; $0.busy = true }
                 let reply = handler(request)
@@ -388,10 +382,10 @@
             }
         }
 
-        /// True when `fd` has data (or end of input) within `seconds`.
+        /// True when `fd` has data (or end of input) within `seconds`, which may be infinite.
         private static func waitReadable(_ fd: Int32, seconds: TimeInterval) -> Bool {
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let ms = Int32(min(max(seconds, 0) * 1000, 1_000_000_000))
+            let ms = seconds == .infinity ? -1 : Int32(min(max(seconds, 0) * 1000, 1_000_000_000))
             while true {
                 let r = poll(&poller, 1, ms)
                 if r < 0, errno == EINTR { continue }

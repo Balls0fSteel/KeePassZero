@@ -8,7 +8,7 @@ use super::session::{DB_LIMIT, Opened};
 pub use kpz_ffi::desktop::keys::*;
 use kpz_ffi::{CancelToken, NewVaultSettings, SaveOptions, Vault};
 use kpz_store::StoreError;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -41,11 +41,15 @@ pub fn check_new(f: &NewFields) -> Result<Request, String> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("kdbx")) {
         return Err("The file name must end in .kdbx.".into());
     }
-    if exists(&path) {
-        return Err(EXISTS.into());
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    if file.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) {
+        return Err("A file name cannot contain < > : \" / \\ | ? *".into());
     }
-    if !folder_ok(&path) {
-        return Err("The folder does not exist.".into());
+    match look(&path) {
+        None => return Err("The folder does not answer. Choose another one or try again.".into()),
+        Some((true, _)) => return Err(EXISTS.into()),
+        Some((_, false)) => return Err("The folder does not exist.".into()),
+        Some((false, true)) => {}
     }
     let name = clean_name(f.name, &path)?;
     let key = check_key(&f.keys, Some(&path), f.hardware)?;
@@ -55,6 +59,19 @@ pub fn check_new(f: &NewFields) -> Result<Request, String> {
         key,
         hardware: None,
     })
+}
+
+/// Whether the file is there, and its folder. Asked on a worker with a time limit: a network
+/// folder that does not answer must not freeze the window.
+fn look(path: &Path) -> Option<(bool, bool)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let path = path.to_owned();
+    std::thread::Builder::new()
+        .spawn(move || {
+            let _ = tx.send((exists(&path), folder_ok(&path)));
+        })
+        .ok()?;
+    rx.recv_timeout(std::time::Duration::from_secs(3)).ok()
 }
 
 fn now() -> Result<i64, &'static str> {
@@ -593,6 +610,13 @@ mod tests {
         assert_eq!(request.name, "My vault");
         // A blank name becomes the file name.
         assert_eq!(check_new(&fields(&ok_text, " ", "pw", "pw"))?.name, "New");
+        for bad in ["q?.kdbx", "a.txt:b.kdbx", "a*.kdbx", "a|b.kdbx"] {
+            let bad = d.path(bad).to_string_lossy().into_owned();
+            let refused = check_new(&fields(&bad, "n", "pw", "pw"))
+                .err()
+                .ok_or("accepted")?;
+            assert!(refused.starts_with("A file name cannot contain"));
+        }
         assert!(check_new(&fields("", "n", "pw", "pw")).is_err());
         assert!(check_new(&fields(&d.path("x.txt").to_string_lossy(), "n", "pw", "pw")).is_err());
         assert!(check_new(&fields(&d.path("no/dir.kdbx").to_string_lossy(), "n", "pw", "pw")).is_err());

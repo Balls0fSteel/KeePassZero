@@ -341,6 +341,7 @@ impl Session {
             .iter()
             .map(|l| {
                 let mut e = obj([
+                    ("group", json!(l.group)),
                     ("login", json!(l.login)),
                     ("name", json!(l.name)),
                     ("password", json!(l.password.as_str())),

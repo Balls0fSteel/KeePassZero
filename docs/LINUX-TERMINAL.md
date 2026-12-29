@@ -27,6 +27,11 @@ Use **Ctrl+L** to lock before you leave, detach a multiplexer or let the
 computer sleep. A terminal cannot guarantee notification of a desktop lock,
 forced process stop, machine suspend or disconnected client.
 
+A master password that was **pasted**, or typed faster than the program reads it,
+can stay in the program's memory after locking: the buffers of the terminal
+library are not wiped. Typed key by key it is not kept. To be sure after a
+paste, quit the program.
+
 ## Open and navigate
 
 - Type a path or launch with `"./$app" tui demo.kdbx --key-file demo.key`.

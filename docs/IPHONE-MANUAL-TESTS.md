@@ -1,5 +1,7 @@
 # KeePassZero on iPhone
 
+Local files, editing, locking and the pages were tried in simulators on 2026-12-29; see the [record](work/done/test-round-2026-12.md). The boxes stay open for real devices.
+
 ## Install the internal beta
 
 - [ ] In TestFlight, check that KeePassZero **1.0 (12)** is the iPhone build.
@@ -120,6 +122,7 @@ on your Mac. Never enter real credentials in the test vault.
 - [ ] Open an entry with an attachment, an expiry date and an icon of its own. The page shows them, and at its end when the entry was
   changed and created. Save the attachment: a question about the missing encryption comes first. Lock the phone while the picker is open: on
   return the database is locked, and the picker and the app's own temporary copy are gone.
+  Do the same by switching to another app, from the entry page and from the edit form: the app must not close itself.
 - [ ] In the recycle bin open an entry, then **… → Restore…** and choose a group. The entry is there again.
 - [ ] Open an entry, then **… → Move to…**. The present group is marked and cannot be chosen. Move it, then Undo.
 - [ ] **… → Duplicate** opens the copy. **… → Delete** goes back to the list; the entry is in the recycle bin. There, Delete

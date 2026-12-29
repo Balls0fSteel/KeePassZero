@@ -170,6 +170,9 @@ public struct LibraryView: View {
             EntryTableView(library: library, actions: actions, isList: detailPosition == .right)
                 .focused($listFocused)
         }
+        // Else the split view takes the height of a banner's text at its narrowest for the
+        // least height of this column and grows out of the window.
+        .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
         #if os(macOS)
             .navigationSubtitle(subtitle)
         #endif
@@ -217,6 +220,7 @@ public struct LibraryView: View {
             TextField(L("Search"), text: $library.searchText)
                 .textFieldStyle(.plain)
                 .focused(searchFocused ?? $localSearch)
+                .accessibilityLabel(Text(L("Search")))
                 #if os(macOS)
                     .onExitCommand {
                         if library.searchText.isEmpty { listFocused = true } else { library.searchText = "" }
@@ -480,7 +484,11 @@ struct GroupRow: View {
                     .focused($focused)
                     .onAppear {
                         name = group.name
-                        focused = true
+                        // A new row is not in the window yet, and takes no focus before.
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(150))
+                            focused = true
+                        }
                     }
                     .onSubmit { actions.renameGroup(group.id, to: name) }
                 #if os(macOS)
@@ -498,6 +506,12 @@ struct GroupRow: View {
                             .strokeBorder(Color.accentColor, lineWidth: dropTargeted ? 2 : 0))
             }
         }
+        #if os(macOS)
+            // The drag takes a click on the name before the list sees it.
+            .simultaneousGesture(
+                TapGesture().onEnded { actions?.library.selection = .group(group.id) },
+                including: isRenaming ? .subviews : .all)
+        #endif
         .onDrag {
             // The root stays where it is; a read-only library drags nothing.
             guard let actions, actions.rootGroupID != group.id else { return NSItemProvider() }

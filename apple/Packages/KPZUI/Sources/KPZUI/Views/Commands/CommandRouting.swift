@@ -79,6 +79,11 @@ public enum CommandRouting {
             return text.isEditable
         }
 
+        /// A sheet or panel is over the front window.
+        public static func sheetIsOpen() -> Bool {
+            [NSApp.keyWindow, NSApp.mainWindow].contains { $0?.sheetParent != nil || $0?.attachedSheet != nil }
+        }
+
         /// Sends `undo:` (or `redo:`) down the responder chain, as the system's menu item
         /// does.
         public static func sendUndo(redo: Bool = false) {

@@ -14,6 +14,7 @@ use kpz_ffi::{
 };
 use kpz_store::{Backups, FileIdentity, StoreError};
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,6 +23,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const KEPT: &str = "Save not confirmed. Open Recover for the encrypted pending copy.";
+const READ_ONLY: &str =
+    "Not saved: the file or its folder is read-only. Open Recover for the encrypted pending copy.";
+const LINKED: &str =
+    "Not saved: the file has a second name (a hard link). Open Recover for the encrypted pending copy.";
+const FULL: &str = "Not saved: the disk is full. Open Recover for the encrypted pending copy.";
 pub const CONFLICT: &str = "File changed or moved. Compare the pending copy in Recover.";
 pub const ENCRYPT: &str = "Encryption failed. Locked without saving these changes.";
 pub const DRAFT: &str = "Encrypted draft kept in Recover. The database was not changed.";
@@ -502,8 +508,14 @@ impl Write {
             }
             Err(StoreError::Changed) => {
                 let meta = fs::symlink_metadata(path).map_err(|_| CONFLICT)?;
-                if !meta.is_file() || meta.permissions().readonly() || meta.nlink() != 1 {
+                if !meta.is_file() {
                     return Err(KEPT.into());
+                }
+                if meta.permissions().readonly() {
+                    return Err(READ_ONLY.into());
+                }
+                if meta.nlink() != 1 {
+                    return Err(LINKED.into());
                 }
                 let disk = kpz_store::load_bounded(path, DB_LIMIT).map_err(|_| CONFLICT)?;
                 cost::check(&disk.bytes).map_err(|_| CONFLICT)?;
@@ -670,6 +682,16 @@ fn store_failure(error: StoreError) -> &'static str {
             step: kpz_store::Step::SyncDir,
             ..
         } => UNCERTAIN,
+        // Not the file: the folder for the backups.
+        StoreError::Io {
+            step: kpz_store::Step::Backup,
+            kind: ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem,
+        } => KEPT,
+        StoreError::Io { kind, .. } => match kind {
+            ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => READ_ONLY,
+            ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FULL,
+            _ => KEPT,
+        },
         _ => KEPT,
     }
 }

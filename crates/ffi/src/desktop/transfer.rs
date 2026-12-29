@@ -25,7 +25,7 @@ pub const UNWRITTEN: &str = "Cannot write the export. Check the folder and free 
 pub fn error_text(e: ImportError) -> &'static str {
     match e {
         ImportError::NotRecognized => {
-            "This file cannot be imported. Export as CSV, Bitwarden JSON or 1Password 1PUX."
+            "This file cannot be imported. Export as CSV (UTF-8), Bitwarden JSON or 1Password 1PUX."
         }
         ImportError::Encrypted => "This export is encrypted. Export again without a password.",
         ImportError::Damaged => "This export is damaged or incomplete. Export again.",

@@ -369,12 +369,15 @@ pub(super) fn settle(windows: &mut [Window], request: Request) -> Option<Request
     let Request::Given(path) = request else {
         return Some(request);
     };
-    let Some(path) = single::database(&path) else {
-        show_all();
-        if let Some(w) = front_most().and_then(|front| windows.iter_mut().find(|w| w.root == front)) {
-            w.status.set(single::NOT_A_DATABASE);
+    let path = match single::database(&path) {
+        Ok(path) => path,
+        Err(why) => {
+            show_all();
+            if let Some(w) = front_most().and_then(|front| windows.iter_mut().find(|w| w.root == front)) {
+                w.status.set(why);
+            }
+            return None;
         }
-        return None;
     };
     if let Some(holder) = HELD.with_borrow(|open| open.holder(&path, 0)) {
         if let Some(w) = windows.iter_mut().find(|w| key(w.root) == holder) {
@@ -471,14 +474,8 @@ impl Window {
         }
     }
 
-    /// The user asked for this window; `hidden`: it was out of sight before.
-    pub(super) fn shown(&mut self, hidden: bool) {
-        self.stay();
-        if !hidden {
-            return;
-        }
-        self.last = self.last.max(Instant::now());
-        self.layout();
+    /// Where the keyboard starts on this page.
+    pub(super) fn focus_page(&self) {
         if self.vault.is_some() {
             self.find.focus();
         } else if self.emergency.is_some() {
@@ -490,6 +487,17 @@ impl Window {
         } else {
             self.open.focus();
         }
+    }
+
+    /// The user asked for this window; `hidden`: it was out of sight before.
+    pub(super) fn shown(&mut self, hidden: bool) {
+        self.stay();
+        if !hidden {
+            return;
+        }
+        self.last = self.last.max(Instant::now());
+        self.layout();
+        self.focus_page();
         if let Some(later) = LATER.take() {
             if let Some(text) = later.browser {
                 browser_ui::warn_not_started(self.root, text);

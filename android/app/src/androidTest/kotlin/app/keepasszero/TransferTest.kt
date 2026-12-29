@@ -56,7 +56,7 @@ class TransferTest {
 
     private fun line(section: String, title: String): BySelector = By.res("health:$section").hasDescendant(By.text(title))
 
-    private val saveButton = By.clazz("android.widget.Button").text(Pattern.compile("save", Pattern.CASE_INSENSITIVE))
+    private val saveButton = By.pkg(Pattern.compile(".*documentsui.*")).text(Pattern.compile("save", Pattern.CASE_INSENSITIVE))
 
     @Test
     fun healthShowsWhatIsWrongAndAnEntryCanBeLeftOut() = with(phone) {

@@ -265,6 +265,9 @@ or `Vault-LAPTOP.kdbx` next to `Vault.kdbx`) are merged in too. For any other co
 Menu > **Merge a copy…** and pick the other file. Copies are never moved or deleted; keep them until
 you have checked the result.
 
+A save puts a new, checked file in the place of the old one. Another hard link to the old file
+therefore keeps the old content; use a symbolic link or a shortcut instead.
+
 **Recover…** (on the first page, and under a locked database when edits wait there) opens the backup folder. It shows three kinds of encrypted
 `.bak` files: **checkpoints** (the last version seen of each database), previous versions
 (`kpz-backup`, as many as the settings say) and **pending** edits (kept from a conflict, a failed

@@ -25,7 +25,7 @@ use super::{
     listing::{self, Place, Sort},
     listpick,
     localtime::{self, DateBox, Minute},
-    modal, newdb, oldpass, otpsetup,
+    modal, newdb, oldpass, openfile, otpsetup,
     panes::{self, Acts, Carried, Code, DetailList, Edges, Ids, Page, Panes, Part, REVEAL, Shown, Wish},
     passgen,
     saving::{self, Change, FIELDS, Failure, Flush, HwKeyChange, KeyChange, Target, Write},
@@ -73,7 +73,7 @@ use windows_sys::{
     },
     core::w,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The longest a lock waits for a running hardware-key save before it hides the window and goes on
 /// when the save reports (R15).
@@ -336,6 +336,21 @@ unsafe extern "system" fn guarded(
     }
 }
 
+/// Draw a window and everything in it in the colours of now.
+fn show_look(root: HWND) {
+    theme::dress_frame(root, theme::look().chrome);
+    theme::dress_children(root);
+    // SAFETY: draws a window of this thread again.
+    unsafe {
+        RedrawWindow(
+            root,
+            std::ptr::null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
+        );
+    }
+}
+
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // What is drawn or measured here is in the scale of this window's display.
     let _scale = theme::scoped(hwnd);
@@ -422,6 +437,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             send(hwnd, Action::Look);
+            // SAFETY: a query of this window.
+            if unsafe { IsWindowEnabled(hwnd) } == 0 {
+                // The queue waits for the dialog over this window; the colours do not.
+                theme::reload();
+                show_look(hwnd);
+            }
             return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
         }
         WM_COMMAND if wp & 0xffff == DETAILS && (wp >> 16) as u32 == LBN_DBLCLK => {
@@ -434,6 +455,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
             }
         }
+        // The keyboard came to the bare window: wake the loop, which gives it back.
+        // SAFETY: a message without content to this window.
+        WM_SETFOCUS => unsafe {
+            PostMessageW(hwnd, WM_NULL, 0, 0);
+        },
         // A menu item (File > Close window) is not a button.
         WM_COMMAND if wp & 0xffff == CLOSE_WINDOW && lp == 0 => send(hwnd, Action::Close),
         WM_COMMAND => {
@@ -744,6 +770,10 @@ struct Window {
     /// When the page last changed: the second click of a double click on the old page must not
     /// press what is there now.
     turned: Cell<Option<Instant>>,
+    /// The pending work makes a new database, whose file is not there yet.
+    making: bool,
+    /// The control that had the keyboard last.
+    focused: HWND,
     /// The paths behind the recent list, in list order.
     recent_paths: Vec<String>,
     /// Set when this window has finished closing: the loop drops it.
@@ -869,17 +899,12 @@ struct RetrySync {
 /// A browser request is still inside the vault: not a failure, try again.
 const BROWSER_BUSY: &str = "A browser request is still running. Trying again.";
 
-fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool) -> Option<PathBuf> {
+fn pick(owner: HWND, key: bool, export: bool) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
-    use std::os::windows::ffi::OsStrExt;
-    let initial = backups.map(|dir| dir.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>());
     let mut dialog = OPENFILENAMEW {
-        lpstrInitialDir: initial.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
         lpstrDefExt: if export { w!("kdbx") } else { std::ptr::null() },
         lpstrTitle: if export {
             w!("Save recovered copy under a new name")
-        } else if backups.is_some() {
-            w!("Choose a backup or pending edit to unlock")
         } else {
             std::ptr::null()
         },
@@ -887,9 +912,7 @@ fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool)
         hwndOwner: owner,
         lpstrFile: buffer.as_mut_ptr(),
         nMaxFile: buffer.len() as u32,
-        lpstrFilter: if backups.is_some() {
-            w!("Encrypted backups and pending changes\0*.bak\0")
-        } else if key {
+        lpstrFilter: if key {
             w!("Key files\0*.key;*.keyx\0All files\0*.*\0")
         } else {
             w!("KeePass databases\0*.kdbx\0")
@@ -914,6 +937,28 @@ fn pick(owner: HWND, key: bool, backups: Option<&std::path::Path>, export: bool)
         return None;
     }
     Some(OsString::from_wide(buffer.split(|c| *c == 0).next()?).into())
+}
+
+/// A field whose value is a web address: the website and the further addresses.
+fn is_address(name: &str) -> bool {
+    name == "URL" || name.starts_with("KP2A_URL")
+}
+
+/// A line of the custom fields in the form. A password inside a web address is not shown; Edit
+/// shows it.
+fn custom_line(field: &fields::Custom) -> String {
+    match &field.value {
+        Some(value) if !field.protected && is_address(&field.name) => fields::Custom {
+            name: field.name.clone(),
+            value: Some(Zeroizing::new(
+                kpz_core::snapshot::without_password(value).into_owned(),
+            )),
+            protected: false,
+            from: None,
+        }
+        .describe(),
+        _ => field.describe(),
+    }
 }
 
 /// A file dialog for any file: open one to attach (`save_as` is `None`), or
@@ -1115,6 +1160,8 @@ impl Window {
             let _ = settings::update(|s| s.forget_recent(&text));
             self.fill_recent();
             self.layout();
+            // The second click of a double click must not press the next line.
+            self.turned.set(Some(Instant::now()));
             self.status
                 .set("That file is no longer there. It was removed from the recent list.");
             return;
@@ -1127,6 +1174,31 @@ impl Window {
     fn is_copy(&self, path: &std::path::Path) -> bool {
         path.extension().is_none_or(|s| !s.eq_ignore_ascii_case("kdbx"))
             || self.backups.as_ref().is_some_and(|p| path.starts_with(p))
+    }
+
+    /// Note where the keyboard is, and give it back when only the bare window or nothing has it.
+    fn keep_focus(&mut self) {
+        // SAFETY: plain queries and a change of focus on this thread's windows.
+        unsafe {
+            if GetActiveWindow() != self.root || IsWindowEnabled(self.root) == 0 {
+                return;
+            }
+            let now = GetFocus();
+            if !now.is_null() && now != self.root && IsWindowVisible(now) != 0 {
+                self.focused = now;
+                return;
+            }
+            let usable = |c: HWND| !c.is_null() && IsWindowVisible(c) != 0 && IsWindowEnabled(c) != 0;
+            if usable(self.focused) {
+                SetFocus(self.focused);
+            } else if self.writing.is_none() && self.pending.is_none() {
+                self.focus_page();
+            }
+            if GetFocus().is_null() {
+                // Shortcuts work at least.
+                SetFocus(self.root);
+            }
+        }
     }
 
     fn clear_recent(&mut self) {
@@ -1665,6 +1737,10 @@ impl Window {
         self.layout();
         self.pass.focus();
         self.fill_recent();
+        if std::mem::take(&mut self.making) {
+            // Stopped before the new database was ready: there is nothing to unlock.
+            self.leave();
+        }
         if self.closing && self.writing.is_none() {
             self.done = true;
         }
@@ -1831,7 +1907,13 @@ impl Window {
         let quick = self.hello_slot.take();
         let used_key = self.pending_key.take();
         let attempt = self.attempt.take();
+        let making = std::mem::take(&mut self.making);
         match result {
+            // There is no file to unlock.
+            Err(e) if making => {
+                self.leave();
+                self.status.set(e);
+            }
             Err(e) => {
                 self.status.set(e);
                 self.refresh_hello();
@@ -1856,6 +1938,9 @@ impl Window {
                 self.identity = Some(opened.identity.clone());
                 self.link.attach(&opened.vault);
                 self.vault = Some(opened.vault.clone());
+                if making && let Some(path) = self.path.clone() {
+                    self.remember(&path);
+                }
                 // A database made or opened with a hardware key is remembered as one (its
                 // path and slot only), so the box is ticked for it next time.
                 if !self.recovering {
@@ -2598,8 +2683,11 @@ impl Window {
             (SHOW, target.is_some()),
             (COPY_VALUE, ready && self.detail_row().is_some()),
             (OPEN_SITE, web),
-            (COPY_SITE, site.is_some()),
-            (USER, row.is_some_and(|r| r.user_name.is_some())),
+            (COPY_SITE, site.is_some_and(|s| !s.is_empty())),
+            (
+                USER,
+                row.is_some_and(|r| r.user_name.as_ref().is_some_and(|n| !n.is_empty())),
+            ),
             (PASSWORD, row.is_some_and(|r| r.has_password)),
             (CODE, row.is_some_and(|r| r.has_otp)),
             (UNDO, can_undo),
@@ -3159,8 +3247,8 @@ impl Window {
                 self.pending_key = hardware;
                 self.recovering = false;
                 self.wipe_pass();
+                self.making = true;
                 self.show_file(&path);
-                self.remember(&path);
                 self.set_path(Some(path));
                 self.key_path = key;
                 self.show_key_file();
@@ -3818,7 +3906,7 @@ impl Window {
     fn show_custom(&self, select: usize) {
         self.cf_list.reset();
         for c in &self.custom {
-            self.cf_list.add(&c.describe());
+            self.cf_list.add(&custom_line(c));
         }
         if !self.custom.is_empty() {
             self.cf_list
@@ -3901,19 +3989,20 @@ impl Window {
                     }
                     CF_PROTECT => {
                         let row = self.custom.get(at).ok_or("Select a custom field first.")?;
-                        if row.protected {
-                            if !self.confirm(
+                        if row.protected
+                            && !self.confirm(
                                 "Unprotect this field? Its value is then shown in this list and saved without protection.",
                                 w!("Unprotect value"),
-                            ) {
-                                return Ok(());
-                            }
-                            if row.value.is_none() {
-                                let from = row.from.clone().ok_or("Cannot read this field.")?;
-                                let value = self.reveal_stored(&from)?;
-                                if let Some(row) = self.custom.get_mut(at) {
-                                    row.value = Some(value);
-                                }
+                            )
+                        {
+                            return Ok(());
+                        }
+                        // Also when a field named like a secret gets protected: saving writes it anew.
+                        if row.value.is_none() {
+                            let from = row.from.clone().ok_or("Cannot read this field.")?;
+                            let value = self.reveal_stored(&from)?;
+                            if let Some(row) = self.custom.get_mut(at) {
+                                row.value = Some(value);
                             }
                         }
                         if let Some(row) = self.custom.get_mut(at) {
@@ -3924,11 +4013,7 @@ impl Window {
                     _ => {
                         let (old_name, old_value, protected) = {
                             let row = self.custom.get(at).ok_or("Select a custom field first.")?;
-                            (
-                                row.name.clone(),
-                                row.value.as_ref().map(|v| v.as_str().to_owned()),
-                                row.protected,
-                            )
+                            (row.name.clone(), row.value.clone(), row.protected)
                         };
                         let Some(raw) = dialog::text(self.root, "Edit custom field", "Field name", &old_name)
                         else {
@@ -3945,11 +4030,21 @@ impl Window {
                             )
                             .filter(|v| !v.is_empty())
                         } else {
-                            let initial = old_value.unwrap_or_default();
+                            let initial = match old_value {
+                                Some(v) => v,
+                                // Named like a secret: the list does not hold the value.
+                                None => {
+                                    let from = self.custom.get(at).and_then(|r| r.from.clone());
+                                    self.reveal_stored(&from.ok_or("Cannot read this field.")?)?
+                                }
+                            };
                             let Some(v) = dialog::text(self.root, "Edit custom field", "Value", &initial)
                             else {
                                 return Ok(());
                             };
+                            if v == *initial && name == old_name {
+                                return Ok(());
+                            }
                             Some(Zeroizing::new(v))
                         };
                         if self.editing.is_none() {
@@ -4003,7 +4098,8 @@ impl Window {
             if versions.is_empty() {
                 return Err("This entry has no earlier versions.");
             }
-            let when = |at: Option<i64>| at.map_or_else(|| history::time_text(None), localtime::text);
+            let when =
+                |at: Option<i64>| at.map_or_else(|| history::time_text(None), localtime::text_with_seconds);
             let items = versions
                 .iter()
                 .map(|v| history::row_text(&v.entry, &when(v.entry.modified)))
@@ -4162,6 +4258,9 @@ impl Window {
         self.tags.message(EM_SETMODIFY, 0, 0);
         self.cf_list.reset();
         self.custom.clear();
+        for f in &mut self.stored_fields {
+            f.value.zeroize();
+        }
         self.stored_fields.clear();
         self.stored_tags.clear();
         self.show_expiry(None);
@@ -4243,10 +4342,24 @@ impl Window {
         self.editing = Some(target);
         self.upgrade = info.needs_upgrade;
         self.title.set(if new { "New entry" } else { "Edit entry" });
+        self.stored_fields = entry.as_ref().map(|e| e.fields.clone()).unwrap_or_default();
+        // The entry's record leaves out the password inside a web address. The form needs the
+        // whole address: what is saved is what stands in the box.
+        for at in 0..self.stored_fields.len() {
+            let whole = match self.stored_fields.get(at) {
+                Some(f) if f.value.is_some() && is_address(&f.name) => self.reveal_stored(&f.name),
+                _ => continue,
+            };
+            match (whole, self.stored_fields.get_mut(at)) {
+                (Ok(whole), Some(f)) => f.value = Some(whole.to_string()),
+                _ => {
+                    self.clear_editor();
+                    return Err("Cannot read the web address of this entry.");
+                }
+            }
+        }
         for (((label, input), name), blocked) in self.fields.iter().zip(FIELDS).zip(&mut self.blocked) {
-            let field = entry
-                .as_ref()
-                .and_then(|e| e.fields.iter().find(|f| f.name == name));
+            let field = self.stored_fields.iter().find(|f| f.name == name);
             let caption = match name {
                 "UserName" => "Username",
                 "URL" => "Website",
@@ -4274,7 +4387,6 @@ impl Window {
             }
             input.message(EM_SETMODIFY, 0, 0);
         }
-        self.stored_fields = entry.as_ref().map(|e| e.fields.clone()).unwrap_or_default();
         self.stored_tags = entry.as_ref().map(|e| e.tags.clone()).unwrap_or_default();
         self.stored_icon = entry.as_ref().map_or_else(Default::default, |e| iconbox::Choice {
             standard: e.icon_id.unwrap_or(0),
@@ -4697,7 +4809,7 @@ impl Window {
     }
 
     fn export_copy(&mut self) {
-        let Some(destination) = pick(self.root, false, None, true) else {
+        let Some(destination) = pick(self.root, false, true) else {
             return;
         };
         if !destination
@@ -4721,6 +4833,7 @@ impl Window {
                 self.show_file(&destination);
                 self.set_path(Some(destination));
                 self.recovering = false;
+                self.layout();
                 self.status
                     .set("Copy saved. Unlock it to check the recovered entries.");
             }
@@ -5149,7 +5262,7 @@ impl Window {
                     }
                 }
                 MERGE if !self.recovering => {
-                    if let Some(copy) = pick(self.root, false, None, false)
+                    if let Some(copy) = pick(self.root, false, false)
                         && let Some(watch) = self.watch.take()
                     {
                         self.sync_change(watch.revision, Some(copy));
@@ -5207,7 +5320,11 @@ impl Window {
                     } else {
                         None
                     };
-                    if let Some(path) = pick(self.root, false, dir, false) {
+                    let picked = match dir {
+                        Some(dir) => openfile::backup(self.root, dir),
+                        None => pick(self.root, false, false),
+                    };
+                    if let Some(path) = picked {
                         let recovering = id == RECOVER || self.is_copy(&path);
                         self.choose_path(path, recovering);
                     }
@@ -5219,7 +5336,7 @@ impl Window {
                     if self.key_path.is_some() {
                         self.key_path = None;
                     } else {
-                        self.key_path = pick(self.root, true, None, false);
+                        self.key_path = pick(self.root, true, false);
                     }
                     self.show_key_file();
                     self.pass.focus();
@@ -5290,7 +5407,7 @@ impl Window {
 
     /// Menu > Open database, while one is open here: the other one gets a window of its own.
     fn open_elsewhere(&mut self) {
-        let Some(path) = pick(self.root, false, None, false) else {
+        let Some(path) = pick(self.root, false, false) else {
             return;
         };
         match HELD.with_borrow(|open| open.holder(&path, 0)) {
@@ -5309,18 +5426,8 @@ impl Window {
         if self.look.replace(theme::look()) == theme::look() {
             return;
         }
-        theme::dress_frame(self.root, theme::look().chrome);
-        theme::dress_children(self.root);
         theme::dress_control(self.panes.tips);
-        // SAFETY: draws this window and everything in it again.
-        unsafe {
-            RedrawWindow(
-                self.root,
-                std::ptr::null(),
-                null_mut(),
-                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE,
-            );
-        }
+        show_look(self.root);
     }
 
     /// Fonts, sizes and places for the scale of the display the window is on now.
@@ -5345,7 +5452,12 @@ impl Window {
     }
 
     fn keyboard(&mut self, msg: &MSG) -> bool {
-        if msg.message != WM_KEYDOWN {
+        let down = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+        // While no control has the keyboard Windows calls plain keys system keys.
+        // SAFETY: a plain query.
+        let plain = msg.message == WM_KEYDOWN
+            || msg.message == WM_SYSKEYDOWN && !down(VK_MENU) && unsafe { GetFocus() }.is_null();
+        if !plain {
             return false;
         }
         let key = msg.wParam as u16;
@@ -5353,7 +5465,17 @@ impl Window {
             self.panes.end_drag();
             return true;
         }
-        let down = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+        // The box of several lines keeps Tab for itself, and nothing below it could be reached.
+        if key == VK_TAB
+            && !down(VK_CONTROL)
+            && self.fields.get(4).is_some_and(|(_, notes)| msg.hwnd == notes.0)
+        {
+            // SAFETY: the next control of this window.
+            unsafe {
+                SetFocus(GetNextDlgTabItem(self.root, msg.hwnd, i32::from(down(VK_SHIFT))));
+            }
+            return true;
+        }
         if down(VK_CONTROL) {
             // Windows reports AltGr as Ctrl+Alt. On many keyboards it types letters and signs
             // (in Polish AltGr+L is a letter, in Hungarian AltGr+comma is a semicolon), so it
@@ -5391,6 +5513,11 @@ impl Window {
                 VK_O if self.editing.is_none() => self.command(OPEN),
                 VK_OEM_COMMA => self.command(SETTINGS),
                 VK_D if down(VK_SHIFT) => self.command(NEW_DB),
+                // A list would look for a line with this letter.
+                0x30..=0x5A => {
+                    return [self.entries.0, self.groups.0, self.details.0, self.recent.0]
+                        .contains(&msg.hwnd);
+                }
                 _ => return false,
             }
         } else if key == VK_DELETE && self.vault.is_some() && self.editing.is_none() && !self.recovering {
@@ -5631,6 +5758,9 @@ fn step(windows: &mut Vec<Window>) -> bool {
             );
         }
         if !more && windows.len() == before && QUEUE.with_borrow(VecDeque::is_empty) {
+            for w in windows.iter_mut() {
+                w.keep_focus();
+            }
             return !windows.is_empty();
         }
     }
@@ -5711,11 +5841,12 @@ pub fn run() {
         if let Some(path) = ask.path()
             && let Some(first) = windows.first_mut()
         {
-            if let Some(path) = single::database(&path) {
-                let recovering = first.is_copy(&path);
-                first.choose_path(path, recovering);
-            } else {
-                first.status.set(single::NOT_A_DATABASE);
+            match single::database(&path) {
+                Ok(path) => {
+                    let recovering = first.is_copy(&path);
+                    first.choose_path(path, recovering);
+                }
+                Err(why) => first.status.set(why),
             }
         } else if settings::current().at_start == settings::AtStart::Reopen {
             let mut more = Vec::new();
@@ -5732,6 +5863,8 @@ pub fn run() {
         update::begin();
         let mut msg = MSG::default();
         let mut click = (0u32, POINT::default());
+        // The last press of the mouse was left out, so its release is too.
+        let mut dropped = false;
         loop {
             if !step(&mut windows) {
                 browser_ui::shutdown();
@@ -5761,7 +5894,12 @@ pub fn run() {
                 modal::touch();
                 window.link.touch();
             }
+            if msg.message == WM_LBUTTONUP && std::mem::take(&mut dropped) {
+                continue;
+            }
             if matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK) {
+                // The release of the last one may have gone to another window.
+                dropped = false;
                 let (time, at) = std::mem::replace(&mut click, (msg.time, msg.pt));
                 let quick = GetDoubleClickTime();
                 let near = (at.x - msg.pt.x).abs() < px(8) && (at.y - msg.pt.y).abs() < px(8);
@@ -5770,6 +5908,7 @@ pub fn run() {
                     .get()
                     .is_some_and(|t| t.elapsed().as_millis() < u128::from(quick));
                 if near && turned && msg.time.wrapping_sub(time) < quick {
+                    dropped = true;
                     continue;
                 }
             }
@@ -8826,6 +8965,219 @@ mod tests {
         assert_eq!(settings::current().update_installing.as_deref(), Some("99.0.0"));
         assert!(update::outcome().is_some_and(|t| t.contains("not installed")));
         script::WAY.set(None);
+        Ok(())
+    }
+
+    /// Press a key as the message loop gives it, with `held` down.
+    fn press_key(w: &mut Window, at: HWND, message: u32, held: &[u16], key: u16) -> bool {
+        let mut state = [0u8; 256];
+        for held in held {
+            if let Some(slot) = state.get_mut(usize::from(*held)) {
+                *slot = 0x80;
+            }
+        }
+        // SAFETY: the key state of this thread only, a buffer of the size it needs.
+        unsafe { SetKeyboardState(state.as_ptr()) };
+        let handled = w.keyboard(&MSG {
+            hwnd: at,
+            message,
+            wParam: usize::from(key),
+            ..Default::default()
+        });
+        // SAFETY: as above.
+        unsafe { SetKeyboardState([0u8; 256].as_ptr()) };
+        handled
+    }
+
+    #[test]
+    fn native_the_keyboard_comes_back_and_a_save_does_not_stop_a_lock() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "focus.kdbx")?;
+        wait(&mut w)?;
+        // SAFETY: the window of this test is shown and gets the keyboard of this thread.
+        unsafe {
+            ShowWindow(w.root, SW_SHOW);
+            SetActiveWindow(w.root);
+        }
+        let focus = || unsafe { GetFocus() };
+        let (entries, find, root) = (w.entries.0, w.find.0, w.root);
+        w.entries.focus();
+        w.keep_focus();
+        // A dialog closed, or the user came back from another program.
+        // SAFETY: plain changes of focus on this thread, here and below.
+        unsafe { SetFocus(w.root) };
+        w.keep_focus();
+        assert_eq!(focus(), w.entries.0);
+        // A control that had the keyboard was switched off for a while.
+        w.entries.enable(false);
+        unsafe { SetFocus(null_mut()) };
+        w.keep_focus();
+        assert!(!focus().is_null() && focus() != w.entries.0);
+        w.entries.enable(true);
+        unsafe { SetFocus(w.root) };
+        w.focused = w.entries.0;
+        w.keep_focus();
+        assert_eq!(focus(), w.entries.0);
+
+        // Ctrl with a letter that is no command does not look for a line with it.
+        for key in [VK_S, VK_P, VK_M] {
+            assert!(press_key(&mut w, entries, WM_KEYDOWN, &[VK_CONTROL], key));
+        }
+        assert!(!press_key(&mut w, find, WM_KEYDOWN, &[VK_CONTROL], VK_P));
+
+        // Tab goes through the notes in both directions.
+        w.command(NEW);
+        let notes = w.fields.get(4).ok_or("notes")?.1;
+        notes.focus();
+        assert!(press_key(&mut w, notes.0, WM_KEYDOWN, &[], VK_TAB));
+        assert_eq!(focus(), w.tags.0);
+        notes.focus();
+        assert!(press_key(&mut w, notes.0, WM_KEYDOWN, &[VK_SHIFT], VK_TAB));
+        assert!(focus() != notes.0 && focus() != w.tags.0);
+        assert!(notes.input().is_some_and(|t| t.is_empty()));
+
+        // While a save runs no control has the keyboard: Windows sends a system key.
+        type_field(&w, 0, "Saved while locking")?;
+        w.command(SAVE);
+        assert!(w.writing.is_some());
+        unsafe { SetFocus(null_mut()) };
+        assert!(!press_key(
+            &mut w,
+            root,
+            WM_SYSKEYDOWN,
+            &[VK_CONTROL, VK_MENU],
+            VK_L
+        ));
+        assert!(press_key(&mut w, root, WM_SYSKEYDOWN, &[VK_CONTROL], VK_L));
+        wait(&mut w)?;
+        assert!(w.vault.is_none());
+        w.pass.set("demopass");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert!(
+            w.rows
+                .iter()
+                .any(|r| r.title.as_deref() == Some("Saved while locking"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn native_the_form_keeps_what_the_record_of_an_entry_leaves_out() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "whole.kdbx")?;
+        wait(&mut w)?;
+        let (site, other) = ("https://bob:t3st@nas.example/x", "https://amy:t3st@b.example/"); // made up; privacy-check: allow
+        let id = add_entry(
+            &mut w,
+            &[
+                ("Title", "Whole", false),
+                ("URL", site, false),
+                ("KP2A_URL", other, false),
+                ("password", "zz", false),
+            ],
+        )?;
+        let stored = |w: &Window, name: &str| -> Result<Vec<u8>, Failed> {
+            Ok(w.vault
+                .as_ref()
+                .ok_or("session")?
+                .reveal(id.clone(), name.to_owned())?)
+        };
+        w.go_to_entry(&id);
+        w.command(EDIT);
+        // The box holds the whole address; the list of fields does not show the secrets.
+        assert_eq!(
+            w.fields.get(2).ok_or("url")?.1.input().ok_or("text")?.as_str(),
+            site
+        );
+        let lines = list_text(w.cf_list);
+        assert!(lines.contains("KP2A_URL = https://amy@b.example/")); // made up; privacy-check: allow
+        assert!(lines.contains("password  (hidden)") && !lines.contains("t3st") && !lines.contains("zz"));
+        assert!(w.edits()?.is_empty(), "opening the form changes nothing");
+        // A new name keeps the value, and an edited address its password.
+        w.custom
+            .iter_mut()
+            .find(|c| c.name == "KP2A_URL")
+            .ok_or("address")?
+            .name = "KP2A_URL_1".into();
+        type_field(&w, 2, &format!("{site}1"))?;
+        w.command(SAVE);
+        wait(&mut w)?;
+        assert_eq!(stored(&w, "URL")?, format!("{site}1").as_bytes());
+        assert_eq!(stored(&w, "KP2A_URL_1")?, other.as_bytes());
+        assert_eq!(stored(&w, "password")?, b"zz");
+        // The hidden value can be protected.
+        w.go_to_entry(&id);
+        w.command(EDIT);
+        let at = w.custom.iter().position(|c| c.name == "password").ok_or("row")?;
+        w.cf_list.message(LB_SETCURSEL, at, 0);
+        w.command(CF_PROTECT);
+        assert!(!list_text(w.cf_list).contains("zz"));
+        w.command(SAVE);
+        wait(&mut w)?;
+        assert_eq!(stored(&w, "password")?, b"zz");
+        let entry = w.vault.as_ref().ok_or("session")?.entry(id.clone())?;
+        assert!(entry.fields.iter().any(|f| f.name == "password" && f.protected));
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_new_database_that_cannot_be_written_leaves_no_trace() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        w.backups = Some(dir.0.join("backups"));
+        let path = dir.0.join("gone").join("a.kdbx");
+        w.create_database(newdb::Request {
+            path: path.clone(),
+            name: "a".into(),
+            key: newdb::KeyRequest {
+                password: Some(SecretBytes::new(b"pw".to_vec())),
+                key: newdb::KeyChoice::None,
+            },
+            hardware: None,
+        });
+        wait(&mut w)?;
+        assert!(w.vault.is_none() && w.path.is_none() && w.page() == Page::Start);
+        assert!(
+            w.status
+                .input()
+                .is_some_and(|s| s.starts_with("Cannot write the new file"))
+        );
+        assert!(
+            !settings::current()
+                .recent
+                .iter()
+                .any(|r| Some(r.as_str()) == path.to_str())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn native_a_stopped_new_database_does_not_change_the_next_unlock() -> Result<(), Failed> {
+        let dir = scratch()?;
+        let mut w = Window::create().ok_or("no Windows desktop")?;
+        w.backups = Some(dir.0.join("backups"));
+        w.create_database(newdb::Request {
+            path: dir.0.join("new.kdbx"),
+            name: "a".into(),
+            key: newdb::KeyRequest {
+                password: Some(SecretBytes::new(b"pw".to_vec())),
+                key: newdb::KeyChoice::None,
+            },
+            hardware: None,
+        });
+        assert!(w.making);
+        w.command(CANCEL);
+        assert!(w.pending.is_none() && w.path.is_none() && w.page() == Page::Start);
+        // A wrong password for another file stays on its page.
+        let other = dir.0.join("other.kdbx");
+        std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), &other)?;
+        w.choose_path(other.clone(), false);
+        w.pass.set("wrong");
+        w.command(UNLOCK);
+        wait(&mut w)?;
+        assert_eq!(w.path.as_deref(), Some(other.as_path()));
+        assert!(w.vault.is_none() && w.page() != Page::Start);
         Ok(())
     }
 

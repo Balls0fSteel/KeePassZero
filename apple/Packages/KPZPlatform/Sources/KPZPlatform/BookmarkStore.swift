@@ -85,6 +85,11 @@ public struct BookmarkStore: Sendable {
         }
     }
 
+    /// The path a bookmark was made for, read without looking for the file.
+    public static func storedPath(_ bookmark: Data) -> String? {
+        URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: bookmark)?.path
+    }
+
     /// Resolves `bookmark`; when the system marks it stale, makes a fresh one while access
     /// is open. Returns the URL and the bookmark to keep (the new one, or nil when the
     /// stored one is still good). A failed refresh keeps the old bookmark: it still resolved.

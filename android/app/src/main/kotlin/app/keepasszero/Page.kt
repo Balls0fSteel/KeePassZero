@@ -7,6 +7,7 @@ import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlin.random.Random
 
 /**
  * One screen and its state. Pages live in [AppModel.pages], so they survive a rotation, and
@@ -30,7 +31,9 @@ abstract class Page(val app: AppModel) {
     abstract fun Content()
 
     private companion object {
-        var made = 0
+        // Not from 0: after the process ended, Android would give what it saved for a page, such as an
+        // open question to delete, to another page of the same number.
+        var made = Random.nextInt()
     }
 }
 

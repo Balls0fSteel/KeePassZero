@@ -26,7 +26,7 @@ class KeyFileTest {
     @After
     fun tidy() = phone.reset()
 
-    private val saveButton = By.clazz("android.widget.Button").text(Pattern.compile("save", Pattern.CASE_INSENSITIVE))
+    private val saveButton = By.pkg(Pattern.compile(".*documentsui.*")).text(Pattern.compile("save", Pattern.CASE_INSENSITIVE))
 
     private fun make(to: File?) = with(phone) {
         scrollAndTap(By.text(text(R.string.key_file_new)))

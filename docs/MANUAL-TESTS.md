@@ -4,6 +4,9 @@ Record the build, macOS version, provider version, date and result for each row.
 Mark blocked checks separately. Keep account names, passwords, paths, URLs,
 screenshots of personal data and actual databases out of reports.
 
+Tried in a virtual machine on 2026-12-29 with an unsigned build; see the [record](work/done/test-round-2026-12.md). The boxes stay open for a signed build on a real
+Mac: Touch ID, AutoFill, the browser helper, cloud folders, VoiceOver by ear.
+
 ## First session • local copies only
 
 - [ ] **Signing.** If macOS asks for the signing keychain, unlock it locally for
@@ -17,7 +20,8 @@ screenshots of personal data and actual databases out of reports.
 - [ ] **Finder.** Quit the app. Use **Open With → KeePassZero** on one copy.
   Confirm its unlock screen appears. Open both copies together from Finder
   while running and check there is one tab per file. Reopen the first with
-  an edit in progress and verify the draft survives. If you choose KeePassZero
+  an edit in progress and verify the draft survives. Close a tab that is still locked and open its file again:
+  the unlock page comes back. If you choose KeePassZero
   as the [default app](MAC-GUIDE.md#open-edit-and-lock), test double-click too.
 - [ ] **Open and lock.** Open both copies, try an incorrect key, then unlock.
   Opening the same file selects its existing tab. Quit and reopen. Tabs return
@@ -67,6 +71,8 @@ screenshots of personal data and actual databases out of reports.
 - [ ] **Failed save.** Turn off auto-save on a disposable copy. Edit, move the
   file away, then lock immediately. Put it back and unlock. Merge the kept
   changes, reopen in KeePassXC and confirm the edit survived. Restore auto-save.
+  Repeat with a file that is Locked in Finder's Get Info window: the message leaves the rest of the window in
+  place, and the kept changes are offered after the next unlock.
 - [ ] **Compatibility.** Create a database with a key file. Change the master
   key and verify the previous key fails on the new file and still opens the old
   backup. A 3.1 copy must ask before upgrading. Check custom icons, additional

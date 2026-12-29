@@ -36,6 +36,8 @@ public enum PlatformError: Error, Sendable, Equatable {
     /// A save failed at `step`; the original file is untouched unless the step is
     /// `.replace`, which the system performs atomically.
     case writeFailed(SaveStep)
+    /// A save or its backup found no room on the disk; the original file is untouched.
+    case diskFull
     /// The bytes read back from disk did not pass the caller's verification; nothing was
     /// replaced.
     case verifyFailed

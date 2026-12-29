@@ -2,6 +2,7 @@
 
 package app.keepasszero
 
+import android.content.Context
 import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.getValue
@@ -35,6 +36,7 @@ import app.keepasszero.pages.ScanPage
 import app.keepasszero.pages.UnlockPage
 import app.keepasszero.ui.IconCache
 import app.keepasszero.ui.Words
+import app.keepasszero.ui.removeIfEmpty
 import app.keepasszero.ui.words
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -46,6 +48,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+
+/** The system's file window is open for [page]; null: for a page of an app that has ended since. */
+class FileWindow(val kind: Kind, val page: Page?) {
+    /** For a database to open, a file the page itself uses, or a new file. */
+    enum class Kind { OPEN, USE, NEW }
+}
 
 class AppModel(
     val core: CoreServices,
@@ -86,6 +94,8 @@ class AppModel(
     var wasAway = true
 
     val icons = IconCache()
+
+    var fileWindow: FileWindow? = null
 
     /** Where the user was, by id only, to return there after unlocking the same database. */
     private class Spot(val database: String, val places: List<Place>, val entry: String?)
@@ -239,11 +249,31 @@ class AppModel(
         }
     }
 
+    /** The app goes behind another one, where it may be ended without another word. */
+    fun left() {
+        wasAway = true
+        session?.keepAside()
+    }
+
+    /** The file window answered and no page is waiting. */
+    fun unheard(kind: FileWindow.Kind, uri: Uri, context: Context) {
+        when (kind) {
+            FileWindow.Kind.OPEN -> open(uri)
+            // An attachment, a key file or an export is no database to open.
+            FileWindow.Kind.USE -> problem = Words(R.string.file_not_used)
+            FileWindow.Kind.NEW -> viewModelScope.launch {
+                removeIfEmpty(context, uri)
+                problem = Words(R.string.nothing_saved)
+            }
+        }
+    }
+
     /** The app is in front again. A turned phone is no return. */
     fun returned() {
         if (!wasAway) return
         wasAway = false
         offersQuickUnlock = true
+        if (pages.any { it is EditPage }) session?.dropAside()
         // The file may have been changed on another device meanwhile.
         val on = session ?: return
         viewModelScope.launch { if (on.refresh() && session === on) note = Words(R.string.merged) }
@@ -262,6 +292,21 @@ class AppModel(
         viewModelScope.launch {
             try {
                 open(core.recents.add(uri))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = ((e as? StorageException)?.reason ?: Failure.NO_ACCESS).words()
+            }
+        }
+    }
+
+    /** The file of the open database was picked again, after it could not be reached. */
+    fun chooseAgain(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val chosen = core.recents.add(uri)
+                // The same one: access is back. The save merges what the file holds.
+                if (chosen.id == session?.database?.id) save() else open(chosen)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -148,13 +148,17 @@ automated checks are `crates/cli/tests/interop.rs`. No source was read (D5).
 - **Rewriting a version changes its form, not its content:** fields come out in another
   order, an empty password is marked protected, an empty `DefaultSequence` element is
   added, tags `a;b` become `a,b`. Merge compares versions with these differences
-  ignored, so a version KeePassXC rewrote is not added to history a second time.
+  ignored, so a version KeePassXC rewrote is not added to history a second time. The same
+  holds for defaults it writes where a file has none: icon 0, auto-type on with
+  obfuscation 0, and empty standard fields.
 - **Merge** identifies history versions by modification time and warns ("conflicting
   changes") when one time has two contents; it then keeps its own side. A tie between
   two copies changed in the same second is reported the same way.
 - **Merge re-adds an entry** that the target had deleted for good when the source still
   has it in the recycle bin (seen once; deletion time later than the source's change).
   Not something we copy.
+- **An Argon2 memory size that is not a whole number of KiB** is rounded down there; we do
+  the same.
 - `attachment-export --stdout` decodes the bytes as text (lossy for binary data);
   exporting to a file is exact.
 
@@ -237,4 +241,6 @@ Defaults for a database created here: KDBX 4.1, ChaCha20, gzip, Argon2id. The Ar
 default is chosen in M2 after measuring what the AutoFill extension can afford
 ([SECURITY_DESIGN.md](SECURITY_DESIGN.md)); iterations are tuned to a target unlock time on
 the creating machine. Recycle bin on, history limited by count and size as KeePass does.
+The size limit (6 MiB unless changed) counts attachments, and the oldest versions go first:
+an entry with a larger attachment therefore loses its history at the next edit.
 `Meta` is written without a default user name, and the generator field names this app.

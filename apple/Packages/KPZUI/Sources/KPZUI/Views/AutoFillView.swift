@@ -123,12 +123,22 @@ struct AutoFillDatabaseList: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                let folders = model.choosableDatabases.foldersOfRepeatedNames
                 List(selection: $selection) {
                     ForEach(model.choosableDatabases) { database in
                         Button {
                             model.select(database)
                         } label: {
-                            Label(database.displayName, systemImage: "lock.rectangle")
+                            Label {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(verbatim: database.displayName)
+                                    if let folder = folders[database.id] {
+                                        Text(verbatim: folder).font(.callout).foregroundStyle(.secondary)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: "lock.rectangle")
+                            }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                         }

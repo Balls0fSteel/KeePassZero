@@ -2,6 +2,7 @@
 
 package app.keepasszero.ui
 
+import app.keepasszero.fill.ui.ownDirection
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
@@ -48,10 +49,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,7 +256,7 @@ fun Line(
         if (!subtitle.isNullOrEmpty()) {
             Text(
                 subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium.ownDirection(), maxLines = maxLines, overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -339,9 +342,11 @@ fun ConfirmDialog(
 @Composable
 fun NameDialog(
     title: String, confirm: String, onDismiss: () -> Unit, initial: String = "",
-    label: String = stringResource(R.string.name), hint: String? = null, onDone: (String) -> Unit,
+    label: String = stringResource(R.string.name), hint: String? = null,
+    // For a secret: a state the page holds, which is not written into what Android saves.
+    typed: MutableState<String> = rememberSaveable { mutableStateOf(initial) }, onDone: (String) -> Unit,
 ) {
-    var text by remember { mutableStateOf(initial) }
+    var text by typed
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     AlertDialog(

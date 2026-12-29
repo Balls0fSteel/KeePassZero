@@ -1,6 +1,7 @@
 // The app wiring without windows: which window shows which session, closing tabs, tabs
 // restored locked, quit, lock triggers, settings kept in step, and the Command-C rule.
 
+import AppKit
 import Foundation
 import KPZPlatform
 import SwiftUI
@@ -53,6 +54,29 @@ private func eventually(_ condition: @MainActor () -> Bool) async -> Bool {
 
 @MainActor
 @Suite struct AppControllerTests {
+    /// The window can be known before its view registers.
+    @Test func closingALockedWindowThatCameBeforeItsViewClosesTheDatabase() async {
+        let test = TestApp()
+        let controller = AppController(app: test.app, defaults: test.defaults)
+        let windows = FakeWindows()
+        windows.connect(controller)
+        let session = test.app.open(url: fixtureURL(fastFixture))
+        let token = UUID()
+        let window = NSWindow(
+            contentRect: NSRect(x: -6000, y: -4000, width: 200, height: 100), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        controller.attach(window, to: token)
+        controller.register(window: token, sessionID: session.id) { _ in }
+        #expect(window.tabbingIdentifier == AppController.tabbingIdentifier)
+        #expect(window.tab.accessoryView != nil)
+        window.close()
+        #expect(test.app.sessions.isEmpty)
+        #expect(controller.windowSessions.isEmpty)
+        #expect(controller.savedTabs().isEmpty)
+        #expect(await eventually { windows.emptyOpened == 1 })
+    }
+
     @Test func finderOpenBeforeFirstWindowAndWhileRunning() {
         let test = TestApp()
         let controller = AppController(app: test.app, defaults: test.defaults)

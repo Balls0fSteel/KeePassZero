@@ -343,9 +343,9 @@ impl Kdf {
                 if memory > MAX_ARGON2_MEMORY {
                     return Err(Error::LimitExceeded("Argon2 memory"));
                 }
-                // The argon2 crate counts KiB; a byte count that is not a whole number of
-                // KiB would silently change the result, so it is refused.
-                if memory < 8 * 1024 || memory % 1024 != 0 {
+                // Argon2 counts KiB; the rest of a byte count that is not a whole number of
+                // KiB has no effect, as in KeePassXC.
+                if memory < 8 * 1024 {
                     return Err(Error::Unsupported(Unsupported::KdfParameter("M")));
                 }
                 if (memory / 1024).saturating_mul(iterations) > MAX_ARGON2_WORK {
@@ -873,10 +873,15 @@ mod tests {
             Kdf::from_variant(&argon_dict(id, 8 << 20, MAX_ARGON2_LANES + 1, 0x13)),
             Err(Error::LimitExceeded(_))
         ));
+        // Not a whole number of KiB: the same key as rounded down.
+        let key = |m| {
+            let kdf = Kdf::from_variant(&argon_dict(id, m, 2, 0x13)).unwrap();
+            *kdf.transform(&Key32::new([7; 32])).unwrap()
+        };
+        assert_eq!(key((1 << 20) + 7), key(1 << 20));
         for (m, p, v, name) in [
             (0, 2, 0x13, "M"),
             (8 << 20, 0, 0x13, "P"),
-            ((8 << 20) + 1, 2, 0x13, "M"),
             (8 << 20, 2, 0x12, "V"),
             (8 << 20, 2, 0, "V"),
             (8192, 256, 0x13, "M"),

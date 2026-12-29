@@ -499,6 +499,7 @@ impl BrowserApp for VaultApp<'_> {
         // must not be handed over under this site's consent.
         let at = now();
         self.read(|v| {
+            let groups = v.groups();
             fillable(v, url, at)
                 .into_iter()
                 .map(|id| {
@@ -508,6 +509,11 @@ impl BrowserApp for VaultApp<'_> {
                         name: text("Title").map(|t| (*t).clone()).unwrap_or_default(),
                         login: text("UserName").map(|t| (*t).clone()).unwrap_or_default(),
                         password: text("Password").unwrap_or_default(),
+                        group: groups
+                            .iter()
+                            .find(|g| g.group.entries.iter().any(|e| e.uuid.as_ref() == Some(&id)))
+                            .map(|g| g.group.name().to_owned())
+                            .unwrap_or_default(),
                         expired: false,
                         has_code: v.entry(&id).is_some_and(has_otp),
                     }

@@ -239,6 +239,7 @@ impl Desktop {
         line.add_css_class("row");
         let value = label("", "monospace");
         value.add_css_class("password");
+        look::ltr(&value);
         value.set_wrap(true);
         value.set_wrap_mode(gtk::pango::WrapMode::Char);
         look::no_hyphens(&value);

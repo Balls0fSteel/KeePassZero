@@ -78,7 +78,7 @@ class LoginProviderService : CredentialProviderService() {
             callback.onError(CreateCredentialUnknownException())
             return
         }
-        val databases = Fill.services(this).recents.items.value
+        val databases = Fill.services(this).recents.items.value.filter { it.lastOpened > 0 }
         val entries = databases.map { database ->
             CreateEntry.Builder(
                 database.title.ifEmpty { getString(R.string.fill_app_name) },

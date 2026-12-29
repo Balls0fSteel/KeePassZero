@@ -41,7 +41,7 @@ for arch in $archs; do
     esac
     nice -n 19 cargo build --quiet --package kpz-browser --bin keepasszero-proxy \
         ${profile_flag[@]+"${profile_flag[@]}"} --target "$triple"
-    binaries+=("target/$triple/$profile_dir/keepasszero-proxy")
+    binaries+=("${CARGO_TARGET_DIR:-target}/$triple/$profile_dir/keepasszero-proxy")
 done
 
 dest="${TARGET_BUILD_DIR:?}/${CONTENTS_FOLDER_PATH:?}/Helpers"

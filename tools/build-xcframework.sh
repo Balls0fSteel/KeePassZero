@@ -35,7 +35,8 @@ cd "$root"
 package="apple/Packages/KPZCore"
 xcframework="$package/KPZCoreFFI.xcframework"
 generated="$package/Sources/KPZCore/Generated"
-work="target/xcframework"
+target_dir="${CARGO_TARGET_DIR:-target}"
+work="$target_dir/xcframework"
 lib="libkpz_ffi.a"
 
 mac_targets=(aarch64-apple-darwin x86_64-apple-darwin)
@@ -72,21 +73,21 @@ echo "==> Swift bindings"
 nice -n 19 cargo build --quiet --package kpz-ffi --features bindgen --bin uniffi-bindgen-swift
 rm -rf "$work"
 mkdir -p "$work/headers" "$work/swift" "$work/macos"
-nice -n 19 target/debug/uniffi-bindgen-swift \
+nice -n 19 "$target_dir/debug/uniffi-bindgen-swift" \
     --swift-sources --headers --modulemap \
     --module-name KPZCoreFFI --modulemap-filename module.modulemap \
-    "target/${mac_targets[0]}/release/$lib" "$work/swift"
+    "$target_dir/${mac_targets[0]}/release/$lib" "$work/swift"
 mv "$work/swift/KPZCoreFFI.h" "$work/swift/module.modulemap" "$work/headers/"
 
 echo "==> XCFramework"
 lipo -create \
-    "target/${mac_targets[0]}/release/$lib" \
-    "target/${mac_targets[1]}/release/$lib" \
+    "$target_dir/${mac_targets[0]}/release/$lib" \
+    "$target_dir/${mac_targets[1]}/release/$lib" \
     -output "$work/macos/$lib"
 args=(-library "$work/macos/$lib" -headers "$work/headers")
 if [[ $mac_only -eq 0 ]]; then
     for t in "${ios_targets[@]}"; do
-        args+=(-library "target/$t/release/$lib" -headers "$work/headers")
+        args+=(-library "$target_dir/$t/release/$lib" -headers "$work/headers")
     done
 fi
 rm -rf "$xcframework"

@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
 public struct EntryEditorView: View {
     @Bindable var model: EntryEditorModel
     var close: () -> Void
+    /// Cancel and Escape, when they may have to ask first; nil drops the edits.
+    var cancel: (() -> Void)?
 
     @State private var showPassword = false
     @FocusState private var titleFocused: Bool
@@ -22,9 +24,13 @@ public struct EntryEditorView: View {
     @State private var savingAttachment: String?
     @State private var confirmDelete = false
 
-    public init(model: EntryEditorModel, close: @escaping () -> Void = {}) {
+    /// `close` comes first: a trailing closure goes to the first one that fits.
+    public init(
+        model: EntryEditorModel, close: @escaping () -> Void = {}, cancel: (() -> Void)? = nil
+    ) {
         self.model = model
         self.close = close
+        self.cancel = cancel
     }
 
     public var body: some View {
@@ -43,6 +49,10 @@ public struct EntryEditorView: View {
                         Text(model.deletesPermanently ? "Delete Permanently" : "Move to Recycle Bin")
                     }
                 }
+            }
+            // In the form: pinned over the keyboard it would hide the field being edited.
+            Section {} footer: {
+                if model.isDirty { Text("Locking keeps valid unfinished edits in encrypted recovery.") }
             }
             #endif
         }
@@ -71,17 +81,9 @@ public struct EntryEditorView: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if model.failed || !model.isValid || model.isDirty {
-                VStack {
-                    if model.failed || !model.isValid {
-                        Text(model.failed ? "Could not apply this edit." : "Check the marked fields.")
-                            .foregroundStyle(.red)
-                    }
-                    if model.isDirty {
-                        Text("Locking keeps valid unfinished edits in encrypted recovery.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
+            if model.failed || !model.isValid {
+                Text(model.failed ? "Could not apply this edit." : "Check the marked fields.")
+                .foregroundStyle(.red)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal)
                 .padding(.vertical, 6)
@@ -90,10 +92,13 @@ public struct EntryEditorView: View {
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
+                // A stray Escape must not drop what was typed.
                 Button(L("Cancel")) { model.cancel(); close() }
+                    .keyboardShortcut(model.isDirty ? nil : .cancelAction)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button(L("Save")) { if model.save() { close() } }
+                    .keyboardShortcut("s")
                     .disabled(!model.canSave || !model.isDirty)
             }
         }
@@ -180,7 +185,7 @@ public struct EntryEditorView: View {
                 Button {
                     showPassword.toggle()
                 } label: {
-                    Image(systemName: showPassword ? "eye.slash" : "eye")
+                    Image(systemName: showPassword ? "eye.slash" : "eye").tapTarget()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(Text(showPassword ? L("Hide Password") : L("Show Password")))
@@ -189,28 +194,48 @@ public struct EntryEditorView: View {
                     if generator == nil { generator = model.makeGenerator() }
                     showGenerator = true
                 } label: {
-                    Image(systemName: "dice")
+                    Image(systemName: "dice").tapTarget()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(Text(L("Password Generator")))
                 .help(Text(L("Password Generator")))
-                .popover(isPresented: $showGenerator, arrowEdge: .bottom) {
-                    if let generator {
-                        GeneratorView(model: generator) { data in
-                            model.draft.password = String(decoding: data, as: UTF8.self)
-                            showGenerator = false
-                        }
-                    }
+                // Captured, so that this view reads it: else the first popover still sees nil.
+                .popover(isPresented: $showGenerator, arrowEdge: .bottom) { [generator] in
+                    if let generator { generatorPage(generator) }
                 }
             }
         }
     }
 
-    /// A finger needs more room between two buttons than a pointer.
+    private func generatorPage(_ generator: GeneratorModel) -> some View {
+        let page = GeneratorView(model: generator) { data in
+            model.draft.password = String(decoding: data, as: UTF8.self)
+            showGenerator = false
+        }
+        // The form row around the button hides labels and may align to the right.
+        .labelsVisibility(.visible)
+        .multilineTextAlignment(.leading)
+        #if os(macOS)
+            return page
+        #else
+            return NavigationStack {
+                page
+                    .navigationTitle(Text(L("Password Generator")))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(L("Cancel")) { showGenerator = false }
+                        }
+                    }
+            }
+        #endif
+    }
+
+    /// On a phone the buttons bring their own room (`tapTarget`).
     #if os(macOS)
         private static let buttonSpacing: CGFloat = 6
     #else
-        private static let buttonSpacing: CGFloat = 18
+        private static let buttonSpacing: CGFloat = 0
     #endif
 
     private var iconButton: some View {
@@ -231,7 +256,20 @@ public struct EntryEditorView: View {
         .accessibilityValue(Text(model.draft.customIconID == nil ? L("Icon \(model.draft.iconID)") : L("Custom Icon")))
         .help(Text(L("Choose Icon")))
         .popover(isPresented: $showIcons, arrowEdge: .bottom) {
-            IconPicker(model: model) { showIcons = false }
+            #if os(macOS)
+                IconPicker(model: model) { showIcons = false }
+            #else
+                NavigationStack {
+                    ScrollView { IconPicker(model: model) { showIcons = false } }
+                        .navigationTitle(Text(L("Choose Icon")))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button(L("Cancel")) { showIcons = false }
+                            }
+                        }
+                }
+            #endif
         }
     }
 
@@ -305,7 +343,7 @@ public struct EntryEditorView: View {
                     Button {
                         savingAttachment = item.name
                     } label: {
-                        Image(systemName: "square.and.arrow.down")
+                        Image(systemName: "square.and.arrow.down").tapTarget()
                     }
                     .buttonStyle(.borderless)
                     .disabled(repeated.contains(index))
@@ -314,7 +352,7 @@ public struct EntryEditorView: View {
                     Button {
                         model.removeAttachment(item.name)
                     } label: {
-                        Image(systemName: "minus.circle")
+                        Image(systemName: "minus.circle").tapTarget()
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel(Text(L("Remove \(item.name)")))
@@ -363,6 +401,7 @@ public struct EntryEditorView: View {
             }
             Spacer()
             Button {
+                if let cancel, model.isDirty { return cancel() }
                 model.cancel()
                 close()
             } label: {
@@ -386,7 +425,7 @@ public struct EntryEditorView: View {
 
 /// A field with its name: beside it on the Mac, above it on a phone, where a filled field
 /// would otherwise not say what it is.
-private struct EditorRow<Content: View>: View {
+struct EditorRow<Content: View>: View {
     let title: LocalizedStringResource
     let content: Content
 
@@ -410,10 +449,31 @@ private struct EditorRow<Content: View>: View {
     }
 }
 
+/// A field of a settings form, whose own label stands beside it on the Mac. A phone shows that
+/// only while the field is empty: there it gets a caption.
+struct CaptionedField<Content: View>: View {
+    let title: LocalizedStringResource
+    let content: Content
+
+    init(_ title: LocalizedStringResource, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        #if os(macOS)
+            content
+        #else
+            EditorRow(title) { content }
+        #endif
+    }
+}
+
 /// One custom field: name, value (concealed when protected), protect, reveal, remove.
 struct CustomFieldEditorRow: View {
     let model: EntryEditorModel
     let field: CustomFieldDraft
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var isRevealed: Bool { model.revealedFields.contains(field.id) }
 
@@ -440,16 +500,19 @@ struct CustomFieldEditorRow: View {
             }
         }
     #else
-        /// Under each other: a phone is too narrow for both.
+        /// Under each other: a phone is too narrow for both, and in very large text also for
+        /// the buttons beside them.
         private var fields: some View {
-            HStack(spacing: 14) {
+            let layout = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
+            return layout {
                 VStack(alignment: .leading, spacing: 3) {
                     name.font(.caption).foregroundStyle(.secondary)
                     valueField
                         .labelsHidden()
                         .autocorrectionDisabled()
                 }
-                buttons
+                HStack(spacing: 0) { buttons }
             }
         }
     #endif
@@ -470,7 +533,7 @@ struct CustomFieldEditorRow: View {
             Button {
                 model.toggleReveal(field.id)
             } label: {
-                Image(systemName: isRevealed ? "eye.slash" : "eye")
+                Image(systemName: isRevealed ? "eye.slash" : "eye").tapTarget()
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(Text(isRevealed ? L("Hide Value") : L("Show Value")))
@@ -481,7 +544,7 @@ struct CustomFieldEditorRow: View {
                 get: { field.isProtected },
                 set: { model.setProtected($0, of: field.id) })
         ) {
-            Image(systemName: field.isProtected ? "lock.fill" : "lock.open")
+            Image(systemName: field.isProtected ? "lock.fill" : "lock.open").tapTarget()
         }
         .toggleStyle(.button)
         .buttonStyle(.borderless)
@@ -490,7 +553,7 @@ struct CustomFieldEditorRow: View {
         Button {
             model.removeField(field.id)
         } label: {
-            Image(systemName: "minus.circle")
+            Image(systemName: "minus.circle").tapTarget()
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(L("Remove Field")))
@@ -542,40 +605,55 @@ private struct DatabaseIcon: View {
 struct IconPicker: View {
     let model: EntryEditorModel
     var done: () -> Void
-    private let columns = Array(repeating: GridItem(.fixed(28), spacing: 4), count: 10)
+    #if os(macOS)
+        private let columns = Array(repeating: GridItem(.fixed(28), spacing: 4), count: 10)
+        private static let cell: CGFloat = 26
+    #else
+        private let columns = [GridItem(.adaptive(minimum: 44), spacing: 4)]
+        private static let cell: CGFloat = 44
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !model.customIcons.isEmpty {
                 Text(L("Custom Icons")).font(.headline)
-                ScrollView {
-                    LazyVGrid(columns: columns, spacing: 4) {
-                        ForEach(model.customIcons, id: \.id) { icon in
-                            let selected = model.draft.customIconID == icon.id
-                            Button {
-                                model.setCustomIcon(icon.id)
-                                done()
-                            } label: {
-                                DatabaseIcon(model: model, id: icon.id)
-                                    .frame(width: 20, height: 20)
-                                    .padding(3)
-                                    .background(selected ? Color.accentColor.opacity(0.25) : .clear,
-                                                in: .rect(cornerRadius: 5))
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(Text(icon.name ?? String(localized: "Custom Icon", bundle: .module)))
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                }
-                .frame(width: 320, height: CGFloat(min(4, (model.customIcons.count + 9) / 10) * 32))
+                #if os(macOS)
+                    ScrollView { customIcons }
+                        .frame(width: 320, height: CGFloat(min(4, (model.customIcons.count + 9) / 10) * 32))
+                #else
+                    customIcons
+                #endif
                 Divider()
                 Text(L("Standard Icons")).font(.headline)
             }
             standardIcons
         }
-        .frame(width: 320)
+        #if os(macOS)
+            .frame(width: 320)
+        #endif
         .padding(10)
+    }
+
+    private var customIcons: some View {
+        LazyVGrid(columns: columns, spacing: 4) {
+            ForEach(model.customIcons, id: \.id) { icon in
+                let selected = model.draft.customIconID == icon.id
+                Button {
+                    model.setCustomIcon(icon.id)
+                    done()
+                } label: {
+                    DatabaseIcon(model: model, id: icon.id)
+                        .padding(Self.cell / 8)
+                        .frame(width: Self.cell, height: Self.cell)
+                        .contentShape(Rectangle())
+                        .background(selected ? Color.accentColor.opacity(0.25) : .clear,
+                                    in: .rect(cornerRadius: 5))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(icon.name ?? String(localized: "Custom Icon", bundle: .module)))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
     }
 
     private var standardIcons: some View {
@@ -587,7 +665,8 @@ struct IconPicker: View {
                     done()
                 } label: {
                     Image(systemName: StandardIcon.symbol(id))
-                        .frame(width: 26, height: 26)
+                        .frame(width: Self.cell, height: Self.cell)
+                        .contentShape(Rectangle())
                         .background(
                             selection == id ? Color.accentColor.opacity(0.25) : .clear,
                             in: .rect(cornerRadius: 5))

@@ -8,6 +8,9 @@ Record build, architecture, Windows and provider versions, pass/fail and the
 step where behavior differed. Omit personal details, paths and field values.
 Stop on any unexpected overwrite or missing recovery copy.
 
+Tried on virtual machines on 2026-12-29 (Windows Server 2019 and 2025 on x64, Windows 11 on ARM64); the [record](work/done/test-round-2026-12.md) says what worked and what was not tried.
+The boxes stay open for real hardware: Windows 10, Hello, a YubiKey, two displays, Narrator by ear, sleep, OneDrive.
+
 ## Desktop sessions
 
 - [ ] Use Explorer’s **Open with** for a local KDBX with spaces in its name.
@@ -452,7 +455,7 @@ the result. Leave real databases out of the test folder.
 - [ ] **Database settings.** Change name, description, default user name,
   recycle bin and the history limits; reopen and compare. Switch the key
   derivation to AES-KDF with 60000 rounds and the cipher to ChaCha20, save,
-  lock, unlock and time it. Enter 513 MiB, 0 iterations or 9999 AES rounds:
+  lock, unlock and time it. Enter 1025 MiB, 0 iterations or 9999 AES rounds:
   refused. Leave the dialog untouched and press Save: no write happens
   (no new backup).
 - [ ] **Empty recycle bin.** Delete an entry and a group, choose **Empty the
@@ -584,7 +587,7 @@ Use two disposable synthetic databases.
   two windows, each locked and asking for credentials. Move one file away, quit
   and start: only the other reopens, no message. Close one window by hand, quit,
   start: only the one left open reopens. Switch **Remember recent database files**
-  off: the choice greyed out with a reason, `open_databases` gone from the file.
+  off, save and open Settings again: the choice greyed out with a reason, `open_databases` gone from the file.
   Choose **Show recent files**: the next start shows the recent list in one window.
   Put a path to a closed share (`\\\\192.0.2.1\\share\\a.kdbx`) in `open_databases` and start: the
   window appears at once (no network wait), the share is not reopened and the status line says

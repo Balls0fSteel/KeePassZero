@@ -61,7 +61,12 @@ What KeePassZero protects, how, and where the protection ends. Decision numbers 
 - Locking drops the vault: keys, XML and snapshots. The UI then holds only the file
   reference and the unlock form.
 - Core dumps are disabled for the app and the extension (`hardenProcess()` in the FFI,
-  built in M3). Each open vault keeps its composite key and transformed keys in one page of
+  built in M3). On Linux the size limit is 1 byte: a crash handler that
+  reads dumps from a pipe gets them with a limit of 0, but not with 1. `kpz` and the terminal
+  app are also marked non-dumpable, so other programs of the same user cannot read their
+  memory. The GTK app cannot be: xdg-desktop-portal then refuses it file dialogs. Known limit: the terminal app's input library keeps
+  the last keys in a buffer nobody can wipe, so a pasted master password can stay in memory
+  after locking until later input overwrites it. Each open vault keeps its composite key and transformed keys in one page of
   its own (16 KiB, aligned), locked with `mlock` where the system allows (a failure is
   ignored) and wiped before it is unlocked on drop (`crates/ffi/src/locked.rs`, the only
   crate with `unsafe`). Short-lived copies made during an open or save are wiped but not
@@ -146,6 +151,9 @@ Quick unlock (Touch ID, Face ID, Apple Watch where the system offers it):
   form.
 - The master password is never stored, and quick unlock is off until the user turns it on
   per database.
+- A file the app recognises only by its place (the recent list is off, or the file was
+  deleted and made again) keeps its id, so that changes kept at a lock are found again, but
+  not its quick unlock: another database may lie there now, so the user turns it on again.
 - If the device has no Secure Enclave or no biometrics, the feature is unavailable rather
   than weakened.
 
@@ -233,6 +241,16 @@ and still accept the values; it never refuses. New databases use Argon2id with 6
    Recovery copies from failed saves stay outside rotation. Settings exports
    a separate encrypted copy without overwriting an existing file.
    Backups: `Application Support/<app>/Backups/<database id>/`, newest 10 by default.
+   The other clients write through `kpz-store`: the temporary file is
+   `.kpz-<16 hex digits>.tmp` beside the database, a backup gets its name only when it is
+   complete and checked, and a new file is put in place with a rename that never replaces
+   (a hard link or an exclusive new file where the system has none, as on FAT). Savers wait
+   for each other from the last change check to the replacement (an advisory lock on a
+   file in the temporary folder, for the programs of one user). Temporary files left by an
+   interrupted save go with a later save when they are a day old and the user's own. On Unix a
+   save keeps the group, extended attributes and Linux access lists; if the group or list
+   cannot be kept, the group gets no access. Not kept: access lists on a Mac, and the owner
+   when it is someone else. `kpz` refuses read-only and hard-linked files.
 6. On any failure the original file is untouched and the user is told what happened; the
    unsaved vault stays open so nothing typed is lost.
 
@@ -432,10 +450,8 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   peer is accepted. Only a plainly unsigned or ad-hoc app (a development build, no team)
   falls back to the path check.
 - **Idle connections (Mac, R11).** A connection that has not completed a frame 60 seconds
-  after it was accepted is closed; one that has asked before is closed after 10 minutes
-  without its next message (a browser extension reconnects by itself). The time a request
-  waits for the person to answer a prompt is not counted: the timeout applies only while
-  the app waits for the client. A pause inside one frame may last 30 seconds. At the client
+  after it was accepted is closed. One that has asked before stays, however long it is silent:
+  the extension does not reconnect by itself (D47). A pause inside one frame may last 30 seconds. At the client
   limit (8), a new connection evicts the idle one that never sent a request, else the one
   idle longest; a connection inside a request is never evicted. So idle connections cannot
   keep the real extension out.
@@ -454,9 +470,9 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   through a catalog (some Windows components) count as unverified. The prompt stays the real
   control; the name is a label, not authorization.
 - **Idle connections.** A client that sends no complete frame for 60 seconds before its first
-  completed request, or 10 minutes after one, is disconnected; a ninth client drops the
-  connection that has waited longest for its next frame (connections busy with a question are
-  never evicted). Eight silent proxies therefore cannot lock the real extension out.
+  completed request is disconnected; after one it stays. A ninth client drops one that never
+  asked, else the connection that has waited longest for its next frame (connections busy with
+  a question are never evicted). Eight silent proxies therefore cannot lock the real extension out.
 
 ## Hardware keys (D15)
 

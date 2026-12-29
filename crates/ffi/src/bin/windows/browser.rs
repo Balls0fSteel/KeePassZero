@@ -75,10 +75,9 @@ pub const UNKNOWN_PROCESS: &str = "Unknown process";
 /// name follows on a second line.
 pub const UNVERIFIED_PROGRAM: &str = "Unverified program";
 /// A client that has not completed one request is dropped after this long without a complete
-/// frame (R11).
+/// frame (R11). After the first there is no limit: the extension does not come back by itself,
+/// so a browser left alone would need its Reload (D47).
 pub const IDLE_BEFORE_FIRST: Duration = Duration::from_secs(60);
-/// A client that did complete a request is dropped after this long without a complete frame.
-pub const IDLE_AFTER_FIRST: Duration = Duration::from_secs(600);
 /// Instances that may exist at once: the clients, the one waiting, and some slack.
 const MAX_INSTANCES: u32 = 16;
 const PIPE_BUFFER: u32 = 64 * 1024;
@@ -202,8 +201,8 @@ struct Shared {
     next_id: AtomicU64,
     open_prompts: AtomicUsize,
     clients: Mutex<Vec<(u64, Pipe, Arc<Activity>)>>,
-    /// (before the first request, after it): how long a client may send nothing.
-    idle_limits: Mutex<(Duration, Duration)>,
+    /// How long a client may send nothing before its first request.
+    idle_limit: Mutex<Duration>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -214,7 +213,7 @@ impl Shared {
             next_id: AtomicU64::new(1),
             open_prompts: AtomicUsize::new(0),
             clients: Mutex::new(Vec::new()),
-            idle_limits: Mutex::new((IDLE_BEFORE_FIRST, IDLE_AFTER_FIRST)),
+            idle_limit: Mutex::new(IDLE_BEFORE_FIRST),
             threads: Mutex::new(Vec::new()),
         })
     }
@@ -298,9 +297,9 @@ impl PipeServer {
         })
     }
 
-    /// Replace the idle limits (tests).
-    pub fn set_idle_limits(&self, before_first: Duration, after_first: Duration) {
-        *lock(&self.shared.idle_limits) = (before_first, after_first);
+    /// Replace the idle limit (tests).
+    pub fn set_idle_limit(&self, limit: Duration) {
+        *lock(&self.shared.idle_limit) = limit;
     }
 
     /// Stop listening, disconnect every client and wait for the threads. Open questions are
@@ -414,14 +413,14 @@ fn admit(config: &ServerConfig, expected: &Path, shared: &Arc<Shared>, client: P
     {
         let mut clients = lock(&shared.clients);
         if clients.len() >= MAX_CLIENTS {
-            // Full: make room by dropping the client that has waited longest for its next
-            // frame. When every client is busy with a question, the newcomer is refused.
+            // Full: make room by dropping one that never asked anything, else the client that
+            // has waited longest for its next frame. When every client is busy with a question, the newcomer is refused.
             let oldest = clients
                 .iter()
                 .enumerate()
-                .filter_map(|(i, (_, _, a))| a.idle_since().map(|t| (i, t)))
-                .min_by_key(|(_, t)| *t)
-                .map(|(i, _)| i);
+                .filter_map(|(i, (_, _, a))| Some(((a.served.load(Ordering::SeqCst), a.idle_since()?), i)))
+                .min()
+                .map(|(_, i)| i);
             let Some(index) = oldest else {
                 drop(clients);
                 client.disconnect();
@@ -546,20 +545,13 @@ fn tell_changes(shared: &Shared, vault: &VaultProvider, open: &mut bool) {
     }
 }
 
-/// Disconnect every client that sent no complete frame for longer than its limit (R11).
+/// Disconnect every client that connected and never asked anything (R11).
 fn drop_idle_clients(shared: &Shared) {
-    let (before, after) = *lock(&shared.idle_limits);
+    let limit = *lock(&shared.idle_limit);
     let now = Instant::now();
     for (_, pipe, activity) in lock(&shared.clients).iter() {
-        let limit = if activity.served.load(Ordering::SeqCst) {
-            after
-        } else {
-            before
-        };
-        if activity
-            .idle_since()
-            .is_some_and(|t| now.duration_since(t) > limit)
-        {
+        let silent = || (activity.idle_since()).is_some_and(|t| now.duration_since(t) > limit);
+        if !activity.served.load(Ordering::SeqCst) && silent() {
             pipe.shutdown();
             pipe.disconnect();
         }
@@ -1179,9 +1171,9 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_sends_nothing_is_dropped_and_a_served_one_lasts_longer() {
+    fn a_client_that_sends_nothing_is_dropped_and_a_served_one_stays() {
         let (mut server, name, _calls, _rx) = start("idle", me());
-        server.set_idle_limits(Duration::from_millis(600), Duration::from_secs(30));
+        server.set_idle_limit(Duration::from_millis(600));
         let mut silent = Pipe::connect(&name).unwrap();
         let mut served = Pipe::connect(&name).unwrap();
         framing::write_message(&mut served, b"x").unwrap();
@@ -1190,7 +1182,8 @@ mod tests {
         // The silent client is cut off (end of file or an error), well before the long limit.
         assert!(framing::read_message(&mut silent).map_or(true, |m| m.is_none()));
         assert!(start.elapsed() < Duration::from_secs(10));
-        // The one that completed a request is still connected.
+        // The one that completed a request is still connected, however long it is silent.
+        std::thread::sleep(Duration::from_millis(1500));
         framing::write_message(&mut served, b"x").unwrap();
         assert!(framing::read_message(&mut served).unwrap().is_some());
         server.stop();

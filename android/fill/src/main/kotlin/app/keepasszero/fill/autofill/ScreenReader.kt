@@ -7,6 +7,7 @@ import android.view.autofill.AutofillId
 import app.keepasszero.fill.FillTarget
 import app.keepasszero.fill.TrustedBrowsers
 import android.content.Context
+import java.net.URI
 
 /** Turns Android's picture of a screen into [FormNode]s. */
 internal object ScreenReader {
@@ -46,6 +47,7 @@ internal object ScreenReader {
         if (!TrustedBrowsers.get(context).contains(context, packageName)) return FillTarget.Claimed(packageName, domain)
         // Without a scheme (some browsers leave it out) it counts as the usual https.
         val scheme = form.webScheme?.lowercase().takeIf { it == "http" } ?: "https"
-        return FillTarget.Site("$scheme://$domain")
+        val url = "$scheme://$domain"
+        return FillTarget.Site(url, anyPort = runCatching { URI(url).port < 0 }.getOrDefault(true))
     }
 }

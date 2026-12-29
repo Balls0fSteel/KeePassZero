@@ -345,6 +345,17 @@ pub fn estimate_strength(password: SecretBytes) -> StrengthEstimate {
     }
 }
 
+/// Keep other programs of the same user from reading this process's memory. For the terminal
+/// app and `kpz` only: xdg-desktop-portal refuses file dialogs, links and settings to a
+/// program it cannot look at, and a browser proxy is recognized the same way.
+#[cfg(target_os = "linux")]
+pub fn deny_memory_access() -> bool {
+    // SAFETY: `PR_SET_DUMPABLE` takes one integer and touches no memory of ours.
+    #[allow(unsafe_code)]
+    let rc = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+    rc == 0
+}
+
 /// Set the process crash-reporting policy before opening any database.
 /// Unix disables core dumps. Windows requests no heap in Error Reporting.
 /// This does not control administrator-configured dumps or debuggers.
@@ -352,9 +363,22 @@ pub fn estimate_strength(password: SecretBytes) -> StrengthEstimate {
 pub fn harden_process() -> bool {
     #[cfg(unix)]
     {
-        let limit = libc::rlimit {
+        // Linux ignores 0 when a program receives the dump (apport, systemd-coredump). A limit
+        // of 1 byte stops that dump too, and is too small for one written to a file.
+        let bytes = if cfg!(target_os = "linux") { 1 } else { 0 };
+        let mut old = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` writes one `rlimit` through the pointer, which is valid and
+        // exclusive for the duration of the call.
+        #[allow(unsafe_code)]
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_CORE, &raw mut old) };
+        // Only root may go above a hard limit of 0, which some systems and services set.
+        let bytes = if read == 0 { old.rlim_max.min(bytes) } else { bytes };
+        let limit = libc::rlimit {
+            rlim_cur: bytes,
+            rlim_max: bytes,
         };
         // SAFETY: `setrlimit` reads one valid, initialized `rlimit` through the pointer
         // for the duration of the call and keeps no reference to it.

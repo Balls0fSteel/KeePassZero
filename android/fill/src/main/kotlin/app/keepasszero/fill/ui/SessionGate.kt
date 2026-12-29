@@ -40,7 +40,9 @@ internal fun SessionGate(
     content: @Composable (Session, Modifier) -> Unit,
 ) {
     val state by services.sessions.state.collectAsStateWithLifecycle()
-    val databases by services.recents.items.collectAsStateWithLifecycle()
+    val listed by services.recents.items.collectAsStateWithLifecycle()
+    // A file that was never unlocked is nobody's database yet: any app can send one.
+    val databases = listed.filter { it.lastOpened > 0 }
     var chosen by rememberSaveable { mutableStateOf(databaseId) }
     var choosing by rememberSaveable { mutableStateOf(false) }
 

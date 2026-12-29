@@ -415,3 +415,91 @@ private func addEntry(_ editor: DatabaseEditor, title: String) throws {
     #expect(session.state == .locked)
     #expect(try Data(contentsOf: url) == original)
 }
+
+/// Adds an entry that cannot be saved, closes the tab (the edit is kept), opens the file again
+/// and returns how many kept copies are offered.
+@MainActor
+private func keptAfterReopening(
+    _ t: TestApp, _ url: URL, backups: BackupStore, between: () throws -> Void = {}
+) async throws -> Int {
+    let session = try await openCopy(t, url, backups: backups)
+    try addEntry(try #require(session.editor), title: "Kept Entry")
+    let original = try Data(contentsOf: url)
+    try FileManager.default.removeItem(at: url)
+    #expect(await session.closeSavingFirst())
+    t.app.close(session)
+    try original.write(to: url)
+    try between()
+    let again = try await openCopy(t, url, backups: backups)
+    defer { again.lock() }
+    return try #require(again.editor).keptChanges.count
+}
+
+@MainActor
+@Test func keptChangesOfAReadOnlyFileAreOfferedAfterReopening() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    t.files.refuseReadWriteBookmark(url)
+    #expect(try await keptAfterReopening(t, url, backups: backups) == 1)
+    #expect(t.app.recents.items.count == 1)
+}
+
+@MainActor
+@Test func keptChangesAreOfferedAlsoWithoutTheRecentList() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    t.app.settings.recentListEnabled = false
+    t.app.recents.isEnabled = false
+    #expect(try await keptAfterReopening(t, url, backups: backups) == 1)
+}
+
+@MainActor
+@Test func aFileMadeAgainAtTheSamePlaceKeepsItsRowAndItsKeptChanges() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    let kept = try await keptAfterReopening(t, url, backups: backups) { t.files.breakBookmarks(of: url) }
+    #expect(kept == 1)
+    #expect(t.app.recents.items.count == 1)
+}
+
+@MainActor
+@Test func mergingKeptChangesSaysTheyAreRecovered() async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    _ = try await keptAfterReopening(t, url, backups: backups)
+    let session = try await openCopy(t, url, backups: backups)
+    defer { session.lock() }
+    let editor = try #require(session.editor)
+    await editor.mergeKeptChanges()
+    #expect(editor.lastMerge != nil)
+    #expect(editor.lastMergeWasKept)
+}
+
+/// The id a database gets from its place says nothing about which database lies there: Touch
+/// ID is turned on per database (SECURITY_DESIGN.md) and must not pass to the next one.
+@MainActor
+@Test(arguments: [false, true])
+func quickUnlockDoesNotPassToAFileFoundAgainByItsPlace(withRecents: Bool) async throws {
+    let (url, backups) = try scratchCopy()
+    let t = TestApp()
+    if !withRecents {
+        t.app.settings.recentListEnabled = false
+        t.app.recents.isEnabled = false
+    }
+    let first = try await openCopy(t, url, backups: backups)
+    #expect(first.setQuickUnlockEnabled(true))
+    first.lock()
+    #expect(first.unlockForm.canQuickUnlock)
+    t.app.close(first)
+    // Another database at the same place.
+    try FileManager.default.removeItem(at: url)
+    try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: url)
+    t.files.breakBookmarks(of: url)
+    let second = try await openCopy(t, url, backups: backups)
+    #expect(second.id == first.id)
+    #expect(!second.isQuickUnlockEnabled)
+    #expect(try t.store.storedDate(for: second.id) == nil)
+    second.lock()
+    #expect(!second.unlockForm.canQuickUnlock)
+    t.app.close(second)
+}

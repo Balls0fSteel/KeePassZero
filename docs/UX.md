@@ -221,8 +221,8 @@ tips and the support subscription through Apple's in-app purchase; they unlock n
 is the only place: no prompt at launch, badge, reminder or thank-you elsewhere; pending and
 cancelled purchases are silent. StoreKit is first touched when the pane is opened.
 
-Database settings (per file): name, description, credentials, cipher and KDF with a
-"test unlock time" button, recycle bin, history limits.
+Database settings (per file): name, description, credentials, cipher and KDF,
+recycle bin, history limits.
 
 ## Accessibility and language
 

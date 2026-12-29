@@ -1687,6 +1687,56 @@ fn a_version_written_differently_by_another_app_is_the_same_version() {
     assert_eq!(r.history_added, 1);
 }
 
+#[test]
+fn defaults_another_app_writes_out_make_no_new_version() {
+    // Black-box: KeePassXC writes icon 0, auto-type and empty standard fields where the file
+    // had none.
+    use crate::edit::EntryChange;
+    use crate::model::{AutoType, Field};
+    use crate::tree::FieldValue;
+    let mut a = crate::edit_tests::new_vault();
+    let root = a.root_id();
+    let t = |n: i64| Timestamp(63_800_000_000 + n);
+    let e = a.add_entry(&root, t(1)).unwrap();
+    {
+        let bare = a.entry_mut(&e).unwrap();
+        bare.fields.clear();
+        bare.icon_id = None;
+        bare.auto_type = None;
+    }
+    let mut b = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    let bkey = b.key.clone();
+    {
+        let full = b.entry_mut(&e).unwrap();
+        full.icon_id = Some(0);
+        full.auto_type = Some(AutoType {
+            enabled: Some(true),
+            data_transfer_obfuscation: Some(0),
+            default_sequence: Some(String::new()),
+            ..AutoType::default()
+        });
+        for key in ["Title", "UserName", "Password", "URL", "Notes"] {
+            full.fields
+                .push(Field::new(key, FieldValue::Plain("".into()), &bkey));
+        }
+    }
+    let change = EntryChange::SetField {
+        name: "UserName".to_owned(),
+        value: FieldValue::Plain("new".into()),
+    };
+    b.edit_entry(&e, vec![change], t(20)).unwrap();
+    assert_eq!(a.merge(&b, t(30)).unwrap().history_added, 1);
+    // What is no default still counts.
+    let mut c = Vault::from_kdbx(a.to_kdbx4()).unwrap();
+    c.entry_mut(&e).unwrap().auto_type.as_mut().unwrap().enabled = Some(false);
+    assert!(!crate::merge::same_version(
+        &a,
+        a.entry(&e).unwrap(),
+        &c,
+        c.entry(&e).unwrap()
+    ));
+}
+
 // ------------------------------------------------------------------ sealing (D12)
 
 #[test]

@@ -21,6 +21,8 @@ const KEY_ICON: &str = "dialog-password-symbolic";
 
 thread_local! {
     static COLOURS: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    /// The desktop asks for higher contrast.
+    static CONTRAST: Cell<bool> = const { Cell::new(false) };
     /// The accent colour of the desktop, when it says one.
     static ACCENT: Cell<Option<(f64, f64, f64)>> = const { Cell::new(None) };
 }
@@ -59,6 +61,29 @@ pub(super) fn set_accent(accent: Option<(f64, f64, f64)>) {
         colour();
     }
 }
+
+pub(super) fn set_contrast(high: bool) {
+    if CONTRAST.replace(high) != high {
+        colour();
+    }
+}
+
+/// Added when the desktop asks for higher contrast: real lines, no faded text, a clear focus.
+const CONTRAST_CSS: &str = "\
+.dim-label, .caption, .section, .field-name, .sidebar .count, listview.entries .sub, listview.entries .mark { opacity: 1; }
+.card { box-shadow: 0 0 0 1px @kpz_fg; }
+.card > * { border-top-color: alpha(@kpz_fg, .6); }
+paned > separator { background: @kpz_fg; }
+entry, passwordentry, spinbutton, dropdown > button, button:not(.flat) { box-shadow: inset 0 0 0 1px @kpz_fg; }
+entry:focus-within, passwordentry:focus-within, spinbutton:focus-within { outline: 2px solid @kpz_fg; outline-offset: 1px; }
+button:focus-visible, row:focus-visible, switch:focus-visible, checkbutton:focus-visible { outline: 2px solid @kpz_fg; }
+";
+
+/// Other themes do not all set a placeholder or a button that is off apart from the rest.
+const FOREIGN_CSS: &str = "\
+entry > text > placeholder, passwordentry > text > placeholder { opacity: .55; }
+button:disabled { opacity: .5; }
+";
 
 fn theme_name() -> String {
     let chosen = std::env::var("GTK_THEME").ok().filter(|t| !t.is_empty());
@@ -159,6 +184,12 @@ fn colour() {
             badge.background, badge.text
         );
     }
+    if !own_theme() {
+        css.push_str(FOREIGN_CSS);
+    }
+    if CONTRAST.get() {
+        css.push_str(CONTRAST_CSS);
+    }
     COLOURS.with_borrow(|provider| {
         if let Some(provider) = provider {
             provider.load_from_data(&css);
@@ -253,7 +284,7 @@ const STANDARD: [Source; 69] = [
     Drawn(Glyph::PersonWithKey),
     Theme("preferences-system-symbolic"),
     Theme("go-home-symbolic"),
-    Theme("starred-symbolic"),
+    Drawn(Glyph::Star),
     Drawn(Glyph::PawPrint),
     Theme("emoji-nature-symbolic"),
     Drawn(Glyph::Apple),
@@ -381,12 +412,23 @@ pub(super) fn app_icon(size: i32) -> gtk::Image {
 
 /// An icon with other names for themes that lack the first one.
 pub(super) fn icon(names: &[&str]) -> gtk::Image {
-    gtk::Image::from_gicon(&gio::ThemedIcon::from_names(names))
+    match names.first().and_then(|name| ours(name)) {
+        Some(glyph) => gtk::Image::from_paintable(Some(&glyph.paintable())),
+        None => gtk::Image::from_gicon(&gio::ThemedIcon::from_names(names)),
+    }
+}
+
+fn ours(name: &str) -> Option<Glyph> {
+    Glyph::instead_of(name, gtk::Widget::default_direction() == gtk::TextDirection::Rtl)
 }
 
 /// A button without a frame that shows only an icon.
 pub(super) fn icon_button(name: &str, hint: &str) -> gtk::Button {
     let button = gtk::Button::from_icon_name(name);
+    if ours(name).is_some() {
+        button.set_child(Some(&icon(&[name])));
+        button.add_css_class("image-button");
+    }
     button.add_css_class("flat");
     button.set_valign(gtk::Align::Center);
     button.set_tooltip_text(Some(hint));
@@ -433,8 +475,13 @@ pub(super) fn setting(card: &gtk::Box, title: &str, detail: &str, control: Optio
     row.append(&text);
     if let Some(control) = control {
         control.set_valign(gtk::Align::Center);
-        name.set_mnemonic_widget(Some(control));
-        control.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()])]);
+        // A button has a name of its own, which says what it does; the row's title is about it.
+        if control.is::<gtk::Button>() {
+            control.update_property(&[gtk::accessible::Property::Description(title)]);
+        } else {
+            name.set_mnemonic_widget(Some(control));
+            control.update_relation(&[gtk::accessible::Relation::LabelledBy(&[name.upcast_ref()])]);
+        }
         row.append(control);
     }
     card.append(&row);
@@ -478,7 +525,7 @@ pub(super) fn empty(icon: &str, title: &str, text: &str) -> gtk::Box {
     page.set_halign(gtk::Align::Center);
     page.set_vexpand(true);
     pad(&page, 24);
-    let image = gtk::Image::from_icon_name(icon);
+    let image = self::icon(&[icon]);
     image.set_pixel_size(40);
     image.set_margin_bottom(6);
     image.add_css_class("dim-label");
@@ -599,13 +646,56 @@ impl Strength {
 
 pub(super) use kpz_ffi::desktop::otpsetup::grouped;
 
+/// Passwords, codes, usernames and addresses read left to right in every language. With the
+/// direction of the interface, `12-34#` would be drawn as `#12-34`.
+pub(super) fn ltr(widget: &impl IsA<gtk::Widget>) {
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    widget.set_direction(gtk::TextDirection::Ltr);
+    // The text of a `gtk::Entry` is a widget of its own, which follows the interface.
+    if let Some(text) = widget
+        .dynamic_cast_ref::<gtk::Editable>()
+        .and_then(|e| e.delegate())
+    {
+        text.set_direction(gtk::TextDirection::Ltr);
+    }
+    // It still stands where the rest of a right-to-left page does.
+    if gtk::Widget::default_direction() == gtk::TextDirection::Rtl {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            label.set_xalign(1.);
+        } else if let Some(text) = widget.dynamic_cast_ref::<gtk::Editable>() {
+            text.set_alignment(1.);
+        }
+    }
+}
+
 /// What a copy says: what it was and how long it stays.
 pub(super) fn copied(what: &str, seconds: u32) -> String {
-    format!("{what} copied. Clears in {seconds} seconds.")
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    copied_on(&desktop, what, seconds)
+}
+
+/// KDE's clipboard history keeps the copy: it does not heed the hint that asks it not to.
+fn copied_on(desktop: &str, what: &str, seconds: u32) -> String {
+    let base = format!("{what} copied. Clears in {seconds} seconds");
+    if desktop.split(':').any(|d| d == "KDE") {
+        format!("{base}, but KDE's clipboard history keeps it.")
+    } else {
+        format!("{base}.")
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kde_says_that_its_history_keeps_a_copy() {
+        use super::copied_on;
+        assert!(copied_on("KDE", "Password", 30).contains("history keeps it"));
+        assert_eq!(
+            copied_on("ubuntu:GNOME", "Password", 30),
+            "Password copied. Clears in 30 seconds."
+        );
+    }
+
     #[test]
     fn every_standard_icon_has_a_picture_of_its_own() {
         use super::*;
@@ -623,7 +713,21 @@ mod tests {
                 }
             }
         }
-        assert!(drawn == Glyph::ALL);
+        // Every drawing is used: for entries, or in place of a themed icon.
+        let stand_ins = [
+            "starred-symbolic",
+            "non-starred-symbolic",
+            "user-bookmarks-symbolic",
+            "x-office-calendar-symbolic",
+            "edit-undo-symbolic",
+            "edit-redo-symbolic",
+        ]
+        .map(|name| Glyph::instead_of(name, false));
+        assert!(
+            Glyph::ALL
+                .iter()
+                .all(|g| drawn.contains(g) || stand_ins.contains(&Some(*g)))
+        );
     }
 
     use super::*;

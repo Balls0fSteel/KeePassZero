@@ -7,6 +7,9 @@ use std::sync::{Mutex, MutexGuard};
 /// asks with `question`, and after `allow` tries again.
 pub const ASK: &str = "Unlocking this database asks for unusually much memory or work.";
 
+/// The first eight bytes of a KeePass 1 file.
+const KEEPASS_1: [u8; 8] = [0x03, 0xD9, 0xA2, 0x9A, 0x65, 0xFB, 0x4B, 0xB5];
+
 #[derive(Default)]
 struct State {
     asked: Option<KdfCost>,
@@ -25,7 +28,13 @@ fn state() -> MutexGuard<'static, State> {
 /// Whether the key derivation of this file may run. What the user allowed holds until the
 /// program ends, for exactly that cost.
 pub fn check(bytes: &[u8]) -> Result<(), &'static str> {
-    let cost = crate::kdf_cost_slice(bytes).map_err(|_| "Cannot read the KDBX header.")?;
+    let cost = crate::kdf_cost_slice(bytes).map_err(|e| {
+        if bytes.starts_with(&KEEPASS_1) {
+            "This is a KeePass 1 database (.kdb). Convert it to KDBX in KeePass first."
+        } else {
+            super::keys::unlock_error(&e, false)
+        }
+    })?;
     let mut state = state();
     if !cost.unusual || state.allowed.contains(&cost) {
         return Ok(());
@@ -75,6 +84,20 @@ pub fn agree(bytes: &[u8]) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_that_cannot_be_opened_says_why() {
+        let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/kdb1_pw.kdb");
+        let mut file = std::fs::read(fixture).unwrap();
+        assert!(check(&file).unwrap_err().contains("KeePass 1"));
+        // KDBX of a version to come.
+        file.splice(4..12, [0x67, 0xFB, 0x4B, 0xB5, 0, 0, 9, 0]);
+        assert_eq!(check(&file), Err("This format is not supported."));
+        assert_eq!(
+            check(b"some other text file"),
+            Err("This is not a KeePass database.")
+        );
+    }
 
     #[test]
     fn an_unusual_cost_is_asked_about_once_and_only_that_one() {

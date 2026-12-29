@@ -70,6 +70,7 @@ impl BrowserApp for FakeApp {
             name: "Example".into(),
             login: "alice".into(),
             password: Zeroizing::new("hunter2".into()),
+            group: "Shops".into(),
             expired: false,
             has_code: self.codes,
         }])
@@ -431,6 +432,7 @@ fn associate_test_associate_get_logins() {
         .unwrap();
     assert_eq!(g["count"], "1");
     assert_eq!(g["entries"][0]["login"], "alice");
+    assert_eq!(g["entries"][0]["group"], "Shops");
     assert_eq!(g["entries"][0]["password"], "hunter2");
     assert_eq!(
         app.consent_log,

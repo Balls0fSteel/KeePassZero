@@ -98,6 +98,8 @@ pub use records::{
     OtpCode, PasskeyAssertion, PasskeyInfo, PasskeyRegistration, SaveOptions, SearchOptions, TagInfo,
     UndoState, UnlockPath, UrlMatch, VaultInfo,
 };
+#[cfg(target_os = "linux")]
+pub use tools::deny_memory_access;
 pub use tools::{
     CharsetProfile, EntryBadge, KdfCost, KdfFamily, KdfWeakness, OneTimeCodeAlgorithm, OneTimeCodeSettings,
     OneTimeCodeSetup, PassphraseProfile, PasswordProfile, StrengthEstimate, StrengthRating,

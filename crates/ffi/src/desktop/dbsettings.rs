@@ -199,11 +199,19 @@ pub fn parse_kdf(kind: usize, memory_mib: &str, rounds: &str, lanes: &str) -> Re
     Ok(kdf)
 }
 
-fn plain_text(raw: &str, limit: usize, what: &str) -> Result<String, String> {
+/// `old`, the stored text, comes back exactly when it was not touched, also when another app
+/// wrote what the rules here refuse.
+fn plain_text(raw: &str, old: &str, limit: usize, what: &str) -> Result<String, String> {
+    if raw == old {
+        return Ok(old.to_owned());
+    }
+    let raw = raw.trim();
     if raw.chars().count() > limit {
         return Err(format!("{what} is too long."));
     }
-    if raw.chars().any(char::is_control) {
+    // Only the description may have several lines.
+    let line_break = |c| limit == DESCRIPTION_LIMIT && matches!(c, '\r' | '\n');
+    if raw.chars().any(|c| c.is_control() && !line_break(c)) {
         return Err(format!("{what} cannot contain control characters."));
     }
     Ok(raw.to_owned())
@@ -217,7 +225,10 @@ pub fn history_size_text(bytes: i64) -> String {
     }
 }
 
-fn history_items(text: &str) -> Result<i32, String> {
+fn history_items(text: &str, original: i32) -> Result<i32, String> {
+    if original >= 0 && text == original.to_string() {
+        return Ok(original);
+    }
     if text.trim().is_empty() {
         return Ok(-1);
     }
@@ -252,14 +263,25 @@ fn history_size(text: &str, original: i64) -> Result<i64, String> {
 
 /// The change the sheet asks for. KDF and cipher come back `None` when unchanged.
 pub fn build(current: &Current, f: &Fields) -> Result<SettingsChange, String> {
+    let old = &current.settings;
     let settings = DatabaseSettings {
-        name: plain_text(f.name.trim(), TEXT_LIMIT, "The name")?,
-        description: plain_text(f.description.trim(), DESCRIPTION_LIMIT, "The description")?,
-        default_user_name: plain_text(f.user_name.trim(), TEXT_LIMIT, "The default user name")?,
+        name: plain_text(f.name, &old.name, TEXT_LIMIT, "The name")?,
+        description: plain_text(
+            f.description,
+            &old.description,
+            DESCRIPTION_LIMIT,
+            "The description",
+        )?,
+        default_user_name: plain_text(
+            f.user_name,
+            &old.default_user_name,
+            TEXT_LIMIT,
+            "The default user name",
+        )?,
         recycle_bin_enabled: f.recycle_bin,
-        history_max_items: history_items(f.history_items)?,
-        history_max_size: history_size(f.history_size_mib, current.settings.history_max_size)?,
-        color: current.settings.color.clone(),
+        history_max_items: history_items(f.history_items, old.history_max_items)?,
+        history_max_size: history_size(f.history_size_mib, old.history_max_size)?,
+        color: old.color.clone(),
     };
     let before = kdf_text(&current.kdf);
     let kdf_same = f.kdf == before.kind
@@ -373,12 +395,7 @@ pub fn move_group_targets(folders: &[GroupInfo], id: &str) -> Vec<(String, Strin
                 && parent.as_deref() != Some(g.id.as_str())
                 && !under(g, id)
         })
-        .map(|g| {
-            (
-                g.id.clone(),
-                format!("{}{}", "  ".repeat(g.depth as usize), g.name),
-            )
-        })
+        .map(|g| (g.id.clone(), super::groups::indented(g)))
         .collect()
 }
 
@@ -400,7 +417,10 @@ pub fn bin_items(info: &VaultInfo, folders: &[GroupInfo]) -> Result<u64, &'stati
     if info.recycle_bin_id.is_none() {
         return Err("This database has no recycle bin.");
     }
-    let groups = folders.iter().filter(|g| g.in_recycle_bin).count() as u64;
+    let groups = folders
+        .iter()
+        .filter(|g| g.in_recycle_bin && !g.is_recycle_bin)
+        .count() as u64;
     match info.entries_in_recycle_bin + groups {
         0 => Err("The recycle bin is already empty."),
         n => Ok(n),
@@ -445,7 +465,7 @@ mod tests {
             group("work", Some("root"), 1, false, false),
             group("deep", Some("work"), 2, false, false),
             group("other", Some("root"), 1, false, false),
-            group("bin", Some("root"), 1, true, false),
+            group("bin", Some("root"), 1, true, true),
             group("old", Some("bin"), 2, false, true),
         ]
     }
@@ -496,6 +516,44 @@ mod tests {
         let change = build(&c, &f)?;
         assert!(change.settings == c.settings && change.kdf.is_none() && change.cipher.is_none());
         assert_eq!(change.settings.color, "#112233");
+        Ok(())
+    }
+
+    #[test]
+    fn what_another_app_wrote_does_not_block_other_changes() -> Result<(), String> {
+        let mut c = current();
+        c.settings.name = "a\tb".into();
+        c.settings.description = "one\r\ntwo\tthree ".into();
+        c.settings.default_user_name = " me".into();
+        c.settings.history_max_items = 20_000;
+        let (memory, rounds, lanes) = same_fields(&c);
+        let size = history_size_text(c.settings.history_max_size);
+        let with = |name: &str, description: &str, items: &str| {
+            build(
+                &c,
+                &Fields {
+                    name,
+                    description,
+                    user_name: " me",
+                    recycle_bin: false,
+                    history_items: items,
+                    history_size_mib: &size,
+                    kdf: 0,
+                    memory_mib: &memory,
+                    rounds: &rounds,
+                    lanes: &lanes,
+                    cipher: 0,
+                },
+            )
+        };
+        let change = with("a\tb", "one\r\ntwo\tthree ", "20000")?;
+        let mut expected = c.settings.clone();
+        expected.recycle_bin_enabled = false;
+        assert!(change.settings == expected);
+        // Typed anew, the rules hold. A description may have lines.
+        assert!(with("a\tc", "", "1").is_err() && with("a\nb", "", "1").is_err());
+        assert!(with("a", "", "20001").is_err() && with("a", "x\ty", "1").is_err());
+        assert_eq!(with("a", "one\ntwo", "1")?.settings.description, "one\ntwo");
         Ok(())
     }
 
@@ -666,7 +724,7 @@ mod tests {
         assert_eq!(bin_items(&info, &t), Ok(1));
         info.entries_in_recycle_bin = 2;
         assert_eq!(bin_items(&info, &t), Ok(3));
-        let empty: Vec<_> = t.iter().filter(|g| !g.in_recycle_bin).cloned().collect();
+        let empty: Vec<_> = t.iter().filter(|g| g.id != "old").cloned().collect();
         info.entries_in_recycle_bin = 0;
         assert_eq!(bin_items(&info, &empty), Err("The recycle bin is already empty."));
         assert!(empty_bin_text(1).contains("1 item.") && empty_bin_text(3).contains("3 items"));

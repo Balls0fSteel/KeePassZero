@@ -1,5 +1,6 @@
 package app.keepasszero.core
 
+import app.keepasszero.ffi.SearchOptions
 import android.net.Uri
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -75,6 +76,46 @@ class SaveTest {
     private suspend fun waitForDraft() = withTimeout(10_000) { while (drafts() == 0) delay(20) }
 
     private suspend fun drafts() = bench.copies.drafts(id()).size
+
+    /** The app goes to the background with a form open: the process may end without a lock. */
+    @Test
+    fun anEditIsKeptAsideWithoutTouchingTheDatabase() = runBlocking {
+        val session = bench.open(file.uri)
+        val before = file.bytes
+        val revision = session.revision.value
+        session.unfinished = { { vault -> vault.add("Draft"); emptyList() } }
+        session.keepAside()
+        waitForDraft()
+        assertFalse("Draft" in session.read { titles(it) })
+        assertEquals(revision, session.revision.value)
+        assertTrue(before.contentEquals(file.bytes))
+
+        // Back at the form: the copy goes.
+        session.dropAside()
+        withTimeout(10_000) { while (drafts() != 0) delay(20) }
+
+        // A lock that follows keeps the edit once, not twice.
+        session.keepAside()
+        waitForDraft()
+        val aside = bench.copies.drafts(id()).single().file
+        bench.sessions.lock()
+        withTimeout(10_000) { while (aside.exists()) delay(20) }
+        assertEquals(1, drafts())
+        val again = bench.restart().open(file.uri)
+        assertTrue(again.restoreDraft())
+        assertEquals(1, again.read { vault -> vault.entries("", SearchOptions()).count { it.title == "Draft" } })
+    }
+
+    /** Any app can send a file: only the newest that was never unlocked is listed. */
+    @Test
+    fun filesNeverUnlockedDoNotPileUp() = runBlocking {
+        val opened = bench.open(file.uri).database.id
+        val first = MisbehavingProvider.put("first-${System.nanoTime()}.kdbx", small)
+        val second = MisbehavingProvider.put("second-${System.nanoTime()}.kdbx", small)
+        bench.recents.add(first.uri)
+        val last = bench.recents.add(second.uri).id
+        assertEquals(setOf(opened, last), bench.recents.items.value.map { it.id }.toSet())
+    }
 
     @Test
     fun anEditALockCutOffWaitsApartFromTheFile() = runBlocking {

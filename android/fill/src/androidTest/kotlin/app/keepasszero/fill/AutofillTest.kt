@@ -41,10 +41,13 @@ class AutofillTest {
     }
 
     /** Goes from field to field until the keyboard, which may have to start first, shows [expected]. */
-    private fun suggest(expected: String, vararg fields: BySelector) {
+    private fun suggest(expected: String, vararg fields: BySelector) =
+        suggest(expected, fields.map { field -> { phone.tap(field) } })
+
+    private fun suggest(expected: String, taps: List<() -> Unit>) {
         repeat(4) {
-            for (field in fields) {
-                phone.tap(field)
+            for (tap in taps) {
+                tap()
                 if (phone.device.wait(Until.hasObject(By.text(expected)), 3_000) == true) return
             }
         }
@@ -130,7 +133,11 @@ class AutofillTest {
         phone.start("WebLoginActivity") { putExtra("url", url) }
         phone.find(By.textStartsWith("state:"))
         // By the ids of the page: newer web views do not report the placeholder as a hint.
-        suggest(search, By.res("first"), By.res("second"))
+        if (phone.device.wait(Until.hasObject(By.res("first")), 5_000) == true) return suggest(search, By.res("first"), By.res("second"))
+        // Some web views report no ids of the page at all: then its two fields, in their order.
+        val field = By.clazz("android.widget.EditText")
+        phone.find(field)
+        suggest(search, (0..1).map { i -> { phone.device.findObjects(field)[i].click() } })
     }
 
     @Test
@@ -164,7 +171,8 @@ class AutofillTest {
         phone.tap("Password")
         phone.see("User").text = user
         phone.see("Password").text = password
-        phone.tap("Submit")
+        // Android 9 writes buttons in capitals.
+        phone.tap(By.text(Pattern.compile("submit", Pattern.CASE_INSENSITIVE)))
         // Android's own question first.
         phone.tap(By.res("android", "autofill_save_yes"))
     }

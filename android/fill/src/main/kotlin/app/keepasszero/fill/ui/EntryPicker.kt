@@ -1,5 +1,6 @@
 package app.keepasszero.fill.ui
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -130,7 +131,7 @@ private fun Row(login: Login, onClick: () -> Unit) =
 private fun Row(title: String, detail: String, tile: String, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(title.ifEmpty { stringResource(R.string.fill_no_user_name) }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = if (detail.isEmpty()) null else ({ Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }),
+        supportingContent = if (detail.isEmpty()) null else ({ Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis, style = LocalTextStyle.current.ownDirection()) }),
         leadingContent = { LetterTile(tile) },
         modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
     )

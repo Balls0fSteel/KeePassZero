@@ -44,6 +44,10 @@ struct Client {
     identity: SecretKey,
     host: Option<PublicKey>,
     count: u8,
+    /// The user clicked the extension.
+    click: bool,
+    /// What the app said without being asked.
+    told: Vec<String>,
 }
 
 impl Drop for Client {
@@ -72,6 +76,8 @@ impl Client {
             identity: SecretKey::from([9; 32]),
             host: None,
             count: 0,
+            click: false,
+            told: Vec::new(),
         };
         let request = json!({
             "action": "change-public-keys",
@@ -91,8 +97,17 @@ impl Client {
 
     fn exchange(&mut self, request: &Value) -> Option<Value> {
         framing::write_message(&mut self.input, &serde_json::to_vec(request).ok()?).ok()?;
-        let reply = framing::read_message(&mut self.output).ok()??;
-        serde_json::from_slice(&reply).ok()
+        loop {
+            let reply = self.hear()?;
+            match reply.get("action").and_then(Value::as_str) {
+                Some(state) if state.starts_with("database-") => self.told.push(state.to_owned()),
+                _ => return Some(reply),
+            }
+        }
+    }
+
+    fn hear(&mut self) -> Option<Value> {
+        serde_json::from_slice(&framing::read_message(&mut self.output).ok()??).ok()
     }
 
     /// The decrypted reply, or the plain error reply. `None`: the connection has ended.
@@ -103,12 +118,18 @@ impl Client {
         inner.as_object_mut()?.insert("action".into(), json!(action));
         let plain = serde_json::to_vec(&inner).ok()?;
         let sealed = secrets.encrypt(&Nonce::from(nonce), plain.as_slice()).ok()?;
-        let reply = self.exchange(&json!({
+        let mut request = json!({
             "action": action,
             "message": B64.encode(sealed),
             "nonce": B64.encode(nonce),
             "clientID": "test-client",
-        }))?;
+        });
+        if self.click {
+            request
+                .as_object_mut()?
+                .insert("triggerUnlock".into(), json!("true"));
+        }
+        let reply = self.exchange(&request)?;
         let Some(message) = reply.get("message") else {
             return Some(reply);
         };
@@ -150,7 +171,7 @@ fn the_socket_is_private_and_has_one_owner() -> Outcome<()> {
     let post: Post = Arc::new(move |event| {
         let _ = tx.send(matches!(event, Event::Bind(_)));
     });
-    let start = || Server::start(&path, program.clone(), post.clone());
+    let start = || Server::start(&path, program.clone(), true, post.clone());
 
     // A folder others can read is refused, and so is a file in the socket's place.
     let inner = path.parent().ok_or("no folder")?;
@@ -201,11 +222,16 @@ fn a_connection_waits_for_a_window_that_can_answer() -> Outcome<()> {
             && let Ok(gate) = now.lock()
         {
             let (vault, gate) = (vault.clone(), gate.clone());
-            let _ = reply.send(Binding { vault, gate });
+            let _ = reply.send(Some(Binding { vault, gate }));
         }
     });
-    let _server = Server::start(&runtime.join("keepasszero/kpz-b.sock"), program.clone(), post)
-        .map_err(|_| "cannot listen")?;
+    let _server = Server::start(
+        &runtime.join("keepasszero/kpz-b.sock"),
+        program.clone(),
+        true,
+        post,
+    )
+    .map_err(|_| "cannot listen")?;
     let looks = || asked.load(std::sync::atomic::Ordering::SeqCst);
     let mut client = Client::start(&program, &runtime).ok_or("a new connection was cut")?;
     assert!(looks() == 4);
@@ -220,6 +246,106 @@ fn a_connection_waits_for_a_window_that_can_answer() -> Outcome<()> {
     Ok(())
 }
 
+/// One connection through lock and unlock (D47): it is refused, not cut, only a click asks for
+/// the window, and every browser hears of a change once.
+#[test]
+fn a_connection_outlives_a_lock() -> Outcome<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let s = Scratch::new()?;
+    let opened = read(&s.db)?;
+    let vault = opened.vault.clone();
+    let runtime = s.db.parent().ok_or("no folder")?.join("run");
+    let program = proxy()?;
+    let gate = Arc::new(std::sync::Mutex::new(None::<Arc<Gate>>));
+    let clicks = Arc::new(AtomicUsize::new(0));
+    let (now, count) = (gate.clone(), clicks.clone());
+    let post: Post = Arc::new(move |event| match event {
+        Event::Bind(reply) => {
+            let gate = now.lock().ok().and_then(|g| g.clone());
+            let vault = vault.clone();
+            let _ = reply.send(gate.map(|gate| Binding { vault, gate }));
+        }
+        Event::Unlock => {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+        Event::Question(_) | Event::Lock(_) => {}
+    });
+    let path = runtime.join("keepasszero/kpz-b.sock");
+    let server = Server::start(&path, program.clone(), false, post).map_err(|_| "cannot listen")?;
+    let mut client = Client::start(&program, &runtime).ok_or("cut while locked")?;
+    let mut silent = Client::start(&program, &runtime).ok_or("cut while locked")?;
+    let set = |to: Option<Arc<Gate>>| {
+        let open = to.is_some();
+        if let Ok(mut gate) = gate.lock()
+            && let Some(old) = std::mem::replace(&mut *gate, to)
+        {
+            old.retire();
+        }
+        server.set_open(open);
+    };
+    // Locked: nothing but the refusal, and only a click asks for the window.
+    for action in ["get-databasehash", "generate-password", "get-database-groups"] {
+        assert!(code(client.call(action, json!({})).as_ref()) == Some(1));
+    }
+    assert!(code(client.associate().as_ref()) == Some(1));
+    assert!(clicks.load(Ordering::SeqCst) == 0);
+    client.click = true;
+    assert!(code(client.call("get-databasehash", json!({})).as_ref()) == Some(1));
+    client.click = false;
+    assert!(clicks.load(Ordering::SeqCst) == 1);
+    for _ in 0..2 {
+        set(Some(Gate::new(0)));
+        let heard = silent.hear().ok_or("cut")?;
+        assert!(heard == json!({"action": "database-unlocked"}));
+        let reply = client.call("get-databasehash", json!({})).ok_or("cut")?;
+        assert!(reply.get("hash").is_some());
+        set(None);
+        let heard = silent.hear().ok_or("cut")?;
+        assert!(heard == json!({"action": "database-locked"}));
+        assert!(code(client.call("get-databasehash", json!({})).as_ref()) == Some(1));
+    }
+    // More browsers than there is room for: the one that was silent longest goes.
+    drop(silent);
+    let mut more = Vec::new();
+    for _ in 0..8 {
+        more.push(Client::start(&program, &runtime).ok_or("refused when full")?);
+        assert!(code(client.call("get-databasehash", json!({})).as_ref()) == Some(1));
+    }
+    assert!(more.first_mut().is_some_and(|c| c.hear().is_none()));
+    assert!(
+        more.last_mut()
+            .is_some_and(|c| code(c.call("x", json!({})).as_ref()).is_some())
+    );
+    let changes = ["database-unlocked", "database-locked"];
+    assert!(
+        client
+            .told
+            .iter()
+            .zip(changes.iter().cycle())
+            .all(|(a, b)| a == b)
+    );
+    assert!(client.told.len() >= 3);
+    Ok(())
+}
+
+/// A process with an open database gets the socket from one that has none, and only then.
+#[test]
+fn a_process_that_waits_with_an_open_database_is_seen() -> Outcome<()> {
+    let folder = std::env::temp_dir().join(format!("kpz-turn-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&folder);
+    let path = folder.join("kpz-b.sock");
+    assert!(!server::waiting(&path), "no folder yet");
+    fs::create_dir_all(&folder).map_err(|_| "file error")?;
+    assert!(!server::waiting(&path));
+    let first = server::wait_for_turn(&path).ok_or("no mark")?;
+    let second = server::wait_for_turn(&path).ok_or("no second mark")?;
+    drop(first);
+    assert!(server::waiting(&path));
+    drop(second);
+    assert!(!server::waiting(&path));
+    fs::remove_dir_all(&folder).map_err(|_| "file error")
+}
+
 /// What the browser changed is saved, and a pairing revoked, although the file changed since.
 #[test]
 fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
@@ -230,20 +356,30 @@ fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
     let program = proxy()?;
     let vault = reader.vault.clone();
     let gate = Gate::new(0);
+    let window = gate.clone();
     let post: Post = Arc::new(move |event| match event {
         Event::Bind(reply) => {
             let (vault, gate) = (vault.clone(), gate.clone());
-            let _ = reply.send(Binding { vault, gate });
+            let _ = reply.send(Some(Binding { vault, gate }));
         }
         Event::Question(q) => {
             let _ = q.reply.send(Some(NAME.into()));
         }
-        Event::Lock(_) => {}
+        Event::Lock(_) | Event::Unlock => {}
     });
-    let server = Server::start(&runtime.join("keepasszero/kpz-b.sock"), program.clone(), post)
-        .map_err(|_| "cannot listen")?;
+    let server = Server::start(
+        &runtime.join("keepasszero/kpz-b.sock"),
+        program.clone(),
+        true,
+        post,
+    )
+    .map_err(|_| "cannot listen")?;
     let mut client = Client::start(&program, &runtime).ok_or("no connection")?;
     assert!(client.associate().is_some_and(|r| r.get("id").is_some()));
+    // The gate shuts with the reply, before the window that has to lock has done anything.
+    assert!(window.is_open());
+    let _ = client.call("lock-database", json!({ "action": "lock-database" }));
+    assert!(!window.is_open());
     drop((client, server));
     let paired = |r: &Reader| r.vault.browser_associations() == Ok(vec![NAME.to_owned()]);
     let saved = beside_another_writer(&s, &reader, Change::Browser { revoke: None })?;
@@ -414,7 +550,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
     let (client, reply) = during(client, save, &|| press("Allow Once"))?;
     assert!(reply.is_some_and(|r| r.get("success") == Some(&json!("true"))));
     ui.lock();
-    assert!(ui.library.borrow().is_none() && !socket.exists() && !listening());
+    assert!(ui.library.borrow().is_none() && socket.exists() && listening());
     until(|| {
         ui.notice
             .upgrade()
@@ -426,12 +562,35 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
             .iter()
             .any(|e| e.title.as_deref() == Some("new.example"))
     );
-    drop((client, disk));
-    assert!(connect().is_err(), "a locked app answers nobody");
+    drop(disk);
+    // The connection stays, hears that nothing is open, and goes on after the next unlock.
+    let ask = |mut client: Client, call: Call| {
+        let job = std::thread::spawn(move || {
+            let reply = call(&mut client);
+            (client, reply)
+        });
+        until(|| job.is_finished());
+        job.join().map_err(|_| "client failed")
+    };
+    let (client, reply) = ask(client, fill(url))?;
+    assert!(code(reply.as_ref()) == Some(1) && ui.dialogs.borrow().is_empty());
+    let late = connect()?;
+    drop(late);
+    // Another process has an open database and waits: this one gives the socket up, and takes
+    // it again once the other is gone. That cuts the connection.
+    unlock();
+    let (client, reply) = during(client, fill(url), &|| press("Allow Once"))?;
+    assert!(reply.is_some_and(|r| r.get("entries").is_some()));
+    let other = server::wait_for_turn(&socket).ok_or("no mark")?;
+    update();
+    assert!(listening(), "an open database keeps the socket");
+    ui.lock();
+    assert!(!listening() && !socket.exists());
+    drop((client, other));
+    until(listening);
 
     // Locking while the question is open takes it away and answers no.
     unlock();
-    until(listening);
     let (_, reply) = during(connect()?, fill(url), &|| {
         ui.lock();
         Ok(())
@@ -441,7 +600,6 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
 
     // A revoked pairing leaves the file; turning it off leaves only the other program's file.
     unlock();
-    until(listening);
     win.lookup_action("browser").ok_or("no action")?.activate(None);
     assert!(shows(NAME) && shows("cannot reach KeePassZero"));
     ui.commit(

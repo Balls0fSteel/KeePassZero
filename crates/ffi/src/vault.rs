@@ -1062,6 +1062,12 @@ impl Vault {
         self.with(|s| Ok(VaultInfo::of(&s.vault)))
     }
 
+    /// Read from a format older than KDBX 4, so a save converts it. Cheap, unlike
+    /// [`Self::info`], which counts everything: for callers that ask on a timer.
+    pub fn needs_upgrade(&self) -> Result<bool, VaultError> {
+        self.with(|s| Ok(s.vault.needs_upgrade()))
+    }
+
     /// Every group in tree order (root first, depth-first).
     pub fn groups(&self) -> Result<Vec<GroupInfo>, VaultError> {
         self.with(|s| Ok(s.vault.group_snapshots().iter().map(GroupInfo::from).collect()))

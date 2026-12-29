@@ -892,7 +892,12 @@ fn draw_strength(label: HWND, to: HDC, level: Option<usize>) {
         (r.top + r.bottom) / 2
     };
     let track = rect(r.left, middle - px(3), wide, px(6));
-    round(dc, &track, px(3), Some(look.line), None);
+    if look.contrast {
+        // One colour for lines and levels: what is off is an outline.
+        round(dc, &track, px(3), None, Some((look.line, px(1).max(1))));
+    } else {
+        round(dc, &track, px(3), Some(look.line), None);
+    }
     if let Some(level) = level {
         let filled = match level {
             0 | 1 => look.danger,
@@ -932,7 +937,10 @@ pub fn set_range(bar: HWND, low: u32, high: u32) {
 
 pub fn set_position(bar: HWND, at: u32) {
     // SAFETY: a message to a track bar of this thread.
-    unsafe { SendMessageW(bar, TBM_SETPOS, 1, at as isize) };
+    unsafe {
+        SendMessageW(bar, TBM_SETPOS, 1, at as isize);
+        InvalidateRect(bar, null(), 0);
+    };
 }
 
 pub fn position(bar: HWND) -> u32 {

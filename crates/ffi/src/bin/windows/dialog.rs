@@ -19,6 +19,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
+use zeroize::Zeroize;
 
 const EDIT_ID: u16 = 1001;
 const LIST_ID: u16 = 1002;
@@ -28,6 +29,14 @@ struct State {
     items: Vec<String>,
     text: Option<String>,
     choice: Option<usize>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        // The value of a hidden field can be in both.
+        self.initial.zeroize();
+        self.text.zeroize();
+    }
 }
 thread_local! { static STATE: RefCell<Option<State>> = const { RefCell::new(None) }; }
 
@@ -127,7 +136,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                     let edit = GetDlgItem(hwnd, EDIT_ID as i32);
                     if !edit.is_null() {
                         SendMessageW(edit, EM_SETLIMITTEXT, 32768, 0);
-                        SetWindowTextW(edit, wide(&s.initial).as_ptr());
+                        SetWindowTextW(edit, zeroize::Zeroizing::new(wide(&s.initial)).as_ptr());
                         SendMessageW(edit, EM_SETSEL, 0, -1);
                         SetFocus(edit);
                     }
@@ -172,7 +181,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARA
                             let got = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0);
                             buffer.truncate(got as usize);
                             s.text = Some(String::from_utf16_lossy(&buffer));
-                            zeroize::Zeroize::zeroize(&mut buffer);
+                            buffer.zeroize();
                         }
                         if !list.is_null() {
                             let i = SendMessageW(list, LB_GETCURSEL, 0, 0);
@@ -332,7 +341,7 @@ fn line(owner: HWND, title: &str, label: &str, initial: &str, masked: bool) -> O
             choice: None,
         },
     )
-    .and_then(|s| s.text)
+    .and_then(|mut s| s.text.take())
 }
 
 /// Ask for one of `items`; returns its index. `None` on Cancel.
@@ -653,6 +662,18 @@ mod tests {
         });
         assert!(text(null_mut(), "Test text cancel", "Name", "start").is_none());
         assert!(driver.join().unwrap_or(false));
+    }
+
+    #[test]
+    fn a_text_of_several_lines_comes_back_whole() {
+        for initial in ["one\r\ntwo\r\n", "one\ntwo", "a\tb"] {
+            let driver = drive("Test several lines", |dialog| unsafe {
+                PostMessageW(dialog, WM_COMMAND, IDOK as usize, 0);
+            });
+            let answer = text(null_mut(), "Test several lines", "Value", initial);
+            assert!(driver.join().unwrap_or(false));
+            assert_eq!(answer.as_deref(), Some(initial));
+        }
     }
 
     #[test]

@@ -4,6 +4,9 @@
   "strings": {
     "The entry has a one-time code that KeePassZero cannot show. It stays as it is until you replace or remove it.": {},
     "Replace…": {},
+    "Changes could not be saved: the disk is full. The file on disk is unchanged. Free some space, then try again.": {},
+    "Recovered changes merged: %@.": {},
+    "Change": {},
     "Remove One-Time Code": {},
     "Add One-Time Code": {},
     "The one-time code is removed when you save. If the site still asks for codes, turn them off there first.": {},

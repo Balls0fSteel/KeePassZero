@@ -67,6 +67,12 @@ public final class AppController {
         }
     }
 
+    #if os(macOS)
+        private struct WeakWindow { weak var window: NSWindow? }
+        /// Windows reported before their view registered: `register` attaches them.
+        @ObservationIgnored private var earlyWindows: [UUID: WeakWindow] = [:]
+    #endif
+
     /// Reopens the tabs saved at the last quit (locked) and aligns the recent list with
     /// the settings. Call `start()` once the app has launched.
     public init(app: AppModel, defaults: UserDefaults = .standard) {
@@ -167,6 +173,9 @@ public final class AppController {
         slots[token] = Slot(sessionID: sessionID, claim: claim)
         slotOrder.append(token)
         if let sessionID { pending.remove(sessionID) }
+        #if os(macOS)
+            if let window = earlyWindows.removeValue(forKey: token)?.window { attach(window, to: token) }
+        #endif
     }
 
     /// The window `token` now shows `sessionID`.
@@ -201,6 +210,7 @@ public final class AppController {
                     // Opening into an already active welcome window does not
                     // generate another didBecomeKey notification.
                     if slot.window?.isKeyWindow == true { windowDidBecomeKey(token) }
+                    if let window = slot.window { updateTabAccessory(window, session: session) }
                 #endif
             } else if let openWindowForSession {
                 pending.insert(session.id)
@@ -444,7 +454,11 @@ public final class AppController {
         /// The NSWindow of the window `token`: tabbing, screen-capture block, lock glyph,
         /// key and close notifications.
         public func attach(_ window: NSWindow, to token: UUID) {
-            guard let slot = slots[token], slot.window !== window else { return }
+            guard let slot = slots[token] else {
+                earlyWindows[token] = WeakWindow(window: window)
+                return
+            }
+            guard slot.window !== window else { return }
             for observer in slot.observers { NotificationCenter.default.removeObserver(observer) }
             slot.window = window
             window.tabbingMode = .preferred

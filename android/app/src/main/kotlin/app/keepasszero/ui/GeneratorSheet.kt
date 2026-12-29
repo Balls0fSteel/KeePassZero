@@ -1,5 +1,7 @@
 package app.keepasszero.ui
 
+import androidx.compose.material3.LocalTextStyle
+import app.keepasszero.fill.ui.leftToRight
 import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
@@ -51,7 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The choices only; a password made with them is never stored. */
-private data class Recipe(
+internal data class Recipe(
     val isPhrase: Boolean = false,
     val length: Int = 20,
     val lower: Boolean = true,
@@ -95,15 +97,25 @@ private data class Recipe(
     }
 }
 
+/** What the generator shows. The page holds it, so that turning the phone keeps the password. */
+class Generator {
+    internal var recipe by mutableStateOf<Recipe?>(null)
+    var round by mutableIntStateOf(0)
+    var made by mutableStateOf("")
+    internal var madeFor: Pair<Recipe, Int>? = null
+}
+
 /** Makes a password; [onUse] gets it only when the user takes it with the button that says [use]. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_password, onUse: (String) -> Unit) {
+fun GeneratorSheet(state: Generator, onDismiss: () -> Unit, @StringRes use: Int = R.string.use_password, onUse: (String) -> Unit) {
     val context = LocalContext.current
-    var recipe by remember { mutableStateOf(Recipe.stored(context)) }
-    var round by remember { mutableIntStateOf(0) }
-    var made by remember { mutableStateOf("") }
+    var recipe by remember(state) { mutableStateOf(state.recipe ?: Recipe.stored(context)) }
+    var round by state::round
+    var made by state::made
     LaunchedEffect(recipe, round) {
+        state.recipe = recipe
+        if (state.madeFor == recipe to round) return@LaunchedEffect
         made = withContext(Dispatchers.Default) {
             try {
                 val bytes = generatePassword(recipe.profile())
@@ -112,6 +124,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
                 ""
             }
         }
+        state.madeFor = recipe to round
     }
     ModalBottomSheet(
         onDismiss, Modifier.semantics { testTagsAsResourceId = true },
@@ -127,7 +140,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
                         else -> passwordText(made)
                     },
                     Modifier.weight(1f).testTag("generated"),
-                    style = MaterialTheme.typography.titleLarge, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.titleLarge.leftToRight(), fontFamily = FontFamily.Monospace,
                 )
                 IconAction(R.drawable.ic_refresh, stringResource(R.string.generate_again)) { round++ }
             }
@@ -148,6 +161,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
                     recipe.separator, { recipe = recipe.copy(separator = it.take(8)) },
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     label = { Text(stringResource(R.string.separator)) }, singleLine = true,
+                    textStyle = LocalTextStyle.current.leftToRight(),
                 )
                 SwitchLine(stringResource(R.string.capitals), recipe.capitals) { recipe = recipe.copy(capitals = it) }
                 SwitchLine(stringResource(R.string.add_digit), recipe.addDigit) { recipe = recipe.copy(addDigit = it) }
@@ -163,6 +177,7 @@ fun GeneratorSheet(onDismiss: () -> Unit, @StringRes use: Int = R.string.use_pas
                 OutlinedTextField(
                     recipe.leaveOut, { recipe = recipe.copy(leaveOut = it) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                     label = { Text(stringResource(R.string.leave_out)) }, singleLine = true,
+                    textStyle = LocalTextStyle.current.leftToRight(),
                 )
             }
             Button(

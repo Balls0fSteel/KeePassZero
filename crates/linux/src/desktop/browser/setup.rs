@@ -63,6 +63,11 @@ impl Places {
         [self.home.join(".mozilla"), self.config.join("mozilla")]
     }
 
+    /// The manifest goes into the folder that only newer versions of Firefox read.
+    pub fn needs_firefox_164(&self, browser: Browser) -> bool {
+        browser.is_firefox() && !self.firefox()[0].is_dir()
+    }
+
     pub fn manifest(&self, browser: Browser) -> PathBuf {
         Self::manifest_in(browser, &self.folder(browser))
     }
@@ -182,6 +187,10 @@ mod tests {
         fs::create_dir_all(home.join(".mozilla"))?;
         fs::create_dir_all(home.join(".config/chromium/NativeMessagingHosts"))?;
         assert!(p.browsers() == [Browser::Chromium, Browser::Firefox]);
+        assert!(!p.needs_firefox_164(Browser::Firefox) && !p.needs_firefox_164(Browser::Chromium));
+        fs::remove_dir(home.join(".mozilla"))?;
+        assert!(p.needs_firefox_164(Browser::Firefox) && !p.needs_firefox_164(Browser::Chromium));
+        fs::create_dir(home.join(".mozilla"))?;
         let theirs = br#"{"name":"org.keepassxc.keepassxc_browser","path":"/usr/bin/keepassxc-proxy"}"#;
         fs::write(p.manifest(Browser::Chromium), theirs)?;
         assert!(matches!(

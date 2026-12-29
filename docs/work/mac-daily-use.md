@@ -66,5 +66,5 @@ result, pass or fail, and recovery steps. No personal file paths or account data
   copy with backups. Edit, lock immediately, reopen and inspect history. Only then
   move to normal use. Stop on lost data, failed recovery or failure to lock.
 - [ ] Record personal acceptance separately from remaining device and provider
-  results. Continue with [M7–M9](../ROADMAP.md#M7-hardware-keys) after daily use.
+  results. Continue with [M7–M9](../ROADMAP.md#m7-hardware-keys) after daily use.
   TestFlight upload, submission and release each require owner authorization.

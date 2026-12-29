@@ -43,6 +43,36 @@ public struct AppLogo: View {
     }
 }
 
+/// A warning in a form: the symbol is orange, the words stay in a colour that can be read.
+public struct WarningLabel: View {
+    private let text: Text
+    private let symbol: String
+
+    public init(_ text: Text, symbol: String = "exclamationmark.triangle") {
+        self.text = text
+        self.symbol = symbol
+    }
+
+    public var body: some View {
+        Label {
+            text
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(.orange).accessibilityHidden(true)
+        }
+    }
+}
+
+extension Image {
+    /// A symbol that is a button: large enough for a finger on a phone.
+    func tapTarget() -> some View {
+        #if os(iOS)
+            frame(width: 44, height: 44).contentShape(Rectangle())
+        #else
+            self
+        #endif
+    }
+}
+
 /// The eye beside a password field.
 struct RevealButton: View {
     @Binding var isShown: Bool
@@ -52,10 +82,7 @@ struct RevealButton: View {
             isShown.toggle()
         } label: {
             Image(systemName: isShown ? "eye.slash" : "eye")
-                #if os(iOS)
-                    .frame(width: 44, height: 36)
-                    .contentShape(Rectangle())
-                #endif
+                .tapTarget()
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(isShown ? L("Hide Password") : L("Show Password")))

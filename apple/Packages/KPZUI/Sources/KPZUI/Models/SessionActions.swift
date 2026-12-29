@@ -71,6 +71,12 @@ public final class SessionUIState {
     /// How a merge ended, when the banner with its changes does not say it.
     public var mergeResult: MergeResult?
 
+    /// A sheet, question or message is over the tab: the commands for what is behind it wait.
+    public var isCovered: Bool {
+        sheet != nil || confirmation != nil || moving != nil || mergeResult != nil || actionFailed
+            || exportFailed
+    }
+
     public init() {}
 }
 
@@ -109,6 +115,7 @@ public struct SessionActions {
         guard let parent = targetGroupID else { return nil }
         let name = String(localized: L("New Group"))
         guard let id = run(.addGroup(parentId: parent, name: name))?.createdId else { return nil }
+        library.expandedGroups.insert(parent)
         library.selection = .group(id)
         ui.renamingGroupID = id
         return id
@@ -212,7 +219,7 @@ public struct SessionActions {
     }
 
     /// The selected entry, when there is one to delete.
-    public var canDeleteSelectedEntry: Bool { canEdit && library.selectedEntryID != nil }
+    public var canDeleteSelectedEntry: Bool { canEdit && !ui.isCovered && library.selectedEntryID != nil }
 
     /// Command-Delete: to the recycle bin at once (undoable); asks first when the entry
     /// would be removed for good.
@@ -238,6 +245,10 @@ public struct SessionActions {
         if library.editingEntryID == id { library.editingEntryID = nil }
         if library.selectedEntryID == id { library.selectedEntryID = next }
         return true
+    }
+
+    public func hasPassword(_ id: String) -> Bool {
+        (try? editor?.vault.entry(id: id).fields.contains { $0.name == "Password" && $0.hasValue }) ?? false
     }
 
     /// The entry is in the recycle bin: it can be restored, that is moved out of it.
@@ -323,7 +334,7 @@ public struct SessionActions {
     // MARK: Merge
 
     public var canMerge: Bool {
-        editor.map { !$0.isSaving && !$0.isClosing && !$0.recoveryOnly && !ui.isMerging } ?? false
+        !ui.isCovered && editor.map { !$0.isSaving && !$0.isClosing && !$0.recoveryOnly && !ui.isMerging } == true
     }
 
     /// Adds what another copy of this database has; it is then saved like any other change.

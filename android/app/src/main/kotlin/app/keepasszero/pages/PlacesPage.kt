@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.keepasszero.AppModel
+import app.keepasszero.FileWindow
 import app.keepasszero.Page
 import app.keepasszero.R
 import app.keepasszero.core.Cloud
@@ -82,7 +83,7 @@ class PlacesPage(app: AppModel, private val newName: String? = null, private val
     @Composable
     override fun Content() {
         val context = LocalContext.current
-        val open = rememberOpenFile(app, onFile)
+        val open = rememberOpenFile(app, FileWindow.Kind.OPEN, onFile)
         val create = rememberNewFile(app, onFile)
         PageFrame(stringResource(if (newName == null) R.string.places_open else R.string.places_new), app::back) { inner ->
             LazyColumn(Modifier.fillMaxSize(), contentPadding = inner) {

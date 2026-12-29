@@ -17,6 +17,7 @@ struct PhoneLibrary: View {
     @State private var quickFailure = false
     @State private var quickEnabled = false
     @State private var showingEntry = false
+    @FocusState private var searching: Bool
     @State private var restored = false
     /// What the entry form does with a scanned one-time code; set while its scanner is open.
     @State private var codeScan: CodeScan?
@@ -58,6 +59,11 @@ struct PhoneLibrary: View {
         .sessionConfirmations(actions(listUI), ui: listUI)
         .choosesMergeFile(listUI)
         .searchable(text: $library.searchText, prompt: "Search entries")
+        .searchFocused($searching)
+        .background {  // Command-F of a hardware keyboard.
+            Button("Search entries") { searching = true }
+                .keyboardShortcut("f").opacity(0).accessibilityHidden(true)
+        }
         // Rows end above the search field instead of showing through it.
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         .autocorrectionDisabled()
@@ -81,11 +87,14 @@ struct PhoneLibrary: View {
         }
         .sheet(item: $sheet) { sheet in
             if let editor = session.editor {
-                Group {
-                    switch sheet {
-                    case .settings: DatabaseSettingsSheet(editor: editor)
-                    case .masterKey: ChangeMasterKeySheet(editor: editor)
+                NavigationStack {
+                    Group {
+                        switch sheet {
+                        case .settings: DatabaseSettingsSheet(editor: editor).navigationTitle("Database Settings")
+                        case .masterKey: ChangeMasterKeySheet(editor: editor).navigationTitle("Change Master Key")
+                        }
                     }
+                    .navigationBarTitleDisplayMode(.inline)
                 }
                 .interactiveDismissDisabled()
                 .simultaneousGesture(activityGesture)
@@ -185,7 +194,9 @@ struct PhoneLibrary: View {
                 Button("New Entry", systemImage: "plus") {
                     guard let editor = session.editor, let group = targetGroup else { return }
                     phone.draft = EntryEditorModel(editor: editor, newIn: group)
-                }.disabled(!canEdit || targetGroup == nil)
+                }
+                .keyboardShortcut("n")
+                .disabled(!canEdit || targetGroup == nil)
                 lock
                 Menu {
                     Button("New Group", systemImage: "folder.badge.plus") { newGroup = true }
@@ -296,6 +307,11 @@ struct PhoneLibrary: View {
         return library.detail
     }
 
+    /// The list does not know which entries have a password.
+    private func copyPassword(_ id: String) {
+        if detail(id)?.copyPassword() == false { phone.notice = "This entry has no password." }
+    }
+
     @ViewBuilder private var rows: some View {
             if library.selection == .smart(.recycleBin), !library.visibleEntries.isEmpty {
                 Button("Empty Recycle Bin…", systemImage: "trash", role: .destructive) {
@@ -316,19 +332,21 @@ struct PhoneLibrary: View {
                 }
                 .buttonStyle(.plain)
                 .swipeActions(edge: .trailing) {
-                    Button("Password", systemImage: "key.fill") { detail(row.id)?.copyPassword() }
+                    Button("Password", systemImage: "key.fill") { copyPassword(row.id) }
                         .tint(.brand)
                         .accessibilityLabel("Copy Password")
                 }
                 .swipeActions(edge: .leading) {
-                    Button("User Name", systemImage: "person.fill") { detail(row.id)?.copyUserName() }
-                        .tint(.gray)
-                        .accessibilityLabel("Copy User Name")
+                    if !row.userName.isEmpty {
+                        Button("User Name", systemImage: "person.fill") { detail(row.id)?.copyUserName() }
+                            .tint(.gray)
+                            .accessibilityLabel("Copy User Name")
+                    }
                 }
                 .contextMenu {
                     Button("Copy User Name", systemImage: "person") { detail(row.id)?.copyUserName() }
                         .disabled(row.userName.isEmpty)
-                    Button("Copy Password", systemImage: "key") { detail(row.id)?.copyPassword() }
+                    Button("Copy Password", systemImage: "key") { copyPassword(row.id) }
                     if row.hasOneTimeCode {
                         Button("Copy One-Time Code", systemImage: "timer") { detail(row.id)?.copyOneTimeCode() }
                     }
@@ -467,6 +485,7 @@ struct PhoneLibrary: View {
 
     private var lock: some View {
         Button("Lock", systemImage: "lock.fill") { phone.lock() }
+            .keyboardShortcut("l")
     }
 
     private var biometricTitle: String {

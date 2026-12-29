@@ -35,13 +35,8 @@ internal class UnlockForFillActivity : SecureActivity() {
     }
 
     private suspend fun answer(session: Session) {
-        val inline = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            FillFields.parcelable(intent, INLINE, InlineSuggestionsRequest::class.java)
-        } else {
-            null
-        }
         val response = try {
-            session.read { Suggestions(this, fields, inline).open(it, session.database.id) }
+            session.read { Suggestions(this, fields, inlineRequest()).open(it, session.database.id) }
         } catch (_: VaultException) {
             return // locked again: the form is back
         }
@@ -50,6 +45,14 @@ internal class UnlockForFillActivity : SecureActivity() {
         services.sessions.expectReturn()
         finish()
     }
+
+    // Not a local of [answer]: Android 9 and 10 do not have the class, and a suspend function would look it up.
+    private fun inlineRequest(): InlineSuggestionsRequest? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            FillFields.parcelable(intent, INLINE, InlineSuggestionsRequest::class.java)
+        } else {
+            null
+        }
 
     companion object {
         const val INLINE = "inline"

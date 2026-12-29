@@ -1,5 +1,8 @@
 package app.keepasszero.pages
 
+import androidx.compose.material3.LocalTextStyle
+import app.keepasszero.fill.ui.ownDirection
+import app.keepasszero.fill.ui.leftToRight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +61,7 @@ import app.keepasszero.R
 import app.keepasszero.core.now
 import app.keepasszero.ffi.OneTimeCodeAlgorithm
 import app.keepasszero.ffi.OneTimeCodeSettings
+import app.keepasszero.ui.Generator
 import app.keepasszero.ui.ButtonLabel
 import app.keepasszero.ui.ConfirmDialog
 import app.keepasszero.ui.EntryIcon
@@ -104,9 +109,8 @@ fun EditScreen(page: EditPage) {
 
 @Composable
 private fun Form(page: EditPage, draft: EntryDraft) {
-    var picksIcon by remember { mutableStateOf(false) }
-    var generates by remember { mutableStateOf(false) }
-    var picksDay by remember { mutableStateOf(false) }
+    var picksIcon by rememberSaveable { mutableStateOf(false) }
+    var picksDay by rememberSaveable { mutableStateOf(false) }
 
     Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         val label = stringResource(R.string.change_icon)
@@ -127,7 +131,7 @@ private fun Form(page: EditPage, draft: EntryDraft) {
         SecretField(
             draft.password, stringResource(R.string.password), "edit_password",
             extra = {
-                IconAction(R.drawable.ic_dice, stringResource(R.string.generate_password)) { generates = true }
+                IconAction(R.drawable.ic_dice, stringResource(R.string.generate_password)) { page.generator = Generator() }
             },
         ) { v -> page.update { it.copy(password = v) } }
         StrengthLine(draft.password, Modifier.padding(bottom = 8.dp))
@@ -173,7 +177,7 @@ private fun Form(page: EditPage, draft: EntryDraft) {
     if (picksIcon) IconPicker(page.app, page.customIcons, draft.title, { picksIcon = false }) { icon, custom ->
         page.update { it.copy(iconId = icon ?: it.iconId, customIconId = custom) }
     }
-    if (generates) GeneratorSheet({ generates = false }) { v -> page.update { it.copy(password = v) } }
+    page.generator?.let { GeneratorSheet(it, { page.generator = null }) { v -> page.update { d -> d.copy(password = v) } } }
 }
 
 @Composable
@@ -185,6 +189,8 @@ private fun PlainField(
     label = { Text(stringResource(label)) }, singleLine = true,
     supportingText = hint?.let { { Text(stringResource(it)) } },
     keyboardOptions = KeyboardOptions(capital, autoCorrectEnabled = type == KeyboardType.Text, keyboardType = type, imeAction = ImeAction.Next),
+    // The user name and the address.
+    textStyle = if (type == KeyboardType.Email || type == KeyboardType.Uri) LocalTextStyle.current.leftToRight() else LocalTextStyle.current,
 )
 
 @Composable
@@ -197,7 +203,7 @@ private fun SecretField(
         label = { Text(label) }, singleLine = true,
         visualTransformation = if (shown && !LocalCovered.current) VisualTransformation.None else hidden,
         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
+        textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace).leftToRight(),
         trailingIcon = {
             Row {
                 RevealAction(shown, label) { shown = !shown }
@@ -209,10 +215,9 @@ private fun SecretField(
 
 @Composable
 private fun CodePart(page: EditPage, draft: EntryDraft) {
-    var types by remember { mutableStateOf(false) }
-    var changing by remember { mutableStateOf<OneTimeCodeSettings?>(null) }
+    var types by rememberSaveable { mutableStateOf(false) }
     val hasCode = draft.codeLink != null || draft.codeFields.isNotEmpty()
-    var replaces by remember { mutableStateOf(false) }
+    var replaces by rememberSaveable { mutableStateOf(false) }
     // What is there now. A code of a kind we do not make can only be replaced.
     val code = remember(draft.codeLink, draft.codeFields) { page.code() }
     Panel(title = stringResource(R.string.one_time_code)) {
@@ -225,7 +230,7 @@ private fun CodePart(page: EditPage, draft: EntryDraft) {
                 Actions {
                     val change = stringResource(R.string.code_change)
                     val remove = stringResource(R.string.code_remove)
-                    TextButton({ if (code != null) changing = code else replaces = true }, Modifier.semantics { contentDescription = change }) {
+                    TextButton({ if (code != null) page.codeForm = CodeForm(code) else replaces = true }, Modifier.semantics { contentDescription = change }) {
                         Text(stringResource(R.string.change))
                     }
                     TextButton(page::removeCode, Modifier.semantics { contentDescription = remove }) {
@@ -237,20 +242,23 @@ private fun CodePart(page: EditPage, draft: EntryDraft) {
         if (!hasCode || replaces) row {
             Actions(Modifier.padding(top = 8.dp)) {
                 TextButton({ page.app.scan(page::addCode) }) { ButtonLabel(R.drawable.ic_scan, R.string.scan_code) }
-                TextButton({ types = true }) { ButtonLabel(R.drawable.ic_key, R.string.code_type) }
+                TextButton({
+                    page.typedCode.value = ""
+                    types = true
+                }) { ButtonLabel(R.drawable.ic_key, R.string.code_type) }
             }
         }
     }
-    changing?.let { old ->
-        CodeDialog(old, { changing = null }, {
-            changing = null
+    page.codeForm?.let { form ->
+        CodeDialog(form, { page.codeForm = null }, {
+            page.codeForm = null
             page.app.scan(page::addCode)
         }, page::changeCode)
     }
     if (types) {
         NameDialog(
             stringResource(R.string.code_type), stringResource(R.string.add), { types = false },
-            label = stringResource(R.string.code_link_or_key), hint = stringResource(R.string.code_type_hint), onDone = page::addCode,
+            label = stringResource(R.string.code_link_or_key), hint = stringResource(R.string.code_type_hint), typed = page.typedCode, onDone = page::addCode,
         )
     }
 }
@@ -271,11 +279,12 @@ private fun Actions(modifier: Modifier = Modifier, content: @Composable () -> Un
 /** The key and the options of a code: most sites use the first of each. */
 @Composable
 private fun CodeDialog(
-    code: OneTimeCodeSettings, onDismiss: () -> Unit, onScan: () -> Unit, onDone: (OneTimeCodeSettings, String) -> Unit,
+    form: CodeForm, onDismiss: () -> Unit, onScan: () -> Unit, onDone: (OneTimeCodeSettings, String) -> Unit,
 ) {
-    var key by remember { mutableStateOf(code.key) }
-    var changed by remember { mutableStateOf(code) }
-    var period by remember { mutableStateOf(code.period.toString()) }
+    val code = form.old
+    var key by form::key
+    var changed by form::changed
+    var period by form::period
     val seconds = period.toUIntOrNull()?.takeIf { it in 1u..3600u }
     val kinds = listOf(6u to false, 7u to false, 8u to false, 5u to true)
         .let { if (code.digits to code.steam in it) it else it + (code.digits to code.steam) }
@@ -354,6 +363,7 @@ private fun CustomField(page: EditPage, field: FieldDraft, problem: FieldProblem
                 OutlinedTextField(
                     field.value, { page.setField(field.copy(value = it)) }, Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     label = { Text(stringResource(R.string.field_value)) },
+                    textStyle = LocalTextStyle.current.ownDirection(),
                 )
             }
         }

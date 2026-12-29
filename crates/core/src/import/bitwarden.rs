@@ -24,7 +24,9 @@ pub(super) fn read(source: &str, left_out: &mut LeftOut) -> Result<Vec<Record>, 
     if doc.get("encrypted").and_then(Value::as_bool) == Some(true) {
         return Err(ImportError::Encrypted);
     }
-    if doc.get("items").and_then(Value::as_array).is_none() {
+    // Every item says its kind with a number. Other programs (Enpass) write `items` without.
+    let ours = |items: &Vec<Value>| items.iter().all(|i| i.get("type").is_some_and(Value::is_u64));
+    if !doc.get("items").and_then(Value::as_array).is_some_and(ours) {
         return Err(ImportError::NotRecognized);
     }
     let names = |key: &str| -> HashMap<&str, &str> {

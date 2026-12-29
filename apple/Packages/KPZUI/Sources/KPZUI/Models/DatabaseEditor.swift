@@ -26,6 +26,8 @@ public enum SaveFailure: Sendable, Hashable {
     case keptWithOtherKey
     /// Writing, reading back or verifying failed; the original is untouched.
     case writeFailed
+    /// There is no room for the new file or its backup; the original is untouched.
+    case diskFull
     /// A KDBX 3.1 file needs permission to be written as 4.1.
     case needsUpgrade
     /// The hardware key could not answer the save (M7): see `HardwareKeyProblem`.
@@ -113,6 +115,8 @@ public final class DatabaseEditor {
     public private(set) var lastSaved: Date?
     /// What the last merge from the file brought in (a banner); nil when nothing.
     public private(set) var lastMerge: MergeReport?
+    /// `lastMerge` took in changes kept here at an earlier lock, not another app's.
+    public private(set) var lastMergeWasKept = false
     /// The first save may write a KDBX 3.1 file as 4.1 (asked once, UX.md).
     public var allowUpgrade = false
     /// A lock, tab close or quit is saving: edits are refused until it ends.
@@ -475,6 +479,8 @@ public final class DatabaseEditor {
                 continue  // edited during the save: write again
             } catch PlatformError.fileMissing {
                 return fail(.fileMissing)
+            } catch PlatformError.diskFull {
+                return fail(.diskFull)
             } catch PlatformError.accessDenied {
                 return fail(services.files.writeAccess(url) == .readOnlyGrant ? .noWriteAccess : .readOnly)
             } catch let problem as CloudProblem {
@@ -598,7 +604,7 @@ public final class DatabaseEditor {
                 try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
             }
             identity = newer.identity
-            if report.changed { lastMerge = report }
+            if report.changed { noteMerge(report) }
             onMerged?()
             // A previously saved local edit can be missing from an incoming copy,
             // even when the merge adds nothing to the in-memory vault.
@@ -654,7 +660,7 @@ public final class DatabaseEditor {
                     try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
                 }
                 if report.changed {
-                    self.lastMerge = report
+                    self.noteMerge(report)
                     self.localEdits += 1
                 }
                 self.mergingFile = false
@@ -666,6 +672,11 @@ public final class DatabaseEditor {
             }
         }
         return try result.get()
+    }
+
+    private func noteMerge(_ report: MergeReport, kept: Bool = false) {
+        lastMerge = report
+        lastMergeWasKept = kept
     }
 
     public func dismissMergeNotice() { lastMerge = nil }
@@ -811,7 +822,7 @@ public final class DatabaseEditor {
                     let report = try await offMain {
                         try vault.reconcileFile(bytes: data, nowUnix: now.unixSeconds)
                     }
-                    if report.changed { self.lastMerge = report }
+                    if report.changed { self.noteMerge(report, kept: true) }
                 } catch VaultError.WrongKey {
                     otherKey.append(item)  // stays; the others may still open
                 } catch {

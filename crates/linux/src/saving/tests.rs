@@ -246,7 +246,15 @@ fn failed_save_leaves_an_encrypted_draft_and_never_blindly_overwrites() -> Resul
         }
         .map_err(|_| FAILED)?;
         let before = fs::read(&s.db).ok();
-        assert!(matches!(w.commit(), Err(Failure::Lock(_))));
+        // The message says why where the reason is one the user can act on.
+        let reason = match mode {
+            "readonly" => Some(READ_ONLY),
+            "hardlink" => Some(LINKED),
+            _ => None,
+        };
+        assert!(
+            matches!(w.commit(), Err(Failure::Lock(m)) if reason.is_none_or(|r| r == m) && m.contains("Recover"))
+        );
         drop(lock);
         assert!(fs::read(&s.db).ok() == before);
         let pending = copies(&s.root)?.into_iter().find(|c| c.pending).ok_or(FAILED)?;
@@ -258,6 +266,23 @@ fn failed_save_leaves_an_encrypted_draft_and_never_blindly_overwrites() -> Resul
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_full_disk_and_a_read_only_mount_are_named() {
+    let io = |kind| StoreError::Io {
+        step: kpz_store::Step::WriteTemp,
+        kind,
+    };
+    assert_eq!(store_failure(io(ErrorKind::StorageFull)), FULL);
+    assert_eq!(store_failure(io(ErrorKind::ReadOnlyFilesystem)), READ_ONLY);
+    assert_eq!(store_failure(io(ErrorKind::Interrupted)), KEPT);
+    // Not the database: the folder for its backups.
+    let backup = StoreError::Io {
+        step: kpz_store::Step::Backup,
+        kind: ErrorKind::PermissionDenied,
+    };
+    assert_eq!(store_failure(backup), KEPT);
 }
 
 #[test]

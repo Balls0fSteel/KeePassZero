@@ -1,5 +1,7 @@
 package app.keepasszero.core
 
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -10,6 +12,7 @@ import app.keepasszero.core.Bench.Companion.small
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -55,6 +58,14 @@ class LockTest {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
             .use { it.readBytes() }
 
+    private fun isInFront(): Boolean {
+        var front = false
+        instrumentation.runOnMainSync {
+            front = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).isNotEmpty()
+        }
+        return front
+    }
+
     private fun home() = shell("input keyevent KEYCODE_HOME")
 
     @Test
@@ -83,7 +94,8 @@ class LockTest {
         assertTrue(isOpen())
         // Brings the task back as it was.
         Bench.context.startActivity(Intent(Bench.context, EmptyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        delay(1500)
+        // Android 9 holds back a start for a few seconds after Home.
+        withTimeout(15_000) { while (!isInFront()) delay(100) }
         assertTrue(isOpen())
         // Used up by the return.
         home()
@@ -169,8 +181,8 @@ class LockTest {
         core.recents.setKeyFile(id, key.uri)
         val bench = Bench()
         val other = MisbehavingProvider.put("other.kdbx", small)
-        bench.recents.add(file.uri)
-        bench.recents.add(other.uri)
+        bench.recents.opened(bench.recents.add(file.uri).id)
+        bench.recents.opened(bench.recents.add(other.uri).id)
         bench.recents.setKeyFile(id, key.uri)
         assertEquals(id, bench.recents.add(file.uri).id)
         val again = bench.restart()

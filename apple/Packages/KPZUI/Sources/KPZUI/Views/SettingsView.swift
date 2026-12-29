@@ -10,6 +10,8 @@ public struct SettingsView: View {
         let browser: BrowserBridge?
     #endif
     let support: SupportModel?
+    /// The recent list, which names the copies in Recover a Backup.
+    var recents: [RecentDatabase] = []
 
     public init(settings: AppSettings, support: SupportModel? = nil) {
         self.settings = settings
@@ -21,8 +23,9 @@ public struct SettingsView: View {
 
     #if os(macOS)
         /// With the Browser tab (M8): `browser` is the app's browser support.
-        public init(settings: AppSettings, browser: BrowserBridge, support: SupportModel? = nil) {
+        public init(settings: AppSettings, browser: BrowserBridge, support: SupportModel? = nil, recents: [RecentDatabase] = []) {
             self.settings = settings
+            self.recents = recents
             self.support = support
             self.browser = browser
         }
@@ -43,7 +46,7 @@ public struct SettingsView: View {
                             }
                         }
                         LabeledContent {
-                            BackupRecoveryButton()
+                            BackupRecoveryButton(recents: recents)
                         } label: {
                             Text(L("Earlier file versions"))
                             Text(L("Each save keeps the version before it, still encrypted."))

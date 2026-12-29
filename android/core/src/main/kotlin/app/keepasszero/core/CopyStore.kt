@@ -130,9 +130,12 @@ internal class CopyStore(private val root: File, private val keep: () -> Int) : 
 
     /** Throws when storage refuses. The drafts [within] this one go when it is on disk. */
     @Synchronized
-    fun keepDraft(id: String, bytes: ByteArray, within: List<Copy>) {
-        writeDurably(File(dir(id), "$DRAFT-${nextTime(id)}$SUFFIX"), bytes)
+    fun keepDraft(id: String, bytes: ByteArray, within: List<Copy>): Copy {
+        val time = nextTime(id)
+        val file = File(dir(id), "$DRAFT-$time$SUFFIX")
+        writeDurably(file, bytes)
         within.forEach { it.file.delete() }
+        return Copy(file, time, Copy.Kind.DRAFT, null)
     }
 
     @Synchronized

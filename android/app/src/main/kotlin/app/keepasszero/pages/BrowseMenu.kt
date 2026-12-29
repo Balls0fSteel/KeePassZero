@@ -7,11 +7,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import app.keepasszero.R
 import app.keepasszero.ffi.Command
 import app.keepasszero.ui.ConfirmDialog
+import app.keepasszero.ui.Generator
 import app.keepasszero.ui.GeneratorSheet
 import app.keepasszero.ui.GroupPicker
 import app.keepasszero.ui.IconAction
@@ -26,7 +28,7 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
     val app = page.app
     val group = listing.group
     var open by remember { mutableStateOf(false) }
-    var asking by remember { mutableStateOf<Asking?>(null) }
+    var asking by rememberSaveable { mutableStateOf<Asking?>(null) }
     val inBin = group != null && (group.isRecycleBin || group.inRecycleBin)
     val owned = group != null && page.place is Place.Group && !group.isRecycleBin
 
@@ -92,7 +94,12 @@ fun BrowseMenu(page: BrowsePage, listing: Listing) {
             stringResource(R.string.empty_bin_confirm), done, dangerous = true,
         ) { page.run { listOf(Command.EmptyRecycleBin) } }
         Asking.GENERATOR -> stringResource(R.string.password).let { label ->
-            GeneratorSheet(done, R.string.copy_password) { app.copy(it.encodeToByteArray(), label) }
+            val state = page.generator ?: Generator().also { page.generator = it }
+            val close = {
+                page.generator = null
+                done()
+            }
+            GeneratorSheet(state, close, R.string.copy_password) { app.copy(it.encodeToByteArray(), label) }
         }
     }
 }

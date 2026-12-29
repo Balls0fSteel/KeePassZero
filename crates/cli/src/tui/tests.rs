@@ -284,6 +284,34 @@ fn a_form_edits_tags_expiry_and_custom_fields() -> Test {
 }
 
 #[test]
+fn editing_a_web_address_keeps_the_password_in_it() -> Test {
+    let dir = TempDir::new();
+    let mut a = open(&dir, FAST, "demopass")?;
+    let go = |a: &mut App, name: &str| {
+        if let Some(f) = &mut a.form {
+            f.focus = f.fields.iter().position(|x| x.name == name).unwrap_or(usize::MAX);
+        }
+    };
+    let full = "https://bob:s3cret@nas.example/x"; // made up; privacy-check: allow
+    send(&mut a, 'e');
+    go(&mut a, "URL");
+    control(&mut a, 'u');
+    a.input(None, Some(full));
+    control(&mut a, 's');
+    done(&mut a);
+    send(&mut a, 'e');
+    go(&mut a, "URL");
+    press(&mut a, KeyCode::End);
+    a.input(None, Some("1"));
+    control(&mut a, 's');
+    done(&mut a);
+    let id = a.row().ok_or("row")?.id.clone();
+    let vault = a.reader.as_ref().ok_or("reader")?.vault.clone();
+    assert!(vault.reveal(id, "URL".into())? == format!("{full}1").into_bytes());
+    Ok(())
+}
+
+#[test]
 fn favorites_search_and_lists_of_an_entry() -> Test {
     let dir = TempDir::new();
     let mut a = open(&dir, FAST, "demopass")?;

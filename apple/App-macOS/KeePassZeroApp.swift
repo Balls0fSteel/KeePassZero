@@ -14,7 +14,8 @@ struct KeePassZeroApp: App {
     var body: some Scene {
         WindowGroup(id: AppController.windowGroupID, for: UUID.self) { $sessionID in
             DatabaseWindow(controller: delegate.controller, sessionID: $sessionID)
-                .onOpenURL { delegate.controller.openURL($0) }
+                // In the next turn: SwiftUI brings a window of its own choice forward first.
+                .onOpenURL { url in Task { @MainActor in delegate.controller.openURL(url) } }
                 .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
         }
         .handlesExternalEvents(matching: ["*"])
@@ -44,7 +45,8 @@ struct KeePassZeroApp: App {
         Settings {
             SettingsView(
                 settings: delegate.controller.app.settings, browser: delegate.controller.app.browser,
-                support: delegate.support)
+                support: delegate.support,
+                recents: delegate.controller.app.recents.items)
         }
     }
 }
@@ -80,6 +82,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.start()
         // Only a user who opened the Support pane before gets StoreKit's listener.
         Task { await support.resume() }
+    }
+
+    /// Of several files opened at once SwiftUI hands only the first to `onOpenURL`; the
+    /// others come here.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            for url in urls { controller.openURL(url) }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

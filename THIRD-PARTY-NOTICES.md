@@ -263,7 +263,7 @@ procedural macros. Shared crates appear in the tables above.
 |---|---|---|---|
 | `cairo-rs` | 0.21.5 | MIT | none stated in the licence file |
 | `cairo-sys-rs` | 0.21.5 | MIT | none stated in the licence file |
-| `field-offset` | 0.3.6 | MIT OR Apache-2.0 | Copyright (c) 2016-2021 Diggory Blake, and other contributors. |
+| `field-offset` | 0.3.8 | MIT OR Apache-2.0 | Copyright (c) 2016-2021 Diggory Blake, and other contributors. |
 | `futures-channel` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
 | `futures-core` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |
 | `futures-executor` | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton, Copyright (c) 2017 The Tokio Authors |

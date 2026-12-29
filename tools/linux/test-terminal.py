@@ -269,7 +269,7 @@ def test_merge():
     with Session(db) as s:
         s.unlock()
         (work / db).chmod(0o400)
-        s.wait(b"Save not confirmed", b"nPending\x13")
+        s.wait(b"Not saved: the file or its folder is read-only", b"nPending\x13")
         s.quit(status=5)
         (work / db).chmod(0o600)
     check((work / db).read_bytes() == original)

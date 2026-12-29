@@ -21,6 +21,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 pub const CONFLICT: &str = "File changed or moved. Your edits are in Recover → pending. Compare both copies.";
+/// The same for a change that came while nothing was being saved.
+pub const CHANGED: &str = "The file was moved, changed or has another key now. Unlock it again. Your last version is in Recover → pending.";
 pub const KEPT: &str = "Save failed. Find your encrypted edits in Recover → pending.";
 pub const READ_ONLY: &str = "The database file is read-only. Nothing was changed in it. Find your encrypted edits in Recover → pending.";
 pub const DRAFT: &str = "Draft kept as an encrypted copy. Choose Recover and open a pending file.";
@@ -383,33 +385,30 @@ fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
     use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
     let from = long_path(temp);
     let to = long_path(destination);
-    // A scanner or indexer that just looked at the temporary file or the database can make
-    // the first try fail; ReplaceFileW either replaces or changes nothing, so trying again is
-    // safe.
-    super::retry::with("replace", || {
-        // SAFETY: both UTF-16 paths are terminated and live through this synchronous
-        // call. Keep the existing file's ACL. Never ignore a metadata merge failure.
-        let ok = unsafe {
-            ReplaceFileW(
-                to.as_ptr(),
-                from.as_ptr(),
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        if ok == 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(())
-        }
-    })
+    // One try: a scanner or indexer can make it fail for a moment, but the store tries again
+    // itself and looks before each try whether the database is still the one that was read.
+    // SAFETY: both UTF-16 paths are terminated and live through this synchronous
+    // call. Keep the existing file's ACL. Never ignore a metadata merge failure.
+    let ok = unsafe {
+        ReplaceFileW(
+            to.as_ptr(),
+            from.as_ptr(),
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if ok == 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(not(windows))]
 fn replace(temp: &Path, destination: &Path) -> std::io::Result<()> {
-    super::retry::with("replace", || fs::rename(temp, destination))
+    fs::rename(temp, destination)
 }
 
 /// The file carries the read-only attribute, so a save cannot replace it.
@@ -785,6 +784,15 @@ pub fn resume(path: PathBuf, folder: PathBuf, expected: FileIdentity, vault: Arc
     .map_err(|_| Failure::Resume)
 }
 
+/// Whether the history of the entry in `merged` has the version `ours`.
+fn in_history(merged: &Vault, ours: &kpz_ffi::EntryDetail) -> bool {
+    merged.entry_history(ours.id.clone()).is_ok_and(|versions| {
+        versions
+            .iter()
+            .any(|v| v.entry.modified == ours.modified && v.entry.fields == ours.fields)
+    })
+}
+
 impl Revision {
     #[cfg(test)]
     pub fn reconcile(self, vault: Arc<Vault>) -> Outcome {
@@ -805,7 +813,10 @@ impl Revision {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Failure::Stored(KEPT))?
             .as_secs() as i64;
-        self.finish(vault, Some(pending), now, Mode::Update(manual))
+        match self.finish(vault, Some(pending), now, Mode::Update(manual)) {
+            Err(Failure::Stored(CONFLICT)) => Err(Failure::Stored(CHANGED)),
+            other => other,
+        }
     }
 
     fn finish(self, vault: Arc<Vault>, pending: Option<PathBuf>, now: i64, mode: Mode<'_>) -> Outcome {
@@ -885,6 +896,7 @@ impl Revision {
                 // The entry to compare with the draft afterwards, if any.
                 let mut compare = (!selected.is_empty()).then(|| selected.clone());
                 let mut taken = false;
+                let update = matches!(mode, Mode::Update(_));
                 let (combined, mut needs_write) = if let Mode::Resume(expected) = mode {
                     if disk.identity != *expected {
                         return Err(Failure::Resume);
@@ -996,6 +1008,14 @@ impl Revision {
                     );
                     needs_write |= report.changed();
                 }
+                // A file that lacked nothing of ours was changed after our edit, not against it: the
+                // history of the entry shows ours. Else a deletion or a newer edit removed it.
+                let compare = compare.filter(|id| {
+                    !update
+                        || vault
+                            .entry(id.clone())
+                            .is_ok_and(|ours| needs_write || !in_history(&combined, &ours))
+                });
                 draft_kept = taken || compare.is_some_and(|id| !same_fields(&vault, &combined, &id));
                 vault = combined;
                 merged = true;
@@ -1605,7 +1625,7 @@ mod tests {
     }
 
     #[test]
-    fn late_competing_edit_preserves_history_and_verified_local_copy() -> Test {
+    fn a_later_edit_elsewhere_of_our_saved_entry_is_no_conflict() -> Test {
         let d = Scratch::new()?;
         let path = d.0.join("test.kdbx");
         fs::copy(fixture(FAST), &path)?;
@@ -1628,7 +1648,7 @@ mod tests {
         let incoming = encrypt(&other, false, false)?;
         fs::write(&path, &incoming)?;
         let result = revision(&d, &local).reconcile(local.opened.vault.edit_snapshot()?)?;
-        assert!(result.refreshed && result.draft_kept);
+        assert!(result.refreshed && !result.draft_kept);
         assert!(fs::read(&path)? == incoming);
         assert!(
             result
@@ -1639,8 +1659,68 @@ mod tests {
                 .as_deref()
                 == Some("Updated")
         );
+        // The newer version was made from ours, which is in its history: nothing was lost.
         assert!(!result.opened.vault.entry_history(local.selected)?.is_empty());
-        assert!(fs::read(d.copies("pending-").pop().ok_or(FAILED)?)? == local.encrypted);
+        d.none("pending-");
+        Ok(())
+    }
+
+    #[test]
+    fn an_update_that_leaves_no_version_of_our_edit_keeps_the_draft() -> Test {
+        // Without history a newer edit elsewhere, made from an older copy, replaces ours; and a
+        // deletion elsewhere removes it. Neither leaves anything in the merged file.
+        for deleted in [false, true] {
+            let d = Scratch::new()?;
+            let path = d.0.join("test.kdbx");
+            fs::copy(fixture(FAST), &path)?;
+            let base = open(&path, false)?;
+            let mut settings = base.vault.database_settings()?;
+            settings.history_max_items = 0;
+            settings.recycle_bin_enabled = false;
+            let start = base.vault.edit_snapshot()?;
+            let limits = Command::SetDatabaseSettings {
+                settings: settings.clone(),
+            };
+            start.apply(limits, 1_799_999_990)?;
+            let first = d.write(&base)?.commit_at(start, 1_800_000_000)?;
+            // Elsewhere an older copy, which lacks our next edit, is changed later.
+            let other = first.opened.vault.edit_snapshot()?;
+            let title = |value: &str| Command::EditEntry {
+                entry_id: first.selected.clone(),
+                changes: vec![EntryEdit::SetField {
+                    name: "Title".into(),
+                    value: SecretString::new(value.into()),
+                    protect: None,
+                }],
+            };
+            let ours = first.opened.vault.edit_snapshot()?;
+            ours.apply(title("Ours"), 1_800_000_005)?;
+            let later = if deleted {
+                Command::DeleteEntry {
+                    entry_id: first.selected.clone(),
+                }
+            } else {
+                title("Theirs")
+            };
+            other.apply(later, 1_800_000_010)?;
+            let incoming = encrypt(&other, false, false)?;
+            fs::write(&path, &incoming)?;
+            let mut job = revision(&d, &first);
+            job.bytes = encrypt(&ours, false, false)?;
+            let result = job.reconcile(ours)?;
+            assert!(result.refreshed && fs::read(&path)? == incoming);
+            assert!(result.draft_kept, "deleted: {deleted}");
+            assert_eq!(d.copies("pending-").len(), 1);
+            if deleted {
+                // The next change has nothing of ours to lose.
+                settings.description = "elsewhere".into();
+                other.apply(Command::SetDatabaseSettings { settings }, 1_800_000_020)?;
+                let again = revision(&d, &result);
+                fs::write(&path, encrypt(&other, false, false)?)?;
+                assert!(!again.reconcile(result.opened.vault.edit_snapshot()?)?.draft_kept);
+                assert_eq!(d.copies("pending-").len(), 1);
+            }
+        }
         Ok(())
     }
 
@@ -1655,10 +1735,10 @@ mod tests {
         let attempt = || -> Outcome {
             revision(&d, &local).reconcile(local.opened.vault.edit_snapshot().map_err(|_| FAILED)?)
         };
-        assert!(matches!(attempt(), Err(Failure::Stored(CONFLICT))));
+        assert!(matches!(attempt(), Err(Failure::Stored(CHANGED))));
         assert!(fs::read(&path)? == b"incomplete");
         fs::remove_file(&path)?;
-        assert!(matches!(attempt(), Err(Failure::Stored(CONFLICT))));
+        assert!(matches!(attempt(), Err(Failure::Stored(CHANGED))));
         assert!(!path.exists());
         let copies = d.copies("pending-");
         assert_eq!(copies.len(), 2);

@@ -1,6 +1,12 @@
 package app.keepasszero
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Until
 import app.keepasszero.core.Core
@@ -14,6 +20,7 @@ import app.keepasszero.ffi.SearchOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,6 +29,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Changing a database through the screens, then reading the file without them. */
 class EditTest {
@@ -61,6 +70,112 @@ class EditTest {
         find(By.text(text(R.string.version_restored)))
         waitSaved()
         inFile(file, "pw") { assertEquals("first", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    @Test
+    fun aPasswordInsideAnAddressSurvivesAnEdit() = with(phone) {
+        val file = simple { v, root ->
+            v.addEntry(root, mapOf("Title" to "Nas", "URL" to "https://bob:s3cret@nas.example/x")) // made up; privacy-check: allow
+        }
+        open(file, "pw")
+        openEntry("Nas")
+        press(R.string.edit)
+        type("edit_url", "https://bob:s3cret@nas.example/x1") // made up; privacy-check: allow
+        tap(R.string.save)
+        find(By.res("entry_page"))
+        waitSaved()
+        inFile(file, "pw") {
+            assertEquals("https://bob:s3cret@nas.example/x1", it.reveal(it.titled("Nas").id, "URL").decodeToString()) // made up; privacy-check: allow
+        }
+        press(R.string.edit)
+        find(By.text("https://bob:s3cret@nas.example/x1")) // made up; privacy-check: allow
+        Unit
+    }
+
+    /** As after the app was swiped away or ended behind another one: the activity is new, nothing locked. */
+    @Test
+    fun anEditSurvivesTheEndOfTheScreen() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "typed only")
+        home()
+        val end = System.currentTimeMillis() + Phone.LONG
+        while (!session().hasDraft) {
+            check(System.currentTimeMillis() < end) { "no draft" }
+            Thread.sleep(50)
+        }
+        start()
+        find(By.text(text(R.string.edit_waits_title)))
+        tap(R.string.edit_waits_save)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("typed only", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    /** The app left while the save waited for its turn: what was kept aside is no unfinished edit after it. */
+    @Test
+    fun aSaveInTheBackgroundLeavesNoDraft() = with(phone) {
+        val file = simple()
+        open(file, "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        type("edit_password", "saved behind")
+        val turn = CountDownLatch(1)
+        val busy = CoroutineScope(Dispatchers.IO).launch { session().edit { turn.await(60, TimeUnit.SECONDS); emptyList() } }
+        try {
+            tap(R.string.save)
+            home()
+            val end = System.currentTimeMillis() + Phone.LONG
+            while (!session().hasDraft) {
+                check(System.currentTimeMillis() < end) { "no draft" }
+                Thread.sleep(50)
+            }
+        } finally {
+            turn.countDown()
+        }
+        runBlocking { busy.join() }
+        val end = System.currentTimeMillis() + Phone.LONG
+        while (session().hasDraft && System.currentTimeMillis() < end) Thread.sleep(50)
+        assertFalse(session().hasDraft)
+        waitSaved()
+        inFile(file, "pw") { assertEquals("saved behind", it.reveal(it.titled("Mail").id, "Password").decodeToString()) }
+    }
+
+    /** The database locked behind the file window: a file for an entry is not opened as a database. */
+    @Test
+    fun aFileChosenAfterALockIsNotTakenForADatabase() = with(phone) {
+        open(simple(), "pw")
+        openEntry("Mail")
+        press(R.string.edit)
+        find(By.res("edit_password"))
+        val picture = file("picture.jpg").apply { writeText("no database") }
+        // The window is asked for, then the lock comes, then its answer.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).first() as MainActivity
+            val model = ViewModelProvider(activity)[AppModel::class.java]
+            model.fileWindow = FileWindow(FileWindow.Kind.USE, model.pages.last())
+            model.lock()
+            MainActivity::class.java.getDeclaredMethod("onActivityResult", Int::class.java, Int::class.java, Intent::class.java)
+                .apply { isAccessible = true }
+                .invoke(activity, 1, Activity.RESULT_OK, Intent().setData(Uri.fromFile(picture)))
+        }
+        find(By.text(text(R.string.file_not_used)))
+        assertTrue(Core.recents.items.value.none { it.uri == Uri.fromFile(picture) })
+    }
+
+    @Test
+    fun turningThePhoneKeepsADialog() = with(phone) {
+        open(simple(), "pw")
+        menu(R.string.new_group)
+        find(By.clazz("android.widget.EditText")).text = "Travel"
+        device.setOrientationLeft()
+        try {
+            find(By.clazz("android.widget.EditText").text("Travel"))
+        } finally {
+            device.setOrientationNatural()
+        }
+        Unit
     }
 
     @Test
@@ -568,7 +683,7 @@ class EditTest {
         // A build that knows a cloud service asks first.
         if (Core.clouds.isNotEmpty()) tap(R.string.place_phone)
         // A stay in the system's page is no reason to lock or to lose what was typed.
-        tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
+        tap(By.pkg(java.util.regex.Pattern.compile(".*documentsui.*")).text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
         find(By.text(text(R.string.empty_database)), Phone.LONG)
         press(R.string.new_entry)
         type("edit_title", "First")
@@ -607,7 +722,7 @@ class EditTest {
         open(file, "pw")
         databaseMenu(R.string.backups)
         tap(By.res("backup"))
-        tap(By.clazz("android.widget.Button").text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
+        tap(By.pkg(java.util.regex.Pattern.compile(".*documentsui.*")).text(java.util.regex.Pattern.compile("save", java.util.regex.Pattern.CASE_INSENSITIVE)))
         find(By.text(text(R.string.file_saved)), Phone.LONG)
         shell("find /sdcard/Download -name Edits*.kdbx -delete")
         assertFalse(isLocked)

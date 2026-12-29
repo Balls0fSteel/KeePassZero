@@ -51,7 +51,10 @@ impl Custom {
             let state = if self.value.is_some() { "new value" } else { "kept" };
             return format!("{name}  (protected, {state})");
         }
-        let value = self.value.as_ref().map(|v| v.as_str()).unwrap_or("");
+        // A name like "password": the value is a secret although the file does not say so.
+        let Some(value) = self.value.as_ref() else {
+            return format!("{name}  (hidden)");
+        };
         let first = value.lines().next().unwrap_or("");
         let shown: String = first.chars().take(40).collect();
         let more = if shown.chars().count() < first.chars().count() || value.lines().nth(1).is_some() {
@@ -273,6 +276,17 @@ mod tests {
         assert!(clean_name("Pin", &["Pin"]).is_err());
         assert!(clean_name(&"x".repeat(NAME_LIMIT + 1), &[]).is_err());
         assert!(clean_name(&"x".repeat(NAME_LIMIT), &[]).is_ok());
+    }
+
+    #[test]
+    fn a_hidden_value_is_not_shown_as_empty() {
+        let hidden = Custom {
+            name: "password".into(),
+            value: None,
+            protected: false,
+            from: Some("password".into()),
+        };
+        assert_eq!(hidden.describe(), "password  (hidden)");
     }
 
     #[test]

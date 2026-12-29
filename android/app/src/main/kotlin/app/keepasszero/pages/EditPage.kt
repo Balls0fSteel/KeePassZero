@@ -20,12 +20,20 @@ import app.keepasszero.ffi.Vault
 import app.keepasszero.ffi.VaultException
 import app.keepasszero.ffi.oneTimeCodeLink
 import app.keepasszero.ffi.readOneTimeCode
+import app.keepasszero.ui.Generator
 import app.keepasszero.ui.Words
 import app.keepasszero.ui.fileName
 import app.keepasszero.ui.readFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+/** The key and the options of a code as they are being changed. */
+class CodeForm(val old: OneTimeCodeSettings) {
+    var key by mutableStateOf(old.key)
+    var changed by mutableStateOf(old)
+    var period by mutableStateOf(old.period.toString())
+}
 
 /** The form for a new entry ([entryId] null) or an existing one. A lock keeps it apart ([canWait]); it is never written half done. */
 class EditPage(app: AppModel, session: Session, val entryId: String?, private val groupId: String) : VaultPage(app, session) {
@@ -40,6 +48,11 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
     var working by mutableStateOf(false)
         private set
     var asksToLeave by mutableStateOf(false)
+
+    // What is open over the form and holds a secret. Here, so that turning the phone keeps it.
+    var generator by mutableStateOf<Generator?>(null)
+    var codeForm by mutableStateOf<CodeForm?>(null)
+    val typedCode = mutableStateOf("")
 
     val isDirty: Boolean get() = draft.let { it != null && it != original }
 
@@ -74,6 +87,9 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
         original = EntryDraft()
         draft = null
         storedCode = null
+        generator = null
+        codeForm = null
+        typedCode.value = ""
     }
 
     private fun load(vault: Vault): EntryDraft {
@@ -96,9 +112,11 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
     private fun read(vault: Vault, id: String): EntryDraft {
         val entry = vault.entry(id)
         val values = entry.fields.filter { !isPasskeyField(it.name) && !isCodeField(it.name) }.associate { field ->
+            // An address is shown without the password inside it; the form needs all of it.
+            val shown = field.value.takeUnless { field.name == URL || field.name.startsWith("KP2A_URL") }
             field.name to when {
                 !field.hasValue -> ""
-                else -> field.value ?: vault.reveal(id, field.name).let { bytes -> bytes.decodeToString().also { bytes.fill(0) } }
+                else -> shown ?: vault.reveal(id, field.name).let { bytes -> bytes.decodeToString().also { bytes.fill(0) } }
             }
         }
         return EntryDraft(
@@ -227,6 +245,8 @@ class EditPage(app: AppModel, session: Session, val entryId: String?, private va
                 if (changes.isEmpty()) emptyList() else listOf(Command.EditEntry(id, changes))
             }
             working = false
+            // The app may have left while the save waited for its turn. That copy is no unfinished edit now.
+            if (done) session.dropAside()
             isTaken = false
             if (done) {
                 app.remove(this@EditPage)

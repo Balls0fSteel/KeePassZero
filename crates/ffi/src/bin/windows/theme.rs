@@ -38,6 +38,7 @@ pub const COPY: char = '\u{E8C8}';
 pub const DELETE: char = '\u{E74D}';
 pub const EDIT: char = '\u{E70F}';
 pub const EYE: char = '\u{E7B3}';
+/// Drawn from [`EYE`] (see `draw::icon`).
 pub const EYE_OFF: char = '\u{ED1A}';
 /// The arrow of an open group.
 pub const FOLD: char = '\u{E70D}';
@@ -550,7 +551,15 @@ pub fn dress_frame(window: HWND, surface: u32) {
     };
     // SAFETY: attributes of four bytes on a window of this thread.
     unsafe {
-        DwmSetWindowAttribute(window, 20, (&raw const dark).cast(), 4);
+        if DwmSetWindowAttribute(window, 20, (&raw const dark).cast(), 4) < 0 {
+            // The number of the same attribute before Windows 10 2004.
+            DwmSetWindowAttribute(window, 19, (&raw const dark).cast(), 4);
+            // It draws the title bar again only when the window seems to change its state.
+            let active = GetActiveWindow() == window;
+            for state in [!active, active] {
+                DefWindowProcW(window, WM_NCACTIVATE, usize::from(state), 0);
+            }
+        }
         DwmSetWindowAttribute(window, 35, (&raw const caption).cast(), 4);
     }
 }
@@ -604,7 +613,8 @@ pub fn dress_control(window: HWND) {
                     theme(info.hwndList, w!("DarkMode_Explorer"));
                 }
             }
-            "listbox" | "edit" => theme(window, w!("DarkMode_Explorer")),
+            // The scroll bar of a dialog higher than the screen.
+            "listbox" | "edit" | "#32770" => theme(window, w!("DarkMode_Explorer")),
             "syslistview32" => {
                 SetWindowTheme(
                     window,
@@ -1090,7 +1100,11 @@ fn draw_button(item: &NMCUSTOMDRAW, ground: u32) {
     let style = style_of(button);
     let has = |flag: u32| item.uItemState & flag != 0;
     let (off, down, over) = (has(CDIS_DISABLED), has(CDIS_SELECTED), has(CDIS_HOT));
-    let ground = if data(button) & ON_FIELD != 0 {
+    let ground = if data(button) & ON_FIELD != 0 && off {
+        // As the box it stands in, which is off too.
+        // SAFETY: the parent of a control of this thread.
+        parent_ground(unsafe { GetParent(button) })
+    } else if data(button) & ON_FIELD != 0 {
         look.field
     } else if data(button) & ON_CONTENT != 0 {
         look.content
@@ -1591,6 +1605,7 @@ pub fn without_border(control: HWND) {
 /// Give a dialog the look, when its controls exist and before it is shown.
 pub fn dress(dialog: HWND) {
     dress_frame(dialog, look().content);
+    dress_control(dialog);
     for child in children(dialog) {
         dress_control(child);
         let class = class_of(child).to_ascii_lowercase();
@@ -1655,6 +1670,10 @@ unsafe extern "system" fn dialog_ground(
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
                 reload();
                 dress_frame(dialog, look().content);
+                // Its own theme would send that message again.
+                if msg != WM_THEMECHANGED {
+                    dress_control(dialog);
+                }
                 dress_children(dialog);
                 InvalidateRect(dialog, null(), 1);
             }

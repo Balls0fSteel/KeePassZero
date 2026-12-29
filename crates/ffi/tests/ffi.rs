@@ -66,7 +66,7 @@ fn opens_lists_and_reveals() {
     assert_eq!(info.kdf, KdfSettings::AesKdf { rounds: 10 });
     assert_eq!(info.compression, CompressionKind::Gzip);
     assert_eq!(info.entry_count, 1);
-    assert!(!info.needs_upgrade);
+    assert!(!info.needs_upgrade && !v.needs_upgrade().unwrap());
 
     let groups = v.groups().unwrap();
     assert_eq!(groups.len(), 1);
@@ -375,7 +375,7 @@ fn kdbx3_needs_upgrade_to_save() {
         None,
     )
     .unwrap();
-    assert!(v.info().unwrap().needs_upgrade);
+    assert!(v.info().unwrap().needs_upgrade && v.needs_upgrade().unwrap());
     assert_eq!(
         v.save(SaveOptions::default(), None).unwrap_err(),
         VaultError::UpgradeRequired
@@ -521,6 +521,19 @@ fn argon2_settings_round_trip() {
 #[test]
 fn harden_process_applies_platform_crash_policy() {
     assert!(kpz_ffi::harden_process());
+    // A limit of 0 would not stop a dump that goes to a program.
+    #[cfg(target_os = "linux")]
+    {
+        let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+        let core = limits
+            .lines()
+            .find(|l| l.starts_with("Max core file size"))
+            .unwrap();
+        assert_eq!(
+            core.split_whitespace().skip(4).take(2).collect::<Vec<_>>(),
+            ["1", "1"]
+        );
+    }
 }
 
 // ------------------------------------------------------------------ no secrets anywhere

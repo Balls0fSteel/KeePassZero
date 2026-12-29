@@ -240,7 +240,8 @@ pub(crate) fn deletions(v: &Vault) -> HashMap<Uuid, Timestamp> {
 /// location, attachments without their pool reference (their bytes are compared apart).
 /// What apps write differently for the same content does not count: the order of fields
 /// and attachments, the protection flag of a field (apps differ, for example, in
-/// whether an empty password is marked protected), and how tags are separated and
+/// whether an empty password is marked protected), a default that one app writes and another
+/// leaves out (icon 0, auto-type on, an empty standard field), and how tags are separated and
 /// ordered (`a;b` and `b,a` are the same tags). Fields compare by name and value (every
 /// value sealed under `key` for the comparison, so the protection flag does not count).
 fn comparable(e: &Entry, key: &SessionKey) -> Element {
@@ -252,6 +253,17 @@ fn comparable(e: &Entry, key: &SessionKey) -> Element {
     for f in &mut c.fields {
         f.value = Value::Protected(Sealed::text(key, f.reveal().as_str()));
         f.value_attrs.retain(|(k, _)| k != "Protected");
+    }
+    c.fields.retain(|f| {
+        !(matches!(
+            f.key.as_str(),
+            "Title" | "UserName" | "Password" | "URL" | "Notes"
+        ) && f.reveal().as_str().is_empty())
+    });
+    c.icon_id = c.icon_id.filter(|id| *id != 0);
+    if let Some(a) = c.auto_type.as_mut() {
+        a.enabled = a.enabled.filter(|on| !on);
+        a.data_transfer_obfuscation = a.data_transfer_obfuscation.filter(|n| *n != 0);
     }
     c.fields.sort_by(|a, b| a.key.cmp(&b.key));
     c.attachments.sort_by(|a, b| a.name.cmp(&b.name));

@@ -113,7 +113,10 @@
                 model.isNew
                 ? String(localized: "New Entry", bundle: .module) : String(localized: "Edit Entry", bundle: .module)
             window.delegate = self
-            let content = EntryEditorView(model: model) { [weak window] in window?.close() }
+            // Escape asks like the close button: a stray key must not drop what was typed.
+            let content = EntryEditorView(
+                model: model, close: { [weak window] in window?.close() },
+                cancel: { [weak window] in window?.performClose(nil) })
                 .onChange(of: model.isDirty) { [weak window] _, dirty in
                     window?.isDocumentEdited = dirty
                 }

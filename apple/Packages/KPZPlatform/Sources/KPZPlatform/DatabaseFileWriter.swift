@@ -214,6 +214,7 @@ public struct DatabaseFileWriter: Sendable {
         try step(.sync) {
             // F_FULLFSYNC asks the drive to flush its cache too; fsync where unsupported.
             if fcntl(fd, F_FULLFSYNC) == -1, fsync(fd) != 0 {
+                if errno == ENOSPC || errno == EDQUOT { throw PlatformError.diskFull }
                 throw PlatformError.writeFailed(.sync)
             }
         }
@@ -255,7 +256,7 @@ public struct DatabaseFileWriter: Sendable {
     /// Runs `body` as step `step`: the fault seam first, then the body. Platform errors
     /// pass through; a permission refusal becomes `.accessDenied` (so a caller can try
     /// another way in, and the user hears the file is read-only); anything else becomes
-    /// `.writeFailed(step)`.
+    /// `.writeFailed(step)`, or `.diskFull` when there was no room.
     private func step<T>(_ step: SaveStep, _ body: () throws -> T) throws -> T {
         do {
             try faultInjection?(step)
@@ -264,6 +265,8 @@ public struct DatabaseFileWriter: Sendable {
             throw error
         } catch where Self.isPermissionDenied(error) {
             throw PlatformError.accessDenied
+        } catch where Self.isDiskFull(error) {
+            throw PlatformError.diskFull
         } catch {
             throw PlatformError.writeFailed(step)
         }
@@ -288,6 +291,14 @@ public struct DatabaseFileWriter: Sendable {
             return isPermissionDenied(underlying)
         }
         return false
+    }
+
+    /// True when a write found no room: the disk or the user's quota is full.
+    static func isDiskFull(_ error: any Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain, error.code == CocoaError.fileWriteOutOfSpace.rawValue { return true }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(ENOSPC) || error.code == Int(EDQUOT) { return true }
+        return (error.userInfo[NSUnderlyingErrorKey] as? NSError).map(isDiskFull) ?? false
     }
 
     // MARK: - Helpers
@@ -323,6 +334,7 @@ public struct DatabaseFileWriter: Sendable {
                 let written = Darwin.write(fd, pointer, min(left, 1 << 30))
                 if written < 0 {
                     if errno == EINTR { continue }
+                    if errno == ENOSPC || errno == EDQUOT { throw PlatformError.diskFull }
                     throw PlatformError.writeFailed(.write)
                 }
                 if written == 0 { throw PlatformError.writeFailed(.write) }

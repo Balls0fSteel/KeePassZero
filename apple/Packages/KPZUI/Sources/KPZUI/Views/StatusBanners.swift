@@ -55,7 +55,7 @@ public struct EditorStatusBanners: View {
                 }
             }
             if let merge = editor.lastMerge {
-                MergeBanner(report: merge, dismiss: editor.dismissMergeNotice)
+                MergeBanner(report: merge, wasKept: editor.lastMergeWasKept, dismiss: editor.dismissMergeNotice)
             }
         }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
@@ -172,6 +172,8 @@ struct SaveFailureBanner: View {
             L("Some kept changes are encrypted with another master key, an older or a newer one. Choose Recover a Backup, save a copy and open it with the key you used then.")
         case .writeFailed:
             L("Changes could not be saved. The file on disk is unchanged.")
+        case .diskFull:
+            L("Changes could not be saved: the disk is full. The file on disk is unchanged. Free some space, then try again.")
         case .needsUpgrade:
             L("This database must be saved in the newer format first.")
         case .hardwareKey:
@@ -196,12 +198,16 @@ extension DatabaseEditor {
 /// What a merge from another app or device brought in.
 struct MergeBanner: View {
     let report: MergeReport
+    /// The changes are this device's own, kept at an earlier lock.
+    var wasKept = false
     let dismiss: () -> Void
 
     var body: some View {
         StatusBanner(
             symbol: "arrow.triangle.merge", tint: .blue,
-            message: Text(L("Merged changes from another app or device: \(Self.summary(report)).")),
+            message: Text(wasKept
+                ? L("Recovered changes merged: \(Self.summary(report)).")
+                : L("Merged changes from another app or device: \(Self.summary(report)).")),
             dismiss: dismiss
         ) {
             EmptyView()
@@ -251,12 +257,18 @@ struct StatusBanner<Actions: View>: View {
                 .foregroundStyle(tint)
                 .font(.title3)
                 .accessibilityHidden(true)
-            message
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            actions()
-                .controlSize(.small)
+            // In a narrow column the buttons go under the words, not cut beside them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    words.frame(minWidth: 260, idealWidth: 260, maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { actions() }.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    words.frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 10) { actions() }
+                }
+            }
+            .controlSize(.small)
             if let dismiss {
                 Button(action: dismiss) {
                     Image(systemName: "xmark")
@@ -272,6 +284,12 @@ struct StatusBanner<Actions: View>: View {
         .background(.background)
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
+    }
+
+    private var words: some View {
+        message
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

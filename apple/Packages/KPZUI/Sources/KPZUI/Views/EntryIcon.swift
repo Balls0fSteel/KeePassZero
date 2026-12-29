@@ -185,24 +185,33 @@ struct EntryRowText: View {
     let title: String
     let userName: String
     let url: String
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
+        let detail = userName.isEmpty ? shortAddress(url) : userName
+        ZStack(alignment: .leading) {
+            // Keeps every row at one height; a title alone stands in the middle of it.
+            lines(title: Text(verbatim: " "), detail: " ").hidden()
+            lines(
+                title: title.isEmpty ? Text(L("Untitled")) : Text(verbatim: title), detail: detail)
+        }
+        .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+    }
+
+    private func lines(title: Text, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Group {
-                if title.isEmpty { Text(L("Untitled")) } else { Text(verbatim: title) }
-            }
+            title
             #if os(macOS)
                 .font(.body.weight(.medium))
             #else
                 .font(.body.weight(.semibold))
             #endif
-            let detail = userName.isEmpty ? shortAddress(url) : userName
-            // A blank keeps every row at one height.
-            Text(verbatim: detail.isEmpty ? " " : detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+            if !detail.isEmpty {
+                Text(verbatim: detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .lineLimit(1)
     }
 }
 

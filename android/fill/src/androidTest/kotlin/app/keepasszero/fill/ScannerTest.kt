@@ -1,5 +1,6 @@
 package app.keepasszero.fill
 
+import org.junit.Assume.assumeTrue
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -70,6 +71,8 @@ class ScannerTest {
 
     @Test
     fun readsCameraFramesAndClosesThem() {
+        // The stand-in frame cannot be made where ImageProxy's newer types are missing.
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
         val read = ArrayList<String>()
         var closed = 0
         val analyzer = QrAnalyzer { read.add(it) }

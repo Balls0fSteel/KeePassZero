@@ -116,5 +116,51 @@
             #expect(abs(restored - height) < 3)
             session.lock()
         }
+
+        /// A banner above the entries once made the split view higher than the window, whose
+        /// contents then slid out of sight.
+        @Test func aBannerLeavesTheSplitViewInsideTheWindow() async throws {
+            let t = TestApp()
+            let (session, url) = try await openCopy(t)
+            defer { removeCopy(url) }
+            let editor = try #require(session.editor)
+            let controller = AppController(app: t.app, defaults: t.defaults)
+            try FileManager.default.removeItem(at: url)
+            let root = try #require(try editor.vault.groups().first).id
+            try editor.apply(.addGroup(parentId: root, name: "Unsaved"))
+            #expect(!(await editor.save()))
+            #expect(editor.lastFailure == .fileMissing)
+            for position in [DetailPosition.right, .table, .below] {
+                t.app.settings.detailPosition = position
+                let window = NSWindow(
+                    contentRect: NSRect(x: -6000, y: -4000, width: 1080, height: 640),
+                    styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                    backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                let host = NSHostingController(
+                    rootView: DatabaseWindow(controller: controller, sessionID: .constant(session.id)))
+                host.sceneBridgingOptions = .all
+                window.contentViewController = host
+                window.setContentSize(NSSize(width: 1080, height: 640))
+                window.orderBack(nil)
+                defer { window.orderOut(nil) }
+                _ = await waitFor { searchField(window) }
+                try await Task.sleep(for: .milliseconds(200))
+                window.layoutIfNeeded()
+                let height = try #require(window.contentView).frame.height
+                var queue = window.contentView.map { [$0] } ?? []
+                var splits = 0
+                while let view = queue.popLast() {
+                    if view is NSSplitView {
+                        splits += 1
+                        #expect(view.frame.height <= height + 1, "\(position)")
+                    }
+                    queue += view.subviews
+                }
+                #expect(splits > 0)
+                try picture(window, "Window-banner-\(position.rawValue)")
+            }
+            session.lock()
+        }
     }
 #endif

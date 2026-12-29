@@ -236,6 +236,59 @@ fn kdbx31_needs_upgrade_to_save() {
     assert!(text(&kpz(&["info", s(&db)], "").stdout).contains("format\tKDBX 4.1"));
 }
 
+/// A save that worked is a success, also when nobody reads the output.
+#[cfg(unix)]
+#[test]
+fn a_reader_that_went_away_is_no_failure() {
+    let dir = TempDir::new();
+    let db = dir.path("a.kdbx");
+    let args = ["create", s(&db), "--password-stdin", "--kdf", FAST];
+    assert!(kpz(&args, &format!("{PW}\n")).status.success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kpz"))
+        .args(["edit", s(&db), "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    drop(child.stderr.take());
+    let script = format!("{PW}\nadd-entry\t/\tMail\n");
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let list = kpz(&["ls", s(&db), "--password-stdin"], &format!("{PW}\n"));
+    assert!(text(&list.stdout).contains("Mail"));
+}
+
+#[test]
+fn a_protected_or_linked_file_is_not_replaced() {
+    let dir = TempDir::new();
+    let db = dir.path("a.kdbx");
+    let args = ["create", s(&db), "--password-stdin", "--kdf", FAST];
+    assert!(kpz(&args, &format!("{PW}\n")).status.success());
+    let before = std::fs::read(&db).unwrap();
+    let refused = || {
+        let out = kpz(
+            &["edit", s(&db), "--password-stdin"],
+            &format!("{PW}\nadd-entry\t/\tMail\n"),
+        );
+        assert_eq!(out.status.code(), Some(5));
+        assert!(text(&out.stderr).contains("read-only"));
+        assert!(std::fs::read(&db).unwrap() == before);
+    };
+    let writable = std::fs::metadata(&db).unwrap().permissions();
+    let mut locked = writable.clone();
+    locked.set_readonly(true);
+    std::fs::set_permissions(&db, locked).unwrap();
+    refused();
+    std::fs::set_permissions(&db, writable).unwrap();
+    #[cfg(unix)]
+    {
+        std::fs::hard_link(&db, dir.path("b.kdbx")).unwrap();
+        refused();
+    }
+}
+
 #[test]
 fn backups_rotate() {
     let dir = TempDir::new();
@@ -678,4 +731,19 @@ fn a_change_made_while_a_command_waits_for_input_is_kept() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(ls(&db, PW, false).status.code(), Some(2));
     kept("new-pass", "3000");
+}
+
+/// Some systems and services set a hard limit of 0 for core dumps, which only root can raise.
+#[cfg(unix)]
+#[test]
+fn a_hard_core_limit_of_zero_is_fine() {
+    let out = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -Hc 0; exec \"$0\" generate",
+            env!("CARGO_BIN_EXE_kpz"),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
 }

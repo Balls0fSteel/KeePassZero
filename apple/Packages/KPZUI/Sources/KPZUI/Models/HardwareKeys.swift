@@ -168,10 +168,16 @@ final class ExchangeGate: Sendable {
     /// True while an exchange holds the gate.
     var isBusy: Bool { busy.withLock { $0 } }
 
+    private let waiting = Mutex(0)
+    /// True while another exchange waits for the gate.
+    var isAwaited: Bool { waiting.withLock { $0 > 0 } }
+
     /// Takes the gate; throws `Cancelled` when `cancelled` turns true first and `Failed`
     /// at the timeout.
     func enter(cancelled: () -> Bool) throws -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
+        waiting.withLock { $0 += 1 }
+        defer { waiting.withLock { $0 -= 1 } }
         while true {
             if cancelled() { throw HardwareKeyError.Cancelled }
             if busy.withLock({ b in if b { return false } else { b = true; return true } }) {

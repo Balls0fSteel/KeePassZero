@@ -16,6 +16,7 @@ import android.system.Os
 import android.system.OsConstants
 import androidx.compose.runtime.Composable
 import app.keepasszero.AppModel
+import app.keepasszero.FileWindow
 import app.keepasszero.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,9 +25,9 @@ import java.io.FileOutputStream
 
 /** Lets the user pick any file; the result comes to [onPicked]. */
 @Composable
-fun rememberOpenFile(app: AppModel, onPicked: (Uri) -> Unit): () -> Unit {
+fun rememberOpenFile(app: AppModel, kind: FileWindow.Kind = FileWindow.Kind.USE, onPicked: (Uri) -> Unit): () -> Unit {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(onPicked) }
-    return { app.leaveFor { launcher.launch(arrayOf("*/*")) } }
+    return { app.leaveFor(kind) { launcher.launch(arrayOf("*/*")) } }
 }
 
 /** Lets the user choose a place and a name for a new file. */
@@ -36,14 +37,16 @@ fun rememberNewFile(app: AppModel, onPicked: (Uri) -> Unit): (String) -> Unit {
         override fun createIntent(context: Context, input: String): Intent =
             super.createIntent(context, input).setType(typeOf(input))
     }) { it?.let(onPicked) }
-    return { name -> app.leaveFor { launcher.launch(name) } }
+    return { name -> app.leaveFor(FileWindow.Kind.NEW) { launcher.launch(name) } }
 }
 
-private fun AppModel.leaveFor(launch: () -> Unit) {
+private fun AppModel.leaveFor(kind: FileWindow.Kind, launch: () -> Unit) {
     core.sessions.expectReturn()
+    fileWindow = FileWindow(kind, pages.lastOrNull())
     try {
         launch()
     } catch (_: ActivityNotFoundException) {
+        fileWindow = null
         problem = Words(R.string.no_file_picker)
     }
 }
@@ -158,6 +161,11 @@ suspend fun writeNewFile(context: Context, uri: Uri, bytes: ByteArray): NewFile 
 }
 
 private val READ_BACK_PAUSES = longArrayOf(0, 100, 200, 400, 800, 1500)
+
+/** A new file that was never written to. One that holds something is left alone. */
+suspend fun removeIfEmpty(context: Context, uri: Uri) {
+    if (readBounded(context, uri, 0) is FileRead.Bytes) withContext(Dispatchers.IO) { removePart(context, uri) }
+}
 
 /** Half a file is of no use, and may hold passwords. Emptied when it cannot be deleted. */
 private fun removePart(context: Context, uri: Uri) {

@@ -239,17 +239,21 @@ public final class EntryDetailModel {
     // MARK: Copy
 
     /// Copies a field's value (references resolved) with the clipboard rules: concealed,
-    /// this device only, cleared after `AppSettings.clipboardClearAfter`.
-    public func copy(_ field: FieldRow.ID) {
+    /// this device only, cleared after `AppSettings.clipboardClearAfter`. False when there is
+    /// nothing to copy; the clipboard then stays as it is.
+    @discardableResult
+    public func copy(_ field: FieldRow.ID) -> Bool {
         guard let vault, let services,
-            let value = try? vault.resolve(id: entryID, field: field)
-        else { return }
+            let value = try? vault.resolve(id: entryID, field: field), !value.isEmpty
+        else { return false }
         let label = fields.first { $0.id == field }?.label ?? field
         put(value, label: label, services: services)
+        return true
     }
 
     /// Command-C.
-    public func copyPassword() { copy("Password") }
+    @discardableResult
+    public func copyPassword() -> Bool { copy("Password") }
     /// Command-B.
     public func copyUserName() { copy("UserName") }
     /// Command-U.

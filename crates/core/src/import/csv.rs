@@ -267,7 +267,17 @@ pub(super) fn read(text: &str) -> Result<Vec<Record>, ImportError> {
     // KeePass's "CSV (1.x)" escapes with backslashes; its header is always this one.
     let slash = is(0, "Account") && is(1, "Login Name") && is(3, "Web Site") && is(4, "Comments");
     let mut records = Vec::new();
-    for row in rows(text, delimiter, slash, usize::MAX)?.into_iter().skip(1) {
+    let rows = rows(text, delimiter, slash, usize::MAX)?;
+    // A file without a header that names each value beside it (Enpass) repeats the names. Read
+    // as a header, its first login would be lost and a password become a field name.
+    let repeats = |row: &Row| {
+        let mut known = (0..names.len()).filter(|i| !matches!(columns.get(*i), None | Some(Column::Custom)));
+        known.all(|i| row.get(i).map(|v| v.as_str()) == names.get(i).map(|n| n.as_str()))
+    };
+    if rows.iter().skip(1).any(repeats) {
+        return Err(ImportError::NotRecognized);
+    }
+    for row in rows.into_iter().skip(1) {
         let mut r = Record::default();
         let mut vault = None;
         let mut is_folder = false;

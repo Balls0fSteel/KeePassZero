@@ -66,26 +66,28 @@ fn publish(format: u32, words: &[u16]) -> bool {
 }
 
 thread_local! {
-    /// The last copy of any window: its owner, sequence number and time. A window's own timer
-    /// waits while a dialog or menu is open; `expire` does not.
-    static LAST: Cell<Option<(HWND, u32, Instant)>> = const { Cell::new(None) };
+    /// The last copy of any window: its owner and time. A window's own timer waits while a
+    /// dialog or menu is open; `expire` does not.
+    static LAST: Cell<Option<(HWND, Instant)>> = const { Cell::new(None) };
 }
 
-/// Empty the clipboard if it still holds copy `number` of `owner`. `false`: try again later.
-fn empty(owner: HWND, number: u32) -> bool {
+/// Empty the clipboard if it still holds the copy of `owner`. `false`: try again later. Only
+/// the owner counts: whoever copies next becomes it, a text box of ours too. The sequence number
+/// is no help, Windows raises it once more when the clipboard is closed.
+fn empty(owner: HWND) -> bool {
     let Some(_guard) = Open::acquire(owner) else {
         return false;
     };
     // SAFETY: the clipboard is open (`_guard`); these calls only read state or empty it.
-    unsafe { GetClipboardOwner() != owner || GetClipboardSequenceNumber() != number || EmptyClipboard() != 0 }
+    unsafe { GetClipboardOwner() != owner || EmptyClipboard() != 0 }
 }
 
 /// Clear the last copy once its time is up. Called for every timer message, also in the message
 /// loop of a dialog, a menu or a file dialog, where no window can be borrowed.
 pub fn expire() {
-    if let Some((owner, number, at)) = LAST.get()
+    if let Some((owner, at)) = LAST.get()
         && expired(at, Instant::now(), session::clipboard())
-        && empty(owner, number)
+        && empty(owner)
     {
         LAST.set(None);
     }
@@ -93,7 +95,7 @@ pub fn expire() {
 
 /// What was copied last, and whether it may stay while no database is open.
 #[derive(Default)]
-pub struct Clipboard(Option<(u32, Instant)>, bool);
+pub struct Clipboard(Option<Instant>, bool);
 
 impl Clipboard {
     /// Copy a generated password. It belongs to no database, so it stays without one until its
@@ -141,20 +143,20 @@ impl Clipboard {
                 EmptyClipboard();
                 return None;
             }
-            let (number, now) = (GetClipboardSequenceNumber(), Instant::now());
-            self.0 = Some((number, now));
-            LAST.set(Some((owner, number, now)));
-            self.1 = false;
         }
+        let now = Instant::now();
+        self.0 = Some(now);
+        LAST.set(Some((owner, now)));
+        self.1 = false;
         Some(())
     }
 
     pub fn clear(&mut self, owner: HWND, force: bool) {
-        let Some((number, at)) = self.0 else { return };
+        let Some(at) = self.0 else { return };
         if !force && !expired(at, Instant::now(), session::clipboard()) {
             return;
         }
-        if empty(owner, number) {
+        if empty(owner) {
             self.0 = None;
         } else {
             // Another program holds the clipboard. A lock must not leave this for its full
@@ -179,8 +181,8 @@ pub mod tests {
 
     /// Make the last copy of this thread as old as its time limit.
     pub fn age_last() {
-        if let Some((owner, number, at)) = LAST.get() {
-            LAST.set(at.checked_sub(session::clipboard()).map(|at| (owner, number, at)));
+        if let Some((owner, at)) = LAST.get() {
+            LAST.set(at.checked_sub(session::clipboard()).map(|at| (owner, at)));
         }
     }
 
@@ -228,6 +230,56 @@ pub mod tests {
             let v = p.read_unaligned();
             GlobalUnlock(h);
             Some(v)
+        }
+    }
+
+    /// The text any program would paste now.
+    fn text() -> Option<String> {
+        let _guard = Open::acquire(std::ptr::null_mut()).expect("open clipboard");
+        // SAFETY: the clipboard is open; Windows ends its text with a NUL.
+        unsafe {
+            let h = GetClipboardData(UNICODE);
+            if h.is_null() {
+                return None;
+            }
+            let p = GlobalLock(h).cast::<u16>();
+            let length = (0..).take_while(|i| *p.add(*i) != 0).count();
+            let text = String::from_utf16_lossy(std::slice::from_raw_parts(p, length));
+            GlobalUnlock(h);
+            Some(text)
+        }
+    }
+
+    #[test]
+    fn a_copy_leaves_the_clipboard_on_a_lock_and_when_its_time_is_up() {
+        let _turn = turn();
+        let (window, other) = (owner(), owner());
+        let mut clipboard = Clipboard::default();
+        assert!(clipboard.copy(window, "test-secret").is_some());
+        assert_eq!(text().as_deref(), Some("test-secret"));
+        clipboard.clear(window, false);
+        assert_eq!(text().as_deref(), Some("test-secret"));
+        clipboard.clear(window, true);
+        assert_eq!(text(), None);
+
+        assert!(clipboard.copy(window, "test-secret").is_some());
+        age_last();
+        expire();
+        assert_eq!(text(), None);
+        assert!(!waits());
+
+        // What was copied since then stays.
+        assert!(clipboard.copy(window, "test-secret").is_some());
+        assert!(Clipboard::default().copy(other, "foreign").is_some());
+        clipboard.clear(window, true);
+        assert_eq!(text().as_deref(), Some("foreign"));
+        assert!(!clipboard.holds());
+        assert!(empty(other));
+        LAST.set(None);
+        // SAFETY: the windows were created above and are destroyed once.
+        unsafe {
+            DestroyWindow(window);
+            DestroyWindow(other);
         }
     }
 
