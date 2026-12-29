@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-29_110259_1798538579 Beta 5 packages built and checked
+
+- The Windows, Android, Mac and iPhone packages of Beta 5 are built and passed their checks. Nothing is pushed, sent to Apple or published. See the
+  [record](docs/work/beta-5.md) for results and the steps that are left.
+- With both finished setup programs on Windows 11: install, open a database, copy a password, uninstall. The password was gone after a lock and after the
+  time was up (ARM64) or the app was closed (x64, under emulation).
+- **Texts corrected** after a review against the code; `rustix` is now listed with the direct dependencies in the notices.
+
 ## 2026-12-29_095021_1798534221 1.0 Beta 5 prepared
 
 - Version 1.0.0-beta.5 for all crates and both Android apps, and build 13 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new

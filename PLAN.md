@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-29_095021_1798534221
+Updated: 2026-12-29_110259_1798538579
 
 **1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-4.md). The source, portable Windows
@@ -61,7 +61,7 @@ the App Store privacy answers.
 one Windows program with an icon beside the clock (D49), several entries at once on Windows. Open: the Mac app with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
 
 **Everything untested was tested** on virtual machines ([record](docs/work/done/test-round-2026-12.md)); about 140 findings are repaired and in no release yet.
-**The published betas for Windows never clear a copied password from the clipboard.** [Beta 5](docs/work/beta-5.md) with the fix is prepared, not published. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
+**The published betas for Windows never clear a copied password from the clipboard.** [Beta 5](docs/work/beta-5.md) with the fix is built and checked, not published. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
 and what needs real devices: fingerprint and face, YubiKey, real cloud accounts, a real Windows 10 PC, screen readers by ear, sleep.
 
 **Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
