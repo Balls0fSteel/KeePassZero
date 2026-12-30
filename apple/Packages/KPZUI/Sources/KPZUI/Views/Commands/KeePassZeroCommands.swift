@@ -15,6 +15,7 @@
         @FocusedValue(\.searchFocus) private var searchFocus
         @FocusedValue(\.sessionActions) private var actions
         @FocusedValue(\.newDatabase) private var newDatabase
+        @FocusedValue(\.readingQR) private var readingQR
         @Environment(\.openWindow) private var openWindow
 
         public init(controller: AppController) {
@@ -134,6 +135,8 @@
                 Button(L("Copy One-Time Code")) { detail?.copyOneTimeCode() }
                     .keyboardShortcut("c", modifiers: [.command, .option])
                     .disabled(!CommandRouting.canCopyOneTimeCode(in: detail))
+                Button(L("Read QR Code…")) { readingQR?.wrappedValue = true }
+                    .disabled(actions == nil || readingQR == nil)
                 Divider()
                 Button(L("Open Website")) {
                     if let url = CommandRouting.webURL(in: detail) { NSWorkspace.shared.open(url) }
@@ -196,7 +199,7 @@
 
         /// The tab's actions, unless a sheet or question is over it.
         private var front: SessionActions? {
-            guard let actions, !actions.ui.isCovered else { return nil }
+            guard let actions, !actions.ui.isCovered, readingQR?.wrappedValue != true else { return nil }
             return actions
         }
 

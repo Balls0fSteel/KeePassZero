@@ -71,6 +71,9 @@ the arrows and Command-C work at once.
   `otpauth://` link and fills in the rest; kind, algorithm and period can be set by hand. The
   current code shows before saving, to compare it with the site. The key is concealed until
   revealed. iPhone and Android can also scan the QR code from here.
+- Desktop apps read QR images from a file or an explicit paste. One authenticator setup link
+  goes to the normal review step. A nearby-device passkey request offers to show only the QR
+  for a phone, for up to 90 seconds. No QR opens a URL. Never store the picture or the request.
 - A code the app cannot read is kept as it is until it is replaced or removed.
 - **Passkey:** the site and account, and Remove. Its key is never shown, typed or changed here.
 - A removal happens on Save, says what to do at the website first, and stays in the history.

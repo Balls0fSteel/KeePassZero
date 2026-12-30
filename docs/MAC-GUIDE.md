@@ -154,6 +154,19 @@ KeePassZero. Unlock a database if none is open, pick the entry you sign in with 
 **New Entry**) and choose **Add Code**. The entry shows the code the site asks for
 next. A link that is not used within ten minutes is dropped.
 
+**Reading a screenshot.** Choose **Entry → Read QR Code…** or **Read QR Code…** in the
+entry editor. The QR button also appears in **Passkeys** and **One-Time Codes**.
+Choose an image or press Control-Shift-Command-4, drag around the code
+including its white border, then click **Paste Screenshot**. For an authenticator QR,
+check the account and choose **Add Code**, or review the current code in the editor and save.
+Delete setup screenshots and clear any clipboard history when you finish. They contain the setup key.
+
+A browser's **Use your phone or tablet** QR connects a nearby device while the browser waits.
+It contains no passkey to save. For your own live request, choose **Show QR Code for Phone**
+and scan it with KeePassZero on the phone with Bluetooth on. The picture closes after
+90 seconds. If the browser stopped waiting, start again there. Never scan a code someone
+sent you. To use a passkey on this Mac, choose KeePassZero in AutoFill instead.
+
 **Changing or removing codes and passkeys.** Edit the entry. Under **One-Time Code**, paste
 the setup key or link, change the settings or choose **Remove One-Time Code**. Under
 **Passkey**, choose **Remove Passkey**. First make sure that you can sign in another way: the

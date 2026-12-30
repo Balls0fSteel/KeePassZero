@@ -128,7 +128,15 @@ An entry's menu also has:
 
 The main menu has the following, some of it under **Database**:
 
-- **New Entry from a Code Link…** makes an entry from an `otpauth://` setup link.
+- **QR Code or Setup Link…** lets you **Choose QR Image…** (PNG, JPEG or BMP), **Paste Screenshot**
+  or paste an `otpauth://` link. Include a single code and its white border. For an authenticator
+  setup, check the preview and choose **Add Entry**. Use **One-Time Code…** on an existing entry
+  to save it there. Delete setup screenshots and clear any clipboard history when you finish.
+  They contain the setup key.
+- A browser's passkey QR connects a nearby phone. It contains no passkey to import. Only for a
+  request you started on this computer, choose **Show QR Code for Phone** and scan with
+  KeePassZero on the phone while the browser waits. Keep Bluetooth on. The picture closes
+  after 90 seconds. If the browser stopped waiting, request a fresh code there. Never scan a code someone sent you.
 - **Undo** and **Redo** of saved changes, until the database is locked or merged.
 - **Password Health…**: reused, weak and expired passwords, checked on this computer.
   **Leave Out** keeps an entry out of the check.

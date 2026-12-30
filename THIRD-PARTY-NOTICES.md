@@ -17,6 +17,9 @@ copyright, and the last section holds the full licence texts.
 | `crossterm` | MIT | Linux terminal | Terminal modes, keyboard events and bracketed paste |
 | `signal-hook` | MIT OR Apache-2.0 | Linux terminal | Signal flags for cleanup and suspension |
 | `unicode-width` | MIT OR Apache-2.0 | Linux terminal | Character widths for layout and clipping |
+| `image` | MIT OR Apache-2.0 | Screenshots on Windows and Linux | Bounded PNG, JPEG and BMP decoding including Windows clipboard bitmaps. All other formats disabled |
+| `rqrr` | (MIT OR Apache-2.0) AND ISC | QR detection and decoding | Reads a bitmap locally without a camera, external service or native library |
+| `qrcode` | MIT OR Apache-2.0 | Nearby-device QR display | Draws the request without the surrounding screenshot. Default features disabled |
 | `gtk4` | MIT | Optional Linux desktop | Safe Rust bindings to the system GTK 4 toolkit (D28) |
 | `aes` | MIT OR Apache-2.0 | AES-256 (payload cipher, AES-KDF) | RustCrypto, audited family (D3) |
 | `cbc` | MIT OR Apache-2.0 | CBC mode with PKCS#7 for AES and Twofish | RustCrypto |
@@ -193,6 +196,28 @@ https://github.com/mozilla/uniffi-rs at the version shown.
 | `uniffi` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
 | `uniffi_core` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
 | `uniffi_pipeline` | 0.33.0 | MPL-2.0 | Mozilla and UniFFI contributors (MPL-2.0 file-level notices) |
+
+### Linked in: Windows client and Linux desktop (QR images)
+
+| Crate | Version | Licence (as declared) | Copyright lines in its licence file |
+|---|---|---|---|
+| `bytemuck` | 1.25.2 | Zlib OR Apache-2.0 OR MIT | Copyright (c) 2019 Daniel "Lokathor" Gee. |
+| `byteorder-lite` | 0.1.0 | Unlicense OR MIT | Copyright (c) 2015 Andrew Gallant |
+| `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | none stated in the licence file |
+| `foldhash` | 0.2.0 | Zlib | Copyright (c) 2024 Orson Peters |
+| `g2gen` | 1.2.3 | MIT/Apache-2.0 | Copyright (c) 2018 Moritz 'WanzenBug' Wanzenböck |
+| `g2p` | 1.2.3 | MIT/Apache-2.0 | Copyright (c) 2018 Moritz 'WanzenBug' Wanzenböck |
+| `g2poly` | 1.2.3 | MIT/Apache-2.0 | Copyright (c) 2018 Moritz 'WanzenBug' Wanzenböck |
+| `image` | 0.25.10 | MIT OR Apache-2.0 | none stated in the licence file |
+| `lru` | 0.18.5 | MIT | Copyright (c) 2016 Jerome Froelich |
+| `miniz_oxide` | 0.8.9 | MIT OR Zlib OR Apache-2.0 | Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln |
+| `moxcms` | 0.8.2 | BSD-3-Clause OR Apache-2.0 | Copyright (c) Radzivon Bartoshyk. All rights reserved. |
+| `png` | 0.18.1 | MIT OR Apache-2.0 | Copyright (c) 2015 nwin |
+| `pxfm` | 0.2.5 | BSD-3-Clause OR Apache-2.0 | Copyright (c) Radzivon Bartoshyk. All rights reserved. |
+| `qrcode` | 0.15.0 | MIT OR Apache-2.0 | Copyright (c) 2016 kennytm |
+| `rqrr` | 0.11.0 | (MIT OR Apache-2.0) AND ISC | Copyright (C) 2010-2012 Daniel Beer; Copyright 2019 Moritz Wanzenböck |
+| `zune-core` | 0.5.6 | MIT OR Apache-2.0 OR Zlib | Copyright (c) zune-image developers |
+| `zune-jpeg` | 0.5.19 | MIT OR Apache-2.0 OR Zlib | Copyright (c) zune-image developers |
 
 ### Linked in: Windows client, Proxy (Windows), Updater
 
@@ -460,6 +485,44 @@ origin; files marked "generated" were made for this project and are not from `ke
 
 The MIT text is the same for every MIT crate; the copyright lines of each are in the tables
 above. Crates dual-licensed with Apache-2.0 may be used under either licence.
+
+### ISC (quirc in `rqrr`)
+
+    Permission to use, copy, modify, and/or distribute this software for
+    any purpose with or without fee is hereby granted, provided that the
+    above copyright notice and this permission notice appear in all
+    copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL
+    WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+    AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL
+    DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
+    PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+    TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+    PERFORMANCE OF THIS SOFTWARE.
+
+### Zlib (`foldhash`)
+
+    Copyright (c) 2024 Orson Peters
+
+    This software is provided 'as-is', without any express or implied warranty. In
+    no event will the authors be held liable for any damages arising from the use of
+    this software.
+
+    Permission is granted to anyone to use this software for any purpose, including
+    commercial applications, and to alter it and redistribute it freely, subject to
+    the following restrictions:
+
+    1. The origin of this software must not be misrepresented; you must not claim
+        that you wrote the original software. If you use this software in a product,
+        an acknowledgment in the product documentation would be appreciated but is
+        not required.
+
+    2. Altered source versions must be plainly marked as such, and must not be
+        misrepresented as being the original software.
+
+    3. This notice may not be removed or altered from any source distribution.
 
 ### MIT
 

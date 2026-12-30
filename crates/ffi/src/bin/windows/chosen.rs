@@ -42,7 +42,7 @@ impl Window {
         lines.into_iter().filter_map(|i| self.rows.get(i)).collect()
     }
 
-    fn several(&self) -> bool {
+    pub(super) fn several(&self) -> bool {
         listpick::count(self.entries) > 1
     }
 
@@ -165,8 +165,8 @@ impl Window {
         }
         let done = match id {
             USER | PASSWORD | CODE | COPY_SITE | COPY_VALUE => Err(ONE_TO_COPY),
-            SHOW | OPEN_SITE | EDIT | HISTORY | DUPLICATE | CODE_SETUP | ADD_ATTACH | SAVE_ATTACH
-            | REMOVE_ATTACH => Err(ONE_ONLY),
+            SHOW | OPEN_SITE | EDIT | HISTORY | DUPLICATE | CODE_SETUP | READ_QR | ADD_ATTACH
+            | SAVE_ATTACH | REMOVE_ATTACH => Err(ONE_ONLY),
             MOVE_ENTRY | DELETE_ENTRY | FAVORITE | ADD_TAG | REMOVE_TAG if !self.recovering => {
                 self.ask_for_several(id)
             }

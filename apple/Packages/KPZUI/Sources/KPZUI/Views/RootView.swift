@@ -13,6 +13,7 @@ import SwiftUI
         /// Identifies this window to the controller.
         @State private var token = UUID()
         @State private var showNewDatabase = false
+        @State private var readingQR = false
         @FocusState private var searchFocused: Bool
         @Environment(\.openWindow) private var openWindow
 
@@ -93,7 +94,24 @@ import SwiftUI
                     // The tab and window title: the database's name, never a path.
                     .navigationTitle(Text(verbatim: session.displayName))
                     .focusedSceneValue(\.databaseSession, session)
+                    .focusedSceneValue(\.readingQR, $readingQR)
+                    .toolbar {
+                        if let library = session.library, session.editor != nil,
+                            library.selection == .smart(.passkeys) || library.selection == .smart(.oneTimeCodes)
+                        {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button { readingQR = true } label: {
+                                    Label(L("Read QR Code…"), systemImage: "qrcode.viewfinder")
+                                }
+                                .help(Text(L("Read QR Code…")))
+                            }
+                        }
+                    }
+                    .sheet(isPresented: $readingQR) {
+                        QRSetupSheet(controller: controller, session: session)
+                    }
                     .onChange(of: session.state) {
+                        if session.state != .unlocked { readingQR = false }
                         controller.sessionStateChanged(session)
                     }
             } else {
@@ -105,6 +123,31 @@ import SwiftUI
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
                 .navigationTitle(Text(verbatim: "KeePassZero"))
+            }
+        }
+    }
+
+    private struct QRSetupSheet: View {
+        let controller: AppController
+        let session: DatabaseSession
+        @Environment(\.dismiss) private var dismiss
+        @State private var setup: CodeSetupModel?
+
+        var body: some View {
+            if let setup {
+                CodeSetupView(model: setup) { stored in
+                    dismiss()
+                    if stored { controller.show(setup.session) }
+                }
+                .task {
+                    try? await Task.sleep(for: AppModel.codeSetupLifetime)
+                    if !Task.isCancelled { dismiss() }
+                }
+            } else {
+                QRImageSheet { request in
+                    guard session.state == .unlocked else { return }
+                    setup = CodeSetupModel(app: controller.app, request: request, session: session)
+                }
             }
         }
     }

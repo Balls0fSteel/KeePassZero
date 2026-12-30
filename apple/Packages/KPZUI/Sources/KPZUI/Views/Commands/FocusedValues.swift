@@ -29,6 +29,7 @@ public struct NewDatabaseAction {
 }
 
 extension FocusedValues {
+    @Entry var readingQR: Binding<Bool>?
     /// The session shown in the key window's tab.
     @Entry public var databaseSession: DatabaseSession?
     /// The selected entry's detail in the key window's tab, while unlocked.

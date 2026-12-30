@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-30_013641_1798591001
+Updated: 2026-12-30_220451_1798664691
 
 **1.0 Beta 5** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-5.md). The source, the Windows setup programs and portable
@@ -115,8 +115,8 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium. Fixed for the next builds.
-- **Passkeys from a QR code on iPhone** (D33) need the
-  [device check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a real computer.
+- **[Desktop QR images](docs/work/done/desktop-qr.md)** need a native Windows clipboard run and a
+  [phone check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a live browser prompt (D33).
 - **Mac search:** the fix in 1.0 (10) needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Delete them after use and keep release archives in folders ending in `.noindex`.

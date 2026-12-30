@@ -6,6 +6,7 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
 ## How to run (from M1)
 
 - Rust: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run --workspace`
+- Windows and Linux screenshot reader on any host: `CARGO_INCREMENTAL=0 nice -n 19 cargo nextest run -p kpz-ffi --features desktop-qr desktop::qr`.
 - Swift packages: `nice -n 19 swift test` in each package under `apple/Packages/`.
   `KPZCore` needs the XCFramework first: `nice -n 19 tools/build-xcframework.sh`
   (about a minute; `--mac-only` for a quicker macOS-only build). Its tests open fixtures

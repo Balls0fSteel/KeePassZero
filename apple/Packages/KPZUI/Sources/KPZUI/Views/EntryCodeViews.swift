@@ -15,6 +15,9 @@ struct OneTimeCodeSection: View {
     @Environment(\.scanOneTimeCode) private var scan
     @State private var showKey = false
     @State private var showDetails = false
+    #if os(macOS)
+        @State private var readingQR = false
+    #endif
 
     var body: some View {
         Section {
@@ -55,6 +58,21 @@ struct OneTimeCodeSection: View {
     }
 
     @ViewBuilder private var scanButton: some View {
+        #if os(macOS)
+        Button {
+            readingQR = true
+        } label: {
+            Label(L("Read QR Code…"), systemImage: "qrcode.viewfinder")
+        }
+        .buttonStyle(.borderless)
+        .sheet(isPresented: $readingQR) {
+            QRImageSheet(replacing: model.draft.code.map { !$0.isBlank } ?? false) { request in
+                showKey = false
+                model.enterOneTimeCode(request.uri)
+                readingQR = false
+            }
+        }
+        #else
         if let scan {
             Button {
                 scan { model.enterOneTimeCode($0) }
@@ -63,6 +81,7 @@ struct OneTimeCodeSection: View {
             }
             .buttonStyle(.borderless)
         }
+        #endif
     }
 
     @ViewBuilder private func fields(_ code: OneTimeCodeDraft) -> some View {

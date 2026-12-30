@@ -12,6 +12,8 @@ mod health;
 mod layout;
 #[path = "menus.rs"]
 mod menus;
+#[path = "qrbox.rs"]
+mod qrbox;
 #[path = "transfer.rs"]
 mod transfer;
 
@@ -134,6 +136,7 @@ const HW_REFRESH: usize = 150;
 const HW_CANCEL: usize = 151;
 /// Set up, replace or remove a one-time code, or remove a passkey.
 const CODE_SETUP: usize = 152;
+const READ_QR: usize = 179;
 /// The password health list, and the import and export of other programs' files.
 const HEALTH: usize = 153;
 const IMPORT: usize = 154;
@@ -484,6 +487,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         | PASSWORD
                         | CODE
                         | CODE_SETUP
+                        | READ_QR
                         | CANCEL
                         | NEW
                         | EDIT
@@ -967,6 +971,10 @@ fn custom_line(field: &fields::Custom) -> String {
 /// A file dialog for any file: open one to attach (`save_as` is `None`), or
 /// choose where to write an attachment copy.
 fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
+    pick_file(owner, save_as, false)
+}
+
+fn pick_file(owner: HWND, save_as: Option<&str>, qr: bool) -> Option<PathBuf> {
     let mut buffer = vec![0u16; 32768];
     if let Some(name) = save_as {
         for (slot, unit) in buffer.iter_mut().zip(name.encode_utf16().take(260)) {
@@ -978,8 +986,14 @@ fn pick_attachment(owner: HWND, save_as: Option<&str>) -> Option<PathBuf> {
         hwndOwner: owner,
         lpstrFile: buffer.as_mut_ptr(),
         nMaxFile: buffer.len() as u32,
-        lpstrFilter: w!("All files\0*.*\0"),
-        lpstrTitle: if save_as.is_some() {
+        lpstrFilter: if qr {
+            w!("Screenshots\0*.png;*.jpg;*.jpeg;*.bmp\0All files\0*.*\0")
+        } else {
+            w!("All files\0*.*\0")
+        },
+        lpstrTitle: if qr {
+            w!("Choose a QR image")
+        } else if save_as.is_some() {
             w!("Save an unencrypted copy of the attachment")
         } else {
             w!("Choose a file to attach (up to 16 MiB)")
@@ -2693,6 +2707,7 @@ impl Window {
             ),
             (PASSWORD, row.is_some_and(|r| r.has_password)),
             (CODE, row.is_some_and(|r| r.has_otp)),
+            (READ_QR, self.ready() && !self.several()),
             (UNDO, can_undo),
             (REDO, can_redo),
         ] {
@@ -2881,9 +2896,9 @@ impl Window {
         };
         let mut items = vec![
             if row.has_otp {
-                "Replace the one-time code, or set up a new entry"
+                "Read a QR image, replace the code or set up a new entry"
             } else {
-                "Set up a one-time code"
+                "Read a QR image or set up a one-time code"
             }
             .to_owned(),
         ];
@@ -2924,7 +2939,7 @@ impl Window {
         self.save_structure(Change::Remove { id: row.id, what }, done, info.needs_upgrade)
     }
 
-    /// Set up a one-time code from a pasted link or key: ask, check, choose where it goes,
+    /// Set up a one-time code from an image, link or key: ask, check, choose where it goes,
     /// then save like any other change.
     fn set_up_code(&mut self) -> saving::Result<()> {
         let vault = self.vault.clone().ok_or(saving::FAILED)?;
@@ -2934,15 +2949,9 @@ impl Window {
             .get(self.entries.index())
             .filter(|r| !r.in_recycle_bin)
             .cloned();
-        let Some(pasted) = dialog::secret(
-            self.root,
-            "Set up a one-time code",
-            "Paste the setup link (otpauth://) or the setup key (hidden)",
-        ) else {
+        let Some(setup) = qrbox::prompt(self.root)? else {
             return Ok(());
         };
-        let setup = otpsetup::read(&pasted)?;
-        drop(pasted);
         let group = self.selected_group();
         let group = groups::can_add_group_in(group)
             .then(|| group.map_or(info.root_group_id.clone(), |g| g.id.clone()));
@@ -5221,6 +5230,11 @@ impl Window {
                         self.status.set(message);
                     }
                 }
+                READ_QR if !self.recovering => {
+                    if let Err(message) = self.set_up_code() {
+                        self.status.set(message);
+                    }
+                }
                 DATABASE if !self.recovering => {
                     if let Err(message) = self.database_command() {
                         self.status.set(message);
@@ -6856,7 +6870,7 @@ mod tests {
         w.groups.message(LB_SETCURSEL, FIRST_GROUP, 0);
         w.command(GROUP);
         for id in [
-            NEW_DB, SETTINGS, GENERATOR, DATABASE, NEW_GROUP, CODE_SETUP, HISTORY,
+            NEW_DB, SETTINGS, GENERATOR, DATABASE, NEW_GROUP, CODE_SETUP, READ_QR, HISTORY,
         ] {
             let row = w.rows.iter().position(|r| r.id == entry).ok_or("entry")?;
             w.entries.message(LB_SETCURSEL, row, 0);
@@ -8572,7 +8586,7 @@ mod tests {
             let find = |title: &str| crate::dialog::wait_open(title).unwrap_or(null_mut());
             // SAFETY: messages to dialogs of this process; the text outlives the call.
             unsafe {
-                let prompt = find("Set up a one-time code");
+                let prompt = find(qrbox::TITLE);
                 if prompt.is_null() {
                     return false;
                 }
@@ -8590,6 +8604,70 @@ mod tests {
             }
             true
         })
+    }
+
+    #[test]
+    fn native_pasted_qr_keeps_passkey_requests_out_of_setup() -> Result<(), Box<dyn std::error::Error>> {
+        let _one = CODE_LIST.lock().unwrap_or_else(|e| e.into_inner());
+        let _clipboard = clipboard::tests::turn();
+        let dir = scratch()?;
+        let mut window = window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "qr.kdbx")?;
+        assert!(!item(&window, READ_QR).0);
+        wait(&mut window)?;
+        assert!(item(&window, READ_QR).0);
+        let link = "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP";
+        for (text, phone) in [
+            (format!("FIDO:/{}", "0123456789".repeat(16)), true),
+            (link.to_owned(), false),
+        ] {
+            let code = qrcode::QrCode::new(text).map_err(|_| "test QR")?;
+            let size = (code.width() as u32 + 8) * 6;
+            let image = image::GrayImage::from_fn(size, size, |x, y| {
+                let dark = (24..size - 24).contains(&x)
+                    && (24..size - 24).contains(&y)
+                    && code[(x as usize / 6 - 4, y as usize / 6 - 4)] == qrcode::Color::Dark;
+                image::Luma([if dark { 0 } else { 255 }])
+            });
+            let mut png = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png)?;
+            assert!(clipboard::tests::put_picture(window.root, png.get_ref()));
+            let driver = std::thread::spawn(move || {
+                let Some(hwnd) = dialog::wait_open(qrbox::TITLE) else {
+                    return false;
+                };
+                // SAFETY: drive this process's dialog by messages, with no keyboard input.
+                unsafe {
+                    let send = |id: i32| SendMessageW(hwnd, WM_COMMAND, id as usize, 0);
+                    send(1004);
+                    let start = Instant::now();
+                    let edit = GetDlgItem(hwnd, 1001);
+                    while start.elapsed() < Duration::from_secs(10) {
+                        if phone && IsWindowVisible(GetDlgItem(hwnd, 1006)) != 0 {
+                            send(1006);
+                            let shown = IsWindowVisible(GetDlgItem(hwnd, 1005)) != 0
+                                && GetWindowTextLengthW(edit) == 0;
+                            send(IDCANCEL);
+                            return shown;
+                        }
+                        if !phone && GetWindowTextLengthW(edit) > 0 {
+                            send(IDOK);
+                            return true;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    send(IDCANCEL);
+                }
+                false
+            });
+            let setup = qrbox::prompt(window.root)?;
+            assert!(driver.join().unwrap_or(false));
+            assert!(if phone {
+                setup.is_none()
+            } else {
+                setup.is_some_and(|s| s.uri.as_str() == link)
+            });
+        }
+        Ok(())
     }
 
     #[test]

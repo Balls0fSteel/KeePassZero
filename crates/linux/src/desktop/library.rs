@@ -354,7 +354,7 @@ fn group_menu(in_bin: bool) -> gio::Menu {
     sections(&[
         menu(&[
             ("New Entry…", "new"),
-            ("New Entry from a Code Link…", "new-code"),
+            ("QR Code or Setup Link…", "new-code"),
             ("New Group…", "group"),
         ]),
         menu(&[
@@ -424,7 +424,7 @@ fn main_menu(recovery: bool) -> gio::Menu {
     );
     sections(&[
         file,
-        menu(&[("New Entry from a Code Link…", "new-code")]),
+        menu(&[("QR Code or Setup Link…", "new-code")]),
         menu(&[("Undo", "undo"), ("Redo", "redo")]),
         tools,
         database,
@@ -1258,8 +1258,8 @@ impl Library {
             new.set_margin_top(8);
             page.append(&new);
         }
-        if !searching && self.place() == Place::Codes && !self.recovery {
-            let new = action_button("New Entry from a Code Link…", "win.new-code");
+        if !searching && matches!(self.place(), Place::Codes | Place::Passkeys) && !self.recovery {
+            let new = action_button("QR Code or Setup Link…", "win.new-code");
             new.set_halign(gtk::Align::Center);
             new.set_margin_top(8);
             page.append(&new);

@@ -401,6 +401,21 @@ flag. Administrator-configured dumps and debuggers remain outside that policy.
   Swift's copy cannot be wiped (see Memory).
 - The app declares the scheme and never makes itself the default handler.
 
+## Desktop QR screenshots
+
+The desktop apps read an image only on request, from a chosen file or the clipboard.
+They limit file input to 32 MiB, pasted data to 96 MiB and images to 24 million pixels
+and 8192 per side. Decoding runs locally. No QR opens a URL. An authenticator link must
+pass D32 before it can enter the normal setup flow. Bare keys are accepted only in the
+text field. A screenshot or clipboard history outside the app can still contain the seed.
+
+A browser's nearby-device QR is a temporary request, with no private key. The scanner
+recognizes the same numeric `FIDO:/` form as the phone (D33). After a warning it can
+redraw just that code, until closed, locked or 90 seconds have passed. Only the phone
+and the browser run the exchange. Nobody should scan a request they did not start.
+The app saves neither image nor request. Decoder and system image buffers are not
+reliably wiped.
+
 ## Browser support (D16)
 
 - Off by default. Turning it on installs the native-messaging manifest, which in a sandbox

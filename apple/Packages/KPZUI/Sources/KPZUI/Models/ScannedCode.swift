@@ -1,4 +1,4 @@
-// What a QR code read by the phone's scanner is for.
+// What a QR code from the phone's scanner or a desktop screenshot is for.
 
 import Foundation
 

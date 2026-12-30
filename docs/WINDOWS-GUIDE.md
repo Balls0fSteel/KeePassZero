@@ -130,7 +130,15 @@ copy, show, open or save it.
   history and cloud sync, but other clipboard tools may still capture it.
 - An entry with a one-time code shows the code and the seconds left. An entry with a passkey
   says so; to sign in with it, use the Mac, iPhone or Android app.
-- **One-time code and passkey…**, in the entry's menu, adds a one-time code. Paste the setup link or type the key the website shows
+- In the main menu choose **Read QR code…**, then **Choose QR image…** or **Paste screenshot**.
+  Windows+Shift+S copies a selection. Include one QR code and its white border. For an
+  authenticator setup, confirm with **OK** and choose where the code goes. Delete setup
+  screenshots and clear any clipboard history when you finish. They contain the setup key.
+- A passkey QR connects a nearby phone while the browser is waiting. It contains no passkey
+  to import. Only for a request you started on this computer, choose **Show QR code for phone**.
+  With Bluetooth on, scan with KeePassZero on your phone. The picture closes after 90 seconds.
+  If the browser stopped waiting, start again there. Never scan a code someone sent you.
+- **One-time code, passkey or QR image…**, in the entry's menu, adds a one-time code. Paste the setup link or type the key the website shows
   (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
   For an entry that has a code or a passkey, it first asks whether to replace or remove it. Before
   you remove one, make sure that you can still sign in to the website.

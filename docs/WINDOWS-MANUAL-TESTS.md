@@ -400,10 +400,13 @@ the result. Leave real databases out of the test folder.
   Check long names and that warnings and action buttons remain visible.
 - [ ] Make the window as small as it goes, unlocked, editing and locked: every button
   and box is visible and readable. Repeat at 150 percent scaling.
-- [ ] With **One-time code and passkey…** paste a synthetic `otpauth://totp/` link into an entry, then into a
+- [ ] **Read QR code…** Choose a PNG, then paste from Windows+Shift+S. Confirm a synthetic
+  authenticator code. Check that a browser QR shows only on request, disappears on lock,
+  and works with a nearby phone while the browser is waiting. The image never changes the database.
+- [ ] With **One-time code, passkey or QR image…** paste a synthetic `otpauth://totp/` link into an entry, then into a
   new entry. The code matches another authenticator, counts down for each entry you select and
   is copied with Ctrl+T.
-- [ ] **One-time code and passkey…** on an entry with both: remove the code, then the passkey. Each asks
+- [ ] **One-time code, passkey or QR image…** on an entry with both: remove the code, then the passkey. Each asks
   first, the other one stays, and the history still shows the earlier version.
 - [ ] On a Polish or German keyboard type AltGr characters in every box: they appear and
   nothing locks, saves or closes.

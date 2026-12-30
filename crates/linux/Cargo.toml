@@ -14,7 +14,7 @@ required-features = ["linux-ui"]
 
 [features]
 session = ["dep:kpz-ffi", "dep:kpz-store", "dep:serde_json", "dep:zeroize"]
-linux-ui = ["session", "dep:gtk4", "dep:kpz-browser", "dep:serde_json"]
+linux-ui = ["session", "kpz-ffi/desktop-qr", "dep:gtk4", "dep:kpz-browser", "dep:serde_json"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.10.3", features = ["v4_10"], optional = true }
@@ -25,6 +25,8 @@ kpz-store = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Synthetic clipboard screenshots in the GTK tests.
+qrcode = { version = "0.15", default-features = false }
 # An independent client of the browser protocol
 base64.workspace = true
 crypto_box.workspace = true

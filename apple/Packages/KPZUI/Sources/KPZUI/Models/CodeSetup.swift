@@ -166,7 +166,8 @@ public final class CodeSetupModel {
             failed = true
             return false
         }
-        app.endCodeSetup()
+        // A screenshot has its own request. Leave a separate setup link alone.
+        if app.codeSetup?.id == request.id { app.endCodeSetup() }
         return true
     }
 

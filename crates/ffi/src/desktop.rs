@@ -13,6 +13,8 @@ pub mod keys;
 pub mod looks;
 pub mod otpsetup;
 pub mod passgen;
+#[cfg(feature = "desktop-qr")]
+pub mod qr;
 pub mod redo;
 pub mod sync;
 pub mod transfer;

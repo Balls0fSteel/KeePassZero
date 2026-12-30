@@ -36,6 +36,38 @@ impl Drop for Open {
     }
 }
 
+/// Only read the image formats on an explicit paste. Never empty the
+/// clipboard or hold it open while decoding an untrusted screenshot.
+pub fn screenshot(owner: HWND) -> Result<(Zeroizing<Vec<u8>>, bool), &'static str> {
+    use kpz_ffi::desktop::qr;
+    let _guard = Open::acquire(owner).ok_or(qr::CLIPBOARD)?;
+    // SAFETY: PNG and CF_DIB (8) both use HGLOBAL. Copy just the reported
+    // allocation while it is locked, before releasing the clipboard.
+    unsafe {
+        let png = RegisterClipboardFormatW(w!("PNG"));
+        for format in [png, 8] {
+            if format == 0 || IsClipboardFormatAvailable(format) == 0 {
+                continue;
+            }
+            let handle = GetClipboardData(format);
+            if handle.is_null() {
+                continue;
+            }
+            let len = GlobalSize(handle);
+            if len > qr::MAX_BYTES {
+                return Err(qr::LARGE);
+            }
+            let data = GlobalLock(handle).cast::<u8>();
+            if !data.is_null() {
+                let bytes = Zeroizing::new(std::slice::from_raw_parts(data, len).to_vec());
+                GlobalUnlock(handle);
+                return Ok((bytes, format == 8));
+            }
+        }
+    }
+    Err(qr::CLIPBOARD)
+}
+
 fn publish(format: u32, words: &[u16]) -> bool {
     // SAFETY: we allocate exactly the source size and retain ownership until
     // SetClipboardData succeeds. On failure erase the block before freeing.
@@ -177,6 +209,22 @@ pub mod tests {
     pub fn turn() -> std::sync::MutexGuard<'static, ()> {
         static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
         TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A synthetic PNG in the same registered format as a screenshot tool.
+    pub fn put_picture(window: HWND, bytes: &[u8]) -> bool {
+        let Some(_guard) = Open::acquire(window) else {
+            return false;
+        };
+        let words: Vec<_> = bytes
+            .chunks(2)
+            .map(|p| u16::from_le_bytes([p[0], p.get(1).copied().unwrap_or(0)]))
+            .collect();
+        // SAFETY: the calling test owns the open clipboard.
+        unsafe {
+            let png = RegisterClipboardFormatW(w!("PNG"));
+            png != 0 && EmptyClipboard() != 0 && publish(png, &words)
+        }
     }
 
     /// Make the last copy of this thread as old as its time limit.

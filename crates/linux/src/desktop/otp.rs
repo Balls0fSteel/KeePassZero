@@ -1,7 +1,7 @@
 //! Set up, change or remove the one-time code of an entry.
 use super::*;
 use crate::saving::Change;
-use kpz_ffi::desktop::otpsetup;
+use kpz_ffi::desktop::{otpsetup, qr};
 use kpz_ffi::{
     EntryEdit, OneTimeCodeSettings, OtpCode, SecretString, one_time_code_preview, read_one_time_code,
 };
@@ -45,7 +45,140 @@ fn digits(code: Option<OtpCode>) -> Zeroizing<String> {
     }
 }
 
+/// Ask for image bytes only, on a button press. Do not follow a copied
+/// file name or fetch a URL. Drop a partial read if the dialog goes away.
+async fn screenshot(
+    clipboard: gdk::Clipboard,
+    win: glib::WeakRef<gtk::Window>,
+) -> Result<Zeroizing<Vec<u8>>, &'static str> {
+    let (stream, _) = clipboard
+        .read_future(&["image/png", "image/jpeg", "image/bmp"], glib::Priority::DEFAULT)
+        .await
+        .map_err(|_| qr::CLIPBOARD)?;
+    let mut buffer = Zeroizing::new(Vec::new());
+    while win.upgrade().is_some_and(|w| w.is_visible()) {
+        let bytes = stream
+            .read_bytes_future(65536, glib::Priority::DEFAULT)
+            .await
+            .map_err(|_| qr::CLIPBOARD)?;
+        if bytes.is_empty() {
+            return Ok(buffer);
+        }
+        if buffer.len() + bytes.len() > qr::MAX_BYTES {
+            return Err(qr::LARGE);
+        }
+        buffer.extend_from_slice(&bytes);
+    }
+    Err(qr::CLIPBOARD)
+}
+
+fn phone(ui: &Rc<Desktop>, code: qr::PhoneCode) {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    pad(&page, 20);
+    let note = message("body");
+    note.set_text(qr::PHONE);
+    page.append(&note);
+    let show = gtk::Button::with_label("Show QR Code for Phone");
+    page.append(&show);
+    let picture = gtk::DrawingArea::new();
+    picture.set_content_height(300);
+    picture.set_visible(false);
+    picture.set_draw_func(move |_, context, width, height| {
+        let side = code.side() as i32;
+        let size = width.min(height) / (side + 8);
+        let x = (width - size * side) / 2;
+        let y = (height - size * side) / 2;
+        context.set_source_rgb(1., 1., 1.);
+        let _ = context.paint();
+        context.set_source_rgb(0., 0., 0.);
+        for (row, cells) in code.rows().enumerate() {
+            for (col, &dark) in cells.iter().enumerate() {
+                if dark != 0 {
+                    context.rectangle(
+                        (x + col as i32 * size) as f64,
+                        (y + row as i32 * size) as f64,
+                        size as f64,
+                        size as f64,
+                    );
+                }
+            }
+        }
+        let _ = context.fill();
+    });
+    page.append(&picture);
+    let win = ui.dialog("Use a Nearby Phone", (420, 180), &page);
+    show.connect_clicked(move |button| {
+        button.set_visible(false);
+        note.set_text(qr::SCAN);
+        picture.set_visible(true);
+    });
+    let weak = win.downgrade();
+    glib::timeout_add_local_once(Duration::from_secs(90), move || {
+        if let Some(win) = weak.upgrade() {
+            win.close();
+        }
+    });
+}
+
+enum Source {
+    File(PathBuf),
+    Clipboard,
+}
+
 impl Setup {
+    fn scan(self: &Rc<Self>, source: Source) {
+        let Some(page) = self.win.child() else { return };
+        page.set_sensitive(false);
+        self.save.set_sensitive(false);
+        self.note.set_text("Reading QR code…");
+        let weak = Rc::downgrade(self);
+        let win = self.win.downgrade();
+        let clipboard = self.win.clipboard();
+        glib::spawn_future_local(async move {
+            let job = match source {
+                Source::File(path) => gio::spawn_blocking(move || qr::file(&path)),
+                Source::Clipboard => {
+                    let bytes = screenshot(clipboard, win).await;
+                    gio::spawn_blocking(move || bytes.and_then(|b| qr::image(&b, false)))
+                }
+            };
+            let result = job.await.unwrap_or(Err("Could not read the image."));
+            let Some(state) = weak.upgrade().filter(|s| s.win.is_visible()) else {
+                return;
+            };
+            let Some(ui) = state.ui.upgrade() else { return };
+            if let Some(page) = state.win.child() {
+                page.set_sensitive(true);
+            }
+            state.read();
+            match result {
+                Ok(qr::Code::Setup(setup)) => {
+                    if let Some(text) = passgen::inner(&state.paste) {
+                        text.set_visibility(false);
+                    }
+                    state.paste.set_text(setup.uri.as_str());
+                }
+                Ok(qr::Code::Phone(code)) => phone(&ui, code),
+                Err(message) => state.note.set_text(message),
+            }
+        });
+    }
+
+    fn choose(self: &Rc<Self>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let weak = Rc::downgrade(self);
+        ui.pick(
+            "Choose a QR image (PNG, JPEG or BMP)",
+            None,
+            None,
+            move |_, path| {
+                if let Some(state) = weak.upgrade() {
+                    state.scan(Source::File(path));
+                }
+            },
+        );
+    }
+
     fn tick(&self) {
         let now = glib::real_time() / 1_000_000;
         if let Some(text) = &self.current
@@ -200,9 +333,15 @@ impl Desktop {
         let hint = message("caption");
         hint.set_max_width_chars(52);
         hint.set_text(
-            "Paste the setup link (otpauth://) or the setup key that the website shows beside the QR code.",
+            "Enter a setup link or key, or use a screenshot of a passkey request or authenticator QR code.",
         );
         part.append(&hint);
+        let images = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let choose = gtk::Button::with_label("Choose QR Image…");
+        let clipboard = gtk::Button::with_label("Paste Screenshot");
+        images.append(&choose);
+        images.append(&clipboard);
+        part.append(&images);
         form.append(&part);
         let preview = code("New code, to compare before you save");
         let note = message("dim-label");
@@ -214,11 +353,11 @@ impl Desktop {
             remover = Some(remove);
         }
         let title = if new {
-            "New Entry from a Code Link"
+            "QR Code or Setup Link"
         } else {
             "One-Time Code"
         };
-        let win = self.dialog(title, (480, 440), &page);
+        let win = self.dialog(title, (480, 490), &page);
         let save = self.decide(
             &win,
             match (new, has_otp) {
@@ -248,6 +387,10 @@ impl Desktop {
                 }
             }
         };
+        let act = on(Setup::choose);
+        choose.connect_clicked(move |_| act());
+        let act = on(|s| s.scan(Source::Clipboard));
+        clipboard.connect_clicked(move |_| act());
         let act = on(|s| s.read());
         state.paste.connect_changed(move |_| act());
         let act = on(|s| s.store());
@@ -278,6 +421,29 @@ pub(super) mod tests {
 
     const KEY: &str = "JBSW Y3DP EHPK 3PXP";
     const LINK: &str = "otpauth://totp/Example:demo?secret=GEZDGNBVGY3TQOJQ&issuer=Example&digits=8";
+
+    fn copy_qr(win: &gtk::Window, text: &str) -> Result<(), &'static str> {
+        let code = qrcode::QrCode::new(text).map_err(|_| "test QR")?;
+        let size = (code.width() + 8) * 6;
+        let mut pixels = Vec::new();
+        for y in 0..size {
+            for x in 0..size {
+                let dark = (24..size - 24).contains(&x)
+                    && (24..size - 24).contains(&y)
+                    && code[(x / 6 - 4, y / 6 - 4)] == qrcode::Color::Dark;
+                pixels.extend_from_slice(&[if dark { 0u8 } else { 255 }; 3]);
+            }
+        }
+        let texture = gdk::MemoryTexture::new(
+            size as i32,
+            size as i32,
+            gdk::MemoryFormat::R8g8b8,
+            &glib::Bytes::from_owned(pixels),
+            size * 3,
+        );
+        win.clipboard().set_texture(&texture);
+        press(win, "Paste Screenshot")
+    }
 
     pub(in crate::desktop) fn exercise(app: &gtk::Application) -> Result<(), &'static str> {
         let (_s, ui) = session(app)?;
@@ -321,7 +487,8 @@ pub(super) mod tests {
 
         ui.act("otp");
         let win = top(&ui)?;
-        paste(&win, LINK)?;
+        copy_qr(&win, LINK)?;
+        until(|| has(&win, "For Example"));
         assert!(has(&win, "For Example"));
         press(&win, "Replace…")?;
         answer(&win, "Replace")?;
@@ -340,7 +507,13 @@ pub(super) mod tests {
         let entry = paste(&win, KEY)?;
         let state =
             find::<gtk::Label>(win.upcast_ref(), &|l| l.text().contains("s left)")).ok_or("no code")?;
+        copy_qr(&win, &format!("FIDO:/{}", "0123456789".repeat(16)))?;
+        until(|| ui.dialogs.borrow().len() == 2);
+        let phone = top(&ui)?;
+        press(&phone, "Show QR Code for Phone")?;
+        assert!(has(&phone, qr::SCAN) && entry.text() == KEY);
         ui.lock();
+        assert!(!phone.is_visible());
         assert!(entry.text().is_empty() && state.text().is_empty() && !win.is_visible());
         passgen::tests::unlock(&ui)?;
         // A new entry from a link: the link has to name it.

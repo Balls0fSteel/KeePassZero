@@ -246,14 +246,16 @@ attachments and drag and drop remain open.
 
 ## One-time codes and passkeys
 
-**One-time code and passkey…**, in the menu of the entry, opens the code setup, or first a list when the selected entry already has
+**One-time code, passkey or QR image…**, in the menu of the entry, opens the code setup, or first a list when the selected entry already has
 a code or a passkey: replace the code, remove it, or remove the passkey. Removing asks first,
 and the entry's history keeps what was removed. The setup takes the setup link of a website (`otpauth://totp/...`) or its
 Base32 key, typed or pasted, and stores it in the selected entry or in a new entry named
 after the link. It asks before it replaces an entry's earlier code, which stays in the history.
 Counter-based codes and the export links of Google Authenticator are refused in words.
-The window does not scan QR codes: most sites also show the key as text. The details
-pane shows the current code of whichever entry is selected and counts down.
+The main menu's **Read QR code…** opens the same setup directly. Choose a PNG, JPEG or BMP
+or paste a screenshot. Decoding runs off the UI thread. Only an authenticator setup link
+reaches the masked box. A nearby-device request can be shown for a phone, then disappears
+on close, lock or after 90 seconds. The details pane counts down the selected entry's code.
 
 An entry with a passkey says so in the details pane. This app cannot sign in with it;
 the Mac, iPhone and Android apps can. Editing the entry leaves the passkey as it is (tested).

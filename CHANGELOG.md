@@ -2,6 +2,16 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-30_220451_1798664691 Read QR codes from screenshots on desktop
+
+- Mac, Windows and Linux GTK now read a chosen image or a pasted screenshot locally.
+  An authenticator QR goes through the usual setup review before saving.
+- A browser passkey QR connects a nearby phone while the browser waits. KeePassZero
+  can redraw just that request for up to 90 seconds, after confirmation. The Mac also
+  offers AutoFill settings. Reading the request saves nothing.
+- [Implementation and checks](docs/work/done/desktop-qr.md). The Windows ARM build
+  passed cross-checks. The native clipboard test and live phone check remain open.
+
 ## 2026-12-30_120732_1798628852 Clearer Windows icons
 
 - The title bar and taskbar use the same vault icon as Explorer and the tray. Small sizes have a larger

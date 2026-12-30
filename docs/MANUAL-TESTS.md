@@ -49,6 +49,10 @@ Mac: Touch ID, AutoFill, the browser helper, cloud folders, VoiceOver by ear.
 - [ ] **One-time codes.** Narrow the detail pane. Check that the entire code
   stays on one line, the countdown moves below it and Copy still works through
   a rollover. Expand the pane again.
+- [ ] **Entry → Read QR Code…** Choose a synthetic authenticator QR image, then paste a
+  screenshot in the editor. Check the preview and cancel a replacement. For a live browser
+  request you started, show the QR and scan with a nearby phone. Check that locking hides
+  the QR and no passkey or code was added by reading the image.
 - [ ] **Changing codes and passkeys.** In the editor add a code by key and by link. The
   current code matches another authenticator before and after saving. Change it, remove it,
   and undo. Remove a disposable passkey: AutoFill no longer offers it, and the history has it.

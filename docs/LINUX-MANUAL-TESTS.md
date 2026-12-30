@@ -26,6 +26,9 @@ The boxes stay open for a real computer: suspend, several screens, a YubiKey, Or
       Double-click one entry and use **Ctrl+E** on a different entry. Resize
       both editors. Save in reverse order with **Ctrl+S** and the Save button.
       Check that each edit survives and that each password stays masked.
+- [ ] **QR Code or Setup Link…** Choose an image, then paste a screenshot under X11 and Wayland.
+      Compare a synthetic authenticator preview. For your own live browser request,
+      show the QR for a nearby phone. Check that locking closes it without saving anything.
 - [ ] Change username, URL and multiline notes without touching the password.
       Then replace the password. Reopen after every save in KeePassZero and
       an independent KeePass reader. Compare the changed fields, history,
