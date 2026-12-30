@@ -219,8 +219,10 @@ impl Client {
                     Found::Locked => return Some(self.refuse(request)),
                 }
             }
-            if let Some(_inside) = self.gate.as_ref().and_then(|g| g.enter()) {
-                return Some(self.connection.handle(request));
+            if let Some(inside) = self.gate.as_ref().and_then(|g| g.enter()) {
+                // A registration asks the window to take an exclusive snapshot.
+                // Leave just before handing it the one-use, revision-bound edit.
+                return Some(self.connection.handle_with_release(request, || drop(inside)));
             }
             if stopped() {
                 return None;
@@ -270,6 +272,13 @@ impl<F: Fn() + Send + Sync> BrowserHost for Nobody<F> {
     }
 
     fn save_needed(&self) {}
+
+    fn save_passkey(
+        &self,
+        _save: Arc<crate::BrowserPasskeySave>,
+    ) -> Result<Option<Arc<Vault>>, BrowserHostError> {
+        Ok(None)
+    }
 
     fn lock_requested(&self) {}
 

@@ -256,10 +256,12 @@
         #expect(await waitFor { bridge.targetName == nil ? true : nil } == true)
     }
 
-    private func signInRequest(timeout: UInt32 = 120_000) -> BrowserPasskeyRequest {
+    private func passkeyRequest(creating: Bool = false, timeout: UInt32 = 120_000) -> BrowserPasskeyRequest {
         BrowserPasskeyRequest(
+            createFor: creating ? "Personal" : nil,
             origin: "https://login.example.test", rpId: "example.test", association: "Demo browser",
-            accounts: ["Personal", "Work"], verification: .required, timeoutMs: timeout)
+            accounts: creating ? ["New entry in “Browser Passwords”", "Example · Personal"] : ["Personal", "Work"],
+            suggestedIndex: creating ? 1 : nil, verification: .required, timeoutMs: timeout)
     }
 
     @MainActor
@@ -271,26 +273,97 @@
         defer { t.app.settings.browserSupportEnabled = false }
         let client = BrowserClient(process: "Test browser", gate: BrowserGate())
         let session = UUID()
-        let request = signInRequest()
+        let request = passkeyRequest()
         let answer = onThread { bridge.ask(session, .passkey(request), client: client) }
         let prompt = try #require(await waitFor { bridge.prompt(for: session) })
         #expect(prompt.kind == .passkey(request))
-        bridge.signIn(prompt, account: -1, verified: true)
-        bridge.signIn(prompt, account: 2, verified: true)
-        bridge.signIn(prompt, account: 1, verified: false)
+        bridge.approvePasskey(prompt, account: -1, verified: true)
+        bridge.approvePasskey(prompt, account: 2, verified: true)
+        bridge.approvePasskey(prompt, account: 1, verified: false)
         #expect(bridge.prompt(for: session)?.id == prompt.id)
-        bridge.signIn(prompt, account: 1, verified: true)
+        bridge.approvePasskey(prompt, account: 1, verified: true)
         #expect(await answer.value == .passkey(BrowserPasskeyChoice(index: 1, verified: true)))
 
-        let short = signInRequest(timeout: 100)
+        let registration = passkeyRequest(creating: true)
+        let create = onThread { bridge.ask(session, .passkey(registration), client: client) }
+        let confirmation = try #require(await waitFor { bridge.prompt(for: session) })
+        #expect(confirmation.kind == .passkey(registration))
+        bridge.approvePasskey(confirmation, account: 2, verified: true)
+        bridge.approvePasskey(confirmation, account: 0, verified: false)
+        #expect(bridge.prompt(for: session)?.id == confirmation.id)
+        bridge.approvePasskey(confirmation, account: 1, verified: true)
+        #expect(await create.value == .passkey(BrowserPasskeyChoice(index: 1, verified: true)))
+
+        let short = passkeyRequest(timeout: 100)
         let expired = onThread { bridge.ask(session, .passkey(short), client: client) }
-        bridge.signIn(prompt, account: 1, verified: true)
+        bridge.approvePasskey(prompt, account: 1, verified: true)
         #expect(await expired.value == .denied)
         let next = onThread { bridge.ask(session, .passkey(request), client: client) }
         let waiting = try #require(await waitFor { bridge.prompt(for: session) })
         client.gate.close()
-        bridge.signIn(waiting, account: 0, verified: true)
+        bridge.approvePasskey(waiting, account: 0, verified: true)
         #expect(await next.value == .denied)
+    }
+
+    /// Exercise the editor and bridge independently of the encrypted protocol tests in Rust.
+    private final class TestRegistration: BrowserPasskeySaveProtocol {
+        func remainingMs() -> UInt32 { 30_000 }
+        func discardUnwritten(vault: Vault) -> UInt64? { try? vault.undo() }
+        func applyTo(vault: Vault) throws {
+            let group = try vault.info().rootGroupId
+            _ = try vault.apply(
+                .createPasskey(groupId: group, entryId: nil, rpId: "example.test", userName: "Demo",
+                    userHandle: Data([1, 2, 3])), now: Date())
+        }
+    }
+
+    @MainActor
+    @Test func browserRegistrationWaitsForDiskWithAutoSaveOff() async throws {
+        let t = TestApp()
+        let dir = FileManager.default.temporaryDirectory.appending(path: "KPZRegister-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "db.kdbx")
+        try FileManager.default.copyItem(at: fixtureURL(fastFixture), to: file)
+        let backups = BackupStore(root: dir.appending(path: "Backups"))
+        t.app.services.backupStore = { backups }
+        t.app.settings.autoSave = false
+        let bridge = t.app.browser
+        bridge.socketPathOverride = shortSocketPath()
+        t.app.settings.browserSupportEnabled = true
+        defer { t.app.settings.browserSupportEnabled = false }
+        let session = t.app.open(url: file)
+        session.unlockForm.password = fastPassword
+        await session.unlock()
+        defer { session.lock() }
+        let editor = try #require(session.editor)
+        let client = BrowserClient(process: "Test browser", gate: editor.browserGate)
+        let id = session.id
+        func register(_ client: BrowserClient) async -> Vault? {
+            await onThread { bridge.savePasskey(TestRegistration(), sessionID: id, client: client) }.value
+        }
+        let other = BrowserClient(process: "Other", gate: BrowserGate())
+        #expect(await register(other) == nil)
+        #expect(!editor.hasUnsavedChanges)
+        t.app.settings.backupCount = 3
+        t.app.services.backupStore = { nil }
+        #expect(await register(client) == nil)
+        #expect(!editor.hasUnsavedChanges)
+        #expect(try editor.vault.passkeys(rpId: "example.test").isEmpty)
+        t.app.services.backupStore = { backups }
+        #expect(await register(client) === editor.vault)
+        #expect(!editor.hasUnsavedChanges)
+        let reopened = try Vault.open(bytes: Data(contentsOf: file), credentials: .password(fastPassword))
+        let keys = try reopened.passkeys(rpId: "example.test")
+        #expect(keys.count == 1)
+        #expect(try editor.vault.passkeys(rpId: "example.test") == keys)
+        t.files.grantReadOnly(file)
+        #expect(!editor.canSaveBrowserPasskey())
+        #expect(editor.lastFailure == .noWriteAccess)
+        #expect(await register(client) == nil)
+        #expect(try editor.vault.passkeys(rpId: "example.test") == keys)
+        client.drop()
+        #expect(await register(client) == nil)
     }
 
     @MainActor
@@ -301,8 +374,13 @@
         let consent = BrowserPrompt(
             sessionID: sessionID, kind: .consent(.fill, site: "https://example.test", association: "Demo browser"))
         let passkey = BrowserPrompt(
-            sessionID: sessionID, kind: .passkey(signInRequest()), process: "Test browser")
+            sessionID: sessionID, kind: .passkey(passkeyRequest()), process: "Test browser")
+        let registration = BrowserPrompt(
+            sessionID: sessionID, kind: .passkey(passkeyRequest(creating: true)), process: "Test browser")
         for (scheme, suffix) in [(ColorScheme.light, "light"), (.dark, "dark")] {
+            _ = try Snapshot.write(
+                BrowserPromptSheet(bridge: app.browser, prompt: registration), name: "BrowserCreatePasskey-\(suffix)",
+                size: CGSize(width: 420, height: 358), colorScheme: scheme, mode: .hostingView)
             _ = try Snapshot.write(
                 BrowserPromptSheet(bridge: app.browser, prompt: pairing), name: "BrowserPairing-\(suffix)",
                 size: CGSize(width: 420, height: 260), colorScheme: scheme, mode: .hostingView)
@@ -387,7 +465,7 @@
             let c = BrowserClient(process: "B", gate: BrowserGate())
             open.append(onThread { bridge.ask(sessionID, site, client: c) })
             let count = open.count
-            _ = try #require(await waitFor { bridge.prompts.count == count ? true : nil })
+            try #require(await waitFor { bridge.prompts.count == count ? true : nil } == true)
         }
         let extra = BrowserClient(process: "C", gate: BrowserGate())
         let refused = onThread { bridge.ask(sessionID, site, client: extra) }

@@ -114,8 +114,10 @@ pub(crate) struct State {
     has_old_key: bool,
     /// The composite key opens the file on disk, not only bytes that were verified.
     key_in_file: bool,
-    /// The key epoch of the bytes `verify_saved` accepted last.
-    verified_epoch: Option<u64>,
+    /// The revision and key epoch that `verify_saved` accepted last, and the
+    /// ones the host subsequently confirmed replaced the database file.
+    verified: Option<(u64, u64)>,
+    written: Option<(u64, u64)>,
     /// The composite key is known to give the `File` key. Not after a quick unlock that
     /// skipped the KDF: the first save then checks it before it writes anything.
     composite_checked: bool,
@@ -131,12 +133,43 @@ pub(crate) struct State {
     hw: Option<HwState>,
     /// What the user allowed browsers until the lock, which drops it with everything else.
     pub(crate) browser_grants: crate::browser::Grants,
+    /// The one entry awaiting a verified browser registration write. Never
+    /// allow reconciliation to attach the key to a changed login.
+    pub(crate) browser_registration: Option<crate::browser::PendingRegistration>,
 }
 
 impl State {
     /// Bind one browser account choice to this set of entries and credentials.
     pub(crate) fn passkey_revision(&self) -> (u64, u64) {
         (self.revision, self.key_epoch)
+    }
+
+    pub(crate) fn passkey_written(&self) -> bool {
+        self.written == Some(self.passkey_revision())
+    }
+
+    /// A failed live edit can be removed entirely, including the new group.
+    /// Never restore a snapshot across another edit, key change or merge.
+    pub(crate) fn discard_registration(&mut self, before: (u64, u64)) -> Option<u64> {
+        self.browser_registration = None;
+        if self.passkey_revision() != (before.0.saturating_add(1), before.1) {
+            return None;
+        }
+        self.vault = self.history.before_registration()?.clone();
+        self.history.pop_undo()?;
+        self.revision = self.revision.saturating_add(1);
+        Some(self.revision)
+    }
+
+    fn check_registration_target(&self, disk: &kpz_core::Vault) -> Result<(), VaultError> {
+        if let Some(pending) = &self.browser_registration {
+            let before = self
+                .history
+                .before_registration()
+                .ok_or(VaultError::MergeConflict)?;
+            pending.check_merge(before, disk)?;
+        }
+        Ok(())
     }
 
     fn new(vault: kpz_core::Vault, key: &CompositeKey, unlock: UnlockPath) -> Self {
@@ -150,7 +183,8 @@ impl State {
             pending_kdf: None,
             has_old_key: false,
             key_in_file: false,
-            verified_epoch: None,
+            verified: None,
+            written: None,
             composite_checked: true,
             key_epoch: 0,
             revision: 0,
@@ -158,6 +192,7 @@ impl State {
             history: History::default(),
             hw: None,
             browser_grants: Default::default(),
+            browser_registration: None,
         }
     }
 
@@ -379,6 +414,7 @@ impl Vault {
             if reconcile && (s.vault.root().id().is_nil() || s.vault.root().id() != other.vault.root().id()) {
                 return Err(VaultError::MergeConflict);
             }
+            s.check_registration_target(&other.vault)?;
             let before = s.vault.clone();
             let report = match s.vault.merge(&other.vault, now) {
                 Ok(r) => r,
@@ -388,7 +424,11 @@ impl Vault {
                     return Err(e.into());
                 }
             };
-            if report.skipped_ambiguous > 0 {
+            if report.skipped_ambiguous > 0
+                || s.browser_registration
+                    .as_ref()
+                    .is_some_and(|p| !before.same_active_entry(&s.vault, &p.entry))
+            {
                 // Writing the result would drop what was skipped: refuse the whole merge.
                 s.vault = before;
                 return Err(VaultError::MergeConflict);
@@ -451,8 +491,12 @@ impl Vault {
             {
                 return Err(VaultError::MergeConflict);
             }
+            s.check_registration_target(&disk.vault)?;
             let report = disk.vault.merge(&s.vault, now)?;
             if report.skipped_ambiguous != 0
+                || s.browser_registration
+                    .as_ref()
+                    .is_some_and(|p| !s.vault.same_active_entry(&disk.vault, &p.entry))
                 || s.vault.clone().merge(&disk.vault, now)?.skipped_ambiguous != 0
             {
                 return Err(VaultError::MergeConflict);
@@ -1529,7 +1573,7 @@ impl Vault {
             s.file_kdf = Some(opened.key.kdf().clone());
             s.pending_kdf = None;
             s.keys.clear(Slot::Pending);
-            s.verified_epoch = Some(s.key_epoch);
+            s.verified = Some(s.passkey_revision());
             if opened.kdf_ran {
                 s.composite_checked = true;
             }
@@ -1566,7 +1610,11 @@ impl Vault {
     pub fn file_written(&self) -> Result<(), VaultError> {
         self.with_mut(|s| {
             // Changed once more meanwhile: the file has neither the old nor the current key.
-            if s.verified_epoch == Some(s.key_epoch) {
+            s.written = s.verified;
+            if s.passkey_written() {
+                s.browser_registration = None;
+            }
+            if s.verified.is_some_and(|(_, epoch)| epoch == s.key_epoch) {
                 s.keys.clear(Slot::Old);
                 s.has_old_key = false;
                 s.key_in_file = true;

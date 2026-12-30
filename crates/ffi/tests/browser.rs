@@ -17,8 +17,8 @@ use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
 use kpz_ffi::{
     BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError,
-    BrowserPasskeyChoice, BrowserPasskeyRequest, BrowserVerification, Command, Credentials, EntryEdit,
-    MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
+    BrowserPasskeyChoice, BrowserPasskeyRequest, BrowserPasskeySave, BrowserVerification, Command,
+    Credentials, EntryEdit, MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +31,8 @@ const SENTINEL_PASSWORD: &str = "SENTINEL-PW-browser-ffi";
 const UNKNOWN_KEY: &str = "SOME_OTHER_PLUGIN_SETTING";
 
 // ---------------------------------------------------------------- the host (the app's side)
+
+type SavePasskey = Box<dyn FnOnce(Arc<BrowserPasskeySave>) -> Option<Arc<Vault>> + Send>;
 
 #[derive(Default)]
 struct HostState {
@@ -45,6 +47,7 @@ struct HostState {
     passkeys: Vec<BrowserPasskeyRequest>,
     choice: Option<BrowserPasskeyChoice>,
     while_choosing: Option<Box<dyn FnOnce() + Send>>,
+    save_passkey: Option<SavePasskey>,
 }
 
 #[derive(Default)]
@@ -92,6 +95,10 @@ impl BrowserHost for Host {
             f()
         }
         Ok(s.choice.take())
+    }
+    fn save_passkey(&self, save: Arc<BrowserPasskeySave>) -> Result<Option<Arc<Vault>>, BrowserHostError> {
+        let callback = self.0.lock().unwrap().save_passkey.take();
+        Ok(callback.and_then(|run| run(save)))
     }
     fn save_needed(&self) {
         self.0.lock().unwrap().saves += 1;

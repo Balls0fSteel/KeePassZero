@@ -47,7 +47,7 @@
             VStack(alignment: .leading, spacing: 14) {
                 Label(L("A browser wants to pair"), systemImage: "link")
                     .font(.headline)
-                Text(L("Pair only an extension you just connected. You decide which logins it can use and approve each passkey sign-in."))
+                Text(L("Pair only an extension you just connected. You choose which logins it can use and approve each passkey request."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent(L("Key fingerprint")) {
@@ -119,7 +119,7 @@
         }
     }
 
-    /// One assertion, with a new device-owner check for this sign-in only.
+    /// Ask once for this registration or sign-in, with a fresh device-owner check.
     private struct BrowserPasskeyPicker: View {
         let bridge: BrowserBridge
         let prompt: BrowserPrompt
@@ -128,11 +128,18 @@
         @State private var context: (id: UUID, check: LAContext)?
         @State private var failed = false
 
-        private var account: Int { request.accounts.count == 1 ? 0 : selection }
+        private var creating: Bool { request.createFor != nil }
+
+        private var account: Int {
+            if request.accounts.count == 1 { return 0 }
+            if creating && selection < 0 { return Int(request.suggestedIndex ?? 0) }
+            return selection
+        }
 
         var body: some View {
             VStack(alignment: .leading, spacing: 14) {
-                Label(L("Sign In with a Passkey"), systemImage: "person.badge.key")
+                Label(creating ? L("Create a Passkey") : L("Sign In with a Passkey"),
+                    systemImage: "person.badge.key")
                     .font(.headline)
                 Text(verbatim: request.origin)
                     .font(.system(.body, design: .monospaced))
@@ -144,7 +151,26 @@
                 LabeledContent(L("Paired browser")) {
                     Text(verbatim: request.association)
                 }
-                if request.accounts.count == 1, let name = request.accounts.first {
+                if let name = request.createFor {
+                    LabeledContent(L("Account")) {
+                        Text(verbatim: name).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if request.accounts.count > 1 {
+                        Picker(L("Save to"), selection: Binding(get: { account }, set: { selection = $0 })) {
+                            ForEach(request.accounts.indices, id: \.self) { i in
+                                Text(verbatim: request.accounts[i]).tag(i)
+                            }
+                        }
+                        .disabled(context != nil)
+                        if account > 0 {
+                            Text(L("Your password stays in this entry."))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(L("KeePassZero will save a new entry in “Browser Passwords”."))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if request.accounts.count == 1, let name = request.accounts.first {
                     LabeledContent(L("Account")) {
                         Text(verbatim: name).fixedSize(horizontal: false, vertical: true)
                     }
@@ -173,7 +199,7 @@
                         bridge.answer(prompt, allow: false)
                     }
                     .keyboardShortcut(.defaultAction)
-                    Button(L("Sign In")) { signIn() }
+                    Button(creating ? L("Create Passkey") : L("Sign In")) { approve() }
                         .disabled(context != nil || !request.accounts.indices.contains(account))
                 }
             }
@@ -185,7 +211,7 @@
             context = nil
         }
 
-        private func signIn() {
+        private func approve() {
             let selected = account
             guard context == nil, request.accounts.indices.contains(selected) else { return }
             let check = LAContext()
@@ -193,19 +219,21 @@
                 || (request.verification == .preferred
                     && !check.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil))
             {
-                bridge.signIn(prompt, account: selected, verified: false)
+                bridge.approvePasskey(prompt, account: selected, verified: false)
                 return
             }
             let id = UUID()
             context = (id, check)
             failed = false
-            let reason = String(localized: "Use your saved passkey to sign in to \(request.rpId)", bundle: .module)
+            let reason = creating
+                ? String(localized: "Create a passkey for \(request.rpId)", bundle: .module)
+                : String(localized: "Use your saved passkey to sign in to \(request.rpId)", bundle: .module)
             check.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
                 Task { @MainActor in
                     guard context?.id == id else { return }
                     cancel()
                     if success {
-                        bridge.signIn(prompt, account: selected, verified: true)
+                        bridge.approvePasskey(prompt, account: selected, verified: true)
                     } else {
                         failed = true
                     }
@@ -214,22 +242,27 @@
         }
     }
 
-    /// The Browser tab of the Settings window.
+    /// The Browser & Passkeys tab of the Settings window.
     struct BrowserSettings: View {
         @Bindable var settings: AppSettings
         let bridge: BrowserBridge
 
         var body: some View {
             Form {
+                Section(L("Passkeys on this Mac")) {
+                    Text(L("Choose Add passkey in the website’s security settings. Select KeePassZero in AutoFill or use the paired browser extension below. No phone needed."))
+                        .fixedSize(horizontal: false, vertical: true)
+                    AutoFillSettingsButton()
+                }
                 Section {
                     Toggle(L("Allow browser extensions (KeePassXC-Browser)"), isOn: $settings.browserSupportEnabled)
-                        .accessibilityHint(Text(L("A paired extension can ask the unlocked database for logins, codes and passkey sign-ins. You approve each passkey request on this Mac.")))
-                    Text(L("A paired extension can ask the unlocked database for logins, codes and passkey sign-ins. You approve each passkey request on this Mac."))
+                        .accessibilityHint(Text(L("A paired extension can request logins and codes, create passkeys and use them to sign in. You approve each passkey request on this Mac.")))
+                    Text(L("A paired extension can request logins and codes, create passkeys and use them to sign in. You approve each passkey request on this Mac."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint
                     statusLine
-                    Text(L("After pairing, open KeePassXC-Browser settings and choose General → Enable passkeys. Start sign-in on the website, then choose an account in KeePassZero."))
+                    Text(L("In KeePassXC-Browser settings, choose General → Enable passkeys."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }

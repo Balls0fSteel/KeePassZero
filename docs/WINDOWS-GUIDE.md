@@ -305,14 +305,14 @@ edition (portable or Store) has its own Hello setup.
 
 ## Browser support (not in the Store edition)
 
-The KeePassXC-Browser extension can fill and save logins and use passkeys from
-your unlocked database. **Browser support** is off by default. It is available
+The KeePassXC-Browser extension can fill and save logins, create passkeys
+and use them to sign in. **Browser support** is off by default. It is available
 in the portable and installed desktop editions.
 
 1. Portable app only: keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
    installed it.
 2. Turn on Browser support in Menu > **Settings…**.
-3. Choose Menu > **Browser integration…** and then **Install** beside your browser (Google Chrome, Chromium,
+3. Choose Menu > **Browser integration and passkeys…** and then **Install** beside your browser (Google Chrome, Chromium,
    Microsoft Edge, Brave, Vivaldi or Firefox). It replaces KeePassXC's registration for that browser, and asks first if
    KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
    If you move the program to another folder, choose **Repair** there.
@@ -338,9 +338,25 @@ Browsers talk to the unlocked window you used last; a locked window never answer
 
 Each sign-in needs your approval. **Deny** cancels it. When **Enable passkeys fallback**
 is on in the extension, the browser may then offer another method. The same happens
-if there is no matching passkey. Use a passkey already registered with the website.
-The extension cannot create one here. A database with no master password can answer
-only requests that allow sign-in without user verification.
+if there is no matching passkey. A database without a master password
+can answer only requests that allow you to skip user verification.
+
+### Create a passkey on this computer
+
+Use the installed or portable app and a writable KDBX 4 database.
+Pair KeePassXC-Browser and enable passkeys as above. No phone is needed.
+
+1. Sign in to the website. In its security settings, choose **Add passkey**.
+2. Check the website, browser and account in KeePassZero. Under **Save to**,
+   keep the suggested login, pick another login for this site or choose a
+   new entry in **Browser Passwords**. If there are no eligible logins,
+   KeePassZero offers a new entry. Existing passwords and passkeys stay intact.
+3. Enter the database master password when required and choose **Create passkey**.
+   Keep your key file or hardware key available if you use one. Wait for the
+   website to confirm, then try signing in with the saved passkey.
+
+If the browser closes during the save, check the site's passkey list before
+removing a local key. Keep another way to sign in until you have tested it.
 
 ## Hardware keys
 

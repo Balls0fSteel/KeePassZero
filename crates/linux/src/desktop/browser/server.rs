@@ -16,11 +16,11 @@
 //!
 //! Nothing here logs. Passkey account labels stay in the app.
 use super::rules::{self, Found, Gate};
-use gtk4::{gio, prelude::*};
+use gtk4::{gio, glib::IOCondition, prelude::*};
 use kpz_browser::framing;
 use kpz_ffi::{
     BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, BrowserPasskeyChoice,
-    BrowserPasskeyRequest, Vault,
+    BrowserPasskeyRequest, BrowserPasskeySave, Vault,
 };
 use std::fs::{self, File};
 use std::net::Shutdown;
@@ -81,12 +81,29 @@ pub struct Question {
     pub waiting: Weak<()>,
 }
 
+/// One approved registration, bound to the exact vault that showed the prompt.
+/// Dropping the sender refuses it. The receiver needs the verified replacement vault.
+pub struct Registration {
+    pub gate: Arc<Gate>,
+    pub source: Weak<Vault>,
+    pub save: Arc<BrowserPasskeySave>,
+    pub reply: Sender<Arc<Vault>>,
+    waiting: Weak<()>,
+}
+
+impl Registration {
+    pub fn pending(&self) -> bool {
+        self.waiting.strong_count() > 0 && self.save.remaining_ms() > 0
+    }
+}
+
 pub enum Event {
     /// Which database answers? `None`: none is unlocked. Dropped: its window is busy.
     Bind(Sender<Option<Binding>>),
     /// The user clicked the extension while none was unlocked.
     Unlock,
     Question(Question),
+    Register(Registration),
     /// The browser asked to lock this database.
     Lock(Arc<Gate>),
 }
@@ -111,6 +128,22 @@ struct Client {
     writing: Mutex<()>,
     /// Has not heard yet that a database opened or that all are locked.
     untold: AtomicBool,
+}
+
+impl Client {
+    /// Watch for a proxy that exits while the worker is waiting on the UI. Do not
+    /// consume the next frame. Creating a GSocket changes the shared descriptor
+    /// to nonblocking, so restore it before letting the notifier write again.
+    fn watch_disconnect(&self) -> Option<impl Fn() -> bool + '_> {
+        let _writing = lock(&self.writing);
+        let watch = gio::Socket::from_fd(self.stream.try_clone().ok()?.into());
+        self.stream.set_nonblocking(false).ok()?;
+        let watch = watch.ok()?;
+        let gone = IOCondition::ERR | IOCondition::HUP | IOCondition::NVAL;
+        Some(move || {
+            self.dropped.load(Ordering::SeqCst) || SocketExt::condition_check(&watch, gone).intersects(gone)
+        })
+    }
 }
 
 #[derive(Default)]
@@ -376,6 +409,7 @@ fn serve(shared: &Arc<Shared>, client: &Arc<Client>, mut stream: UnixStream, pid
             shared: shared.clone(),
             client: client.clone(),
             gate: gate.clone(),
+            source: Arc::downgrade(&vault),
             pid,
             post: post.clone(),
         });
@@ -412,6 +446,7 @@ struct Host {
     shared: Arc<Shared>,
     client: Arc<Client>,
     gate: Arc<Gate>,
+    source: Weak<Vault>,
     pid: i32,
     post: Post,
 }
@@ -424,6 +459,7 @@ impl Host {
         }
         let before = self.shared.questions.fetch_add(1, Ordering::SeqCst);
         let answer = (before < MAX_QUESTIONS).then(|| {
+            let disconnected = self.client.watch_disconnect()?;
             let limit = match &ask {
                 Ask::Passkey(r) => LIMIT.min(Duration::from_millis(u64::from(r.timeout_ms))),
                 _ => LIMIT,
@@ -438,9 +474,7 @@ impl Host {
                 waiting: Arc::downgrade(&waiting),
             }));
             wait(&answer, limit, || {
-                !self.gate.is_open()
-                    || self.shared.stopped.load(Ordering::SeqCst)
-                    || self.client.dropped.load(Ordering::SeqCst)
+                !self.gate.is_open() || self.shared.stopped.load(Ordering::SeqCst) || disconnected()
             })
         });
         self.shared.questions.fetch_sub(1, Ordering::SeqCst);
@@ -482,6 +516,30 @@ impl BrowserHost for Host {
             Some(Answer::Passkey(choice)) => Some(choice),
             _ => None,
         })
+    }
+
+    fn save_passkey(&self, save: Arc<BrowserPasskeySave>) -> Result<Option<Arc<Vault>>, BrowserHostError> {
+        let Some(disconnected) = self.client.watch_disconnect() else {
+            return Ok(None);
+        };
+        let stopped =
+            || self.shared.stopped.load(Ordering::SeqCst) || disconnected() || save.remaining_ms() == 0;
+        if stopped() || !self.gate.is_open() {
+            return Ok(None);
+        }
+        let (reply, answer) = mpsc::channel();
+        let waiting = Arc::new(());
+        (self.post)(Event::Register(Registration {
+            gate: self.gate.clone(),
+            source: self.source.clone(),
+            save: save.clone(),
+            reply,
+            waiting: Arc::downgrade(&waiting),
+        }));
+        // The save itself pauses and retires this gate. A lock or switch drops the
+        // sender instead of delivering a replacement vault.
+        let limit = Duration::from_millis(u64::from(save.remaining_ms()));
+        Ok(wait(&answer, limit, stopped).filter(|vault| !vault.is_locked()))
     }
 
     /// The window sees the new revision by itself and saves.

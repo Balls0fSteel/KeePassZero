@@ -795,3 +795,24 @@ information needed to set up a separate nearby-device exchange (D33). Using
 the existing browser connection keeps desktop sign-in local to the app and
 the browser, with no new network service, Bluetooth access or phone required.
 KeePassZero does not register new passkeys through the extension.
+
+*The last sentence is superseded by D51.*
+
+## D51 · Create and save passkeys through the desktop browser connection
+
+Mac, installed and portable Windows, and Linux GTK accept `passkeys-register` from the paired extension (D16).
+The Windows Store edition keeps D25. Mac AutoFill remains independent.
+
+- Creation starts in the website's account settings. The website supplies
+  the challenge, relying party and user handle. A QR image cannot supply
+  that request. No phone or additional network service is involved.
+- Use the same origin checks, explicit approval and fresh user verification
+  as D50. Show the website's account separately from the local **Save to**
+  choice. Propose a unique matching login or default to a new entry in
+  **Browser Passwords** (D45). Leave existing passkeys alone.
+- Create a discoverable ES256 credential in a writable KDBX 4 database.
+  Wait for the normal verified save, even with auto-save off. Recheck
+  the saved credential and pairing before returning the public data.
+  [Security and failure handling](SECURITY_DESIGN.md#browser-support-d16-d50)
+  and [implementation checks](work/done/desktop-passkey-registration.md)
+  describe the limits.

@@ -5,7 +5,8 @@
 //!   browser hears "Database not opened" then, and a click on the extension brings the window
 //!   forward. If another process has an unlocked database, it takes over once this one has
 //!   none. Inside a process the unlocked window used last answers.
-//! - **Edits from the browser** change the open vault, not a snapshot. The window notices the
+//! - **Passkey creation** saves a dedicated snapshot before confirming registration.
+//!   Other edits from the browser change the open vault. The window notices the
 //!   new revision, waits until the browser is silent, and saves like any other change
 //!   (`Change::Browser`). Locking saves first. The gate in [`Link`] keeps requests out from
 //!   the moment a save takes its snapshot until the saved vault replaces the open one.
@@ -273,7 +274,16 @@ fn handle(event: Event) {
             if let Some(ui) = owner(&question.gate)
                 .filter(|_| question.gate.is_open() && question.waiting.strong_count() > 0)
             {
-                ui.question(question);
+                if matches!(&question.ask, Ask::Passkey(r) if r.create_for.is_some()) {
+                    ui.ask_registration(question);
+                } else {
+                    ui.question(question);
+                }
+            }
+        }
+        Event::Register(registration) => {
+            if let Some(ui) = owner(&registration.gate) {
+                ui.register_passkey(registration);
             }
         }
         Event::Lock(gate) => {
@@ -384,6 +394,7 @@ impl Desktop {
         let (title, button) = match &ask {
             Ask::Pairing { .. } => ("Connect a Browser", "Pair"),
             Ask::Consent { .. } => ("Browser Request", "Allow Once"),
+            Ask::Passkey(r) if r.create_for.is_some() => ("Create a Passkey", "Create Passkey"),
             Ask::Passkey(_) => ("Sign In with a Passkey", "Sign In"),
         };
         // A change is confirmed every time.
@@ -420,7 +431,12 @@ impl Desktop {
                 page.append(&wrapped(&format!("Connection: {association}"), "dim-label"));
                 None
             }
-            Ask::Passkey(request) => Some(passkey::Fields::new(&page, request, &asked_by)),
+            Ask::Passkey(request) => {
+                let Some(fields) = passkey::Fields::new(&page, request, &asked_by) else {
+                    return;
+                };
+                Some(fields)
+            }
         };
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.set_halign(gtk::Align::End);
@@ -435,8 +451,18 @@ impl Desktop {
             ));
             bar.append(&until);
         }
-        page.append(&bar);
-        let win = self.dialog(title, (440, 200), &page);
+        let win = if fields.is_some() {
+            // Even a long website-provided account name must leave Deny in reach.
+            let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            body.append(&scroll(&page));
+            bar.set_margin_end(20);
+            bar.set_margin_bottom(20);
+            body.append(&bar);
+            self.dialog(title, (480, 500), &body)
+        } else {
+            page.append(&bar);
+            self.dialog(title, (440, 200), &page)
+        };
         // Enter and Space refuse: only a deliberate choice of the other button allows.
         deny.grab_focus();
         // Whatever closes the window drops the sender, and that refuses.
@@ -590,7 +616,7 @@ impl Desktop {
         let text = "Install the KeePassXC-Browser extension in your browser, restart the browser, and choose Connect in the extension.";
         content.append(&wrapped(text, "dim-label"));
         content.append(&wrapped(
-            "In the extension’s General settings, select “Enable passkeys”. Start passkey sign-in on the website, then confirm the account in KeePassZero. No phone needed.",
+            "In the extension’s General settings, select “Enable passkeys”. On the website, choose to create a passkey or sign in with one. In KeePassZero, you can save a passkey with a login for that site or in a new entry. No phone needed.",
             "dim-label",
         ));
         content.append(&wrapped(REMOTE, "dim-label"));

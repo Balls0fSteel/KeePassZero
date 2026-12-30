@@ -440,6 +440,7 @@ impl Window {
                 vault: None,
                 link: browser_ui::Link::new(browser_ui::global()),
                 browser_flush: false,
+                passkey_save: None,
                 retry_sync: None,
                 folders: Vec::new(),
                 tree: Default::default(),

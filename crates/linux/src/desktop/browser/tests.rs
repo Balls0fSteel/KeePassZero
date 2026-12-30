@@ -12,7 +12,7 @@ use std::fs;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 
 type Outcome<T> = std::result::Result<T, &'static str>;
 
@@ -37,7 +37,7 @@ fn mode(path: &Path) -> Outcome<u32> {
 
 /// The extension: its own keys, and a proxy it started.
 struct Client {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     input: ChildStdin,
     output: ChildStdout,
     secret: SecretKey,
@@ -52,8 +52,10 @@ struct Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -71,7 +73,7 @@ impl Client {
         let mut client = Self {
             input: child.stdin.take()?,
             output: child.stdout.take()?,
-            child,
+            child: Arc::new(Mutex::new(child)),
             secret: SecretKey::from([7; 32]),
             identity: SecretKey::from([9; 32]),
             host: None,
@@ -151,6 +153,24 @@ impl Client {
         let key = B64.encode(self.identity.public_key().as_bytes());
         let inner = json!({"url": url, "keys": [{"id": NAME, "key": key}]});
         self.call("get-logins", inner)
+    }
+
+    fn register_passkey(&mut self) -> Option<Value> {
+        let key = B64.encode(self.identity.public_key().as_bytes());
+        self.call(
+            "passkeys-register",
+            json!({
+                "origin": "https://login.example.com", "keys": [{"id": NAME, "key": key}],
+                "publicKey": {
+                    "challenge": "AQIDBA",
+                    "rp": {"name": "Example", "id": "example.com"},
+                    "user": {"name": "Demo", "displayName": "Demo", "id": "AQID"},
+                    "pubKeyCredParams": [{"type":"public-key", "alg":-7}],
+                    "authenticatorSelection": {"residentKey":"required", "userVerification":"required"},
+                    "timeout": 30000
+                }
+            }),
+        )
     }
 }
 
@@ -268,7 +288,7 @@ fn a_connection_outlives_a_lock() -> Outcome<()> {
         Event::Unlock => {
             count.fetch_add(1, Ordering::SeqCst);
         }
-        Event::Question(_) | Event::Lock(_) => {}
+        Event::Question(_) | Event::Register(_) | Event::Lock(_) => {}
     });
     let path = runtime.join("keepasszero/kpz-b.sock");
     let server = Server::start(&path, program.clone(), false, post).map_err(|_| "cannot listen")?;
@@ -365,7 +385,7 @@ fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
         Event::Question(q) => {
             let _ = q.reply.send(Answer::Pair(NAME.into()));
         }
-        Event::Lock(_) | Event::Unlock => {}
+        Event::Register(_) | Event::Lock(_) | Event::Unlock => {}
     });
     let server = Server::start(
         &runtime.join("keepasszero/kpz-b.sock"),
@@ -401,17 +421,23 @@ fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
 fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
     use kpz_ffi::{BrowserPasskeyRequest, BrowserVerification};
     let gate = ui.answering().ok_or("no vault")?.link.gate.clone();
-    let prompt = |verification| {
+    let prompt = |verification, suggested_index: Option<u32>| {
         let (reply, answer) = mpsc::channel();
         let waiting = Arc::new(());
         ui.question(Question {
             gate: gate.clone(),
             asked_by: "Test proxy".into(),
             ask: Ask::Passkey(BrowserPasskeyRequest {
+                create_for: suggested_index.map(|_| "Website account".into()),
+                suggested_index,
                 origin: "https://login.shop.example".into(),
                 rp_id: "shop.example".into(),
                 association: NAME.into(),
-                accounts: vec!["First".into(), "Second".into()],
+                accounts: if suggested_index.is_some() {
+                    vec!["New entry in “Browser Passwords”".into(), "Saved login".into()]
+                } else {
+                    vec!["First".into(), "Second".into()]
+                },
                 verification,
                 timeout_ms: 60_000,
             }),
@@ -431,7 +457,24 @@ fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
             .set_selected(1);
         Ok(())
     };
-    let (waiting, answer) = prompt(BrowserVerification::Required);
+    // Both suggestions can be overridden. An existing login can be chosen even
+    // when the website uses a different name, and a new entry is always possible.
+    for (suggested, chosen) in [(0, 1), (1, 0)] {
+        let (_waiting, answer) = prompt(BrowserVerification::Discouraged, Some(suggested));
+        let win = dialog()?;
+        let target = find::<gtk::DropDown>(win.upcast_ref(), &|_| true).ok_or("no targets")?;
+        assert!(target.selected() == suggested);
+        assert!(find::<gtk::Label>(win.upcast_ref(), &|l| l.text() == "Website account").is_some());
+        target.set_selected(chosen);
+        find::<gtk::Button>(win.upcast_ref(), &|b| {
+            b.label().as_deref() == Some("Create Passkey")
+        })
+        .ok_or("no create button")?
+        .emit_clicked();
+        assert!(matches!(answer.try_recv(), Ok(Answer::Passkey(c)) if c.index == chosen && !c.verified));
+    }
+
+    let (waiting, answer) = prompt(BrowserVerification::Required, None);
     let win = dialog()?;
     for text in [
         "https://login.shop.example",
@@ -462,7 +505,7 @@ fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
     assert!(matches!(answer.try_recv(), Ok(Answer::Passkey(c)) if c.index == 1 && c.verified));
     drop(waiting);
 
-    let (_waiting, answer) = prompt(BrowserVerification::Preferred);
+    let (_waiting, answer) = prompt(BrowserVerification::Preferred, None);
     let win = dialog()?;
     select(&win)?;
     let sign = sign_in(&win)?;
@@ -474,7 +517,7 @@ fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
     sign.emit_clicked();
     assert!(matches!(answer.try_recv(), Ok(Answer::Passkey(c)) if c.index == 1 && !c.verified));
 
-    let (waiting, answer) = prompt(BrowserVerification::Discouraged);
+    let (waiting, answer) = prompt(BrowserVerification::Discouraged, None);
     let win = dialog()?;
     assert!(find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).is_none());
     drop(waiting);
@@ -482,7 +525,7 @@ fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
     assert!(answer.try_recv().is_err());
 
     // Locking or saving while verification runs must invalidate even a correct password.
-    let (_waiting, answer) = prompt(BrowserVerification::Required);
+    let (_waiting, answer) = prompt(BrowserVerification::Required, None);
     let win = dialog()?;
     select(&win)?;
     find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true)
@@ -629,6 +672,163 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
             && !ui.busy.get()
     });
     assert!(read(&s.db)?.vault.browser_associations() == Ok(vec![NAME.to_owned()]));
+
+    // Registration is an explicit choice, and a successful response means the
+    // credential is already in a freshly reopened file, even before the next tick.
+    let register = || -> Call { Box::new(Client::register_passkey) };
+    let keys = || {
+        read(&s.db)?
+            .vault
+            .passkeys("example.com".into())
+            .map_err(|_| "passkeys")
+    };
+    // A read-only file should not prompt for the master password.
+    let mode_before = mode(&s.db)?;
+    fs::set_permissions(&s.db, fs::Permissions::from_mode(0o400)).map_err(io)?;
+    let blocked = std::thread::spawn(move || {
+        let mut client = client;
+        let reply = client.register_passkey();
+        (client, reply)
+    });
+    until(|| blocked.is_finished() || !ui.dialogs.borrow().is_empty());
+    assert!(ui.dialogs.borrow().is_empty());
+    let (client, reply) = blocked.join().map_err(|_| "read-only client")?;
+    fs::set_permissions(&s.db, fs::Permissions::from_mode(mode_before)).map_err(io)?;
+    assert!(reply.is_some_and(|r| r.pointer("/response/errorCode").is_some_and(Value::is_string)));
+    assert!(keys()?.is_empty());
+    let (client, reply) = during(client, register(), &|| {
+        assert!(shows("Create a passkey for https://login.example.com?"));
+        assert!(shows("Passkey for: example.com") && shows("new entry") && shows(NAME) && shows("Demo"));
+        assert!(find::<gtk::DropDown>(dialog()?.upcast_ref(), &|_| true).is_none());
+        assert!(press("Sign In").is_err() && press("Allow Until Locked").is_err());
+        press("Deny")
+    })?;
+    assert!(reply.is_some_and(|r| r.pointer("/response/errorCode").is_some_and(Value::is_string)));
+    assert!(keys()?.is_empty());
+    // The proxy exits while the user is still deciding. Discard its prompt
+    // without waiting for the entire website deadline.
+    let transient = connect()?;
+    let proxy = transient.child.clone();
+    let (_, reply) = during(transient, register(), &|| {
+        proxy
+            .lock()
+            .map_err(|_| "proxy")?
+            .kill()
+            .map_err(|_| "stop proxy")
+    })?;
+    assert!(reply.is_none());
+    until(|| ui.dialogs.borrow().is_empty());
+    assert!(keys()?.is_empty());
+
+    // With a matching login the website account is still shown separately, and
+    // the proposed destination is the existing login. Saving must preserve it.
+    let group = read(&s.db)?.vault.info().map_err(|_| "no root")?.root_group_id;
+    let field = |name: &str, value: &str| kpz_ffi::EntryEdit::SetField {
+        name: name.into(),
+        value: kpz_ffi::SecretString::new(value.into()),
+        protect: None,
+    };
+    ui.change(Change::Fields(
+        Target::New(group.clone()),
+        vec![
+            field("Title", "Test login"),
+            field("URL", "https://login.example.com/"),
+            field("UserName", "Demo"),
+            field("Password", "pencil"),
+        ],
+    ));
+    until(|| !ui.busy.get());
+    let before = read(&s.db)?;
+    let login = before
+        .entries
+        .iter()
+        .find(|e| e.title.as_deref() == Some("Test login"))
+        .ok_or("no login")?
+        .id
+        .clone();
+    let history = before
+        .vault
+        .entry_history(login.clone())
+        .map_err(|_| "no history")?
+        .len();
+    let approve = || {
+        assert!(shows("Save to") && shows("Demo"));
+        let target = find::<gtk::DropDown>(dialog()?.upcast_ref(), &|_| true).ok_or("no targets")?;
+        assert!(target.selected() == 1);
+        press("Create Passkey")?;
+        assert!(shows("A master password is required"));
+        find::<gtk::PasswordEntry>(dialog()?.upcast_ref(), &|_| true)
+            .ok_or("no password")?
+            .set_text("demopass");
+        press("Create Passkey")
+    };
+    // Saving refuses a non-private recovery directory. The refused registration
+    // must not be in the live vault either, or a later ordinary save could leak it.
+    fs::set_permissions(&ui.root, fs::Permissions::from_mode(0o710)).map_err(io)?;
+    let (client, reply) = during(client, register(), &approve)?;
+    fs::set_permissions(&ui.root, fs::Permissions::from_mode(0o700)).map_err(io)?;
+    assert!(reply.is_some_and(|r| r.pointer("/response/errorCode").is_some_and(Value::is_string)));
+    assert!(keys()?.is_empty());
+    assert!(ui.answering().is_some_and(|lib| {
+        lib.reader
+            .vault
+            .passkeys("example.com".into())
+            .is_ok_and(|keys| keys.is_empty())
+    }));
+    // An unrelated entry arrives on disk while the prompt is open. The merge
+    // must keep both that entry and the passkey on the selected login.
+    let (client, reply) = during(client, register(), &|| {
+        let outside = Change::Fields(Target::New(group.clone()), vec![field("Title", "Outside edit")]);
+        s.write(&before, outside)?.commit().map_err(|_| "outside save")?;
+        approve()
+    })?;
+    let reply = reply.ok_or("registration failed")?;
+    assert!(
+        reply.get("success") == Some(&json!("true"))
+            && reply
+                .pointer("/response/response/attestationObject")
+                .is_some_and(Value::is_string)
+    );
+    let registered = keys()?;
+    let [saved] = registered.as_slice() else {
+        return Err("wrong number of passkeys");
+    };
+    assert!(saved.user_name == "Demo" && saved.user_handle == [1, 2, 3]);
+    assert!(saved.entry_id == login);
+    let after = read(&s.db)?;
+    assert!(after.entries.len() == before.entries.len() + 1);
+    assert!(
+        after
+            .entries
+            .iter()
+            .any(|e| e.title.as_deref() == Some("Outside edit"))
+    );
+    assert!(
+        after
+            .vault
+            .reveal(login.clone(), "Password".into())
+            .is_ok_and(|v| v == b"pencil")
+    );
+    assert!(after.vault.entry_history(login).is_ok_and(|h| h.len() > history));
+    let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&saved.credential_id);
+    assert!(
+        reply.pointer("/response/id") == Some(&json!(id))
+            && reply.pointer("/response/rawId") == Some(&json!(id))
+    );
+    let get: Call = Box::new(|c| {
+        let key = B64.encode(c.identity.public_key().as_bytes());
+        let inner = json!({
+            "origin": "https://login.example.com", "keys": [{"id": NAME, "key": key}],
+            "publicKey": {"rpId":"example.com", "challenge":"BAUGBw", "userVerification":"discouraged"}
+        });
+        c.call("passkeys-get", inner)
+    });
+    let (client, reply) = during(client, get, &|| press("Sign In"))?;
+    assert!(reply.is_some_and(|r| {
+        r.pointer("/response/id") == Some(&json!(id))
+            && r.pointer("/response/response/signature")
+                .is_some_and(Value::is_string)
+    }));
 
     // The save replaced the vault, and the same connection goes on with the new one. Denied,
     // and closing the window counts as a refusal too.

@@ -370,6 +370,50 @@ public final class DatabaseEditor {
 
     // MARK: Saving
 
+    #if os(macOS)
+        /// Check before asking for verification and once more in the save queue.
+        /// Show the same access advice as a manual save on a read-only file.
+        func canSaveBrowserPasskey() -> Bool {
+            guard !discarded, !isClosing, !recoveryOnly else { return false }
+            guard let url = try? location() else { return fail(.fileMissing) }
+            switch services.files.writeAccess(url) {
+            case .writable: return true
+            case .lockedFile: return fail(.readOnly)
+            case .readOnlyGrant: return fail(.noWriteAccess)
+            }
+        }
+
+        /// A site can accept the public credential as soon as we reply. Keep
+        /// creation and the write in one queue slot even with auto-save off.
+        func saveBrowserPasskey(
+            _ registration: any BrowserPasskeySaveProtocol,
+            while pending: @escaping @MainActor () -> Bool
+        ) async -> Bool {
+            await serialized { [weak self] in
+                guard let self, pending(), registration.remainingMs() > 0,
+                    self.canSaveBrowserPasskey() else { return false }
+                let wasDirty = self.isDirty
+                do {
+                    try registration.applyTo(vault: self.vault)
+                } catch { return false }
+                self.localEdits += 1
+                self.changed()
+                self.autoSaveTask?.cancel()
+                guard await self.runSave() else {
+                    // Roll back only our own unwritten edit. Other changes
+                    // still belong to the editor's retry and recovery paths.
+                    if let revision = registration.discardUnwritten(vault: self.vault) {
+                        if !wasDirty { self.savedRevision = revision }
+                        self.changed()
+                    }
+                    return false
+                }
+                return !self.discarded && !self.isClosing && !self.isDirty && pending()
+                    && registration.remainingMs() > 0
+            }
+        }
+    #endif
+
     /// Saves now (Command-S, auto-save). True when the file holds every change.
     @discardableResult
     public func save() async -> Bool {

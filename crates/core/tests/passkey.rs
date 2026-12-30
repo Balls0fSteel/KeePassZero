@@ -334,9 +334,13 @@ fn create_in_an_existing_entry_keeps_its_fields_and_refuses_a_second_key() {
         ts(1_800_000_001),
     )
     .unwrap();
+    // Registration is an independent edit, even in the same second.
+    let before = v.entry_snapshot(&e).unwrap();
     let (id, _) = v
-        .create_passkey(PasskeyTarget::Entry(e), RP, USER, HANDLE, ts(1_800_000_002))
+        .create_passkey(PasskeyTarget::Entry(e), RP, USER, HANDLE, ts(1_800_000_001))
         .unwrap();
+    let after = v.entry_snapshot(&id).unwrap();
+    assert!(after.history_count > before.history_count && after.modified > before.modified);
     assert_eq!(id, e);
     let entry = v.entry(&e).unwrap();
     assert_eq!(entry.plain("Title").unwrap(), "Mine");

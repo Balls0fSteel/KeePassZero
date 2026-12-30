@@ -60,7 +60,7 @@ No source code of KeePassXC, keepassxc-browser or keepassxc-proxy was opened. Th
 7. `get-logins` entry fields: we send `login`, `name`, `password`, `uuid`, `expired` ("true" only when set). The description lists no `uuid`, `group`, `stringFields`, `totp`, `skipAutoSubmit`; the extension may expect some (for example `uuid` for `get-totp`).
 8. `set-login` reply (`count: null`, empty `entries`, `error`: ""), `generate-password` reply (we send `password` and also `entries[0].password`), `count` as a string.
 9. `requestID` on `generate-password` is not echoed yet; the description says it identifies error replies.
-10. Still open are `get-database-groups`, `create-new-group`, `request-autotype` and `passkeys-register`. [Desktop passkey sign-in](done/desktop-passkey-sign-in.md) covers `passkeys-get` (D50).
+10. Still open are `get-database-groups`, `create-new-group` and `request-autotype`. Desktop passkeys support [sign-in](done/desktop-passkey-sign-in.md) with `passkeys-get` (D50) and [creation](done/desktop-passkey-registration.md) with `passkeys-register` (D51).
 11. `set-login` with `uuid` set (update) and `downloadFavicon` handling; the app decides.
 12. Framing limit: 1 MiB both ways; browsers allow 64 MiB from the browser, but a request this size is not legitimate.
 

@@ -5,7 +5,8 @@
 use std::time::{Duration, Instant};
 
 use kpz_core::passkey::{
-    Assertion, MAX_CREDENTIAL_ID_LEN, PasskeyInfo, decode_b64, encode_b64url, normalize_rp_id,
+    Assertion, COSE_ALG_ES256, MAX_CREDENTIAL_ID_LEN, MAX_USER_HANDLE_LEN, PasskeyInfo, Registration,
+    decode_b64, encode_b64url, normalize_rp_id,
 };
 use kpz_core::urlmatch::{host_of, registrable_domain, site_of};
 use serde_json::{Map, Value, json};
@@ -23,20 +24,25 @@ pub enum Verification {
 }
 
 /// Only produced from a validated, paired request. No Debug: it includes site data.
-pub struct Request {
+#[derive(Clone)]
+pub struct Ceremony {
     pub origin: String,
     pub rp_id: String,
     pub verification: Verification,
-    allow: Vec<Vec<u8>>,
     client_data: String,
     deadline: Instant,
 }
 
-impl Request {
-    pub(crate) fn parse(inner: &Map<String, Value>) -> Option<Self> {
-        let options = inner.get("publicKey")?.as_object()?;
+impl Ceremony {
+    fn parse(
+        inner: &Map<String, Value>,
+        options: &Map<String, Value>,
+        ceremony: &'static str,
+        rp: Option<&Value>,
+        verification: Option<&Value>,
+    ) -> Option<Self> {
         // This protocol has no way to attest an embedding origin. Do not claim
-        // a top-level sign-in for a reported cross-origin frame.
+        // a top-level operation for a reported cross-origin frame.
         for map in [inner, options] {
             if map.contains_key("topOrigin")
                 || map.get("crossOrigin").is_some_and(|v| v != false)
@@ -52,7 +58,7 @@ impl Request {
             return None;
         }
         let host = host_of(&origin)?;
-        let rp_id = match options.get("rpId") {
+        let rp_id = match rp {
             Some(id) => {
                 let id = id.as_str()?;
                 if id.trim() != id {
@@ -68,26 +74,11 @@ impl Request {
 
         let challenge = encode_b64url(&binary(options.get("challenge")?, MAX_CHALLENGE)?);
         // Keep WebAuthn's prescribed member order for servers using limited
-        // verification. The two interpolated values use restricted ASCII alphabets.
+        // verification. Only the two hard-coded ceremony names below are used.
         let client_data = format!(
-            r#"{{"type":"webauthn.get","challenge":"{challenge}","origin":"{origin}","crossOrigin":false}}"#
+            r#"{{"type":"{ceremony}","challenge":"{challenge}","origin":"{origin}","crossOrigin":false}}"#
         );
-        let mut allow = Vec::new();
-        if let Some(descriptors) = options.get("allowCredentials") {
-            let descriptors = descriptors.as_array()?;
-            if descriptors.len() > MAX_DESCRIPTORS {
-                return None;
-            }
-            for item in descriptors {
-                if item.get("type")?.as_str()? != "public-key" {
-                    return None;
-                }
-                // Refuse the whole request on bad input. Dropping every bad ID
-                // would turn a restricted request into a discoverable one.
-                allow.push(binary(item.get("id")?, MAX_CREDENTIAL_ID_LEN)?);
-            }
-        }
-        let verification = match options.get("userVerification") {
+        let verification = match verification {
             None => Verification::Preferred,
             Some(v) => match v.as_str()? {
                 "required" => Verification::Required,
@@ -107,7 +98,6 @@ impl Request {
             origin,
             rp_id,
             verification,
-            allow,
             client_data,
             deadline: Instant::now() + Duration::from_millis(timeout),
         })
@@ -123,9 +113,51 @@ impl Request {
     pub fn expired(&self) -> bool {
         Instant::now() >= self.deadline
     }
+}
+
+/// Never drop a malformed ID. That could remove a restriction on sign-in or
+/// let us create another credential the website explicitly excluded.
+fn descriptors(values: Option<&Value>) -> Option<Vec<Vec<u8>>> {
+    let Some(values) = values else {
+        return Some(Vec::new());
+    };
+    let values = values.as_array()?;
+    if values.len() > MAX_DESCRIPTORS {
+        return None;
+    }
+    values
+        .iter()
+        .map(|item| {
+            if item.get("type")?.as_str()? != "public-key" {
+                return None;
+            }
+            binary(item.get("id")?, MAX_CREDENTIAL_ID_LEN)
+        })
+        .collect()
+}
+
+pub struct Request {
+    pub ceremony: Ceremony,
+    allow: Vec<Vec<u8>>,
+}
+
+impl Request {
+    pub(crate) fn parse(inner: &Map<String, Value>) -> Option<Self> {
+        let options = inner.get("publicKey")?.as_object()?;
+        Some(Self {
+            ceremony: Ceremony::parse(
+                inner,
+                options,
+                "webauthn.get",
+                options.get("rpId"),
+                options.get("userVerification"),
+            )?,
+            allow: descriptors(options.get("allowCredentials"))?,
+        })
+    }
 
     pub fn accepts(&self, info: &PasskeyInfo) -> bool {
-        info.matches_rp(&self.rp_id)
+        info.matches_rp(&self.ceremony.rp_id)
             && if self.allow.is_empty() {
                 !info.user_handle.is_empty()
             } else {
@@ -134,7 +166,7 @@ impl Request {
     }
 
     pub fn client_data_hash(&self) -> [u8; 32] {
-        Sha256::digest(self.client_data.as_bytes()).into()
+        Sha256::digest(self.ceremony.client_data.as_bytes()).into()
     }
 
     pub(crate) fn response(&self, assertion: &Assertion) -> Value {
@@ -147,10 +179,146 @@ impl Request {
             "authenticatorAttachment": "platform",
             "clientExtensionResults": {},
             "response": {
-                "clientDataJSON": encode_b64url(self.client_data.as_bytes()),
+                "clientDataJSON": encode_b64url(self.ceremony.client_data.as_bytes()),
                 "authenticatorData": encode_b64url(&assertion.authenticator_data),
                 "signature": encode_b64url(&assertion.signature),
                 "userHandle": handle
+            }
+        })
+    }
+}
+
+/// An ES256 registration. The relying party's display name is untrusted;
+/// the actual origin and RP ID identify the site in the approval dialog.
+#[derive(Clone)]
+pub struct Creation {
+    pub ceremony: Ceremony,
+    pub user_name: String,
+    pub user_handle: Vec<u8>,
+    exclude: Vec<Vec<u8>>,
+    cred_props: bool,
+}
+
+/// Only public data from a credential the app has confirmed is saved.
+pub struct Created {
+    pub registration: Registration,
+    pub public_key_der: Vec<u8>,
+}
+
+/// This is both a local label and a new database field. A site cannot
+/// introduce a KeePass field reference, line break or direction override.
+fn account_name(user: &Map<String, Value>) -> Option<String> {
+    let name = user.get("name")?.as_str()?;
+    let display = match user.get("displayName") {
+        Some(value) => value.as_str()?,
+        None => "",
+    };
+    let name = if name.trim().is_empty() { display } else { name };
+    let unsafe_character = |c: char| {
+        c.is_control()
+            || matches!(c,
+            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}' | '\u{fffe}' | '\u{ffff}')
+    };
+    if name.len() > 1024 || name.to_ascii_lowercase().contains("{ref:") || name.chars().any(unsafe_character)
+    {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
+impl Creation {
+    pub(crate) fn parse(inner: &Map<String, Value>) -> Option<Self> {
+        let options = inner.get("publicKey")?.as_object()?;
+        let rp = options.get("rp")?.as_object()?;
+        rp.get("name")?.as_str()?;
+        let user = options.get("user")?.as_object()?;
+        let params = options.get("pubKeyCredParams")?.as_array()?;
+        // WebAuthn §5.1.3: an explicitly empty list defaults to ES256 and RS256.
+        let es256 = |p: &Value| {
+            p.get("type").and_then(Value::as_str) == Some("public-key")
+                && p.get("alg").and_then(Value::as_i64) == Some(COSE_ALG_ES256)
+        };
+        if params.len() > MAX_DESCRIPTORS || (!params.is_empty() && !params.iter().any(es256)) {
+            return None;
+        }
+        let empty = Map::new();
+        let object = |key| match options.get(key) {
+            Some(v) => v.as_object(),
+            None => Some(&empty),
+        };
+        let selection = object("authenticatorSelection")?;
+        // This provider makes discoverable platform credentials. A request
+        // specifically for a roaming authenticator must go back to the browser.
+        if selection
+            .get("authenticatorAttachment")
+            .is_some_and(|v| v != "platform")
+            || selection
+                .get("requireResidentKey")
+                .is_some_and(|v| !v.is_boolean())
+            || selection
+                .get("residentKey")
+                .is_some_and(|v| !matches!(v.as_str(), Some("required" | "preferred" | "discouraged")))
+            || options.contains_key("rpId")
+            || options.contains_key("userVerification")
+        {
+            return None;
+        }
+        let extensions = object("extensions")?;
+        if extensions
+            .get("largeBlob")
+            .and_then(|v| v.get("support"))
+            .is_some_and(|v| v == "required")
+            || extensions
+                .get("enforceCredentialProtectionPolicy")
+                .is_some_and(|v| v != false)
+            || extensions.contains_key("appidExclude")
+        {
+            return None;
+        }
+        Some(Self {
+            ceremony: Ceremony::parse(
+                inner,
+                options,
+                "webauthn.create",
+                rp.get("id"),
+                selection.get("userVerification"),
+            )?,
+            user_name: account_name(user)?,
+            user_handle: binary(user.get("id")?, MAX_USER_HANDLE_LEN)?,
+            exclude: descriptors(options.get("excludeCredentials"))?,
+            cred_props: extensions.get("credProps").is_some_and(|v| v == true),
+        })
+    }
+
+    pub fn excludes(&self, info: &PasskeyInfo) -> bool {
+        info.matches_rp(&self.ceremony.rp_id) && self.exclude.contains(&info.credential_id)
+    }
+
+    pub fn has_exclusions(&self) -> bool {
+        !self.exclude.is_empty()
+    }
+
+    pub(crate) fn response(&self, created: &Created) -> Value {
+        let reg = &created.registration;
+        let id = encode_b64url(&reg.credential_id);
+        let extensions = if self.cred_props {
+            json!({"credProps":{"rk":true}})
+        } else {
+            json!({})
+        };
+        json!({
+            "type": "public-key",
+            "id": id, "rawId": id,
+            "authenticatorAttachment": "platform",
+            "clientExtensionResults": extensions,
+            "response": {
+                "clientDataJSON": encode_b64url(self.ceremony.client_data.as_bytes()),
+                "attestationObject": encode_b64url(&reg.attestation_object),
+                "authenticatorData": encode_b64url(&reg.authenticator_data),
+                "transports": ["internal"],
+                "publicKeyAlgorithm": COSE_ALG_ES256,
+                "publicKey": encode_b64url(&created.public_key_der)
             }
         })
     }
@@ -198,6 +366,71 @@ mod tests {
         Request::parse(json!({"origin":origin, "publicKey":options}).as_object()?)
     }
 
+    fn create(overrides: Value) -> Option<Creation> {
+        let mut options = json!({
+            "challenge":[255, 238], "rp":{"name":"Example"},
+            "user":{"id":[0,1,2],"name":"","displayName":"Demo"}, "pubKeyCredParams":[]
+        });
+        options.as_object_mut()?.extend(overrides.as_object()?.clone());
+        Creation::parse(json!({"origin":"https://login.example.com", "publicKey":options}).as_object()?)
+    }
+
+    #[test]
+    fn creation_defaults_to_the_origin_host_and_supports_the_default_algorithms() {
+        let request = create(json!({})).unwrap();
+        assert!(request.user_name == "Demo" && request.user_handle == [0, 1, 2]);
+        assert!(!request.has_exclusions());
+        assert!(request.ceremony.rp_id == "login.example.com");
+        assert!(request.ceremony.verification == Verification::Preferred);
+        assert!(
+            request.ceremony.client_data
+                == r#"{"type":"webauthn.create","challenge":"_-4","origin":"https://login.example.com","crossOrigin":false}"#
+        );
+
+        let request = create(json!({
+            "rp":{"name":"Untrusted label","id":"example.com"},
+            "user":{"name":"Demo","id":vec![255; MAX_USER_HANDLE_LEN]},
+            "pubKeyCredParams":[{"type":"public-key","alg":-257},{"type":"public-key","alg":-7}],
+            "authenticatorSelection":{"authenticatorAttachment":"platform","residentKey":"required","userVerification":"required"},
+            "excludeCredentials":[{"type":"public-key","id":[1,2,3]}],
+            "extensions":{"credProps":true,"largeBlob":{"support":"preferred"}}
+        })).unwrap();
+        assert!(request.ceremony.rp_id == "example.com" && request.has_exclusions() && request.cred_props);
+        assert!(request.ceremony.verification == Verification::Required);
+    }
+
+    #[test]
+    fn creation_refuses_unsafe_or_unsupported_options() {
+        for field in [
+            json!({"rp":{"name":"Example","id":"com"}}),
+            json!({"rp":{"name":"Example","id":"other.test"}}),
+            json!({"rpId":"example.com"}),
+            json!({"challenge":[]}),
+            json!({"clientDataHash":"AA"}),
+            json!({"crossOrigin":true}),
+            json!({"user":{"name":"Demo","id":""}}),
+            json!({"user":{"name":"Demo","id":vec![1; MAX_USER_HANDLE_LEN+1]}}),
+            json!({"user":{"name":"Demo\nApprove","id":"AQID"}}),
+            json!({"user":{"name":"","displayName":"\u{202e}Demo","id":"AQID"}}),
+            json!({"user":{"name":"{ReF:P@T:Other}","id":"AQID"}}),
+            json!({"pubKeyCredParams":[{"type":"public-key","alg":-257}]}),
+            json!({"pubKeyCredParams":[{"type":"other","alg":-7}]}),
+            json!({"pubKeyCredParams":null}),
+            json!({"userVerification":"discouraged"}),
+            json!({"authenticatorSelection":{"userVerification":"invalid"}}),
+            json!({"authenticatorSelection":{"authenticatorAttachment":"cross-platform"}}),
+            json!({"authenticatorSelection":{"residentKey":"invalid"}}),
+            json!({"extensions":{"largeBlob":{"support":"required"}}}),
+            json!({"extensions":{"enforceCredentialProtectionPolicy":true}}),
+            json!({"extensions":{"appidExclude":"https://login.example.com"}}),
+            json!({"excludeCredentials":[{"type":"public-key","id":"AA"},{"type":"public-key","id":""}]}),
+            json!({"excludeCredentials":[{"type":"public-key","id":[256]}]}),
+            json!({"excludeCredentials":null}),
+        ] {
+            assert!(create(field).is_none());
+        }
+    }
+
     #[test]
     fn parent_domains_stop_at_private_and_public_suffixes() {
         for (origin, rp, allowed) in [
@@ -230,6 +463,7 @@ mod tests {
         let origin = "https://login.example.com";
         for challenge in [json!("/+4="), json!("_-4"), json!([255, 238])] {
             let q = parse(origin, json!({"challenge":challenge, "timeout":500000})).unwrap();
+            let q = q.ceremony;
             assert!(q.rp_id == "login.example.com");
             assert!(
                 q.client_data

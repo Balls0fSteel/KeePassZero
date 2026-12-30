@@ -22,7 +22,7 @@ public struct SettingsView: View {
     }
 
     #if os(macOS)
-        /// With the Browser tab (M8): `browser` is the app's browser support.
+        /// With the Browser & Passkeys tab (M8): `browser` is the app's browser support.
         public init(settings: AppSettings, browser: BrowserBridge, support: SupportModel? = nil, recents: [RecentDatabase] = []) {
             self.settings = settings
             self.recents = recents
@@ -64,7 +64,7 @@ public struct SettingsView: View {
             }
             #if os(macOS)
                 if let browser {
-                    Tab(L("Browser"), systemImage: "globe") {
+                    Tab(L("Browser & Passkeys"), systemImage: "globe") {
                         BrowserSettings(settings: settings, bridge: browser)
                     }
                 }

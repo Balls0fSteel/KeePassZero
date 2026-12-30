@@ -1,4 +1,4 @@
-//! A single website sign-in. Only an account index and the result of fresh,
+//! A single website sign-in or registration. Only an account index and the result of fresh,
 //! local verification can leave the question dialog.
 use super::{ALLOW, Answer, Question, Template, show, wide};
 use crate::{
@@ -20,6 +20,7 @@ use windows_sys::Win32::{
 };
 
 pub(super) const TITLE: &str = "Sign in with a passkey";
+pub(super) const CREATE: &str = "Create passkey";
 pub(super) const ACCOUNT: u16 = 2010;
 const LABEL: u16 = 2011;
 pub(super) const PASSWORD: u16 = 2012;
@@ -33,8 +34,25 @@ pub(super) fn choose(
     key_file: Option<&Path>,
     abort: &dyn Fn() -> bool,
 ) -> Option<BrowserPasskeyChoice> {
+    if request.accounts.is_empty() {
+        return None;
+    }
+    let (title, question, account) = if let Some(name) = &request.create_for {
+        let destination = if request.accounts.len() == 1 {
+            "KeePassZero will save a new entry in “Browser Passwords”."
+        } else {
+            "Save to"
+        };
+        (
+            CREATE,
+            "Create a passkey for",
+            format!("Account: {name}\n\n{destination}"),
+        )
+    } else {
+        (TITLE, "Sign in to", "Choose an account".to_owned())
+    };
     let text = format!(
-        "Sign in to {}?\nPasskey for: {}\n\nAsked by: {asked_by}\nConnection: {}\n\nChoose an account",
+        "{question} {}?\nPasskey for: {}\n\nAsked by: {asked_by}\nConnection: {}\n\n{account}",
         request.origin, request.rp_id, request.association,
     );
     let prompt = Prompt {
@@ -43,8 +61,8 @@ pub(super) fn choose(
         key_file,
         job: Cell::new(None),
     };
-    match show(owner, TITLE, &text, Question::Passkey(prompt), abort) {
-        Answer::SignIn(choice) => Some(choice),
+    match show(owner, title, &text, Question::Passkey(prompt), abort) {
+        Answer::Passkey(choice) => Some(choice),
         _ => None,
     }
 }
@@ -62,12 +80,28 @@ fn child(hwnd: HWND, id: u16) -> Control {
 }
 
 impl Prompt<'_> {
+    fn picker(&self) -> bool {
+        self.request.create_for.is_none() || self.request.accounts.len() > 1
+    }
+
+    pub(super) fn action(&self) -> &'static str {
+        if self.request.create_for.is_some() {
+            CREATE
+        } else {
+            "Sign in"
+        }
+    }
+
     pub(super) fn fields(&self, t: &mut Template) -> u16 {
-        let style = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
-        t.item(0x0085, style, ACCOUNT, [0; 4], "");
+        let mut count = 1;
+        if self.picker() {
+            let style = WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32;
+            t.item(0x0085, style, ACCOUNT, [0; 4], "");
+            count += 1;
+        }
         t.item(0x0082, 0, STATUS, [0; 4], "");
         let hint = match self.request.verification {
-            BrowserVerification::Discouraged => return 2,
+            BrowserVerification::Discouraged => return count,
             BrowserVerification::Required => "Master password required to verify it’s you",
             BrowserVerification::Preferred => "Master password (leave blank to skip verification)",
         };
@@ -79,26 +113,33 @@ impl Prompt<'_> {
             [0; 4],
             "",
         );
-        4
+        count + 2
     }
 
     pub(super) fn arrange(&self, hwnd: HWND, mut y: i32, width: i32) -> Option<i32> {
-        let account = child(hwnd, ACCOUNT);
-        for (i, label) in self.request.accounts.iter().enumerate() {
-            // A missing item would shift all later account indices. Fail closed.
-            if account.message(CB_ADDSTRING, 0, wide(label).as_ptr() as isize) != i as isize {
-                return None;
-            }
-        }
-        if self.request.accounts.len() == 1 {
-            account.pick(0);
-        }
         let x = px(MARGIN);
-        // SAFETY: all controls are children of this dialog. The combo box height
-        // includes the expanded list, and only its closed face takes up space.
-        unsafe {
-            MoveWindow(account.0, x, y, width, px(220), 0);
+        if self.picker() {
+            let account = child(hwnd, ACCOUNT);
+            for (i, label) in self.request.accounts.iter().enumerate() {
+                // A missing item would shift all later account indices. Fail closed.
+                if account.message(CB_ADDSTRING, 0, wide(label).as_ptr() as isize) != i as isize {
+                    return None;
+                }
+            }
+            if self.request.accounts.len() == 1 {
+                account.pick(0);
+            } else if self.request.create_for.is_some()
+                && let Some(index) = self.request.suggested_index
+                && (index as usize) < self.request.accounts.len()
+            {
+                account.pick(index as usize);
+            }
+            // SAFETY: this dialog's combo box. The height includes the expanded list.
+            unsafe { MoveWindow(account.0, x, y, width, px(220), 0) };
             y += px(40);
+        }
+        // SAFETY: all controls are children of this dialog.
+        unsafe {
             if self.request.verification != BrowserVerification::Discouraged {
                 let label = child(hwnd, LABEL);
                 theme::style_text(label.0, Face::Body, Tone::Plain, true);
@@ -123,7 +164,10 @@ impl Prompt<'_> {
     }
 
     fn busy(&self, hwnd: HWND, busy: bool) {
-        for id in [ACCOUNT, PASSWORD, ALLOW] {
+        if self.picker() {
+            child(hwnd, ACCOUNT).enable(!busy);
+        }
+        for id in [PASSWORD, ALLOW] {
             child(hwnd, id).enable(!busy);
         }
         if busy {
@@ -135,19 +179,27 @@ impl Prompt<'_> {
         }
     }
 
-    pub(super) fn sign_in(&self, hwnd: HWND) -> Option<BrowserPasskeyChoice> {
+    pub(super) fn approve(&self, hwnd: HWND) -> Option<BrowserPasskeyChoice> {
         if let Some(job) = self.job.take() {
             self.job.set(Some(job));
             return None;
         }
-        let account = child(hwnd, ACCOUNT);
         let status = child(hwnd, STATUS);
-        let Some(index) = account.choice().filter(|&i| i < self.request.accounts.len()) else {
-            status.set("Choose an account to sign in.");
-            account.focus();
-            return None;
+        let index = if !self.picker() {
+            0
+        } else {
+            let account = child(hwnd, ACCOUNT);
+            let Some(index) = account.choice().filter(|&i| i < self.request.accounts.len()) else {
+                status.set(if self.request.create_for.is_some() {
+                    "Choose where to save this passkey."
+                } else {
+                    "Choose an account to sign in."
+                });
+                account.focus();
+                return None;
+            };
+            u32::try_from(index).ok()?
         };
-        let index = u32::try_from(index).ok()?;
         let presence = Some(BrowserPasskeyChoice {
             index,
             verified: false,
@@ -166,7 +218,7 @@ impl Prompt<'_> {
             if self.request.verification == BrowserVerification::Preferred {
                 return presence;
             }
-            status.set("Enter your master password to sign in.");
+            status.set("Enter your master password to continue.");
             edit.focus();
             return None;
         }

@@ -142,6 +142,13 @@ optional and share site and account information with macOS. Turn off **Suggest l
 before unlocking** in Settings → General if you prefer to search
 after unlocking.
 
+**Create a passkey with AutoFill.** Use a writable KDBX 4 database. Choose
+**Add passkey** in the website's security settings and select KeePassZero in
+AutoFill. Check the site, user name and database. Choose an existing login
+under **Save in** if offered, or pick a group for the new entry. Choose
+**Save Passkey** and wait for confirmation on the website. You can also
+[create one through the paired browser extension](#create-a-passkey-through-the-browser-extension).
+
 **Sign in with a saved passkey.** On the website, start passkey sign-in and choose
 KeePassZero in AutoFill. Choose the account you want. You can do this entirely on
 the Mac. If you see **Use your phone or tablet**, close that prompt and try again.
@@ -184,11 +191,11 @@ website does not know that you removed it here. The entry's history keeps the ea
 
 Needs a team-signed build (the proxy and the app meet in the app group's folder) and
 is off until you turn on **Allow browser extensions (KeePassXC-Browser)** in
-Settings → Browser. Then:
+Settings → Browser & Passkeys. Then:
 
 1. Unlock the database. Browsers talk to the database you used last (else the first
    unlocked one); a locked app refuses them.
-2. In Settings → Browser, under Connect a browser, press **Install…** for your browser,
+2. In Settings → Browser & Passkeys, under Connect a browser, press **Install…** for your browser,
    choose the folder the open
    panel suggests (its `NativeMessagingHosts` folder, or the folder that contains it)
    and press Choose. KeePassZero writes one small file there that points at its helper
@@ -199,7 +206,7 @@ Settings → Browser. Then:
 4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
    Until Locked** or **Deny**. Until locked means this browser, this site and the entries that
    match now. Saving a login asks every time. Nothing is allowed by default.
-5. Revoke a browser in Settings → Browser, under Paired browsers, with **Revoke** (the
+5. Revoke a browser in Settings → Browser & Passkeys, under Paired browsers, with **Revoke** (the
    database is then saved like after an edit).
 
 **Passkeys through the extension.** In KeePassXC-Browser settings, choose
@@ -209,8 +216,23 @@ and click **Sign In**. Verify your identity on the Mac if asked. Each sign-in as
 again. **Deny** cancels the request. With **Enable passkeys fallback** on, the
 browser can offer other ways to sign in after a refusal or a missing match.
 
-The extension uses passkeys already registered with the site and saved in this
-database. Use AutoFill to register a new passkey.
+### Create a passkey through the browser extension
+
+Open **Settings → Browser & Passkeys**, pair the extension and enable
+passkeys as above. Unlock a writable KDBX 4 database. No phone is needed.
+For [macOS AutoFill](#autofill), choose **AutoFill Settings…** in the same tab.
+
+1. Sign in to the website and choose **Add passkey** in its security settings.
+2. In KeePassZero, check the website and account. **Save to** suggests a
+   matching login if there is just one with that user name. Keep it to add
+   the passkey alongside your password, choose another login for the site
+   or select a new entry in **Browser Passwords**.
+3. Choose **Create Passkey** and verify your identity on the Mac if asked.
+   KeePassZero saves immediately, even with auto-save off. Wait for the
+   website to confirm, then try signing in with the passkey.
+
+If the browser closes during the save, check the site's passkey list before
+removing a local key. Keep another way to sign in until you have tested it.
 
 ## Hardware keys
 

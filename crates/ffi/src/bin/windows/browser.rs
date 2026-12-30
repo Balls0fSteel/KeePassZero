@@ -36,7 +36,7 @@ use kpz_browser::winpipe::{self, Event, Pipe};
 use kpz_ffi::desktop::browser_gate::{Client, Found, Gate};
 use kpz_ffi::{
     BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, BrowserPasskeyChoice,
-    BrowserPasskeyRequest, BrowserVerification, Vault,
+    BrowserPasskeyRequest, BrowserPasskeySave, BrowserVerification, Vault,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
@@ -58,7 +58,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::Pipes::{
     CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_WAIT,
+    PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
 };
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
@@ -112,7 +112,7 @@ pub enum BrowserEvent {
         association: String,
         reply: Sender<BrowserConsent>,
     },
-    /// One assertion only. The prompt expires with the request, even while queued.
+    /// One registration or assertion. The prompt expires even while queued.
     Passkey {
         database: Arc<Vault>,
         gate: Arc<Gate>,
@@ -122,12 +122,30 @@ pub enum BrowserEvent {
         waiting: std::sync::Weak<()>,
         reply: Sender<Option<BrowserPasskeyChoice>>,
     },
+    /// Registration must reach the verified file before the website gets a credential.
+    SavePasskey(PasskeyWrite),
     /// The browser changed the database (a pairing or a saved login): save it.
     SaveNeeded { database: Arc<Vault>, gate: Arc<Gate> },
     /// The browser asked to lock the database: save unsaved changes, then lock.
     LockRequested { database: Arc<Vault>, gate: Arc<Gate> },
     /// The user clicked the extension while no database was open: show the unlock window.
     UnlockRequested,
+}
+
+/// Bound to the session that approved creation. Dropping this event without
+/// answering refuses registration, including on lock or window teardown.
+pub struct PasskeyWrite {
+    pub database: Arc<Vault>,
+    pub gate: Arc<Gate>,
+    pub save: Arc<BrowserPasskeySave>,
+    waiting: std::sync::Weak<()>,
+    pub reply: Sender<Option<Arc<Vault>>>,
+}
+
+impl PasskeyWrite {
+    pub fn live(&self) -> bool {
+        self.waiting.strong_count() != 0 && self.save.remaining_ms() > 0
+    }
 }
 
 /// The database a connection talks to and the gate of its window (see `browser_gate`).
@@ -487,6 +505,7 @@ fn serve(
             host: Arc::new(PromptHost {
                 shared: shared.clone(),
                 state: state.clone(),
+                pipe: Some(pipe.clone()),
                 events: events.clone(),
                 vault: vault.clone(),
                 gate: gate.clone(),
@@ -599,6 +618,8 @@ impl Drop for Slot<'_> {
 struct PromptHost {
     shared: Arc<Shared>,
     state: Arc<ConnState>,
+    /// Absent only in tests that drive the prompt host directly.
+    pipe: Option<Pipe>,
     events: Sender<BrowserEvent>,
     vault: Arc<Vault>,
     gate: Arc<Gate>,
@@ -610,6 +631,18 @@ struct PromptHost {
 }
 
 impl PromptHost {
+    fn disconnected(&self) -> bool {
+        self.shared.stopped.load(Ordering::SeqCst)
+            || self.state.dropped.load(Ordering::SeqCst)
+            || self.pipe.as_ref().is_some_and(|pipe| {
+                // SAFETY: the live Pipe owns an overlapped handle. Peek with
+                // no buffer so the next request stays in the pipe.
+                unsafe {
+                    PeekNamedPipe(pipe.as_raw(), null_mut(), 0, null_mut(), null_mut(), null_mut()) == 0
+                }
+            })
+    }
+
     fn asked_by(&self) -> String {
         self.asked_by
             .get_or_init(|| parent_name(self.pid).unwrap_or_else(|| UNKNOWN_PROCESS.to_owned()))
@@ -639,7 +672,7 @@ impl PromptHost {
         let (tx, rx) = mpsc::channel();
         self.events.send(make(tx)).ok()?;
         loop {
-            if self.shared.stopped.load(Ordering::SeqCst) || self.state.dropped.load(Ordering::SeqCst) {
+            if self.disconnected() {
                 return None;
             }
             if !self.gate.is_open() {
@@ -717,9 +750,38 @@ impl BrowserHost for PromptHost {
                 && (!required || answer.verified)
                 && Instant::now() < deadline
                 && self.gate.is_open()
-                && !self.shared.stopped.load(Ordering::SeqCst)
-                && !self.state.dropped.load(Ordering::SeqCst)
+                && !self.disconnected()
         }))
+    }
+
+    fn save_passkey(&self, save: Arc<BrowserPasskeySave>) -> Result<Option<Arc<Vault>>, BrowserHostError> {
+        let cancelled = || self.disconnected() || save.remaining_ms() == 0;
+        if !self.gate.is_open() || cancelled() {
+            return Ok(None);
+        }
+        let waiting = Arc::new(());
+        let (reply, receive) = mpsc::channel();
+        let event = BrowserEvent::SavePasskey(PasskeyWrite {
+            database: self.vault.clone(),
+            gate: self.gate.clone(),
+            save: save.clone(),
+            waiting: Arc::downgrade(&waiting),
+            reply,
+        });
+        if self.events.send(event).is_err() {
+            return Ok(None);
+        }
+        // The client has left the gate. The write must pause it and success
+        // retires it, so neither of those transitions cancels this wait.
+        while !cancelled() {
+            let left = Duration::from_millis(save.remaining_ms().into());
+            match receive.recv_timeout(left.min(TICK)) {
+                Ok(saved) => return Ok(saved.filter(|v| !cancelled() && !v.is_locked())),
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+        Ok(None)
     }
 
     fn save_needed(&self) {
@@ -1354,6 +1416,7 @@ mod tests {
         Arc::new(PromptHost {
             shared: shared.clone(),
             state: Arc::new(ConnState::default()),
+            pipe: None,
             events: tx,
             vault: fixture_vault(),
             gate: Gate::new(1),
@@ -1396,11 +1459,48 @@ mod tests {
     }
 
     #[test]
+    fn a_disconnected_browser_cannot_leave_an_active_create_prompt() {
+        let sd = SecurityDescriptor::current_user_only().unwrap();
+        let name = pipe_name("registration");
+        let pipe = create_instance(&winpipe::wide(&name), &sd, true).unwrap();
+        let client = Pipe::connect(&name).unwrap();
+        assert!(pipe.wait_connect(&Event::new().unwrap()).unwrap());
+        let (tx, rx) = mpsc::channel();
+        let mut h = host(&Shared::new(), tx, Duration::from_secs(10));
+        Arc::get_mut(&mut h).unwrap().pipe = Some(pipe);
+        let thread = thread::spawn(move || {
+            h.choose_passkey(BrowserPasskeyRequest {
+                create_for: Some("Demo".into()),
+                suggested_index: Some(0),
+                origin: "https://login.example.org".into(),
+                rp_id: "example.org".into(),
+                association: "test".into(),
+                accounts: vec!["New entry in “Browser Passwords”".into()],
+                verification: BrowserVerification::Preferred,
+                timeout_ms: 10_000,
+            })
+            .unwrap()
+        });
+        let BrowserEvent::Passkey { waiting, reply, .. } = rx.recv_timeout(Duration::from_secs(3)).unwrap()
+        else {
+            panic!("wrong event");
+        };
+        assert!(waiting.upgrade().is_some());
+        let started = Instant::now();
+        drop(client);
+        assert!(thread.join().unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(waiting.upgrade().is_none() && reply.send(None).is_err());
+    }
+
+    #[test]
     fn a_passkey_choice_is_valid_only_for_this_live_request() {
         let shared = Shared::new();
         let (tx, rx) = mpsc::channel();
         let h = host(&shared, tx, Duration::from_secs(5));
         let request = BrowserPasskeyRequest {
+            create_for: None,
+            suggested_index: None,
             origin: "https://login.example.org".into(),
             rp_id: "example.org".into(),
             association: "test".into(),

@@ -1098,7 +1098,7 @@ mod dialog {
             Item::Hint(if crate::edition::packaged() {
                 ""
             } else {
-                "Use saved logins and passkeys with KeePassXC-Browser. See Menu > Browser integration."
+                "Use KeePassXC-Browser. See Menu > Browser integration and passkeys."
             }),
             Item::Heading("Updates"),
             update_item(way(), now.update_check),

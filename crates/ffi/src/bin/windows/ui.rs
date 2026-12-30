@@ -19,6 +19,7 @@ mod transfer;
 
 use super::{
     attachments, batch,
+    browser::{BrowserEvent, PasskeyWrite},
     browser_ui::{self, Next, Snap},
     clipboard::{self, Clipboard},
     control::{self, Control, Quiet, wide},
@@ -876,6 +877,8 @@ struct Window {
     link: browser_ui::Link,
     /// The write in flight saves changes that came from the browser.
     browser_flush: bool,
+    /// Registration waiting for the current browser flush to be verified.
+    passkey_save: Option<PasskeyWrite>,
     /// A check of the disk copy that found a browser request still inside the vault: tried
     /// again on the next tick (the gate stays paused so nothing new enters).
     retry_sync: Option<RetrySync>,
@@ -1592,6 +1595,9 @@ impl Window {
     }
 
     fn lock(&mut self) {
+        // A write already in progress still goes through recovery and verification,
+        // but even a hardware-key save settled below can no longer approve a website.
+        self.passkey_save = None;
         if self.locking && self.writing.is_some() {
             // Already locked on screen; the save that runs will finish the lock.
             return;
@@ -2077,6 +2083,14 @@ impl Window {
     /// readback, merge with a changed disk copy). `locking`: the window is about to lock,
     /// so a file that needs an upgrade nobody agreed to is staged in Recover instead.
     fn flush_browser(&mut self, locking: bool) -> saving::Result<()> {
+        self.start_browser_flush(locking, None)
+    }
+
+    fn start_browser_flush(
+        &mut self,
+        locking: bool,
+        registration: Option<PasskeyWrite>,
+    ) -> saving::Result<()> {
         let vault = self.vault.clone().ok_or(saving::FAILED)?;
         let upgrade_needed = vault.info().map_err(|_| saving::FAILED)?.needs_upgrade;
         if upgrade_needed && !locking {
@@ -2093,17 +2107,23 @@ impl Window {
             upgrade: false,
             draft_only: upgrade_needed,
         };
-        let snapshot = match self.write_copy(&vault, false) {
-            Ok(snapshot) => snapshot,
-            // Never drop an edit for a busy gate: when locking, stage what the vault holds
-            // now in Recover (the gate is shut and the vault is about to be wiped); when
-            // not, the live check asks again on the next tick.
-            Err(Snap::Busy) if locking => {
-                request.draft_only = true;
-                self.write_copy(&vault, true).map_err(|_| saving::FAILED)?
+        let snapshot = if let Some(write) = &registration {
+            self.link
+                .passkey_snapshot(write)
+                .ok_or("Could not save this passkey. Try again on the website.")?
+        } else {
+            match self.write_copy(&vault, false) {
+                Ok(snapshot) => snapshot,
+                // Never drop an edit for a busy gate: when locking, stage what the vault holds
+                // now in Recover (the gate is shut and the vault is about to be wiped); when
+                // not, the live check asks again on the next tick.
+                Err(Snap::Busy) if locking => {
+                    request.draft_only = true;
+                    self.write_copy(&vault, true).map_err(|_| saving::FAILED)?
+                }
+                Err(Snap::Busy) => return Err(BROWSER_BUSY),
+                Err(Snap::Failed) => return Err(saving::FAILED),
             }
-            Err(Snap::Busy) => return Err(BROWSER_BUSY),
-            Err(Snap::Failed) => return Err(saving::FAILED),
         };
         let (tx, rx) = mpsc::channel();
         let busy = saving::Busy::new();
@@ -2120,6 +2140,7 @@ impl Window {
         self.watch = None;
         self.writing = Some(rx);
         self.browser_flush = true;
+        self.passkey_save = registration;
         self.layout();
         self.status.set(if self.key_device.is_some() {
             "Saving changes made from the browser… Touch your key if it blinks."
@@ -2127,6 +2148,35 @@ impl Window {
             "Saving changes made from the browser…"
         });
         Ok(())
+    }
+
+    fn browser_cancelled(&self) -> bool {
+        modal::lock_requested()
+            || QUEUE.with_borrow(|q| {
+                q.iter().any(|e| {
+                    e.window == self.root
+                        && matches!(e.action, Action::Close | Action::Command(LOCK | CANCEL))
+                })
+            })
+            || session::idle().is_some_and(|limit| session::expired(self.last, Instant::now(), limit))
+    }
+
+    /// Check both before showing Create and again after the connection leaves the gate.
+    fn can_create_passkey(&self, source: &Arc<Vault>) -> bool {
+        self.ready()
+            && !self.closing
+            && !self.leaving
+            && !self.browser_cancelled()
+            && !self.file_read_only
+            && self.path.as_deref().is_some_and(|path| !saving::read_only(path))
+            && self.identity.is_some()
+            && self.backups.is_some()
+            && self.watch.is_some()
+            && self.retry_sync.is_none()
+            && self.emergency.is_none()
+            && self.importing.is_none()
+            && self.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, source))
+            && source.info().is_ok_and(|info| !info.needs_upgrade)
     }
 
     /// The live check: when the vault's revision differs from what the last save covered,
@@ -2190,22 +2240,34 @@ impl Window {
             let Some(event) = self.link.next_event() else {
                 break;
             };
-            let (root, last) = (self.root, self.last);
-            let abort = move || {
-                QUEUE.with_borrow(|q| {
-                    q.iter().any(|e| {
-                        e.window == root && matches!(e.action, Action::Close | Action::Command(LOCK | CANCEL))
-                    })
-                }) || session::idle().is_some_and(|limit| session::expired(last, Instant::now(), limit))
-            };
+            if let BrowserEvent::Passkey {
+                database, request, ..
+            } = &event
+                && request.create_for.is_some()
+                && !self.can_create_passkey(database)
+            {
+                self.status
+                    .set("To create a passkey, open a writable KDBX 4 database and finish any edits first.");
+                continue;
+            }
             // Browser activity is not input in this window: the idle time keeps running.
             let key_file = match &self.key_in_file {
                 newdb::KeyFileInUse::File(path) => Some(path.as_path()),
                 newdb::KeyFileInUse::Unknown | newdb::KeyFileInUse::None => None,
             };
-            if matches!(browser_ui::handle(root, event, key_file, &abort), Next::Lock) {
-                self.lock();
-                return;
+            match browser_ui::handle(self.root, event, key_file, &|| self.browser_cancelled()) {
+                Next::Lock => {
+                    self.lock();
+                    return;
+                }
+                Next::SavePasskey(write) => {
+                    if self.can_create_passkey(&write.database)
+                        && let Err(message) = self.start_browser_flush(false, Some(write))
+                    {
+                        self.status.set(message);
+                    }
+                }
+                Next::Nothing | Next::Save => {}
             }
             if self.vault.is_none() {
                 return;
@@ -4568,11 +4630,36 @@ impl Window {
     }
 
     fn complete(&mut self, result: saving::Outcome) {
+        // Capture the exact source and verified replacement before complete_result
+        // retires the old gate. Only the installed, still-open session may reply.
+        let registration = self.passkey_save.take().and_then(|write| {
+            let saved = result.as_ref().ok()?;
+            (self.browser_flush
+                && !saved.draft_kept
+                && !saved.refreshed
+                && !write.gate.is_retired()
+                && self
+                    .vault
+                    .as_ref()
+                    .is_some_and(|v| Arc::ptr_eq(v, &write.database)))
+            .then(|| (write, saved.opened.vault.clone()))
+        });
         let relock = std::mem::take(&mut self.locking);
         self.complete_result(result);
         if relock && self.vault.is_some() {
             // The window was locked on screen while this save ran (R15): lock for real now.
             self.lock();
+        }
+        if let Some((write, saved)) = registration
+            && write.live()
+            && !relock
+            && !self.closing
+            && !self.leaving
+            && !self.browser_cancelled()
+            && self.vault.as_ref().is_some_and(|v| Arc::ptr_eq(v, &saved))
+            && !saved.is_locked()
+        {
+            let _ = write.reply.send(Some(saved));
         }
     }
 
@@ -10169,6 +10256,179 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert!(saved.browser_associations()?.contains(&"test-link".to_owned()));
         TEST_ANSWER.with_borrow_mut(|hook| *hook = None);
+        hub.stop();
+        window.lock();
+        Ok(())
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum RegistrationCase {
+        Deny,
+        New,
+        DifferentName,
+        Suggested,
+        Lock,
+        FailedWrite,
+    }
+
+    #[test]
+    fn native_browser_registration_waits_for_a_verified_passkey_that_reopens()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use RegistrationCase::*;
+        registration_cases(&[Deny, New, DifferentName, Suggested, Lock])?;
+        registration_cases(&[FailedWrite])
+    }
+
+    #[allow(clippy::indexing_slicing)]
+    fn registration_cases(cases: &[RegistrationCase]) -> Result<(), Failed> {
+        use RegistrationCase as Case;
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        let dir = scratch()?;
+        let (mut window, hub, name, path) = browser_window(&dir, "register")?;
+        TEST_ANSWER.with_borrow_mut(|hook| *hook = Some(Box::new(|_| Answer::Pair("test-link".into()))));
+        let initial = std::thread::spawn(move || -> Result<fake::Client, String> {
+            let mut client = fake::Client::connect(&name).map_err(|e| e.to_string())?;
+            client.key_exchange();
+            if client.associate().is_none_or(|r| r["success"] != "true") {
+                return Err("pairing refused".into());
+            }
+            Ok(client)
+        });
+        let mut seen = Vec::new();
+        tick_until(&mut window, "pairing save", &mut seen, |w| {
+            initial.is_finished() && w.writing.is_none() && !w.link.is_dirty(w.vault.as_deref())
+        })?;
+        TEST_ANSWER.with_borrow_mut(|hook| *hook = None);
+        let mut client = initial.join().map_err(|_| "pairing thread")??;
+        for &case in cases {
+            let approve = case != Case::Deny;
+            let lock_during_save = case == Case::Lock;
+            let login = if matches!(case, Case::DifferentName | Case::Suggested | Case::FailedWrite) {
+                let name = if case == Case::DifferentName {
+                    "Another name"
+                } else {
+                    "Demo"
+                };
+                let id = add_entry(
+                    &mut window,
+                    &[
+                        ("Title", "Example login", false),
+                        ("URL", "https://login.example.com/", false),
+                        ("UserName", name, false),
+                        ("Password", "fixture-password", true),
+                        ("Notes", "Keep this note", false),
+                    ],
+                )?;
+                Some((id, name))
+            } else {
+                None
+            };
+            let before = kpz_store::identity(&path)?;
+            let count = window
+                .vault
+                .as_ref()
+                .ok_or("vault")?
+                .passkeys("example.com".into())?
+                .len();
+            // A second writer adds a group while the dialog is up. The verified
+            // merge must retain both the new group and the approved login's key.
+            let change = if case == Case::Suggested {
+                let other = reopen(&path)?;
+                other.apply(
+                    Command::AddGroup {
+                        parent_id: other.info()?.root_group_id,
+                        name: "Added elsewhere".into(),
+                    },
+                    unix_now(),
+                )?;
+                Some((path.clone(), other.save(SaveOptions::default(), None)?))
+            } else {
+                None
+            };
+            if case == Case::FailedWrite {
+                // A regular file cannot hold a recovery draft. The private snapshot
+                // must never replace the visible login or produce a browser credential.
+                window.backups = Some(path.clone());
+            }
+            let picker = login
+                .as_ref()
+                .map(|_| (usize::from(case != Case::DifferentName), 1));
+            let driver = fake::create_driver(approve, picker, move || {
+                change.is_none_or(|(path, bytes)| std::fs::write(path, bytes).is_ok())
+            });
+            let browser = std::thread::spawn(move || {
+                let reply = client.register_passkey();
+                (client, reply)
+            });
+            tick_until(&mut window, "create prompt", &mut seen, |w| {
+                browser.is_finished() || w.passkey_save.is_some()
+            })?;
+            assert!(driver.join().unwrap_or(false));
+            if approve {
+                assert!(window.passkey_save.is_some() && !browser.is_finished());
+                assert_eq!(
+                    window
+                        .vault
+                        .as_ref()
+                        .ok_or("vault")?
+                        .passkeys("example.com".into())?
+                        .len(),
+                    count
+                );
+                if lock_during_save {
+                    window.lock();
+                }
+                tick_until(&mut window, "verified registration", &mut seen, |w| {
+                    browser.is_finished() && w.writing.is_none()
+                })?;
+            }
+            let (returned, reply) = browser.join().map_err(|_| "registration thread")?;
+            client = returned;
+            if case == Case::FailedWrite {
+                assert!(reply.is_none_or(|r| r["response"].get("id").is_none()));
+                assert!(kpz_store::identity(&path)? == before);
+                let saved = reopen(&path)?;
+                let (id, _) = login.ok_or("login")?;
+                assert!(!saved.entry(id.clone())?.has_passkey);
+                assert!(saved.reveal(id, "Password".into())? == b"fixture-password");
+                continue;
+            }
+            if lock_during_save {
+                assert!(window.vault.is_none());
+                assert!(reply.is_none_or(|r| r["response"].get("id").is_none()));
+                continue;
+            }
+            let reply = reply.ok_or("registration reply")?;
+            let response = &reply["response"];
+            if !approve {
+                assert!(response.get("errorCode").is_some());
+                assert!(kpz_store::identity(&path)? == before);
+                continue;
+            }
+            assert!(reply["success"] == "true" && response["id"] == response["rawId"]);
+            assert!(response["response"]["attestationObject"].is_string());
+            assert!(response["response"]["clientDataJSON"].is_string());
+            assert!(window.writing.is_none() && !window.link.is_dirty(window.vault.as_deref()));
+            let saved = reopen(&path)?;
+            let keys = saved.passkeys("example.com".into())?;
+            assert_eq!(keys.len(), count + 1);
+            let key = keys
+                .iter()
+                .find(|k| response["id"] == URL_SAFE_NO_PAD.encode(&k.credential_id))
+                .ok_or("registered credential missing on disk")?;
+            assert!(key.user_name == "Demo" && key.user_handle == [1, 2, 3]);
+            if let Some((id, name)) = login {
+                assert!(key.entry_id == id);
+                assert!(saved.reveal(id.clone(), "UserName".into())? == name.as_bytes());
+                assert!(saved.reveal(id.clone(), "Password".into())? == b"fixture-password");
+                assert!(saved.reveal(id.clone(), "Notes".into())? == b"Keep this note");
+                assert!(saved.entry_history(id)?.iter().any(|e| !e.entry.has_passkey));
+            }
+            if case == Case::Suggested {
+                assert!(saved.groups()?.iter().any(|g| g.name == "Added elsewhere"));
+            }
+            assert!(saved.browser_associations()?.contains(&"test-link".to_owned()));
+        }
         hub.stop();
         window.lock();
         Ok(())

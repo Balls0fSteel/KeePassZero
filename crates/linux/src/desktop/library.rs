@@ -384,7 +384,7 @@ pub(super) fn start_menu(recover: &str) -> gtk::MenuButton {
 
 fn app_menu() -> gio::Menu {
     menu(&[
-        ("Browser Integration…", "browser"),
+        ("Browser Integration and Passkeys…", "browser"),
         ("Preferences…", "preferences"),
         ("Keyboard Shortcuts", "shortcuts"),
         ("Quit", "quit"),

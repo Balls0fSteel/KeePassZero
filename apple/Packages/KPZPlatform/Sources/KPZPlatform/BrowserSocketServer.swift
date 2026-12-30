@@ -21,6 +21,8 @@
 
     /// Handles the frames of one accepted client: the reply to a request, or nil to close.
     public typealias BrowserFrameHandler = @Sendable (Data) -> Data?
+    /// False once the proxy disconnects, even while the handler awaits approval.
+    public typealias BrowserConnected = @Sendable () -> Bool
 
     /// Decides whether the process with this id may talk to the app (nil: only the uid
     /// check applies). See `BrowserPeer.proxyOfThisApp`.
@@ -46,7 +48,7 @@
         public static let stallTimeout: TimeInterval = 30
         /// A client that takes nothing of a frame for this long is dropped.
         public static let sendTimeout: TimeInterval = 10
-        private let makeHandler: @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
+        private let makeHandler: @Sendable (_ peer: pid_t, _ connected: @escaping BrowserConnected) -> BrowserFrameHandler?
         private let verifier: BrowserPeerVerifier?
         private let clientLimit: Int
         private let firstTimeout: TimeInterval
@@ -75,12 +77,26 @@
         ///   - makeHandler: called on the accepting thread for each verified client (with its
         ///     process id); nil refuses (the connection is closed at once). The returned
         ///     handler runs on that client's thread.
-        public init(
+        public convenience init(
             path: String, peerVerifier: BrowserPeerVerifier? = nil,
             maxClients: Int = BrowserSocketServer.maxClients,
             firstFrameTimeout: TimeInterval = BrowserSocketServer.firstFrameTimeout,
             sendTimeout: TimeInterval = BrowserSocketServer.sendTimeout,
             makeHandler: @escaping @Sendable (_ peer: pid_t) -> BrowserFrameHandler?
+        ) {
+            self.init(path: path, peerVerifier: peerVerifier, maxClients: maxClients,
+                firstFrameTimeout: firstFrameTimeout, sendTimeout: sendTimeout
+            ) { peer, _ in makeHandler(peer) }
+        }
+
+        /// A registration can wait for both a prompt and a save. Allow the
+        /// handler to stop waiting if its connection goes away during either.
+        public init(
+            path: String, peerVerifier: BrowserPeerVerifier? = nil,
+            maxClients: Int = BrowserSocketServer.maxClients,
+            firstFrameTimeout: TimeInterval = BrowserSocketServer.firstFrameTimeout,
+            sendTimeout: TimeInterval = BrowserSocketServer.sendTimeout,
+            makeHandler: @escaping @Sendable (_ peer: pid_t, _ connected: @escaping BrowserConnected) -> BrowserFrameHandler?
         ) {
             self.path = path
             self.verifier = peerVerifier
@@ -276,7 +292,8 @@
                     let pid = BrowserPeer.pid(of: client),
                     verifier?(pid) ?? true,
                     reserve(client),
-                    let handler = makeHandler(pid)
+                    let writing = writingLock(client),
+                    let handler = makeHandler(pid, { [weak self] in self?.connected(client, writing) == true })
                 else {
                     release(client)
                     continue
@@ -323,6 +340,17 @@
             clients[fd] = nil
             close(fd)
             lock.unlock()
+        }
+
+        /// Peek without consuming the next frame. The per-client lock identifies
+        /// this connection even after the system reuses the descriptor number.
+        private func connected(_ fd: Int32, _ writing: NSLock) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard running, clients[fd]?.writing === writing else { return false }
+            var byte: UInt8 = 0
+            let count = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+            return count > 0 || (count < 0 && (errno == EAGAIN || errno == EINTR))
         }
 
         private func serve(_ fd: Int32, _ handler: BrowserFrameHandler) {

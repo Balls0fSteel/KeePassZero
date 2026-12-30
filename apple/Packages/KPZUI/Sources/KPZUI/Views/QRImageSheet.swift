@@ -108,26 +108,32 @@
         }
     }
 
-    /// Also available from the saved passkey, without needing a screenshot.
-    struct PasskeySignInGuide: View {
+    struct AutoFillSettingsButton: View {
         @State private var settingsFailed = false
 
+        var body: some View {
+            Button(L("AutoFill Settings…")) {
+                Task {
+                    do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
+                    catch { settingsFailed = true }
+                }
+            }
+            if settingsFailed {
+                Text(L("Open System Settings → General → AutoFill & Passwords."))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// Also available from the saved passkey, without needing a screenshot.
+    struct PasskeySignInGuide: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 12) {
                 Label(L("Sign In with a Passkey"), systemImage: "person.badge.key")
                     .font(.headline)
                 Text(L("Start passkey sign-in on the website and choose KeePassZero in AutoFill on this Mac. If the browser asks for a phone, close that prompt and try again."))
-                Button(L("AutoFill Settings…")) {
-                    Task {
-                        do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
-                        catch { settingsFailed = true }
-                    }
-                }
-                if settingsFailed {
-                    Text(L("Open System Settings → General → AutoFill & Passwords."))
-                        .foregroundStyle(.secondary)
-                }
-                Text(L("Using KeePassXC-Browser? Pair it in Settings → Browser. In the extension, choose General → Enable passkeys."))
+                AutoFillSettingsButton()
+                Text(L("Using KeePassXC-Browser? Pair it in Settings → Browser & Passkeys. In the extension, choose General → Enable passkeys."))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

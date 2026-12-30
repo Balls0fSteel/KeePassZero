@@ -22,7 +22,7 @@
 //!   ([`Link::is_dirty`]), not by a flag.
 //!
 //! Nothing here logs; no message carries a URL, user name, title or path.
-use super::browser::{Binding, BrowserEvent, Current, PipeServer, ServerConfig, VaultProvider};
+use super::browser::{Binding, BrowserEvent, Current, PasskeyWrite, PipeServer, ServerConfig, VaultProvider};
 use super::browser_registry as registry;
 use super::dialog::{Template, wide};
 use super::form;
@@ -107,6 +107,7 @@ pub fn global() -> Arc<Hub> {
 fn gate_of(event: &BrowserEvent) -> Option<&Arc<Gate>> {
     match event {
         BrowserEvent::UnlockRequested => None,
+        BrowserEvent::SavePasskey(write) => Some(&write.gate),
         BrowserEvent::Pairing { gate, .. }
         | BrowserEvent::Consent { gate, .. }
         | BrowserEvent::Passkey { gate, .. }
@@ -292,6 +293,11 @@ impl Hub {
             }
         }
         backlog.retain(|event| {
+            if let BrowserEvent::SavePasskey(write) = event
+                && (!write.live() || !write.gate.is_open())
+            {
+                return false;
+            }
             if let BrowserEvent::Passkey {
                 deadline, waiting, ..
             } = event
@@ -450,6 +456,25 @@ impl Link {
         self.take(vault, &gate)
     }
 
+    /// Registration runs only after its connection left the gate. Refuse a
+    /// concurrent request rather than cancelling someone else's open question.
+    pub fn passkey_snapshot(&mut self, write: &PasskeyWrite) -> Option<Arc<Vault>> {
+        let gate = self.gate.as_ref()?;
+        if !Arc::ptr_eq(gate, &write.gate) || !write.live() || !gate.is_open() || !gate.pause_if_quiet() {
+            return None;
+        }
+        let revision = write.database.revision().ok();
+        if revision.is_some()
+            && let Ok(snapshot) = write.save.snapshot(&write.database)
+            && write.live()
+        {
+            self.snapped = revision;
+            return Some(snapshot);
+        }
+        self.resume();
+        None
+    }
+
     /// A snapshot made now, without waiting for requests inside: for staging a draft of what
     /// the window holds when it must lock and a request still has not left. The gate is
     /// paused (and the vault is about to be locked), so nothing new enters.
@@ -569,11 +594,11 @@ impl Drop for Link {
 // ------------------------------------------------------------------ handling events
 
 /// What the window does after an event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     Nothing,
     /// The browser changed the database: save it (the window checks the live revision).
     Save,
+    SavePasskey(PasskeyWrite),
     /// The browser asked to lock: save unsaved changes, then lock.
     Lock,
 }
@@ -600,8 +625,8 @@ pub enum Answer {
     Allow,
     /// This kind of request from this browser and site, until the database locks (D44).
     AllowUntilLocked,
-    /// One assertion, with the account selected for this request.
-    SignIn(BrowserPasskeyChoice),
+    /// One registration or assertion for this request only.
+    Passkey(BrowserPasskeyChoice),
     Deny,
 }
 
@@ -615,7 +640,7 @@ thread_local! {
 }
 
 /// Show one event. A question is shown modal to `owner` and answered; anything but an
-/// explicit Allow, Pair or Sign in is a refusal. `abort` is polled while the question is open (a lock
+/// explicit Allow, Pair, Create or Sign in is a refusal. `abort` is polled while the question is open (a lock
 /// or close of the window is waiting, say).
 pub fn handle(owner: HWND, event: BrowserEvent, key_file: Option<&Path>, abort: &dyn Fn() -> bool) -> Next {
     match event {
@@ -682,6 +707,7 @@ pub fn handle(owner: HWND, event: BrowserEvent, key_file: Option<&Path>, abort: 
             Next::Nothing
         }
         BrowserEvent::SaveNeeded { .. } => Next::Save,
+        BrowserEvent::SavePasskey(write) => Next::SavePasskey(write),
         BrowserEvent::LockRequested { .. } => Next::Lock,
         // Taken by `take_unlock`; no database's window gets it.
         BrowserEvent::UnlockRequested => Next::Nothing,
@@ -822,10 +848,10 @@ fn show(owner: HWND, title: &str, text: &str, question: Question<'_>, abort: &dy
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             ALLOW,
             [width - 112, button_y, 50, 14],
-            match question {
+            match &question {
                 Question::Pair(_) => "Pair",
                 Question::Consent { .. } => "Allow once",
-                Question::Passkey(_) => "Sign in",
+                Question::Passkey(prompt) => prompt.action(),
             },
         );
         // A change is confirmed every time.
@@ -908,7 +934,12 @@ fn arrange(hwnd: HWND, question: &Question<'_>) -> bool {
         if !lasting.is_null() {
             buttons.push((lasting, px(150)));
         }
-        buttons.push((GetDlgItem(hwnd, i32::from(ALLOW)), px(112)));
+        let action_width = if matches!(question, Question::Passkey(_)) {
+            144
+        } else {
+            112
+        };
+        buttons.push((GetDlgItem(hwnd, i32::from(ALLOW)), px(action_width)));
         dialog::footer(hwnd, width, y + px(8), &buttons);
     }
     true
@@ -974,7 +1005,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if let Question::Passkey(prompt) = &c.question
                 && let Some(choice) = prompt.poll(hwnd)
             {
-                return finish(Answer::SignIn(choice));
+                return finish(Answer::Passkey(choice));
             }
             0
         }
@@ -1005,8 +1036,8 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         None => finish(Answer::Deny),
                     }
                 }
-                Question::Passkey(prompt) => match prompt.sign_in(hwnd) {
-                    Some(choice) => finish(Answer::SignIn(choice)),
+                Question::Passkey(prompt) => match prompt.approve(hwnd) {
+                    Some(choice) => finish(Answer::Passkey(choice)),
                     None => 1,
                 },
             }
@@ -1120,8 +1151,9 @@ fn page(
         &mut page,
         form::Item::Note(
             "Turn on Browser support in Settings. Install the connection below and pair KeePassXC-Browser \
-             with this database to fill and save logins on this PC. For passkeys, enable them in the \
-             extension, choose passkey sign-in on the website and confirm in KeePassZero. No phone needed."
+             with this database to fill and save logins on this PC. Enable passkeys in the extension. \
+             Choose Create a passkey or Sign in with a passkey on the website and confirm in KeePassZero. \
+             Save a passkey with an existing login or in a new entry. No phone needed."
                 .into(),
         ),
         None,
@@ -1354,6 +1386,63 @@ pub mod fake {
     use kpz_browser::winpipe::Pipe;
     use serde_json::{Value, json};
 
+    /// Drive only this process's registration dialog. An empty password and
+    /// the ordinary Enter command must both leave this required prompt open.
+    pub fn create_driver(
+        approve: bool,
+        picker: Option<(usize, usize)>,
+        before_approval: impl FnOnce() -> bool + Send + 'static,
+    ) -> std::thread::JoinHandle<bool> {
+        use super::{ALLOW, UNTIL_LOCKED, passkey};
+        use crate::control::Control;
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        std::thread::spawn(move || {
+            let Some(d) = crate::dialog::wait_open(passkey::CREATE) else {
+                return false;
+            };
+            // SAFETY: all controls belong to the test process's own modal dialog.
+            unsafe {
+                let field = |id| Control(GetDlgItem(d, i32::from(id)));
+                let edit = field(passkey::PASSWORD);
+                let target = field(passkey::ACCOUNT);
+                let ready = SendMessageW(d, DM_GETDEFID, 0, 0) as u32 & 0xffff == IDCANCEL as u32
+                    && field(UNTIL_LOCKED).0.is_null()
+                    && match picker {
+                        None => target.0.is_null(),
+                        Some((suggested, _)) => !target.0.is_null() && target.choice() == Some(suggested),
+                    }
+                    && GetWindowLongPtrW(edit.0, GWL_STYLE) & ES_PASSWORD as isize != 0
+                    && field(ALLOW)
+                        .input()
+                        .is_some_and(|s| s.as_str() == passkey::CREATE)
+                    && Control(GetWindow(d, GW_CHILD)).input().is_some_and(|s| {
+                        s.contains("https://login.example.com")
+                            && s.contains("Passkey for: example.com")
+                            && s.contains("Account: Demo")
+                            && s.contains("test-link")
+                            && s.contains(if picker.is_some() {
+                                "Save to"
+                            } else {
+                                "new entry in “Browser Passwords”"
+                            })
+                    });
+                SendMessageW(d, WM_COMMAND, IDOK as usize, 0);
+                SendMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+                if let Some((_, chosen)) = picker {
+                    target.pick(chosen);
+                }
+                let ready = ready && before_approval();
+                if approve && ready {
+                    edit.set("demopass");
+                    PostMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+                } else {
+                    PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0);
+                }
+                ready
+            }
+        })
+    }
+
     pub struct Client {
         pipe: Pipe,
         secret: SecretKey,
@@ -1475,6 +1564,21 @@ pub mod fake {
                 "idKey": B64.encode(self.id_secret.public_key().as_bytes()),
             });
             self.call("associate", inner)?.1
+        }
+
+        pub fn register_passkey(&mut self) -> Option<Value> {
+            let inner = json!({
+                "keys": [{"id":"test-link", "key": B64.encode(self.id_secret.public_key().as_bytes())}],
+                "origin": "https://login.example.com",
+                "publicKey": {
+                    "challenge": "AQIDBA", "rp": {"name":"Example", "id":"example.com"},
+                    "user": {"name":"Demo", "displayName":"Demo", "id":"AQID"},
+                    "pubKeyCredParams": [{"type":"public-key", "alg":-7}],
+                    "authenticatorSelection": {"residentKey":"required", "userVerification":"required"},
+                    "timeout": 30000
+                }
+            });
+            self.call("passkeys-register", inner)?.1
         }
     }
 }
@@ -2119,6 +2223,8 @@ mod tests {
         let _one = lock(&DIALOGS);
         let db = vault();
         let mut request = BrowserPasskeyRequest {
+            create_for: None,
+            suggested_index: None,
             origin: "https://login.example.org:8443".into(),
             rp_id: "example.org".into(),
             association: "Work".into(),

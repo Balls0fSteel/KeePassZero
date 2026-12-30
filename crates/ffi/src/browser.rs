@@ -15,14 +15,15 @@
 //!   written to the database's custom data (`KPXC_BROWSER_<name>`, other items untouched);
 //!   it is not undoable and clears undo and redo so that an older undo cannot take a pairing
 //!   away. Both call [`BrowserHost::save_needed`]; the app saves the way it saves edits.
-//! - **Time** is the system clock: browser requests carry none.
+//! - Registration waits for a verified write via [`BrowserHost::save_passkey`]. No
+//!   other request can use the same approval. An expired request gets no credential.
 //! - Errors carry no values. A passkey question names the site and account choices
 //!   to the local UI only. It never gives a private key to the UI or the browser.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kpz_browser::passkey::{Request as AssertionRequest, Verification};
+use kpz_browser::passkey::{Ceremony, Created, Creation, Request as AssertionRequest, Verification};
 use kpz_browser::{
     AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin, Session,
     association_custom_data_key, decode_association_value, encode_association_value,
@@ -39,6 +40,10 @@ use crate::command::CommandKind;
 use crate::error::VaultError;
 use crate::vault::Vault;
 
+mod registration;
+pub use registration::BrowserPasskeySave;
+pub(crate) use registration::PendingRegistration;
+
 /// Group that holds logins the browser saves when the extension names no group.
 const DEFAULT_GROUP: &str = "Browser Passwords";
 
@@ -53,7 +58,7 @@ pub enum BrowserConsentKind {
     Totp,
 }
 
-/// What the website requested for this sign-in. Approval alone proves presence.
+/// What the website requested for this operation. Approval alone proves presence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum BrowserVerification {
     Required,
@@ -64,10 +69,16 @@ pub enum BrowserVerification {
 /// One local account picker. No credential identifiers, handles or key material.
 #[derive(Clone, uniffi::Record)]
 pub struct BrowserPasskeyRequest {
+    /// Registration only. The site names the account, the user picks a destination.
+    pub create_for: Option<String>,
     pub origin: String,
     pub rp_id: String,
     pub association: String,
+    /// Local sign-in accounts or save destinations. On registration, index
+    /// zero is always a new entry and the rest are eligible password entries.
     pub accounts: Vec<String>,
+    /// Registration only. Preselect a unique matching login or the new entry.
+    pub suggested_index: Option<u32>,
     pub verification: BrowserVerification,
     pub timeout_ms: u32,
 }
@@ -167,12 +178,16 @@ pub trait BrowserHost: Send + Sync {
         association: String,
     ) -> Result<BrowserConsent, BrowserHostError>;
 
-    /// Ask for one sign-in. Never reuse a previous approval or an unlocked session
+    /// Ask for one registration or sign-in. Never reuse a previous approval or an unlocked session
     /// as verification. A host without a picker refuses every request.
     fn choose_passkey(
         &self,
         request: BrowserPasskeyRequest,
     ) -> Result<Option<BrowserPasskeyChoice>, BrowserHostError>;
+
+    /// Apply this approved registration on the original database's editor.
+    /// Return the resulting vault only after a verified write to the original file.
+    fn save_passkey(&self, save: Arc<BrowserPasskeySave>) -> Result<Option<Arc<Vault>>, BrowserHostError>;
 
     /// The database changed (a pairing or a saved login): save it.
     fn save_needed(&self);
@@ -225,11 +240,23 @@ impl BrowserConnection {
     /// body; failures are `error` replies of the protocol. Requests of one connection are
     /// handled one at a time.
     pub fn handle(&self, request: Vec<u8>) -> Vec<u8> {
+        self.handle_with_release(request, || {})
+    }
+}
+
+impl BrowserConnection {
+    pub(crate) fn handle_with_release(&self, request: Vec<u8>, release: impl FnOnce()) -> Vec<u8> {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let Connection { session, vault, host } = &mut *inner;
+        let mut release = Some(release);
         let mut app = VaultApp {
-            vault: vault.as_deref(),
+            vault: vault.clone(),
             host: &**host,
+            before_save: &mut || {
+                if let Some(leave) = release.take() {
+                    leave();
+                }
+            },
         };
         session.handle(&mut app, &request)
     }
@@ -277,8 +304,9 @@ impl Vault {
 
 /// `kpz_browser::BrowserApp` over a [`Vault`] and a [`BrowserHost`].
 struct VaultApp<'a> {
-    vault: Option<&'a Vault>,
+    vault: Option<Arc<Vault>>,
     host: &'a dyn BrowserHost,
+    before_save: &'a mut dyn FnMut(),
 }
 
 fn app_error(e: VaultError) -> AppError {
@@ -462,13 +490,51 @@ fn browser_text(v: &kpz_core::Vault, id: &Uuid, field: &str) -> Option<Zeroizing
         .map(|s| Zeroizing::new(s.as_str().to_owned()))
 }
 
-impl<'a> VaultApp<'a> {
-    fn open(&self) -> Result<&'a Vault, VaultError> {
-        self.vault.ok_or(VaultError::Locked)
+impl VaultApp<'_> {
+    fn open(&self) -> Result<&Vault, VaultError> {
+        self.vault.as_deref().ok_or(VaultError::Locked)
     }
 
     fn read<R>(&self, f: impl FnOnce(&kpz_core::Vault) -> R) -> Result<R, VaultError> {
         self.open()?.read_core(f)
+    }
+
+    fn ask_passkey(
+        &self,
+        association: &str,
+        request: &Ceremony,
+        registration: Option<(String, u32)>,
+        accounts: Vec<String>,
+    ) -> Result<(usize, bool), AppError> {
+        let timeout_ms = request.remaining_ms();
+        if accounts.is_empty() || timeout_ms == 0 {
+            return Err(AppError::NotFound);
+        }
+        // No vault lock across the callback, and no "until locked" grant.
+        let choice = self
+            .host
+            .choose_passkey(BrowserPasskeyRequest {
+                suggested_index: registration.as_ref().map(|(_, index)| *index),
+                create_for: registration.map(|(name, _)| name),
+                origin: request.origin.clone(),
+                rp_id: request.rp_id.clone(),
+                association: picker_label(association),
+                accounts,
+                verification: match request.verification {
+                    Verification::Required => BrowserVerification::Required,
+                    Verification::Preferred => BrowserVerification::Preferred,
+                    Verification::Discouraged => BrowserVerification::Discouraged,
+                },
+                timeout_ms,
+            })
+            .ok()
+            .flatten()
+            .ok_or(AppError::Failed)?;
+        let verified = choice.verified && request.verification != Verification::Discouraged;
+        if !verified && request.verification == Verification::Required {
+            return Err(AppError::Failed);
+        }
+        Ok((choice.index as usize, verified))
     }
 
     fn association_value(&self, name: &str) -> Option<[u8; 32]> {
@@ -740,7 +806,7 @@ impl BrowserApp for VaultApp<'_> {
                 let at = now();
                 let options: Vec<_> = s
                     .vault
-                    .passkeys(&request.rp_id)
+                    .passkeys(&request.ceremony.rp_id)
                     .into_iter()
                     .filter(|p| request.accepts(p) && current(&s.vault, &p.entry, at))
                     .collect();
@@ -748,39 +814,14 @@ impl BrowserApp for VaultApp<'_> {
                 Ok((s.passkey_revision(), options, accounts))
             })
             .map_err(app_error)?;
-        let timeout_ms = request.remaining_ms();
-        if options.is_empty() || timeout_ms == 0 {
-            return Err(AppError::NotFound);
-        }
-        // No vault lock across the callback, and no "until locked" grant.
-        let choice = self
-            .host
-            .choose_passkey(BrowserPasskeyRequest {
-                origin: request.origin.clone(),
-                rp_id: request.rp_id.clone(),
-                association: picker_label(association),
-                accounts,
-                verification: match request.verification {
-                    Verification::Required => BrowserVerification::Required,
-                    Verification::Preferred => BrowserVerification::Preferred,
-                    Verification::Discouraged => BrowserVerification::Discouraged,
-                },
-                timeout_ms,
-            })
-            .ok()
-            .flatten()
-            .ok_or(AppError::Failed)?;
-        let selected = options.get(choice.index as usize).ok_or(AppError::Failed)?;
-        let verified = choice.verified && request.verification != Verification::Discouraged;
-        if !verified && request.verification == Verification::Required {
-            return Err(AppError::Failed);
-        }
+        let (index, verified) = self.ask_passkey(association, &request.ceremony, None, accounts)?;
+        let selected = options.get(index).ok_or(AppError::Failed)?;
         // Lock, edits (including pairing changes), password changes and expiry
         // invalidate a pending choice. Re-read the selected key under the lock.
         vault
             .with(|s| {
                 if s.passkey_revision() != revision
-                    || request.expired()
+                    || request.ceremony.expired()
                     || !current(&s.vault, &selected.entry, now())
                 {
                     return Err(VaultError::NotFound);
@@ -796,6 +837,37 @@ impl BrowserApp for VaultApp<'_> {
                     .map_err(|_| VaultError::Internal)
             })
             .map_err(app_error)
+    }
+
+    fn register_passkey(&mut self, association: &str, request: &Creation) -> Result<Created, AppError> {
+        let source = self.vault.as_ref().ok_or(AppError::Locked)?;
+        let choices = registration::destinations(source, request).map_err(app_error)?;
+        let mut label = picker_label(&request.user_name);
+        if label.is_empty() {
+            label = "Unnamed account".into();
+        } else if request.user_name.trim().chars().count() > 128 {
+            label.push('…');
+        }
+        let (index, verified) = self.ask_passkey(
+            association,
+            &request.ceremony,
+            Some((label, choices.suggested)),
+            choices.labels,
+        )?;
+        let target = *choices.ids.get(index).ok_or(AppError::Failed)?;
+        if request.ceremony.expired()
+            || source.with(|s| Ok(s.passkey_revision())).map_err(app_error)? != choices.revision
+        {
+            return Err(AppError::Failed);
+        }
+        let save = BrowserPasskeySave::new(source, choices.revision, association, request, verified, target);
+        (self.before_save)();
+        let saved = self.host.save_passkey(save.clone()).ok().flatten();
+        let created = save.finish(saved.as_deref()).map_err(app_error)?;
+        // The window can replace the source on save. The session must recheck
+        // the pairing and database identity against the actual written vault.
+        self.vault = saved;
+        Ok(created)
     }
 
     fn entry_site(&self, uuid: &str) -> Option<String> {
@@ -836,6 +908,10 @@ fn target_group(v: &mut kpz_core::Vault, login: &SaveLogin, at: Timestamp) -> Re
     } else {
         &login.group
     };
+    named_group(v, name, at)
+}
+
+fn named_group(v: &mut kpz_core::Vault, name: &str, at: Timestamp) -> Result<Uuid, VaultError> {
     let by_name = v
         .groups()
         .iter()

@@ -84,6 +84,15 @@ impl History {
         self.undo.pop_back()
     }
 
+    /// Used only while writing an approved registration. The destination
+    /// that was shown must still be the same entry in the incoming file.
+    pub(crate) fn before_registration(&self) -> Option<&kpz_core::Vault> {
+        self.undo
+            .back()
+            .filter(|s| s.kind == CommandKind::CreatePasskey)
+            .map(|s| s.vault.as_ref())
+    }
+
     pub(crate) fn pop_redo(&mut self) -> Option<Step> {
         self.redo.pop()
     }

@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_001657_1798672617 Create and save passkeys on desktop
+
+- Mac, installed and portable Windows and Linux GTK can register passkeys
+  through the paired KeePassXC-Browser extension (D51). Start on the
+  website and approve the site, account and destination in KeePassZero.
+- Add the passkey to a matching login or create an entry in **Browser
+  Passwords**. KeePassZero verifies the save before replying. Registering
+  in the same second as the original login now preserves its history.
+- The Mac's **Browser & Passkeys** settings also open AutoFill settings.
+- [Implementation and checks](docs/work/done/desktop-passkey-registration.md)
+  include registration and sign-in after a reopen in Firefox on Linux.
+
 ## 2026-12-30_231406_1798668846 Sign in with a saved passkey on desktop
 
 - Mac, Windows (installed and portable) and Linux GTK can use a saved passkey

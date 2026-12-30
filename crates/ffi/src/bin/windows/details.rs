@@ -153,7 +153,7 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
             if crate::edition::packaged() {
                 "Saved. Browser sign-in needs the portable or installed desktop version."
             } else {
-                "Saved. See Menu > Browser integration to sign in on this PC."
+                "Saved. See Menu > Browser integration and passkeys."
             }
             .into(),
             Kind::Fact,

@@ -126,6 +126,15 @@ pub trait BrowserApp {
         Err(AppError::NotFound)
     }
 
+    /// Ask about one registration and wait for the verified database write.
+    fn register_passkey(
+        &mut self,
+        _association: &str,
+        _request: &crate::passkey::Creation,
+    ) -> Result<crate::passkey::Created, AppError> {
+        Err(AppError::NotFound)
+    }
+
     /// The address stored in entry `uuid`, when it is one of a website: the site a code is asked
     /// for when the request names none and the entry was not filled in this session.
     fn entry_site(&self, uuid: &str) -> Option<String>;

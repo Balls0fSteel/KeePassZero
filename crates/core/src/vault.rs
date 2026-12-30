@@ -333,6 +333,19 @@ impl Vault {
         self.entry_item(uuid).map(|i| i.entry)
     }
 
+    /// True for the same current entry version in the same group of two
+    /// copies, outside the recycle bin. Compare protected fields and attachments
+    /// inside the core, using the same rules as a merge.
+    pub fn same_active_entry(&self, other: &Self, uuid: &Uuid) -> bool {
+        let (Some(a), Some(b)) = (self.entry_item(uuid), other.entry_item(uuid)) else {
+            return false;
+        };
+        !a.in_recycle_bin
+            && !b.in_recycle_bin
+            && a.group.id() == b.group.id()
+            && crate::merge::same_version(self, a.entry, other, b.entry)
+    }
+
     pub(crate) fn entry_item(&self, uuid: &Uuid) -> Option<EntryItem<'_>> {
         // Only the entry asked for is copied out: many lookups in a row stay quick.
         self.groups().into_iter().find_map(|g| {

@@ -260,8 +260,9 @@ You can also show the QR code for a phone. It disappears on close, lock or after
 90 seconds. The details pane counts down the selected entry's code.
 
 An entry with a passkey offers browser setup in its code menu. The installed and
-portable editions can [sign in with a saved passkey](WINDOWS-GUIDE.md#sign-in-with-a-saved-passkey)
-through KeePassXC-Browser (D50). The Store edition has no browser support (D25).
+portable editions can [create a passkey](WINDOWS-GUIDE.md#create-a-passkey-on-this-computer)
+and [sign in with it](WINDOWS-GUIDE.md#sign-in-with-a-saved-passkey)
+through KeePassXC-Browser (D50, D51). The Store edition has no browser support (D25).
 Editing the entry leaves the passkey as it is.
 
 ## The look
@@ -885,7 +886,7 @@ a message says why and the setting stays off: `keepasszero-proxy.exe` is missing
 program, or another program (or another copy of KeePassZero) already owns the pipe. With the
 setting on at launch the server starts then, with the same message on failure.
 
-**Menu > Browser integration…** shows what is registered per browser (Google Chrome, Chromium,
+**Menu > Browser integration and passkeys…** shows what is registered per browser (Google Chrome, Chromium,
 Microsoft Edge, Brave, Vivaldi, Firefox) and installs or removes the registration (a registry
 value under HKCU plus a manifest in `%LOCALAPPDATA%\KeePassZero`; no administrator rights). The
 host name is KeePassXC's, so **Install replaces KeePassXC's registration**: when another program

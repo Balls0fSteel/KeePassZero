@@ -61,18 +61,21 @@
         let processDetail: String?
         let gate: BrowserGate
         private let lock = NSLock()
+        private let connected: BrowserConnected
         private var droppedFlag = false
 
-        init(process: String, processDetail: String? = nil, gate: BrowserGate) {
+        init(process: String, processDetail: String? = nil, gate: BrowserGate,
+            connected: @escaping BrowserConnected = { true }) {
             self.process = process
             self.processDetail = processDetail
             self.gate = gate
+            self.connected = connected
         }
 
         var dropped: Bool {
             lock.lock()
             defer { lock.unlock() }
-            return droppedFlag
+            return droppedFlag || !connected()
         }
 
         func drop() {
@@ -90,35 +93,39 @@
         case passkey(BrowserPasskeyChoice)
     }
 
-    /// A thread waiting for the user's answer.
-    final class PromptTicket: @unchecked Sendable {
+    /// One browser thread waiting for the user or for a verified write.
+    private final class BrowserTicket<Value: Sendable>: @unchecked Sendable {
         private let semaphore = DispatchSemaphore(value: 0)
         private let lock = NSLock()
-        private var answer: BrowserAnswer?
+        private var answer: Value?
+        private let refusal: Value
 
-        func resolve(_ new: BrowserAnswer) {
+        init(refusal: Value) { self.refusal = refusal }
+
+        func resolve(_ new: Value) {
             lock.lock()
             defer { lock.unlock() }
             guard answer == nil else { return }
-            answer = new
+            answer = .some(new)
             semaphore.signal()
         }
 
         /// The answer; a timeout is a refusal, and so is `stop` turning true (checked every
         /// tenth of a second: the editor is closing).
-        func wait(timeout: TimeInterval, stop: @Sendable () -> Bool = { false }) -> BrowserAnswer {
+        func wait(timeout: TimeInterval, stop: @Sendable () -> Bool = { false }) -> Value {
             let end = DispatchTime.now() + timeout
             while true {
-                if stop() { resolve(.denied); break }
+                if stop() { resolve(refusal); break }
                 let slice = min(end, .now() + 0.1)
                 if semaphore.wait(timeout: slice) == .success { break }
-                if DispatchTime.now() >= end { resolve(.denied); break }
+                if DispatchTime.now() >= end { resolve(refusal); break }
             }
             lock.lock()
             defer { lock.unlock() }
-            return answer ?? .denied
+            return answer ?? refusal
         }
     }
+    private typealias PromptTicket = BrowserTicket<BrowserAnswer>
 
     /// Browser support: listener, prompts, pairings, manifest install.
     @MainActor
@@ -220,10 +227,10 @@
                 path = made
             }
             let verifier = peerVerifierOverride ?? BrowserPeer.proxyOfThisApp()
-            let server = BrowserSocketServer(path: path, peerVerifier: verifier) { [weak self] peer in
+            let server = BrowserSocketServer(path: path, peerVerifier: verifier) { [weak self] peer, connected in
                 guard let self else { return nil }
                 let process = BrowserPeer.askingProcess(proxyPID: peer)
-                return onMainThread { self.makeHandler(process: process) }
+                return onMainThread { self.makeHandler(process: process, connected: connected) }
             }
             do {
                 try server.start()
@@ -269,8 +276,10 @@
 
         /// Runs on the accepting thread for each client. The connection finds its database
         /// with each request, so it outlives a lock and works again after the next unlock.
-        private func makeHandler(process: BrowserPeer.AskingProcess) -> BrowserFrameHandler? {
-            guard let channel = BrowserChannel(bridge: self, process: process) else { return nil }
+        private func makeHandler(
+            process: BrowserPeer.AskingProcess, connected: @escaping BrowserConnected
+        ) -> BrowserFrameHandler? {
+            guard let channel = BrowserChannel(bridge: self, process: process, connected: connected) else { return nil }
             return { channel.handle($0) }
         }
 
@@ -356,8 +365,8 @@
             remove(prompt.id)
         }
 
-        /// A fill grant cannot authorize a signature, even for the same site.
-        func signIn(_ prompt: BrowserPrompt, account: Int, verified: Bool) {
+        /// A fill grant cannot authorize a passkey, even for the same site.
+        func approvePasskey(_ prompt: BrowserPrompt, account: Int, verified: Bool) {
             guard case .passkey(let request) = prompt.kind,
                 request.accounts.indices.contains(account),
                 request.verification != .required || verified,
@@ -405,7 +414,7 @@
             _ sessionID: UUID, _ kind: BrowserPrompt.Kind, client: BrowserClient? = nil
         ) -> BrowserAnswer {
             if let client, !client.gate.open { return .denied }
-            let ticket = PromptTicket()
+            let ticket = PromptTicket(refusal: .denied)
             let prompt = BrowserPrompt(
                 sessionID: sessionID, kind: kind,
                 process: client?.process ?? BrowserPeer.unknownName,
@@ -414,14 +423,40 @@
                 guard let self else { return ticket.resolve(.denied) }
                 self.enqueue(prompt, ticket, client: client)
             }
-            let gate = client?.gate
             var timeout = promptTimeout
             if case .passkey(let request) = kind {
                 timeout = min(timeout, TimeInterval(request.timeoutMs) / 1000)
             }
-            let answer = ticket.wait(timeout: timeout, stop: { gate?.open == false })
+            let stopped: @Sendable () -> Bool = { client?.gate.open == false || client?.dropped == true }
+            let answer = ticket.wait(timeout: timeout, stop: stopped)
             Task { @MainActor [weak self] in self?.dismiss(prompt.id) }
-            return gate?.open == false ? .denied : answer
+            return stopped() ? .denied : answer
+        }
+
+        fileprivate func browserEditor(_ id: UUID, client: BrowserClient) -> DatabaseEditor? {
+            guard let session = sessions().first(where: { $0.id == id }),
+                let editor = session.editor, editor.browserGate === client.gate,
+                session.browserVault === editor.vault else { return nil }
+            return editor
+        }
+
+        /// The browser waits off the main thread. A switch of tabs cannot
+        /// redirect this save to another database, even with the same name.
+        nonisolated func savePasskey(
+            _ save: any BrowserPasskeySaveProtocol, sessionID: UUID, client: BrowserClient
+        ) -> Vault? {
+            let ticket = BrowserTicket<Vault?>(refusal: nil)
+            let stopped: @Sendable () -> Bool = { !client.gate.open || client.dropped }
+            Task { @MainActor [weak self] in
+                guard let self, let server = self.server, !stopped(),
+                    let editor = self.browserEditor(sessionID, client: client),
+                    await editor.saveBrowserPasskey(save, while: { self.server === server && !stopped() }),
+                    self.server === server, !stopped(), self.browserEditor(sessionID, client: client) === editor
+                else { return ticket.resolve(nil) }
+                ticket.resolve(editor.vault)
+            }
+            let saved = ticket.wait(timeout: TimeInterval(save.remainingMs()) / 1000, stop: stopped)
+            return stopped() ? nil : saved
         }
 
         fileprivate func saveNeeded(_ sessionID: UUID) {
@@ -474,15 +509,17 @@
     private final class BrowserChannel: @unchecked Sendable {
         private weak var bridge: BrowserBridge?
         private let process: BrowserPeer.AskingProcess
+        private let connected: BrowserConnected
         private let connection: BrowserConnection
         /// The database that answered last, with the client its questions are counted under.
         private var bound: BrowserClient?
 
-        init?(bridge: BrowserBridge, process: BrowserPeer.AskingProcess) {
+        init?(bridge: BrowserBridge, process: BrowserPeer.AskingProcess, connected: @escaping BrowserConnected) {
             guard let made = try? BrowserConnection(vault: nil, host: LockedHost(bridge: bridge))
             else { return nil }
             self.bridge = bridge
             self.process = process
+            self.connected = connected
             connection = made
         }
 
@@ -511,7 +548,8 @@
                 unbind(bridge)
                 return
             }
-            let client = BrowserClient(process: process.name, processDetail: process.detail, gate: new.gate)
+            let client = BrowserClient(
+                process: process.name, processDetail: process.detail, gate: new.gate, connected: connected)
             connection.attach(
                 vault: new.vault, host: BridgeHost(bridge: bridge, sessionID: new.sessionID, client: client))
             bound = client
@@ -532,6 +570,7 @@
 
         func approvePairing(fingerprint _: String) throws -> String? { nil }
         func choosePasskey(request _: BrowserPasskeyRequest) throws -> BrowserPasskeyChoice? { nil }
+        func savePasskey(save _: BrowserPasskeySave) throws -> Vault? { nil }
         func consent(kind _: BrowserConsentKind, site _: String, association _: String) throws
             -> BrowserConsent
         { .deny }
@@ -582,10 +621,20 @@
         }
 
         func choosePasskey(request: BrowserPasskeyRequest) throws -> BrowserPasskeyChoice? {
-            guard let bridge,
-                case .passkey(let choice) = bridge.ask(sessionID, .passkey(request), client: client)
+            guard let bridge else { return nil }
+            if request.createFor != nil {
+                let ready = onMainThread {
+                    bridge.browserEditor(self.sessionID, client: self.client)?.canSaveBrowserPasskey()
+                }
+                guard ready == true else { return nil }
+            }
+            guard case .passkey(let choice) = bridge.ask(sessionID, .passkey(request), client: client)
             else { return nil }
             return choice
+        }
+
+        func savePasskey(save: BrowserPasskeySave) throws -> Vault? {
+            bridge?.savePasskey(save, sessionID: sessionID, client: client)
         }
 
         func saveNeeded() {

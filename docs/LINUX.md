@@ -249,10 +249,11 @@ be opened locally with the original credentials.
 
 ## Browser integration
 
-KeePassZero can fill and save logins and use saved passkeys through the unmodified KeePassXC-Browser
-extension. It is **off** until you turn it on. It opens no network connection.
+Through the unmodified KeePassXC-Browser extension, KeePassZero can fill and save
+logins, create passkeys and use them to sign in. Browser integration is **off**
+until you turn it on. It opens no network connection.
 
-1. Open the main menu, **Browser Integration…**, and turn on
+1. Open the main menu, **Browser Integration and Passkeys…**, and turn on
    **Let browsers use the open database**.
 2. Install the KeePassXC-Browser extension from your browser's own store and
    restart the browser.
@@ -305,10 +306,25 @@ off removes the copy, the socket and the browser files.
 
 Approve each sign-in separately. **Deny** cancels the request. With **Enable
 passkeys fallback** on, the browser may then offer another method. It can also
-do this if the database has no matching passkey. The extension uses passkeys
-already registered with the website. It cannot create one here. A database
-with no master password can answer only requests that allow sign-in without
-user verification.
+do this if the database has no matching passkey. A database without a master password
+can answer only requests that allow you to skip user verification.
+
+### Create a passkey on this computer
+
+Use the GTK app and a writable KDBX 4 database.
+Pair KeePassXC-Browser and enable passkeys as above. No phone is needed.
+
+1. Sign in to the website. In its security settings, choose **Add passkey**.
+2. Check the website, browser and account in KeePassZero. Under **Save to**,
+   keep the suggested login, pick another login for this site or choose a
+   new entry in **Browser Passwords**. If there are no eligible logins,
+   KeePassZero offers a new entry. Existing passwords and passkeys stay intact.
+3. Enter the database master password when required and choose **Create Passkey**.
+   Keep your key file or hardware key available if you use one. Wait for the
+   website to confirm, then try signing in with the saved passkey.
+
+If the browser closes during the save, check the site's passkey list before
+removing a local key. Keep another way to sign in until you have tested it.
 
 ## Hardware key
 

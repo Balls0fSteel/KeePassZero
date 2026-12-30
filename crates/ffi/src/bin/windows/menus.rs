@@ -370,7 +370,14 @@ impl Menus {
             (READ_QR, "Read &QR code…"),
             (0, ""),
             (SETTINGS, "&Settings…\tCtrl+,"),
-            (BROWSER, "&Browser integration…"),
+            (
+                BROWSER,
+                if edition::packaged() {
+                    "&Browser integration…"
+                } else {
+                    "&Browser integration and passkeys…"
+                },
+            ),
             (RECENT_CLEAR, "&Clear recent list"),
         ];
         let updates = update::menu_text();

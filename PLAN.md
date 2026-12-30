@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-30_231406_1798668846
+Updated: 2026-12-31_001657_1798672617
 
 **1.0 Beta 5** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-5.md). The source, the Windows setup programs and portable
@@ -113,7 +113,7 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium. Fixed for the next builds.
-- **[Desktop passkey sign-in](docs/work/done/desktop-passkey-sign-in.md)** passed in Firefox on Linux GTK. Check the extension on a signed Mac build and Windows.
+- **Desktop passkey [creation](docs/work/done/desktop-passkey-registration.md) and [sign-in](docs/work/done/desktop-passkey-sign-in.md)** passed in Firefox on Linux GTK. Check the extension on a signed Mac build, Windows and Chromium browsers.
 - **[Desktop QR images](docs/work/done/desktop-qr.md)** still need a [phone check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a live browser prompt (D33).
 - **Windows ARM64 saves.** Investigate intermittent save and checkpoint failures under load. The [desktop checks](docs/work/done/desktop-passkey-sign-in.md) record two cases.
 - **Mac search:** the fix in 1.0 (10) needs a check with a large real database: unlock, then search.

@@ -261,6 +261,12 @@ for the Firefox sign-in test on X11.
       Integration…**. Enable passkeys in the paired extension. Test sign-in with
       one account and with several, then with the wrong password, a denied request
       and while locking. Repeat on Wayland. A phone QR should offer setup first.
+- [ ] **Create a passkey (D51).** With passkeys enabled in the paired extension,
+      add one in the test site's security settings. Check the account and proposed
+      login, deny once, then approve. Try a wrong master password.
+      Reopen the file. The original password still works and the new passkey
+      signs in without a phone. Try a new entry too. A failed save, a revoked
+      pairing or an excluded credential must never report success to the site.
 - [ ] After each save, and after locking and unlocking, the extension connects
       again by itself or with its reload button. Note which.
 - [ ] Deny a request, close the question, let one run out, and lock while one is

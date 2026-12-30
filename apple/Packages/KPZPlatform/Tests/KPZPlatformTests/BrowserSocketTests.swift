@@ -72,6 +72,36 @@
         #expect(BrowserSocketServer.readFrame(client) == nil)
     }
 
+    @Test func waitingHandlerNoticesDisconnectWithoutReadingTheNextFrame() throws {
+        let dir = try shortDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let waiting = DispatchSemaphore(value: 0)
+        let gone = DispatchSemaphore(value: 0)
+        let server = BrowserSocketServer(path: dir.appending(path: "s.sock").path) { _, connected in
+            { data in
+                guard connected() else { return nil }
+                if data == Data("question".utf8) {
+                    waiting.signal()
+                    for _ in 0..<200 {
+                        if !connected() { gone.signal(); break }
+                        usleep(10_000)
+                    }
+                    return nil
+                }
+                return data
+            }
+        }
+        try server.start()
+        defer { server.stop() }
+        let client = try #require(connectClient(server.path))
+        #expect(BrowserSocketServer.writeFrame(client, Data("one".utf8)))
+        #expect(BrowserSocketServer.writeFrame(client, Data("question".utf8)))
+        #expect(BrowserSocketServer.readFrame(client) == Data("one".utf8))
+        #expect(waiting.wait(timeout: .now() + 3) == .success)
+        close(client)
+        #expect(gone.wait(timeout: .now() + 3) == .success)
+    }
+
     @Test func eachClientGetsItsOwnHandlerAndRefusalClosesTheConnection() throws {
         let dir = try shortDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

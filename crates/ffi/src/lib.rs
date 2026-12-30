@@ -83,7 +83,8 @@ mod vault;
 
 pub use browser::{
     BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError,
-    BrowserPasskeyChoice, BrowserPasskeyRequest, BrowserVerification, browser_socket_path,
+    BrowserPasskeyChoice, BrowserPasskeyRequest, BrowserPasskeySave, BrowserVerification,
+    browser_socket_path,
 };
 pub use cancel::CancelToken;
 pub use command::{Command, CommandKind, Credentials, EntryEdit, GroupEdit};

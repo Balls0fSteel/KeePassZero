@@ -190,6 +190,12 @@ The early read-only and build instructions in M4 describe an older build.
   the website without a phone. Check the origin, connection, account chooser and
   Mac verification. Cancel verification, let a prompt expire and lock the database
   during another. None should approve. Check Safari AutoFill separately.
+- [ ] **Create a passkey (D51).** With passkeys enabled in the paired extension,
+  add one in the test site's security settings. Check the account and proposed
+  login, deny once, then approve. Try with auto-save off and cancel verification once.
+  Reopen the file. The original password still works and the new passkey
+  signs in without a phone. Try a new entry too. A failed save, a revoked
+  pairing or an excluded credential must never report success to the site.
 - [ ] **TestFlight.** Clean install and upgrade on separate test accounts. Recheck
   icon, version, settings, recent-file permissions, backup recovery, AutoFill
   registration, offline use and opening a file in KeePassXC after the upgrade.

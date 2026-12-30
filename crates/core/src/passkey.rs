@@ -42,7 +42,7 @@ use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use kpz_kdbx::secret::{SecretString, Text};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
-use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
+use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, EncodePublicKey as _, LineEnding};
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
@@ -496,12 +496,27 @@ impl Passkey {
 
     /// The registration answer for this passkey ("none" attestation, counter 0).
     pub fn registration(&self) -> Registration {
-        let authenticator_data = self.authenticator_data(true);
+        self.registration_with_verification(true)
+    }
+
+    /// Registration from the browser has the same verification rules as an
+    /// assertion. An explicit Create click alone proves presence only.
+    pub fn registration_with_verification(&self, verified: bool) -> Registration {
+        let authenticator_data = self.authenticator_data_for(true, verified);
         Registration {
             credential_id: self.info.credential_id.clone(),
             attestation_object: attestation_object_none(&authenticator_data),
             authenticator_data,
         }
+    }
+
+    /// SubjectPublicKeyInfo for AuthenticatorAttestationResponse.getPublicKey().
+    pub fn public_key_der(&self) -> Result<Vec<u8>, PasskeyError> {
+        self.key
+            .verifying_key()
+            .to_public_key_der()
+            .map(|doc| doc.as_bytes().to_vec())
+            .map_err(|_| PasskeyError::Malformed("public key"))
     }
 }
 
@@ -631,7 +646,19 @@ impl Vault {
         if empty(current, "URL") {
             changes.push(plain("URL", format!("https://{rp}")));
         }
-        self.edit_entry(&id, changes, now)?;
+        // A separate registration must keep the original login in history
+        // even if it was edited in this same KDBX second. A tied timestamp
+        // would also let the original win a merge with the on-disk file.
+        let last = current
+            .and_then(|e| e.times.as_ref())
+            .and_then(|t| t.last_modification_time.as_ref())
+            .and_then(|time| time.value());
+        let at = if matches!(target, PasskeyTarget::Entry(_)) && last == Some(now) {
+            Timestamp(now.0.saturating_add(1))
+        } else {
+            now
+        };
+        self.edit_entry(&id, changes, at)?;
         passkey.info.entry = id;
         Ok((id, passkey))
     }

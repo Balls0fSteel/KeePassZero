@@ -695,7 +695,7 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
 - [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
   `keepasszero-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
   second copy of the program that already has it on): the setting stays off and a message names the cause.
-- [ ] **Install.** Menu > Browser integration…: the status lists each browser; the note warns the
+- [ ] **Install.** Menu > Browser integration and passkeys…: the status lists each browser; the note warns the
   extension IDs are unchecked. Install for Chrome, Edge and Firefox. Check
   `HKCU\Software\Google\Chrome\NativeMessagingHosts\org.keepassxc.keepassxc_browser` (and the Edge and
   Mozilla keys) point at manifests in `%LOCALAPPDATA%\KeePassZero`, and the manifest path is the proxy.
@@ -715,6 +715,12 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
   already chosen. Check the origin, connection and account. Test a wrong password,
   the right password, a key file, Deny, expiry and locking while the prompt is open.
   A phone QR offers browser setup first. The Store edition explains the limitation.
+- [ ] **Create a passkey (D51).** With passkeys enabled in the paired extension,
+  add one in the test site's security settings. Check the account and proposed
+  login, deny once, then approve. Try a wrong master password.
+  Reopen the file. The original password still works and the new passkey
+  signs in without a phone. Try a new entry too. A failed save, a revoked
+  pairing or an excluded credential must never report success to the site.
 - [ ] **Save a login.** Submit a new login in the browser: consent (save), then the status says
   "Saved changes made from the browser" and the new entry is in the list under "Browser Passwords" and in
   the file after lock and reopen. The extension reconnects by itself afterwards (a save closes its connection).

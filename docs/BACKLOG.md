@@ -79,8 +79,7 @@ and several entries at once.
   messages are perhaps not read aloud.
 - **Several entries at once** on the Mac, Linux and the phones: Windows has it, and its rules (`desktop::batch`) are ready for Linux. No app can copy entries to
   another database.
-- **Register passkeys through the browser extension** (`passkeys-register`). Sign-in with an existing passkey is covered by D50.
-- **Mac:** make the AutoFill settings shortcut available outside the passkey guide. Add the Apple Watch unlock mentioned in SECURITY_DESIGN.md.
+- **Mac:** add the Apple Watch unlock mentioned in SECURITY_DESIGN.md.
 - **Android:** no password generator while filling a sign-up form. **Both phones:** attachments can only be saved out, not viewed.
 - **Merging:** two groups moved into each other on two devices keep their two nestings; a revoked browser pairing in the other copy comes back;
   changed database settings can lose to the other copy without a word.

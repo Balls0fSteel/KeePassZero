@@ -443,7 +443,13 @@ pub fn keep_beside_browser(ours: &Vault, merged: &Vault, now: i64) -> Result<(),
         })
     };
     let there = versions(merged)?;
+    // A passkey save has already checked its whole target against the disk
+    // version. Replaying only the two login fields could strip the new key.
+    let registration = ours.with(|s| Ok(s.browser_registration.as_ref().map(|p| p.entry.to_string())))?;
     for (id, count) in versions(ours)? {
+        if registration.as_ref() == Some(&id) {
+            continue;
+        }
         if there.get(&id).is_none_or(|n| *n <= count) {
             continue;
         }

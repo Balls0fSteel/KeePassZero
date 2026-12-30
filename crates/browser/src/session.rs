@@ -203,7 +203,8 @@ impl Session {
             "set-login" => self.set_login(app, inner, &hash),
             "generate-password" => self.generate_password(app),
             "get-totp" => self.get_totp(app, inner),
-            "passkeys-get" => self.get_passkey(app, inner, &hash),
+            "passkeys-get" => self.passkey(app, inner, &hash, false),
+            "passkeys-register" => self.passkey(app, inner, &hash, true),
             "lock-database" => self.lock_database(app),
             _ => Err(Failure(ErrorCode::UnknownAction)),
         };
@@ -429,7 +430,13 @@ impl Session {
         Ok(obj([("password", json!(pw.as_str()))]))
     }
 
-    fn get_passkey(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>, hash: &str) -> Reply {
+    fn passkey(
+        &mut self,
+        app: &mut dyn BrowserApp,
+        inner: &Map<String, Value>,
+        hash: &str,
+        creating: bool,
+    ) -> Reply {
         let association = self
             .matching_key(app, inner)
             .ok_or(Failure(ErrorCode::AssociationFailed))?;
@@ -441,13 +448,26 @@ impl Session {
                 json!({"errorCode": (ErrorCode::AccessDenied as u32).to_string()}),
             )])
         };
-        let Some(request) = crate::passkey::Request::parse(inner) else {
-            return Ok(denied());
+        let (ceremony, response) = if creating {
+            let Some(request) = crate::passkey::Creation::parse(inner) else {
+                return Ok(denied());
+            };
+            let Ok(saved) = app.register_passkey(&association, &request) else {
+                return Ok(denied());
+            };
+            let response = request.response(&saved);
+            (request.ceremony, response)
+        } else {
+            let Some(request) = crate::passkey::Request::parse(inner) else {
+                return Ok(denied());
+            };
+            let Ok(assertion) = app.get_passkey(&association, &request) else {
+                return Ok(denied());
+            };
+            let response = request.response(&assertion);
+            (request.ceremony, response)
         };
-        let Ok(assertion) = app.get_passkey(&association, &request) else {
-            return Ok(denied());
-        };
-        if request.expired()
+        if ceremony.expired()
             || !self.is_verified(app, &association)
             || !app
                 .database_identity()
@@ -455,7 +475,7 @@ impl Session {
         {
             return Ok(denied());
         }
-        Ok(obj([("response", request.response(&assertion))]))
+        Ok(obj([("response", response)]))
     }
 
     fn get_totp(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>) -> Reply {

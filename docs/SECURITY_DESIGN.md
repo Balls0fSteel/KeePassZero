@@ -429,7 +429,7 @@ reliably wiped.
   That answer holds for one kind of request, one paired browser, one scheme, host and port, and the
   entries that matched when it was given: a new match asks again. It lives in memory with the
   open database and goes with the lock or the pairing. A save asks every time.
-- **A passkey signs one live request.** The paired extension reports the calling origin.
+- **Each passkey request belongs to one website.** The paired extension reports the calling origin.
   The app trusts it for that fact. It requires HTTPS (HTTP is allowed for localhost),
   checks the relying-party ID against the origin using the Public Suffix List
   including its private section, and refuses reported cross-origin contexts.
@@ -439,6 +439,25 @@ reliably wiped.
   the site's allowed credential IDs, if given. With no list, it needs a user handle.
   Expired, deleted and unreadable credentials are skipped. The browser receives a signed
   assertion for the chosen account only. The private key stays in the app.
+- **Registration (D51) needs its own approval.** The site must offer ES256 or
+  the WebAuthn defaults and accept a discoverable platform credential. Check
+  its excluded credential IDs for this relying party. The local picker offers
+  current password entries for the origin or relying-party host and their
+  usual `www` twins. It skips ambiguous IDs, expired entries, the recycle bin
+  and entries with any passkey data. A unique matching user name selects a
+  suggestion. Only the user can approve it. The site learns no local logins.
+- **Save before replying.** The approved edit can be applied once to the
+  chosen database revision. Windows and GTK isolate it in a snapshot. The Mac
+  uses the editor's save queue and can undo the unwritten edit if no other
+  change intervened. Check the incoming file before a merge can restore a revoked pairing.
+  Refuse a changed login or a newly excluded credential. Verify the
+  encrypted file and confirm replacement, then recheck the pairing, public key,
+  account, exclusions and deadline before returning the registration with
+  `none` attestation. No private key goes to the extension.
+- **Cancellation can race a save.** Closing the connection, a lock or timeout
+  prevents confirmation. A write already in progress, encrypted recovery or
+  concurrent edits can leave a local passkey the site never received. Preserve
+  the user's data. Check the site's account settings before removing that key.
 - **Approval and verification are separate.** A passkey always asks again, with no
   lasting grant. If the site requires user verification, the app must verify the
   user for this request. A fresh macOS device-owner check or a successful Windows
