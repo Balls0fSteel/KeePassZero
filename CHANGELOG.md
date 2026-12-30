@@ -2,10 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-30_013641_1798591001 1.0 Beta 5 published
+
+- The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.5) has the source, the Windows setup programs and portable files and
+  both Android apps, from `ecb9821`. All nine hosted checks passed. The Windows files come from the hosted packaging run, which also ran the setup test.
+- **Updates are live** (D46): the website has the first signed `update.txt`. An installed copy that was built as Beta 4 updated itself to the published
+  Beta 5 from the real addresses. Every later release must renew the list.
+- Mac and iPhone 1.0 (13) are in internal TestFlight testing. The website offers Beta 5 (`1c59290`).
+- The [record](docs/work/done/beta-5.md) has the details. The hand checks on real devices are still open.
+
 ## 2026-12-29_110259_1798538579 Beta 5 packages built and checked
 
 - The Windows, Android, Mac and iPhone packages of Beta 5 are built and passed their checks. Nothing is pushed, sent to Apple or published. See the
-  [record](docs/work/beta-5.md) for results and the steps that are left.
+  [record](docs/work/done/beta-5.md) for results and the steps that are left.
 - With both finished setup programs on Windows 11: install, open a database, copy a password, uninstall. The password was gone after a lock and after the
   time was up (ARM64) or the app was closed (x64, under emulation).
 - **Texts corrected** after a review against the code; `rustix` is now listed with the direct dependencies in the notices.
@@ -13,7 +22,7 @@ Newest first. Entries are not rewritten; corrections go in a new entry.
 ## 2026-12-29_095021_1798534221 1.0 Beta 5 prepared
 
 - Version 1.0.0-beta.5 for all crates and both Android apps, and build 13 for Mac and iPhone. The [test guide](docs/BETA.md) says what is new
-  and why every device should get the update. Nothing is published; [state and steps](docs/work/beta-5.md).
+  and why every device should get the update. Nothing is published; [state and steps](docs/work/done/beta-5.md).
 - **All four earlier betas** for Windows leave copied passwords on the clipboard, not only Beta 4: their code reads the number of the clipboard at the same place.
 - The website source names Beta 5. This is the first release with the setup program, so also the first that can be offered as an update later.
 

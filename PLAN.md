@@ -4,11 +4,11 @@
 
 ## Now
 
-Updated: 2026-12-29_110259_1798538579
+Updated: 2026-12-30_013641_1798591001
 
-**1.0 Beta 4** — [Public testing guide](docs/BETA.md) and
-[record](docs/work/done/beta-4.md). The source, portable Windows
-binaries and both Android apps are live. Apple testing stays private and Linux builds remain local.
+**1.0 Beta 5** — [Public testing guide](docs/BETA.md) and
+[record](docs/work/done/beta-5.md). The source, the Windows setup programs and portable
+files and both Android apps are live. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 
@@ -17,8 +17,8 @@ The Windows Store still needs a developer account, identity and hand checks.
 and [release checklist](docs/work/mac-release.md). Before each release, recheck hosted CI, signed builds,
 and the [privacy](docs/work/done/release-privacy.md) of all later changes, the tag and the packages.
 
-1. TestFlight 1.0 (12) for Mac and iPhone is in beta testing in the private internal
-   group. The next build adds the iPhone's licence pages and the privacy manifests.
+1. TestFlight 1.0 (13) for Mac and iPhone is in beta testing in the private internal
+   group. It has the iPhone's licence pages and the privacy manifests.
    Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill, check that a site accepts a new passkey, and run the
    [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only) with synthetic copies.
@@ -49,23 +49,23 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**1.0 Beta 4 is out** on GitHub, the website and TestFlight. It went out before these hand checks, which are still open:
+**1.0 Beta 5 is out** on GitHub, the website and TestFlight. It went out before these hand checks, which are still open:
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
 - look at the Windows app on a real screen with high DPI, with Narrator and on Windows 10.
 
-**New look of the Windows, Linux and terminal apps** is on `main` and in no release yet ([record](docs/work/done/desktop-look.md)). It needs a look on two real displays.
+**New look of the Windows, Linux and terminal apps** is in Beta 5 ([record](docs/work/done/desktop-look.md)). It needs a look on two real displays.
 
-**Browser, recycle bins and Windows** are on `main` and in no release yet: codes and passwords through the real extension (D47), two recycle bins become one (D48),
+**Browser, recycle bins and Windows** are in Beta 5: codes and passwords through the real extension (D47), two recycle bins become one (D48),
 one Windows program with an icon beside the clock (D49), several entries at once on Windows. Open: the Mac app with the extension, and Chrome on a [phone](docs/ANDROID-MANUAL-TESTS.md).
 
-**Everything untested was tested** on virtual machines ([record](docs/work/done/test-round-2026-12.md)); about 140 findings are repaired and in no release yet.
-**The published betas for Windows never clear a copied password from the clipboard.** [Beta 5](docs/work/beta-5.md) with the fix is built and checked, not published. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
+**Everything untested was tested** on virtual machines ([record](docs/work/done/test-round-2026-12.md)); about 140 findings are repaired in Beta 5.
+**Betas 1 to 4 for Windows never clear a copied password from the clipboard;** Beta 5 does. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
 and what needs real devices: fingerprint and face, YubiKey, real cloud accounts, a real Windows 10 PC, screen readers by ear, sleep.
 
-**Windows setup and updates** (D46) are built and in no release yet: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
-([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), and `update.txt` on the website [after the next release](docs/work/windows-release.md#github-release-checklist-owner).
+**Windows setup and updates** (D46) are in Beta 5, `update.txt` is on the website, and **every later release must renew it**: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
+([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), [steps for a release](docs/work/windows-release.md#github-release-checklist-owner).
 
 The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
 
@@ -98,7 +98,7 @@ The website and the store texts have no pictures of the apps yet; the stores nee
 | M8 | Browser support | built (Mac, Windows, Linux); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
-The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (12).
+The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (13).
 Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md) passed the Nextcloud and

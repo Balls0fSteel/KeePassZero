@@ -76,9 +76,11 @@ signing metadata, account details and test logs outside Git.
   beta testing. It brings changing and removing codes and passkeys. Encryption is unchanged.
 - [x] Mac and iPhone 1.0 (12) from `20c3485`, the Beta 4 version commit, passed the same checks and are in internal
   beta testing. The encryption libraries are unchanged. See the [Beta 4 record](done/beta-4.md).
+- [x] Mac and iPhone 1.0 (13) from `9bc2d97`, for Beta 5, passed the same checks and are in internal beta testing. The encryption
+  libraries are unchanged. See the [Beta 5 record](done/beta-5.md).
 - [ ] Install from TestFlight on macOS 26 or later. Run the
   [first session](../MANUAL-TESTS.md)
-  with disposable databases. Test the upgrade from build 3 to 12, including
+  with disposable databases. Test the upgrade from build 3 to 13, including
   Finder opening, separate entry editors and resizing.
 - [ ] Use a new build number and a separate distribution export for any
   external testing or App Store submission. Obtain approval first.

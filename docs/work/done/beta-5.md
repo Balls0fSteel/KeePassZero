@@ -1,8 +1,10 @@
 # 1.0 Beta 5
 
+**Done.** The prerelease, the website with the update list and TestFlight have Beta 5. The hand checks below are still open.
+
 A GitHub prerelease with the source, the Windows setup programs and portable files and both Android apps, and TestFlight 1.0 (13) for
-Mac and iPhone from the same commit. Steps as for [Beta 4](done/beta-4.md). New: the setup programs, and the list that offers
-the version to installed copies ([D46](../DECISIONS.md)).
+Mac and iPhone from the same commit. Steps as for [Beta 4](beta-4.md). New: the setup programs, and the list that offers
+the version to installed copies ([D46](../../DECISIONS.md)).
 
 **Goal:** Windows users get the fix for copied passwords that were never cleared from the clipboard. All earlier betas have that fault.
 
@@ -39,13 +41,17 @@ The release files, notes and checksums are in the untracked `target/beta-5/`, th
 - [ ] Fingerprint and face, YubiKey, Windows Hello, real cloud accounts on two devices, a real Windows 10 PC, screen readers by ear, sleep.
 - [ ] The extension in Firefox and Chrome on Windows, and with a signed Mac app.
 
-## Publishing (each step needs the owner's word)
+## Publishing
 
-1. [ ] Push `main` and wait for the hosted checks.
-2. [ ] Run the Windows packaging workflow on that commit. It also runs `test-setup.ps1`, for the first time there. Its files are the ones to publish.
-3. [ ] Tag the commit as `v1.0.0-beta.5` with a UTC date and make the prerelease. Compare the anonymous downloads with the prepared files.
-4. [ ] Validate and upload 1.0 (13) for Mac and iPhone, add the testing notes and the internal group.
-5. [ ] Refresh the website branch, in the same step with `update.txt`: sign it with the owner's key from the published files. Do this right after
-   step 3. Until it is there, **Check for updates** in an installed Beta 5 says that the website did not answer as expected.
-6. [ ] Check **Check for updates** in an installed copy.
-7. [ ] Update `PLAN.md` and move this file to `done/`.
+1. [x] Push `main` and wait for the hosted checks. All nine pass on `ecb9821`. The Rust job on the hosted Mac was cancelled twice, as no machine
+   was free, and passed on the third start.
+2. [x] Run the Windows packaging workflow on that commit: [run](https://github.com/Balls0fSteel/KeePassZero/actions/runs/52635589622). `test-setup.ps1` passed
+   there for one user and for all, for the first time on a hosted machine. These files are the published ones. In the VM both setup programs were
+   installed, copied passwords were cleared, and both were removed again.
+3. [x] Tag `ecb9821` as `v1.0.0-beta.5` with a UTC date and make the prerelease. Published 2026-12-30 00:31 UTC. All eleven anonymous downloads
+   are byte for byte the prepared files.
+4. [x] Validate and upload 1.0 (13) for Mac and iPhone, add the testing notes and the internal group. Both are in internal beta testing.
+5. [x] Refresh the website branch together with the signed `update.txt`: `1c59290` is live. The live list is byte for byte the signed one, and every GitHub link works.
+6. [x] **Check for updates** against the live site, with the updater of an installed copy on Windows 11 (ARM64): a fresh Beta 5 is current. A copy built as
+   version Beta 4 found Beta 5, downloaded it, installed it and started again as the published file.
+7. [x] Update `PLAN.md` and move this file to `done/`.
