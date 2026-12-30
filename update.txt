@@ -1,0 +1,5 @@
+KeePassZero updates 1
+signature=TdkBQefek3va9nf0wiWYslSvmLnJMq4R3KbBiRIwxjf72wTIZJcH3CaQ0bdiitUK8IaAvgcWexSrlS17L16I9w==
+test=1.0.0-beta.5
+test-x64=24127c44cce5b8c993ec1d82e0e6fc9c7897c4335027d5cfeeecb0ff050e3e34 2832093
+test-arm64=9d2b3c2575ac9aefaf5f229044c2a966093eed5993574e7c59043f91456cbb06 2664641
