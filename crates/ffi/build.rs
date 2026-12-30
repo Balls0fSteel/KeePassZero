@@ -19,10 +19,16 @@ fn main() {
         "cargo:rustc-link-arg-bin=keepasszero-windows=/MANIFESTINPUT:{}",
         manifest.display()
     );
+    println!("cargo:rerun-if-env-changed=RC");
+    println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     if let Some(res) = version_resource() {
         println!("cargo:rustc-link-arg-bin=keepasszero-windows={}", res.display());
+    } else if cfg!(windows) {
+        println!(
+            "cargo:error=Cannot embed the application icon and version. Check the Windows SDK and rc.exe output."
+        );
     } else {
-        println!("cargo:warning=rc.exe not found: the executable has no icon and no version resource");
+        println!("cargo:warning=Windows resources unavailable for cross-check");
     }
 }
 

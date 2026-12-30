@@ -2,6 +2,13 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-30_120732_1798628852 Clearer Windows icons
+
+- The title bar and taskbar use the same vault icon as Explorer and the tray. Small sizes have a larger
+  keyhole and no dial marks. Windows get fresh icons when they move between displays of different scales.
+- Native Windows builds now fail if the SDK cannot embed the icon and version. On Windows 11 ARM64,
+  the icon extracted from the executable matched the 32-pixel artwork exactly. Three native tests passed.
+
 ## 2026-12-30_013641_1798591001 1.0 Beta 5 published
 
 - The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.5) has the source, the Windows setup programs and portable files and

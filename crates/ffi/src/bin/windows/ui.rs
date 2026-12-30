@@ -401,6 +401,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MENUCHAR => return menus::letter(lp as HMENU, wp as u16),
         WM_DPICHANGED => {
             theme::set_window_dpi(hwnd, i32::from(wp as u16));
+            crate::tray::window_icons(hwnd, Some(u32::from(wp as u16)));
             // Before the move below, whose resize must find the new scale.
             send(hwnd, Action::Scale);
             // SAFETY: Windows suggests a place for the window on its new display.
@@ -417,7 +418,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 );
             }
         }
-        WM_DESTROY => theme::forget_window(hwnd),
+        WM_DESTROY => {
+            crate::tray::window_icons(hwnd, None);
+            theme::forget_window(hwnd);
+        }
         WM_LBUTTONDOWN => theme::click_frame(hwnd, lp as i16 as i32, (lp >> 16) as i16 as i32),
         WM_CONTEXTMENU => {
             // SAFETY: a plain query of the control that was clicked.
@@ -686,7 +690,6 @@ enum Head {
 
 struct Window {
     root: HWND,
-    icon: HICON,
     scale: i32,
     /// The colours its controls have.
     look: Cell<theme::Look>,
@@ -5598,9 +5601,6 @@ impl Drop for Window {
             KillTimer(self.root, 1);
             WTSUnRegisterSessionNotification(self.root);
             DestroyWindow(self.root);
-            if !self.icon.is_null() {
-                DestroyIcon(self.icon);
-            }
         }
         // Events still queued for this window must not reach a later one that reuses the handle.
         QUEUE.with_borrow_mut(|q| q.retain(|e| e.window != self.root));
@@ -6432,6 +6432,28 @@ mod tests {
         let dir = scratch()?;
         let mut windows = vec![window_on(&dir, "k40_aeskdf10_aes_pw.kdbx", "scale.kdbx")?];
         wait_all(&mut windows)?;
+        let check_icons = |w: &Window| {
+            for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+                // SAFETY: query this window's borrowed icon and free only the bitmap copies.
+                unsafe {
+                    let icon = SendMessageW(w.root, WM_GETICON, kind as usize, 0) as HICON;
+                    let mut info = ICONINFO::default();
+                    assert_ne!(GetIconInfo(icon, &mut info), 0);
+                    let mut bitmap = BITMAP::default();
+                    let read = GetObjectW(
+                        info.hbmColor,
+                        size_of::<BITMAP>() as i32,
+                        (&raw mut bitmap).cast(),
+                    );
+                    DeleteObject(info.hbmColor);
+                    DeleteObject(info.hbmMask);
+                    assert_ne!(read, 0);
+                    let side = GetSystemMetricsForDpi(metric, w.scale as u32);
+                    assert_eq!((bitmap.bmWidth, bitmap.bmHeight), (side, side));
+                }
+            }
+        };
+        check_icons(&windows[0]);
         let before = windows[0].scale;
         let (other, line) = (before * 2, windows[0].entries.message(LB_GETITEMHEIGHT, 0, 0));
         let font = |w: &Window| w.find.message(WM_GETFONT, 0, 0);
@@ -6449,6 +6471,7 @@ mod tests {
         step_in_place(&mut windows)?;
         let w = &windows[0];
         assert_eq!(w.scale, other);
+        check_icons(w);
         assert!(font(w) != small, "a font of the new size");
         assert_eq!(w.entries.message(LB_GETITEMHEIGHT, 0, 0), line * 2);
         assert_eq!(w.groups.message(LB_GETITEMHEIGHT, 0, 0), place * 2);
@@ -7055,7 +7078,8 @@ mod tests {
     fn native_controls_filter_cancel_and_lock() -> Result<(), &'static str> {
         let mut window = Window::create().ok_or("no Windows desktop")?;
         window.backups = None;
-        assert!(!window.icon.is_null());
+        // SAFETY: query our registered window class for the embedded application icon.
+        assert_ne!(unsafe { GetClassLongPtrW(window.root, GCLP_HICON) }, 0);
         window.path = Some(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tests/fixtures/gen_k41_chacha20_argon2id_pw_otp_refs.kdbx"),

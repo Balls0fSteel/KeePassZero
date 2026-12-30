@@ -249,6 +249,21 @@ mod win {
         }
     }
 
+    /// Each window owns two icons. Replace them on a scale change and detach them at destruction.
+    pub fn window_icons(window: HWND, dpi: Option<u32>) {
+        for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let icon = dpi.map_or(null_mut(), |dpi| picture(metric, dpi, true));
+            // SAFETY: only called for our own window. WM_SETICON returns the previous
+            // per-window handle, which we created here and Windows no longer uses.
+            unsafe {
+                let old = SendMessageW(window, WM_SETICON, kind as usize, icon as isize) as HICON;
+                if !old.is_null() {
+                    DestroyIcon(old);
+                }
+            }
+        }
+    }
+
     /// The icon of the program in one of the sizes of Windows.
     fn picture(size: SYSTEM_METRICS_INDEX, dpi: u32, unlocked: bool) -> HICON {
         // SAFETY: the first icon in this program, or one of the system; both are freed here

@@ -31,6 +31,7 @@ impl Window {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(procedure),
                 hInstance: instance,
+                hIcon: LoadIconW(instance, 1 as _),
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
                 hbrBackground: null_mut(),
                 lpszClassName: class,
@@ -127,15 +128,7 @@ impl Window {
                 };
             }
             let edit = WS_TABSTOP | ES_AUTOHSCROLL as u32;
-            let png = include_bytes!(
-                "../../../../../apple/App-macOS/Assets.xcassets/AppIcon.appiconset/Vault-128x128-1x.png"
-            );
-            let icon =
-                CreateIconFromResourceEx(png.as_ptr(), png.len() as u32, 1, 0x30000, 0, 0, LR_DEFAULTCOLOR);
-            if !icon.is_null() {
-                SendMessageW(root, WM_SETICON, ICON_BIG as usize, icon as isize);
-                SendMessageW(root, WM_SETICON, ICON_SMALL as usize, icon as isize);
-            }
+            crate::tray::window_icons(root, Some(scale as u32));
             // Tab goes through a page in the order in which the controls are made here.
             use Kind::{Normal, Primary, Quiet as Flat, Sign};
             let back = button!(BACK, "Another database", Flat, Some(theme::BACK), false);
@@ -302,6 +295,9 @@ impl Window {
                 recent: RECENT,
                 boxed: CF_LIST,
             };
+            let png = include_bytes!(
+                "../../../../../apple/App-macOS/Assets.xcassets/AppIcon.appiconset/Vault-128x128-1x.png"
+            );
             let panes = Rc::new(Panes::new(root, view, [groups, entries, recent], ids, png));
             panes.attach();
             // Both can show what is typed.
@@ -310,7 +306,6 @@ impl Window {
                 guard_copy(password.0);
             }
             let window = Self {
-                icon,
                 root,
                 scale,
                 look: Cell::new(theme::look()),
