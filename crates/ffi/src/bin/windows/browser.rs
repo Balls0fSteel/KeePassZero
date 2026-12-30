@@ -34,7 +34,10 @@ use std::time::{Duration, Instant};
 use kpz_browser::framing;
 use kpz_browser::winpipe::{self, Event, Pipe};
 use kpz_ffi::desktop::browser_gate::{Client, Found, Gate};
-use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::{
+    BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, BrowserPasskeyChoice,
+    BrowserPasskeyRequest, BrowserVerification, Vault,
+};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY, FILETIME, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     LocalFree,
@@ -108,6 +111,16 @@ pub enum BrowserEvent {
         site: String,
         association: String,
         reply: Sender<BrowserConsent>,
+    },
+    /// One assertion only. The prompt expires with the request, even while queued.
+    Passkey {
+        database: Arc<Vault>,
+        gate: Arc<Gate>,
+        asked_by: String,
+        request: BrowserPasskeyRequest,
+        deadline: Instant,
+        waiting: std::sync::Weak<()>,
+        reply: Sender<Option<BrowserPasskeyChoice>>,
     },
     /// The browser changed the database (a pairing or a saved login): save it.
     SaveNeeded { database: Arc<Vault>, gate: Arc<Gate> },
@@ -604,7 +617,7 @@ impl PromptHost {
     }
 
     /// Ask the UI; `None` is a refusal (limit, timeout, stop, no UI).
-    fn ask<T>(&self, make: impl FnOnce(Sender<T>) -> BrowserEvent) -> Option<T> {
+    fn ask<T>(&self, deadline: Instant, make: impl FnOnce(Sender<T>) -> BrowserEvent) -> Option<T> {
         if !self.gate.is_open() {
             return None;
         }
@@ -625,7 +638,6 @@ impl PromptHost {
         }
         let (tx, rx) = mpsc::channel();
         self.events.send(make(tx)).ok()?;
-        let deadline = Instant::now() + self.timeout;
         loop {
             if self.shared.stopped.load(Ordering::SeqCst) || self.state.dropped.load(Ordering::SeqCst) {
                 return None;
@@ -647,7 +659,7 @@ impl PromptHost {
 impl BrowserHost for PromptHost {
     fn approve_pairing(&self, fingerprint: String) -> Result<Option<String>, BrowserHostError> {
         Ok(self
-            .ask(|reply| BrowserEvent::Pairing {
+            .ask(Instant::now() + self.timeout, |reply| BrowserEvent::Pairing {
                 database: self.vault.clone(),
                 gate: self.gate.clone(),
                 asked_by: self.asked_by(),
@@ -664,7 +676,7 @@ impl BrowserHost for PromptHost {
         association: String,
     ) -> Result<BrowserConsent, BrowserHostError> {
         Ok(self
-            .ask(|reply| BrowserEvent::Consent {
+            .ask(Instant::now() + self.timeout, |reply| BrowserEvent::Consent {
                 database: self.vault.clone(),
                 gate: self.gate.clone(),
                 asked_by: self.asked_by(),
@@ -674,6 +686,40 @@ impl BrowserHost for PromptHost {
                 reply,
             })
             .unwrap_or(BrowserConsent::Deny))
+    }
+
+    fn choose_passkey(
+        &self,
+        request: BrowserPasskeyRequest,
+    ) -> Result<Option<BrowserPasskeyChoice>, BrowserHostError> {
+        let count = request.accounts.len();
+        if count == 0 || request.timeout_ms == 0 {
+            return Ok(None);
+        }
+        let required = request.verification == BrowserVerification::Required;
+        let deadline = Instant::now() + self.timeout.min(Duration::from_millis(request.timeout_ms.into()));
+        // The last strong reference goes away when this call returns for any reason,
+        // including a stopped server or a client dropped while a dialog is open.
+        let waiting = Arc::new(());
+        let choice = self
+            .ask(deadline, |reply| BrowserEvent::Passkey {
+                database: self.vault.clone(),
+                gate: self.gate.clone(),
+                asked_by: self.asked_by(),
+                request,
+                deadline,
+                waiting: Arc::downgrade(&waiting),
+                reply,
+            })
+            .flatten();
+        Ok(choice.filter(|answer| {
+            (answer.index as usize) < count
+                && (!required || answer.verified)
+                && Instant::now() < deadline
+                && self.gate.is_open()
+                && !self.shared.stopped.load(Ordering::SeqCst)
+                && !self.state.dropped.load(Ordering::SeqCst)
+        }))
     }
 
     fn save_needed(&self) {
@@ -1346,6 +1392,56 @@ mod tests {
             _ => panic!("wrong event"),
         }
         assert!(t.join().unwrap());
+        assert_eq!(shared.open_prompts.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_passkey_choice_is_valid_only_for_this_live_request() {
+        let shared = Shared::new();
+        let (tx, rx) = mpsc::channel();
+        let h = host(&shared, tx, Duration::from_secs(5));
+        let request = BrowserPasskeyRequest {
+            origin: "https://login.example.org".into(),
+            rp_id: "example.org".into(),
+            association: "test".into(),
+            accounts: vec!["First".into(), "Second".into()],
+            verification: BrowserVerification::Required,
+            timeout_ms: 5000,
+        };
+        for (index, verified, accepted) in [(1, true, true), (2, true, false), (0, false, false)] {
+            let t = thread::spawn({
+                let h = h.clone();
+                let request = request.clone();
+                move || h.choose_passkey(request).unwrap()
+            });
+            let BrowserEvent::Passkey {
+                asked_by,
+                request,
+                waiting,
+                reply,
+                ..
+            } = rx.recv().unwrap()
+            else {
+                panic!("wrong event");
+            };
+            assert_eq!(asked_by, "Test browser");
+            assert_eq!(request.accounts.len(), 2);
+            assert!(waiting.upgrade().is_some());
+            let choice = BrowserPasskeyChoice { index, verified };
+            reply.send(Some(choice)).unwrap();
+            assert_eq!(t.join().unwrap(), accepted.then_some(choice));
+            assert!(waiting.upgrade().is_none());
+        }
+        let short = BrowserPasskeyRequest {
+            timeout_ms: 20,
+            ..request
+        };
+        assert_eq!(h.choose_passkey(short).unwrap(), None);
+        let BrowserEvent::Passkey { waiting, reply, .. } = rx.recv().unwrap() else {
+            panic!("wrong event");
+        };
+        assert!(waiting.upgrade().is_none());
+        assert!(reply.send(None).is_err());
         assert_eq!(shared.open_prompts.load(Ordering::SeqCst), 0);
     }
 

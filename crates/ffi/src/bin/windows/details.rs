@@ -150,7 +150,12 @@ pub fn rows(entry: &EntryDetail, now: i64, date: impl Fn(i64) -> String) -> Vec<
     if entry.has_passkey {
         fact(
             "Passkey",
-            "Saved. Sign in with it on a Mac or a phone.".into(),
+            if crate::edition::packaged() {
+                "Saved. Browser sign-in needs the portable or installed desktop version."
+            } else {
+                "Saved. See Menu > Browser integration to sign in on this PC."
+            }
+            .into(),
             Kind::Fact,
             false,
         );
@@ -292,6 +297,20 @@ mod tests {
             in_recycle_bin: false,
             has_otp: true,
             has_passkey: false,
+        }
+    }
+
+    #[test]
+    fn passkey_sign_in_points_to_browser_integration_only_when_available() {
+        let mut e = entry(Vec::new());
+        e.has_passkey = true;
+        for packaged in [false, true] {
+            let shown = crate::edition::with_edition(packaged, || rows(&e, 100, |t| t.to_string()));
+            let hint = shown
+                .iter()
+                .find(|r| r.label == "Passkey")
+                .and_then(|r| r.value.as_deref());
+            assert!(hint.is_some_and(|s| s.contains("Browser integration") != packaged));
         }
     }
 

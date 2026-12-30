@@ -116,6 +116,16 @@ pub trait BrowserApp {
     /// same level as [`BrowserApp::find_logins`]; `NotFound` otherwise.
     fn totp(&mut self, url: &str, uuid: &str) -> Result<Zeroizing<String>, AppError>;
 
+    /// Ask about this assertion, even if the user allowed a login fill before.
+    /// Only a host with a per-request account picker can answer.
+    fn get_passkey(
+        &mut self,
+        _association: &str,
+        _request: &crate::passkey::Request,
+    ) -> Result<kpz_core::passkey::Assertion, AppError> {
+        Err(AppError::NotFound)
+    }
+
     /// The address stored in entry `uuid`, when it is one of a website: the site a code is asked
     /// for when the request names none and the entry was not filled in this session.
     fn entry_site(&self, uuid: &str) -> Option<String>;

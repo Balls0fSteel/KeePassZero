@@ -772,3 +772,26 @@ for one); emptying the losing bin (deleted is not gone until the user says so).
 
 **Why not:** the icon always on (a password manager that goes on after its window was closed must be the user's choice); a named pipe for the second start (a second way in to
 guard, for a message Windows can carry); a scheduled task or a service for the start (more rights than needed).
+
+## D50 · Sign in on desktop with an existing passkey
+
+The paired KeePassXC-Browser extension can ask the unlocked database for one
+WebAuthn assertion through `passkeys-get` (D16). This works in the Mac app,
+the portable and installed Windows apps and Linux GTK. The Mac also has system
+AutoFill. The Store edition on Windows retains D25.
+
+- Use the origin reported by the paired extension and the site's challenge.
+  Bind the signed data to this request. Match the exact relying party and
+  any allowed credential IDs, then ask for the account locally.
+- Ask for permission every time, independently of password fills (D44). Set
+  the WebAuthn user verification flag only after a fresh local check. The
+  [browser security rules](SECURITY_DESIGN.md#browser-support-d16-d50) cover
+  the origin, the user check and cancellation.
+- Keep the nearby-device QR flow available as a separate choice. A screenshot
+  of that QR starts with guidance for signing in directly on desktop.
+
+The browser has a live request from the website. A phone QR contains the
+information needed to set up a separate nearby-device exchange (D33). Using
+the existing browser connection keeps desktop sign-in local to the app and
+the browser, with no new network service, Bluetooth access or phone required.
+KeePassZero does not register new passkeys through the extension.

@@ -16,10 +16,14 @@ use std::sync::{Arc, Mutex};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use crypto_box::{Nonce, PublicKey, SalsaBox, SecretKey, aead::Aead};
 use kpz_ffi::{
-    BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Command,
-    Credentials, EntryEdit, MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
+    BrowserConnection, BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError,
+    BrowserPasskeyChoice, BrowserPasskeyRequest, BrowserVerification, Command, Credentials, EntryEdit,
+    MatchOptions, SaveOptions, SearchOptions, SecretBytes, SecretString, Vault,
 };
 use serde_json::{Value, json};
+
+#[path = "browser/passkeys.rs"]
+mod passkeys;
 
 const NOW: i64 = 1_700_000_000;
 const MASTER: &str = "demopass";
@@ -38,6 +42,9 @@ struct HostState {
     saves: usize,
     locks: usize,
     unlocks: usize,
+    passkeys: Vec<BrowserPasskeyRequest>,
+    choice: Option<BrowserPasskeyChoice>,
+    while_choosing: Option<Box<dyn FnOnce() + Send>>,
 }
 
 #[derive(Default)]
@@ -74,6 +81,17 @@ impl BrowserHost for Host {
             (true, false) => BrowserConsent::Once,
             (true, true) => BrowserConsent::UntilLocked,
         })
+    }
+    fn choose_passkey(
+        &self,
+        request: BrowserPasskeyRequest,
+    ) -> Result<Option<BrowserPasskeyChoice>, BrowserHostError> {
+        let mut s = self.0.lock().unwrap();
+        s.passkeys.push(request);
+        if let Some(f) = s.while_choosing.take() {
+            f()
+        }
+        Ok(s.choice.take())
     }
     fn save_needed(&self) {
         self.0.lock().unwrap().saves += 1;

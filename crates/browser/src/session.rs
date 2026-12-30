@@ -203,6 +203,7 @@ impl Session {
             "set-login" => self.set_login(app, inner, &hash),
             "generate-password" => self.generate_password(app),
             "get-totp" => self.get_totp(app, inner),
+            "passkeys-get" => self.get_passkey(app, inner, &hash),
             "lock-database" => self.lock_database(app),
             _ => Err(Failure(ErrorCode::UnknownAction)),
         };
@@ -426,6 +427,35 @@ impl Session {
         // Nothing but `password`: with an `entries` list, as versions before 2.7 sent it, the
         // extension types "[object Object]" into the page.
         Ok(obj([("password", json!(pw.as_str()))]))
+    }
+
+    fn get_passkey(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>, hash: &str) -> Reply {
+        let association = self
+            .matching_key(app, inner)
+            .ok_or(Failure(ErrorCode::AssociationFailed))?;
+        // Keep a refusal, a malformed request and no matching account indistinguishable.
+        // The extension expects an encrypted error inside a successful envelope.
+        let denied = || {
+            obj([(
+                "response",
+                json!({"errorCode": (ErrorCode::AccessDenied as u32).to_string()}),
+            )])
+        };
+        let Some(request) = crate::passkey::Request::parse(inner) else {
+            return Ok(denied());
+        };
+        let Ok(assertion) = app.get_passkey(&association, &request) else {
+            return Ok(denied());
+        };
+        if request.expired()
+            || !self.is_verified(app, &association)
+            || !app
+                .database_identity()
+                .is_some_and(|id| hex(&Sha256::digest(id)) == hash)
+        {
+            return Ok(denied());
+        }
+        Ok(obj([("response", request.response(&assertion))]))
     }
 
     fn get_totp(&mut self, app: &mut dyn BrowserApp, inner: &Map<String, Value>) -> Reply {

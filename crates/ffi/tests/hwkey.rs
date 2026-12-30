@@ -88,6 +88,19 @@ fn new_vault(dev: &Arc<Fake>) -> Arc<Vault> {
     Vault::create_with_hardware_key(settings(), password("pw"), d, NOW).unwrap()
 }
 
+#[cfg(feature = "desktop-edit")]
+#[test]
+fn passkey_verification_checks_the_password_without_requesting_another_hardware_touch() {
+    use kpz_ffi::desktop::browser_gate::verify_passkey_user;
+    let dev = Fake::new(SECRET);
+    let v = new_vault(&dev);
+    let before = dev.asked().len();
+    assert!(!verify_passkey_user(&v, "wrong", None));
+    assert!(!verify_passkey_user(&v, "", None));
+    assert!(verify_passkey_user(&v, "pw", None));
+    assert_eq!(dev.asked().len(), before);
+}
+
 fn open(bytes: &[u8], pw: &str, dev: &Arc<Fake>) -> Result<Arc<Vault>, VaultError> {
     let d: Arc<dyn HardwareKey> = dev.clone();
     Vault::open_with_hardware_key(bytes.to_vec(), password(pw), d, None)

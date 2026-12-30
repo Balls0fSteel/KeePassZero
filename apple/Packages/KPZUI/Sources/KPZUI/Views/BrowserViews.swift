@@ -4,7 +4,9 @@
 
 #if os(macOS)
     import AppKit
+    import KPZCore
     import KPZPlatform
+    import LocalAuthentication
     import SwiftUI
 
     /// A pairing or consent question from a browser extension.
@@ -31,6 +33,9 @@
                     pairing(fingerprint)
                 case .consent(let kind, let site, let association):
                     consent(kind, site: site, association: association)
+                case .passkey(let request):
+                    BrowserPasskeyPicker(bridge: bridge, prompt: prompt, request: request)
+                        .id(prompt.id)
                 }
             }
             .padding(20)
@@ -42,7 +47,7 @@
             VStack(alignment: .leading, spacing: 14) {
                 Label(L("A browser wants to pair"), systemImage: "link")
                     .font(.headline)
-                Text(L("Pair only a browser extension you started just now. A paired browser can ask for logins; you still decide which it gets."))
+                Text(L("Pair only an extension you just connected. You decide which logins it can use and approve each passkey sign-in."))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 LabeledContent(L("Key fingerprint")) {
@@ -114,6 +119,101 @@
         }
     }
 
+    /// One assertion, with a new device-owner check for this sign-in only.
+    private struct BrowserPasskeyPicker: View {
+        let bridge: BrowserBridge
+        let prompt: BrowserPrompt
+        let request: BrowserPasskeyRequest
+        @State private var selection = -1
+        @State private var context: (id: UUID, check: LAContext)?
+        @State private var failed = false
+
+        private var account: Int { request.accounts.count == 1 ? 0 : selection }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 14) {
+                Label(L("Sign In with a Passkey"), systemImage: "person.badge.key")
+                    .font(.headline)
+                Text(verbatim: request.origin)
+                    .font(.system(.body, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                LabeledContent(L("Passkey for")) {
+                    Text(verbatim: request.rpId).fixedSize(horizontal: false, vertical: true)
+                }
+                LabeledContent(L("Paired browser")) {
+                    Text(verbatim: request.association)
+                }
+                if request.accounts.count == 1, let name = request.accounts.first {
+                    LabeledContent(L("Account")) {
+                        Text(verbatim: name).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Picker(L("Account"), selection: $selection) {
+                        Text(L("Choose an account…")).tag(-1)
+                        ForEach(request.accounts.indices, id: \.self) { i in
+                            Text(verbatim: request.accounts[i]).tag(i)
+                        }
+                    }
+                    .disabled(context != nil)
+                }
+                if failed {
+                    Text(L("Your Mac couldn’t verify you. Try again or deny the request."))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if request.verification != .discouraged {
+                    Text(L("Your Mac will ask you to verify your identity."))
+                        .foregroundStyle(.secondary)
+                }
+                HStack {
+                    if context != nil { ProgressView().controlSize(.small) }
+                    Spacer()
+                    Button(L("Deny")) {
+                        cancel()
+                        bridge.answer(prompt, allow: false)
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    Button(L("Sign In")) { signIn() }
+                        .disabled(context != nil || !request.accounts.indices.contains(account))
+                }
+            }
+            .onDisappear { cancel() }
+        }
+
+        private func cancel() {
+            context?.check.invalidate()
+            context = nil
+        }
+
+        private func signIn() {
+            let selected = account
+            guard context == nil, request.accounts.indices.contains(selected) else { return }
+            let check = LAContext()
+            if request.verification == .discouraged
+                || (request.verification == .preferred
+                    && !check.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil))
+            {
+                bridge.signIn(prompt, account: selected, verified: false)
+                return
+            }
+            let id = UUID()
+            context = (id, check)
+            failed = false
+            let reason = String(localized: "Use your saved passkey to sign in to \(request.rpId)", bundle: .module)
+            check.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+                Task { @MainActor in
+                    guard context?.id == id else { return }
+                    cancel()
+                    if success {
+                        bridge.signIn(prompt, account: selected, verified: true)
+                    } else {
+                        failed = true
+                    }
+                }
+            }
+        }
+    }
+
     /// The Browser tab of the Settings window.
     struct BrowserSettings: View {
         @Bindable var settings: AppSettings
@@ -123,12 +223,15 @@
             Form {
                 Section {
                     Toggle(L("Allow browser extensions (KeePassXC-Browser)"), isOn: $settings.browserSupportEnabled)
-                        .accessibilityHint(Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you decide what it gets.")))
-                    Text(L("Lets the KeePassXC-Browser extension ask the unlocked database for logins through a small helper program. Nothing leaves your Mac, and you decide what it gets."))
+                        .accessibilityHint(Text(L("A paired extension can ask the unlocked database for logins, codes and passkey sign-ins. You approve each passkey request on this Mac.")))
+                    Text(L("A paired extension can ask the unlocked database for logins, codes and passkey sign-ins. You approve each passkey request on this Mac."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)  // the toggle's hint
                     statusLine
+                    Text(L("After pairing, open KeePassXC-Browser settings and choose General → Enable passkeys. Start sign-in on the website, then choose an account in KeePassZero."))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 Section(L("Paired browsers")) {
                     if let name = bridge.targetName {

@@ -1465,6 +1465,7 @@ dependencies = [
  "rqrr",
  "serde_json",
  "sha2",
+ "subtle",
  "uniffi",
  "windows-sys",
  "zeroize",

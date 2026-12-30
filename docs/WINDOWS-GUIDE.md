@@ -128,20 +128,23 @@ copy, show, open or save it.
   value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
   KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
   history and cloud sync, but other clipboard tools may still capture it.
-- An entry with a one-time code shows the code and the seconds left. An entry with a passkey
-  says so; to sign in with it, use the Mac, iPhone or Android app.
+- An entry with a one-time code shows the code and the seconds left. For a saved passkey,
+  choose **Set up browser sign-in with a saved passkey…** from the entry's code menu.
+  [Browser support](#browser-support-not-in-the-store-edition) lets you sign in on this PC.
 - In the main menu choose **Read QR code…**, then **Choose QR image…** or **Paste screenshot**.
   Windows+Shift+S copies a selection. Include one QR code and its white border. For an
   authenticator setup, confirm with **OK** and choose where the code goes. Delete setup
   screenshots and clear any clipboard history when you finish. They contain the setup key.
-- A passkey QR connects a nearby phone while the browser is waiting. It contains no passkey
-  to import. Only for a request you started on this computer, choose **Show QR code for phone**.
+- A passkey QR connects a nearby phone while the browser is waiting. For sign-in on this PC,
+  choose **Open Browser integration…** and follow the steps below. To continue on a phone,
+  choose **Show QR code for phone** only for a request you started on this computer.
   With Bluetooth on, scan with KeePassZero on your phone. The picture closes after 90 seconds.
   If the browser stopped waiting, start again there. Never scan a code someone sent you.
 - **One-time code, passkey or QR image…**, in the entry's menu, adds a one-time code. Paste the setup link or type the key the website shows
   (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
-  For an entry that has a code or a passkey, it first asks whether to replace or remove it. Before
-  you remove one, make sure that you can still sign in to the website.
+  If the entry already has a code or a passkey, a menu lists the available actions,
+  including browser setup for saved passkeys in the desktop editions. Before removing
+  a code or passkey, make sure that you can still sign in to the website.
 - **Lock** (Ctrl+L) locks the window. It also locks when it is minimized (a
   setting), when the Windows session locks, disconnects or suspends, and after minutes
   without input (a setting).
@@ -302,9 +305,9 @@ edition (portable or Store) has its own Hello setup.
 
 ## Browser support (not in the Store edition)
 
-Browser support lets the KeePassXC-Browser extension fill and save logins from the
-unlocked database. It is off until you turn on **Browser support** in Settings, and the
-Store edition does not have it.
+The KeePassXC-Browser extension can fill and save logins and use passkeys from
+your unlocked database. **Browser support** is off by default. It is available
+in the portable and installed desktop editions.
 
 1. Portable app only: keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
    installed it.
@@ -322,6 +325,22 @@ Store edition does not have it.
    window locks.
 
 Browsers talk to the unlocked window you used last; a locked window never answers.
+
+### Sign in with a saved passkey
+
+1. In KeePassXC-Browser settings, choose **General → Passkeys → Enable passkeys**.
+2. On the website, start passkey sign-in. If the browser already shows a phone QR,
+   close it and start again. You can leave your phone out of this.
+3. Check the website and browser shown in KeePassZero. Select the account,
+   enter the database master password when required and click **Sign in**.
+   If you use a key file, keep it available. After a Hello unlock, reopen with
+   the password and key file so KeePassZero knows which file to use.
+
+Each sign-in needs your approval. **Deny** cancels it. When **Enable passkeys fallback**
+is on in the extension, the browser may then offer another method. The same happens
+if there is no matching passkey. Use a passkey already registered with the website.
+The extension cannot create one here. A database with no master password can answer
+only requests that allow sign-in without user verification.
 
 ## Hardware keys
 

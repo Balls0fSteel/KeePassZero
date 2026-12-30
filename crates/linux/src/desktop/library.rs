@@ -1749,6 +1749,17 @@ impl Library {
         ));
         line.append(&stack);
         if !self.recovery {
+            let setup = gtk::Button::with_label("Browser Integration…");
+            setup.set_halign(gtk::Align::Start);
+            setup.add_css_class("flat");
+            setup.set_tooltip_text(Some("Set up passkey sign-in without a phone"));
+            let ui = self.ui.clone();
+            setup.connect_clicked(move |_| {
+                if let Some(ui) = ui.upgrade() {
+                    ui.browser();
+                }
+            });
+            stack.append(&setup);
             let remove = look::icon_button("user-trash-symbolic", "Remove passkey");
             let (ui, id) = (self.ui.clone(), id.to_owned());
             remove.connect_clicked(move |_| {

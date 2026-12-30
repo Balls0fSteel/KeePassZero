@@ -1095,9 +1095,11 @@ mod dialog {
             }),
             Item::Heading("Browser"),
             browser_item(crate::edition::packaged(), now.browser_support),
-            Item::Hint(
-                "Lets the KeePassXC-Browser extension use the open database. See Menu > Browser integration.",
-            ),
+            Item::Hint(if crate::edition::packaged() {
+                ""
+            } else {
+                "Use saved logins and passkeys with KeePassXC-Browser. See Menu > Browser integration."
+            }),
             Item::Heading("Updates"),
             update_item(way(), now.update_check),
             Item::Hint(match way() {

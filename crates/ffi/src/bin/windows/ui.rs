@@ -2199,7 +2199,11 @@ impl Window {
                 }) || session::idle().is_some_and(|limit| session::expired(last, Instant::now(), limit))
             };
             // Browser activity is not input in this window: the idle time keeps running.
-            if matches!(browser_ui::handle(root, event, &abort), Next::Lock) {
+            let key_file = match &self.key_in_file {
+                newdb::KeyFileInUse::File(path) => Some(path.as_path()),
+                newdb::KeyFileInUse::Unknown | newdb::KeyFileInUse::None => None,
+            };
+            if matches!(browser_ui::handle(root, event, key_file, &abort), Next::Lock) {
                 self.lock();
                 return;
             }
@@ -2894,32 +2898,52 @@ impl Window {
         let Some(row) = row else {
             return self.set_up_code();
         };
-        let mut items = vec![
+        enum CodeAction {
+            Browser,
+            Setup,
+            RemoveCode,
+            RemovePasskey,
+        }
+        let mut actions = Vec::new();
+        if row.has_passkey && !edition::packaged() {
+            actions.push((
+                CodeAction::Browser,
+                "Set up browser sign-in with a saved passkey…",
+            ));
+        }
+        actions.push((
+            CodeAction::Setup,
             if row.has_otp {
                 "Read a QR image, replace the code or set up a new entry"
             } else {
                 "Read a QR image or set up a one-time code"
-            }
-            .to_owned(),
-        ];
+            },
+        ));
         if row.has_otp {
-            items.push("Remove the one-time code".to_owned());
+            actions.push((CodeAction::RemoveCode, "Remove the one-time code"));
         }
         if row.has_passkey {
-            items.push("Remove the passkey".to_owned());
+            actions.push((CodeAction::RemovePasskey, "Remove the passkey"));
         }
-        let Some(at) = dialog::choose(self.root, CODE_CHOICE, "What do you want to do?", items) else {
+        let items = actions.iter().map(|(_, label)| (*label).to_owned()).collect();
+        let Some((action, _)) = dialog::choose(self.root, CODE_CHOICE, "What do you want to do?", items)
+            .and_then(|at| actions.get(at))
+        else {
             return Ok(());
         };
-        let (what, question, title, done) = match (at, row.has_otp) {
-            (0, _) => return self.set_up_code(),
-            (1, true) => (
+        let (what, question, title, done) = match action {
+            CodeAction::Browser => {
+                self.run_command(BROWSER);
+                return Ok(());
+            }
+            CodeAction::Setup => return self.set_up_code(),
+            CodeAction::RemoveCode => (
                 EntryEdit::RemoveOneTimeCode,
                 "Remove the one-time code from this entry? If the website still asks for codes, turn them off there first. The code stays in the entry's history.",
                 w!("Remove one-time code"),
                 "One-time code removed.",
             ),
-            _ => (
+            CodeAction::RemovePasskey => (
                 EntryEdit::RemovePasskey,
                 "Remove the passkey from this entry? Make sure that you can sign in another way, and remove it in your account on the website too. The passkey stays in the entry's history.",
                 w!("Remove passkey"),
@@ -2949,8 +2973,13 @@ impl Window {
             .get(self.entries.index())
             .filter(|r| !r.in_recycle_bin)
             .cloned();
-        let Some(setup) = qrbox::prompt(self.root)? else {
-            return Ok(());
+        let setup = match qrbox::prompt(self.root)? {
+            Some(qrbox::Choice::Setup(setup)) => setup,
+            Some(qrbox::Choice::BrowserIntegration) => {
+                self.run_command(BROWSER);
+                return Ok(());
+            }
+            None => return Ok(()),
         };
         let group = self.selected_group();
         let group = groups::can_add_group_in(group)
@@ -6872,6 +6901,12 @@ mod tests {
         for id in [
             NEW_DB, SETTINGS, GENERATOR, DATABASE, NEW_GROUP, CODE_SETUP, READ_QR, HISTORY,
         ] {
+            // Other tests drive these same dialogs by title. Take their turn
+            // before starting the timer so nobody answers the idle dialog.
+            let _database = (id == NEW_DB).then(crate::dialog::new_database_turn);
+            let _clipboard = matches!(id, GENERATOR | HISTORY).then(clipboard::tests::turn);
+            let _codes = matches!(id, CODE_SETUP | READ_QR)
+                .then(|| CODE_LIST.lock().unwrap_or_else(|e| e.into_inner()));
             let row = w.rows.iter().position(|r| r.id == entry).ok_or("entry")?;
             w.entries.message(LB_SETCURSEL, row, 0);
             w.command(ENTRY);
@@ -8581,15 +8616,38 @@ mod tests {
         Ok(())
     }
 
+    // The title can be visible during creation. The template gives *every*
+    // control WS_VISIBLE until WM_INITDIALOG lays out the initial page, so
+    // the phone button alone cannot tell a driver that decoding finished.
+    fn ready_qr_box() -> Option<HWND> {
+        let hwnd = dialog::wait_open(qrbox::TITLE)?;
+        let start = Instant::now();
+        // SAFETY: this test process's dialog. Only inspect the controls and
+        // close the test dialog on timeout, so a failed check cannot hang it.
+        unsafe {
+            while start.elapsed() < Duration::from_secs(10) {
+                if !GetDlgItem(hwnd, 1005).is_null()
+                    && IsWindowVisible(GetDlgItem(hwnd, 1004)) != 0
+                    && IsWindowVisible(GetDlgItem(hwnd, 1006)) == 0
+                    && GetWindowTextLengthW(GetDlgItem(hwnd, 1002)) > 0
+                {
+                    return Some(hwnd);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        None
+    }
+
     fn answer_setup(text: String, at: Option<usize>) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || {
             let find = |title: &str| crate::dialog::wait_open(title).unwrap_or(null_mut());
             // SAFETY: messages to dialogs of this process; the text outlives the call.
             unsafe {
-                let prompt = find(qrbox::TITLE);
-                if prompt.is_null() {
+                let Some(prompt) = ready_qr_box() else {
                     return false;
-                }
+                };
                 let edit = GetDlgItem(prompt, 1001);
                 SendMessageW(edit, WM_SETTEXT, 0, wide(&text).as_ptr() as isize);
                 PostMessageW(prompt, WM_COMMAND, IDOK as usize, 0);
@@ -8616,9 +8674,11 @@ mod tests {
         wait(&mut window)?;
         assert!(item(&window, READ_QR).0);
         let link = "otpauth://totp/Example:demo?secret=JBSWY3DPEHPK3PXP";
-        for (text, phone) in [
-            (format!("FIDO:/{}", "0123456789".repeat(16)), true),
-            (link.to_owned(), false),
+        let fido = format!("FIDO:/{}", "0123456789".repeat(16));
+        for (text, phone, direct) in [
+            (fido.clone(), true, true),
+            (fido, true, false),
+            (link.to_owned(), false, false),
         ] {
             let code = qrcode::QrCode::new(text).map_err(|_| "test QR")?;
             let size = (code.width() as u32 + 8) * 6;
@@ -8632,26 +8692,43 @@ mod tests {
             image.write_to(&mut png, image::ImageFormat::Png)?;
             assert!(clipboard::tests::put_picture(window.root, png.get_ref()));
             let driver = std::thread::spawn(move || {
-                let Some(hwnd) = dialog::wait_open(qrbox::TITLE) else {
+                let Some(hwnd) = ready_qr_box() else {
                     return false;
                 };
                 // SAFETY: drive this process's dialog by messages, with no keyboard input.
                 unsafe {
                     let send = |id: i32| SendMessageW(hwnd, WM_COMMAND, id as usize, 0);
-                    send(1004);
+                    let finish = |id: i32| {
+                        PostMessageW(hwnd, WM_COMMAND, id as usize, 0);
+                        let start = Instant::now();
+                        while start.elapsed() < Duration::from_secs(5) {
+                            if IsWindow(hwnd) == 0 {
+                                return true;
+                            }
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                        false
+                    };
+                    PostMessageW(hwnd, WM_COMMAND, 1004, 0);
                     let start = Instant::now();
                     let edit = GetDlgItem(hwnd, 1001);
                     while start.elapsed() < Duration::from_secs(10) {
-                        if phone && IsWindowVisible(GetDlgItem(hwnd, 1006)) != 0 {
+                        if phone && IsWindowVisible(edit) == 0 && IsWindowVisible(GetDlgItem(hwnd, 1006)) != 0
+                        {
+                            let guide = IsWindowVisible(GetDlgItem(hwnd, 1007)) != 0
+                                && IsWindowVisible(GetDlgItem(hwnd, 1005)) == 0
+                                && GetWindowTextLengthW(edit) == 0;
+                            if direct {
+                                return finish(1007) && guide;
+                            }
                             send(1006);
                             let shown = IsWindowVisible(GetDlgItem(hwnd, 1005)) != 0
-                                && GetWindowTextLengthW(edit) == 0;
-                            send(IDCANCEL);
-                            return shown;
+                                && IsWindowVisible(GetDlgItem(hwnd, 1007)) == 0;
+                            return finish(IDCANCEL) && guide && shown;
                         }
-                        if !phone && GetWindowTextLengthW(edit) > 0 {
-                            send(IDOK);
-                            return true;
+                        if !phone && IsWindowEnabled(edit) != 0 && GetWindowTextLengthW(edit) > 0 {
+                            return finish(IDOK);
                         }
                         std::thread::sleep(Duration::from_millis(20));
                     }
@@ -8661,10 +8738,12 @@ mod tests {
             });
             let setup = qrbox::prompt(window.root)?;
             assert!(driver.join().unwrap_or(false));
-            assert!(if phone {
+            assert!(if direct {
+                matches!(setup, Some(qrbox::Choice::BrowserIntegration))
+            } else if phone {
                 setup.is_none()
             } else {
-                setup.is_some_and(|s| s.uri.as_str() == link)
+                matches!(setup, Some(qrbox::Choice::Setup(s)) if s.uri.as_str() == link)
             });
         }
         Ok(())
@@ -8733,7 +8812,8 @@ mod tests {
         Ok(())
     }
 
-    /// The tests that open the list below take turns: a dialog is found by its title.
+    /// Tests opening the code menu or the QR dialog take turns. The drivers
+    /// find the window by title, including when another test leaves it idle.
     static CODE_LIST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Pick line `at` of the list for an entry with a code or a passkey, then answer the
@@ -8797,8 +8877,8 @@ mod tests {
         };
         assert_eq!(has(&window), Some((true, true)));
         for (at, title, after, said) in [
-            (1, "Remove one-time code", (false, true), "One-time code removed."),
-            (1, "Remove passkey", (false, false), "Passkey removed."),
+            (2, "Remove one-time code", (false, true), "One-time code removed."),
+            (2, "Remove passkey", (false, false), "Passkey removed."),
         ] {
             let at_row = window.rows.iter().position(|r| r.id == id).ok_or("row")?;
             window.entries.message(LB_SETCURSEL, at_row, 0);

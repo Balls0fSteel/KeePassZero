@@ -15,6 +15,7 @@ pub const CLIPBOARD: &str = "Copy a screenshot to the clipboard first, or choose
 const MISSING: &str = "No readable QR code found. Include the whole code and its white border.";
 const MANY: &str = "More than one QR code found. Crop the screenshot to just one code.";
 const OTHER: &str = "Choose a passkey QR code or an authenticator setup QR code.";
+pub const DIRECT: &str = "To use a saved passkey, pair KeePassXC-Browser in Browser Integration. In the extension’s General settings, select “Enable passkeys”. Close the phone prompt and start sign-in again on the website.";
 pub const PHONE: &str = "This code connects your browser to a nearby phone. It contains no passkey to import. Only scan a request you started on this computer. Never scan a code someone sent you.";
 pub const SCAN: &str = "Keep the browser prompt open and Bluetooth on. Scan with KeePassZero on your nearby phone. If the prompt closed, request a fresh code in your browser.";
 

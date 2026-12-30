@@ -16,7 +16,7 @@
         case fill, save, totp
     }
 
-    /// A question for the user. No secrets: a site, a pairing name, a key fingerprint.
+    /// Only the local UI sees the account names in a passkey question.
     public struct BrowserPrompt: Identifiable, Sendable, Equatable {
         public enum Kind: Sendable, Equatable {
             /// A new browser wants to pair; `fingerprint` identifies its key.
@@ -24,6 +24,7 @@
             /// One request; `site` is empty for a one-time code; `association` names the
             /// pairing it came in under.
             case consent(BrowserRequestKind, site: String, association: String)
+            case passkey(BrowserPasskeyRequest)
         }
 
         public let id: UUID
@@ -86,6 +87,7 @@
         case allowed(name: String)
         /// This kind of request from this browser and site, until the database locks (D44).
         case allowedUntilLocked
+        case passkey(BrowserPasskeyChoice)
     }
 
     /// A thread waiting for the user's answer.
@@ -354,6 +356,17 @@
             remove(prompt.id)
         }
 
+        /// A fill grant cannot authorize a signature, even for the same site.
+        func signIn(_ prompt: BrowserPrompt, account: Int, verified: Bool) {
+            guard case .passkey(let request) = prompt.kind,
+                request.accounts.indices.contains(account),
+                request.verification != .required || verified,
+                let ticket = tickets[prompt.id]
+            else { return }
+            ticket.resolve(.passkey(BrowserPasskeyChoice(index: UInt32(account), verified: verified)))
+            remove(prompt.id)
+        }
+
         private func remove(_ id: UUID) {
             tickets[id] = nil
             prompts.removeAll { $0.id == id }
@@ -402,9 +415,13 @@
                 self.enqueue(prompt, ticket, client: client)
             }
             let gate = client?.gate
-            let answer = ticket.wait(timeout: promptTimeout, stop: { gate?.open == false })
+            var timeout = promptTimeout
+            if case .passkey(let request) = kind {
+                timeout = min(timeout, TimeInterval(request.timeoutMs) / 1000)
+            }
+            let answer = ticket.wait(timeout: timeout, stop: { gate?.open == false })
             Task { @MainActor [weak self] in self?.dismiss(prompt.id) }
-            return answer
+            return gate?.open == false ? .denied : answer
         }
 
         fileprivate func saveNeeded(_ sessionID: UUID) {
@@ -514,6 +531,7 @@
         init(bridge: BrowserBridge) { self.bridge = bridge }
 
         func approvePairing(fingerprint _: String) throws -> String? { nil }
+        func choosePasskey(request _: BrowserPasskeyRequest) throws -> BrowserPasskeyChoice? { nil }
         func consent(kind _: BrowserConsentKind, site _: String, association _: String) throws
             -> BrowserConsent
         { .deny }
@@ -540,7 +558,7 @@
             guard let bridge else { return nil }
             switch bridge.ask(sessionID, .pairing(fingerprint: fingerprint), client: client) {
             case .allowed(let name): return name
-            case .denied, .allowedUntilLocked: return nil
+            case .denied, .allowedUntilLocked, .passkey: return nil
             }
         }
 
@@ -557,10 +575,17 @@
             switch bridge.ask(
                 sessionID, .consent(mapped, site: site, association: association), client: client)
             {
-            case .denied: return .deny
+            case .denied, .passkey: return .deny
             case .allowed: return .once
             case .allowedUntilLocked: return .untilLocked
             }
+        }
+
+        func choosePasskey(request: BrowserPasskeyRequest) throws -> BrowserPasskeyChoice? {
+            guard let bridge,
+                case .passkey(let choice) = bridge.ask(sessionID, .passkey(request), client: client)
+            else { return nil }
+            return choice
         }
 
         func saveNeeded() {

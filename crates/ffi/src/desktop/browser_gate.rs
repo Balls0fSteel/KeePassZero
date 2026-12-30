@@ -16,6 +16,23 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+/// Local to the app. No password, key file or verification token crosses the
+/// browser connection. Use only the open database's own key file, off the UI thread.
+pub fn verify_passkey_user(vault: &Vault, password: &str, key_file: Option<&std::path::Path>) -> bool {
+    if password.is_empty() || vault.is_locked() {
+        return false;
+    }
+    let file = key_file
+        .map(|p| super::keys::read(p, super::keys::KEY_LIMIT))
+        .transpose();
+    let Ok(key_file) = file else { return false };
+    let credentials = crate::Credentials {
+        password: Some(crate::SecretBytes::new(password.as_bytes().to_vec())),
+        key_file,
+    };
+    vault.check_passkey_user(credentials).unwrap_or(false)
+}
+
 const OPEN: usize = 0;
 const PAUSED: usize = 1;
 const RETIRED: usize = 2;
@@ -245,6 +262,13 @@ impl<F: Fn() + Send + Sync> BrowserHost for Nobody<F> {
         Ok(BrowserConsent::Deny)
     }
 
+    fn choose_passkey(
+        &self,
+        _request: crate::BrowserPasskeyRequest,
+    ) -> Result<Option<crate::BrowserPasskeyChoice>, BrowserHostError> {
+        Ok(None)
+    }
+
     fn save_needed(&self) {}
 
     fn lock_requested(&self) {}
@@ -467,6 +491,53 @@ mod tests {
             vault: Vault::open(std::fs::read(path).unwrap(), credentials, None).unwrap(),
             gate: gate.clone(),
             host: Arc::new(Nobody(|| {})),
+        }
+    }
+
+    #[test]
+    fn verification_uses_the_current_master_password_and_any_active_key_file() {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+        let file = fixtures.join("keyfile_xmlv2_a.keyx");
+        let bytes = std::fs::read(fixtures.join("k40_argon2d_aes_pw_keyfile_xmlv2.kdbx")).unwrap();
+        let password = |p: &str| Some(crate::SecretBytes::new(p.as_bytes().to_vec()));
+        let v = Vault::open(
+            bytes.clone(),
+            crate::Credentials {
+                password: password("demopass"),
+                key_file: Some(super::super::keys::read(&file, super::super::keys::KEY_LIMIT).unwrap()),
+            },
+            None,
+        )
+        .unwrap();
+        let quick = Vault::open_with_quick_unlock(bytes, v.quick_unlock_material().unwrap(), None).unwrap();
+        for vault in [v, quick] {
+            let revision = vault.revision().unwrap();
+            assert!(!verify_passkey_user(&vault, "", Some(&file)));
+            assert!(!verify_passkey_user(&vault, "incorrect", Some(&file)));
+            assert!(!verify_passkey_user(&vault, "demopass", None));
+            assert!(!verify_passkey_user(
+                &vault,
+                "demopass",
+                Some(&fixtures.join("keyfile_arbitrary128.key"))
+            ));
+            assert!(verify_passkey_user(&vault, "demopass", Some(&file)));
+            assert_eq!(vault.revision().unwrap(), revision);
+
+            vault
+                .apply(
+                    crate::Command::ChangeCredentials {
+                        credentials: crate::Credentials {
+                            password: password("changed"),
+                            key_file: None,
+                        },
+                    },
+                    1_700_000_000,
+                )
+                .unwrap();
+            assert!(!verify_passkey_user(&vault, "demopass", Some(&file)));
+            assert!(verify_passkey_user(&vault, "changed", None));
+            vault.lock();
+            assert!(!verify_passkey_user(&vault, "changed", None));
         }
     }
 

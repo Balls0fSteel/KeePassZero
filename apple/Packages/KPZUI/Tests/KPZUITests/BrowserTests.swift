@@ -256,6 +256,43 @@
         #expect(await waitFor { bridge.targetName == nil ? true : nil } == true)
     }
 
+    private func signInRequest(timeout: UInt32 = 120_000) -> BrowserPasskeyRequest {
+        BrowserPasskeyRequest(
+            origin: "https://login.example.test", rpId: "example.test", association: "Demo browser",
+            accounts: ["Personal", "Work"], verification: .required, timeoutMs: timeout)
+    }
+
+    @MainActor
+    @Test func browserPasskeyChoiceIsVerifiedOnceAndExpiresWithTheRequest() async throws {
+        let t = TestApp()
+        let bridge = t.app.browser
+        bridge.socketPathOverride = shortSocketPath()
+        t.app.settings.browserSupportEnabled = true
+        defer { t.app.settings.browserSupportEnabled = false }
+        let client = BrowserClient(process: "Test browser", gate: BrowserGate())
+        let session = UUID()
+        let request = signInRequest()
+        let answer = onThread { bridge.ask(session, .passkey(request), client: client) }
+        let prompt = try #require(await waitFor { bridge.prompt(for: session) })
+        #expect(prompt.kind == .passkey(request))
+        bridge.signIn(prompt, account: -1, verified: true)
+        bridge.signIn(prompt, account: 2, verified: true)
+        bridge.signIn(prompt, account: 1, verified: false)
+        #expect(bridge.prompt(for: session)?.id == prompt.id)
+        bridge.signIn(prompt, account: 1, verified: true)
+        #expect(await answer.value == .passkey(BrowserPasskeyChoice(index: 1, verified: true)))
+
+        let short = signInRequest(timeout: 100)
+        let expired = onThread { bridge.ask(session, .passkey(short), client: client) }
+        bridge.signIn(prompt, account: 1, verified: true)
+        #expect(await expired.value == .denied)
+        let next = onThread { bridge.ask(session, .passkey(request), client: client) }
+        let waiting = try #require(await waitFor { bridge.prompt(for: session) })
+        client.gate.close()
+        bridge.signIn(waiting, account: 0, verified: true)
+        #expect(await next.value == .denied)
+    }
+
     @MainActor
     @Test func promptAndBrowserSettingsSnapshots() throws {
         let app = TestApp().app
@@ -263,6 +300,8 @@
         let pairing = BrowserPrompt(sessionID: sessionID, kind: .pairing(fingerprint: "9f3a 71c2 04bb e8d1 5a66 c0de 2b97 ff30"))
         let consent = BrowserPrompt(
             sessionID: sessionID, kind: .consent(.fill, site: "https://example.test", association: "Demo browser"))
+        let passkey = BrowserPrompt(
+            sessionID: sessionID, kind: .passkey(signInRequest()), process: "Test browser")
         for (scheme, suffix) in [(ColorScheme.light, "light"), (.dark, "dark")] {
             _ = try Snapshot.write(
                 BrowserPromptSheet(bridge: app.browser, prompt: pairing), name: "BrowserPairing-\(suffix)",
@@ -270,6 +309,9 @@
             _ = try Snapshot.write(
                 BrowserPromptSheet(bridge: app.browser, prompt: consent), name: "BrowserConsent-\(suffix)",
                 size: CGSize(width: 420, height: 200), colorScheme: scheme, mode: .hostingView)
+            _ = try Snapshot.write(
+                BrowserPromptSheet(bridge: app.browser, prompt: passkey), name: "BrowserPasskey-\(suffix)",
+                size: CGSize(width: 420, height: 312), colorScheme: scheme, mode: .hostingView)
             _ = try Snapshot.write(
                 BrowserSettings(settings: app.settings, bridge: app.browser), name: "SettingsBrowser-\(suffix)",
                 size: CGSize(width: 480, height: 580), colorScheme: scheme, mode: .hostingView)

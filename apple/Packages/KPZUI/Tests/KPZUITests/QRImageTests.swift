@@ -56,7 +56,7 @@
                 let picture = try Snapshot.write(
                     QRPhoneView(phone: image, showing: .constant(showing)).padding(24),
                     name: showing ? "qr-phone" : "qr-confirm",
-                    size: CGSize(width: 448, height: showing ? 480 : 240),
+                    size: CGSize(width: 448, height: showing ? 480 : 344),
                     colorScheme: .dark, mode: .hostingView)
                 let request = VNDetectBarcodesRequest()
                 request.symbologies = [.qr]

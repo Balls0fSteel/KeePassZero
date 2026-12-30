@@ -75,7 +75,13 @@ async fn screenshot(
 fn phone(ui: &Rc<Desktop>, code: qr::PhoneCode) {
     let page = gtk::Box::new(gtk::Orientation::Vertical, 16);
     pad(&page, 20);
-    let note = message("body");
+    let local = message("body");
+    local.set_text(qr::DIRECT);
+    page.append(&local);
+    let setup = gtk::Button::with_label("Open Browser Integration");
+    setup.add_css_class("suggested-action");
+    page.append(&setup);
+    let note = message("dim-label");
     note.set_text(qr::PHONE);
     page.append(&note);
     let show = gtk::Button::with_label("Show QR Code for Phone");
@@ -106,9 +112,18 @@ fn phone(ui: &Rc<Desktop>, code: qr::PhoneCode) {
         let _ = context.fill();
     });
     page.append(&picture);
-    let win = ui.dialog("Use a Nearby Phone", (420, 180), &page);
+    let win = ui.dialog("Sign In with a Passkey", (440, 180), &page);
+    let (owner, question) = (Rc::downgrade(ui), win.downgrade());
+    setup.connect_clicked(move |_| {
+        if let (Some(ui), Some(win)) = (owner.upgrade(), question.upgrade()) {
+            win.close();
+            ui.browser();
+        }
+    });
     show.connect_clicked(move |button| {
         button.set_visible(false);
+        setup.set_visible(false);
+        local.set_visible(false);
         note.set_text(qr::SCAN);
         picture.set_visible(true);
     });
@@ -510,7 +525,10 @@ pub(super) mod tests {
         copy_qr(&win, &format!("FIDO:/{}", "0123456789".repeat(16)))?;
         until(|| ui.dialogs.borrow().len() == 2);
         let phone = top(&ui)?;
+        assert!(has(&phone, qr::DIRECT) && has(&phone, qr::PHONE));
+        assert!(save(&phone, "Open Browser Integration")?.is_visible());
         press(&phone, "Show QR Code for Phone")?;
+        assert!(!save(&phone, "Open Browser Integration")?.is_visible());
         assert!(has(&phone, qr::SCAN) && entry.text() == KEY);
         ui.lock();
         assert!(!phone.is_visible());

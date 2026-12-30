@@ -16,6 +16,7 @@
 pub mod app;
 pub mod crypto;
 pub mod framing;
+pub mod passkey;
 #[cfg(unix)]
 pub mod relay;
 mod session;

@@ -243,13 +243,25 @@ struct PasskeySection: View {
 /// The entry's passkey in the detail.
 struct PasskeyRow: View {
     let passkey: PasskeySummary
+    #if os(macOS)
+        @State private var showGuide = false
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            RowCaption(L("Passkey"))
-            Label(passkey.text, systemImage: "person.badge.key")
+            VStack(alignment: .leading, spacing: 4) {
+                RowCaption(L("Passkey"))
+                Label(passkey.text, systemImage: "person.badge.key")
+            }
+            .accessibilityElement(children: .combine)
+            #if os(macOS)
+                Button(L("How to Sign In…")) { showGuide = true }
+                    .buttonStyle(.link)
+                    .popover(isPresented: $showGuide) {
+                        PasskeySignInGuide().padding(20).frame(width: 380)
+                    }
+            #endif
         }
         .padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
     }
 }

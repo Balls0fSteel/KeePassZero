@@ -18,8 +18,8 @@
 //!
 //! # What the authenticator says
 //!
-//! - **Flags:** user present (UP) and user verified (UV), since the system verified the
-//!   user before it asked the provider; backup eligible (BE) and backed up (BS), since the
+//! - **Flags:** user present (UP), and user verified (UV) when the platform or the browser
+//!   host verified the user for this request. Backup eligible (BE) and backed up (BS), since the
 //!   key lives in a database file the user copies and syncs between devices (a
 //!   multi-device credential in WebAuthn's terms). BE never changes for a credential made
 //!   here. Registration adds attested credential data (AT).
@@ -440,14 +440,19 @@ impl Passkey {
     /// Authenticator data: SHA-256 of the relying-party id, flags, counter 0, and with
     /// `attested` the attested credential data (AAGUID, credential id, COSE key).
     pub fn authenticator_data(&self, attested: bool) -> Vec<u8> {
+        self.authenticator_data_for(attested, true)
+    }
+
+    fn authenticator_data_for(&self, attested: bool, verified: bool) -> Vec<u8> {
         let rp_hash = Sha256::digest(self.info.rp_id.to_ascii_lowercase().as_bytes());
         let mut out = Vec::with_capacity(37 + if attested { 18 + 1023 + 77 } else { 0 });
         out.extend_from_slice(&rp_hash);
-        out.push(if attested {
-            ASSERTION_FLAGS | FLAG_AT
-        } else {
+        let flags = if verified {
             ASSERTION_FLAGS
-        });
+        } else {
+            ASSERTION_FLAGS & !FLAG_UV
+        };
+        out.push(if attested { flags | FLAG_AT } else { flags });
         out.extend_from_slice(&0u32.to_be_bytes());
         if attested {
             out.extend_from_slice(&AAGUID);
@@ -463,10 +468,20 @@ impl Passkey {
     /// Sign in: authenticator data and an ES256 signature over
     /// `authenticatorData || clientDataHash`. `client_data_hash` must be 32 bytes.
     pub fn assert(&self, client_data_hash: &[u8]) -> Result<Assertion, PasskeyError> {
+        self.assert_with_verification(client_data_hash, true)
+    }
+
+    /// A browser's explicit account choice proves presence. Set UV only after
+    /// separate, successful verification for this specific sign-in.
+    pub fn assert_with_verification(
+        &self,
+        client_data_hash: &[u8],
+        verified: bool,
+    ) -> Result<Assertion, PasskeyError> {
         if client_data_hash.len() != 32 {
             return Err(PasskeyError::InvalidInput("client data hash length"));
         }
-        let authenticator_data = self.authenticator_data(false);
+        let authenticator_data = self.authenticator_data_for(false, verified);
         let mut message = Zeroizing::new(Vec::with_capacity(authenticator_data.len() + 32));
         message.extend_from_slice(&authenticator_data);
         message.extend_from_slice(client_data_hash);

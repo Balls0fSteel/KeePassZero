@@ -416,7 +416,7 @@ and the browser run the exchange. Nobody should scan a request they did not star
 The app saves neither image nor request. Decoder and system image buffers are not
 reliably wiped.
 
-## Browser support (D16)
+## Browser support (D16, D50)
 
 - Off by default. Turning it on installs the native-messaging manifest, which in a sandbox
   needs the user to grant the browser's folder once (design spike in [BACKLOG.md](BACKLOG.md)).
@@ -429,6 +429,26 @@ reliably wiped.
   That answer holds for one kind of request, one paired browser, one scheme, host and port, and the
   entries that matched when it was given: a new match asks again. It lives in memory with the
   open database and goes with the lock or the pairing. A save asks every time.
+- **A passkey signs one live request.** The paired extension reports the calling origin.
+  The app trusts it for that fact. It requires HTTPS (HTTP is allowed for localhost),
+  checks the relying-party ID against the origin using the Public Suffix List
+  including its private section, and refuses reported cross-origin contexts.
+  It builds the client data from the origin and challenge. No caller-supplied
+  digest is signed. A screenshot cannot initiate this.
+- **The account picker is local.** A passkey must match the exact relying-party ID and
+  the site's allowed credential IDs, if given. With no list, it needs a user handle.
+  Expired, deleted and unreadable credentials are skipped. The browser receives a signed
+  assertion for the chosen account only. The private key stays in the app.
+- **Approval and verification are separate.** A passkey always asks again, with no
+  lasting grant. If the site requires user verification, the app must verify the
+  user for this request. A fresh macOS device-owner check or a successful Windows
+  or Linux master-password check sets the verification flag. The latter uses the
+  current key file if any and compares the derived key in constant time. For a hardware
+  key session it checks the password and any key file against the open session's base
+  key. An already unlocked database, a blank password and a button click cannot set
+  that flag. A change to the database or credentials, locking, revocation or the
+  deadline invalidates the question. No password or verification material is sent
+  to the extension as part of this check.
 - A site without a login gets "none" without a question, so a paired extension can tell which
   sites have one. It learns no name, user name or password that way.
 - **A consent covers one host.** Fills, saves-by-update and one-time codes match entries at

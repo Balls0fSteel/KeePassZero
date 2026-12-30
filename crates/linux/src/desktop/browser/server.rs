@@ -14,11 +14,14 @@
 //!   4 overall, 1 MiB frames, two minutes without an answer is a refusal. One browser more
 //!   drops the one that has been silent longest, never one with a request.
 //!
-//! Nothing here logs; no event carries a user name, title or path.
+//! Nothing here logs. Passkey account labels stay in the app.
 use super::rules::{self, Found, Gate};
 use gtk4::{gio, prelude::*};
 use kpz_browser::framing;
-use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, Vault};
+use kpz_ffi::{
+    BrowserConsent, BrowserConsentKind, BrowserHost, BrowserHostError, BrowserPasskeyChoice,
+    BrowserPasskeyRequest, Vault,
+};
 use std::fs::{self, File};
 use std::net::Shutdown;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -59,21 +62,24 @@ pub enum Ask {
         site: String,
         association: String,
     },
+    Passkey(BrowserPasskeyRequest),
 }
 
-/// A question to the user. `None`, or dropping `reply`, refuses. A pairing takes its name from
-/// the answer; [`UNTIL_LOCKED`] is the lasting answer to a request.
+pub enum Answer {
+    Pair(String),
+    Consent(BrowserConsent),
+    Passkey(BrowserPasskeyChoice),
+}
+
+/// Dropping `reply` refuses. Only an answer of the requested kind can approve.
 pub struct Question {
     pub gate: Arc<Gate>,
     pub asked_by: String,
     pub ask: Ask,
-    pub reply: Sender<Option<String>>,
+    pub reply: Sender<Answer>,
     /// Gone once the browser's thread stopped waiting.
     pub waiting: Weak<()>,
 }
-
-/// The answer to a request that holds until the database locks (D44).
-pub const UNTIL_LOCKED: &str = "until locked";
 
 pub enum Event {
     /// Which database answers? `None`: none is unlocked. Dropped: its window is busy.
@@ -346,7 +352,7 @@ fn wait<T>(answer: &Receiver<T>, limit: Duration, stop: impl Fn() -> bool) -> Op
     let start = Instant::now();
     while start.elapsed() < limit && !stop() {
         match answer.recv_timeout(POLL) {
-            Ok(value) => return Some(value),
+            Ok(value) => return (start.elapsed() < limit && !stop()).then_some(value),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return None,
         }
@@ -411,13 +417,17 @@ struct Host {
 }
 
 impl Host {
-    fn ask(&self, ask: Ask) -> Option<String> {
+    fn ask(&self, ask: Ask) -> Option<Answer> {
         if self.client.asking.swap(true, Ordering::SeqCst) {
             self.client.dropped.store(true, Ordering::SeqCst);
             return None;
         }
         let before = self.shared.questions.fetch_add(1, Ordering::SeqCst);
         let answer = (before < MAX_QUESTIONS).then(|| {
+            let limit = match &ask {
+                Ask::Passkey(r) => LIMIT.min(Duration::from_millis(u64::from(r.timeout_ms))),
+                _ => LIMIT,
+            };
             let (reply, answer) = mpsc::channel();
             let waiting = Arc::new(());
             (self.post)(Event::Question(Question {
@@ -427,7 +437,7 @@ impl Host {
                 reply,
                 waiting: Arc::downgrade(&waiting),
             }));
-            wait(&answer, LIMIT, || {
+            wait(&answer, limit, || {
                 !self.gate.is_open()
                     || self.shared.stopped.load(Ordering::SeqCst)
                     || self.client.dropped.load(Ordering::SeqCst)
@@ -435,13 +445,16 @@ impl Host {
         });
         self.shared.questions.fetch_sub(1, Ordering::SeqCst);
         self.client.asking.store(false, Ordering::SeqCst);
-        answer??
+        answer?
     }
 }
 
 impl BrowserHost for Host {
     fn approve_pairing(&self, fingerprint: String) -> Result<Option<String>, BrowserHostError> {
-        Ok(self.ask(Ask::Pairing { fingerprint }))
+        Ok(match self.ask(Ask::Pairing { fingerprint }) {
+            Some(Answer::Pair(name)) => Some(name),
+            _ => None,
+        })
     }
 
     fn consent(
@@ -455,10 +468,19 @@ impl BrowserHost for Host {
             site,
             association,
         });
-        Ok(match answer.as_deref() {
-            None => BrowserConsent::Deny,
-            Some(UNTIL_LOCKED) => BrowserConsent::UntilLocked,
-            Some(_) => BrowserConsent::Once,
+        Ok(match answer {
+            Some(Answer::Consent(consent)) => consent,
+            _ => BrowserConsent::Deny,
+        })
+    }
+
+    fn choose_passkey(
+        &self,
+        request: BrowserPasskeyRequest,
+    ) -> Result<Option<BrowserPasskeyChoice>, BrowserHostError> {
+        Ok(match self.ask(Ask::Passkey(request)) {
+            Some(Answer::Passkey(choice)) => Some(choice),
+            _ => None,
         })
     }
 

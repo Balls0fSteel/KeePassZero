@@ -250,13 +250,17 @@ before resuming sync. [Expected behavior](LINUX.md#automatic-merging-and-onedriv
 
 ### Browser integration
 
-The tests use an independent client. No real browser or extension has been tried.
-Use a synthetic KDBX 4 copy and a test account.
+Use a synthetic KDBX 4 copy and a test account. See the [extension checks](work/done/desktop-passkey-sign-in.md)
+for the Firefox sign-in test on X11.
 
 - [ ] Firefox and one Chromium browser from distribution packages: turn the
       feature on, restart the browser, connect, compare the fingerprint in both
       places, pair. Fill a login and a one-time code. Save a new login and an
       updated password, then reopen the file in another app and find both.
+- [ ] **Passkeys.** On an entry with a registered test passkey, open **Browser
+      Integration…**. Enable passkeys in the paired extension. Test sign-in with
+      one account and with several, then with the wrong password, a denied request
+      and while locking. Repeat on Wayland. A phone QR should offer setup first.
 - [ ] After each save, and after locking and unlocking, the extension connects
       again by itself or with its reload button. Note which.
 - [ ] Deny a request, close the question, let one run out, and lock while one is

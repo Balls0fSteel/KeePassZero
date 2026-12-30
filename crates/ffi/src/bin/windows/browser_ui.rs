@@ -29,7 +29,7 @@ use super::form;
 use super::modal;
 use kpz_ffi::desktop::browser_gate::{self as rules, Candidate, Gate};
 use kpz_ffi::desktop::browser_manifest::{self as manifest, Browser, Registration};
-use kpz_ffi::{BrowserConsent, BrowserConsentKind, Vault};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserPasskeyChoice, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::io;
@@ -44,6 +44,9 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+#[path = "browser_passkey.rs"]
+mod passkey;
 
 pub const MSG_PROXY_MISSING: &str =
     "Browser support needs keepasszero-proxy.exe in the same folder as this program, and it is not there.";
@@ -106,6 +109,7 @@ fn gate_of(event: &BrowserEvent) -> Option<&Arc<Gate>> {
         BrowserEvent::UnlockRequested => None,
         BrowserEvent::Pairing { gate, .. }
         | BrowserEvent::Consent { gate, .. }
+        | BrowserEvent::Passkey { gate, .. }
         | BrowserEvent::SaveNeeded { gate, .. }
         | BrowserEvent::LockRequested { gate, .. } => Some(gate),
     }
@@ -288,13 +292,23 @@ impl Hub {
             }
         }
         backlog.retain(|event| {
+            if let BrowserEvent::Passkey {
+                deadline, waiting, ..
+            } = event
+                && (waiting.strong_count() == 0 || Instant::now() >= *deadline)
+            {
+                return false;
+            }
             let Some(gate) = gate_of(event) else {
                 return slots.iter().all(|s| s.vault.is_none());
             };
             let current = slots
                 .iter()
                 .any(|s| s.gate.as_ref().is_some_and(|g| Arc::ptr_eq(g, gate)));
-            let question = matches!(event, BrowserEvent::Pairing { .. } | BrowserEvent::Consent { .. });
+            let question = matches!(
+                event,
+                BrowserEvent::Pairing { .. } | BrowserEvent::Consent { .. } | BrowserEvent::Passkey { .. }
+            );
             current && !gate.is_retired() && (!question || gate.is_open())
         });
     }
@@ -586,6 +600,8 @@ pub enum Answer {
     Allow,
     /// This kind of request from this browser and site, until the database locks (D44).
     AllowUntilLocked,
+    /// One assertion, with the account selected for this request.
+    SignIn(BrowserPasskeyChoice),
     Deny,
 }
 
@@ -599,9 +615,9 @@ thread_local! {
 }
 
 /// Show one event. A question is shown modal to `owner` and answered; anything but an
-/// explicit Allow or Pair is a refusal. `abort` is polled while the question is open (a lock
+/// explicit Allow, Pair or Sign in is a refusal. `abort` is polled while the question is open (a lock
 /// or close of the window is waiting, say).
-pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Next {
+pub fn handle(owner: HWND, event: BrowserEvent, key_file: Option<&Path>, abort: &dyn Fn() -> bool) -> Next {
     match event {
         BrowserEvent::Pairing {
             asked_by,
@@ -640,8 +656,29 @@ pub fn handle(owner: HWND, event: BrowserEvent, abort: &dyn Fn() -> bool) -> Nex
             let _ = reply.send(match answer {
                 Answer::Allow => BrowserConsent::Once,
                 Answer::AllowUntilLocked => BrowserConsent::UntilLocked,
-                Answer::Pair(_) | Answer::Deny => BrowserConsent::Deny,
+                _ => BrowserConsent::Deny,
             });
+            Next::Nothing
+        }
+        BrowserEvent::Passkey {
+            database,
+            gate,
+            asked_by,
+            request,
+            deadline,
+            waiting,
+            reply,
+        } => {
+            let expired = || {
+                Instant::now() >= deadline
+                    || waiting.strong_count() == 0
+                    || !gate.is_open()
+                    || abort()
+                    || modal::must_close()
+                    || database.is_locked()
+            };
+            let answer = passkey::choose(owner, &asked_by, &request, &database, key_file, &expired);
+            let _ = reply.send(answer.filter(|_| !expired()));
             Next::Nothing
         }
         BrowserEvent::SaveNeeded { .. } => Next::Save,
@@ -712,14 +749,17 @@ const UNTIL_LOCKED: u16 = 2003;
 const TIMER: usize = 1;
 const COLUMNS: usize = 56;
 
+enum Question<'a> {
+    Pair(String),
+    Consent { lasting: bool },
+    Passkey(passkey::Prompt<'a>),
+}
+
 struct Ctx<'a> {
     abort: &'a dyn Fn() -> bool,
     deadline: Instant,
-    pairing: bool,
-    name: &'a str,
-    allowed: Cell<bool>,
-    lasting: Cell<bool>,
-    out: std::cell::RefCell<String>,
+    question: Question<'a>,
+    answer: Cell<Answer>,
 }
 
 fn lines(text: &str) -> i16 {
@@ -734,21 +774,35 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
     if let Some(answer) = TEST_ANSWER.with_borrow(|hook| hook.as_ref().map(|f| f(ask))) {
         return answer;
     }
+    let (title, text) = describe(ask);
+    let question = match ask {
+        Ask::Pairing { asked_by, .. } => Question::Pair(default_pairing_name(asked_by)),
+        Ask::Consent { kind, .. } => Question::Consent {
+            lasting: *kind != BrowserConsentKind::Save,
+        },
+    };
+    show(owner, title, &text, question, abort)
+}
+
+fn show(owner: HWND, title: &str, text: &str, question: Question<'_>, abort: &dyn Fn() -> bool) -> Answer {
     if abort() {
         return Answer::Deny;
     }
-    let (title, text) = describe(ask);
-    let pairing = matches!(ask, Ask::Pairing { .. });
-    let name = match ask {
-        Ask::Pairing { asked_by, .. } => default_pairing_name(asked_by),
-        Ask::Consent { .. } => String::new(),
-    };
-    let height = lines(&text) * 9;
+    let pairing = matches!(question, Question::Pair(_));
+    let height = lines(text) * 9;
     let width = 300i16;
     let edit_y = 7 + height + 4;
     let button_y = if pairing { edit_y + 20 } else { edit_y + 4 };
     let template = Template::build(title, [width, button_y + 21], |t| {
-        t.item(0x0082, 0, 0xFFFF, [7, 7, width - 14, height], &text);
+        const SS_NOPREFIX: u32 = 0x80;
+        const SS_EDITCONTROL: u32 = 0x2000;
+        t.item(
+            0x0082,
+            SS_NOPREFIX | SS_EDITCONTROL,
+            0xFFFF,
+            [7, 7, width - 14, height],
+            text,
+        );
         let mut count = 1u16;
         if pairing {
             t.item(
@@ -760,15 +814,22 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
             );
             count += 1;
         }
+        if let Question::Passkey(prompt) = &question {
+            count += prompt.fields(t);
+        }
         t.item(
             0x0080,
             BS_PUSHBUTTON as u32 | WS_TABSTOP,
             ALLOW,
             [width - 112, button_y, 50, 14],
-            if pairing { "Pair" } else { "Allow once" },
+            match question {
+                Question::Pair(_) => "Pair",
+                Question::Consent { .. } => "Allow once",
+                Question::Passkey(_) => "Sign in",
+            },
         );
         // A change is confirmed every time.
-        if matches!(ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save) {
+        if matches!(question, Question::Consent { lasting: true }) {
             t.item(
                 0x0080,
                 BS_PUSHBUTTON as u32 | WS_TABSTOP,
@@ -791,11 +852,8 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
     let ctx = Ctx {
         abort,
         deadline: Instant::now() + PROMPT_LIMIT,
-        pairing,
-        name: &name,
-        allowed: Cell::new(false),
-        lasting: Cell::new(false),
-        out: std::cell::RefCell::new(String::new()),
+        question,
+        answer: Cell::new(Answer::Deny),
     };
     let aligned = template.aligned();
     // SAFETY: the template and `ctx` outlive the call; the procedure only reads `ctx` through
@@ -809,34 +867,28 @@ fn present(owner: HWND, ask: &Ask, abort: &dyn Fn() -> bool) -> Answer {
             &ctx as *const Ctx<'_> as LPARAM,
         );
     }
-    if !ctx.allowed.get() {
-        Answer::Deny
-    } else if pairing {
-        Answer::Pair(ctx.out.take())
-    } else if ctx.lasting.get() {
-        Answer::AllowUntilLocked
-    } else {
-        Answer::Allow
-    }
+    ctx.answer.into_inner()
 }
 
 /// The question, the box for the name of a pairing, and the buttons with Deny rightmost.
-fn arrange(hwnd: HWND) {
+fn arrange(hwnd: HWND, question: &Question<'_>) -> bool {
     use crate::{
         dialog::{self, MARGIN},
         draw,
         theme::{self, Face, Tone, px},
     };
-    use windows_sys::Win32::Graphics::Gdi::DT_NOPREFIX;
+    use windows_sys::Win32::Graphics::Gdi::{DT_EDITCONTROL, DT_NOPREFIX};
     // SAFETY: the controls belong to this dialog.
     unsafe {
         let text = GetWindow(hwnd, GW_CHILD);
         theme::style_text(text, Face::Body, Tone::Plain, true);
-        let words = crate::control::Control(text).input().unwrap_or_default();
+        let Some(words) = crate::control::Control(text).input() else {
+            return false;
+        };
         let units: Vec<u16> = words.encode_utf16().collect();
         let width = px(500);
         let wide = width - 2 * px(MARGIN);
-        let h = draw::measure(&units, Face::Body, Some(wide), DT_NOPREFIX).cy;
+        let h = draw::measure(&units, Face::Body, Some(wide), DT_NOPREFIX | DT_EDITCONTROL).cy;
         let mut y = px(20);
         MoveWindow(text, px(MARGIN), y, wide, h, 0);
         y += h + px(12);
@@ -844,6 +896,12 @@ fn arrange(hwnd: HWND) {
         if !name.is_null() {
             theme::place_edit(name, &draw::rect(px(MARGIN), y, wide, px(34)), 0, 0);
             y += px(34 + 8);
+        }
+        if let Question::Passkey(prompt) = question {
+            let Some(bottom) = prompt.arrange(hwnd, y, wide) else {
+                return false;
+            };
+            y = bottom;
         }
         let mut buttons = vec![(GetDlgItem(hwnd, IDCANCEL), px(104))];
         let lasting = GetDlgItem(hwnd, i32::from(UNTIL_LOCKED));
@@ -853,28 +911,46 @@ fn arrange(hwnd: HWND) {
         buttons.push((GetDlgItem(hwnd, i32::from(ALLOW)), px(112)));
         dialog::footer(hwnd, width, y + px(8), &buttons);
     }
+    true
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> isize {
-    // SAFETY: after WM_INITDIALOG the user data holds the `Ctx` of the running `present`.
-    let ctx = |h: HWND| unsafe { (GetWindowLongPtrW(h, GWLP_USERDATA) as *const Ctx<'_>).as_ref() };
+    // SAFETY: show owns this context until DialogBoxIndirectParamW returns.
+    let ctx = unsafe {
+        if msg == WM_INITDIALOG {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
+        }
+        (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Ctx<'_>).as_ref()
+    };
+    let Some(c) = ctx else { return 0 };
+    let expired = || Instant::now() >= c.deadline || (c.abort)() || modal::must_close();
+    let finish = |answer| {
+        if let Question::Passkey(prompt) = &c.question {
+            prompt.wipe(hwnd);
+        }
+        c.answer.set(if expired() { Answer::Deny } else { answer });
+        // SAFETY: closes this dialog on its own thread.
+        unsafe {
+            KillTimer(hwnd, TIMER);
+            EndDialog(hwnd, 0);
+        }
+        1
+    };
     match msg {
         WM_INITDIALOG => {
-            // SAFETY: `lp` is the pointer `present` passed; the dialog is being created here.
+            // SAFETY: the dialog and all its controls belong to this thread.
             unsafe {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, lp);
-                if let Some(c) = ctx(hwnd) {
+                if let Question::Pair(name) = &c.question {
                     let edit = GetDlgItem(hwnd, i32::from(NAME));
-                    if !edit.is_null() {
-                        SendMessageW(edit, EM_SETLIMITTEXT, 64, 0);
-                        SetWindowTextW(edit, wide(c.name).as_ptr());
-                    }
+                    SendMessageW(edit, EM_SETLIMITTEXT, 64, 0);
+                    SetWindowTextW(edit, wide(name).as_ptr());
                 }
                 crate::theme::dress(hwnd);
                 crate::widgets::dress(hwnd);
-                arrange(hwnd);
+                if !arrange(hwnd, &c.question) || SetTimer(hwnd, TIMER, 200, None) == 0 {
+                    return finish(Answer::Deny);
+                }
                 SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
-                SetTimer(hwnd, TIMER, 200, None);
                 modal::touch();
                 // The window behind it may be hidden: nothing in the taskbar leads to the
                 // question then, so it stays on top.
@@ -892,54 +968,47 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             0 // the focus was set above
         }
         WM_TIMER => {
-            if let Some(c) = ctx(hwnd)
-                && (Instant::now() >= c.deadline || (c.abort)() || modal::must_close())
+            if expired() {
+                return finish(Answer::Deny);
+            }
+            if let Question::Passkey(prompt) = &c.question
+                && let Some(choice) = prompt.poll(hwnd)
             {
-                // SAFETY: closes this dialog.
-                unsafe {
-                    KillTimer(hwnd, TIMER);
-                    EndDialog(hwnd, 0);
-                }
+                return finish(Answer::SignIn(choice));
             }
             0
         }
+        WM_CLOSE => finish(Answer::Deny),
         WM_COMMAND => {
             let id = (wp & 0xffff) as u16;
-            if id == ALLOW || id == UNTIL_LOCKED {
-                if let Some(c) = ctx(hwnd) {
-                    c.lasting.set(id == UNTIL_LOCKED);
-                    if c.pairing {
-                        // SAFETY: reads the name box of this dialog.
-                        let typed = unsafe {
-                            let edit = GetDlgItem(hwnd, i32::from(NAME));
-                            let n = GetWindowTextLengthW(edit).max(0) as usize;
-                            let mut buffer = vec![0u16; n + 1];
-                            let got = GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32).max(0);
-                            buffer.truncate(got as usize);
-                            String::from_utf16_lossy(&buffer)
-                        };
-                        *c.out.borrow_mut() = typed.trim().to_owned();
+            if i32::from(id) == IDCANCEL {
+                return finish(Answer::Deny);
+            }
+            if i32::from(id) == IDOK {
+                return 1; // Enter in an edit control never approves.
+            }
+            if !matches!(id, ALLOW | UNTIL_LOCKED) || wp >> 16 != 0 {
+                return 0;
+            }
+            if expired() {
+                return finish(Answer::Deny);
+            }
+            match &c.question {
+                Question::Consent { lasting: true } if id == UNTIL_LOCKED => finish(Answer::AllowUntilLocked),
+                _ if id != ALLOW => 1,
+                Question::Consent { .. } => finish(Answer::Allow),
+                Question::Pair(_) => {
+                    // SAFETY: the name box belongs to this dialog.
+                    let edit = crate::control::Control(unsafe { GetDlgItem(hwnd, i32::from(NAME)) });
+                    match edit.input() {
+                        Some(name) => finish(Answer::Pair(name.trim().to_owned())),
+                        None => finish(Answer::Deny),
                     }
-                    c.allowed.set(true);
                 }
-                // SAFETY: closes this dialog.
-                unsafe {
-                    KillTimer(hwnd, TIMER);
-                    EndDialog(hwnd, 1);
-                }
-                1
-            } else if i32::from(id) == IDCANCEL {
-                // SAFETY: closes this dialog.
-                unsafe {
-                    KillTimer(hwnd, TIMER);
-                    EndDialog(hwnd, 0);
-                }
-                1
-            } else if i32::from(id) == IDOK {
-                // Enter in the name box does nothing: only a click can allow.
-                1
-            } else {
-                0
+                Question::Passkey(prompt) => match prompt.sign_in(hwnd) {
+                    Some(choice) => finish(Answer::SignIn(choice)),
+                    None => 1,
+                },
             }
         }
         _ => 0,
@@ -1050,8 +1119,9 @@ fn page(
     put(
         &mut page,
         form::Item::Note(
-            "Lets the KeePassXC-Browser extension fill and save logins from the open database. \
-             It talks to this program only on this PC."
+            "Turn on Browser support in Settings. Install the connection below and pair KeePassXC-Browser \
+             with this database to fill and save logins on this PC. For passkeys, enable them in the \
+             extension, choose passkey sign-in on the website and confirm in KeePassZero. No phone needed."
                 .into(),
         ),
         None,
@@ -2039,6 +2109,89 @@ mod tests {
         act: impl FnOnce(HWND) -> bool + Send + 'static,
     ) -> std::thread::JoinHandle<bool> {
         std::thread::spawn(move || crate::dialog::wait_open(title).is_some_and(act))
+    }
+
+    #[test]
+    fn a_passkey_requires_a_specific_account_and_fresh_verification() {
+        use crate::control::Control;
+        use kpz_ffi::{BrowserPasskeyRequest, BrowserVerification};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+        let _one = lock(&DIALOGS);
+        let db = vault();
+        let mut request = BrowserPasskeyRequest {
+            origin: "https://login.example.org:8443".into(),
+            rp_id: "example.org".into(),
+            association: "Work".into(),
+            accounts: vec!["First".into(), "Second".into()],
+            verification: BrowserVerification::Required,
+            timeout_ms: 10_000,
+        };
+        let ask = |request: &BrowserPasskeyRequest| {
+            let start = Instant::now();
+            passkey::choose(null_mut(), "Test browser", request, &db, None, &|| {
+                start.elapsed() >= Duration::from_secs(10)
+            })
+        };
+        // SAFETY: only controls belonging to the test dialog in this process.
+        let driver = drive(passkey::TITLE, |d| unsafe {
+            let account = Control(GetDlgItem(d, i32::from(passkey::ACCOUNT)));
+            let edit = Control(GetDlgItem(d, i32::from(passkey::PASSWORD)));
+            let sign = GetDlgItem(d, i32::from(ALLOW));
+            let ready = SendMessageW(d, DM_GETDEFID, 0, 0) as u32 & 0xffff == IDCANCEL as u32
+                && GetDlgItem(d, i32::from(UNTIL_LOCKED)).is_null()
+                && GetWindowLongPtrW(edit.0, GWL_STYLE) & ES_PASSWORD as isize != 0
+                && account.choice().is_none()
+                && Control(GetWindow(d, GW_CHILD)).input().is_some_and(|s| {
+                    s.contains("https://login.example.org:8443")
+                        && s.contains("Passkey for: example.org")
+                        && s.contains("Test browser")
+                        && s.contains("Work")
+                });
+            SendMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            account.pick(1);
+            SendMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            edit.set("wrong");
+            SendMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            let cleared = edit.input().is_some_and(|s| s.is_empty());
+            let start = Instant::now();
+            while IsWindowEnabled(sign) == 0 && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            edit.set("demopass");
+            PostMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+            ready && cleared
+        });
+        assert_eq!(
+            ask(&request),
+            Some(BrowserPasskeyChoice {
+                index: 1,
+                verified: true
+            })
+        );
+        assert!(driver.join().unwrap());
+        request.accounts.truncate(1);
+        for verification in [BrowserVerification::Preferred, BrowserVerification::Discouraged] {
+            request.verification = verification;
+            let driver = drive(passkey::TITLE, move |d| unsafe {
+                let edit = GetDlgItem(d, i32::from(passkey::PASSWORD));
+                PostMessageW(d, WM_COMMAND, ALLOW as usize, 0);
+                edit.is_null() == (verification == BrowserVerification::Discouraged)
+            });
+            assert_eq!(
+                ask(&request),
+                Some(BrowserPasskeyChoice {
+                    index: 0,
+                    verified: false
+                })
+            );
+            assert!(driver.join().unwrap());
+        }
+        let driver = drive(passkey::TITLE, |d| unsafe {
+            SendMessageW(d, WM_COMMAND, UNTIL_LOCKED as usize, 0);
+            PostMessageW(d, WM_COMMAND, IDCANCEL as usize, 0) != 0
+        });
+        assert_eq!(ask(&request), None);
+        assert!(driver.join().unwrap());
     }
 
     #[test]

@@ -246,19 +246,23 @@ attachments and drag and drop remain open.
 
 ## One-time codes and passkeys
 
-**One-time code, passkey or QR image…**, in the menu of the entry, opens the code setup, or first a list when the selected entry already has
-a code or a passkey: replace the code, remove it, or remove the passkey. Removing asks first,
+**One-time code, passkey or QR image…** opens the code setup. If the selected
+entry already has a code or passkey, a menu offers the available actions first.
+You can replace or remove a code, set up browser sign-in or remove a passkey. Removing asks first,
 and the entry's history keeps what was removed. The setup takes the setup link of a website (`otpauth://totp/...`) or its
 Base32 key, typed or pasted, and stores it in the selected entry or in a new entry named
 after the link. It asks before it replaces an entry's earlier code, which stays in the history.
 Counter-based codes and the export links of Google Authenticator are refused in words.
 The main menu's **Read QR code…** opens the same setup directly. Choose a PNG, JPEG or BMP
 or paste a screenshot. Decoding runs off the UI thread. Only an authenticator setup link
-reaches the masked box. A nearby-device request can be shown for a phone, then disappears
-on close, lock or after 90 seconds. The details pane counts down the selected entry's code.
+reaches the masked box. A nearby-device request offers desktop sign-in help first.
+You can also show the QR code for a phone. It disappears on close, lock or after
+90 seconds. The details pane counts down the selected entry's code.
 
-An entry with a passkey says so in the details pane. This app cannot sign in with it;
-the Mac, iPhone and Android apps can. Editing the entry leaves the passkey as it is (tested).
+An entry with a passkey offers browser setup in its code menu. The installed and
+portable editions can [sign in with a saved passkey](WINDOWS-GUIDE.md#sign-in-with-a-saved-passkey)
+through KeePassXC-Browser (D50). The Store edition has no browser support (D25).
+Editing the entry leaves the passkey as it is.
 
 ## The look
 

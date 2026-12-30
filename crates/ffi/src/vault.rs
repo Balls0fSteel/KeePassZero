@@ -134,6 +134,11 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Bind one browser account choice to this set of entries and credentials.
+    pub(crate) fn passkey_revision(&self) -> (u64, u64) {
+        (self.revision, self.key_epoch)
+    }
+
     fn new(vault: kpz_core::Vault, key: &CompositeKey, unlock: UnlockPath) -> Self {
         let mut keys = LockedKeys::new();
         keys.set(Slot::Composite, &key.compose());
@@ -303,6 +308,36 @@ impl std::fmt::Debug for Vault {
 }
 
 impl Vault {
+    /// Recheck the user's password against this session, without opening another
+    /// copy or changing anything. Use the actual file key even if a quick unlock
+    /// skipped the KDF. A hardware key contributes a separate possession factor,
+    /// so compare the base parts that are already held for that session.
+    #[cfg(feature = "desktop-edit")]
+    pub(crate) fn check_passkey_user(&self, credentials: Credentials) -> Result<bool, VaultError> {
+        use subtle::ConstantTimeEq;
+        if credentials.password.as_ref().is_none_or(|p| p.is_empty()) {
+            return Ok(false);
+        }
+        let candidate = credentials.into_key()?.compose();
+        let (kdf, expected, epoch) = self.with(|s| {
+            let (kdf, key) = if s.hw.is_some() {
+                (None, s.hw_base().compose())
+            } else if let Some(kdf) = &s.file_kdf {
+                (Some(kdf.clone()), s.keys.get(Slot::File))
+            } else {
+                // A new vault or a key change that has not been saved yet.
+                (None, s.keys.get(Slot::Composite))
+            };
+            Ok((kdf, key, s.key_epoch))
+        })?;
+        let actual = match kdf {
+            Some(kdf) => kdf.transform_cancellable(&candidate, &self.locked)?,
+            None => candidate,
+        };
+        let verified = bool::from(actual.as_slice().ct_eq(expected.as_slice()));
+        self.with(|s| Ok(verified && epoch == s.key_epoch))
+    }
+
     fn merge_copy(
         &self,
         other_bytes: Vec<u8>,

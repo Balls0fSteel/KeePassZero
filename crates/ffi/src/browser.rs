@@ -16,17 +16,20 @@
 //!   it is not undoable and clears undo and redo so that an older undo cannot take a pairing
 //!   away. Both call [`BrowserHost::save_needed`]; the app saves the way it saves edits.
 //! - **Time** is the system clock: browser requests carry none.
-//! - Errors and callbacks carry no URL, user name, password or title (AGENTS.md, rule 4).
+//! - Errors carry no values. A passkey question names the site and account choices
+//!   to the local UI only. It never gives a private key to the UI or the browser.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use kpz_browser::passkey::{Request as AssertionRequest, Verification};
 use kpz_browser::{
     AppError, BrowserApp, Consent, ConsentKind, ConsentRequest, Login, PairingDecision, SaveLogin, Session,
     association_custom_data_key, decode_association_value, encode_association_value,
 };
 use kpz_core::generator::{self, CharsetProfile, Profile};
 use kpz_core::otp::has_otp;
+use kpz_core::passkey::{Assertion, PasskeyInfo};
 use kpz_core::{EntryChange, FieldValue, MatchLevel, MatchOptions, Timestamp, Uuid};
 use kpz_kdbx::secret::{SecretString, Text};
 use sha2::{Digest, Sha256};
@@ -48,6 +51,32 @@ pub enum BrowserConsentKind {
     Save,
     /// Give the one-time code of an entry of the page's site.
     Totp,
+}
+
+/// What the website requested for this sign-in. Approval alone proves presence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum BrowserVerification {
+    Required,
+    Preferred,
+    Discouraged,
+}
+
+/// One local account picker. No credential identifiers, handles or key material.
+#[derive(Clone, uniffi::Record)]
+pub struct BrowserPasskeyRequest {
+    pub origin: String,
+    pub rp_id: String,
+    pub association: String,
+    pub accounts: Vec<String>,
+    pub verification: BrowserVerification,
+    pub timeout_ms: u32,
+}
+
+/// A choice in this question only. `verified` requires fresh user verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct BrowserPasskeyChoice {
+    pub index: u32,
+    pub verified: bool,
 }
 
 /// The user's answer to one request.
@@ -137,6 +166,13 @@ pub trait BrowserHost: Send + Sync {
         site: String,
         association: String,
     ) -> Result<BrowserConsent, BrowserHostError>;
+
+    /// Ask for one sign-in. Never reuse a previous approval or an unlocked session
+    /// as verification. A host without a picker refuses every request.
+    fn choose_passkey(
+        &self,
+        request: BrowserPasskeyRequest,
+    ) -> Result<Option<BrowserPasskeyChoice>, BrowserHostError>;
 
     /// The database changed (a pairing or a saved login): save it.
     fn save_needed(&self);
@@ -338,11 +374,74 @@ fn site_entries(v: &kpz_core::Vault, url: &str) -> Vec<Uuid> {
 fn fillable(v: &kpz_core::Vault, url: &str, at: Timestamp) -> Vec<Uuid> {
     site_entries(v, url)
         .into_iter()
-        .filter(|id| {
-            v.entry(id)
-                .is_some_and(|e| !e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at))
-        })
+        .filter(|id| current(v, id, at))
         .collect()
+}
+
+fn current(v: &kpz_core::Vault, id: &Uuid, at: Timestamp) -> bool {
+    v.entry(id)
+        .is_some_and(|e| !e.expiry().and_then(|t| t.value()).is_some_and(|x| x <= at))
+}
+
+/// Database fields are untrusted. Keep them on their own line and prevent
+/// direction overrides from obscuring the rest of the question.
+fn picker_label(text: &str) -> String {
+    text.trim()
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    c,
+                    '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(128)
+        .collect()
+}
+
+fn account_label(v: &kpz_core::Vault, info: &PasskeyInfo, index: usize) -> String {
+    let name = picker_label(&info.user_name);
+    if !name.is_empty() {
+        return name;
+    }
+    for field in ["UserName", "Title"] {
+        if let Some(value) = v.reveal(&info.entry, field) {
+            let label = picker_label(value.as_str());
+            if !label.is_empty() {
+                return label;
+            }
+        }
+    }
+    format!("Account {}", index + 1)
+}
+
+/// Two entries can have the same login. Use their titles to tell them apart.
+/// Number similar choices without showing credential IDs or handles.
+fn account_labels(v: &kpz_core::Vault, options: &[PasskeyInfo]) -> Vec<String> {
+    let mut counts = std::collections::HashMap::new();
+    let mut labels: Vec<_> = options
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let label = account_label(v, p, i);
+            *counts.entry(label.clone()).or_insert(0) += 1;
+            label
+        })
+        .collect();
+    for (i, (label, info)) in labels.iter_mut().zip(options).enumerate() {
+        if counts.get(label) == Some(&1) {
+            continue;
+        }
+        if let Some(title) = v.reveal(&info.entry, "Title") {
+            let title = picker_label(title.as_str());
+            if !title.is_empty() && title != *label && title != info.rp_id {
+                label.push_str(" · ");
+                label.push_str(&title);
+            }
+        }
+        *label = format!("{}. {label}", i + 1);
+    }
+    labels
 }
 
 /// An entry that exists, is not in the recycle bin, and matches `url` at [`site_options`].
@@ -632,6 +731,71 @@ impl BrowserApp for VaultApp<'_> {
             }
         })
         .map_err(app_error)?
+    }
+
+    fn get_passkey(&mut self, association: &str, request: &AssertionRequest) -> Result<Assertion, AppError> {
+        let vault = self.open().map_err(app_error)?;
+        let (revision, options, accounts) = vault
+            .with(|s| {
+                let at = now();
+                let options: Vec<_> = s
+                    .vault
+                    .passkeys(&request.rp_id)
+                    .into_iter()
+                    .filter(|p| request.accepts(p) && current(&s.vault, &p.entry, at))
+                    .collect();
+                let accounts = account_labels(&s.vault, &options);
+                Ok((s.passkey_revision(), options, accounts))
+            })
+            .map_err(app_error)?;
+        let timeout_ms = request.remaining_ms();
+        if options.is_empty() || timeout_ms == 0 {
+            return Err(AppError::NotFound);
+        }
+        // No vault lock across the callback, and no "until locked" grant.
+        let choice = self
+            .host
+            .choose_passkey(BrowserPasskeyRequest {
+                origin: request.origin.clone(),
+                rp_id: request.rp_id.clone(),
+                association: picker_label(association),
+                accounts,
+                verification: match request.verification {
+                    Verification::Required => BrowserVerification::Required,
+                    Verification::Preferred => BrowserVerification::Preferred,
+                    Verification::Discouraged => BrowserVerification::Discouraged,
+                },
+                timeout_ms,
+            })
+            .ok()
+            .flatten()
+            .ok_or(AppError::Failed)?;
+        let selected = options.get(choice.index as usize).ok_or(AppError::Failed)?;
+        let verified = choice.verified && request.verification != Verification::Discouraged;
+        if !verified && request.verification == Verification::Required {
+            return Err(AppError::Failed);
+        }
+        // Lock, edits (including pairing changes), password changes and expiry
+        // invalidate a pending choice. Re-read the selected key under the lock.
+        vault
+            .with(|s| {
+                if s.passkey_revision() != revision
+                    || request.expired()
+                    || !current(&s.vault, &selected.entry, now())
+                {
+                    return Err(VaultError::NotFound);
+                }
+                let key = s
+                    .vault
+                    .passkey(&selected.entry)
+                    .map_err(|_| VaultError::NotFound)?;
+                if &key.info != selected {
+                    return Err(VaultError::NotFound);
+                }
+                key.assert_with_verification(&request.client_data_hash(), verified)
+                    .map_err(|_| VaultError::Internal)
+            })
+            .map_err(app_error)
     }
 
     fn entry_site(&self, uuid: &str) -> Option<String> {

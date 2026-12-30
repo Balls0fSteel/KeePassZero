@@ -4,7 +4,7 @@
 
 ## Now
 
-Updated: 2026-12-30_220451_1798664691
+Updated: 2026-12-30_231406_1798668846
 
 **1.0 Beta 5** — [Public testing guide](docs/BETA.md) and
 [record](docs/work/done/beta-5.md). The source, the Windows setup programs and portable
@@ -28,12 +28,10 @@ and the [privacy](docs/work/done/release-privacy.md) of all later changes, the t
    Test OneDrive first. A community tester handles Touch ID.
 3. Check Google Drive, Dropbox, two-device iCloud and self-hosted Nextcloud.
    Complete desktop KeePassXC fixtures for KDBX 4 defaults, custom icons and passkeys.
-4. After the personal trial, tackle M7 hardware keys and M8 browser integration.
-   M9 uses TestFlight and the Mac App Store only (D21).
+4. After the personal trial, check M7 hardware keys and M8 browser integration. M9 uses TestFlight and the Mac App Store only (D21).
 
-**Windows preview.** Both unsigned builds of the [native editor](docs/WINDOWS.md) passed shared-folder
-trials with the Mac OneDrive client. Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especially
-[locked and closed sessions](docs/WINDOWS-MANUAL-TESTS.md#locked-closed-and-conflict-copies)
+**Windows preview.** Both unsigned [native builds](docs/WINDOWS.md) passed shared-folder trials with the Mac OneDrive client.
+Run the [Windows checklist](docs/WINDOWS-MANUAL-TESTS.md) on hardware, especially [locked and closed sessions](docs/WINDOWS-MANUAL-TESTS.md#locked-closed-and-conflict-copies)
 with two independent clients and actual OneDrive-generated conflicts.
 
 **Android preview.** The [app](docs/ANDROID.md) opens, edits, saves, fills logins and keeps
@@ -115,8 +113,9 @@ installing the browser manifest from the sandbox (M8), the hardware-key transpor
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.
 - **AES-KDF databases saved by Beta 1 or Apple 1.0 (8) and earlier** do not open in KeePassium. Fixed for the next builds.
-- **[Desktop QR images](docs/work/done/desktop-qr.md)** need a native Windows clipboard run and a
-  [phone check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a live browser prompt (D33).
+- **[Desktop passkey sign-in](docs/work/done/desktop-passkey-sign-in.md)** passed in Firefox on Linux GTK. Check the extension on a signed Mac build and Windows.
+- **[Desktop QR images](docs/work/done/desktop-qr.md)** still need a [phone check](docs/IPHONE-MANUAL-TESTS.md#autofill-on-the-device) with a live browser prompt (D33).
+- **Windows ARM64 saves.** Investigate intermittent save and checkpoint failures under load. The [desktop checks](docs/work/done/desktop-passkey-sign-in.md) record two cases.
 - **Mac search:** the fix in 1.0 (10) needs a check with a large real database: unlock, then search.
 - Signed development builds share the app ID of the TestFlight build, so macOS may open
   one instead. Delete them after use and keep release archives in folders ending in `.noindex`.

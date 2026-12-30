@@ -133,8 +133,9 @@ The main menu has the following, some of it under **Database**:
   setup, check the preview and choose **Add Entry**. Use **One-Time Code…** on an existing entry
   to save it there. Delete setup screenshots and clear any clipboard history when you finish.
   They contain the setup key.
-- A browser's passkey QR connects a nearby phone. It contains no passkey to import. Only for a
-  request you started on this computer, choose **Show QR Code for Phone** and scan with
+- A browser's passkey QR connects a nearby phone. For direct sign-in on Linux, choose
+  **Open Browser Integration** and follow the [passkey steps](#sign-in-with-a-saved-passkey).
+  To continue on a phone for a request you started here, choose **Show QR Code for Phone** and scan with
   KeePassZero on the phone while the browser waits. Keep Bluetooth on. The picture closes
   after 90 seconds. If the browser stopped waiting, request a fresh code there. Never scan a code someone sent you.
 - **Undo** and **Redo** of saved changes, until the database is locked or merged.
@@ -248,7 +249,7 @@ be opened locally with the original credentials.
 
 ## Browser integration
 
-KeePassZero can fill and save logins through the unmodified KeePassXC-Browser
+KeePassZero can fill and save logins and use saved passkeys through the unmodified KeePassXC-Browser
 extension. It is **off** until you turn it on. It opens no network connection.
 
 1. Open the main menu, **Browser Integration…**, and turn on
@@ -290,6 +291,24 @@ copies it to `$XDG_DATA_HOME/keepasszero` (`~/.local/share/keepasszero`), so the
 AppImage can move. It talks to the app over a private socket in
 `$XDG_RUNTIME_DIR/keepasszero` that only your user can open. Turning the feature
 off removes the copy, the socket and the browser files.
+
+### Sign in with a saved passkey
+
+1. Pair the extension as above. The **Browser Integration…** button under an
+   entry's passkey opens the same settings. In KeePassXC-Browser settings, choose
+   **General → Passkeys → Enable passkeys**.
+2. Start passkey sign-in on the website. If the browser already shows a phone QR,
+   close it and start again. No screenshot or phone is needed.
+3. Check the website and browser shown in KeePassZero. Select the account,
+   enter the database master password when required and choose **Sign In**.
+   If you use a key file, keep it available.
+
+Approve each sign-in separately. **Deny** cancels the request. With **Enable
+passkeys fallback** on, the browser may then offer another method. It can also
+do this if the database has no matching passkey. The extension uses passkeys
+already registered with the website. It cannot create one here. A database
+with no master password can answer only requests that allow sign-in without
+user verification.
 
 ## Hardware key
 

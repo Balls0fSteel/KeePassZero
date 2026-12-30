@@ -9,17 +9,18 @@
 //!   new revision, waits until the browser is silent, and saves like any other change
 //!   (`Change::Browser`). Locking saves first. The gate in [`Link`] keeps requests out from
 //!   the moment a save takes its snapshot until the saved vault replaces the open one.
-//! - **Questions** are modal, name the site, and refuse unless Allow or Pair is clicked:
+//! - **Questions** are modal, name the site, and refuse unless explicitly approved:
 //!   Escape, closing, locking, two minutes and a browser that went away all refuse.
 use super::*;
 use crate::saving::{Change, Failure, Write};
 use kpz_ffi::desktop::{browser_gate as rules, browser_manifest as manifest};
-use kpz_ffi::{BrowserConsentKind, Vault};
+use kpz_ffi::{BrowserConsent, BrowserConsentKind, Vault};
 use manifest::Registration;
 use rules::Gate;
-use server::{Ask, Binding, Event, Question, Refused, Server};
+use server::{Answer, Ask, Binding, Event, Question, Refused, Server};
 use setup::Places;
 
+mod passkey;
 mod server;
 mod setup;
 
@@ -269,7 +270,9 @@ fn handle(event: Event) {
             }
         }
         Event::Question(question) => {
-            if let Some(ui) = owner(&question.gate).filter(|_| question.gate.is_open()) {
+            if let Some(ui) = owner(&question.gate)
+                .filter(|_| question.gate.is_open() && question.waiting.strong_count() > 0)
+            {
                 ui.question(question);
             }
         }
@@ -381,12 +384,13 @@ impl Desktop {
         let (title, button) = match &ask {
             Ask::Pairing { .. } => ("Connect a Browser", "Pair"),
             Ask::Consent { .. } => ("Browser Request", "Allow Once"),
+            Ask::Passkey(_) => ("Sign In with a Passkey", "Sign In"),
         };
         // A change is confirmed every time.
         let lasting = matches!(&ask, Ask::Consent { kind, .. } if *kind != BrowserConsentKind::Save);
         let name = gtk::Entry::builder().max_length(64).build();
         name.update_property(&[gtk::accessible::Property::Label("Connection name")]);
-        let pairing = match &ask {
+        let fields = match &ask {
             Ask::Pairing { fingerprint } => {
                 let text = "A browser extension wants to connect to this database.";
                 page.append(&wrapped(text, "heading"));
@@ -396,7 +400,7 @@ impl Desktop {
                 page.append(&wrapped(text, "dim-label"));
                 name.set_text(default_name(&asked_by));
                 page.append(&name);
-                true
+                None
             }
             Ask::Consent {
                 kind,
@@ -414,8 +418,9 @@ impl Desktop {
                 ));
                 page.append(&wrapped(&format!("Asked by: {asked_by}"), "body"));
                 page.append(&wrapped(&format!("Connection: {association}"), "dim-label"));
-                false
+                None
             }
+            Ask::Passkey(request) => Some(passkey::Fields::new(&page, request, &asked_by)),
         };
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         bar.set_halign(gtk::Align::End);
@@ -448,25 +453,37 @@ impl Desktop {
                 }
             }
         };
-        let end = close.clone();
-        deny.connect_clicked(move |_| end());
-        let (end, answer) = (close.clone(), reply.clone());
-        until.connect_clicked(move |_| {
-            if let Some(reply) = answer.take() {
-                let _ = reply.send(Some(server::UNTIL_LOCKED.to_owned()));
-            }
+        let (end, cancel) = (close.clone(), reply.clone());
+        deny.connect_clicked(move |_| {
+            cancel.take();
             end();
         });
-        let end = close.clone();
-        let (answer, name) = (reply.clone(), name.downgrade());
-        allow.connect_clicked(move |_| {
-            if let Some(reply) = answer.take() {
-                let name = name.upgrade().filter(|_| pairing);
-                let text = name.map(|n| n.text().trim().to_owned()).unwrap_or_default();
-                let _ = reply.send(Some(text));
+        let respond = {
+            let (end, answer) = (close.clone(), reply.clone());
+            let (gate, waiting, win) = (gate.clone(), waiting.clone(), win.downgrade());
+            move |value| {
+                if let Some(reply) = answer.take() {
+                    if gate.is_open()
+                        && waiting.strong_count() > 0
+                        && win.upgrade().is_some_and(|win| win.is_visible())
+                    {
+                        let _ = reply.send(value);
+                    }
+                    end();
+                }
             }
-            end();
-        });
+        };
+        if lasting {
+            let respond = respond.clone();
+            until.connect_clicked(move |_| respond(Answer::Consent(BrowserConsent::UntilLocked)));
+        }
+        if let Some(fields) = fields {
+            fields.connect(self, gate.clone(), &allow, respond);
+        } else if matches!(ask, Ask::Pairing { .. }) {
+            allow.connect_clicked(move |_| respond(Answer::Pair(name.text().trim().to_owned())));
+        } else {
+            allow.connect_clicked(move |_| respond(Answer::Consent(BrowserConsent::Once)));
+        }
         glib::timeout_add_local(Duration::from_millis(200), move || {
             if reply.borrow().is_none() {
                 return glib::ControlFlow::Break;
@@ -572,6 +589,10 @@ impl Desktop {
         }
         let text = "Install the KeePassXC-Browser extension in your browser, restart the browser, and choose Connect in the extension.";
         content.append(&wrapped(text, "dim-label"));
+        content.append(&wrapped(
+            "In the extension’s General settings, select “Enable passkeys”. Start passkey sign-in on the website, then confirm the account in KeePassZero. No phone needed.",
+            "dim-label",
+        ));
         content.append(&wrapped(REMOTE, "dim-label"));
         let Some(lib) = self.library.borrow().clone() else {
             return;

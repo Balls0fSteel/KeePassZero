@@ -108,17 +108,43 @@
         }
     }
 
+    /// Also available from the saved passkey, without needing a screenshot.
+    struct PasskeySignInGuide: View {
+        @State private var settingsFailed = false
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(L("Sign In with a Passkey"), systemImage: "person.badge.key")
+                    .font(.headline)
+                Text(L("Start passkey sign-in on the website and choose KeePassZero in AutoFill on this Mac. If the browser asks for a phone, close that prompt and try again."))
+                Button(L("AutoFill Settings…")) {
+                    Task {
+                        do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
+                        catch { settingsFailed = true }
+                    }
+                }
+                if settingsFailed {
+                    Text(L("Open System Settings → General → AutoFill & Passwords."))
+                        .foregroundStyle(.secondary)
+                }
+                Text(L("Using KeePassXC-Browser? Pair it in Settings → Browser. In the extension, choose General → Enable passkeys."))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     /// Only the request that the user chose to show is scannable.
     struct QRPhoneView: View {
         let phone: CGImage
         @Binding var showing: Bool
-        @State private var settingsFailed = false
 
         var body: some View {
             VStack(alignment: .leading, spacing: 16) {
-                Label(L("Use a Nearby Phone"), systemImage: "person.badge.key")
-                    .font(.headline)
                 if showing {
+                    Label(L("Use a Nearby Phone"), systemImage: "person.badge.key")
+                        .font(.headline)
                     Image(decorative: phone, scale: 2)
                         .interpolation(.none)
                         .frame(width: QRImage.phoneSize, height: QRImage.phoneSize)
@@ -126,22 +152,11 @@
                         .frame(maxWidth: .infinity)
                     Text(L("Keep the browser prompt open and Bluetooth on. Scan with KeePassZero on your nearby phone. If the prompt closed, request a fresh code in your browser."))
                 } else {
-                    Text(L("This code connects your browser to a nearby phone. It contains no passkey to import. To use a passkey on this Mac, go back and choose KeePassZero in AutoFill."))
-                    Text(L("Only scan a request you started on this computer. Never scan a code someone sent you."))
-                        .fontWeight(.medium)
-                    HStack {
-                        Button(L("Show QR Code for Phone")) { showing = true }
-                        Button(L("AutoFill Settings…")) {
-                            Task {
-                                do { try await ASSettingsHelper.openCredentialProviderAppSettings() }
-                                catch { settingsFailed = true }
-                            }
-                        }
-                    }
-                    if settingsFailed {
-                        Text(L("Open System Settings → General → AutoFill & Passwords."))
-                            .foregroundStyle(.secondary)
-                    }
+                    PasskeySignInGuide()
+                    Divider()
+                    Text(L("This QR code connects a nearby phone. Only scan a request you started on this computer. Never scan a code someone sent you."))
+                        .font(.callout)
+                    Button(L("Show QR Code for Phone")) { showing = true }
                 }
             }
         }

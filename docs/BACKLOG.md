@@ -79,8 +79,8 @@ and several entries at once.
   messages are perhaps not read aloud.
 - **Several entries at once** on the Mac, Linux and the phones: Windows has it, and its rules (`desktop::batch`) are ready for Linux. No app can copy entries to
   another database.
-- **Passkeys through the browser extension** (`passkeys-get`, `passkeys-register`) would bring them to Windows and Linux without a packaged app.
-- **Mac:** no guide to turning AutoFill on in the app (the iPhone has a button); no unlock with Apple Watch, though SECURITY_DESIGN.md mentions it.
+- **Register passkeys through the browser extension** (`passkeys-register`). Sign-in with an existing passkey is covered by D50.
+- **Mac:** make the AutoFill settings shortcut available outside the passkey guide. Add the Apple Watch unlock mentioned in SECURITY_DESIGN.md.
 - **Android:** no password generator while filling a sign-up form. **Both phones:** attachments can only be saved out, not viewed.
 - **Merging:** two groups moved into each other on two devices keep their two nestings; a revoked browser pairing in the other copy comes back;
   changed database settings can lose to the other copy without a word.
@@ -100,8 +100,8 @@ and several entries at once.
 - **New databases at a cloud service from the iPhone.** Android can do that; the iPhone makes them in Files.
 - **Direct remote storage:** optional SFTP, WebDAV and Nextcloud after 1.0. Require a
   new D1 decision and design authentication, interrupted writes and conflict recovery first.
-- **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock, choosing
-  between several YubiKeys, signing in with passkeys.
+- **Linux GTK app, later:** a way to call off the wait for a touch during a save, quick unlock and
+  choosing between several YubiKeys.
 - **Windows app, later:** dragging the borders between the three parts of the window, as on Linux and the Mac.
 - **Merging a file that brings nothing** still clears the undo steps; on Android the Undo button stays on and is refused.
 - **Merging one entry field by field in the engine.** Two devices that change different fields of one entry: the newer
@@ -135,5 +135,5 @@ and several entries at once.
   tablet layout beyond two panes, attachments above 32 MB, checking an app's certificate for
   `androidapp://` entries.
 - **Windows setup, later:** a code-signing certificate against the SmartScreen warning, winget, the setup in more languages.
-- **Windows app, later:** signing in with passkeys (Windows 11's provider interface; needs a
-  packaged app), an open dialog that follows a change of the display's scale.
+- **Windows app, later:** use Windows 11's native passkey provider interface in the
+  packaged app, and have an open dialog follow a change of the display's scale.

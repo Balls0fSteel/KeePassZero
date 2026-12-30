@@ -2,6 +2,19 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-30_231406_1798668846 Sign in with a saved passkey on desktop
+
+- Mac, Windows (installed and portable) and Linux GTK can use a saved passkey
+  through the paired KeePassXC-Browser extension. Enable passkeys in the
+  extension and start sign-in on the website. Mac users can also use AutoFill.
+- KeePassZero shows the website and matching accounts and asks for approval
+  each time. It checks the user's identity locally when required (D50).
+  The private key stays in KeePassZero.
+- A passkey screenshot now shows how to sign in directly. Showing the code
+  for a nearby phone is optional. The native Windows clipboard check passed.
+- [Implementation and checks](docs/work/done/desktop-passkey-sign-in.md)
+  include a verified sign-in with Firefox and the Linux app.
+
 ## 2026-12-30_220451_1798664691 Read QR codes from screenshots on desktop
 
 - Mac, Windows and Linux GTK now read a chosen image or a pasted screenshot locally.

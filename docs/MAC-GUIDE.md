@@ -142,7 +142,14 @@ optional and share site and account information with macOS. Turn off **Suggest l
 before unlocking** in Settings → General if you prefer to search
 after unlocking.
 
-**Passkeys.** KeePassZero lists only the saved passkeys a site accepts, and says so
+**Sign in with a saved passkey.** On the website, start passkey sign-in and choose
+KeePassZero in AutoFill. Choose the account you want. You can do this entirely on
+the Mac. If you see **Use your phone or tablet**, close that prompt and try again.
+**How to Sign In…** under the passkey in the entry opens a guide and a shortcut
+to AutoFill settings. For browsers using KeePassXC-Browser, see
+[Browser extensions](#browser-extensions-keepassxc-browser).
+
+KeePassZero lists only the saved passkeys a site accepts, and says so
 when it accepts none of them. That happens when the passkey was removed on the site
 or never registered there. Versions up to 1.0 (6) could save a new passkey that
 macOS then refused, so the site never got it. Sign in another way, delete that
@@ -165,7 +172,7 @@ A browser's **Use your phone or tablet** QR connects a nearby device while the b
 It contains no passkey to save. For your own live request, choose **Show QR Code for Phone**
 and scan it with KeePassZero on the phone with Bluetooth on. The picture closes after
 90 seconds. If the browser stopped waiting, start again there. Never scan a code someone
-sent you. To use a passkey on this Mac, choose KeePassZero in AutoFill instead.
+sent you. Reading the image leaves your database unchanged.
 
 **Changing or removing codes and passkeys.** Edit the entry. Under **One-Time Code**, paste
 the setup key or link, change the settings or choose **Remove One-Time Code**. Under
@@ -194,6 +201,16 @@ Settings → Browser. Then:
    match now. Saving a login asks every time. Nothing is allowed by default.
 5. Revoke a browser in Settings → Browser, under Paired browsers, with **Revoke** (the
    database is then saved like after an edit).
+
+**Passkeys through the extension.** In KeePassXC-Browser settings, choose
+**General → Passkeys → Enable passkeys**. Return to the website and start passkey
+sign-in. In KeePassZero, check the website and paired browser, choose the account
+and click **Sign In**. Verify your identity on the Mac if asked. Each sign-in asks
+again. **Deny** cancels the request. With **Enable passkeys fallback** on, the
+browser can offer other ways to sign in after a refusal or a missing match.
+
+The extension uses passkeys already registered with the site and saved in this
+database. Use AutoFill to register a new passkey.
 
 ## Hardware keys
 

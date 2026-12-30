@@ -20,6 +20,7 @@ copyright, and the last section holds the full licence texts.
 | `image` | MIT OR Apache-2.0 | Screenshots on Windows and Linux | Bounded PNG, JPEG and BMP decoding including Windows clipboard bitmaps. All other formats disabled |
 | `rqrr` | (MIT OR Apache-2.0) AND ISC | QR detection and decoding | Reads a bitmap locally without a camera, external service or native library |
 | `qrcode` | MIT OR Apache-2.0 | Nearby-device QR display | Draws the request without the surrounding screenshot. Default features disabled |
+| `subtle` | BSD-3-Clause | Desktop passkey sign-in | Constant-time comparison for a fresh local master password check. Already linked with RustCrypto |
 | `gtk4` | MIT | Optional Linux desktop | Safe Rust bindings to the system GTK 4 toolkit (D28) |
 | `aes` | MIT OR Apache-2.0 | AES-256 (payload cipher, AES-KDF) | RustCrypto, audited family (D3) |
 | `cbc` | MIT OR Apache-2.0 | CBC mode with PKCS#7 for AES and Twofish | RustCrypto |

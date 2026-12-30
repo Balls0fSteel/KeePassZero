@@ -10,10 +10,18 @@ const FILE: i32 = 1003;
 const PASTE: i32 = 1004;
 const PICTURE: i32 = 1005;
 const SHOW: i32 = 1006;
+const BROWSER_SETUP: i32 = 1007;
+const PHONE_NOTE: i32 = 1008;
+const STORE: &str = "The Microsoft Store version can’t sign in with a saved passkey on this PC. Use the portable version of KeePassZero for browser sign-in, or continue with a phone.";
 pub(super) const TITLE: &str = "Read QR code or set up a one-time code";
 const HINT: &str = "Enter a setup link or key below, or use a screenshot of a passkey request or authenticator QR code. Press Windows+Shift+S to copy the code with its white border.";
 const FAILED: &str = "Could not read the image.";
 type Found = Result<qr::Code, &'static str>;
+
+pub(super) enum Choice {
+    Setup(otpsetup::Setup),
+    BrowserIntegration,
+}
 
 #[derive(Default)]
 struct Prompt {
@@ -28,7 +36,7 @@ fn child(hwnd: HWND, id: i32) -> Control {
 }
 
 fn layout(hwnd: HWND, text: &str, phone: bool, show: bool) {
-    let width = px(460);
+    let width = px(if phone && !show { 520 } else { 460 });
     let margin = px(dialog::MARGIN);
     let inner = width - 2 * margin;
     let label = child(hwnd, LABEL);
@@ -43,16 +51,30 @@ fn layout(hwnd: HWND, text: &str, phone: bool, show: bool) {
         for id in [EDIT, FILE, PASTE, IDOK] {
             ShowWindow(control(id), if phone { SW_HIDE } else { SW_SHOWNA });
         }
-        ShowWindow(control(SHOW), if phone && !show { SW_SHOWNA } else { SW_HIDE });
+        let guide = phone && !show;
+        let direct = guide && !edition::packaged();
+        ShowWindow(control(BROWSER_SETUP), if direct { SW_SHOWNA } else { SW_HIDE });
+        for id in [PHONE_NOTE, SHOW] {
+            ShowWindow(control(id), if guide { SW_SHOWNA } else { SW_HIDE });
+        }
         ShowWindow(control(PICTURE), if show { SW_SHOWNA } else { SW_HIDE });
         let cancel = child(hwnd, IDCANCEL);
         if phone {
             cancel.set("Close");
+            SendMessageW(hwnd, DM_SETDEFID, IDCANCEL as usize, 0);
             if show {
                 let size = px(300).min((dialog::room(hwnd) - y - px(144)).max(px(180)));
                 MoveWindow(control(PICTURE), (width - size) / 2, y, size, size, 1);
                 y += size;
             } else {
+                if direct {
+                    MoveWindow(control(BROWSER_SETUP), margin, y, inner, px(34), 1);
+                    y += px(54);
+                }
+                let words: Vec<_> = qr::PHONE.encode_utf16().collect();
+                let h = draw::measure(&words, Face::Body, Some(inner), DT_NOPREFIX).cy;
+                MoveWindow(control(PHONE_NOTE), margin, y, inner, h, 0);
+                y += h + px(12);
                 MoveWindow(control(SHOW), margin, y, inner, px(34), 1);
                 y += px(34);
             }
@@ -128,7 +150,8 @@ impl Prompt {
                 edit.set("");
                 edit.message(EM_EMPTYUNDOBUFFER, 0, 0);
                 let _ = self.phone.set((Instant::now(), code));
-                layout(hwnd, qr::PHONE, true, false);
+                let guide = if edition::packaged() { STORE } else { qr::DIRECT };
+                layout(hwnd, guide, true, false);
             }
             Ok(qr::Code::Setup(setup)) => {
                 busy(hwnd, false);
@@ -163,17 +186,18 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     };
     let Some(prompt) = prompt else { return 0 };
     let edit = child(hwnd, EDIT);
-    let close = |ok: bool| {
+    let close = |result: isize| {
         edit.set("");
         edit.message(EM_EMPTYUNDOBUFFER, 0, 0);
         // SAFETY: the live dialog on its own thread.
-        unsafe { EndDialog(hwnd, isize::from(ok)) };
+        unsafe { EndDialog(hwnd, result) };
     };
     match msg {
         WM_INITDIALOG => {
             modal::arm(hwnd);
             widgets::dress(hwnd);
             theme::style_text(child(hwnd, LABEL).0, Face::Body, theme::Tone::Plain, true);
+            theme::style_text(child(hwnd, PHONE_NOTE).0, Face::Body, theme::Tone::Quiet, true);
             edit.message(EM_SETLIMITTEXT, 32768, 0);
             layout(hwnd, HINT, false, false);
             edit.focus();
@@ -186,7 +210,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     .get()
                     .is_some_and(|(at, _)| at.elapsed().as_secs() >= 90)
             {
-                close(false);
+                close(0);
             } else {
                 prompt.poll(hwnd);
             }
@@ -201,10 +225,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             modal::touch();
             let id = (wp & 0xffff) as i32;
             if id == IDCANCEL || modal::must_close() {
-                close(false);
+                close(0);
             } else if prompt.phone.get().is_some() {
-                if id == SHOW {
-                    layout(hwnd, qr::SCAN, true, true);
+                match id {
+                    BROWSER_SETUP if !edition::packaged() => close(BROWSER_SETUP as isize),
+                    SHOW => layout(hwnd, qr::SCAN, true, true),
+                    _ => {}
                 }
             } else {
                 match id {
@@ -225,7 +251,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                             .ok_or(otpsetup::EMPTY)
                             .and_then(|v| otpsetup::read(&v));
                         prompt.setup.set(Some(value));
-                        close(true);
+                        close(1);
                     }
                     _ => return 0,
                 }
@@ -236,9 +262,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     1
 }
 
-pub(super) fn prompt(owner: HWND) -> saving::Result<Option<otpsetup::Setup>> {
+pub(super) fn prompt(owner: HWND) -> saving::Result<Option<Choice>> {
     let template = dialog::Template::build(TITLE, [240, 120], |t| {
         t.item(0x0082, 0, LABEL as u16, [0; 4], "");
+        t.item(0x0082, 0, PHONE_NOTE as u16, [0; 4], qr::PHONE);
         t.item(
             0x0081,
             WS_TABSTOP | (ES_PASSWORD | ES_AUTOHSCROLL) as u32,
@@ -249,6 +276,7 @@ pub(super) fn prompt(owner: HWND) -> saving::Result<Option<otpsetup::Setup>> {
         for (id, name) in [
             (FILE, "Choose QR &image…"),
             (PASTE, "&Paste screenshot"),
+            (BROWSER_SETUP, "Open &Browser integration…"),
             (SHOW, "&Show QR code for phone"),
             (IDOK, "OK"),
             (IDCANCEL, "Cancel"),
@@ -261,7 +289,7 @@ pub(super) fn prompt(owner: HWND) -> saving::Result<Option<otpsetup::Setup>> {
             t.item(0x0080, WS_TABSTOP | style as u32, id as u16, [0; 4], name);
         }
         t.item(0x0082, 0xD, PICTURE as u16, [0; 4], ""); // SS_OWNERDRAW
-        8
+        10
     })
     .aligned();
     let state = Prompt::default();
@@ -275,8 +303,14 @@ pub(super) fn prompt(owner: HWND) -> saving::Result<Option<otpsetup::Setup>> {
             &raw const state as isize,
         )
     };
-    if ok == 1 {
-        state.setup.take().transpose()
+    if ok == BROWSER_SETUP as isize && !modal::must_close() {
+        Ok(Some(Choice::BrowserIntegration))
+    } else if ok == 1 {
+        state
+            .setup
+            .take()
+            .transpose()
+            .map(|setup| setup.map(Choice::Setup))
     } else {
         Ok(None)
     }

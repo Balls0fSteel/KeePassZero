@@ -185,6 +185,11 @@ The early read-only and build instructions in M4 describe an older build.
 - [ ] **M8.** In Chrome and Firefox use the unmodified KeePassXC-Browser extension.
   Pair, deny and allow a site, fill, save, revoke, restart and check that existing
   KeePassXC pairing still works. Refusing folder access must be recoverable.
+- [ ] **Desktop passkey sign-in (D50).** Open **How to Sign In…** on a saved test
+  passkey. Pair a browser and enable passkeys in the extension. Start sign-in on
+  the website without a phone. Check the origin, connection, account chooser and
+  Mac verification. Cancel verification, let a prompt expire and lock the database
+  during another. None should approve. Check Safari AutoFill separately.
 - [ ] **TestFlight.** Clean install and upgrade on separate test accounts. Recheck
   icon, version, settings, recent-file permissions, backup recovery, AutoFill
   registration, offline use and opening a file in KeePassXC after the upgrade.

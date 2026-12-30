@@ -710,6 +710,11 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
   one is unverified), a fingerprint, a name box and Deny focused. Enter denies;
   Pair connects. Deny gives an error in the extension and stores nothing.
 - [ ] **Fill.** On a site with a saved login: consent shows the site; Allow fills; Deny does not.
+- [ ] **Passkeys.** Choose browser setup on a saved test passkey and enable passkeys
+  in the paired extension. Sign in from the website with and without an account
+  already chosen. Check the origin, connection and account. Test a wrong password,
+  the right password, a key file, Deny, expiry and locking while the prompt is open.
+  A phone QR offers browser setup first. The Store edition explains the limitation.
 - [ ] **Save a login.** Submit a new login in the browser: consent (save), then the status says
   "Saved changes made from the browser" and the new entry is in the list under "Browser Passwords" and in
   the file after lock and reopen. The extension reconnects by itself afterwards (a save closes its connection).

@@ -363,7 +363,7 @@ fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
             let _ = reply.send(Some(Binding { vault, gate }));
         }
         Event::Question(q) => {
-            let _ = q.reply.send(Some(NAME.into()));
+            let _ = q.reply.send(Answer::Pair(NAME.into()));
         }
         Event::Lock(_) | Event::Unlock => {}
     });
@@ -394,6 +394,105 @@ fn browser_changes_and_revoking_merge_with_a_changed_file() -> Outcome<()> {
         s.write(&saved.reader, revoke())?.commit(),
         Err(Failure::Retry(_))
     ));
+    Ok(())
+}
+
+/// Run the picker against the open test vault, including real password verification.
+fn passkey_dialogs(ui: &Rc<Desktop>) -> Outcome<()> {
+    use kpz_ffi::{BrowserPasskeyRequest, BrowserVerification};
+    let gate = ui.answering().ok_or("no vault")?.link.gate.clone();
+    let prompt = |verification| {
+        let (reply, answer) = mpsc::channel();
+        let waiting = Arc::new(());
+        ui.question(Question {
+            gate: gate.clone(),
+            asked_by: "Test proxy".into(),
+            ask: Ask::Passkey(BrowserPasskeyRequest {
+                origin: "https://login.shop.example".into(),
+                rp_id: "shop.example".into(),
+                association: NAME.into(),
+                accounts: vec!["First".into(), "Second".into()],
+                verification,
+                timeout_ms: 60_000,
+            }),
+            reply,
+            waiting: Arc::downgrade(&waiting),
+        });
+        (waiting, answer)
+    };
+    let dialog = || ui.dialogs.borrow().last().cloned().ok_or("no dialog");
+    let sign_in = |win: &gtk::Window| {
+        find::<gtk::Button>(win.upcast_ref(), &|b| b.label().as_deref() == Some("Sign In"))
+            .ok_or("no sign-in button")
+    };
+    let select = |win: &gtk::Window| -> Outcome<()> {
+        find::<gtk::DropDown>(win.upcast_ref(), &|_| true)
+            .ok_or("no accounts")?
+            .set_selected(1);
+        Ok(())
+    };
+    let (waiting, answer) = prompt(BrowserVerification::Required);
+    let win = dialog()?;
+    for text in [
+        "https://login.shop.example",
+        "Passkey for: shop.example",
+        "Test proxy",
+        NAME,
+    ] {
+        assert!(find::<gtk::Label>(win.upcast_ref(), &|l| l.text().contains(text)).is_some());
+    }
+    assert!(
+        find::<gtk::Button>(win.upcast_ref(), &|b| b.label().as_deref()
+            == Some("Allow Until Locked"))
+        .is_none()
+    );
+    let sign = sign_in(&win)?;
+    let entry = find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).ok_or("no password")?;
+    sign.emit_clicked();
+    select(&win)?;
+    sign.emit_clicked();
+    assert!(win.is_visible() && answer.try_recv().is_err());
+    entry.set_text("wrong");
+    sign.emit_clicked();
+    until(|| sign.is_sensitive());
+    assert!(entry.text().is_empty() && answer.try_recv().is_err());
+    entry.set_text("demopass");
+    sign.emit_clicked();
+    until(|| !win.is_visible());
+    assert!(matches!(answer.try_recv(), Ok(Answer::Passkey(c)) if c.index == 1 && c.verified));
+    drop(waiting);
+
+    let (_waiting, answer) = prompt(BrowserVerification::Preferred);
+    let win = dialog()?;
+    select(&win)?;
+    let sign = sign_in(&win)?;
+    let entry = find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).ok_or("no password")?;
+    entry.set_text("wrong");
+    sign.emit_clicked();
+    until(|| sign.is_sensitive());
+    assert!(win.is_visible() && answer.try_recv().is_err());
+    sign.emit_clicked();
+    assert!(matches!(answer.try_recv(), Ok(Answer::Passkey(c)) if c.index == 1 && !c.verified));
+
+    let (waiting, answer) = prompt(BrowserVerification::Discouraged);
+    let win = dialog()?;
+    assert!(find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true).is_none());
+    drop(waiting);
+    until(|| !win.is_visible());
+    assert!(answer.try_recv().is_err());
+
+    // Locking or saving while verification runs must invalidate even a correct password.
+    let (_waiting, answer) = prompt(BrowserVerification::Required);
+    let win = dialog()?;
+    select(&win)?;
+    find::<gtk::PasswordEntry>(win.upcast_ref(), &|_| true)
+        .ok_or("no password")?
+        .set_text("demopass");
+    sign_in(&win)?.emit_clicked();
+    gate.pause();
+    until(|| !win.is_visible());
+    assert!(answer.try_recv().is_err());
+    gate.resume();
     Ok(())
 }
 
@@ -470,6 +569,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
     // Off by default: nothing listens and nothing is written.
     assert!(!socket.exists() && !firefox.exists() && !places.proxy.exists());
     toggle(true)?;
+    passkey_dialogs(&ui)?;
     assert!(mode(&socket)? == 0o600 && Settings::load(Some(config.clone())).browser);
     assert!(places.registration(manifest::Browser::Firefox) == Registration::Ours);
     assert!(fs::read(&chromium).is_ok_and(|b| b == br#"{"path":"/other/program"}"#));
