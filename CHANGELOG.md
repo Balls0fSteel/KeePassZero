@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_154516_1798728316 VaultBadger 1.0 Beta 7
+
+- Published [Beta 7](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7)
+  with the new name and icon. Mac and iPhone 1.0 (15) are available in internal TestFlight.
+- Verified upgrades from Beta 6 on Android and Windows. Windows users need
+  [one manual install](https://balls0fsteel.github.io/VaultBadger/download.html)
+  because the old updater checks the previous site. The new signed list is live.
+  See the [release checks](docs/work/done/beta-7.md).
+
 ## 2026-12-31_151236_1798726356 Public VaultBadger rename
 
 - Renamed the repository and [website](https://balls0fsteel.github.io/VaultBadger/),
