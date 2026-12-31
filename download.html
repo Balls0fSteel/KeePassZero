@@ -21,24 +21,24 @@ layout: null
 
 <main id="main"><div class="wrap">
 <h1>Download VaultBadger</h1>
-<p class="note">VaultBadger was previously called KeePassZero. Downloads through Beta 6 still show the old name and icon. Keep the original filenames.</p>
+<p class="note">VaultBadger was previously called KeePassZero. Beta 7 is the first release with the new name and icon. The two setup filenames for each Windows architecture contain identical files.</p>
 <p class="lead">Start with a disposable database and keep a separate backup.
 <a href="{{ site.github.repository_url }}/blob/main/docs/BETA.md">What to test</a></p>
 
 <h2 id="windows">Windows</h2>
 <p id="portable">The setup program includes the browser helper. The portable app is a single file that runs without
 being installed. Its second file, the proxy, is optional: for browser integration, keep the matching proxy next to the app with its original name.</p>
-<p>Newest release: <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.6">v1.0.0-beta.6</a> (pre-release).</p>
+<p>Newest release: <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.7">v1.0.0-beta.7</a> (pre-release).</p>
 <ul>
-<li>Most PCs (x64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-setup-1.0.0-beta.6-x64.exe">keepasszero-setup-1.0.0-beta.6-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-windows-1.0.0-beta.6-x64.exe">keepasszero-windows-1.0.0-beta.6-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-proxy-1.0.0-beta.6-x64.exe">keepasszero-proxy-1.0.0-beta.6-x64.exe</a></li>
-<li>ARM PCs (arm64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-setup-1.0.0-beta.6-arm64.exe">keepasszero-setup-1.0.0-beta.6-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-windows-1.0.0-beta.6-arm64.exe">keepasszero-windows-1.0.0-beta.6-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-proxy-1.0.0-beta.6-arm64.exe">keepasszero-proxy-1.0.0-beta.6-arm64.exe</a></li>
-<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/SHA256SUMS">SHA256SUMS</a></li>
+<li>Most PCs (x64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-setup-1.0.0-beta.7-x64.exe">vaultbadger-setup-1.0.0-beta.7-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-windows-1.0.0-beta.7-x64.exe">vaultbadger-windows-1.0.0-beta.7-x64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-proxy-1.0.0-beta.7-x64.exe">vaultbadger-proxy-1.0.0-beta.7-x64.exe</a></li>
+<li>ARM PCs (arm64): <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-setup-1.0.0-beta.7-arm64.exe">vaultbadger-setup-1.0.0-beta.7-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-windows-1.0.0-beta.7-arm64.exe">vaultbadger-windows-1.0.0-beta.7-arm64.exe</a>, <a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-proxy-1.0.0-beta.7-arm64.exe">vaultbadger-proxy-1.0.0-beta.7-arm64.exe</a></li>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/SHA256SUMS">SHA256SUMS</a></li>
 </ul>
-<p><strong>Windows users through Beta 6</strong> will need to download the next version here manually. The old updater checks the former website address.
+<p><strong>Windows users through Beta 6</strong> need to download and run the Beta 7 setup manually once. The old updater checks the former website address.
 The Microsoft Store edition is not available during this beta.</p>
 <h3 id="check">Check your download</h3>
 <p>In PowerShell, in the download folder:</p>
-<pre><code>Get-FileHash .\keepasszero-windows-1.0.0-beta.6-x64.exe -Algorithm SHA256</code></pre>
+<pre><code>Get-FileHash .\vaultbadger-windows-1.0.0-beta.7-x64.exe -Algorithm SHA256</code></pre>
 <p>The long number it prints must match the line for that file in <code>SHA256SUMS</code>. If it does not, delete the
 file and download it again.</p>
 
@@ -50,17 +50,17 @@ If you are unsure of the file’s origin, do not run it.</p>
 <h2 id="android">Android</h2>
 <p>Two preview apps for Android 9 and later. Open the file on your phone; Android asks before it installs an app from a browser.</p>
 <ul>
-<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-android-1.0.0-beta.6.apk">VaultBadger</a> can sign in to
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-android-1.0.0-beta.7.apk">VaultBadger</a> can sign in to
 OneDrive, Dropbox and Google Drive, and opens files on the phone.</li>
-<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.6/keepasszero-android-offline-1.0.0-beta.6.apk">VaultBadger Offline</a>
+<li><a href="{{ site.github.repository_url }}/releases/download/v1.0.0-beta.7/vaultbadger-android-offline-1.0.0-beta.7.apk">VaultBadger Offline</a>
 is the same app without internet access. It opens files on the phone.</li>
 </ul>
 <p>Both can be installed together. The app does not check for updates, and the final version may have to be installed anew.</p>
 
 <h2 id="linux">Linux</h2>
-<p>Build the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.6/docs/LINUX.md">GTK 4 desktop app</a>
-or the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.6/docs/LINUX-TERMINAL.md">CLI and terminal editor</a>
-from the <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.6">beta source</a>.
+<p>Build the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.7/docs/LINUX.md">GTK 4 desktop app</a>
+or the <a href="{{ site.github.repository_url }}/blob/v1.0.0-beta.7/docs/LINUX-TERMINAL.md">CLI and terminal editor</a>
+from the <a href="{{ site.github.repository_url }}/releases/tag/v1.0.0-beta.7">beta source</a>.
 There are no official Linux binaries in this release.</p>
 
 <h2 id="mac">Mac and iPhone</h2>
