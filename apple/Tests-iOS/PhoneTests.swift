@@ -1,7 +1,7 @@
 import KPZPlatform
 import KPZUI
 import XCTest
-@testable import KeePassZero
+@testable import VaultBadger
 
 @MainActor
 final class PhoneTests: XCTestCase {
@@ -26,7 +26,9 @@ final class PhoneTests: XCTestCase {
     func testEmbeddedExtensionAndUsageDescriptions() throws {
         let app = Bundle.main
         let plugins = try XCTUnwrap(app.builtInPlugInsURL)
-        let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "KeePassZeroAutoFill.appex")))
+        let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "VaultBadgerAutoFill.appex")))
+        XCTAssertEqual(app.infoDictionary?["CFBundleDisplayName"] as? String, "VaultBadger")
+        XCTAssertEqual(provider.infoDictionary?["CFBundleDisplayName"] as? String, "VaultBadger AutoFill")
         XCTAssertNil(provider.infoDictionary?["KPZAppGroup"])
         XCTAssertNil(app.infoDictionary?["KPZAppGroup"])
         for bundle in [app, provider] {
@@ -51,7 +53,7 @@ final class PhoneTests: XCTestCase {
             XCTAssertGreaterThan(section.text.count, 1000, section.title)
         }
         let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
-        let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "KeePassZeroAutoFill.appex")))
+        let provider = try XCTUnwrap(Bundle(url: plugins.appending(path: "VaultBadgerAutoFill.appex")))
         // Apple wants one beside each program that uses the functions it lists.
         for bundle in [Bundle.main, provider] {
             let url = bundle.bundleURL.appending(path: "PrivacyInfo.xcprivacy")

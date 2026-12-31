@@ -20,7 +20,7 @@ extra="$("$tools/aapt2" dump permissions "$apk" | sed -n "s/^uses-permission: na
 
 if [[ $offline == 1 ]]; then
     # The names of our network code and of the services it knows.
-    code="$(unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -aoE 'app/keepasszero/cloud/|graph\.microsoft\.com|dropboxapi\.com|googleapis\.com' | sort -u || true)"
+    code="$(unzip -p "$apk" 'classes*.dex' | LC_ALL=C grep -aoE 'app/(vaultbadger|keepasszero)/cloud/|graph\.microsoft\.com|dropboxapi\.com|googleapis\.com' | sort -u || true)"
     [[ -z $code ]] || bad "network code in the offline app: $code"
 fi
 
@@ -30,6 +30,9 @@ done
 "$tools/zipalign" -c -P 16 4 "$apk" >/dev/null || bad "libraries are not aligned to 16 KB"
 # Whole output first: with pipefail, grep -q would end the pipe early.
 badging="$("$tools/aapt2" dump badging "$apk")"
+label=VaultBadger
+[[ $offline == 0 ]] || label="VaultBadger Offline"
+grep -Fxq "application-label:'$label'" <<<"$badging" || bad "unexpected app name"
 [[ $badging != *application-debuggable* ]] || bad "it is a debug build"
 # Read, not unpacked: names that differ only in case clash on a Mac.
 # JNA's published library holds a path of its own author.

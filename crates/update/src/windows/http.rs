@@ -9,7 +9,7 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Networking::WinHttp::*;
 
-const AGENT: &str = "KeePassZero";
+const AGENT: &str = "VaultBadger";
 
 pub struct Limit {
     pub bytes: u64,

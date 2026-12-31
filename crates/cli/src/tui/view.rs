@@ -1354,7 +1354,7 @@ pub(super) fn draw_with(
     let message_rows = if own { 0 } else { lines.len().clamp(1, 2) };
     let bottom = h - 1 - message_rows;
 
-    s.put(1, 0, s.width - 1, Ink::Heading, "KeePassZero");
+    s.put(1, 0, s.width - 1, Ink::Heading, "VaultBadger");
     if let Some(name) = database(a) {
         let dot = s.theme.glyphs().dot;
         s.put(13, 0, 1, Ink::Dim, dot);

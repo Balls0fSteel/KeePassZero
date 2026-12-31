@@ -1,7 +1,7 @@
 // Who is on the other end of the browser socket (M8, D16). The socket is 0600 in a private
 // folder and the peer's uid is checked, but any process of the same user could still connect
 // and ask. So the accepting side also looks at the peer's process: it must be the proxy that
-// is bundled inside this app (`Contents/Helpers/keepasszero-proxy`).
+// is bundled inside this app (`Contents/Helpers/vaultbadger-proxy`).
 //
 // - Always: the peer's executable path (proc_pidpath, symlinks resolved) equals the bundled
 //   proxy's path.
@@ -192,7 +192,7 @@
         }
 
         static func verifier(bundle: Bundle, policy: Policy) -> @Sendable (pid_t) -> Bool {
-            let expected = bundle.bundleURL.appending(path: "Contents/Helpers/keepasszero-proxy")
+            let expected = bundle.bundleURL.appending(path: "Contents/Helpers/vaultbadger-proxy")
                 .resolvingSymlinksInPath().path
             return { pid in
                 switch policy {

@@ -261,7 +261,7 @@ final class PhoneModel {
         authentication = context
         defer { if authentication === context { authentication = nil } }
         if (try? await context.evaluatePolicy(.deviceOwnerAuthentication,
-                localizedReason: "Return to unsaved changes in KeePassZero")) == true,
+                localizedReason: "Return to unsaved changes in VaultBadger")) == true,
            authentication === context, !securing, UIApplication.shared.applicationState != .background {
             blocked = false
         }

@@ -60,7 +60,7 @@ struct NewKeyFileButton: View {
     }
 
     private static var name: String {
-        String(localized: "KeePassZero Key", bundle: .module) + ".keyx"
+        String(localized: "VaultBadger Key", bundle: .module) + ".keyx"
     }
 
     private func create() async {

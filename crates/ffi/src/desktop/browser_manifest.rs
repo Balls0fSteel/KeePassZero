@@ -137,7 +137,7 @@ pub fn manifest_json(browser: Browser, proxy_path: &Path) -> String {
         format!("\"allowed_origins\": [{}]", list(&CHROME_ORIGINS))
     };
     format!(
-        "{{\n  \"name\": {},\n  \"description\": \"KeePassZero browser support\",\n  \"path\": {},\n  \"type\": \"stdio\",\n  {}\n}}\n",
+        "{{\n  \"name\": {},\n  \"description\": \"VaultBadger browser support\",\n  \"path\": {},\n  \"type\": \"stdio\",\n  {}\n}}\n",
         json_string(HOST_NAME),
         json_string(&proxy_path.to_string_lossy()),
         allowed
@@ -172,12 +172,12 @@ mod tests {
     fn chrome_family_manifest_lists_origins() {
         let json = manifest_json(
             Browser::Chrome,
-            Path::new(r"C:\Apps\KeePassZero\keepasszero-proxy.exe"),
+            Path::new(r"C:\Apps\VaultBadger\vaultbadger-proxy.exe"),
         );
         let v: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["name"], HOST_NAME);
         assert_eq!(v["type"], "stdio");
-        assert_eq!(v["path"], r"C:\Apps\KeePassZero\keepasszero-proxy.exe");
+        assert_eq!(v["path"], r"C:\Apps\VaultBadger\vaultbadger-proxy.exe");
         assert_eq!(
             v["allowed_origins"].as_array().unwrap().len(),
             CHROME_ORIGINS.len()

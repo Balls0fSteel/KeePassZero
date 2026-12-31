@@ -32,7 +32,7 @@
                 } else {
                     Label(L("Read QR Code"), systemImage: "qrcode.viewfinder")
                         .font(.headline)
-                    Text(L("Use a screenshot of a passkey request or an authenticator setup code. KeePassZero reads it on this Mac and discards the image."))
+                    Text(L("Use a screenshot of a passkey request or an authenticator setup code. VaultBadger reads it on this Mac and discards the image."))
                     HStack {
                         Button(L("Choose Image…")) { choosing = true }
                         Button(L("Paste Screenshot")) { paste() }
@@ -103,7 +103,7 @@
             case .missing: L("No readable QR code found. Include the whole code and its white border.")
             case .multiple: L("More than one QR code found. Crop the screenshot to just one code.")
             case .unrelated: L("Choose a passkey QR code or an authenticator setup QR code.")
-            case .unsupported: L("KeePassZero makes time-based codes, one per link. It does not support this one.")
+            case .unsupported: L("VaultBadger makes time-based codes, one per link. It does not support this one.")
             }
         }
     }
@@ -131,7 +131,7 @@
             VStack(alignment: .leading, spacing: 12) {
                 Label(L("Sign In with a Passkey"), systemImage: "person.badge.key")
                     .font(.headline)
-                Text(L("Start passkey sign-in on the website and choose KeePassZero in AutoFill on this Mac. If the browser asks for a phone, close that prompt and try again."))
+                Text(L("Start passkey sign-in on the website and choose VaultBadger in AutoFill on this Mac. If the browser asks for a phone, close that prompt and try again."))
                 AutoFillSettingsButton()
                 Text(L("Using KeePassXC-Browser? Pair it in Settings → Browser & Passkeys. In the extension, choose General → Enable passkeys."))
                     .font(.callout)
@@ -156,7 +156,7 @@
                         .frame(width: QRImage.phoneSize, height: QRImage.phoneSize)
                         .background(.white)
                         .frame(maxWidth: .infinity)
-                    Text(L("Keep the browser prompt open and Bluetooth on. Scan with KeePassZero on your nearby phone. If the prompt closed, request a fresh code in your browser."))
+                    Text(L("Keep the browser prompt open and Bluetooth on. Scan with VaultBadger on your nearby phone. If the prompt closed, request a fresh code in your browser."))
                 } else {
                     PasskeySignInGuide()
                     Divider()

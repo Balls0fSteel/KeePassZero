@@ -34,7 +34,7 @@ struct PhoneScanner: View {
                     ContentUnavailableView {
                         Label("Camera Not Available", systemImage: "camera")
                     } description: {
-                        Text("Allow KeePassZero to use the camera in Settings. You can also scan the code with the iPhone’s Camera app and choose KeePassZero there.")
+                        Text("Allow VaultBadger to use the camera in Settings. You can also scan the code with the iPhone’s Camera app and choose VaultBadger there.")
                     } actions: {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             Link("Open Settings", destination: url)
@@ -51,7 +51,7 @@ struct PhoneScanner: View {
                     if purpose == .oneTimeCode {
                         Text("Scan the QR code the site shows when you turn on two-factor sign-in.")
                     } else {
-                        Text("On the other device, choose to use a phone or tablet for the passkey, then scan its code. iOS asks where to keep the passkey: choose KeePassZero.")
+                        Text("On the other device, choose to use a phone or tablet for the passkey, then scan its code. iOS asks where to keep the passkey: choose VaultBadger.")
                     }
                     if purpose == .anyCode(suggestionsOn: false) {
                         Text("To be offered your passkeys when you sign in, turn on Suggest matching logins in Settings.")

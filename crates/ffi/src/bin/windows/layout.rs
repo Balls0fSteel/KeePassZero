@@ -27,7 +27,7 @@ impl Window {
         // SAFETY: window class, strings and handles are used on this UI thread.
         unsafe {
             let instance = GetModuleHandleW(null_mut());
-            let class = w!("KeePassZeroWindow");
+            let class = w!("VaultBadgerWindow");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(procedure),
                 hInstance: instance,
@@ -42,7 +42,7 @@ impl Window {
             let root = CreateWindowExW(
                 0,
                 class,
-                w!("KeePassZero"),
+                w!("VaultBadger"),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -139,7 +139,7 @@ impl Window {
             let undo = button!(UNDO, "Undo", Sign, Some(theme::UNDO), false);
             let redo = button!(REDO, "Redo", Sign, Some(theme::REDO), false);
             let app = part!(Part::App, "", false);
-            let brand = label!("KeePassZero", Face::Display, Tone::Plain);
+            let brand = label!("VaultBadger", Face::Display, Tone::Plain);
             let tagline = label!(
                 "A password manager for KeePass databases.\nEverything stays on this PC.",
                 Face::Body,
@@ -644,8 +644,8 @@ impl Window {
             .path
             .as_deref()
             .and_then(|p| p.file_stem())
-            .map(|n| format!("{} - KeePassZero", n.to_string_lossy()))
-            .unwrap_or_else(|| "KeePassZero".to_owned());
+            .map(|n| format!("{} - VaultBadger", n.to_string_lossy()))
+            .unwrap_or_else(|| "VaultBadger".to_owned());
         let root = Control(self.root);
         if root.input().as_deref() != Some(&name) {
             root.set(&name);

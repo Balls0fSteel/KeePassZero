@@ -4,15 +4,19 @@ Draft text for the Partner Center listing, for the owner to review and paste. No
 is published. Keep the "Store version" paragraph whatever else changes: D25 says the
 difference is stated plainly.
 
+## Product name
+
+VaultBadger – KeePass & KDBX
+
 ## Short description
 
 A free password manager for KeePass databases. Your passwords stay in a file you own.
 
 ## Description
 
-KeePassZero opens and edits KeePass databases (KDBX 3.1 and 4.x; it saves KDBX 4.1). The
+VaultBadger opens and edits KeePass databases (KDBX 3.1 and 4.x; it saves KDBX 4.1). The
 database is a file you choose: on this PC, on a USB stick, or in a folder that OneDrive or
-another service keeps in sync. KeePassZero itself never goes online.
+another service keeps in sync. VaultBadger itself never goes online.
 
 - Find entries quickly, and copy user names and passwords; the clipboard is cleared after
   a set time.
@@ -32,7 +36,7 @@ unsaved-change drafts inside the app. Uninstalling it removes them. Your databas
 untouched wherever you keep them.
 
 The Store version cannot work with the KeePassXC-Browser extension. If you want your
-browser to fill in passwords from KeePassZero, use the portable download from GitHub
+browser to fill in passwords from VaultBadger, use the portable download from GitHub
 instead. You can use both versions; they keep their settings and Windows Hello separately,
 and both can open the same database.
 

@@ -5,6 +5,20 @@
 //! wherever the user keeps them. The Store edition has no browser support. Detection asks
 //! Windows whether the process has a package identity; nothing a user could set changes it.
 
+/// An in-place upgrade retains paths referenced by each Windows user's browser and
+/// Run key. Never look for both names: a stray helper must not become trusted.
+pub fn installed_helpers(exe: &std::path::Path) -> (&'static str, &'static str) {
+    if exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("KeePassZero.exe"))
+    {
+        ("keepasszero-proxy.exe", "keepasszero-updater.exe")
+    } else {
+        ("vaultbadger-proxy.exe", "vaultbadger-updater.exe")
+    }
+}
+
 /// Why browser support is not offered in the Store edition.
 pub const BROWSER_UNAVAILABLE: &str = "Browser support: not available in the Microsoft Store version; \
      the portable download from GitHub has it.";
@@ -18,7 +32,7 @@ pub const GUIDE_TITLE: &str = "About the Microsoft Store version";
 
 /// The Store-edition guide text, shown at the first start and from the menu.
 pub const GUIDE_TEXT: &str = "This version works like the portable version, with two differences:\n\n\
-\u{2022} Browser: it cannot connect to the KeePassXC-Browser extension. If you want your browser to fill in passwords, use the portable version from the KeePassZero releases page on GitHub instead.\n\n\
+\u{2022} Browser: it cannot connect to the KeePassXC-Browser extension. If you want your browser to fill in passwords, use the portable version from the VaultBadger releases page on GitHub instead.\n\n\
 \u{2022} Your data inside the app: settings, recent files, Windows Hello, backups and drafts of unsaved changes are kept inside the app. Uninstalling it removes them. Your databases are not affected; they stay wherever you keep them.\n\n\
 Keep your database in a folder you back up. Before you uninstall, open Recover\u{2026} to check for drafts.\n\n\
 You can install both versions. They keep their settings separately and can open the same database.";
@@ -90,6 +104,25 @@ pub fn with_edition<R>(packaged: bool, f: impl FnOnce() -> R) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_legacy_installation_uses_legacy_helper_names() {
+        use std::path::Path;
+        assert_eq!(
+            installed_helpers(Path::new("KEEPASSZERO.exe")),
+            ("keepasszero-proxy.exe", "keepasszero-updater.exe")
+        );
+        for app in [
+            "VaultBadger.exe",
+            "vaultbadger-windows-1.0.0-x64.exe",
+            "Other.exe",
+        ] {
+            assert_eq!(
+                installed_helpers(Path::new(app)),
+                ("vaultbadger-proxy.exe", "vaultbadger-updater.exe")
+            );
+        }
+    }
 
     #[test]
     fn the_override_is_scoped_and_the_test_program_is_portable() {

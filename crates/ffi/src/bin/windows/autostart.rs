@@ -15,7 +15,7 @@ pub enum State {
     On,
     /// The entry is there, and Windows was told not to use it.
     Disabled,
-    /// The entry starts a KeePassZero in another place.
+    /// The entry starts a VaultBadger in another place.
     Other,
     /// The Store edition: Windows ignores such entries of a package.
     Store,
@@ -158,7 +158,7 @@ mod win {
 
         pub fn write(&self, me: &Path) -> Result<(), &'static str> {
             let command = command(me).ok_or(
-                "KeePassZero cannot start with Windows from this folder: its path is too long. Everything else was saved.",
+                "VaultBadger cannot start with Windows from this folder: its path is too long. Everything else was saved.",
             )?;
             let text = wide(&command);
             // SAFETY: names and a text that end in a NUL, and the text's length in bytes.
@@ -270,7 +270,7 @@ pub mod tests {
         pub static ASKED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
-    const HERE: &str = r"C:\Apps\Key Pass\KeePassZero.exe";
+    const HERE: &str = r"C:\Apps\Key Pass\VaultBadger.exe";
 
     #[test]
     fn a_command_is_quoted_and_only_ours_is_read() {
@@ -304,7 +304,7 @@ pub mod tests {
         assert_eq!(state_of(ours, Some(3), me), State::Disabled);
         assert_eq!(state_of(ours, None, Path::new(&HERE.to_uppercase())), State::On);
         assert_eq!(
-            state_of(ours, None, Path::new(r"D:\KeePassZero.exe")),
+            state_of(ours, None, Path::new(r"D:\VaultBadger.exe")),
             State::Other
         );
         assert_eq!(state_of(Some("notepad"), None, me), State::Other);
@@ -338,7 +338,7 @@ pub mod tests {
 
     #[test]
     fn only_an_entry_of_ours_whose_file_is_gone_follows_a_move() {
-        let ours = r#""C:\Old\KeePassZero.exe" --background"#;
+        let ours = r#""C:\Old\VaultBadger.exe" --background"#;
         let me = Path::new(HERE);
         // Paths of Windows have a root only on Windows.
         let drive = |p: &Path| p.to_string_lossy() == r"C:\";
@@ -348,7 +348,7 @@ pub mod tests {
         assert!(!moved(ours, me, |_| true), "the other copy is still there");
         assert!(!moved(ours, me, |_| false), "its drive is missing");
         assert!(!moved(r#""C:\Old\x.exe" --other"#, me, drive));
-        assert!(!moved(r#""\\pc\x\KeePassZero.exe" --background"#, me, |_| false));
+        assert!(!moved(r#""\\pc\x\VaultBadger.exe" --background"#, me, |_| false));
         assert!(!moved(&command(me).unwrap_or_default(), me, drive));
     }
 

@@ -49,7 +49,7 @@ import Testing
     /// none), the store says so and every call fails cleanly. Where it is available (a
     /// signed build on a Mac with Touch ID) this only checks that nothing is stored.
     @Test func secureEnclaveStoreUnavailablePathIsClean() async throws {
-        let store = SecureEnclaveQuickUnlockStore(service: "KeePassZero.Tests.\(UUID())")
+        let store = SecureEnclaveQuickUnlockStore(service: "VaultBadger.Tests.\(UUID())")
         let id = UUID()
         #expect(try store.storedDate(for: id) == nil)
         try store.remove(for: id)

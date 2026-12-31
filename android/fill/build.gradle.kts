@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "app.keepasszero.fill"
+    namespace = "app.vaultbadger.fill"
     compileSdk = 36
     defaultConfig {
         minSdk = 28

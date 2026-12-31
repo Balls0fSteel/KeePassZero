@@ -35,7 +35,7 @@ impl Fields {
         }
         let account = if creating && request.accounts.len() == 1 {
             page.append(&wrapped(
-                "KeePassZero will save a new entry in “Browser Passwords”.",
+                "VaultBadger will save a new entry in “Browser Passwords”.",
                 "body",
             ));
             None

@@ -8,10 +8,10 @@ executables and `SHA256SUMS`. Every step below needs the owner's word; no agent 
 accounts, submits, tags or publishes.
 
 How the artifacts are built: [WINDOWS.md](../WINDOWS.md#packaging).
-`tools/windows/package.ps1` makes `dist/` (portable exe and the `keepasszero-proxy-<version>-<arch>.exe`
-beside it, `keepasszero-setup-<version>-<arch>.exe`, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
+`tools/windows/package.ps1` makes `dist/` (portable exe and the `vaultbadger-proxy-<version>-<arch>.exe`
+beside it, `vaultbadger-setup-<version>-<arch>.exe`, `LICENSE.md` and `THIRD-PARTY-NOTICES.md` as separate files, and `SHA256SUMS` listing
 all of them) and `dist/store/` (MSIX per architecture, optional bundle; each MSIX also carries
-`LICENSE.md` and `THIRD-PARTY-NOTICES.md` beside `KeePassZero.exe`). The `windows-package.yml` workflow does the same
+`LICENSE.md` and `THIRD-PARTY-NOTICES.md` beside `VaultBadger.exe`). The `windows-package.yml` workflow does the same
 on `v*` tags and manual runs. Its artifact includes only matching packages, executables,
 notices and checksums from `dist/`.
 
@@ -42,13 +42,13 @@ notices and checksums from `dist/`.
 
 - [ ] Partner Center developer account (individual or company; the owner's registration
       and fee).
-- [ ] Reserve the app name (for example "KeePassZero").
+- [ ] Reserve **VaultBadger – KeePass & KDBX** ([store metadata](../../packaging/STORES.md)).
 - [ ] Copy the **Product identity** values (Package/Identity/Name, Package/Identity/Publisher,
       Publisher display name) into an untracked `packaging/windows/store-identity.local.json`
       (`Name`, `Publisher`, `PublisherDisplayName`) or the `KPZ_MSIX_*` variables. They are
       never committed.
 - [ ] Build with the identity: `tools/windows/package.ps1 -Bundle`; upload
-      `dist/store/KeePassZero-<version>.msixbundle` (or the per-architecture `.msix` files).
+      `dist/store/VaultBadger-<version>.msixbundle` (or the per-architecture `.msix` files).
 - [ ] Age rating questionnaire (no user-generated content, no network, no purchases).
 - [ ] Privacy policy URL: the app collects, stores and sends nothing (D1). The policy text
       says exactly that. The URL is the website's privacy page, `<site address>privacy.html`
@@ -65,11 +65,12 @@ notices and checksums from `dist/`.
 ## GitHub release checklist (owner)
 
 - [ ] Tag `v<version>` on the release commit (the owner pushes the tag).
-- [ ] Wait for the `Windows package` workflow; download `keepasszero-windows-dist`.
+- [ ] Wait for the `Windows package` workflow; download `vaultbadger-windows-dist`.
 - [ ] Check the hashes with `Get-FileHash` against `SHA256SUMS`.
-- [ ] Create the release; attach only `keepasszero-setup-<version>-{x64,arm64}.exe`,
-      `keepasszero-windows-<version>-{x64,arm64}.exe`,
-      `keepasszero-proxy-<version>-{x64,arm64}.exe`, `LICENSE.md`, `THIRD-PARTY-NOTICES.md` and
+- [ ] Attach `vaultbadger-setup-<version>-{x64,arm64}.exe`,
+      its identical `keepasszero-setup-<version>-{x64,arm64}.exe` copies for older updaters,
+      `vaultbadger-windows-<version>-{x64,arm64}.exe`,
+      `vaultbadger-proxy-<version>-{x64,arm64}.exe`, `LICENSE.md`, `THIRD-PARTY-NOTICES.md` and
       `SHA256SUMS` (the plain exe stays a single-file download; the two notice files are
       separate assets, listed in `SHA256SUMS`). Do not attach the MSIX files (Store only).
 - [ ] Release notes: what is new, the SmartScreen warning and how to verify the hash,

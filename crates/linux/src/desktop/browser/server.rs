@@ -1,4 +1,4 @@
-//! The listening Unix socket that `keepasszero-proxy` connects to (D16), and a thread for each
+//! The listening Unix socket that `vaultbadger-proxy` connects to (D16), and a thread for each
 //! browser. Nothing here touches GTK: the vault to answer from and every question go to the
 //! main thread as [`Event`]s, and an event that is dropped there is a refusal.
 //!

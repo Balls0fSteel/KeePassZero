@@ -39,7 +39,7 @@ pub(super) fn choose(
     }
     let (title, question, account) = if let Some(name) = &request.create_for {
         let destination = if request.accounts.len() == 1 {
-            "KeePassZero will save a new entry in “Browser Passwords”."
+            "VaultBadger will save a new entry in “Browser Passwords”."
         } else {
             "Save to"
         };

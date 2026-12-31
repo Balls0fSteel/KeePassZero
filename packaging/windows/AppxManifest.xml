@@ -16,7 +16,7 @@
             ProcessorArchitecture="@ARCH@" />
 
   <Properties>
-    <DisplayName>KeePassZero</DisplayName>
+    <DisplayName>VaultBadger – KeePass &amp; KDBX</DisplayName>
     <PublisherDisplayName>@PUBLISHER_DISPLAY_NAME@</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -30,9 +30,9 @@
   </Resources>
 
   <Applications>
-    <Application Id="KeePassZero" Executable="KeePassZero.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="VaultBadger" Executable="VaultBadger.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
-        DisplayName="KeePassZero"
+        DisplayName="VaultBadger"
         Description="Password manager for KeePass databases (KDBX)"
         BackgroundColor="#081630"
         Square150x150Logo="Assets\Square150x150Logo.png"

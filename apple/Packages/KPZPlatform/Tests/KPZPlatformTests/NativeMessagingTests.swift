@@ -42,6 +42,29 @@
                 == "/Users/u/Library/Application Support/Mozilla/NativeMessagingHosts") // synthetic path; privacy-check: allow
     }
 
+    @Test func appRenameRefreshesTheBrowserHelperInTheRememberedFolder() throws {
+        let home = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let defaults = freshDefaults()
+        let old = home.appending(path: "KeePassZero.app/Contents/Helpers/keepasszero-proxy")
+        let current = home.appending(path: "VaultBadger.app/Contents/Helpers/vaultbadger-proxy")
+        for proxy in [old, current] {
+            try FileManager.default.createDirectory(at: proxy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\n".utf8).write(to: proxy)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: proxy.path)
+        }
+        let folder = NativeMessagingInstaller.nativeMessagingFolder(for: .chrome, home: home)
+        let file = try NativeMessagingInstaller(defaults: defaults).install(.chrome, into: folder, proxy: old, home: home)
+        try FileManager.default.removeItem(at: old)
+
+        let installer = NativeMessagingInstaller(defaults: defaults)
+        #expect(installer.refreshAll(proxy: current, home: home) == [.chrome])
+        let updated = try object(Data(contentsOf: file))
+        #expect(updated["path"] as? String == current.path)
+        #expect(updated["description"] as? String == "VaultBadger browser support")
+        #expect(updated["name"] as? String == "org.keepassxc.keepassxc_browser")
+    }
+
     @Test func installWritesIntoTheChosenFolderOrItsParentAndRefusesOthers() throws {
         let home = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: home) }

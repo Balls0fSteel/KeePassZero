@@ -81,7 +81,7 @@ fn the_binary_relays_over_a_socket_given_by_argument() {
     let path = dir.join("b.sock");
     let listener = UnixListener::bind(&path).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
         .arg("--socket")
         .arg(&path)
         .arg("chrome-extension://origin-ignored/")
@@ -105,8 +105,8 @@ fn the_binary_relays_over_a_socket_given_by_argument() {
 
 #[test]
 fn the_binary_without_a_socket_exits_with_a_fixed_code() {
-    let out = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
-        .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+    let out = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
+        .env_remove("VAULTBADGER_BROWSER_SOCKET")
         .arg("--socket")
         .arg("/nonexistent-dir-for-test/none.sock")
         .stdin(Stdio::null())
@@ -122,8 +122,8 @@ fn the_binary_finds_the_socket_in_the_runtime_folder() {
     let dir = std::env::temp_dir().join(format!("kpz-runtime-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("keepasszero")).unwrap();
     let start = || {
-        Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
-            .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+        Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
+            .env_remove("VAULTBADGER_BROWSER_SOCKET")
             .env("XDG_RUNTIME_DIR", &dir)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -143,8 +143,8 @@ fn the_binary_without_any_path_source_exits_with_code_two() {
     if option_env!("KPZ_BROWSER_GROUP").is_some_and(|g| !g.is_empty()) {
         return;
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
-        .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+    let out = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
+        .env_remove("VAULTBADGER_BROWSER_SOCKET")
         .stdin(Stdio::null())
         .output()
         .unwrap();

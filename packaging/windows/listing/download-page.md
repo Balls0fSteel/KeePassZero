@@ -25,29 +25,29 @@ each. Both can open and save the same database safely.
 
 ## Setup program
 
-`keepasszero-setup-<version>-x64.exe` for most PCs, `keepasszero-setup-<version>-arm64.exe` for PCs with an ARM
+`vaultbadger-setup-<version>-x64.exe` for most PCs, `vaultbadger-setup-<version>-arm64.exe` for PCs with an ARM
 processor. It needs no administrator unless you install for all users.
 
 ## Portable download
 
 For each release there are two files per kind of PC. Both go in the same folder:
 
-- `keepasszero-windows-<version>-x64.exe` and `keepasszero-proxy-<version>-x64.exe`: most
+- `vaultbadger-windows-<version>-x64.exe` and `vaultbadger-proxy-<version>-x64.exe`: most
   PCs.
-- `keepasszero-windows-<version>-arm64.exe` and `keepasszero-proxy-<version>-arm64.exe`:
+- `vaultbadger-windows-<version>-arm64.exe` and `vaultbadger-proxy-<version>-arm64.exe`:
   PCs with an ARM processor, such as Snapdragon.
 - `LICENSE.md` and `THIRD-PARTY-NOTICES.md`: the licence and the notices for the software
-  KeePassZero includes.
+  VaultBadger includes.
 - `SHA256SUMS`: the fingerprints of all the files above.
 
-The proxy is only needed for the browser extension. KeePassZero runs without it.
+The proxy is only needed for the browser extension. VaultBadger runs without it.
 
 ### Check your download
 
 In PowerShell, in the download folder:
 
 ```powershell
-Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256
+Get-FileHash .\vaultbadger-windows-<version>-x64.exe -Algorithm SHA256
 ```
 
 The long number it prints must match the line for that file in `SHA256SUMS`. If it does

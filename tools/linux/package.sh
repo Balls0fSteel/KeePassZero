@@ -17,11 +17,11 @@ export CARGO_INCREMENTAL=0
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=build"$'\x1f'"--remap-path-prefix=$PWD=src"
 export CARGO_TARGET_DIR="$PWD/target"
 args=()
-bin="$CARGO_TARGET_DIR/release/keepasszero"
+bin="$CARGO_TARGET_DIR/release/vaultbadger"
 if [[ $arch != "$(uname -m)" ]]; then
     target="$arch-unknown-linux-gnu"
     args=(--target "$target")
-    bin="$CARGO_TARGET_DIR/$target/release/keepasszero"
+    bin="$CARGO_TARGET_DIR/$target/release/vaultbadger"
 fi
 
 mkdir -p dist/linux
@@ -38,23 +38,23 @@ echo "$digest  $runtime" | sha256sum --check --status || { echo "Invalid AppImag
 
 nice -n 19 cargo build --locked --release -p kpz-linux --features linux-ui "${args[@]}"
 # The app copies the proxy to the user's data folder when browser integration is turned on.
-nice -n 19 cargo build --locked --release -p kpz-browser --bin keepasszero-proxy "${args[@]}"
+nice -n 19 cargo build --locked --release -p kpz-browser --bin vaultbadger-proxy "${args[@]}"
 version=$(cargo metadata --locked --format-version 1 --no-deps | jq -er '.packages[] | select(.name=="kpz-linux") | .version')
-id=org.keepasszero.KeePassZero
-app="$scratch/KeePassZero.AppDir"
-install -Dm755 "$bin" "$app/usr/bin/keepasszero"
-install -Dm755 "$(dirname "$bin")/keepasszero-proxy" "$app/usr/bin/keepasszero-proxy"
+id=org.vaultbadger.VaultBadger
+app="$scratch/VaultBadger.AppDir"
+install -Dm755 "$bin" "$app/usr/bin/vaultbadger"
+install -Dm755 "$(dirname "$bin")/vaultbadger-proxy" "$app/usr/bin/vaultbadger-proxy"
 install -Dm755 packaging/linux/AppRun "$app/AppRun"
-install -Dm644 packaging/linux/keepasszero-kdbx.xml "$app/usr/share/mime/packages/keepasszero-kdbx.xml"
+install -Dm644 packaging/linux/vaultbadger-kdbx.xml "$app/usr/share/mime/packages/vaultbadger-kdbx.xml"
 install -Dm644 "packaging/linux/$id.desktop" "$app/usr/share/applications/$id.desktop"
 cp "$app/usr/share/applications/$id.desktop" "$app/"
 desktop-file-validate "$app/$id.desktop"
 install -Dm644 site/img/icon-128.png "$app/usr/share/icons/hicolor/128x128/apps/$id.png"
 cp site/img/icon-128.png "$app/$id.png"
 ln -s "$id.png" "$app/.DirIcon"
-install -Dm644 -t "$app/usr/share/doc/keepasszero" LICENSE.md THIRD-PARTY-NOTICES.md
+install -Dm644 -t "$app/usr/share/doc/vaultbadger" LICENSE.md THIRD-PARTY-NOTICES.md
 nice -n 19 mksquashfs "$app" "$scratch/filesystem" -all-root -noappend -comp gzip -no-progress -quiet
-name="KeePassZero-$version-$arch.AppImage"
+name="VaultBadger-$version-$arch.AppImage"
 cat "$runtime" "$scratch/filesystem" > "$scratch/$name"
 chmod 755 "$scratch/$name"
 mv "$scratch/$name" "dist/linux/$name"

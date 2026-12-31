@@ -219,7 +219,7 @@ passkey only after the file holds it. Every error says what to do next. Settings
 General > AutoFill: suggestions before unlock (opt-in), with what macOS is given.
 
 Support (D26): a "Support" tab in Settings, present only in a build that has support products
-(`KPZ_SUPPORT_PRODUCTS`). It says KeePassZero is free and nothing is locked, then lists the
+(`KPZ_SUPPORT_PRODUCTS`). It says VaultBadger is free and nothing is locked, then lists the
 tips and the support subscription through Apple's in-app purchase; they unlock nothing. It
 is the only place: no prompt at launch, badge, reminder or thank-you elsewhere; pending and
 cancelled purchases are silent. StoreKit is first touched when the pane is opened.

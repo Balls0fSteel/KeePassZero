@@ -56,9 +56,9 @@
     <array>
         <dict>
             <key>UTTypeIdentifier</key>
-            <string>org.keepasszero.item-reference</string>
+            <string>org.vaultbadger.item-reference</string>
             <key>UTTypeDescription</key>
-            <string>KeePassZero item reference</string>
+            <string>VaultBadger item reference</string>
             <key>UTTypeConformsTo</key>
             <array>
                 <string>public.data</string>

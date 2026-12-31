@@ -86,7 +86,7 @@ fn name_of(session: u64, path: &str) -> String {
     hash.update(path.to_lowercase().as_bytes());
     let hash = hash.finalize();
     let hex: String = hash.iter().take(16).map(|b| format!("{b:02x}")).collect();
-    format!("KeePassZero-{hex}")
+    format!("VaultBadger-{hex}")
 }
 
 /// The database a start was given: a KDBX file that is there, on this PC. A network location is
@@ -132,7 +132,7 @@ mod win {
     use windows_sys::core::{PCWSTR, w};
 
     /// The class of the hidden window. Its title is the name of the program.
-    pub const CLASS: PCWSTR = w!("KeePassZeroHost");
+    pub const CLASS: PCWSTR = w!("VaultBadgerHost");
 
     impl Ask {
         /// From the argument of this start. A path counts from this program's folder, so it is
@@ -362,10 +362,10 @@ pub mod tests {
 
     #[test]
     fn a_name_belongs_to_one_logon_and_one_file_and_tells_neither() {
-        let name = name_of(7, r"C:\Apps\KeePassZero.exe");
-        assert_eq!(name, name_of(7, r"c:\apps\KEEPASSZERO.EXE"));
-        assert_ne!(name, name_of(8, r"C:\Apps\KeePassZero.exe"));
-        assert_ne!(name, name_of(7, r"C:\Other\KeePassZero.exe"));
+        let name = name_of(7, r"C:\Apps\VaultBadger.exe");
+        assert_eq!(name, name_of(7, r"c:\apps\VAULTBADGER.EXE"));
+        assert_ne!(name, name_of(8, r"C:\Apps\VaultBadger.exe"));
+        assert_ne!(name, name_of(7, r"C:\Other\VaultBadger.exe"));
         assert!(!name.contains("Apps") && !name.contains('\\') && name.len() < 100);
     }
 
@@ -405,7 +405,7 @@ pub mod tests {
     #[test]
     fn two_starts_at_once_give_one_program_and_the_next_one_follows_its_end() {
         use std::sync::{Arc, Barrier, mpsc};
-        let name = format!("KeePassZero-test-{}", std::process::id());
+        let name = format!("VaultBadger-test-{}", std::process::id());
         let short = Duration::from_millis(300);
         let gate = Arc::new(Barrier::new(2));
         let (tx, rx) = mpsc::channel();

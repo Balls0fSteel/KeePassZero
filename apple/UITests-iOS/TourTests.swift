@@ -44,7 +44,7 @@ final class TourTests: XCTestCase {
             for _ in 0..<8 where !app.buttons["Licences"].firstMatch.isHittable { app.swipeUp() }
             if tapIfThere(app.buttons["Licences"].firstMatch) {
                 shot("03-licences")
-                for (page, name) in [("KeePassZero Licence", "03-licence"), ("Third-Party Notices", "03-notices")] {
+                for (page, name) in [("VaultBadger Licence", "03-licence"), ("Third-Party Notices", "03-notices")] {
                     guard tapIfThere(app.buttons[page].firstMatch) else { continue }
                     shot(name)
                     for _ in 0..<3 { app.swipeUp(velocity: .fast) }

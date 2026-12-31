@@ -2,7 +2,7 @@
 
 ## Goal
 The KeePassXC-Browser protocol as a platform-neutral Rust state machine, so the unmodified
-extension can fill and save against KeePassZero (D16). This half has no I/O; the proxy
+extension can fill and save against VaultBadger (D16). This half has no I/O; the proxy
 binary, the Unix socket, the sandbox manifest install and the browser hand check follow.
 
 ## Done criteria
@@ -14,18 +14,18 @@ binary, the Unix socket, the sandbox manifest install and the browser hand check
 - [x] Tests: framing round trip, size limits, truncation; envelope against an independent client; replayed, reflected and wrong nonces; associate, test-associate, get-logins; consent denied; revoked pairing; unpaired session cannot save
 - [x] Dependencies and notices
 - [x] App wiring: `BrowserApp` over the FFI vault (`crates/ffi/src/browser.rs`), `BrowserConnection` + `BrowserHost` callback interface, associations in database custom data (`kpz-core` `dbdata.rs`)
-- [x] `keepasszero-proxy` stdio relay (`crates/browser/src/relay.rs`, `src/bin/keepasszero-proxy.rs`), tests over socketpairs and the real binary
+- [x] `vaultbadger-proxy` stdio relay (`crates/browser/src/relay.rs`, `src/bin/vaultbadger-proxy.rs`), tests over socketpairs and the real binary
 - [x] Proxy socket path computed by the proxy itself (`crates/browser/src/socket.rs`, build-time `KPZ_BROWSER_GROUP`), nothing written into the bundle (review note below is resolved)
 - [x] Mac app (headless-tested): `BrowserSocketServer` (KPZPlatform), `BrowserBridge` + sheets + Browser settings tab (KPZUI), one `BrowserConnection` per accepted client, `BrowserHost` implemented, save on `saveNeeded`, revoke through the FFI
 - [x] Native-messaging manifest install from the sandbox: generation, folder logic and bookmark (`NativeMessagingManifest.swift`), open panel in `BrowserViews.swift` (the panel itself is a hand check)
-- [x] Proxy embedded in the app bundle (`Contents/Helpers/keepasszero-proxy`) by the "Embed browser proxy" build phase (`tools/embed-proxy.sh`)
+- [x] Proxy embedded in the app bundle (`Contents/Helpers/vaultbadger-proxy`) by the "Embed browser proxy" build phase (`tools/embed-proxy.sh`)
 - [ ] **Browser hand check** (below)
 
 ## Hand checks (owner, team-signed build; not done)
 1. Chrome and Firefox with the unmodified KeePassXC-Browser extension: Install… writes the manifest, the extension connects, pairing sheet appears, fill, save a new login, one-time code.
 2. If Chrome says "access to the native messaging host is forbidden", the origin in the manifest is wrong (the IDs were checked on 2026-12-28).
 3. A database already paired with KeePassXC: the pairing keeps working (association format, ambiguity 6 below), and revoke removes it.
-4. The sandboxed proxy (`KeePassZeroProxy-Signed.entitlements`: app sandbox + the app group) launches from Chrome/Firefox and reaches the socket in the group container (BACKLOG spike). If the sandbox blocks it, sign the proxy without the sandbox entitlement (Developer ID builds) and re-check; App Store rules may need the sandbox.
+4. The sandboxed proxy (`VaultBadgerProxy-Signed.entitlements`: app sandbox + the app group) launches from Chrome/Firefox and reaches the socket in the group container (BACKLOG spike). If the sandbox blocks it, sign the proxy without the sandbox entitlement (Developer ID builds) and re-check; App Store rules may need the sandbox.
 5. Socket path length with the real team id and a long user name (the settings tab says so if it is too long).
 6. Edge, Brave, Vivaldi, Chromium folders in the open panel.
 
@@ -99,7 +99,7 @@ its source was not read. First against a small host around `kpz_browser::Session
 - **get-logins:** `match_url` default options (recycle bin excluded), entries with an expiry at or before now excluded, references resolved. The form's `submitUrl` is ignored on purpose: a page chooses it, and another site's entries must not leave under this site's consent.
 - **set-login:** new entry goes to `groupUuid`, else a group named `group`, else a group "Browser Passwords" under the root (created); never the recycle bin. Title is the host. With `uuid` it updates only an entry that matches the request URL, only when user name or password differ (history keeps the old one). One undoable step; `saveNeeded` follows.
 - **Time** is the system clock (requests carry none); tests do not depend on it.
-- **Proxy:** `keepasszero-proxy`, in `kpz-browser` (std only). Local Unix socket only (D1). Frames are the same on the socket as on stdio (4-byte native-order length + JSON, 1 MiB cap checked before allocation, both directions). Socket path: `--socket PATH`, else `KEEPASSZERO_BROWSER_SOCKET`, else computed from the build-time app group (superseded: the first design read a file next to the executable, which a signed app cannot write; see the Mac side section). Exit codes 0/1/2 (no path)/3 (cannot connect)/4 (not Unix)/5 (path too long); fixed stderr text without paths. Non-Unix builds only print "unsupported".
+- **Proxy:** `vaultbadger-proxy`, in `kpz-browser` (std only). Local Unix socket only (D1). Frames are the same on the socket as on stdio (4-byte native-order length + JSON, 1 MiB cap checked before allocation, both directions). Socket path: `--socket PATH`, else `VAULTBADGER_BROWSER_SOCKET`, else computed from the build-time app group (superseded: the first design read a file next to the executable, which a signed app cannot write; see the Mac side section). Exit codes 0/1/2 (no path)/3 (cannot connect)/4 (not Unix)/5 (path too long); fixed stderr text without paths. Non-Unix builds only print "unsupported".
 - **Not done:** the app side of the socket (listener, permissions 0600 in the group folder), the manifest install (BACKLOG spike), `get-database-groups`, the hand check.
 - Extra dev-dependencies of `kpz-ffi` (tests only): `crypto_box`, `serde_json`, `base64`; `sha2` and `zeroize` are now normal dependencies of `kpz-ffi` (already in the workspace).
 
@@ -114,13 +114,13 @@ its source was not read. First against a small host around `kpz_browser::Session
   embedded Info.plist. Keep `--socket` and the environment variable for tests.
 
 ## Mac side (third step): design and decisions
-- **Socket path:** `<real home>/Library/Group Containers/<group>/kpz-b.sock`. The app asks the system for the group folder and gets the full path from the FFI (`browser_socket_path`, one copy of the file name and the 103-byte check); the proxy builds it from `HOME` (a sandboxed process's `HOME` is stripped back from `.../Library/Containers/<id>/Data`) and the group identifier compiled in from `KPZ_BROWSER_GROUP`. Too long: the proxy exits 5, the app shows "unavailable". `KPZ_BROWSER_GROUP` is `$(KPZ_APP_GROUP)` from `Local.xcconfig` only (empty in ad-hoc builds: proxy exit 2 without `--socket`/env, and the app says browser support needs a team-signed build). `--socket` and `KEEPASSZERO_BROWSER_SOCKET` stay for tests.
+- **Socket path:** `<real home>/Library/Group Containers/<group>/kpz-b.sock`. The app asks the system for the group folder and gets the full path from the FFI (`browser_socket_path`, one copy of the file name and the 103-byte check); the proxy builds it from `HOME` (a sandboxed process's `HOME` is stripped back from `.../Library/Containers/<id>/Data`) and the group identifier compiled in from `KPZ_BROWSER_GROUP`. Too long: the proxy exits 5, the app shows "unavailable". `KPZ_BROWSER_GROUP` is `$(KPZ_APP_GROUP)` from `Local.xcconfig` only (empty in ad-hoc builds: proxy exit 2 without `--socket`/env, and the app says browser support needs a team-signed build). `--socket` and `VAULTBADGER_BROWSER_SOCKET` stay for tests.
 - **Listener:** POSIX socket on its own thread, `poll` with 200 ms ticks, file chmod 0600 before `listen`, `getpeereid` must equal our uid, a thread per client, frames as in `framing` (4-byte native-order length, 1 MiB cap before allocation). Created when the setting is on and removed on turn-off and quit.
 - **Which database:** a connection is bound at accept time to the unlocked tab used last, else the first unlocked; none unlocked answers "database not opened". A connection outlives a lock: with each request after it, the bridge looks for the tab that is open now.
 - **Questions:** sheets in the tab's window (`BrowserPromptSheet`), queued; the connection thread blocks on a semaphore (never the main thread); Escape, a turn-off, quit or two minutes without answer is a refusal. The app comes forward when a question arrives. Pairing asks for a name and shows the fingerprint.
 - **FFI change (data-loss fix):** `lock-database` no longer locks the vault inside the FFI (that dropped unsaved edits, against rule 1). `BrowserHost.database_locked` became `lock_requested`; the app calls `lockSoon()` (save, then lock). The browser still gets "database not opened". Added `Vault.browser_associations()`, `Vault.revoke_browser_association(name, now)` and `browser_socket_path(container)`.
 - **Manifest:** host name `org.keepassxc.keepassxc_browser` (same as KeePassXC's: installing replaces its file, the UI says so). Chrome family gets `allowed_origins`, Firefox `allowed_extensions` . The user picks the browser's `NativeMessagingHosts` folder or its parent (anything else refused); a read-write security-scoped bookmark is kept in the shared defaults, and `refreshManifests()` rewrites the files at launch so a moved app keeps working.
-- **Proxy in the bundle:** `tools/embed-proxy.sh` from a Run Script phase (user-script sandboxing off for the app target): cargo per arch, lipo, `Contents/Helpers/keepasszero-proxy`, signed with the build identity and, with `KPZ_PROXY_ENTITLEMENTS`, sandboxed with the app group. Skipped signing when `CODE_SIGNING_ALLOWED=NO`.
+- **Proxy in the bundle:** `tools/embed-proxy.sh` from a Run Script phase (user-script sandboxing off for the app target): cargo per arch, lipo, `Contents/Helpers/vaultbadger-proxy`, signed with the build identity and, with `KPZ_PROXY_ENTITLEMENTS`, sandboxed with the app group. Skipped signing when `CODE_SIGNING_ALLOWED=NO`.
 - **Tests:** Rust 22+ (`socket.rs` path tests, proxy exit code 2, FFI revoke/list/socket path, lock request), KPZPlatform socket and manifest tests, KPZUI bridge tests (listener follows setting and is 0600, connection bound to the unlocked database and error reply on garbage, refusals by timeout/turn-off, answer paths) and snapshots (pairing, consent, Browser tab).
 - **Not done:** `get-database-groups`, choosing the database per request, the hand checks above.
 
@@ -128,7 +128,7 @@ its source was not read. First against a small host around `kpz_browser::Session
 
 ## Swift review fixes (browser edits, socket, prompts)
 - Editor bookkeeping: dirtiness is read live (`DatabaseEditor.isDirty`, from `vault.revision() != savedRevision`) at lock, close, quit, save and merge; `mergeIn` compares the revision before the merge, `report.revision` and the revision at the decision point, so any browser edit around the merge stays unsaved. `BrowserGate` (per editor) refuses browser requests once a lock, close or quit starts saving (the bridge answers "Database not opened" and denies waiting prompts); the lock waits for requests already inside the vault and saves what they changed (up to three rounds) before `vault.lock()`. No FFI hook needed; a hook that lets the host veto `handle` per request would still be tidier than the Swift gate.
-- Socket: peer pid via `LOCAL_PEERPID`; executable path must equal the bundled `Contents/Helpers/keepasszero-proxy`; in a team-signed app the peer must also satisfy the same team's Apple-anchored requirement (ad-hoc/unsigned builds: path only, a speed bump not a boundary). Limits: 8 clients, one open question per connection (a second drops the connection), 4 open questions overall, the app comes forward once for the first. The socket is bound in a private 0700 folder, chmod 0600, then renamed into place (no process-wide umask). `start()` refuses a live listener and removes only a stale file.
+- Socket: peer pid via `LOCAL_PEERPID`; executable path must equal the bundled `Contents/Helpers/vaultbadger-proxy`; in a team-signed app the peer must also satisfy the same team's Apple-anchored requirement (ad-hoc/unsigned builds: path only, a speed bump not a boundary). Limits: 8 clients, one open question per connection (a second drops the connection), 4 open questions overall, the app comes forward once for the first. The socket is bound in a private 0700 folder, chmod 0600, then renamed into place (no process-wide umask). `start()` refuses a live listener and removes only a stale file.
 - Prompts show "Asked by <app>" (the proxy's parent process, else "Unknown process").
 - Hand check addition: the peer check with the team-signed build (the proxy launched by Chrome/Firefox must pass the signature requirement; a sandboxed proxy path may differ if the system shows a translocated or resolved path).
 
@@ -142,11 +142,11 @@ its source was not read. First against a small host around `kpz_browser::Session
 
 ## Windows transport (D24; the UI is wired, see "Windows UI" below)
 Code: `crates/browser/src/winpipe.rs` (named-pipe plumbing, the crate's only `unsafe`),
-`winrelay.rs`, `keepasszero-proxy` on Windows; `crates/ffi/src/bin/windows/browser.rs` (pipe
+`winrelay.rs`, `vaultbadger-proxy` on Windows; `crates/ffi/src/bin/windows/browser.rs` (pipe
 server) and `browser_manifest.rs` (registry).
 - **Pipe:** `\\.\pipe\keepasszero-browser-<first 8 bytes of SHA-256 of the user's SID, hex>`;
   the proxy and the app compute it the same way, so another user's pipe is never used. Proxy
-  overrides for tests: `--pipe <name>`, `KEEPASSZERO_BROWSER_PIPE`. Exit codes as on Unix
+  overrides for tests: `--pipe <name>`, `VAULTBADGER_BROWSER_PIPE`. Exit codes as on Unix
   (0, 1, 2 = no pipe name, 3 = not listening); fixed stderr text. The proxy opens the pipe
   with identification-level impersonation only.
 - **Server security:** DACL `D:P(A;;GA;;;<current user SID>)` (protected, one ACE: no
@@ -155,7 +155,7 @@ server) and `browser_manifest.rs` (registry).
   fail with `AddrInUse`). I/O is overlapped, because one thread reads while another writes on
   the same handle (a synchronous pipe handle would serialise them).
 - **Peer check:** `GetNamedPipeClientProcessId`, image path (`QueryFullProcessImageNameW`)
-  canonically equal to `keepasszero-proxy.exe` next to the client executable, else disconnect
+  canonically equal to `vaultbadger-proxy.exe` next to the client executable, else disconnect
   before a `BrowserConnection` exists. A speed bump, not a boundary (same user, recycled
   process ids), like the Mac path check; no signature check (the GitHub exe is unsigned, D22).
   "Asked by" is the proxy's parent process (Toolhelp snapshot), file name without `.exe`,
@@ -227,12 +227,12 @@ integration dialog), `browser_gate.rs` (portable: `Gate`, `pick`, `dirty`), smal
   Recover instead of dropping the edit) and checks once more before `finish_lock`; (4) the accept loop
   survives clients that connect and drop (`Err` resets the instance; only the stop event ends it;
   `WAIT_FAILED` is an error, not a stop); (5) the proxy checks that the pipe's server process runs as
-  the current user; (6) the proxy ships in the portable download (`keepasszero-proxy-<version>-<arch>.exe`,
-  found by name) and in each MSIX (`keepasszero-proxy.exe`). Still unverified: that a browser can start
+  the current user; (6) the proxy ships in the portable download (`vaultbadger-proxy-<version>-<arch>.exe`,
+  found by name) and in each MSIX (`vaultbadger-proxy.exe`). Still unverified: that a browser can start
   an executable inside `WindowsApps` (an app execution alias may be needed).
 - **MSIX (not verifiable here):** the image path reported for a process started from an MSIX is the real
   path under `C:\Program Files\WindowsApps\...`, so the peer check should hold. Real risks: the package
-  now holds `keepasszero-proxy.exe` (package.ps1 stages it), but whether a browser may start an
+  now holds `vaultbadger-proxy.exe` (package.ps1 stages it), but whether a browser may start an
   executable under `WindowsApps` is unchecked, and HKCU and
   `%LOCALAPPDATA%` writes of a packaged app are virtualised, so Install would register nothing the
   browser can see unless `unvirtualizedResources` and write virtualisation off are set in the manifest.

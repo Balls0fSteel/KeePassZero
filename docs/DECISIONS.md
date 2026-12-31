@@ -558,6 +558,8 @@ Follows D35 and D36 for a third service.
 
 ## D38 · A second Android app without the internet
 
+The product name in this decision is superseded by D52.
+
 For people who want an app that cannot connect, and not only a promise that it does not.
 
 - **Same code, two builds** (Gradle flavours `online` and `offline`), so both get every fix. A fork would drift.
@@ -816,3 +818,19 @@ The Windows Store edition keeps D25. Mac AutoFill remains independent.
   [Security and failure handling](SECURITY_DESIGN.md#browser-support-d16-d50)
   and [implementation checks](work/done/desktop-passkey-registration.md)
   describe the limits.
+
+## D52 · VaultBadger
+
+The project and installed apps are **VaultBadger**. The second Android app is
+**VaultBadger Offline** (D38). The [store title](../packaging/STORES.md)
+**VaultBadger – KeePass & KDBX** puts the brand, compatible application and
+file format together so people can find it by any of the three. The badger
+with a keyhole is the shared icon and mascot.
+
+Keep installed users' identities, keys, settings and recovery locations.
+Preserve existing file and protocol identifiers, the command `kpz`, and
+the application and extension IDs that the operating systems and cloud
+providers already know. Preserve signed update formats, URLs and old release
+filenames. Ship identical setup copies under the old prefix for Windows
+updaters that construct the download URL themselves (D46). Earlier releases
+and their historical records keep the names they shipped with.

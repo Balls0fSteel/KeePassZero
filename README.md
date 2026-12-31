@@ -1,6 +1,11 @@
-# KeePassZero
+<img align="right" src="site/img/icon-128.png" width="100" alt="VaultBadger icon">
 
-A free, native password manager for KeePass databases.
+# VaultBadger
+
+A free, native password manager for KeePass databases (KDBX) on Mac, iPhone, Android, Windows and Linux.
+
+**Previously called KeePassZero.** Published builds through Beta 6 still have the old name and icon.
+Your existing `.kdbx` files work as they are.
 
 ## 1.0 Beta 6
 
@@ -33,7 +38,7 @@ Use a synthetic copy while testing. The Windows target is opt-in.
 
 The [Android preview](docs/ANDROID.md) opens and edits databases on the phone and, after you sign in there, in
 OneDrive, Dropbox or Google Drive. It fills passwords and codes, keeps passkeys and scans the passkey QR
-codes other devices show. **KeePassZero Offline** is the same app without any internet access.
+codes other devices show. **VaultBadger Offline** is the same app without any internet access.
 
 The [Linux GTK 4 preview](docs/LINUX.md) makes and edits databases with verified saves,
 encrypted backups and recovery. It has password health, import and export, browser
@@ -49,7 +54,7 @@ a keyboard editor in one static executable for each architecture. Use
 
 ## How it works
 
-- **Your file, your storage.** KeePassZero opens and saves standard `.kdbx` files (KDBX 3.1
+- **Your file, your storage.** VaultBadger opens and saves standard `.kdbx` files (KDBX 3.1
   and 4.x). Keep them wherever you like and keep using other KeePass apps next to it.
 - **Native.** A Rust core with a native interface per platform. On the Mac that means
   SwiftUI, window tabs with one database per tab, and Liquid Glass the way the system does it.
@@ -59,13 +64,11 @@ a keyboard editor in one static executable for each architecture. Use
 - **Free features.** Support for AutoFill, passkeys, hardware keys and browser integration
   varies by platform. There is no paid tier.
 
-## The "Zero" in the name
+## Privacy and pricing
 
-- Zero paywalls: every feature is in the one free app.
-- Zero accounts: nothing to sign up for.
-- Zero telemetry: the app does not report anything to anyone.
-- Zero network use by default: no connections at all, except that the Android app can sign in
-  to your cloud storage when you ask it to (the iPhone app will later), and that the installed Windows app can look for updates, if you allow it.
+VaultBadger has no paywalls, accounts or telemetry. Keep your databases locally or use
+your own storage provider. Cloud sign-in is optional. The installed Windows app can
+check for updates if you allow it.
 
 ## Roadmap
 
@@ -75,7 +78,7 @@ The Mac app and the iPhone, Android, Windows and Linux previews share a Rust cor
 
 ## Support
 
-KeePassZero is free, and nothing in it is locked. Its development is paid for by donations:
+VaultBadger is free, and nothing in it is locked. Its development is paid for by donations:
 [GitHub Sponsors](https://github.com/sponsors/Balls0fSteel) or [PayPal](https://www.paypal.com/ncp/payment/2UDQNM8TGRUA4). The current Apple betas have no in-app purchases.
 
 ## Licence
@@ -91,6 +94,6 @@ limits are described in [docs/SECURITY_DESIGN.md](docs/SECURITY_DESIGN.md).
 
 ## Not affiliated
 
-KeePassZero is an independent project. It is not affiliated with or endorsed by KeePass,
+VaultBadger is an independent project. It is not affiliated with or endorsed by KeePass,
 KeePassX, KeePassXC, KeePassium or any other KeePass-compatible application. It shares their
 file format, not their code.

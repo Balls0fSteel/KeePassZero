@@ -4,7 +4,7 @@ plugins {
 
 // The only module with network code and the INTERNET permission (D35). An app without it is offline.
 android {
-    namespace = "app.keepasszero.cloud"
+    namespace = "app.vaultbadger.cloud"
     compileSdk = 36
     defaultConfig {
         minSdk = 28

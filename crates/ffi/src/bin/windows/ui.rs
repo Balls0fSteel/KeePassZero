@@ -5002,7 +5002,7 @@ impl Window {
     fn update_wanted(&mut self) {
         if update::way() == update::Way::ByHand {
             let text = format!(
-                "This is KeePassZero {}, the portable version. It does not look for updates. Open the \
+                "This is VaultBadger {}, the portable version. It does not look for updates. Open the \
                  download page in your browser?",
                 update::VERSION
             );
@@ -5033,7 +5033,7 @@ impl Window {
         modal::message_box(
             self.root,
             text.as_ptr(),
-            w!("KeePassZero update"),
+            w!("VaultBadger update"),
             MB_YESNO,
             closing,
         )
@@ -5041,7 +5041,7 @@ impl Window {
 
     fn say_update(&self, text: &str) {
         let text = wide(text);
-        modal::message_box(self.root, text.as_ptr(), w!("KeePassZero update"), MB_OK, IDOK);
+        modal::message_box(self.root, text.as_ptr(), w!("VaultBadger update"), MB_OK, IDOK);
     }
 
     /// Whether a question that the user did not ask for may come now: this window is in front,
@@ -5079,7 +5079,7 @@ impl Window {
             && !update::with(|s| std::mem::replace(&mut s.asked, true))
         {
             let answer = self.ask_update(
-                "May KeePassZero look for a new version once a day? It asks the KeePassZero website. \
+                "May VaultBadger look for a new version once a day? It asks the VaultBadger website. \
                  Nothing about you or your databases is sent, and nothing is installed without asking \
                  you.\n\nYou can change this in Settings and look yourself with Menu > Check for updates.",
                 IDCANCEL,
@@ -5135,7 +5135,7 @@ impl Window {
                     }
                 }
                 (Said::Current, _) if by_hand => {
-                    self.say_update(&format!("KeePassZero {} is the newest version.", update::VERSION))
+                    self.say_update(&format!("VaultBadger {} is the newest version.", update::VERSION))
                 }
                 (Said::Failed(text, _), _) if by_hand => self.say_update(text),
                 (Said::Failed(_, true), _) => update::sooner(),
@@ -5156,7 +5156,7 @@ impl Window {
         let seen = version.to_owned();
         let _ = settings::update(|s| s.update_seen = Some(seen));
         let text = format!(
-            "KeePassZero {version} is available. You have {}.\n\nDownload it now? You are asked again \
+            "VaultBadger {version} is available. You have {}.\n\nDownload it now? You are asked again \
              before it is installed.",
             update::VERSION
         );
@@ -5171,8 +5171,8 @@ impl Window {
 
     fn offer_install(&mut self, version: &str) {
         let text = format!(
-            "Install KeePassZero {version} now?\n\nAll windows of KeePassZero close first: databases are \
-             locked, and a form that is open is kept as a draft. KeePassZero starts again when the update \
+            "Install VaultBadger {version} now?\n\nAll windows of VaultBadger close first: databases are \
+             locked, and a form that is open is kept as a draft. VaultBadger starts again when the update \
              is done."
         );
         if self.ask_update(&text, IDNO) != IDYES {
@@ -5182,13 +5182,13 @@ impl Window {
             update::Others::No => {}
             update::Others::Yes => {
                 self.say_update(
-                    "KeePassZero was started more than once. Close the other KeePassZero windows, then \
+                    "VaultBadger was started more than once. Close the other VaultBadger windows, then \
                      choose the update in the menu again.",
                 );
                 return;
             }
             update::Others::Maybe => {
-                let text = "Another user of this PC has KeePassZero open. The update does not work until it is \
+                let text = "Another user of this PC has VaultBadger open. The update does not work until it is \
                             closed there, too.\n\nTry it now all the same?";
                 if self.ask_update(text, IDNO) != IDYES {
                     return;
@@ -5863,7 +5863,7 @@ fn step(windows: &mut Vec<Window>) -> bool {
                     MessageBoxW(
                         null_mut(),
                         w!("Could not open another window."),
-                        w!("KeePassZero"),
+                        w!("VaultBadger"),
                         MB_OK,
                     );
                 },
@@ -5902,7 +5902,7 @@ pub fn run() {
             MessageBoxW(
                 null_mut(),
                 w!("Could not configure Windows crash reporting. The vault will remain closed."),
-                w!("KeePassZero"),
+                w!("VaultBadger"),
                 MB_OK,
             );
         }
@@ -5947,7 +5947,7 @@ pub fn run() {
             MessageBoxW(
                 null_mut(),
                 w!("Could not start the Windows interface or monitor session locking."),
-                w!("KeePassZero"),
+                w!("VaultBadger"),
                 MB_OK,
             );
         }
@@ -9086,7 +9086,7 @@ mod tests {
         std::thread::spawn(move || {
             let mut asked = Vec::new();
             for button in buttons {
-                let Some(dialog) = dialog::wait_open("KeePassZero update") else {
+                let Some(dialog) = dialog::wait_open("VaultBadger update") else {
                     break;
                 };
                 let mut text = [0u16; 512];
@@ -9166,10 +9166,10 @@ mod tests {
         assert_eq!(status(&windows[1]), "Downloading the update… 50%");
         windows[1].follow_update();
         let told = driver.join().map_err(|_| "driver")?;
-        assert!(told[0].contains("99.0.0 is available") && told[1].contains("Install KeePassZero 99.0.0"));
+        assert!(told[0].contains("99.0.0 is available") && told[1].contains("Install VaultBadger 99.0.0"));
         assert!(menu(&windows[0]).starts_with("Install the") && windows[0].vault.is_some());
 
-        // Another KeePassZero would keep the program file busy.
+        // Another VaultBadger would keep the program file busy.
         script::OTHERS.set(Some(update::Others::Yes));
         let driver = answer_updates(vec![IDYES, IDOK]);
         windows[0].command(UPDATE);

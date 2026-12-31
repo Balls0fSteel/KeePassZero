@@ -350,7 +350,7 @@ fn native_a_second_start_reaches_the_program_and_nothing_else_is_taken() -> Resu
     std::fs::copy(fixture("k40_aeskdf10_aes_pw.kdbx"), &path)?;
     let mut windows = vec![Window::create().ok_or("no Windows desktop")?];
     let root = windows[0].root;
-    let name = format!("KeePassZero-host-{}", std::process::id());
+    let name = format!("VaultBadger-host-{}", std::process::id());
     let host = away::Host::create(Some(&name)).ok_or("no host")?;
     let answers = |windows: &mut Vec<Window>, ask: Ask| -> Result<_, Failed> {
         let name = name.clone();

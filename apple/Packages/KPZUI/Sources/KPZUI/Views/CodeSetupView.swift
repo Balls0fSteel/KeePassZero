@@ -21,7 +21,7 @@ public struct CodeSetupBanner: View {
                 symbol: "exclamationmark.triangle.fill", tint: .orange,
                 message: Text(
                     problem == .unsupported
-                        ? L("This link sets up a kind of one-time code KeePassZero does not support.")
+                        ? L("This link sets up a kind of one-time code VaultBadger does not support.")
                         : L("This link does not hold a readable one-time code.")),
                 dismiss: { app.endCodeSetup() }
             ) {}

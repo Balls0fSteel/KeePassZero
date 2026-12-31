@@ -86,7 +86,7 @@ struct PhoneRoot: View {
         .sheet(isPresented: $recovering) {
             BackupRecoveryView(recents: phone.app.recents.items).privacyShield()
         }
-        .alert("KeePassZero", isPresented: Binding(get: { phone.notice != nil }, set: {
+        .alert("VaultBadger", isPresented: Binding(get: { phone.notice != nil }, set: {
             if !$0 { phone.notice = nil }
         })) { Button("OK") { phone.notice = nil } } message: { Text(phone.notice ?? "") }
         .onChange(of: phone.blocked) { _, blocked in
@@ -232,7 +232,7 @@ struct PhoneRoot: View {
                 }
             }
             if phone.indexFailed {
-                WarningLabel(Text("AutoFill could not update its database list. Reopen KeePassZero after unlocking your phone."))
+                WarningLabel(Text("AutoFill could not update its database list. Reopen VaultBadger after unlocking your phone."))
             }
             if !autoFillIsOn {
                 Section {
@@ -247,7 +247,7 @@ struct PhoneRoot: View {
             }
         }
         .buttonStyle(.borderless)
-        .navigationTitle("KeePassZero")
+        .navigationTitle("VaultBadger")
         .toolbar {
             Button("Settings", systemImage: "gearshape") { settings = true }
         }

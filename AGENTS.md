@@ -1,6 +1,6 @@
 # Repository instructions
 
-KeePassZero is a free, source-available password manager for KeePass databases (KDBX).
+VaultBadger is a free, source-available password manager for KeePass databases (KDBX).
 A Rust core does all format, crypto and model work; each platform gets a native frontend.
 Apple comes first: a Swift/SwiftUI Mac app, then iPhone and iPad. Licence: PolyForm
 Noncommercial 1.0.0.
@@ -31,6 +31,7 @@ State and next steps: [PLAN.md](PLAN.md).
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones M0-M9 with "done" criteria |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Open design items and post-1.0 ideas |
 | [docs/WEBSITE.md](docs/WEBSITE.md) | The GitHub Pages website in `site/`: build, preview, owner setup |
+| [packaging/STORES.md](packaging/STORES.md) | Store names and icons, artwork regeneration and `tools/check-brand.py` |
 | [docs/ANDROID.md](docs/ANDROID.md) | The Android app: use, build, test (and [phone checks](docs/ANDROID-MANUAL-TESTS.md)) |
 | [docs/WINDOWS-GUIDE.md](docs/WINDOWS-GUIDE.md) | User guide to the Windows app (and [docs/MAC-GUIDE.md](docs/MAC-GUIDE.md) for the Mac) |
 
@@ -79,11 +80,11 @@ State and next steps: [PLAN.md](PLAN.md).
 - Apple: `nice -n 19 tools/build-xcframework.sh` (about a minute; `--mac-only` is
   quicker), then `nice -n 19 swift test` in each of `apple/Packages/KPZCore`,
   `KPZPlatform`, `KPZCloud` and `KPZUI`. The XCFramework and the generated bindings are not tracked.
-- iPhone preview: use the full XCFramework, project `apple/KeePassZero-iOS.xcodeproj`
-  and scheme `KeePassZero-iOS` on an arm64 simulator. See
+- iPhone preview: use the full XCFramework, project `apple/VaultBadger-iOS.xcodeproj`
+  and scheme `VaultBadger-iOS` on an arm64 simulator. See
   [device checks](docs/IPHONE-MANUAL-TESTS.md) for signing and scope.
-- Mac app: `nice -n 19 xcodebuild -project apple/KeePassZero.xcodeproj -scheme
-  KeePassZero -configuration Debug -derivedDataPath <scratch dir> build` (ad-hoc signed,
+- Mac app: `nice -n 19 xcodebuild -project apple/VaultBadger.xcodeproj -scheme
+  VaultBadger -configuration Debug -derivedDataPath <scratch dir> build` (ad-hoc signed,
   no team needed; `apple/Config/Local.xcconfig` from the `.example` sets a team). The
   project is hand-written and uses file-system synchronized groups: new files under
   `apple/App-macOS/` need no project edit. Code goes in the packages where it can.
@@ -97,7 +98,7 @@ State and next steps: [PLAN.md](PLAN.md).
   its Kotlin bindings are not tracked. The app ID and signing key live only in the untracked
   `android/local.properties`.
 - Windows preview: [docs/WINDOWS.md](docs/WINDOWS.md). The optional
-  `windows-ui` feature builds `keepasszero-windows` inside the FFI package.
+  `windows-ui` feature builds `vaultbadger-windows` inside the FFI package.
   Its Win32 calls stay in the binary. Native control tests need a logged-in desktop.
   `tools/windows/package.ps1` makes the portable files, the setup programs (needs NSIS 3) and the MSIX;
   `tools/windows/test-setup.ps1` tests install, update and uninstall on a real Windows.

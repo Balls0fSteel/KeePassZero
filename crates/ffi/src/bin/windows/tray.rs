@@ -59,9 +59,9 @@ pub fn wish(wp: usize, lp: isize) -> Option<Wish> {
 /// The words over the icon. Never a name or a path: anyone who passes can read them.
 pub fn tip(unlocked: bool) -> &'static str {
     if unlocked {
-        "KeePassZero: unlocked"
+        "VaultBadger: unlocked"
     } else {
-        "KeePassZero: locked"
+        "VaultBadger: locked"
     }
 }
 
@@ -404,7 +404,7 @@ mod tests {
     fn the_tip_names_the_state_only_and_grey_keeps_the_shape() {
         assert_eq!(
             (tip(true), tip(false)),
-            ("KeePassZero: unlocked", "KeePassZero: locked")
+            ("VaultBadger: unlocked", "VaultBadger: locked")
         );
         let mut pixels = [0, 0, 255, 128, 90, 90, 90, 0];
         grey(&mut pixels);

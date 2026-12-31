@@ -23,7 +23,7 @@ struct OneTimeCodeSection: View {
         Section {
             if let code = model.draft.code {
                 if code.isUnreadable {
-                    Text(L("The entry has a one-time code that KeePassZero cannot show. It stays as it is until you replace or remove it."))
+                    Text(L("The entry has a one-time code that VaultBadger cannot show. It stays as it is until you replace or remove it."))
                         .fixedSize(horizontal: false, vertical: true)
                     Button(L("Replace…")) { model.addOneTimeCode() }
                         .buttonStyle(.borderless)
@@ -204,7 +204,7 @@ struct OneTimeCodeSection: View {
     private static func message(_ problem: OneTimeCodeDraft.Problem) -> LocalizedStringResource {
         switch problem {
         case .unreadable: L("This is not a setup key or an otpauth:// link.")
-        case .unsupported: L("KeePassZero makes time-based codes, one per link. It does not support this one.")
+        case .unsupported: L("VaultBadger makes time-based codes, one per link. It does not support this one.")
         case .noKey: L("Enter a setup key, or remove the one-time code.")
         case .period: L("Codes last 1 to 3600 seconds.")
         }

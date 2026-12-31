@@ -66,7 +66,7 @@
         public static func json(for browser: NativeMessagingBrowser, proxyPath: String) throws -> Data {
             var object: [String: Any] = [
                 "name": hostName,
-                "description": "KeePassZero browser support",
+                "description": "VaultBadger browser support",
                 "path": proxyPath,
                 "type": "stdio",
             ]

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Builds the KeePassZero Windows client and packages it (D22, D46): portable executables
+  Builds the VaultBadger Windows client and packages it (D22, D46): portable executables
   and setup programs with SHA256SUMS for GitHub, and unsigned MSIX packages for the Microsoft
   Store.
 
@@ -10,15 +10,16 @@
   targets, the Visual C++ build tools, the Windows SDK (makeappx.exe) and NSIS 3 (see setup.ps1).
 
   Output (untracked):
-    dist\keepasszero-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
-    dist\keepasszero-proxy-<version>-x64.exe, ...-arm64.exe (the browser relay; keep it in
+    dist\vaultbadger-windows-<version>-x64.exe, ...-arm64.exe, dist\SHA256SUMS
+    dist\vaultbadger-proxy-<version>-x64.exe, ...-arm64.exe (the browser relay; keep it in
       the same folder as the client: the client finds it by name)
-    dist\keepasszero-setup-<version>-x64.exe, ...-arm64.exe (client, relay and updater). They are
+    dist\vaultbadger-setup-<version>-x64.exe, ...-arm64.exe (client, relay and updater). They are
       made only when crates\update\src\keys.rs has a key: without one the installed app could
-      never update itself. The updater is in no other file.
+      never update itself. Publish their keepasszero-setup-* copies too for the older
+      clients. The updater is in no other kind of package.
     dist\LICENSE.md, dist\THIRD-PARTY-NOTICES.md (separate release files, also in SHA256SUMS;
       the same two files are inside every MSIX)
-    dist\store\KeePassZero-<version>-<arch>.msix (and .msixbundle with -Bundle)
+    dist\store\VaultBadger-<version>-<arch>.msix (and .msixbundle with -Bundle)
 
   The Store identity (Partner Center "Product identity") is never tracked. Pass it as
   parameters, environment variables (KPZ_MSIX_NAME, KPZ_MSIX_PUBLISHER,
@@ -58,7 +59,7 @@ $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
 $cargoToml -match '(?ms)\[workspace\.package\].*?^\s*version\s*=\s*"([^"]+)"' | Out-Null
 $fullVersion = $Matches[1]
 $msixVersion = "$version.0"   # the Store reserves the last part for itself: it must be 0
-Write-Host "KeePassZero $fullVersion (MSIX version $msixVersion)"
+Write-Host "VaultBadger $fullVersion (MSIX version $msixVersion)"
 
 # --- reproducible, path-free build flags (docs/WINDOWS.md) -------------------------------
 $sep = [char]0x1f
@@ -89,15 +90,15 @@ try {
                 throw "Rust target $t is missing for the pinned toolchain: run 'rustup target add $t'"
             }
             Write-Host "== cargo build ($a, $t)"
-            & cargo build --locked --release --target $t -p kpz-ffi --features windows-ui --bin keepasszero-windows
+            & cargo build --locked --release --target $t -p kpz-ffi --features windows-ui --bin vaultbadger-windows
             if ($LASTEXITCODE -ne 0) { throw "cargo build failed for $t" }
             # The relay the browser starts (D24): Browser support needs it beside the client.
-            & cargo build --locked --release --target $t -p kpz-browser --bin keepasszero-proxy
-            if ($LASTEXITCODE -ne 0) { throw "cargo build (keepasszero-proxy) failed for $t" }
+            & cargo build --locked --release --target $t -p kpz-browser --bin vaultbadger-proxy
+            if ($LASTEXITCODE -ne 0) { throw "cargo build (vaultbadger-proxy) failed for $t" }
             if (-not $SkipSetup) {
                 # Without features: neither the test channel nor the signing tool.
-                & cargo build --locked --release --target $t -p kpz-update --bin keepasszero-updater
-                if ($LASTEXITCODE -ne 0) { throw "cargo build (keepasszero-updater) failed for $t" }
+                & cargo build --locked --release --target $t -p kpz-update --bin vaultbadger-updater
+                if ($LASTEXITCODE -ne 0) { throw "cargo build (vaultbadger-updater) failed for $t" }
             }
         }
     }
@@ -105,9 +106,10 @@ try {
 
 # --- dist --------------------------------------------------------------------------------
 New-Item -ItemType Directory -Force $OutDir | Out-Null
-Get-ChildItem $OutDir -Filter 'keepasszero-windows-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
-Get-ChildItem $OutDir -Filter 'keepasszero-proxy-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter 'vaultbadger-windows-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter 'vaultbadger-proxy-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 Get-ChildItem $OutDir -Filter 'keepasszero-setup-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem $OutDir -Filter 'vaultbadger-setup-*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force
 $sums = @()
 $exes = @{}
 $proxies = @{}
@@ -115,8 +117,8 @@ $updaters = @{}
 foreach ($a in $Arch) {
     $builtDir = Join-Path $targetDir "$($targets[$a])\release"
     foreach ($item in @(
-        @{ Built = (Join-Path $builtDir 'keepasszero-windows.exe'); Name = "keepasszero-windows-$fullVersion-$a.exe"; Kind = 'exe' },
-        @{ Built = (Join-Path $builtDir 'keepasszero-proxy.exe'); Name = "keepasszero-proxy-$fullVersion-$a.exe"; Kind = 'proxy' })) {
+        @{ Built = (Join-Path $builtDir 'vaultbadger-windows.exe'); Name = "vaultbadger-windows-$fullVersion-$a.exe"; Kind = 'exe' },
+        @{ Built = (Join-Path $builtDir 'vaultbadger-proxy.exe'); Name = "vaultbadger-proxy-$fullVersion-$a.exe"; Kind = 'proxy' })) {
         if (-not (Test-Path $item.Built)) { throw "Missing build output: $($item.Built)" }
         $dest = Join-Path $OutDir $item.Name
         Copy-Item $item.Built $dest -Force
@@ -127,14 +129,18 @@ foreach ($a in $Arch) {
 }
 if (-not $SkipSetup) {
     foreach ($a in $Arch) {
-        $updater = Join-Path $targetDir "$($targets[$a])\release\keepasszero-updater.exe"
-        $name = "keepasszero-setup-$fullVersion-$a.exe"
+        $updater = Join-Path $targetDir "$($targets[$a])\release\vaultbadger-updater.exe"
+        $name = "vaultbadger-setup-$fullVersion-$a.exe"
         $dest = Join-Path $OutDir $name
         & (Join-Path $PSScriptRoot 'setup.ps1') -Version $fullVersion -Arch $a -App $exes[$a] -Proxy $proxies[$a] `
             -Updater $updater -OutFile $dest -MakeNsis $MakeNsis
         $updaters[$a] = $updater
         $hash = (Get-FileHash -Algorithm SHA256 $dest).Hash.ToLowerInvariant()
         $sums += "$hash  $name"
+        # Older updaters build this URL locally. Both names must serve the same signed bytes.
+        $aliasName = "keepasszero-setup-$fullVersion-$a.exe"
+        Copy-Item $dest (Join-Path $OutDir $aliasName) -Force
+        $sums += "$hash  $aliasName"
     }
 }
 # The licence and the third-party notices travel with every release: separate files beside
@@ -228,10 +234,10 @@ function Pick($param, $envName, $localKey, $default) {
     if ($local -and $local.$localKey) { return $local.$localKey }
     $default
 }
-$idName = Pick $IdentityName 'KPZ_MSIX_NAME' 'Name' 'Placeholder.KeePassZero'
+$idName = Pick $IdentityName 'KPZ_MSIX_NAME' 'Name' 'Placeholder.VaultBadger'
 $idPublisher = Pick $Publisher 'KPZ_MSIX_PUBLISHER' 'Publisher' 'CN=Placeholder'
 $idDisplay = Pick $PublisherDisplayName 'KPZ_MSIX_PUBLISHER_DISPLAY_NAME' 'PublisherDisplayName' 'Placeholder'
-if ($idName -eq 'Placeholder.KeePassZero') {
+if ($idName -eq 'Placeholder.VaultBadger') {
     Write-Warning 'No Store identity given: the MSIX carries placeholders and cannot be submitted.'
 }
 foreach ($v in @($idName, $idPublisher, $idDisplay)) {
@@ -241,21 +247,21 @@ foreach ($v in @($idName, $idPublisher, $idDisplay)) {
 $storeDir = Join-Path $OutDir 'store'
 New-Item -ItemType Directory -Force $storeDir | Out-Null
 Get-ChildItem "$storeDir\*" -Include *.msix, *.msixbundle -ErrorAction SilentlyContinue | Remove-Item -Force
-$template = Get-Content -Raw (Join-Path $root 'packaging\windows\AppxManifest.xml')
+$template = Get-Content -Raw -Encoding UTF8 (Join-Path $root 'packaging\windows\AppxManifest.xml')
 $msixFiles = @()
 foreach ($a in $Arch) {
     $stage = Join-Path $root "packaging\windows\build\$a"
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force (Join-Path $stage 'Assets') | Out-Null
-    Copy-Item $exes[$a] (Join-Path $stage 'KeePassZero.exe')
-    # The client looks for keepasszero-proxy.exe in its own folder.
-    Copy-Item $proxies[$a] (Join-Path $stage 'keepasszero-proxy.exe')
+    Copy-Item $exes[$a] (Join-Path $stage 'VaultBadger.exe')
+    # The client looks for vaultbadger-proxy.exe in its own folder.
+    Copy-Item $proxies[$a] (Join-Path $stage 'vaultbadger-proxy.exe')
     Copy-Item (Join-Path $root 'packaging\windows\Assets\*.png') (Join-Path $stage 'Assets')
     foreach ($n in $noticeFiles) { Copy-Item (Join-Path $root $n) (Join-Path $stage $n) }
     $manifest = $template.Replace('@IDENTITY_NAME@', $idName).Replace('@PUBLISHER@', $idPublisher).
         Replace('@PUBLISHER_DISPLAY_NAME@', $idDisplay).Replace('@VERSION@', $msixVersion).Replace('@ARCH@', $a)
     [IO.File]::WriteAllText((Join-Path $stage 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
-    $msix = Join-Path $storeDir "KeePassZero-$fullVersion-$a.msix"
+    $msix = Join-Path $storeDir "VaultBadger-$fullVersion-$a.msix"
     & $makeappx pack /d $stage /p $msix /o | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed for $a" }
     foreach ($f in (Get-ChildItem $stage -Recurse -File)) { Test-Private $f.FullName }
@@ -267,7 +273,7 @@ if ($Bundle -and $Arch.Count -gt 1) {
     if (Test-Path $bdir) { Remove-Item -Recurse -Force $bdir }
     New-Item -ItemType Directory -Force $bdir | Out-Null
     $msixFiles | ForEach-Object { Copy-Item $_ $bdir }
-    $bundlePath = Join-Path $storeDir "KeePassZero-$fullVersion.msixbundle"
+    $bundlePath = Join-Path $storeDir "VaultBadger-$fullVersion.msixbundle"
     & $makeappx bundle /d $bdir /p $bundlePath /bv $msixVersion /o | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'makeappx bundle failed' }
     Write-Host "bundle ok: $(Split-Path -Leaf $bundlePath)"

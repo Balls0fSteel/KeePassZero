@@ -190,7 +190,7 @@ public struct ImportView: View {
     static func message(_ problem: ImportModel.Problem) -> LocalizedStringResource {
         switch problem {
         case .notRecognized:
-            L("This file is not an export that KeePassZero knows. Export as CSV, Bitwarden JSON or 1Password 1PUX.")
+            L("This file is not an export that VaultBadger knows. Export as CSV, Bitwarden JSON or 1Password 1PUX.")
         case .encrypted: L("This export is encrypted. Export again without a password.")
         case .damaged: L("This file is damaged or incomplete.")
         case .tooLarge: L("This file is too large to import.")

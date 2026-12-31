@@ -96,7 +96,10 @@ fn sweep(folder: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name == LIST_FILE || name.starts_with("keepasszero-setup-") {
+        if name == LIST_FILE
+            || name.starts_with("vaultbadger-setup-")
+            || name.starts_with("keepasszero-setup-")
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -240,7 +243,16 @@ fn setup_arguments(place: Installed, app: u32) -> [String; 3] {
 /// The app beside this program, for when the setup program cannot take over from it.
 pub fn start_app() {
     if let Ok(me) = std::env::current_exe() {
-        let _ = Command::new(me.with_file_name("KeePassZero.exe"))
+        let app = if me
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|s| s.eq_ignore_ascii_case("keepasszero-updater.exe"))
+        {
+            "KeePassZero.exe"
+        } else {
+            "VaultBadger.exe"
+        };
+        let _ = Command::new(me.with_file_name(app))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -272,7 +284,7 @@ mod tests {
         getrandom::fill(&mut nonce).unwrap();
         let folder = std::env::temp_dir().join(format!("kpz-update-{:016x}", u64::from_be_bytes(nonce)));
         fs::create_dir(&folder).unwrap();
-        let setup = folder.join("keepasszero-setup-1.0.0-x64.exe");
+        let setup = folder.join("vaultbadger-setup-1.0.0-x64.exe");
         fs::write(&setup, b"abc").unwrap();
         fs::write(folder.join(LIST_FILE), b"x").unwrap();
         fs::write(folder.join("mine.txt"), b"x").unwrap();

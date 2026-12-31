@@ -51,9 +51,9 @@ and `kpz-update` (D46).
 | `kpz-core` | `crates/core` | The `Vault`: groups, entries, history, recycle bin, attachments, custom icons, tags, custom data; commands that edit it; merge (D11); search; field references and placeholders; password generator and strength estimate; TOTP; passkeys; URL matching for AutoFill and browsers. |
 | `kpz-store` | `crates/store` | Safe file I/O for non-Apple callers and the CLI: verified atomic save, backups, change detection (D11). Apple frontends use the platform layer instead. |
 | `kpz-hwkey` | `crates/hwkey` | Challenge-response protocol for hardware keys: `ChallengeResponse` transport trait (the platform implements it), the one place the response enters the composite key, unlock and save flows, and `SoftwareKey`, a fake device for tests and the CLI (`--hwkey-fake`, test only). The FFI exposes it as the `HardwareKey` callback interface (`crates/ffi/src/hwkey.rs`); the Mac transport (D15) is still to come. |
-| `kpz-browser` | `crates/browser` | KeePassXC-Browser native-messaging protocol (D16) as a pure state machine: framing (4-byte length + JSON, 1 MiB limit), NaCl-box envelope with nonce checks, `Session::handle` for change-public-keys, get-databasehash, associate, test-associate, get-logins, set-login, generate-password, get-totp, passkeys-get (D50), passkeys-register (D51), lock-database, and the `BrowserApp` trait (pairing, per-site consent, search, save, passkey assertions and registration, lock) the app implements. No network. Also `relay` (Unix only: copies frames between stdio and a Unix socket, size-bounded) and the `keepasszero-proxy` binary on top of it (socket path from `--socket`, `KEEPASSZERO_BROWSER_SOCKET`, or computed from the app-group identifier fixed at build time (`KPZ_BROWSER_GROUP`) by `socket.rs`, which the app uses too through the FFI; exit codes in the source header). The `BrowserApp` implementation over a vault lives in `kpz-ffi` (`browser.rs` with `BrowserConnection` and the `BrowserHost` callback interface for local approval and account choice, plus the single-use `BrowserPasskeySave` in `browser/registration.rs` for verified writes); database custom data for pairings is `kpz-core`'s `Vault::database_custom_data` and `set_database_custom_data`. See `docs/work/m8-browser.md`. |
+| `kpz-browser` | `crates/browser` | KeePassXC-Browser native-messaging protocol (D16) as a pure state machine: framing (4-byte length + JSON, 1 MiB limit), NaCl-box envelope with nonce checks, `Session::handle` for change-public-keys, get-databasehash, associate, test-associate, get-logins, set-login, generate-password, get-totp, passkeys-get (D50), passkeys-register (D51), lock-database, and the `BrowserApp` trait (pairing, per-site consent, search, save, passkey assertions and registration, lock) the app implements. No network. Also `relay` (Unix only: copies frames between stdio and a Unix socket, size-bounded) and the `vaultbadger-proxy` binary on top of it (socket path from `--socket`, `VAULTBADGER_BROWSER_SOCKET`, or computed from the app-group identifier fixed at build time (`KPZ_BROWSER_GROUP`) by `socket.rs`, which the app uses too through the FFI; exit codes in the source header). The `BrowserApp` implementation over a vault lives in `kpz-ffi` (`browser.rs` with `BrowserConnection` and the `BrowserHost` callback interface for local approval and account choice, plus the single-use `BrowserPasskeySave` in `browser/registration.rs` for verified writes); database custom data for pairings is `kpz-core`'s `Vault::database_custom_data` and `set_database_custom_data`. See `docs/work/m8-browser.md`. |
 | `kpz-ffi` | `crates/ffi` | UniFFI surface over the crates above (D7), plus the bin that generates the Swift bindings. |
-| `kpz-update` | `crates/update` | Updates of the installed Windows app (D46): the signed list, the `keepasszero-updater` program, which is the only one that opens a connection, and the owner's signing tool `kpz-release`. Nothing else links it. See [WINDOWS.md](WINDOWS.md#updates). |
+| `kpz-update` | `crates/update` | Updates of the installed Windows app (D46): the signed list, the `vaultbadger-updater` program, which is the only one that opens a connection, and the owner's signing tool `kpz-release`. Nothing else links it. See [WINDOWS.md](WINDOWS.md#updates). |
 | `kpz-cli` | `crates/cli` | The `kpz` dispatcher and optional Linux `tui` feature, packaged together as [kpz-static](LINUX-TERMINAL.md). |
 | `kpz-linux` | `crates/linux` | The `session` feature shares reading and saving between terminal and desktop. Only `linux-ui` adds GTK. |
 | fuzz targets | `fuzz/` | `cargo-fuzz` targets for every parser that reads untrusted bytes. |
@@ -125,7 +125,7 @@ and a few conveniences (`Credentials.password`, `revealString`, calls that take 
 
 ```
 apple/
-  KeePassZero.xcodeproj      thin, hand-written: one app target, synchronized folder
+  VaultBadger.xcodeproj      thin, hand-written: one app target, synchronized folder
                              App-macOS/, local packages, shared scheme
   Config/
     Base.xcconfig            tracked, no identifiers; ad-hoc signing by default
@@ -168,9 +168,9 @@ Minimum systems: macOS 26, iOS 26 (D9).
 
 | Process | Sandbox | Role |
 |---|---|---|
-| KeePassZero.app | App Sandbox | The app. Holds unlocked vaults. Listens on the app-group socket when browser support is on. |
+| VaultBadger.app | App Sandbox | The app. Holds unlocked vaults. Listens on the app-group socket when browser support is on. |
 | AutoFill extension | Extension sandbox, tight memory limit | Started by the system to fill passwords, one-time codes and passkeys. Opens the database itself, read-mostly; it writes only for new passkeys and saved logins. Does not depend on the app running. |
-| `keepasszero-proxy` | Started by the browser | Relays native-messaging frames between the browser's stdin/stdout and the app's socket. Holds no secrets and understands nothing it relays. |
+| `vaultbadger-proxy` | Started by the browser | Relays native-messaging frames between the browser's stdin/stdout and the app's socket. Holds no secrets and understands nothing it relays. |
 
 The app and the extension may have the same file open. Both use the same safe-save path and
 merge on external change, so neither overwrites the other (D11).

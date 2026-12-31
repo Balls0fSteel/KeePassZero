@@ -1,5 +1,5 @@
 //! Updates as the app sees them (D46). The app opens no connection and never links the code that
-//! does: an installation has `keepasszero-updater.exe` beside it, which the app starts for a check
+//! does: an installation has `vaultbadger-updater.exe` beside it, which the app starts for a check
 //! or a download and whose words it reads. What the window asks and shows is in `ui.rs`.
 //!
 //! The portable download and the Store package have no updater, so they never look for updates.
@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where a version can be had by hand.
 pub const DOWNLOADS: &str = "https://balls0fsteel.github.io/KeePassZero/download.html";
-const UPDATER: &str = "keepasszero-updater.exe";
 /// The time between two checks, and before the next one when there was no connection.
 const DAY: u64 = 24 * 60 * 60;
 const AGAIN: u64 = 60 * 60;
@@ -46,7 +45,8 @@ pub fn way() -> Way {
 }
 
 fn updater() -> Option<PathBuf> {
-    Some(std::env::current_exe().ok()?.with_file_name(UPDATER))
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.with_file_name(edition::installed_helpers(&exe).1))
 }
 
 /// A line of the updater.
@@ -90,8 +90,8 @@ fn read(line: &str) -> Option<Said> {
 /// What stopped the updater, for the words of `Problem` in `crates/update/src/windows/mod.rs`.
 fn failure(word: &str) -> Said {
     let text = match word {
-        "offline" => "The KeePassZero website could not be reached. Check the connection and try again.",
-        "server" => "The KeePassZero website did not answer as expected. Try again later.",
+        "offline" => "The VaultBadger website could not be reached. Check the connection and try again.",
+        "server" => "The VaultBadger website did not answer as expected. Try again later.",
         "list" => {
             "The list of versions on the website is not signed as it must be, so it was not used. Try again later."
         }
@@ -114,7 +114,7 @@ pub struct Job {
 }
 
 impl Job {
-    /// Start `keepasszero-updater <command>` and read what it says on a thread.
+    /// Start `vaultbadger-updater <command>` and read what it says on a thread.
     pub fn start(command: &'static str) -> Self {
         let (tx, lines) = mpsc::channel();
         let child = Arc::new(Mutex::new(None));
@@ -280,12 +280,12 @@ fn within(file: &Path, folder: &Path) -> bool {
     lower(file).starts_with(lower(folder))
 }
 
-/// Another KeePassZero that runs from the same file: the setup could not replace it.
+/// Another VaultBadger that runs from the same file: the setup could not replace it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Others {
     No,
     Yes,
-    /// Another user of this PC runs a KeePassZero. Windows does not say from which file.
+    /// Another user of this PC runs a VaultBadger. Windows does not say from which file.
     Maybe,
 }
 
@@ -372,15 +372,15 @@ pub fn outcome() -> Option<String> {
     let version = settings::current().update_installing?;
     let _ = settings::update(|s| s.update_installing = None);
     Some(if version == VERSION {
-        format!("KeePassZero was updated to {version}.")
+        format!("VaultBadger was updated to {version}.")
     } else if shared() {
         format!(
-            "The update to {version} was not installed. It needs an administrator, and KeePassZero \
+            "The update to {version} was not installed. It needs an administrator, and VaultBadger \
              closed for every user of this PC. Choose Menu > Check for updates to try again."
         )
     } else {
         format!(
-            "The update to {version} was not installed. Close every KeePassZero window, then choose \
+            "The update to {version} was not installed. Close every VaultBadger window, then choose \
              Menu > Check for updates to try again."
         )
     })
@@ -456,15 +456,15 @@ pub mod tests {
         assert_eq!(other(None, false), Others::No);
         let mine = Path::new(r"D:\Home\a\AppData\Local");
         assert!(within(
-            Path::new(r"d:\home\A\AppData\Local\Programs\KeePassZero\KeePassZero.exe"),
+            Path::new(r"d:\home\A\AppData\Local\Programs\VaultBadger\VaultBadger.exe"),
             mine
         ));
         assert!(!within(
-            Path::new(r"C:\Program Files\KeePassZero\KeePassZero.exe"),
+            Path::new(r"C:\Program Files\VaultBadger\VaultBadger.exe"),
             mine
         ));
         assert!(!within(
-            Path::new(r"D:\Home\a\AppData\Locally\KeePassZero.exe"),
+            Path::new(r"D:\Home\a\AppData\Locally\VaultBadger.exe"),
             mine
         ));
     }

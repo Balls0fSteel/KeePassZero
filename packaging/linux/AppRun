@@ -2,19 +2,19 @@
 # Start the program of the AppImage. Say in plain words when this system's GTK cannot run it:
 # the program itself would end with a loader error, which nobody sees from a file manager.
 here=$(dirname "$(readlink -f "$0")")
-program="$here/usr/bin/keepasszero"
+program="$here/usr/bin/vaultbadger"
 
 libraries=$(ldd "$program" 2>/dev/null)
 gtk=$(printf '%s\n' "$libraries" | sed -n 's/.*libgtk-4\.so\.1 => \(\/[^ ]*\).*/\1/p')
 # A function that GTK has from 4.10 on.
 if printf '%s\n' "$libraries" | grep -q 'libgtk-4\.so\.1 => not found' ||
     { [ -n "$gtk" ] && ! grep -q gtk_file_dialog_set_initial_name "$gtk"; }; then
-    text="KeePassZero needs GTK 4.10 or later, which this system does not have."
+    text="VaultBadger needs GTK 4.10 or later, which this system does not have."
     echo "$text" >&2
     if [ ! -t 2 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
         zenity --error --no-markup --text="$text" 2>/dev/null ||
             kdialog --error "$text" 2>/dev/null ||
-            notify-send KeePassZero "$text" 2>/dev/null
+            notify-send VaultBadger "$text" 2>/dev/null
     fi
     exit 1
 fi

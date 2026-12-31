@@ -1,4 +1,4 @@
-// The record identifier KeePassZero gives each credential identity it hands to the
+// The record identifier VaultBadger gives each credential identity it hands to the
 // system's identity store (M6): which database and which entry, so the AutoFill extension
 // can find the entry again when the system offers that identity. Holds two ids only: no
 // title, user name, URL or path.

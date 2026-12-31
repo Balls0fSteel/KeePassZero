@@ -1,6 +1,6 @@
 [package]
 name = "kpz-browser"
-description = "KeePassZero browser support: the KeePassXC-Browser native-messaging protocol as a state machine"
+description = "VaultBadger browser support: the KeePassXC-Browser native-messaging protocol as a state machine"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -40,5 +40,5 @@ panic = "warn"
 indexing_slicing = "warn"
 
 [[bin]]
-name = "keepasszero-proxy"
-path = "src/bin/keepasszero-proxy.rs"
+name = "vaultbadger-proxy"
+path = "src/bin/vaultbadger-proxy.rs"

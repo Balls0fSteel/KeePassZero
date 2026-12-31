@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn install_registration_and_remove() {
         let (root, dir) = scratch("a");
-        let proxy = Path::new(r"C:\x\keepasszero-proxy.exe");
+        let proxy = Path::new(r"C:\x\vaultbadger-proxy.exe");
         for b in Browser::ALL {
             assert_eq!(registration(&root, b, &dir).unwrap(), Registration::None);
             install(&root, b, proxy, &dir).unwrap();
@@ -229,7 +229,7 @@ mod tests {
     #[test]
     fn another_registration_is_reported_replaced_by_install_and_kept_by_remove() {
         let (root, dir) = scratch("b");
-        let proxy = Path::new(r"C:\x\keepasszero-proxy.exe");
+        let proxy = Path::new(r"C:\x\vaultbadger-proxy.exe");
         let theirs = r"C:\Program Files\Other\other.json";
         set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
         assert_eq!(

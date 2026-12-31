@@ -1,4 +1,4 @@
-# KeePassZero in a Linux terminal
+# VaultBadger in a Linux terminal
 
 The local preview combines the existing CLI and a keyboard editor in **one
 static executable per architecture**. No GTK, AppImage launcher, display server,

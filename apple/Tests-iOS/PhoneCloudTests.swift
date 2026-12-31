@@ -3,7 +3,7 @@ import KPZUI
 import SwiftUI
 import XCTest
 @testable import KPZCloud
-@testable import KeePassZero
+@testable import VaultBadger
 
 /// The cloud screens and models over the simulated services of the KPZCloud tests.
 @MainActor

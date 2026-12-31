@@ -1,6 +1,6 @@
 # Support purchase (D26)
 
-Goal: KeePassZero stays free and nothing is locked; on Apple platforms an optional in-app
+Goal: VaultBadger stays free and nothing is locked; on Apple platforms an optional in-app
 purchase only helps development (tips, and/or a support subscription). Mac now, iPhone/iPad
 later with the same code.
 
@@ -8,7 +8,7 @@ later with the same code.
 - `KPZPlatform/SupportStore.swift`: `SupportStore` protocol, `StoreKitSupportStore` (StoreKit 2),
   `SupportConfiguration` (reads `KPZSupportProducts` from Info.plist).
 - `KPZUI/Models/SupportModel.swift`, `Views/SupportView.swift`; a "Support" tab in `SettingsView`
-  (shown only when product IDs exist). App wiring: `KeePassZeroApp.swift` (AppDelegate).
+  (shown only when product IDs exist). App wiring: `VaultBadgerApp.swift` (AppDelegate).
 - Build setting `KPZ_SUPPORT_PRODUCTS` (space-separated IDs): empty in `Base.xcconfig`, example in
   `Local.xcconfig.example`, passed through `Config/MacInfo.plist`.
 - `apple/Config/Support.storekit` (fake IDs: two consumable tips, one monthly subscription), referenced

@@ -1,12 +1,26 @@
-name: Website checks
+name: Website and listing checks
 
 # Production Pages serves the reviewed, independent gh-pages branch.
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths:
+      - "site/**"
+      - "packaging/**"
+      - "apple/Config/Phone*Info.plist"
+      - "android/fill/src/main/res/values/fill_strings.xml"
+      - "android/app/src/*/res/values/strings.xml"
+      - "tools/check-brand.py"
+      - ".github/workflows/pages.yml"
   pull_request:
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths:
+      - "site/**"
+      - "packaging/**"
+      - "apple/Config/Phone*Info.plist"
+      - "android/fill/src/main/res/values/fill_strings.xml"
+      - "android/app/src/*/res/values/strings.xml"
+      - "tools/check-brand.py"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -20,5 +34,6 @@ jobs:
       - name: Test release links and render the public files
         run: |
           python3 -m venv --without-pip "$HOME/.venv-linux"
+          nice -n 19 "$HOME/.venv-linux/bin/python" tools/check-brand.py
           nice -n 19 "$HOME/.venv-linux/bin/python" -m unittest discover -s site -v
           nice -n 19 "$HOME/.venv-linux/bin/python" site/build.py --offline --out _site

@@ -13,7 +13,7 @@ const WRITE_FAILED: &str =
 const FULL_PATH: &str = "Use Choose… or type a full path that starts with a slash.";
 const INTERRUPTED: &str = "Interrupted. Try again.";
 pub(super) const BUSY: &str = "Wait for the other save to finish.";
-const LOSS: &str = "Nobody, including KeePassZero, can open the database if the password or the key file is lost. Keep a copy of the key file apart from the database.";
+const LOSS: &str = "Nobody, including VaultBadger, can open the database if the password or the key file is lost. Keep a copy of the key file apart from the database.";
 
 /// A dialog with Cancel and the main button at the top, a form that scrolls and a line for
 /// errors.

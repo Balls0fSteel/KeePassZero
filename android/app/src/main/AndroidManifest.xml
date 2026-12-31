@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <!-- INTERNET comes with the cloud module only (D35). -->
     <application
-        android:name=".KeePassZeroApp"
+        android:name=".VaultBadgerApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
         android:enableOnBackInvokedCallback="true"
@@ -13,10 +13,10 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.KeePassZero"
+        android:theme="@style/Theme.VaultBadger"
         tools:targetApi="36">
         <activity
-            android:name=".MainActivity"
+            android:name="app.keepasszero.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">

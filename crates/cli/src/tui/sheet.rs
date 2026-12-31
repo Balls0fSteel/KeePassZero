@@ -62,7 +62,7 @@ const YES_NO: &[&str] = &["Yes", "No"];
 const KEY_FILE: &[&str] = &["No key file", "Use an existing file", "Make a new file"];
 const EXISTS: &str = "That file already exists. Choose a new name.";
 const LOST_KEY: &str =
-    "Nobody, including KeePassZero, can open the database if the password or the key file is lost.";
+    "Nobody, including VaultBadger, can open the database if the password or the key file is lost.";
 
 const NO_PASSWORD: [&str; 2] = [
     "Use no password?",

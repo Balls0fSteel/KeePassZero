@@ -1,6 +1,6 @@
 // What the menu commands act on: the frontmost tab's session, its selected entry and its
 // search field (UX.md, Keyboard). Each database window publishes these with
-// `focusedSceneValue`; `KeePassZeroCommands` reads them with `@FocusedValue`.
+// `focusedSceneValue`; `VaultBadgerCommands` reads them with `@FocusedValue`.
 
 import SwiftUI
 

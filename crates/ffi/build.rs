@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 fn main() {
-    println!("cargo:rerun-if-changed=windows/keepasszero.manifest");
-    println!("cargo:rerun-if-changed=../../packaging/windows/KeePassZero.ico");
+    println!("cargo:rerun-if-changed=windows/vaultbadger.manifest");
+    println!("cargo:rerun-if-changed=../../packaging/windows/VaultBadger.ico");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var_os("CARGO_FEATURE_WINDOWS_UI").is_none()
         || std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
@@ -12,17 +12,17 @@ fn main() {
         return;
     }
     let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
-    let manifest = Path::new(&dir).join("windows").join("keepasszero.manifest");
-    println!("cargo:rustc-link-arg-bin=keepasszero-windows=/MANIFEST:EMBED");
-    println!("cargo:rustc-link-arg-bin=keepasszero-windows=/MANIFESTUAC:NO");
+    let manifest = Path::new(&dir).join("windows").join("vaultbadger.manifest");
+    println!("cargo:rustc-link-arg-bin=vaultbadger-windows=/MANIFEST:EMBED");
+    println!("cargo:rustc-link-arg-bin=vaultbadger-windows=/MANIFESTUAC:NO");
     println!(
-        "cargo:rustc-link-arg-bin=keepasszero-windows=/MANIFESTINPUT:{}",
+        "cargo:rustc-link-arg-bin=vaultbadger-windows=/MANIFESTINPUT:{}",
         manifest.display()
     );
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-env-changed=WindowsSdkDir");
     if let Some(res) = version_resource() {
-        println!("cargo:rustc-link-arg-bin=keepasszero-windows={}", res.display());
+        println!("cargo:rustc-link-arg-bin=vaultbadger-windows={}", res.display());
     } else if cfg!(windows) {
         println!(
             "cargo:error=Cannot embed the application icon and version. Check the Windows SDK and rc.exe output."
@@ -45,7 +45,7 @@ fn version_resource() -> Option<PathBuf> {
         parts.next().unwrap_or(0),
     );
     let icon = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR")?)
-        .join("../../packaging/windows/KeePassZero.ico")
+        .join("../../packaging/windows/VaultBadger.ico")
         .to_string_lossy()
         .replace('\\', "/");
     // The icon with the lowest number is the one Explorer shows.
@@ -55,10 +55,10 @@ fn version_resource() -> Option<PathBuf> {
          1 VERSIONINFO\n FILEVERSION {a},{b},{c},0\n PRODUCTVERSION {a},{b},{c},0\n\
          FILEOS VOS_NT_WINDOWS32\n FILETYPE VFT_APP\n\
          BEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n BLOCK \"040904B0\"\n BEGIN\n\
-         VALUE \"ProductName\", \"KeePassZero\\0\"\n\
-         VALUE \"FileDescription\", \"KeePassZero password manager\\0\"\n\
-         VALUE \"InternalName\", \"keepasszero-windows\\0\"\n\
-         VALUE \"OriginalFilename\", \"keepasszero-windows.exe\\0\"\n\
+         VALUE \"ProductName\", \"VaultBadger\\0\"\n\
+         VALUE \"FileDescription\", \"VaultBadger password manager\\0\"\n\
+         VALUE \"InternalName\", \"vaultbadger-windows\\0\"\n\
+         VALUE \"OriginalFilename\", \"vaultbadger-windows.exe\\0\"\n\
          VALUE \"FileVersion\", \"{version}\\0\"\n\
          VALUE \"ProductVersion\", \"{version}\\0\"\n\
          VALUE \"LegalCopyright\", \"PolyForm Noncommercial 1.0.0\\0\"\n\

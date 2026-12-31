@@ -94,7 +94,7 @@ final class LaunchTests: XCTestCase {
         let apps = URL(filePath: NSHomeDirectory()).deletingLastPathComponent()
         return ((try? files.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)) ?? []).reduce(0) { sum, app in
             let all = files.enumerator(at: app.appending(path: "tmp"), includingPropertiesForKeys: nil)
-            return sum + (all?.filter { ($0 as? URL)?.lastPathComponent.hasPrefix("KeePassZero Key") == true }.count ?? 0)
+            return sum + (all?.filter { ($0 as? URL)?.lastPathComponent.hasPrefix("VaultBadger Key") == true }.count ?? 0)
         }
     }
 
@@ -150,8 +150,9 @@ final class LaunchTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 10))
-        let open = app.buttons["Open from Cloud Storage"]
-        try XCTSkipUnless(open.exists, "This build names no cloud service")
+        // The row's accessibility label includes the configured service names.
+        let open = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Open from Cloud Storage'")).firstMatch
+        try XCTSkipUnless(open.waitForExistence(timeout: 3), "This build names no cloud service")
         open.tap()
         let signIn = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sign In to'")).firstMatch
         XCTAssertTrue(signIn.waitForExistence(timeout: 5))

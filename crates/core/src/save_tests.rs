@@ -60,7 +60,7 @@ fn meta_header_hash_removed_and_generator_named() {
     m.generator = Some("Other App".to_owned());
     let back = reopen(&v);
     assert!(back.meta().header_hash.is_none());
-    assert_eq!(back.meta().generator.as_deref(), Some("KeePassZero"));
+    assert_eq!(back.meta().generator.as_deref(), Some("VaultBadger"));
     // The vault itself is not changed by the conversion.
     assert!(v.meta().header_hash.is_some());
     assert!(v.meta().generator.as_deref() == Some("Other App"));

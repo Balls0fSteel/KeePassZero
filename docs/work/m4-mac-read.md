@@ -35,7 +35,7 @@ worktrees, one writer per file).
   (Xcode > Settings > Accounts, pick the team in Local.xcconfig, build, check).
 - **Defaults:** lock on sleep, screen lock, user switch and quit: on; idle lock 10
   minutes; clipboard cleared after 30 s; quick unlock off until turned on per database.
-- **Project file:** hand-written `apple/KeePassZero.xcodeproj` using file-system
+- **Project file:** hand-written `apple/VaultBadger.xcodeproj` using file-system
   synchronized groups (no file lists), so it stays small; no XcodeGen/Tuist (not
   installed, D17). Almost all code in packages `KPZPlatform`, `KPZUI` (ARCHITECTURE.md).
 
@@ -104,11 +104,11 @@ and `gen_k41_chacha20_argon2id_pw_otp_refs.kdbx` (password `fixturepass`, one-ti
 **Build and start the app** (Terminal, in the repository folder):
 
 1. `tools/build-xcframework.sh --mac-only` (about a minute).
-2. `xcodebuild -project apple/KeePassZero.xcodeproj -scheme KeePassZero -configuration
+2. `xcodebuild -project apple/VaultBadger.xcodeproj -scheme VaultBadger -configuration
    Debug -derivedDataPath build/m4 build`
-3. `open build/m4/Build/Products/Debug/KeePassZero.app`
+3. `open build/m4/Build/Products/Debug/VaultBadger.app`
 
-Or open `apple/KeePassZero.xcodeproj` in Xcode and press Command-R.
+Or open `apple/VaultBadger.xcodeproj` in Xcode and press Command-R.
 
 **Signing, only needed for Touch ID.** Apple lets an app use the Secure Enclave (the chip
 behind Touch ID) only when the app is signed by a developer team. The build above is
@@ -132,7 +132,7 @@ Done 2026-12-18 for the owner: a team-signed development build (wildcard team pr
 keychain access group present, starts) in the ignored `build/m4-signed/` folder (deleted 2026-12-22). Notes:
 the signing certificate must sit in an unlocked keychain the build can see (a locked
 build keychain makes `codesign` prompt); `KPZ_ENTITLEMENTS` in `Local.xcconfig` switches
-to `KeePassZero-Signed.entitlements`; without an Xcode account sign-in, `xcodebuild`
+to `VaultBadger-Signed.entitlements`; without an Xcode account sign-in, `xcodebuild`
 needs `-allowProvisioningUpdates` with an App Store Connect API key.
 
 **Checks** (write the date, macOS version and result next to each):

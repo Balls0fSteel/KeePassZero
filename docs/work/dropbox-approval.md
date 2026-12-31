@@ -21,7 +21,7 @@ not documented, so it may ask more.
 | Field | Value |
 |---|---|
 | Icons | [64 × 64](../../packaging/dropbox/icon-64.png) and [256 × 256](../../packaging/dropbox/icon-256.png) |
-| App name | KeePassZero |
+| App name | VaultBadger |
 | Publisher | Duke Corp 1996 (the author named in `Cargo.toml`) |
 | Website | <https://balls0fsteel.github.io/KeePassZero/> |
 | Privacy policy | <https://balls0fsteel.github.io/KeePassZero/privacy.html> |
@@ -32,7 +32,7 @@ Description:
 
 ## How the app uses the API
 
-> KeePassZero is a free password manager for Android. It opens and saves databases in the KeePass format (.kdbx), which are
+> VaultBadger is a free password manager for Android. It opens and saves databases in the KeePass format (.kdbx), which are
 > encrypted files that belong to the user. People keep such a file in their Dropbox to use it on several devices.
 >
 > What the user does: they tap "Sign in to Dropbox" in the app and sign in on Dropbox's own page in their browser (OAuth 2

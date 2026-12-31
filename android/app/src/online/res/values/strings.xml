@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">KeePassZero</string>
-    <string name="no_network">KeePassZero uses the internet only for the cloud services you sign in to. For other files your cloud app does that.</string>
-    <string name="welcome_text">Open a KeePass database (.kdbx) from this phone or your cloud, or start a new one. KeePassZero needs no account of its own.</string>
+    <string name="app_name" translatable="false">VaultBadger</string>
+    <string name="no_network">VaultBadger uses the internet only for the cloud services you sign in to. For other files your cloud app does that.</string>
+    <string name="welcome_text">Open a KeePass database (.kdbx) from this phone or your cloud, or start a new one. VaultBadger needs no account of its own.</string>
 </resources>

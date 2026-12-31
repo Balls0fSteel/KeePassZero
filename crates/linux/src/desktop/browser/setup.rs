@@ -14,7 +14,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-const PROXY: &str = "keepasszero-proxy";
+const PROXY: &str = "vaultbadger-proxy";
 
 #[derive(Clone)]
 pub struct Places {
@@ -34,7 +34,8 @@ impl Places {
                 .ok()
                 .and_then(|p| Some(p.parent()?.join(PROXY)))
                 .unwrap_or_default(),
-            proxy: glib::user_data_dir().join("keepasszero").join(PROXY),
+            // Installed manifests and their saved predecessors refer to this private path.
+            proxy: glib::user_data_dir().join("keepasszero/keepasszero-proxy"),
             config: glib::user_config_dir(),
             home: glib::home_dir(),
             socket: kpz_browser::socket::runtime_socket_path().ok(),
@@ -175,7 +176,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("kpz-manifests-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         let p = Places {
-            shipped: home.join("app/keepasszero-proxy"),
+            shipped: home.join("app/vaultbadger-proxy"),
             proxy: home.join("data/keepasszero/keepasszero-proxy"),
             config: home.join(".config"),
             home: home.clone(),

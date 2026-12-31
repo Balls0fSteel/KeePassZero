@@ -551,7 +551,7 @@ extension View {
             Button(L("Save in the Newer Format"), action: go)
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("This database is in an older format. KeePassZero saves KDBX 4.1, which very old apps cannot open. The previous version is backed up."))
+            Text(L("This database is in an older format. VaultBadger saves KDBX 4.1, which very old apps cannot open. The previous version is backed up."))
         }
     }
 }

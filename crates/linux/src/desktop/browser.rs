@@ -1,5 +1,5 @@
 //! Browser integration (D16): the KeePassXC-Browser extension fills, saves and gets codes
-//! through `keepasszero-proxy` and the socket in `server`. Off until the user turns it on.
+//! through `vaultbadger-proxy` and the socket in `server`. Off until the user turns it on.
 //!
 //! - **Who answers.** One process listens, also while all its databases are locked (D47): the
 //!   browser hears "Database not opened" then, and a click on the extension brings the window
@@ -34,10 +34,10 @@ const SETTLE: Duration = Duration::from_secs(1);
 const SETTLE_LIMIT: Duration = Duration::from_secs(10);
 
 const NO_PROXY: &str =
-    "Browser integration needs keepasszero-proxy in the same folder as this program, and it is not there.";
+    "Browser integration needs vaultbadger-proxy in the same folder as this program, and it is not there.";
 const NOT_WRITTEN: &str = "Could not write the files that browsers read. Check your home folder.";
 const NOT_REMOVED: &str = "Some files could not be removed. Browsers can no longer connect.";
-const REMOTE: &str = "Browsers installed as Flatpak or Snap run in a sandbox and cannot reach KeePassZero. Use a browser package of your distribution.";
+const REMOTE: &str = "Browsers installed as Flatpak or Snap run in a sandbox and cannot reach VaultBadger. Use a browser package of your distribution.";
 
 /// Something a button of the window does; returns what went wrong.
 type Step = Box<dyn Fn(&Rc<Desktop>) -> &'static str>;
@@ -585,7 +585,7 @@ impl Desktop {
                 Registration::None => ("Not set up", Some("Set Up")),
                 Registration::Other(_) => (
                     "Uses another program, probably KeePassXC",
-                    Some("Use KeePassZero…"),
+                    Some("Use VaultBadger…"),
                 ),
             };
             let button = button.filter(|_| on).map(|name| {
@@ -603,9 +603,9 @@ impl Desktop {
                     }
                     let set_up = set_up.clone();
                     ui.ask(
-                        &format!("Use KeePassZero in {title}?"),
+                        &format!("Use VaultBadger in {title}?"),
                         "Another program, most likely KeePassXC, is set up for this browser. It stops working there until you turn browser integration off here.",
-                        "Use KeePassZero",
+                        "Use VaultBadger",
                         move |_| set_up(),
                     );
                 });
@@ -616,7 +616,7 @@ impl Desktop {
         let text = "Install the KeePassXC-Browser extension in your browser, restart the browser, and choose Connect in the extension.";
         content.append(&wrapped(text, "dim-label"));
         content.append(&wrapped(
-            "In the extension’s General settings, select “Enable passkeys”. On the website, choose to create a passkey or sign in with one. In KeePassZero, you can save a passkey with a login for that site or in a new entry. No phone needed.",
+            "In the extension’s General settings, select “Enable passkeys”. On the website, choose to create a passkey or sign in with one. In VaultBadger, you can save a passkey with a login for that site or in a new entry. No phone needed.",
             "dim-label",
         ));
         content.append(&wrapped(REMOTE, "dim-label"));
@@ -662,10 +662,10 @@ impl Desktop {
                 "On. Browsers reach the unlocked database you used last, and you are asked before a login is handed over."
             }
             (_, Some(Refused::InUse)) => {
-                "On. Another KeePassZero process answers the browsers now. This one takes over when that one locks or quits."
+                "On. Another VaultBadger process answers the browsers now. This one takes over when that one locks or quits."
             }
             (_, Some(Refused::Failed)) => {
-                "On, but KeePassZero cannot listen for browsers in this session's runtime folder."
+                "On, but VaultBadger cannot listen for browsers in this session's runtime folder."
             }
             _ if self.library.borrow().as_ref().is_some_and(|l| l.recovery) => {
                 "On. Browsers cannot use a recovery copy."

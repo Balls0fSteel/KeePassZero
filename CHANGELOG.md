@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_145723_1798725443 VaultBadger
+
+- Renamed KeePassZero across all five platforms, packages, guides and site.
+  The [store listings](packaging/STORES.md) use **VaultBadger – KeePass & KDBX**.
+  The badger icon and transparent mascot share one vector drawing.
+- Kept the identities, saved data, browser integrations and update URLs used
+  by installed copies. Windows packaging builds both setup filenames. The site
+  prefers the new filenames and still links to older releases.
+- [Builds, test results and upgrade checks](docs/work/done/vaultbadger.md)
+  cover the native apps, extensions and website. The rename is local.
+  Beta 6, TestFlight and the signed update list remain unchanged.
+
 ## 2026-12-31_093453_1798706093 1.0 Beta 6 published
 
 - The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6)

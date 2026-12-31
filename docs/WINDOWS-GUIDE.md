@@ -1,6 +1,6 @@
-# KeePassZero for Windows • user guide
+# VaultBadger for Windows • user guide
 
-KeePassZero opens, edits and saves KeePass databases (KDBX). It has no account and does not
+VaultBadger opens, edits and saves KeePass databases (KDBX). It has no account and does not
 connect to the internet, except to look for updates if you allow that. Until you have checked your own routine, practise on a copy
 of a database and keep an independent backup of the real one. Developers: see
 [WINDOWS.md](WINDOWS.md).
@@ -12,8 +12,8 @@ The Microsoft Store column describes the planned edition for the stable release.
 
 | | Setup program (GitHub) | Portable (GitHub) | Microsoft Store |
 |---|---|---|---|
-| Get it | `keepasszero-setup-<version>-<arch>.exe` | One `.exe` per kind of PC | The Store app |
-| Browser support | Yes | Yes (needs `keepasszero-proxy-<version>-<arch>.exe` in the same folder) | No: the setting is greyed out and says so |
+| Get it | `vaultbadger-setup-<version>-<arch>.exe` | One `.exe` per kind of PC | The Store app |
+| Browser support | Yes | Yes (needs `vaultbadger-proxy-<version>-<arch>.exe` in the same folder) | No: the setting is greyed out and says so |
 | Updates | [Offered by the app](#updates) | You download a new file; the app never checks | Through the Store |
 | First start | SmartScreen warns about the setup, because it is not code-signed | SmartScreen warns, for the same reason | No warning |
 | Settings, backups, Windows Hello | Kept for your Windows user | The same ones as the setup program's copy | Kept inside the app's package and **removed if you uninstall it** |
@@ -21,7 +21,7 @@ The Microsoft Store column describes the planned edition for the stable release.
 
 Take the x64 file for most PCs and the arm64 file for PCs with an ARM processor, such as Snapdragon. If in doubt, take the setup program.
 
-**The setup program** installs KeePassZero for you alone, without an administrator, or for everyone who uses the PC. To remove it, use Windows
+**The setup program** installs VaultBadger for you alone, without an administrator, or for everyone who uses the PC. To remove it, use Windows
 Settings > Apps. Your databases, the backups and unsaved changes stay; a box removes the settings too.
 
 You can use the Store version beside the others. It keeps its own settings and its own Windows Hello setup, and both
@@ -31,16 +31,16 @@ time it starts; Menu > **About the Store version…** shows it again.
 ### Updates
 
 This is about the version from the setup program. The first time it starts, it asks whether it may look for a new version once a day. You can change the
-answer in **Settings**, and look at any time with Menu > **Check for updates…**. It asks the KeePassZero website for a list of versions. Nothing about
+answer in **Settings**, and look at any time with Menu > **Check for updates…**. It asks the VaultBadger website for a list of versions. Nothing about
 you or your databases is sent.
 
-When there is a new version, KeePassZero asks before it downloads it and again before it installs it. All its windows then close: databases are
-locked, and an open form is kept as a draft that **Recover…** offers. After a few seconds KeePassZero starts again and says that it was updated. If it was installed for
+When there is a new version, VaultBadger asks before it downloads it and again before it installs it. All its windows then close: databases are
+locked, and an open form is kept as a draft that **Recover…** offers. After a few seconds VaultBadger starts again and says that it was updated. If it was installed for
 all users, Windows asks for an administrator. The app installs only a setup file that is named in a list signed by the project. A setup file you
 download yourself is not checked this way: compare it with `SHA256SUMS`.
 
 **Check a download.** Each release has a `SHA256SUMS` file. In PowerShell, in the
-download folder, run `Get-FileHash .\keepasszero-windows-<version>-x64.exe -Algorithm SHA256`
+download folder, run `Get-FileHash .\vaultbadger-windows-<version>-x64.exe -Algorithm SHA256`
 and compare the long number with the line for that file. If it differs, delete the file and
 download it again. SmartScreen may warn about unsigned files. A matching checksum
 alone cannot verify the publisher. If you are unsure where the file came from,
@@ -72,7 +72,7 @@ To reopen the files themselves at launch, choose **At start** in Settings.
 3. Choose **Unlock**, or press Enter in the password box. **Cancel** stops waiting.
    The eye shows what you typed, for 30 seconds at most. **Another database** goes back.
 
-If a database asks for unusually much memory or work to unlock, KeePassZero asks before it goes on.
+If a database asks for unusually much memory or work to unlock, VaultBadger asks before it goes on.
 Choose **Yes** only if you know the file. The answer holds until you quit the program.
 
 Keep a safe copy of any key file somewhere else: without it the database cannot be opened.
@@ -82,14 +82,14 @@ your databases are stored, so you can switch it off in Settings.
 **Several windows.** Menu > **New window** (Ctrl+Shift+N) opens another window. Each window
 holds one database and has its own lock, edits and idle timer. **Open database…** while one is
 open uses a new window too. Opening a database that
-another window already has brings that window forward. Starting KeePassZero again, or opening a
+another window already has brings that window forward. Starting VaultBadger again, or opening a
 database from Explorer, uses the program that runs already. Closing the last window ends the
 program, unless you let it keep running (below). Locking the Windows session, disconnecting or suspending locks every window.
 
 **Beside the clock.** Turn on **Keep running beside the clock when the window is closed** in Settings, and
 closing the last window only hides it. The icon beside the clock (Windows may put it behind the
 small arrow there) shows whether a database is unlocked; it is grey while all are locked. Click it to open the window. A right
-click has **Lock all databases** and **Quit KeePassZero**. The database stays as it was: it locks after the
+click has **Lock all databases** and **Quit VaultBadger**. The database stays as it was: it locks after the
 usual time without input, and until then the browser can go on filling. If you were in the middle of an
 edit, it is kept as a draft and the database is locked.
 
@@ -102,7 +102,7 @@ Choose a line on the left. **All entries** shows everything, and **Favorites**, 
 codes**, **Passkeys** and **Expired or expiring** (within 30 days) pick the entries that fit. Your
 groups follow (a group shows its own entries, not those of its subgroups), then your tags. The number
 beside each line counts its entries. The arrow before a group (or the **Left** and **Right** keys) hides and shows
-the groups in it. KeePassZero remembers that until the window closes; a database with more than 20 groups starts with only the first
+the groups in it. VaultBadger remembers that until the window closes; a database with more than 20 groups starts with only the first
 level. The button with
 the two arrows above the entries sorts them by title, username, website or last change, and **Reverse order** turns it
 around. The same menu switches between **List** and **Table**; click a heading of the table to sort by it, and again
@@ -126,7 +126,7 @@ copy, show, open or save it.
   with `https://`. **Copy website** (Ctrl+U) copies it.
 - **Copy username** (Ctrl+B), **Copy password** (Ctrl+C) and **Copy one-time code** (Ctrl+T) put the
   value on the clipboard. The clipboard is cleared after the time in Settings (30 seconds by default) if
-  KeePassZero still owns it. KeePassZero asks Windows to keep the copy out of the clipboard
+  VaultBadger still owns it. VaultBadger asks Windows to keep the copy out of the clipboard
   history and cloud sync, but other clipboard tools may still capture it.
 - An entry with a one-time code shows the code and the seconds left. For a saved passkey,
   choose **Set up browser sign-in with a saved passkey…** from the entry's code menu.
@@ -138,7 +138,7 @@ copy, show, open or save it.
 - A passkey QR connects a nearby phone while the browser is waiting. For sign-in on this PC,
   choose **Open Browser integration…** and follow the steps below. To continue on a phone,
   choose **Show QR code for phone** only for a request you started on this computer.
-  With Bluetooth on, scan with KeePassZero on your phone. The picture closes after 90 seconds.
+  With Bluetooth on, scan with VaultBadger on your phone. The picture closes after 90 seconds.
   If the browser stopped waiting, start again there. Never scan a code someone sent you.
 - **One-time code, passkey or QR image…**, in the entry's menu, adds a one-time code. Paste the setup link or type the key the website shows
   (often under "Can't scan the code?"), then pick the entry it belongs to or a new one.
@@ -216,7 +216,7 @@ open and the line at the bottom says why.
 name, a database name, the master password twice, and a key file: **None**, **Use an
 existing key file** or **Create a new key file**. The file must not exist; nothing is ever
 overwritten. The eye shows what you typed; a shown master password cannot be copied out of the box. New databases use KDBX 4.1 with Argon2id. Keep a new key file safe: nobody,
-including KeePassZero, can open the database without the master key. With a key file and no
+including VaultBadger, can open the database without the master key. With a key file and no
 password, the app asks first: anyone who gets both files can open the database.
 
 **Database settings…** edits the name, description, default user name, whether deleted
@@ -256,13 +256,13 @@ replaced. Delete the export when you are done.
 
 ## Saving, merging and Recover
 
-Every save is checked before it replaces your file. KeePassZero encrypts the database,
+Every save is checked before it replaces your file. VaultBadger encrypts the database,
 checks the result, keeps the previous version as a backup (ten per database, or as many as you set), replaces the
 file and reads it back. "Saved" means the local write succeeded; wait for your sync provider
 (for example OneDrive) to finish before switching devices.
 
-**If the file changed meanwhile.** After unlocking, KeePassZero watches the open file and
-the sync copies beside it. If another device or program changed it, KeePassZero merges: the
+**If the file changed meanwhile.** After unlocking, VaultBadger watches the open file and
+the sync copies beside it. If another device or program changed it, VaultBadger merges: the
 newest version of each entry wins, independent changes combine, and nothing is thrown away
 silently. The status line says what happened:
 
@@ -309,17 +309,17 @@ The KeePassXC-Browser extension can fill and save logins, create passkeys
 and use them to sign in. **Browser support** is off by default. It is available
 in the portable and installed desktop editions.
 
-1. Portable app only: keep `keepasszero-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
+1. Portable app only: keep `vaultbadger-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
    installed it.
 2. Turn on Browser support in Menu > **Settings…**.
 3. Choose Menu > **Browser integration and passkeys…** and then **Install** beside your browser (Google Chrome, Chromium,
    Microsoft Edge, Brave, Vivaldi or Firefox). It replaces KeePassXC's registration for that browser, and asks first if
-   KeePassXC is registered. **Remove** removes only KeePassZero's. Restart the browser.
+   KeePassXC is registered. **Remove** removes only VaultBadger's. Restart the browser.
    If you move the program to another folder, choose **Repair** there.
    With a database open, the same window lists its paired browsers, each with a button to revoke it.
-4. In the extension press Connect. KeePassZero asks to pair: check the key fingerprint and
+4. In the extension press Connect. VaultBadger asks to pair: check the key fingerprint and
    choose **Pair**. The default button is **Deny**.
-5. When a site has a login, KeePassZero asks before it hands it over: **Allow once**, **Allow
+5. When a site has a login, VaultBadger asks before it hands it over: **Allow once**, **Allow
    until locked** or **Deny**. Until locked means this browser, this site and the entries that
    match now. Saving a login asks every time. Nothing is allowed by default, and the question is refused if you do nothing for two minutes or the
    window locks.
@@ -331,10 +331,10 @@ Browsers talk to the unlocked window you used last; a locked window never answer
 1. In KeePassXC-Browser settings, choose **General → Passkeys → Enable passkeys**.
 2. On the website, start passkey sign-in. If the browser already shows a phone QR,
    close it and start again. You can leave your phone out of this.
-3. Check the website and browser shown in KeePassZero. Select the account,
+3. Check the website and browser shown in VaultBadger. Select the account,
    enter the database master password when required and click **Sign in**.
    If you use a key file, keep it available. After a Hello unlock, reopen with
-   the password and key file so KeePassZero knows which file to use.
+   the password and key file so VaultBadger knows which file to use.
 
 Each sign-in needs your approval. **Deny** cancels it. When **Enable passkeys fallback**
 is on in the extension, the browser may then offer another method. The same happens
@@ -347,10 +347,10 @@ Use the installed or portable app and a writable KDBX 4 database.
 Pair KeePassXC-Browser and enable passkeys as above. No phone is needed.
 
 1. Sign in to the website. In its security settings, choose **Add passkey**.
-2. Check the website, browser and account in KeePassZero. Under **Save to**,
+2. Check the website, browser and account in VaultBadger. Under **Save to**,
    keep the suggested login, pick another login for this site or choose a
    new entry in **Browser Passwords**. If there are no eligible logins,
-   KeePassZero offers a new entry. Existing passwords and passkeys stay intact.
+   VaultBadger offers a new entry. Existing passwords and passkeys stay intact.
 3. Enter the database master password when required and choose **Create passkey**.
    Keep your key file or hardware key available if you use one. Wait for the
    website to confirm, then try signing in with the saved passkey.
@@ -360,9 +360,9 @@ removing a local key. Keep another way to sign in until you have tested it.
 
 ## Hardware keys
 
-KeePassZero supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the
+VaultBadger supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the
 same setup KeePassXC uses. The key is a second part of the master key: with it the database
-cannot be opened without the key plugged in, and nobody, including KeePassZero, can open a
+cannot be opened without the key plugged in, and nobody, including VaultBadger, can open a
 database whose key and other secrets are lost.
 
 - **Unlock.** Turn on **Use a hardware key** on the unlock screen (it is off by default and the

@@ -30,7 +30,7 @@ The boxes stay open for a real computer: suspend, several screens, a YubiKey, Or
       Compare a synthetic authenticator preview. For your own live browser request,
       show the QR for a nearby phone. Check that locking closes it without saving anything.
 - [ ] Change username, URL and multiline notes without touching the password.
-      Then replace the password. Reopen after every save in KeePassZero and
+      Then replace the password. Reopen after every save in VaultBadger and
       an independent KeePass reader. Compare the changed fields, history,
       protected custom fields, attachments, tags, references and one-time codes.
 - [ ] Try an explicit **Remove the password** and check it persists. Try
@@ -274,12 +274,12 @@ for the Firefox sign-in test on X11.
 - [ ] The question comes to the front, or asks for attention, on GNOME and KDE
       Wayland while the browser is in front.
 - [ ] With KeePassXC set up in one browser: its file stays until **Use
-      KeePassZero…** is confirmed. Turn the feature off. KeePassXC works again.
+      VaultBadger…** is confirmed. Turn the feature off. KeePassXC works again.
 - [ ] Two databases in two windows, and in two processes: the one used last
       answers. Close it. The other one answers within a few seconds.
 - [ ] AppImage: pair, quit, move the file, start it again. The browser connects.
 - [ ] A Flatpak and a Snap browser do not connect, and the window says why.
-- [ ] Turn the feature off. No file of KeePassZero stays in the browser folders.
+- [ ] Turn the feature off. No file of VaultBadger stays in the browser folders.
 
 ### Hardware key
 

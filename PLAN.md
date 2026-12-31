@@ -1,15 +1,14 @@
-# KeePassZero plan
+# VaultBadger plan
 
 [Roadmap](docs/ROADMAP.md) · [Decisions](docs/DECISIONS.md) · [Backlog](docs/BACKLOG.md) · [Architecture](docs/ARCHITECTURE.md)
 
 ## Now
 
-Updated: 2026-12-31_093453_1798706093
+Updated: 2026-12-31_145723_1798725443
 
-**[1.0 Beta 6](docs/work/done/beta-6.md)** is live with source, Windows setup programs,
-portable files and both Android apps. See the [public testing guide](docs/BETA.md)
-for desktop passkeys and screenshots. Apple testing stays private and Linux builds remain local.
-Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
+**[VaultBadger](docs/work/done/vaultbadger.md)** is ready locally. Use **VaultBadger – KeePass & KDBX** in the [stores](packaging/STORES.md).
+[Beta 6](docs/BETA.md) is live as KeePassZero. Keep current update URLs and ship both Windows setup filenames.
+Apple testing is private and Linux builds are local. See [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 
 **Next checkpoint:** reliable Mac daily use with OneDrive. Use the
@@ -40,7 +39,7 @@ registered and opens and saves there. Next: a change from two devices at once in
 else shares, the [phone checks](docs/ANDROID-MANUAL-TESTS.md).
 Google Drive (D37) works with a real account and is open to everyone; branding is unverified.
 **Watch Dropbox:** at 50 linked users apply at once; approval must come within two weeks. [Icons and text](docs/work/dropbox-approval.md) are ready.
-**KeePassZero Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
+**VaultBadger Offline** (D38) is the same app without internet access. [State and gaps](docs/work/android.md).
 
 **iPhone cloud storage** (D39) is built: OneDrive, Dropbox and Google Drive, also in AutoFill. Tested against simulated services only.
 Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-iphone-app) with the three services, put the IDs in
@@ -108,7 +107,8 @@ In [docs/BACKLOG.md](docs/BACKLOG.md): the AutoFill extension's memory limit on 
 installing the browser manifest from the sandbox (M8), the hardware-key transport on the Mac (M7).
 
 ## Known problems
-
+- The Beta 6 preparation log uses an old path for the [archived checklist](docs/work/done/beta-6.md).
+- [Existing build warnings](docs/work/done/vaultbadger.md#existing-build-warnings) on iPhone and Android remain open.
 - **A file from another app that already holds control characters** may refuse to save.
 - **A waiting master key change and a restart:** the old key is kept in memory only. If the app ends first and another device then
   writes the file with the old key, the two are not merged. The unsaved copy stays.

@@ -11,7 +11,7 @@ val local = Properties().apply {
 }
 
 android {
-    namespace = "app.keepasszero"
+    namespace = "app.vaultbadger"
     compileSdk = 36
     defaultConfig {
         applicationId = local.getProperty("kpz.applicationId") ?: "org.example.keepasszero"

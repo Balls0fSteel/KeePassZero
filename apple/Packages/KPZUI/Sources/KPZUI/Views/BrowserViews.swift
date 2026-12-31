@@ -167,7 +167,7 @@
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text(L("KeePassZero will save a new entry in “Browser Passwords”."))
+                        Text(L("VaultBadger will save a new entry in “Browser Passwords”."))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } else if request.accounts.count == 1, let name = request.accounts.first {
@@ -250,7 +250,7 @@
         var body: some View {
             Form {
                 Section(L("Passkeys on this Mac")) {
-                    Text(L("Choose Add passkey in the website’s security settings. Select KeePassZero in AutoFill or use the paired browser extension below. No phone needed."))
+                    Text(L("Choose Add passkey in the website’s security settings. Select VaultBadger in AutoFill or use the paired browser extension below. No phone needed."))
                         .fixedSize(horizontal: false, vertical: true)
                     AutoFillSettingsButton()
                 }
@@ -289,7 +289,7 @@
                     }
                 }
                 Section(L("Connect a browser")) {
-                    Text(L("The browser finds KeePassZero through a small file in its own folder. Choose the folder once; KeePassZero then writes the file. This replaces the same file written by KeePassXC, so use one of the two apps per browser."))
+                    Text(L("The browser finds VaultBadger through a small file in its own folder. Choose the folder once; VaultBadger then writes the file. This replaces the same file written by KeePassXC, so use one of the two apps per browser."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     ForEach(NativeMessagingBrowser.allCases) { browser in

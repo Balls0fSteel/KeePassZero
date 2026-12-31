@@ -12,7 +12,7 @@ struct SupportSettings: View {
     var body: some View {
         Form {
             Section {
-                Text(L("KeePassZero is free and nothing in it is locked. These purchases unlock nothing; they only help its development."))
+                Text(L("VaultBadger is free and nothing in it is locked. These purchases unlock nothing; they only help its development."))
             }
             Section {
                 if model.products.isEmpty {
@@ -36,7 +36,7 @@ struct SupportSettings: View {
             }
             if model.hasActiveSubscription {
                 Section {
-                    Text(L("Thank you for supporting KeePassZero"))
+                    Text(L("Thank you for supporting VaultBadger"))
                     Button(L("Manage subscription")) {
                         if ManageSubscriptions.isAvailable {
                             managing = true
@@ -54,7 +54,7 @@ struct SupportSettings: View {
             if let notice = model.notice, !(notice == .thanks && model.hasActiveSubscription) {
                 Section {
                     switch notice {
-                    case .thanks: Text(L("Thank you for supporting KeePassZero"))
+                    case .thanks: Text(L("Thank you for supporting VaultBadger"))
                     case .error: Text(L("The App Store could not complete the purchase."))
                     }
                 }

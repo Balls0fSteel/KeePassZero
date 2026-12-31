@@ -341,7 +341,7 @@ fn key_items(
 pub fn ask_new(owner: windows_sys::Win32::Foundation::HWND) -> Option<Request> {
     let mut items = vec![
         Item::Note(
-            "Creates a new KDBX 4.1 database. Nobody, including KeePassZero, can open it if the master key is lost."
+            "Creates a new KDBX 4.1 database. Nobody, including VaultBadger, can open it if the master key is lost."
                 .into(),
         ),
         Item::Heading("File and name"),
@@ -777,7 +777,7 @@ mod tests {
         let alone = loss_text(true);
         let both = loss_text(false);
         for text in [&alone, &both] {
-            assert!(text.contains("nobody, including KeePassZero, can open"));
+            assert!(text.contains("nobody, including VaultBadger, can open"));
             assert!(text.ends_with("Go on?"));
         }
         assert!(alone.contains("only protection") && !both.contains("only protection"));

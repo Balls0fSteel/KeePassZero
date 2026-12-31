@@ -19,7 +19,7 @@ public struct OneTimeCodeDraft: Sendable, Equatable, CustomStringConvertible,
     public enum Problem: Sendable, Equatable {
         /// Neither a setup key nor a setup link.
         case unreadable
-        /// A kind of code KeePassZero does not make.
+        /// A kind of code VaultBadger does not make.
         case unsupported
         /// The code of the entry has no key any more.
         case noKey

@@ -26,7 +26,7 @@ use crate::uuid::Uuid;
 use crate::vault::Vault;
 
 /// `Meta/Generator` of databases this app writes.
-pub(crate) const GENERATOR: &str = "KeePassZero";
+pub(crate) const GENERATOR: &str = "VaultBadger";
 /// Name of a recycle bin created here.
 pub(crate) const RECYCLE_BIN_NAME: &str = "Recycle Bin";
 /// KeePass's standard icon numbers.

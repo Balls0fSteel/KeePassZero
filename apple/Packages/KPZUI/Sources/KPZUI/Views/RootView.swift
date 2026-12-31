@@ -122,7 +122,7 @@ import SwiftUI
                         onNewDatabase: { showNewDatabase = true })
                 }
                 .defaultScrollAnchor(.center, for: .alignment)
-                .navigationTitle(Text(verbatim: "KeePassZero"))
+                .navigationTitle(Text(verbatim: "VaultBadger"))
             }
         }
     }

@@ -98,7 +98,10 @@ fn release_in(folder: &Path) -> Result<Release, String> {
     let mut versions: Vec<Version> = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(rest) = name.strip_prefix("keepasszero-setup-") else {
+        let Some(rest) = name
+            .strip_prefix("vaultbadger-setup-")
+            .or_else(|| name.strip_prefix("keepasszero-setup-"))
+        else {
             continue;
         };
         let version = ARCHS
@@ -122,6 +125,17 @@ fn release_in(folder: &Path) -> Result<Release, String> {
         let line = format!("{}  {name}", hex(&file));
         if !sums.lines().any(|l| l == line) {
             return Err(format!("{name} does not match SHA256SUMS"));
+        }
+        // Old updaters hard-code their own filename. Check the compatibility download
+        // against the same digest before signing a list for both generations.
+        let alias = format!("keepasszero-setup-{version}-{arch}.exe");
+        if name != alias {
+            let copy = fs::File::open(folder.join(&alias)).map_err(|_| format!("{alias} is missing"))?;
+            if measure(copy, LARGEST_SETUP).ok().as_ref() != Some(&file)
+                || !sums.lines().any(|l| l == format!("{}  {alias}", hex(&file)))
+            {
+                return Err(format!("{alias} must match {name} and SHA256SUMS"));
+            }
         }
         files.push((arch.to_owned(), file));
     }
@@ -207,8 +221,17 @@ mod tests {
             for arch in ARCHS {
                 let name = setup_name(&Version::parse(version).unwrap(), arch);
                 let bytes = format!("setup {version} {arch}");
-                fs::write(folder.join(&name), &bytes).unwrap();
-                let _ = writeln!(sums, "{}  {name}", hex(&measure(bytes.as_bytes(), 100).unwrap()));
+                for filename in [name.clone(), format!("keepasszero-setup-{version}-{arch}.exe")] {
+                    fs::write(folder.join(&filename), &bytes).unwrap();
+                    let _ = writeln!(
+                        sums,
+                        "{}  {filename}",
+                        hex(&measure(bytes.as_bytes(), 100).unwrap())
+                    );
+                    if name.starts_with("keepasszero-") {
+                        break;
+                    }
+                }
             }
             fs::write(folder.join("SHA256SUMS"), sums).unwrap();
             folder.to_str().unwrap().to_owned()
@@ -241,11 +264,19 @@ mod tests {
         let setup = fs::File::open(Path::new(&stable).join(setup_name(version, "arm64"))).unwrap();
         assert_eq!(measure(setup, 100).unwrap(), *wanted);
 
+        let old = dir.dist("1.0.0-beta.6");
+        assert!(release_in(Path::new(&old)).is_ok());
+        let alias = Path::new(&test).join("keepasszero-setup-1.1.0-beta.1-x64.exe");
+        fs::write(&alias, "different").unwrap();
+        assert!(release_in(Path::new(&test)).is_err());
+        fs::remove_file(alias).unwrap();
+        assert!(release_in(Path::new(&test)).is_err());
+
         // What must not be signed.
         assert!(sign(&key, &out, &[&stable], &[]).is_err(), "a key nobody trusts");
         assert!(sign(&key, &out, &[&stable, &stable], &trusted).is_err());
         assert!(sign(&key, &out, &[dir.0.to_str().unwrap()], &trusted).is_err());
-        let one = Path::new(&stable).join("keepasszero-setup-1.0.0-x64.exe");
+        let one = Path::new(&stable).join("vaultbadger-setup-1.0.0-x64.exe");
         fs::write(&one, "changed").unwrap();
         assert!(
             sign(&key, &out, &[&stable], &trusted).is_err(),

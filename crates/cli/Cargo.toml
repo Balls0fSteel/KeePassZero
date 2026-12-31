@@ -1,6 +1,6 @@
 [package]
 name = "kpz-cli"
-description = "KeePassZero command line and optional Linux terminal interface"
+description = "VaultBadger command line and optional Linux terminal interface"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

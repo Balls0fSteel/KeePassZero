@@ -1089,7 +1089,7 @@ mod dialog {
             ),
             start_item(start),
             Item::Hint(if start == State::Other {
-                "Another copy of KeePassZero starts with Windows now. This one would take its place."
+                "Another copy of VaultBadger starts with Windows now. This one would take its place."
             } else {
                 "Shows only the icon. Nothing is unlocked or asked."
             }),
@@ -1104,7 +1104,7 @@ mod dialog {
             update_item(way(), now.update_check),
             Item::Hint(match way() {
                 Way::Own => {
-                    "Asks the KeePassZero website. Nothing about you or your databases is sent, and nothing is installed without asking you."
+                    "Asks the VaultBadger website. Nothing about you or your databases is sent, and nothing is installed without asking you."
                 }
                 Way::ByHand => "Menu > Check for updates opens the download page.",
                 Way::Store => "",

@@ -431,7 +431,7 @@ struct AutoFillHarness {
     #expect(harness.model.selectedNeedsHardwareKey)
     #expect(
         harness.model.unlockForm.errorMessage
-            == "This database needs its hardware key. Open it in KeePassZero.")
+            == "This database needs its hardware key. Open it in VaultBadger.")
     #expect(!harness.model.unlockForm.canQuickUnlock)
     // A typed password is not tried: no wrong-password message, nothing unlocked.
     await harness.unlock(password: "anything")

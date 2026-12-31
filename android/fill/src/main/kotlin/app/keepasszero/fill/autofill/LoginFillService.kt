@@ -1,3 +1,4 @@
+// Android stores this component name on the device. Keep it across upgrades.
 package app.keepasszero.fill.autofill
 
 import android.content.Intent
@@ -8,11 +9,18 @@ import android.service.autofill.FillCallback
 import android.service.autofill.FillRequest
 import android.service.autofill.SaveCallback
 import android.service.autofill.SaveRequest
-import app.keepasszero.core.SessionState
-import app.keepasszero.ffi.VaultException
-import app.keepasszero.fill.Fill
-import app.keepasszero.fill.NewLogin
-import app.keepasszero.fill.PageIntents
+import app.vaultbadger.core.SessionState
+import app.vaultbadger.ffi.VaultException
+import app.vaultbadger.fill.Fill
+import app.vaultbadger.fill.NewLogin
+import app.vaultbadger.fill.PageIntents
+import app.vaultbadger.fill.autofill.FillFields
+import app.vaultbadger.fill.autofill.FormNode
+import app.vaultbadger.fill.autofill.FormReader
+import app.vaultbadger.fill.autofill.PendingSave
+import app.vaultbadger.fill.autofill.SaveLoginActivity
+import app.vaultbadger.fill.autofill.ScreenReader
+import app.vaultbadger.fill.autofill.Suggestions
 import kotlinx.coroutines.launch
 
 /** Fills logins in other apps and browsers, and offers to save new ones. */

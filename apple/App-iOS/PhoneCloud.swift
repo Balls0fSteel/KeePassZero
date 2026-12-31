@@ -103,7 +103,7 @@ struct PhoneCloudBrowser: View {
                     }
                 }
                 Section {} footer: {
-                    Text("You sign in on the service’s own page. KeePassZero never sees that password, and your database stays encrypted. Touch and hold an account to sign out.")
+                    Text("You sign in on the service’s own page. VaultBadger never sees that password, and your database stays encrypted. Touch and hold an account to sign out.")
                 }
             }
             .navigationTitle("Cloud Storage")
@@ -159,7 +159,7 @@ struct PhoneCloudFolder: View {
                     Button("Choose in \(service.name)…", systemImage: "plus") { signIn(picking: true) }
                         .disabled(cloud.isSigningIn)
                 } footer: {
-                    Text("Google shows your files on its own page. KeePassZero sees only those you choose there.")
+                    Text("Google shows your files on its own page. VaultBadger sees only those you choose there.")
                 }
             }
             if !found.isEmpty {

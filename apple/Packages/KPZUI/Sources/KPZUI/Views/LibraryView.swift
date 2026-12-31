@@ -566,7 +566,7 @@ enum ItemReference: Equatable, Sendable {
     case entry(String)
     case group(String)
 
-    static let type = UTType(exportedAs: "org.keepasszero.item-reference", conformingTo: .data)
+    static let type = UTType(exportedAs: "org.vaultbadger.item-reference", conformingTo: .data)
 
     var string: String {
         switch self {

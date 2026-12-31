@@ -1,4 +1,4 @@
-# KeePassZero for Mac 1.0 manual checklist
+# VaultBadger for Mac 1.0 manual checklist
 
 Record the build, macOS version, provider version, date and result for each row.
 Mark blocked checks separately. Keep account names, passwords, paths, URLs,
@@ -17,11 +17,11 @@ Mac: Touch ID, AutoFill, the browser helper, cloud folders, VoiceOver by ear.
   and [codes database](../tests/fixtures/gen_k41_chacha20_argon2id_pw_otp_refs.kdbx)
   into a fresh test folder outside the repo. Use the synthetic credentials in
   the [fixture manifest](../tests/fixtures/MANIFEST.md). Keep backups enabled.
-- [ ] **Finder.** Quit the app. Use **Open With → KeePassZero** on one copy.
+- [ ] **Finder.** Quit the app. Use **Open With → VaultBadger** on one copy.
   Confirm its unlock screen appears. Open both copies together from Finder
   while running and check there is one tab per file. Reopen the first with
   an edit in progress and verify the draft survives. Close a tab that is still locked and open its file again:
-  the unlock page comes back. If you choose KeePassZero
+  the unlock page comes back. If you choose VaultBadger
   as the [default app](MAC-GUIDE.md#open-edit-and-lock), test double-click too.
 - [ ] **Open and lock.** Open both copies, try an incorrect key, then unlock.
   Opening the same file selects its existing tab. Quit and reopen. Tabs return
@@ -112,11 +112,11 @@ from the app's local save. Follow the [full trial](work/mac-daily-use.md#provide
   Universal Clipboard behavior with synthetic data only.
 - [ ] Confirm lock on sleep, screen lock, screen saver, user switch and configured
   idle timeout. Check Command-L, lock all and quit immediately after an edit.
-- [ ] Enable KeePassZero in System Settings → General → AutoFill & Passwords.
+- [ ] Enable VaultBadger in System Settings → General → AutoFill & Passwords.
   Open each test copy once in the signed app. Fill a test password and one-time
   code in Safari and another app. After restarting, repeat before launching
-  KeePassZero. Check Cancel and turning suggestions on and back off.
-- [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Turn on
+  VaultBadger. Check Cancel and turning suggestions on and back off.
+- [ ] Choose VaultBadger under **Set Up Codes In** on the same settings page. Turn on
   two-factor sign-in for a disposable account and open its setup link, then its QR code
   from Safari's context menu. Try it with the app closed, locked, unlocked and with two
   databases open. Check that the site accepts the code, and that an entry with a code
@@ -161,8 +161,8 @@ The early read-only and build instructions in M4 describe an older build.
     the Input Monitoring prompt (at the first unlock, not at launch or when the toggle is
     turned on), allow it, and check the unlock then works. Quit and relaunch: no prompt
     until the toggle is used again.
-  - Deny path: remove KeePassZero from Input Monitoring (or choose Don't Allow). The unlock
-    must say "macOS did not allow KeePassZero to use the hardware key..." with the System
+  - Deny path: remove VaultBadger from Input Monitoring (or choose Don't Allow). The unlock
+    must say "macOS did not allow VaultBadger to use the hardware key..." with the System
     Settings path, and succeed after allowing it.
   - Unplug mid-wait: start an unlock, unplug the key while "Touch your key if it blinks"
     shows; expect "No hardware key was found" or "did not work", no hang, and a later

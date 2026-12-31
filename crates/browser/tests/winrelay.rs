@@ -55,7 +55,7 @@ fn the_binary_relays_over_a_pipe_given_by_argument() {
         std::thread::spawn(move || app.wait_connect(&stop).unwrap())
     };
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
         .arg("--pipe")
         .arg(&n)
         .arg("chrome-extension://origin-ignored/")
@@ -120,7 +120,7 @@ fn an_oversized_frame_from_the_browser_ends_the_proxy_with_code_one() {
         let app = app.clone();
         std::thread::spawn(move || app.wait_connect(&stop).unwrap())
     };
-    let mut child = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
         .arg("--pipe")
         .arg(&n)
         .stdin(Stdio::piped())
@@ -138,8 +138,8 @@ fn an_oversized_frame_from_the_browser_ends_the_proxy_with_code_one() {
 
 #[test]
 fn the_binary_without_a_listener_exits_with_a_fixed_code() {
-    let out = Command::new(env!("CARGO_BIN_EXE_keepasszero-proxy"))
-        .env_remove("KEEPASSZERO_BROWSER_PIPE")
+    let out = Command::new(env!("CARGO_BIN_EXE_vaultbadger-proxy"))
+        .env_remove("VAULTBADGER_BROWSER_PIPE")
         .arg("--pipe")
         .arg(r"\\.\pipe\kpz-test-relay-nobody-listens")
         .stdin(Stdio::null())

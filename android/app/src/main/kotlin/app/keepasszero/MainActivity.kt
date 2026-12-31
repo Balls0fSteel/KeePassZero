@@ -1,3 +1,4 @@
+// Android stores this component name on the device. Keep it across upgrades.
 package app.keepasszero
 
 import android.content.Intent
@@ -12,7 +13,10 @@ import androidx.activity.viewModels
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.keepasszero.ui.Root
+import app.vaultbadger.AppModel
+import app.vaultbadger.FileWindow
+import app.vaultbadger.VaultBadgerApp
+import app.vaultbadger.ui.Root
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -20,7 +24,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels {
         viewModelFactory {
-            initializer { with(application as KeePassZeroApp) { AppModel(core, saves) } }
+            initializer { with(application as VaultBadgerApp) { AppModel(core, saves) } }
         }
     }
 

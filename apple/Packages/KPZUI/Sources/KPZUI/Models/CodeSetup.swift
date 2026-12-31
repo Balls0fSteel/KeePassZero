@@ -1,5 +1,5 @@
 // One-time-code setup links (`otpauth://`): a web page, a QR code or another app hands one
-// over when KeePassZero is chosen under "Set Up Codes In" in the system's AutoFill settings.
+// over when VaultBadger is chosen under "Set Up Codes In" in the system's AutoFill settings.
 // The link holds a secret and comes from outside: it is checked by the core, kept in memory
 // only, dropped after a while, and stored only when the user picks an entry and says so.
 
@@ -37,7 +37,7 @@ public struct CodeSetupRequest: Identifiable, Equatable, Sendable, CustomStringC
 public enum CodeSetupProblem: Sendable, Equatable {
     /// Not a readable setup link.
     case unreadable
-    /// A kind of code KeePassZero does not make.
+    /// A kind of code VaultBadger does not make.
     case unsupported
 }
 

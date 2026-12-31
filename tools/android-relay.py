@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PASSWORD = "demopass"
-PACKAGE = "app.keepasszero.core.test"
+PACKAGE = "app.vaultbadger.core.test"
 KPZ = ROOT / "target/debug/kpz"
 APK = ROOT / "target/android/core/outputs/apk/androidTest/debug/core-debug-androidTest.apk"
 sdk = os.environ.get("ANDROID_HOME") or re.search(
@@ -41,7 +41,7 @@ def pull():
 
 def phone(round_, data, expected):
     push(data)
-    out = run(*adb, "shell", "am", "instrument", "-w", "-e", "class", "app.keepasszero.core.RelayTest",
+    out = run(*adb, "shell", "am", "instrument", "-w", "-e", "class", "app.vaultbadger.core.RelayTest",
               "-e", "relay", round_, "-e", "expected", ",".join(sorted(expected)),
               f"{PACKAGE}/androidx.test.runner.AndroidJUnitRunner").decode()
     if "OK (1 test)" not in out:

@@ -693,7 +693,7 @@ mod real {
         /// Tie the prompt to our window and say what it is for.
         fn prompt_details(key: &Handle, owner: isize) {
             let hwnd = owner.to_ne_bytes();
-            let text: Vec<u8> = "Unlock KeePassZero"
+            let text: Vec<u8> = "Unlock VaultBadger"
                 .encode_utf16()
                 .chain([0])
                 .flat_map(u16::to_le_bytes)

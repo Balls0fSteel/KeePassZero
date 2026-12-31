@@ -34,7 +34,6 @@ public struct AppLogo: View {
                 .frame(width: size, height: size)
                 .clipShape(.rect(cornerRadius: size * 0.225, style: .continuous))
                 .overlay {
-                    // The icon is dark at the bottom: an edge on a dark page.
                     RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
                         .strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
                 }

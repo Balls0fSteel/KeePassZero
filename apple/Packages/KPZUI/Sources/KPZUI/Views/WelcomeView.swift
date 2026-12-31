@@ -31,7 +31,7 @@ public struct WelcomeView: View {
             VStack(spacing: 6) {
                 AppLogo(size: 88)
                     .padding(.bottom, 8)
-                Text(verbatim: "KeePassZero")
+                Text(verbatim: "VaultBadger")
                     .font(.largeTitle.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 Text(L("Your passwords in a KeePass file that stays yours."))

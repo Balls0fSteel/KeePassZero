@@ -5,7 +5,7 @@ fail() { echo "Bundle check failed: $1" >&2; exit 1; }
 [[ $# == 2 ]] || fail "expected --local, --team or --internal and a path to the app"
 case "$1" in --local|--team|--internal) ;; *) fail "invalid mode" ;; esac
 app="$2"
-extension="$app/Contents/PlugIns/KeePassZeroAutoFill.appex"
+extension="$app/Contents/PlugIns/VaultBadgerAutoFill.appex"
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/app" "$scratch/extension" "$scratch/profile"; rmdir "$scratch"' EXIT
 plist() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
@@ -39,7 +39,7 @@ check_internal_signing() {
         fail "$kind UI resource signer"
     if [[ $kind == app ]]; then
         [[ $(info "$bundle" TFInternalTestingOnly) == true ]] || fail "internal testing flag"
-        codesign --verify --strict -R="$requirement" "$bundle/Contents/Helpers/keepasszero-proxy" 2>/dev/null ||
+        codesign --verify --strict -R="$requirement" "$bundle/Contents/Helpers/vaultbadger-proxy" 2>/dev/null ||
             fail "browser helper signer"
     fi
 }
@@ -47,6 +47,7 @@ for kind in app extension; do
     bundle="${!kind}"
     [[ -d "$bundle" ]] || fail "missing $kind"
     codesign --verify --strict "$bundle" 2>/dev/null || fail "$kind signature"
+    [[ $(info "$bundle" CFBundleDisplayName) == VaultBadger ]] || fail "$kind display name"
     executable="$bundle/Contents/MacOS/$(info "$bundle" CFBundleExecutable)"
     check_paths "$executable"
     archs=" $(lipo -archs "$executable") "
@@ -78,7 +79,7 @@ for kind in app extension; do
         if [[ $1 == --internal ]]; then check_internal_signing "$bundle" "$kind"; fi
     fi
 done
-check_paths "$app/Contents/Helpers/keepasszero-proxy"
+check_paths "$app/Contents/Helpers/vaultbadger-proxy"
 id=$(info "$app" CFBundleIdentifier)
 document=CFBundleDocumentTypes:0
 imported=UTImportedTypeDeclarations:0

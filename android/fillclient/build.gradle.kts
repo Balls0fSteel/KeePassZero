@@ -4,10 +4,10 @@ plugins {
 }
 
 android {
-    namespace = "app.keepasszero.fillclient"
+    namespace = "app.vaultbadger.fillclient"
     compileSdk = 36
     defaultConfig {
-        applicationId = "app.keepasszero.fillclient"
+        applicationId = "app.vaultbadger.fillclient"
         minSdk = 28
         targetSdk = 36
         versionCode = 1

@@ -101,7 +101,7 @@ opened in M4 must be opened again once with File > Open before it can be saved.
 | 3 | Groups | Shift-Command-N, name it; drag an entry onto it; delete the group (to the recycle bin); Command-Z brings it back. | |
 | 4 | Undo in text | While typing in a field, Command-Z undoes typing, not the database. | |
 | 5 | Two apps | Keep the database open here, change it in KeePassXC and save there: within a few seconds the change appears here with a "Merged" banner; edit here and save: KeePassXC sees both. | |
-| 6 | Two Macs or iCloud | With the file in iCloud Drive, edit on two devices (or in KeePassZero and KeePassXC on another Mac): after both save, both changes are in the file. (Roadmap "done when".) | |
+| 6 | Two Macs or iCloud | With the file in iCloud Drive, edit on two devices (or in VaultBadger and KeePassXC on another Mac): after both save, both changes are in the file. (Roadmap "done when".) | |
 | 7 | Lock saves | Edit, then Command-L right away: it saves, then locks. Same with closing the tab and Command-Q. | |
 | 8 | File gone | Edit, move the file to the Trash in Finder, Command-L: it locks; put the file back, unlock: a banner offers the kept changes; Merge Them In; they are in the file. | |
 | 9 | New database | Option-Command-N, name and password, save next to your other files: it opens unlocked; KeePassXC opens it with that password. | |

@@ -216,7 +216,7 @@ impl Desktop {
         row.set_halign(gtk::Align::End);
         row.set_margin_top(8);
         page.append(&row);
-        let win = self.dialog("KeePassZero", (440, -1), &page);
+        let win = self.dialog("VaultBadger", (440, -1), &page);
         if let Some(over) = over {
             win.set_transient_for(Some(over));
         }

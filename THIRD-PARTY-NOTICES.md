@@ -1,6 +1,6 @@
 # Third-party notices
 
-KeePassZero is licensed under PolyForm Noncommercial 1.0.0 (`LICENSE.md`). It includes the
+VaultBadger is licensed under PolyForm Noncommercial 1.0.0 (`LICENSE.md`). It includes the
 third-party software below. The Rust dependencies use permissive licences (D17) except for
 UniFFI and the public-suffix list, used unmodified under MPL-2.0 (D19). See also the Linux
 system libraries and AppImage runtime below (D28). Rust dependencies are in `Cargo.lock` and
@@ -72,10 +72,10 @@ build edges) for each shipped artifact and target:
 - **Mac library**: `kpz-ffi` as built by `tools/build-xcframework.sh`, for `aarch64-apple-darwin`
   and `x86_64-apple-darwin`. The iPhone app's library, for `aarch64-apple-ios`, has the same crates in
   the same versions.
-- **Windows client**: `kpz-ffi --features windows-ui --bin keepasszero-windows`, for
+- **Windows client**: `kpz-ffi --features windows-ui --bin vaultbadger-windows`, for
   `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc`.
-- **Proxy**: `keepasszero-proxy` (package `kpz-browser`), for the same Mac and Windows targets.
-- **Updater**: `keepasszero-updater` (package `kpz-update`), for the Windows targets, installed by the setup program. Its crates are those of
+- **Proxy**: `vaultbadger-proxy` (package `kpz-browser`), for the same Mac and Windows targets.
+- **Updater**: `vaultbadger-updater` (package `kpz-update`), for the Windows targets, installed by the setup program. Its crates are those of
   `p256`, `sha2` and `base64` in the first table and the two of the Windows client and proxy; it has none of its own (2026-12-28).
 
 The two architectures of each platform have the same crates except for CPU-feature helpers
@@ -84,7 +84,7 @@ tables list each crate once, grouped by where it is linked. The project's own wo
 (`kpz-*`) are PolyForm-Noncommercial-1.0.0 and not listed. Build tools and the `kpz` command-line
 tool are not part of these artifacts.
 
-Where a crate offers a choice of licences, KeePassZero uses it under the first of MIT,
+Where a crate offers a choice of licences, VaultBadger uses it under the first of MIT,
 Apache-2.0, BSD or Zlib that the list offers (the options `0BSD`, `Zlib`, `Unlicense` and
 Apache-2.0 with the LLVM exception are not needed where they are a choice). The Unicode data of
 the Rust standard library and of `unicode-ident` (compile time only) is under Unicode-3.0. Full texts of every licence used are at the end of this

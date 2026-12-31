@@ -306,7 +306,7 @@ impl Drop for Scope {
 }
 
 /// The window property that keeps the scale Windows announced for a window.
-const DPI_PROP: windows_sys::core::PCWSTR = w!("KeePassZeroDpi");
+const DPI_PROP: windows_sys::core::PCWSTR = w!("VaultBadgerDpi");
 
 /// Windows moved `window` to a display with this scale.
 pub fn set_window_dpi(window: HWND, dpi: i32) {

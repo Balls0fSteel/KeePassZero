@@ -113,7 +113,7 @@ fn create_writes_keepass_defaults() {
     assert!(ih.stream_key.is_empty());
 
     let m = v.meta();
-    assert_eq!(m.generator.as_deref(), Some("KeePassZero"));
+    assert_eq!(m.generator.as_deref(), Some("VaultBadger"));
     assert!(m.database_name.as_deref() == Some("Test Database"));
     assert_eq!(m.database_name_changed, t4(T0));
     assert_eq!(m.database_description.as_deref(), Some(""));

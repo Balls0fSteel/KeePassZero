@@ -13,7 +13,7 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::core::w;
 
-/// The entry of the setup program in Settings > Apps (`packaging/windows/keepasszero.nsi`).
+/// The entry of the setup program in Settings > Apps (`packaging/windows/vaultbadger.nsi`).
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\KeePassZero";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

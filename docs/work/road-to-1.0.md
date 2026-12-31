@@ -21,7 +21,7 @@ by the owner.
 - [ ] M7: verify the challenge convention black-box against a
   KeePassXC YubiKey database (needs a real key: owner).
 - [x] M8 `kpz-browser`: protocol state machine, FFI `BrowserConnection` over the
-  vault with consent callbacks, `keepasszero-proxy` relay (waves 2 and 3).
+  vault with consent callbacks, `vaultbadger-proxy` relay (waves 2 and 3).
 - [ ] M8: check the 12 protocol guesses black-box against the real extension
   ([list](m8-browser.md)), `get-database-groups`, locked/unlocked signals.
 - [x] Whole-app security review after M7 and M8 (wave 8, `docs/reviews/2026-12-19-whole-app.md`,
@@ -82,7 +82,7 @@ the Mac 1.0 before its browser hand checks pass?
 | 1 | Sonnet | `kpz-hwkey` crate with fake transport | merged |
 | 2 | Sonnet | M7 FFI: device callback, unlock and save with a key | merged; Mac transport and UI open |
 | 2 | Sonnet | M8 `kpz-browser` protocol crate | merged; proxy, app wiring and black-box checks open |
-| 3 | Sonnet | M8 app wiring: `BrowserApp` over the vault, FFI object, `keepasszero-proxy` | merged |
+| 3 | Sonnet | M8 app wiring: `BrowserApp` over the vault, FFI object, `vaultbadger-proxy` | merged |
 | 3 | Sonnet | Indexed merge for large vaults | merged |
 | 4 | Sonnet | Windows generator, strength and attachments | merged; 51 client and 549 workspace tests on Windows |
 | 4 | Sonnet | M8 Mac side: socket path, listener, settings, consent prompts, manifest install | merged; browser hand checks open |

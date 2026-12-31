@@ -1,6 +1,6 @@
 [package]
 name = "kpz-core"
-description = "KeePassZero model: the Vault and everything that works on it"
+description = "VaultBadger model: the Vault and everything that works on it"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "kpz-update"
-description = "KeePassZero updates for Windows: the signed list of versions, the updater program and the release tool"
+description = "VaultBadger updates for Windows: the signed list of versions, the updater program and the release tool"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -16,8 +16,8 @@ test-channel = []
 release-tool = ["dep:getrandom"]
 
 [[bin]]
-name = "keepasszero-updater"
-path = "src/bin/keepasszero-updater.rs"
+name = "vaultbadger-updater"
+path = "src/bin/vaultbadger-updater.rs"
 
 [[bin]]
 name = "kpz-release"

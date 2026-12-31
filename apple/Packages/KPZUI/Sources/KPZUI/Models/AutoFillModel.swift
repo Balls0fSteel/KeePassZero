@@ -119,19 +119,19 @@ public enum AutoFillFailure: Sendable, Equatable {
     public var loginMessage: String {
         switch self {
         case .kdfTooCostly:
-            String(localized: "Saving to this database needs more memory than AutoFill may use. Choose another database, or add the login in KeePassZero.", bundle: .module)
+            String(localized: "Saving to this database needs more memory than AutoFill may use. Choose another database, or add the login in VaultBadger.", bundle: .module)
         case .cancelled, .unsupportedAlgorithm, .excludedCredential, .passkeyFailed:
             String(localized: "The login was not saved.", bundle: .module)
         case .needsUpgrade, .saveFailed(.needsUpgrade):
             message
         case .saveFailed(.readOnly), .saveFailed(.noWriteAccess):
-            String(localized: "AutoFill cannot write to this database. Open the database file again in KeePassZero, then try again. The login was not saved.", bundle: .module)
+            String(localized: "AutoFill cannot write to this database. Open the database file again in VaultBadger, then try again. The login was not saved.", bundle: .module)
         case .saveFailed(.fileMissing):
-            String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The login was not saved.", bundle: .module)
+            String(localized: "The database file was moved or deleted. Open the database again in VaultBadger, then try again. The login was not saved.", bundle: .module)
         case .saveFailed(.otherCredentials):
-            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The login was not saved.", bundle: .module)
+            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in VaultBadger with the new password or key file, then try again. The login was not saved.", bundle: .module)
         case .saveFailed(.cannotMerge), .saveFailed(.keptWithOtherKey):
-            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The login was not saved.", bundle: .module)
+            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in VaultBadger, then try again. The login was not saved.", bundle: .module)
         case .saveFailed(.cloud(let problem)):
             problem.message + " " + String(localized: "The login was not saved.", bundle: .module)
         case .saveFailed(.writeFailed), .saveFailed(.diskFull), .saveFailed(.hardwareKey):
@@ -142,7 +142,7 @@ public enum AutoFillFailure: Sendable, Equatable {
     public var message: String {
         switch self {
         case .unsupportedAlgorithm:
-            String(localized: "This site asks for a kind of passkey KeePassZero cannot make. Use a password or another passkey manager for this site.", bundle: .module)
+            String(localized: "This site asks for a kind of passkey VaultBadger cannot make. Use a password or another passkey manager for this site.", bundle: .module)
         case .excludedCredential:
             String(localized: "This database already holds a passkey for this account. Sign in with that passkey, or choose another database.", bundle: .module)
         case .kdfTooCostly:
@@ -150,17 +150,17 @@ public enum AutoFillFailure: Sendable, Equatable {
         case .cancelled:
             String(localized: "The passkey was not saved.", bundle: .module)
         case .needsUpgrade, .saveFailed(.needsUpgrade):
-            String(localized: "This database uses an older format. Save it once in KeePassZero, then try again.", bundle: .module)
+            String(localized: "This database uses an older format. Save it once in VaultBadger, then try again.", bundle: .module)
         case .passkeyFailed:
             String(localized: "The passkey could not be made.", bundle: .module)
         case .saveFailed(.readOnly), .saveFailed(.noWriteAccess):
-            String(localized: "AutoFill cannot write to this database. In KeePassZero, choose File > Open and pick the database file again (or unlock it in the Finder if it is locked there), then try again. The passkey was not saved.", bundle: .module)
+            String(localized: "AutoFill cannot write to this database. In VaultBadger, choose File > Open and pick the database file again (or unlock it in the Finder if it is locked there), then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.fileMissing):
-            String(localized: "The database file was moved or deleted. Open the database again in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+            String(localized: "The database file was moved or deleted. Open the database again in VaultBadger, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.otherCredentials):
-            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in KeePassZero with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
+            String(localized: "The database was changed elsewhere with a different password or key file. Unlock it in VaultBadger with the new password or key file, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cannotMerge), .saveFailed(.keptWithOtherKey):
-            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in KeePassZero, then try again. The passkey was not saved.", bundle: .module)
+            String(localized: "The database was changed elsewhere and cannot be merged here. Open it in VaultBadger, then try again. The passkey was not saved.", bundle: .module)
         case .saveFailed(.cloud(let problem)):
             problem.message + " " + String(localized: "The passkey was not saved.", bundle: .module)
         case .saveFailed(.writeFailed), .saveFailed(.diskFull), .saveFailed(.hardwareKey):

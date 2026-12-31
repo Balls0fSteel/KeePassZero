@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the browser proxy (`keepasszero-proxy`, crate kpz-browser) and put it into the app
+# Build the browser proxy (`vaultbadger-proxy`, crate kpz-browser) and put it into the app
 # bundle at Contents/Helpers/. Run by the "Embed browser proxy" build phase of the Mac app
-# (apple/KeePassZero.xcodeproj); Xcode supplies the environment (ARCHS, CONFIGURATION,
+# (apple/VaultBadger.xcodeproj); Xcode supplies the environment (ARCHS, CONFIGURATION,
 # TARGET_BUILD_DIR, CONTENTS_FOLDER_PATH, signing settings).
 #
 # - The app group is compiled into the proxy as KPZ_BROWSER_GROUP (from Local.xcconfig, never
@@ -39,18 +39,18 @@ for arch in $archs; do
         x86_64) triple=x86_64-apple-darwin ;;
         *) echo "embed-proxy: unsupported architecture $arch" >&2; exit 1 ;;
     esac
-    nice -n 19 cargo build --quiet --package kpz-browser --bin keepasszero-proxy \
+    nice -n 19 cargo build --quiet --package kpz-browser --bin vaultbadger-proxy \
         ${profile_flag[@]+"${profile_flag[@]}"} --target "$triple"
-    binaries+=("${CARGO_TARGET_DIR:-target}/$triple/$profile_dir/keepasszero-proxy")
+    binaries+=("${CARGO_TARGET_DIR:-target}/$triple/$profile_dir/vaultbadger-proxy")
 done
 
 dest="${TARGET_BUILD_DIR:?}/${CONTENTS_FOLDER_PATH:?}/Helpers"
 mkdir -p "$dest"
-rm -f "$dest/keepasszero-proxy"
+rm -f "$dest/vaultbadger-proxy"
 if [[ ${#binaries[@]} -gt 1 ]]; then
-    lipo -create "${binaries[@]}" -output "$dest/keepasszero-proxy"
+    lipo -create "${binaries[@]}" -output "$dest/vaultbadger-proxy"
 else
-    cp "${binaries[0]}" "$dest/keepasszero-proxy"
+    cp "${binaries[0]}" "$dest/vaultbadger-proxy"
 fi
 
 if [[ "${CODE_SIGNING_ALLOWED:-YES}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]]; then
@@ -62,7 +62,7 @@ if [[ "${CODE_SIGNING_ALLOWED:-YES}" == "YES" && -n "${EXPANDED_CODE_SIGN_IDENTI
         sed "s|\$(KPZ_APP_GROUP)|${KPZ_APP_GROUP:-}|g" "${SRCROOT:-apple}/$KPZ_PROXY_ENTITLEMENTS" >"$tmp"
         sign+=(--entitlements "$tmp")
     fi
-    codesign "${sign[@]}" "$dest/keepasszero-proxy"
+    codesign "${sign[@]}" "$dest/vaultbadger-proxy"
     [[ -z "$tmp" ]] || rm -f "$tmp"
 fi
-echo "embedded $dest/keepasszero-proxy"
+echo "embedded $dest/vaultbadger-proxy"

@@ -1,4 +1,4 @@
-# KeePassZero for Mac • testing and recovery
+# VaultBadger for Mac • testing and recovery
 
 This is a development build. Start with a synthetic database and keep an
 independent backup before trying a separate copy of personal data.
@@ -6,8 +6,8 @@ independent backup before trying a separate copy of personal data.
 ## Open, edit and lock
 
 Use Command-O to select a KDBX file, or in Finder right-click a `.kdbx` file
-and choose **Open With → KeePassZero**. To use KeePassZero for every double-click,
-select a database in Finder, press Command-I, choose KeePassZero under
+and choose **Open With → VaultBadger**. To use VaultBadger for every double-click,
+select a database in Finder, press Command-I, choose VaultBadger under
 **Open with**, then click **Change All…** and confirm. Repeat with another
 app to switch back.
 
@@ -135,7 +135,7 @@ backups live in app containers. Keep an independent copy before removing the app
 
 ## AutoFill
 
-A team-signed build is required. Run the app, enable KeePassZero in System
+A team-signed build is required. Run the app, enable VaultBadger in System
 Settings → General → AutoFill & Passwords, then open the database once in the
 app to grant access. Keep the file available locally. Pre-unlock suggestions are
 optional and share site and account information with macOS. Turn off **Suggest logins
@@ -143,28 +143,28 @@ before unlocking** in Settings → General if you prefer to search
 after unlocking.
 
 **Create a passkey with AutoFill.** Use a writable KDBX 4 database. Choose
-**Add passkey** in the website's security settings and select KeePassZero in
+**Add passkey** in the website's security settings and select VaultBadger in
 AutoFill. Check the site, user name and database. Choose an existing login
 under **Save in** if offered, or pick a group for the new entry. Choose
 **Save Passkey** and wait for confirmation on the website. You can also
 [create one through the paired browser extension](#create-a-passkey-through-the-browser-extension).
 
 **Sign in with a saved passkey.** On the website, start passkey sign-in and choose
-KeePassZero in AutoFill. Choose the account you want. You can do this entirely on
+VaultBadger in AutoFill. Choose the account you want. You can do this entirely on
 the Mac. If you see **Use your phone or tablet**, close that prompt and try again.
 **How to Sign In…** under the passkey in the entry opens a guide and a shortcut
 to AutoFill settings. For browsers using KeePassXC-Browser, see
 [Browser extensions](#browser-extensions-keepassxc-browser).
 
-KeePassZero lists only the saved passkeys a site accepts, and says so
+VaultBadger lists only the saved passkeys a site accepts, and says so
 when it accepts none of them. That happens when the passkey was removed on the site
 or never registered there. Versions up to 1.0 (6) could save a new passkey that
 macOS then refused, so the site never got it. Sign in another way, delete that
 saved passkey entry and create a new passkey in your account settings on the site.
 
-**Setting up one-time codes.** On the same settings page, choose KeePassZero under
+**Setting up one-time codes.** On the same settings page, choose VaultBadger under
 **Set Up Codes In**. A site's setup link, or a QR code opened from Safari, then opens
-KeePassZero. Unlock a database if none is open, pick the entry you sign in with (or
+VaultBadger. Unlock a database if none is open, pick the entry you sign in with (or
 **New Entry**) and choose **Add Code**. The entry shows the code the site asks for
 next. A link that is not used within ten minutes is dropped.
 
@@ -177,7 +177,7 @@ Delete setup screenshots and clear any clipboard history when you finish. They c
 
 A browser's **Use your phone or tablet** QR connects a nearby device while the browser waits.
 It contains no passkey to save. For your own live request, choose **Show QR Code for Phone**
-and scan it with KeePassZero on the phone with Bluetooth on. The picture closes after
+and scan it with VaultBadger on the phone with Bluetooth on. The picture closes after
 90 seconds. If the browser stopped waiting, start again there. Never scan a code someone
 sent you. Reading the image leaves your database unchanged.
 
@@ -198,12 +198,12 @@ Settings → Browser & Passkeys. Then:
 2. In Settings → Browser & Passkeys, under Connect a browser, press **Install…** for your browser,
    choose the folder the open
    panel suggests (its `NativeMessagingHosts` folder, or the folder that contains it)
-   and press Choose. KeePassZero writes one small file there that points at its helper
+   and press Choose. VaultBadger writes one small file there that points at its helper
    program. It replaces the same file written by KeePassXC, so use one app per browser.
    Restart the browser.
-3. In the KeePassXC-Browser extension press Connect. KeePassZero asks to pair: check the
+3. In the KeePassXC-Browser extension press Connect. VaultBadger asks to pair: check the
    key fingerprint, name the browser, press **Pair** (or **Refuse**).
-4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
+4. When a site has a login, VaultBadger asks before it hands it over: **Allow Once**, **Allow
    Until Locked** or **Deny**. Until locked means this browser, this site and the entries that
    match now. Saving a login asks every time. Nothing is allowed by default.
 5. Revoke a browser in Settings → Browser & Passkeys, under Paired browsers, with **Revoke** (the
@@ -211,7 +211,7 @@ Settings → Browser & Passkeys. Then:
 
 **Passkeys through the extension.** In KeePassXC-Browser settings, choose
 **General → Passkeys → Enable passkeys**. Return to the website and start passkey
-sign-in. In KeePassZero, check the website and paired browser, choose the account
+sign-in. In VaultBadger, check the website and paired browser, choose the account
 and click **Sign In**. Verify your identity on the Mac if asked. Each sign-in asks
 again. **Deny** cancels the request. With **Enable passkeys fallback** on, the
 browser can offer other ways to sign in after a refusal or a missing match.
@@ -223,12 +223,12 @@ passkeys as above. Unlock a writable KDBX 4 database. No phone is needed.
 For [macOS AutoFill](#autofill), choose **AutoFill Settings…** in the same tab.
 
 1. Sign in to the website and choose **Add passkey** in its security settings.
-2. In KeePassZero, check the website and account. **Save to** suggests a
+2. In VaultBadger, check the website and account. **Save to** suggests a
    matching login if there is just one with that user name. Keep it to add
    the passkey alongside your password, choose another login for the site
    or select a new entry in **Browser Passwords**.
 3. Choose **Create Passkey** and verify your identity on the Mac if asked.
-   KeePassZero saves immediately, even with auto-save off. Wait for the
+   VaultBadger saves immediately, even with auto-save off. Wait for the
    website to confirm, then try signing in with the passkey.
 
 If the browser closes during the save, check the site's passkey list before
@@ -236,25 +236,25 @@ removing a local key. Keep another way to sign in until you have tested it.
 
 ## Hardware keys
 
-KeePassZero supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the setup
+VaultBadger supports a YubiKey in challenge-response mode (HMAC-SHA1, slot 1 or 2), the setup
 KeePassXC uses. The key becomes part of the master key: without it nobody can open the database.
 Keep a backup key with the same secret. **The checks with real keys are still open, so try it
 only on a copy of your database.**
 
 - **Unlock.** Turn on **Use a hardware key** under the key file, plug in the key and choose the slot (slot 2
   is the usual one). Type the password if the database has one, unlock, and touch the key if it blinks. For
-  recent databases the Mac remembers the slot. If macOS denies access to the key, allow KeePassZero in System
+  recent databases the Mac remembers the slot. If macOS denies access to the key, allow VaultBadger in System
   Settings → Privacy & Security → Input Monitoring.
 - **New database.** Turn on the same switch. The password and key file are then optional.
 - **Change Master Key…** has a **Hardware Key** section: add a key, keep it, use another key or slot, or
   remove it. Removing it needs a password or key file.
 - **Every save** asks the key again. If it is not there, the save fails and your edits stay; plug it in and save
   again. **Locking never waits for a touch:** unsaved edits are kept in an encrypted recovery copy.
-- Touch ID and AutoFill do not work with these databases. Open them in KeePassZero.
+- Touch ID and AutoFill do not work with these databases. Open them in VaultBadger.
 
-## Supporting KeePassZero
+## Supporting VaultBadger
 
-KeePassZero is free and nothing in it is locked. If you like it, Settings → Support offers
+VaultBadger is free and nothing in it is locked. If you like it, Settings → Support offers
 optional App Store purchases that only help its development and unlock nothing. The Support
 pane appears only in builds that have the purchases set up. If the App Store is not
 reachable it says so. A subscription adds **Restore** and, once active, **Manage

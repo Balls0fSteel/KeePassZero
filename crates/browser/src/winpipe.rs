@@ -1,4 +1,4 @@
-//! Windows named-pipe plumbing shared by `keepasszero-proxy` and the client's pipe server
+//! Windows named-pipe plumbing shared by `vaultbadger-proxy` and the client's pipe server
 //! (D24). The only module of this crate with `unsafe`; every call is a plain Win32 call.
 //!
 //! - The pipe's name comes from the current user's SID, so another user's pipe is never used.
@@ -143,7 +143,7 @@ pub fn pipe_name_for_sid(sid: &str) -> String {
     name
 }
 
-/// The pipe the current user's KeePassZero listens on.
+/// The pipe the current user's VaultBadger listens on.
 pub fn pipe_name() -> io::Result<String> {
     Ok(pipe_name_for_sid(&current_user_sid()?))
 }
@@ -251,7 +251,7 @@ impl Pipe {
 
     /// Client side: whether the process that owns the server end of this pipe runs as the
     /// current user. The pipe name is public, so another user (or a program that took the name
-    /// first) could stand in for KeePassZero; the proxy must not hand it the browser's
+    /// first) could stand in for VaultBadger; the proxy must not hand it the browser's
     /// messages. Anything that cannot be checked is "no".
     pub fn server_is_current_user(&self) -> bool {
         let mut pid = 0u32;

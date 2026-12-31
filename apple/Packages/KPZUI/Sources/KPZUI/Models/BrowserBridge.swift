@@ -188,7 +188,7 @@
 
         /// The proxy inside the app bundle (see `tools/embed-proxy.sh`).
         public static var bundledProxy: URL {
-            Bundle.main.bundleURL.appending(path: "Contents/Helpers/keepasszero-proxy")
+            Bundle.main.bundleURL.appending(path: "Contents/Helpers/vaultbadger-proxy")
         }
 
         public init(

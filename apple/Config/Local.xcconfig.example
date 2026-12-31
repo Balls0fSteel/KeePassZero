@@ -21,13 +21,13 @@ BUNDLE_ID_PREFIX = org.example.keepasszero
 // With a team: the entitlements with the keychain access group, so Touch ID quick unlock
 // can store its key, and the app group the AutoFill extension shares (both lines). Keep
 // commented out for ad-hoc builds.
-// KPZ_ENTITLEMENTS = App-macOS/KeePassZero-Signed.entitlements
-// KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill-Signed.entitlements
+// KPZ_ENTITLEMENTS = App-macOS/VaultBadger-Signed.entitlements
+// KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/VaultBadgerAutoFill-Signed.entitlements
 
 // Browser support: the proxy inside the app finds the app's socket through the app group, and
 // is signed sandboxed with the group (both lines). Needs the signed entitlements above.
 // KPZ_BROWSER_GROUP = $(KPZ_APP_GROUP)
-// KPZ_PROXY_ENTITLEMENTS = App-macOS/KeePassZeroProxy-Signed.entitlements
+// KPZ_PROXY_ENTITLEMENTS = App-macOS/VaultBadgerProxy-Signed.entitlements
 
 // Support purchase (D26): the in-app purchase product IDs from App Store Connect, separated
 // by spaces (tips and/or a support subscription). Leave empty for a build without a Support

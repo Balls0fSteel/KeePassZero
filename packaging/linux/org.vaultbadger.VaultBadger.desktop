@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VaultBadger
+Comment=Edit local KeePass databases and recover encrypted backups
+Exec=vaultbadger %f
+Icon=org.vaultbadger.VaultBadger
+Terminal=false
+Categories=Utility;
+MimeType=application/x-keepass2;

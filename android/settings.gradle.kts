@@ -19,7 +19,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "KeePassZero"
+rootProject.name = "VaultBadger"
 include(":core", ":cloud", ":fill", ":fillclient", ":app")
 
 // Build output stays in the repository's ignored target folder.

@@ -58,14 +58,15 @@ jobs:
         run: ./tools/windows/test-setup.ps1 -AllUsers
       - uses: actions/upload-artifact@v4
         with:
-          name: keepasszero-windows-dist
+          name: vaultbadger-windows-dist
           path: |
+            dist/vaultbadger-setup-*.exe
             dist/keepasszero-setup-*.exe
-            dist/keepasszero-windows-*.exe
-            dist/keepasszero-proxy-*.exe
+            dist/vaultbadger-windows-*.exe
+            dist/vaultbadger-proxy-*.exe
             dist/SHA256SUMS
             dist/LICENSE.md
             dist/THIRD-PARTY-NOTICES.md
-            dist/store/KeePassZero-*.msix
-            dist/store/KeePassZero-*.msixbundle
+            dist/store/VaultBadger-*.msix
+            dist/store/VaultBadger-*.msixbundle
           if-no-files-found: error

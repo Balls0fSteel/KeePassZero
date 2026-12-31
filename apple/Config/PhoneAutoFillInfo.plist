@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>KeePassZero AutoFill</string>
+	<string>VaultBadger AutoFill</string>
 	<key>KPZDropboxAppKey</key>
 	<string>$(KPZ_DROPBOX_APP_KEY)</string>
 	<key>KPZGoogleClientID</key>

@@ -49,9 +49,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 mod passkey;
 
 pub const MSG_PROXY_MISSING: &str =
-    "Browser support needs keepasszero-proxy.exe in the same folder as this program, and it is not there.";
+    "The browser helper is missing. Reinstall VaultBadger or download the matching portable proxy.";
 pub const MSG_IN_USE: &str = "The browser connection is already in use by another program or another copy of \
-     KeePassZero. Close it and turn Browser support on again.";
+     VaultBadger. Close it and turn Browser support on again.";
 pub const MSG_START_FAILED: &str = "Browser support could not start.";
 
 /// How long a save waits for browser requests that are already inside the vault.
@@ -1068,7 +1068,7 @@ pub fn status_text(registration: &io::Result<Registration>) -> &'static str {
 /// One that starts a helper elsewhere, or is another program's, stays.
 pub fn unregister(program: &Path) {
     if let Some(dir) = manifest::default_manifest_dir() {
-        let proxy = program.with_file_name("keepasszero-proxy.exe");
+        let proxy = program.with_file_name(super::edition::installed_helpers(program).0);
         unregister_all(manifest::REGISTRY_ROOT, &proxy, &dir);
     }
 }
@@ -1152,7 +1152,7 @@ fn page(
         form::Item::Note(
             "Turn on Browser support in Settings. Install the connection below and pair KeePassXC-Browser \
              with this database to fill and save logins on this PC. Enable passkeys in the extension. \
-             Choose Create a passkey or Sign in with a passkey on the website and confirm in KeePassZero. \
+             Choose Create a passkey or Sign in with a passkey on the website and confirm in VaultBadger. \
              Save a passkey with an existing login or in a new entry. No phone needed."
                 .into(),
         ),
@@ -1229,7 +1229,7 @@ fn page(
         put(
             &mut page,
             form::Item::Note(
-                "keepasszero-proxy.exe is missing next to this program: Install is not possible.".into(),
+                "The browser helper is missing next to this program. Install is not possible.".into(),
             ),
             None,
         );

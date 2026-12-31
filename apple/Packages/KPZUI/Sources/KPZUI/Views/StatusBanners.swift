@@ -161,7 +161,7 @@ struct SaveFailureBanner: View {
         case .readOnly:
             L("Changes are not saved: the database file is locked or read-only on disk (for example Locked in the Finder's Get Info window). Unlock it there, then edit again.")
         case .noWriteAccess:
-            L("KeePassZero may only read this file, because an earlier version opened it, so changes cannot be saved. Choose the file again to allow saving.")
+            L("VaultBadger may only read this file, because an earlier version opened it, so changes cannot be saved. Choose the file again to allow saving.")
         case .fileMissing:
             L("Changes are not saved: the database file was moved or deleted. Your changes are kept until the database locks.")
         case .otherCredentials:

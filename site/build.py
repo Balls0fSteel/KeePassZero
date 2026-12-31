@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Builds the KeePassZero website into _site/ (docs/WEBSITE.md). Standard library only.
+"""Builds the VaultBadger website into _site/ (docs/WEBSITE.md). Standard library only.
 
-    python3 site/build.py --offline --repo example/KeePassZero     # local preview, no network
+    python3 site/build.py --offline --repo example/VaultBadger     # local preview, no network
     GITHUB_REPOSITORY=owner/name GITHUB_TOKEN=... python3 site/build.py   # as the workflow does
 
 The donation links are fixed. This script fills repository and site placeholders:
 {{REPO}} owner/name, {{REPO_URL}}, {{SITE_URL}} (with trailing slash), {{RELEASES_URL}},
-{{VERSION}} (newest release, or "<version>"), {{HEADER}} and {{FOOTER}} (site/partials).
+{{WINDOWS_EXAMPLE}} (x64 portable filename), {{HEADER}} and {{FOOTER}} (site/partials).
 The block <!-- build:release -->...<!-- /build:release --> of download.html is replaced by the
 newest non-draft release's Windows files, read from the GitHub releases API. Any placeholder
 left over fails the build.
@@ -29,7 +29,7 @@ PUBLIC_FILES = (
     "index.html", "download.html", "privacy.html", "support.html", "donate.html", "404.html",
     "css/style.css", "img/favicon.png", "img/icon-128.png", "img/icon-512.png",
 )
-ASSET_RE = re.compile(r"^keepasszero-(setup|windows|proxy)-(.+)-(x64|arm64)\.exe$")
+ASSET_RE = re.compile(r"^(?:vaultbadger|keepasszero)-(setup|windows|proxy)-(.+)-(x64|arm64)\.exe$")
 PLACEHOLDER_RE = re.compile(r"\{\{[^}]*\}\}")
 BLOCK_RE = re.compile(r"<!-- build:release -->.*?<!-- /build:release -->", re.S)
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -73,10 +73,10 @@ def pick_release(releases: list) -> dict | None:
 
 
 def release_block(release: dict | None, releases_url: str) -> tuple[str, str]:
-    """Returns (html for the release block, version string for {{VERSION}})."""
+    """Return release links and the matching filename for the PowerShell example."""
     if release is None:
         return (f'<p><strong>No release yet.</strong> See the <a href="{releases_url}">'
-                "releases page</a> on GitHub.</p>", "&lt;version&gt;")
+                "releases page</a> on GitHub.</p>", "vaultbadger-windows-&lt;version&gt;-x64.exe")
     tag = release["tag_name"]
     version = tag[1:] if tag[:1] in "vV" else tag
     links = {}
@@ -86,14 +86,20 @@ def release_block(release: dict | None, releases_url: str) -> tuple[str, str]:
         if name == "SHA256SUMS" or ASSET_RE.match(name):
             if url.startswith("https://github.com/"):
                 links[name] = url
+    example = f"vaultbadger-windows-{version}-x64.exe"
     rows = []
     for arch, label in (("x64", "Most PCs (x64)"), ("arm64", "ARM PCs (arm64)")):
         parts = []
         for kind in ("setup", "windows", "proxy"):
-            for name, url in links.items():
-                m = ASSET_RE.match(name)
-                if m and m.group(1) == kind and m.group(3) == arch:
-                    parts.append(f'<a href="{html.escape(url)}">{html.escape(name)}</a>')
+            # New setups also have an identical compatibility copy for old updaters.
+            # Offer only the branded download. Releases through Beta 6 have just the old name.
+            for prefix in ("vaultbadger", "keepasszero"):
+                name = f"{prefix}-{kind}-{version}-{arch}.exe"
+                if name in links:
+                    if (kind, arch) == ("windows", "x64"):
+                        example = name
+                    parts.append(f'<a href="{html.escape(links[name])}">{html.escape(name)}</a>')
+                    break
         if parts:
             rows.append(f"<li>{label}: " + ", ".join(parts) + "</li>")
     if "SHA256SUMS" in links:
@@ -105,15 +111,15 @@ def release_block(release: dict | None, releases_url: str) -> tuple[str, str]:
         out += "\n<ul>\n" + "\n".join(rows) + "\n</ul>"
     else:
         out += "\n<p>This release has no Windows files attached.</p>"
-    return out, html.escape(version)
+    return out, html.escape(example)
 
 
 def render(text: str, values: dict, header: str, footer: str, page: str,
-           block: str, version: str) -> str:
+           block: str, example: str) -> str:
     if page == "download.html":
         text = BLOCK_RE.sub(lambda _m: block, text)
     text = text.replace("{{HEADER}}", header).replace("{{FOOTER}}", footer)
-    for key, val in {**values, "VERSION": version}.items():
+    for key, val in {**values, "WINDOWS_EXAMPLE": example}.items():
         text = text.replace("{{" + key + "}}", val)
     # mark the current page in the navigation
     text = re.sub(r'(<nav [^>]*>.*?)<a href="%s">' % re.escape(page),
@@ -138,7 +144,7 @@ def build(out: Path, repo: str, releases: list | None) -> None:
     values = urls(repo)
     header = (SITE / "partials/header.html").read_text(encoding="utf-8")
     footer = (SITE / "partials/footer.html").read_text(encoding="utf-8")
-    block, version = release_block(pick_release(releases or []), values["RELEASES_URL"])
+    block, example = release_block(pick_release(releases or []), values["RELEASES_URL"])
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -149,7 +155,7 @@ def build(out: Path, repo: str, releases: list | None) -> None:
         dst.parent.mkdir(parents=True, exist_ok=True)
         if src.suffix == ".html":
             dst.write_text(render(src.read_text(encoding="utf-8"), values, header, footer,
-                                  rel.name, block, version), encoding="utf-8")
+                                  rel.name, block, example), encoding="utf-8")
         else:
             shutil.copyfile(src, dst)
     (out / ".nojekyll").write_text("", encoding="utf-8")

@@ -176,7 +176,7 @@ fn check_model_round_trip(fx: &Fixture) {
     assert!(back.meta().header_hash.is_none(), "{name}: header hash");
     assert_eq!(
         back.meta().generator.as_deref(),
-        Some("KeePassZero"),
+        Some("VaultBadger"),
         "{name}: generator"
     );
 

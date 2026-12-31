@@ -22,12 +22,12 @@ fn proxy() -> Outcome<PathBuf> {
     let target = exe.ancestors().nth(3).ok_or("no target folder")?;
     let done = Command::new(env!("CARGO"))
         .args(["build", "--locked", "--offline", "-q", "-p", "kpz-browser"])
-        .args(["--bin", "keepasszero-proxy", "--target-dir"])
+        .args(["--bin", "vaultbadger-proxy", "--target-dir"])
         .arg(target)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .status();
     assert!(done.is_ok_and(|s| s.success()), "cannot build the proxy");
-    Ok(target.join("debug/keepasszero-proxy"))
+    Ok(target.join("debug/vaultbadger-proxy"))
 }
 
 fn mode(path: &Path) -> Outcome<u32> {
@@ -63,7 +63,7 @@ impl Client {
     fn start(proxy: &Path, runtime: &Path) -> Option<Self> {
         let mut child = Command::new(proxy)
             .arg("chrome-extension://origin-ignored/")
-            .env_remove("KEEPASSZERO_BROWSER_SOCKET")
+            .env_remove("VAULTBADGER_BROWSER_SOCKET")
             .env("XDG_RUNTIME_DIR", runtime)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -901,7 +901,7 @@ pub fn exercise(app: &gtk::Application) -> Outcome<()> {
     // A revoked pairing leaves the file; turning it off leaves only the other program's file.
     unlock();
     win.lookup_action("browser").ok_or("no action")?.activate(None);
-    assert!(shows(NAME) && shows("cannot reach KeePassZero"));
+    assert!(shows(NAME) && shows("cannot reach VaultBadger"));
     ui.commit(
         Change::Browser {
             revoke: Some(NAME.into()),

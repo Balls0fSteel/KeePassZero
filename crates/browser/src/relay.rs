@@ -1,4 +1,4 @@
-//! The stdio-to-socket relay behind `keepasszero-proxy` (Unix only, D1: a local socket,
+//! The stdio-to-socket relay behind `vaultbadger-proxy` (Unix only, D1: a local socket,
 //! never the network).
 //!
 //! The browser starts the proxy and speaks native-messaging frames on its stdin and stdout;

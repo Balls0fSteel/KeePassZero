@@ -4,7 +4,7 @@
 #if os(iOS)
     import SwiftUI
 
-    /// The choice between KeePassZero's own licence and the notices of what it is built from.
+    /// The choice between VaultBadger's own licence and the notices of what it is built from.
     public struct LicencePages: View {
         private let resources: URL?
 
@@ -13,7 +13,7 @@
         public var body: some View {
             List {
                 ForEach(LicenceTexts.fileNames, id: \.self) { name in
-                    let title = name == LicenceTexts.fileNames[0] ? L("KeePassZero Licence") : L("Third-Party Notices")
+                    let title = name == LicenceTexts.fileNames[0] ? L("VaultBadger Licence") : L("Third-Party Notices")
                     NavigationLink {
                         LicencePage(name: name, resources: resources).navigationTitle(Text(title))
                     } label: {

@@ -64,7 +64,7 @@
             /// Held for a whole frame: replies and `announce` come from different threads.
             let writing = NSLock()
             /// One queue per client: one that does not read holds up only its own.
-            let announcements = DispatchQueue(label: "KeePassZero.browser.announce", qos: .utility)
+            let announcements = DispatchQueue(label: "VaultBadger.browser.announce", qos: .utility)
         }
         private var clients: [Int32: ClientState] = [:]
         private var acceptThread: Thread?
@@ -186,7 +186,7 @@
             generation += 1
             let mine = generation
             let thread = Thread { [weak self] in self?.acceptLoop(fd, mine) }
-            thread.name = "KeePassZero.browser.accept"
+            thread.name = "VaultBadger.browser.accept"
             thread.qualityOfService = .utility
             acceptThread = thread
             thread.start()
@@ -299,7 +299,7 @@
                     continue
                 }
                 let thread = Thread { [weak self] in self?.serve(client, handler) }
-                thread.name = "KeePassZero.browser.client"
+                thread.name = "VaultBadger.browser.client"
                 thread.qualityOfService = .userInitiated
                 thread.start()
             }

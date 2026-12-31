@@ -2,7 +2,7 @@
 // Personal values (team, bundle prefix, signing style) go in Local.xcconfig, which is not
 // tracked; copy Local.xcconfig.example to start one (D10).
 
-PRODUCT_NAME = KeePassZero
+PRODUCT_NAME = VaultBadger
 
 // The bundle id is BUNDLE_ID_PREFIX plus the product's own suffix. The placeholder below
 // builds and runs ad-hoc signed; Local.xcconfig replaces it with your own prefix.
@@ -17,15 +17,15 @@ SWIFT_EMIT_LOC_STRINGS = YES
 LOCALIZATION_PREFERS_STRING_CATALOGS = YES
 
 // Sandbox and file access come from the entitlements file alone. Ad-hoc builds use
-// KeePassZero.entitlements; a team-signed build (Local.xcconfig) switches to
-// KeePassZero-Signed.entitlements, which adds the keychain access group the Secure
+// VaultBadger.entitlements; a team-signed build (Local.xcconfig) switches to
+// VaultBadger-Signed.entitlements, which adds the keychain access group the Secure
 // Enclave quick-unlock store needs (it requires a provisioning profile, so an ad-hoc
 // build cannot carry it).
-KPZ_ENTITLEMENTS = App-macOS/KeePassZero.entitlements
+KPZ_ENTITLEMENTS = App-macOS/VaultBadger.entitlements
 // The AutoFill extension's entitlements, switched the same way. The signed variant adds the
 // app group, the keychain access group shared with the app and the AutoFill capability; an
 // ad-hoc build compiles and embeds the extension, but macOS only runs it team-signed.
-KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/KeePassZeroAutoFill.entitlements
+KPZ_AUTOFILL_ENTITLEMENTS = AutoFill-macOS/VaultBadgerAutoFill.entitlements
 // The app group the app and the extension share (settings, recent list, bookmarks): the
 // team prefix plus the bundle prefix, as macOS wants for groups without a profile. Used
 // only by the signed entitlements; Xcode sets TeamIdentifierPrefix from the team.

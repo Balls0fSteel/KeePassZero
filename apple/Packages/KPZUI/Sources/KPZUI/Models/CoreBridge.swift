@@ -297,18 +297,18 @@ public enum UnlockFailure: Sendable, Equatable {
         case .unsupported: String(localized: "This format is not supported.", bundle: .module)
         case .tooLarge: String(localized: "This database is too large to open.", bundle: .module)
         case .noAccess:
-            String(localized: "KeePassZero has no access to this file. Open it again.", bundle: .module)
+            String(localized: "VaultBadger has no access to this file. Open it again.", bundle: .module)
         case .unreadable: String(localized: "The file could not be read.", bundle: .module)
         case .quickUnlockExpired:
             String(localized: "Quick unlock has expired. Enter the password.", bundle: .module)
         case .quickUnlockFailed:
             String(localized: "Quick unlock did not work. Enter the password.", bundle: .module)
         case .unlockInApp:
-            String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in KeePassZero, or enable Quick Unlock for it there.", bundle: .module)
+            String(localized: "This database needs more memory to unlock than AutoFill may use. Unlock it in VaultBadger, or enable Quick Unlock for it there.", bundle: .module)
         case .openInAppFirst:
-            String(localized: "AutoFill cannot reach this database. Open it once in KeePassZero, then try again.", bundle: .module)
+            String(localized: "AutoFill cannot reach this database. Open it once in VaultBadger, then try again.", bundle: .module)
         case .needsHardwareKey:
-            String(localized: "This database needs its hardware key. Open it in KeePassZero.", bundle: .module)
+            String(localized: "This database needs its hardware key. Open it in VaultBadger.", bundle: .module)
         case .hardwareKey(let problem): problem.message
         case .cloud(let problem): problem.message
         case .other: String(localized: "The database could not be opened.", bundle: .module)

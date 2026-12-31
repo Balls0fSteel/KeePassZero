@@ -44,7 +44,7 @@ public enum HardwareKeyProblem: Sendable, Hashable {
         case .timedOut:
             String(localized: "The hardware key did not answer in time. Unplug it, plug it in again and try again.", bundle: .module)
         case .accessDenied:
-            String(localized: "macOS did not allow KeePassZero to use the hardware key. Open System Settings > Privacy & Security > Input Monitoring, turn on KeePassZero, then try again.", bundle: .module)
+            String(localized: "macOS did not allow VaultBadger to use the hardware key. Open System Settings > Privacy & Security > Input Monitoring, turn on VaultBadger, then try again.", bundle: .module)
         case .cancelled:
             String(localized: "Waiting for the hardware key was cancelled.", bundle: .module)
         case .mismatch:

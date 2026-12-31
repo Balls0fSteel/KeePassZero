@@ -108,9 +108,9 @@ struct AutoFillDatabaseList: View {
                 Label(L("No Databases"), systemImage: "lock.rectangle.stack")
             } description: {
                 if model.recentListOff {
-                    Text(L("Turn on “Remember recently opened databases” in KeePassZero’s settings. AutoFill offers the databases in that list."))
+                    Text(L("Turn on “Remember recently opened databases” in VaultBadger’s settings. AutoFill offers the databases in that list."))
                 } else {
-                    Text(L("Open a database in KeePassZero first. AutoFill offers the databases in its recent list."))
+                    Text(L("Open a database in VaultBadger first. AutoFill offers the databases in its recent list."))
                 }
             }
         } else {
@@ -393,12 +393,12 @@ struct AutoFillEntryList: View {
 
     private var emptyDescription: LocalizedStringResource {
         switch model.mode {
-        case .oneTimeCode: L("No entry in this database has a one-time code. Choose another database, or add a code in KeePassZero.")
+        case .oneTimeCode: L("No entry in this database has a one-time code. Choose another database, or add a code in VaultBadger.")
         case .passkey:
             model.hasOnlyUnacceptedPasskeys
                 ? L("Search to find another login, or choose another database.")
                 : L("This database has no passkey or password for this site. Search to find another login, or choose another database.")
-        default: L("No entry in this database has a password to fill. Choose another database, or add the login in KeePassZero.")
+        default: L("No entry in this database has a password to fill. Choose another database, or add the login in VaultBadger.")
         }
     }
 

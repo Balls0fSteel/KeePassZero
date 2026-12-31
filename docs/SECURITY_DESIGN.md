@@ -1,6 +1,6 @@
 # Security design
 
-What KeePassZero protects, how, and where the protection ends. Decision numbers refer to
+What VaultBadger protects, how, and where the protection ends. Decision numbers refer to
 [DECISIONS.md](DECISIONS.md). To report a vulnerability see [SECURITY.md](../SECURITY.md).
 
 ## Threat model
@@ -587,7 +587,7 @@ reliably wiped.
   for a touch. A cancel while nothing runs is dropped, not kept for the next exchange.
 - **AutoFill does not use the key (R7).** The extension has no HID access. It reads the
   per-database "uses a hardware key" flag from the shared settings and, for such a
-  database, says "This database needs its hardware key. Open it in KeePassZero." instead of
+  database, says "This database needs its hardware key. Open it in VaultBadger." instead of
   asking for a password; passkey registration leaves those databases out of its list.
 
 ## Updates on Windows (D46)

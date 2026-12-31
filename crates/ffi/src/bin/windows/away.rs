@@ -76,7 +76,7 @@ pub(super) fn raise(window: HWND) {
     }
 }
 
-/// Open KeePassZero: every hidden window comes back, with the one used last in front.
+/// Open VaultBadger: every hidden window comes back, with the one used last in front.
 fn show_all() {
     let front = front_most();
     for window in roots() {
@@ -139,10 +139,10 @@ pub(super) fn menu(host: HWND, x: i32, y: i32) {
     // SAFETY: a menu made and destroyed here, over a window of this thread.
     let chosen = unsafe {
         let menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, SHOW_ID, w!("&Open KeePassZero"));
+        AppendMenuW(menu, MF_STRING, SHOW_ID, w!("&Open VaultBadger"));
         AppendMenuW(menu, MF_STRING | locked, LOCK_ID, w!("&Lock all databases"));
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(menu, MF_STRING, QUIT_ID, w!("&Quit KeePassZero"));
+        AppendMenuW(menu, MF_STRING, QUIT_ID, w!("&Quit VaultBadger"));
         SetMenuDefaultItem(menu, SHOW_ID as u32, 0);
         // In front, so that a click elsewhere closes the menu.
         SetForegroundWindow(host);
@@ -459,7 +459,7 @@ impl Window {
         if !settings::current().keep_running_told {
             let _ = settings::update(|s| s.keep_running_told = true);
             tray::tell(
-                "KeePassZero is still running",
+                "VaultBadger is still running",
                 "Click its icon beside the clock to open it. A right click has Lock and Quit.",
             );
         }

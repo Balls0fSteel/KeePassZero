@@ -1,10 +1,12 @@
-# KeePassZero for Linux
+# VaultBadger for Linux
 
 The GTK 4 app makes, opens and edits local KDBX 3.1 and 4.x databases. Saves write KDBX 4.1.
 Use [synthetic copies for testing](LINUX-MANUAL-TESTS.md). The 1.0 beta provides Linux source for local builds.
 
 For a terminal or a system without GTK, use the [static CLI and TUI](LINUX-TERMINAL.md).
-Both clients share the same recovery directory and writer lock.
+Both clients share the same recovery directory and writer lock. The private
+`keepasszero` directories stay in place across upgrades so settings, backups
+and browser registrations remain available.
 
 ## Run a local build
 
@@ -12,7 +14,7 @@ Choose `x86_64` for Intel or AMD and `aarch64` for 64-bit ARM. In the directory
 containing the AppImage and its matching checksum, run the following in Bash.
 
 ```bash
-app="KeePassZero-1.0.0-beta.6-$(uname -m).AppImage"
+app="VaultBadger-1.0.0-beta.6-$(uname -m).AppImage"
 sha256sum -c "$app.sha256" && chmod +x "$app" && "./$app"
 ```
 
@@ -32,9 +34,11 @@ Desktops do not know the `.kdbx` type by themselves. From the source folder,
 install the type and the desktop file for your user:
 
 ```bash
-xdg-mime install --mode user packaging/linux/keepasszero-kdbx.xml
-install -Dm644 packaging/linux/org.keepasszero.KeePassZero.desktop \
+xdg-mime install --mode user packaging/linux/vaultbadger-kdbx.xml
+install -Dm644 packaging/linux/org.vaultbadger.VaultBadger.desktop \
   -t ~/.local/share/applications
+install -Dm644 site/img/icon-128.png \
+  ~/.local/share/icons/hicolor/128x128/apps/org.vaultbadger.VaultBadger.png
 ```
 
 Then edit `Exec=` in the installed desktop file to the full path of the AppImage
@@ -136,7 +140,7 @@ The main menu has the following, some of it under **Database**:
 - A browser's passkey QR connects a nearby phone. For direct sign-in on Linux, choose
   **Open Browser Integration** and follow the [passkey steps](#sign-in-with-a-saved-passkey).
   To continue on a phone for a request you started here, choose **Show QR Code for Phone** and scan with
-  KeePassZero on the phone while the browser waits. Keep Bluetooth on. The picture closes
+  VaultBadger on the phone while the browser waits. Keep Bluetooth on. The picture closes
   after 90 seconds. If the browser stopped waiting, request a fresh code there. Never scan a code someone sent you.
 - **Undo** and **Redo** of saved changes, until the database is locked or merged.
 - **Password Health…**: reused, weak and expired passwords, checked on this computer.
@@ -249,7 +253,7 @@ be opened locally with the original credentials.
 
 ## Browser integration
 
-Through the unmodified KeePassXC-Browser extension, KeePassZero can fill and save
+Through the unmodified KeePassXC-Browser extension, VaultBadger can fill and save
 logins, create passkeys and use them to sign in. Browser integration is **off**
 until you turn it on. It opens no network connection.
 
@@ -260,19 +264,19 @@ until you turn it on. It opens no network connection.
 3. Unlock a KDBX 4 database and choose Connect in the extension. Compare the key
    fingerprint, name the connection and choose **Pair**. The pairing is saved
    in the database.
-4. When a site has a login, KeePassZero asks before it hands it over: **Allow Once**, **Allow
+4. When a site has a login, VaultBadger asks before it hands it over: **Allow Once**, **Allow
    Until Locked** (this browser, this site and the entries that match now) or **Deny**. Saving a
    login asks every time.
 
 - Chrome, Chromium, Brave, Edge, Vivaldi and Firefox are set up when their
   configuration folder exists. Firefox 147 and later can keep it in `~/.config/mozilla`. There
   the extension needs Firefox 164 or later. If a browser already uses another program,
-  usually KeePassXC, nothing changes until you choose **Use KeePassZero…** and
+  usually KeePassXC, nothing changes until you choose **Use VaultBadger…** and
   confirm. That program's file is kept beside ours and put back when you turn
   browser integration off.
 - **Flatpak and Snap browsers cannot connect.** Their sandbox keeps them from
   starting the helper program. Use a browser package of your distribution.
-- KeePassZero asks before it fills or saves. **Deny**, closing the question,
+- VaultBadger asks before it fills or saves. **Deny**, closing the question,
   locking and two minutes without an answer all refuse the request.
 - Locking or closing the database ends the browser's access at once. The extension
   stays connected and hears only that no database is open. A click on it brings the
@@ -287,7 +291,7 @@ until you turn it on. It opens no network connection.
 - **Paired with this database** in the same window lists the browsers and
   revokes them.
 
-The helper `keepasszero-proxy` must be beside the app. Turning the feature on
+The helper `vaultbadger-proxy` must be beside the app. Turning the feature on
 copies it to `$XDG_DATA_HOME/keepasszero` (`~/.local/share/keepasszero`), so the
 AppImage can move. It talks to the app over a private socket in
 `$XDG_RUNTIME_DIR/keepasszero` that only your user can open. Turning the feature
@@ -300,7 +304,7 @@ off removes the copy, the socket and the browser files.
    **General → Passkeys → Enable passkeys**.
 2. Start passkey sign-in on the website. If the browser already shows a phone QR,
    close it and start again. No screenshot or phone is needed.
-3. Check the website and browser shown in KeePassZero. Select the account,
+3. Check the website and browser shown in VaultBadger. Select the account,
    enter the database master password when required and choose **Sign In**.
    If you use a key file, keep it available.
 
@@ -315,10 +319,10 @@ Use the GTK app and a writable KDBX 4 database.
 Pair KeePassXC-Browser and enable passkeys as above. No phone is needed.
 
 1. Sign in to the website. In its security settings, choose **Add passkey**.
-2. Check the website, browser and account in KeePassZero. Under **Save to**,
+2. Check the website, browser and account in VaultBadger. Under **Save to**,
    keep the suggested login, pick another login for this site or choose a
    new entry in **Browser Passwords**. If there are no eligible logins,
-   KeePassZero offers a new entry. Existing passwords and passkeys stay intact.
+   VaultBadger offers a new entry. Existing passwords and passkeys stay intact.
 3. Enter the database master password when required and choose **Create Passkey**.
    Keep your key file or hardware key available if you use one. Wait for the
    website to confirm, then try signing in with the saved passkey.
@@ -392,15 +396,15 @@ commands at the repository root.
 ```bash
 export CARGO_INCREMENTAL=0
 nice -n 19 cargo build --locked --release -p kpz-linux --features linux-ui
-nice -n 19 cargo build --locked --release -p kpz-browser --bin keepasszero-proxy
+nice -n 19 cargo build --locked --release -p kpz-browser --bin vaultbadger-proxy
 nice -n 19 cargo clippy --locked -p kpz-linux --features linux-ui --all-targets -- -D warnings
 GDK_BACKEND=x11 GTK_A11Y=none GSK_RENDERER=cairo GSETTINGS_BACKEND=memory GIO_USE_VFS=local \
   nice -n 19 xvfb-run -a dbus-run-session -- cargo test --locked --release -p kpz-linux --features linux-ui
 ```
 
 The feature is off by default. Normal workspace tests alone skip the Linux UI.
-The native executable is `target/release/keepasszero`. Browser integration needs
-`keepasszero-proxy` in the same folder. The packaging script puts both in the AppImage.
+The native executable is `target/release/vaultbadger`. Browser integration needs
+`vaultbadger-proxy` in the same folder. The packaging script puts both in the AppImage.
 
 ## Make an AppImage
 

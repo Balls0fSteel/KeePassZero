@@ -149,7 +149,7 @@ final class IdentityStoreSync {
     private let settings: AppSettings
     private(set) var parts: [UUID: [IdentityRecord]]
     private var tail: Task<Void, Never>?
-    private let log = Logger(subsystem: "KeePassZero", category: "identity-store")
+    private let log = Logger(subsystem: "VaultBadger", category: "identity-store")
 
     init(settings: AppSettings, store: any IdentityStoring = SystemIdentityStore()) {
         self.settings = settings

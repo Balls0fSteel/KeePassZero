@@ -29,7 +29,7 @@
 
     <application>
         <service
-            android:name=".passkey.LoginProviderService"
+            android:name="app.keepasszero.fill.passkey.LoginProviderService"
             android:enabled="@bool/fill_passkeys_supported"
             android:exported="true"
             android:label="@string/fill_app_name"
@@ -44,7 +44,7 @@
         </service>
 
         <service
-            android:name=".autofill.LoginFillService"
+            android:name="app.keepasszero.fill.autofill.LoginFillService"
             android:exported="true"
             android:label="@string/fill_app_name"
             android:permission="android.permission.BIND_AUTOFILL_SERVICE">

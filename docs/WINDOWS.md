@@ -1,4 +1,4 @@
-# KeePassZero for Windows
+# VaultBadger for Windows
 
 Use a disposable copy of a [synthetic test database](../tests/fixtures/MANIFEST.md).
 This is an unsigned development executable. Use ARM64 on Windows on Arm and x64
@@ -137,12 +137,12 @@ an unlocked database stays unlocked until it locks as usual, and the browser can
   becomes a draft and the database locks first, as closing does. During a save the window stays until the save has
   ended, and stays for good when the save was refused. A draft that is only in memory asks as
   before. Without an icon (Explorer does not answer) nothing hides.
-- **The icon** says only "KeePassZero: locked" or "unlocked", and is grey while locked. A click or Enter shows the
-  windows again. Its menu has **Open KeePassZero**, **Lock all databases** and **Quit KeePassZero**. Quit
+- **The icon** says only "VaultBadger: locked" or "unlocked", and is grey while locked. A click or Enter shows the
+  windows again. Its menu has **Open VaultBadger**, **Lock all databases** and **Quit VaultBadger**. Quit
   closes every window as its X does without the setting. A window that refuses comes forward, and the program goes on.
 - **Questions from the browser** appear alone, on top, and have the usual two minutes. An update is not offered
   while the window is hidden; the menu has it afterwards.
-- **Start with Windows** writes `KeePassZero` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: the
+- **Start with Windows** writes `VaultBadger` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`: the
   quoted path and `--background` (`autostart.rs`). Such a start shows only the icon. It unlocks and asks nothing;
   with **At start: reopen** the locked databases are there when the window is shown. The registry is the truth, not
   `settings.json`. If Windows turned the entry off (Settings > Apps > Startup, or Task Manager), the
@@ -457,9 +457,9 @@ program can race the last check.
 
 ## Changes arriving after a save
 
-After unlocking a KDBX 4 database, KeePassZero monitors the open file and
+After unlocking a KDBX 4 database, VaultBadger monitors the open file and
 recognized copies in the local OneDrive folder or any other folder. The provider handles
-syncing. KeePassZero uses no account connection. The monitor checks file
+syncing. VaultBadger uses no account connection. The monitor checks file
 metadata every two seconds and
 content at least every 30 seconds. It waits for the same changed contents
 twice before merging. A byte-identical download causes no update.
@@ -548,9 +548,9 @@ SDK. Run from the repository root in PowerShell.
 
 ```powershell
 $env:CARGO_INCREMENTAL = "0"
-cargo build --locked --release -p kpz-ffi --features windows-ui --bin keepasszero-windows
-cargo test --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows
-.\target\release\keepasszero-windows.exe
+cargo build --locked --release -p kpz-ffi --features windows-ui --bin vaultbadger-windows
+cargo test --locked -p kpz-ffi --features windows-ui --bin vaultbadger-windows
+.\target\release\vaultbadger-windows.exe
 ```
 
 For a build intended to leave the machine, use a fresh PowerShell session and
@@ -657,10 +657,10 @@ Windows PowerShell 5.1. The setup needs NSIS 3: `makensis.exe` in `PATH`, or nam
 
 It builds with `--locked` and the path-remapping flags above (plus `/PDBALTPATH`, so the
 debug directory holds only a file name), builds the client and the browser relay
-(`keepasszero-proxy`, `-p kpz-browser`), copies the executables to
-`dist\keepasszero-windows-<version>-x64.exe` and `...-arm64.exe` and, beside each,
-`dist\keepasszero-proxy-<version>-x64.exe` and `...-arm64.exe`, makes
-`dist\keepasszero-setup-<version>-x64.exe` and `...-arm64.exe`, writes
+(`vaultbadger-proxy`, `-p kpz-browser`), copies the executables to
+`dist\vaultbadger-windows-<version>-x64.exe` and `...-arm64.exe` and, beside each,
+`dist\vaultbadger-proxy-<version>-x64.exe` and `...-arm64.exe`, makes
+`dist\vaultbadger-setup-<version>-x64.exe` and `...-arm64.exe`, writes
 `dist\LICENSE.md` and `dist\THIRD-PARTY-NOTICES.md`, writes `dist\SHA256SUMS` (`sha256sum`
 format: every program and the two text files) and scans every shipped
 file for the builder's user name and home path. It also checks that the C runtime is inside the
@@ -675,13 +675,13 @@ publishes nothing.
 
 ```powershell
 Get-Content SHA256SUMS
-(Get-FileHash -Algorithm SHA256 .\keepasszero-windows-<version>-x64.exe).Hash
+(Get-FileHash -Algorithm SHA256 .\vaultbadger-windows-<version>-x64.exe).Hash
 ```
 
 The hash must equal the one in `SHA256SUMS`, compared case-insensitively. **Portable layout:**
 download the client and the proxy of the same version and architecture into the same folder and
-keep their names; Browser support looks for `keepasszero-proxy.exe` next to the client and, for
-`keepasszero-windows-<version>-<arch>.exe`, for `keepasszero-proxy-<version>-<arch>.exe`
+keep their names; Browser support looks for `vaultbadger-proxy.exe` next to the client and, for
+`vaultbadger-windows-<version>-<arch>.exe`, for `vaultbadger-proxy-<version>-<arch>.exe`
 (no rename needed). Verify both hashes. Without the proxy the program works, and switching
 Browser support on says the proxy is missing. The portable
 executable is unsigned, so Windows SmartScreen warns on first start ("Windows protected
@@ -718,15 +718,21 @@ The owner's release steps are in [work/windows-release.md](work/windows-release.
 
 ## Setup program
 
-`packaging/windows/keepasszero.nsi` (NSIS 3, English). For the current user, without administrator
-rights, into `%LOCALAPPDATA%\Programs\KeePassZero`, or for all users into Program Files, which asks
+`packaging/windows/vaultbadger.nsi` (NSIS 3, English). For the current user, without administrator
+rights, into `%LOCALAPPDATA%\Programs\VaultBadger`, or for all users into Program Files, which asks
 for an administrator. A later setup finds the installation and replaces it in the same place. It needs Windows 10
 version 1809 or later; the ARM64 one needs Windows on ARM.
 
-It installs the client as `KeePassZero.exe`, the relay, the updater, the licence and the notices, a Start menu
+A new installation includes the client as `VaultBadger.exe`, the relay, the updater, the licence and the notices, a Start menu
 entry, a desktop shortcut if wanted, an entry in Settings > Apps, and **Open with** for `.kdbx` files. The
 program that opens them now stays the default. Settings and backups are the ones the portable app
 uses, so both can be used side by side.
+
+An upgrade from KeePassZero keeps the installation directory and the original
+program filenames (`KeePassZero.exe`, `keepasszero-proxy.exe` and
+`keepasszero-updater.exe`). Existing startup entries and browser registrations
+can then still launch the same files for every user. Shortcuts and the Apps
+listing show VaultBadger. Both layouts keep the existing data and Hello keys.
 
 | Switch | Meaning |
 |---|---|
@@ -735,22 +741,22 @@ uses, so both can be used side by side.
 | `/D=<folder>` | another folder; must be the last switch, without quotes |
 | `/UPDATE=<process>`, `/MARK=<handle>` | used by the updater: wait for that process, and start the app afterwards; until then a start of the app ends at once |
 
-- **Nothing is ended.** While KeePassZero runs, also with only its icon beside the clock, the setup asks to close it
-  (**Quit KeePassZero** in the menu of the icon); a silent one waits 15 seconds and gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
+- **Nothing is ended.** While VaultBadger runs, also with only its icon beside the clock, the setup asks to close it
+  (**Quit VaultBadger** in the menu of the icon); a silent one waits 15 seconds and gives up. The relay and the updater may be in use by a browser: they are moved aside (`*.old0`) and deleted by a later
   setup or the uninstaller.
 - **All or nothing.** New files are written beside the old ones first and then take their places, the client before the others.
-- **Uninstalling** first runs `KeePassZero.exe --unregister`, which takes out the browser entries that start this folder's relay and the start with Windows of this copy.
+- **Uninstalling** first runs the installed client with `--unregister`, which takes out the browser entries that start this folder's relay and the start with Windows of this copy.
   A box, not ticked, also removes settings, recent files and Hello data. Both are for the user who uninstalls, also when
   another one gives the administrator rights: what other users of the PC have stays. Databases, backups and drafts always stay;
   backups and drafts are in `%LOCALAPPDATA%\KeePassZero\Backups`.
 
 `tools\windows\test-setup.ps1` runs a real installation, an update from a local server, files in use and the
-uninstaller on the PC it is started on (`-AllUsers` as administrator). It refuses a PC where KeePassZero is
+uninstaller on the PC it is started on (`-AllUsers` as administrator). It refuses a PC where VaultBadger is
 installed. The packaging workflow runs both.
 
 ## Updates
 
-D46. Only a copy the setup program installed updates itself. `keepasszero-updater.exe` (`crates/update`) does everything that
+D46. Only a copy the setup program installed updates itself. `vaultbadger-updater.exe` (`crates/update`) does everything that
 touches the network, through WinHTTP. The client starts it and reads its words; what is asked and
 shown is in `update.rs` and `ui.rs`.
 
@@ -764,7 +770,7 @@ shown is in `update.rs` and `ui.rs`.
    fails, the old version starts.
 
 A second running copy, or a window that cannot close, stops step 3 before anything happens. If another user of the PC has
-a KeePassZero open, a copy for all users asks first: Windows does not say whether it is the same one, which would stop the setup. A start
+a VaultBadger open, a copy for all users asks first: Windows does not say whether it is the same one, which would stop the setup. A start
 of the app during step 3 ends at once, because it would keep the file busy; the app comes back by itself. The settings
 `update_check`, `update_asked`, `update_last`, `update_seen` and `update_installing` belong to this.
 
@@ -774,7 +780,12 @@ of the app during step 3 ends at once, because it would keep the file busy; the 
 cargo run --release -p kpz-update --features release-tool --bin kpz-release -- sign KEY-FILE update.txt DIST-FOLDER
 ```
 
-`DIST-FOLDER` has both setup programs and `SHA256SUMS`. A second folder can be given, to list a release and a test version together. The
+`DIST-FOLDER` contains both architectures and `SHA256SUMS`. After Beta 6, publish
+each setup twice, as `vaultbadger-setup-<version>-<arch>.exe` and
+`keepasszero-setup-<version>-<arch>.exe`. The signing tool checks both filenames,
+hashes and identical contents. Earlier updaters construct the old download URL
+locally, so keep the published repository and update list URLs working.
+A second folder can be given to list a release and a test version together. The
 list must always name **every** version that is still to be offered: signing only a test version takes the release out. `show update.txt` checks
 a list with the keys of this source. `-` as `KEY-FILE` reads the key from standard input.
 
@@ -882,8 +893,8 @@ logins from the open database. It is off by default.
 
 **Switching it on** (Menu > Settings…) starts one named-pipe server for the whole program, not
 one per window; switching it off stops it and disconnects every browser. If it cannot start,
-a message says why and the setting stays off: `keepasszero-proxy.exe` is missing next to the
-program, or another program (or another copy of KeePassZero) already owns the pipe. With the
+a message says why and the setting stays off: `vaultbadger-proxy.exe` is missing next to the
+program, or another program (or another copy of VaultBadger) already owns the pipe. With the
 setting on at launch the server starts then, with the same message on failure.
 
 **Menu > Browser integration and passkeys…** shows what is registered per browser (Google Chrome, Chromium,
@@ -949,7 +960,7 @@ a draft instead of being discarded. A file that still needs the upgrade to KDBX 
 silently: the status says so, and a lock stages the encrypted copy in Recover.
 
 **Packaging.** The portable download and each MSIX hold the proxy (`package.ps1` builds it for both
-architectures; the MSIX carries it as `keepasszero-proxy.exe` beside `KeePassZero.exe`). Inside an MSIX the image path itself is not the risk:
+architectures; the MSIX carries it as `vaultbadger-proxy.exe` beside `VaultBadger.exe`). Inside an MSIX the image path itself is not the risk:
 `QueryFullProcessImageNameW` returns the real install path under `C:\Program Files\WindowsApps\<package>`,
 the same path `current_exe` gives, so the peer comparison holds if the proxy sits next to the
 exe. The risk is **virtualisation**: a full-trust MSIX app's writes to HKCU\Software and to
@@ -959,7 +970,7 @@ turned off (the `unvirtualizedResources` restricted capability) before Install i
 None of this could be checked here (no MSIX is installed); it is an owner hand check in
 [WINDOWS-MANUAL-TESTS.md](WINDOWS-MANUAL-TESTS.md).
 
-**The proxy checks the pipe's owner.** After connecting, `keepasszero-proxy` asks Windows which
+**The proxy checks the pipe's owner.** After connecting, `vaultbadger-proxy` asks Windows which
 process owns the server end of the pipe and relays only when that process runs as the same user;
 otherwise it exits as "not listening" (code 3). While every pipe instance is taken it waits up to five seconds. The accept loop of the app survives clients that
 connect and drop at once, and only the stop event ends it.

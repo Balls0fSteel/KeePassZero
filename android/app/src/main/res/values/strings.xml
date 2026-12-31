@@ -113,20 +113,20 @@
     <string name="failure_wrong_credentials">Wrong password or key file. Check both and try again.</string>
     <string name="failure_not_a_database">This file is not a KeePass database. Choose a .kdbx file.</string>
     <string name="failure_damaged">This file is damaged or incomplete. Check that your cloud app has finished downloading it, or restore a backup.</string>
-    <string name="failure_unsupported">This database uses a feature that KeePassZero does not support, such as a hardware key.</string>
+    <string name="failure_unsupported">This database uses a feature that VaultBadger does not support, such as a hardware key.</string>
     <string name="failure_too_large">This database is too large, or asks for more memory than this phone can give.</string>
     <string name="failure_unusual_cost">This database asks for unusually much memory or work to unlock. If the file came from someone else, it may be made to freeze your phone. Go on only if you know this file.</string>
     <string name="unusual_title">Unlock this database?</string>
     <string name="unusual_go_on">Unlock anyway</string>
     <string name="failure_bad_key_file">The key file cannot be read or is not valid. Choose it again.</string>
-    <string name="lent_file">%1$s only lets KeePassZero read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from %1$s works in full.</string>
+    <string name="lent_file">%1$s only lets VaultBadger read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from %1$s works in full.</string>
     <string name="lent_pick">Choose the file</string>
-    <string name="lent_file_unnamed">The other app only lets KeePassZero read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from the other app works in full.</string>
+    <string name="lent_file_unnamed">The other app only lets VaultBadger read this file, so changes cannot be saved. Choose the same file once in the next window. After that, opening it from the other app works in full.</string>
     <string name="failure_sign_in">The cloud service wants you to sign in again.</string>
     <string name="sign_in">Sign in</string>
     <string name="sign_out">Sign out</string>
     <string name="sign_in_to">Sign in to %1$s</string>
-    <string name="sign_in_hint">Your browser opens the service\u2019s own page. KeePassZero never sees that password. It asks for access to your files, and uses only the database you choose.</string>
+    <string name="sign_in_hint">Your browser opens the service\u2019s own page. VaultBadger never sees that password. It asks for access to your files, and uses only the database you choose.</string>
     <string name="signing_in">Waiting for the browser…</string>
     <string name="places_open">Where is it?</string>
     <string name="places_new">Where should it go?</string>
@@ -136,14 +136,14 @@
     <string name="cloud_folders">Folders</string>
     <string name="cloud_files">Files</string>
     <string name="cloud_pick">Choose a database in %1$s</string>
-    <string name="cloud_pick_hint">On the service\u2019s own page. KeePassZero sees only the files you choose there and the ones it makes.</string>
+    <string name="cloud_pick_hint">On the service\u2019s own page. VaultBadger sees only the files you choose there and the ones it makes.</string>
     <string name="cloud_picked">Already chosen</string>
     <string name="cloud_empty">No databases or folders here.</string>
     <string name="cloud_here">Create it here</string>
     <string name="cloud_name_taken">A file of that name is already here. Go back and choose another name.</string>
     <string name="offline_version">No connection: this is the last version seen on this phone. Changes are merged later.</string>
     <string name="sign_in_version">Signed out: this is the last version seen on this phone. Sign in again to get newer changes.</string>
-    <string name="failure_no_access">KeePassZero may no longer use this file. Choose it again.</string>
+    <string name="failure_no_access">VaultBadger may no longer use this file. Choose it again.</string>
     <string name="failure_file_missing">The file is not there. It may have been moved or deleted. Choose it again.</string>
     <string name="failure_offline">The app that holds this file cannot reach it now. Check the internet connection and try again.</string>
     <string name="failure_read_only">This file cannot be changed here. Check its permissions in the app that holds it.</string>
@@ -174,7 +174,7 @@
     <string name="try_again">Try again</string>
     <string name="upgrade">Upgrade and save</string>
     <string name="upgrade_title">Save in the newer format?</string>
-    <string name="upgrade_text">This database has the old KDBX 3.1 format. KeePassZero saves KDBX 4.1. Very old KeePass apps may not open it any more. The old file is kept as a backup on this phone.</string>
+    <string name="upgrade_text">This database has the old KDBX 3.1 format. VaultBadger saves KDBX 4.1. Very old KeePass apps may not open it any more. The old file is kept as a backup on this phone.</string>
     <string name="merged">Changes from the file were added.</string>
 
     <!-- Browsing -->
@@ -235,8 +235,8 @@
     <string name="no_browser">No app on this phone opens this address.</string>
     <string name="attachment_damaged">Damaged</string>
     <string name="file_saved">File saved.</string>
-    <string name="nothing_saved">Nothing was saved: KeePassZero was closed or locked meanwhile. Please try again.</string>
-    <string name="file_not_used">The file was not used: KeePassZero was closed or locked meanwhile. Please try again.</string>
+    <string name="nothing_saved">Nothing was saved: VaultBadger was closed or locked meanwhile. Please try again.</string>
+    <string name="file_not_used">The file was not used: VaultBadger was closed or locked meanwhile. Please try again.</string>
     <string name="not_opened">Not opened yet</string>
     <string name="file_not_saved">The file could not be saved. Try another place.</string>
     <string name="expired_on">Expired on %1$s</string>
@@ -360,7 +360,7 @@
     <string name="add_code">Add code</string>
     <string name="replace_code">Replace code</string>
     <string name="code_replaces">This entry already has a one-time code. The new one replaces it.</string>
-    <string name="link_unsupported">This link sets up a kind of one-time code that KeePassZero does not support.</string>
+    <string name="link_unsupported">This link sets up a kind of one-time code that VaultBadger does not support.</string>
     <string name="link_unreadable">This link does not hold a readable one-time code.</string>
 
     <!-- The page of the open database -->
@@ -527,9 +527,9 @@
     <string name="autofill">Autofill</string>
     <string name="autofill_passwords">Fill passwords in apps and browsers</string>
     <string name="service_on">On</string>
-    <string name="service_off">Off. Tap to choose KeePassZero in the phone settings.</string>
+    <string name="service_off">Off. Tap to choose %1$s in the phone settings.</string>
     <string name="service_unknown">The phone does not say. Tap to look in its settings.</string>
-    <string name="service_page_missing">The page did not open. Search for “passwords” in the Settings app and turn on KeePassZero there. On Xiaomi, Redmi and POCO phones, look under Passwords &amp; accounts or Autofill service, then Additional services.</string>
+    <string name="service_page_missing">The page did not open. Search for “passwords” in the Settings app and turn on %1$s there. On Xiaomi, Redmi and POCO phones, look under Passwords &amp; accounts or Autofill service, then Additional services.</string>
     <string name="autofill_unsupported">This phone does not offer it.</string>
     <string name="chrome_filling">Filling in Chrome</string>
     <string name="chrome_beta_filling">Filling in Chrome Beta</string>
@@ -550,5 +550,5 @@
     <string name="about">About</string>
     <string name="version">Version %1$s</string>
     <string name="notices">Licences</string>
-    <string name="notices_hint">KeePassZero and the software it uses</string>
+    <string name="notices_hint">VaultBadger and the software it uses</string>
 </resources>

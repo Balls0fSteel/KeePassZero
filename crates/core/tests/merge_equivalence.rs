@@ -3,7 +3,9 @@
 //! recorded value. The recorded values were taken from the linear-lookup merge before it
 //! was indexed (see docs/reviews/m2-engine.md), so this test proves the indexed merge
 //! gives exactly the same result; those that involve two recycle bins, or a bin only one
-//! side kept, were recorded again when the merge learned to join them. UUIDs are random per run; the dump replaces each by the
+//! side kept, were recorded again when the merge learned to join them. The VaultBadger rename
+//! changed only Meta/Generator, verified against all 400 original fingerprints.
+//! UUIDs are random per run; the dump replaces each by the
 //! number of its first appearance in document order, so the hash does not depend on them.
 //!
 //! To record again after a deliberate change of merge rules:

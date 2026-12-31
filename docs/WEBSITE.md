@@ -7,13 +7,13 @@ root of the independent `gh-pages` branch. English only for now.
 
 | File | Content |
 |---|---|
-| `site/index.html` | What KeePassZero is; beta status and platform availability |
+| `site/index.html` | What VaultBadger is; beta status and platform availability |
 | `site/download.html` | Apple TestFlight, Linux source, the newest release's files, `Get-FileHash` check, SmartScreen note |
 | `site/privacy.html` | The app collects and sends us nothing (D1), and what the Android and iPhone apps do with cloud storage (D35-D37, D39); the site sets no cookies; GitHub hosts it. This is the Store listings' privacy policy URL |
 | `site/support.html` | Apple beta installation, safe troubleshooting, TestFlight feedback and GitHub Issues |
 | `site/donate.html` | Optional donations, separate from product support |
 | `site/404.html` | Not-found page (links are made root-relative at build time) |
-| `site/css/style.css`, `site/img/` | One stylesheet (light and dark); the Mac app icon's PNGs (no metadata) |
+| `site/css/style.css`, `site/img/` | One stylesheet (light and dark); VaultBadger icon PNGs (no metadata) |
 | `update.txt` | Not in `site/`: the signed list of Windows versions (D46). It is made for a release and exists only on `gh-pages`, see below |
 | `site/partials/` | Header and footer, inserted into every page |
 | `site/build.py`, `site/test_build.py` | The build and its unit tests (standard library only) |
@@ -29,13 +29,17 @@ Only the donation page carries approved account links. Add any new public asset 
 The build ignores other files and refuses symlinks in its inputs.
 `build.py` fills `{{REPO}}`,
 `{{REPO_URL}}`, `{{SITE_URL}}`, `{{RELEASES_URL}}` from `GITHUB_REPOSITORY` (set by
-Actions) or `--repo owner/name`, and `{{VERSION}}`. In `download.html` the block between
+Actions) or `--repo owner/name`, and `{{WINDOWS_EXAMPLE}}` (the x64 portable
+filename for the checksum example). In `download.html` the block between
 `<!-- build:release -->` and `<!-- /build:release -->` is replaced with the newest
-non-draft release's `keepasszero-setup-<v>-{x64,arm64}.exe`, `keepasszero-windows-<v>-{x64,arm64}.exe`,
-`keepasszero-proxy-<v>-{x64,arm64}.exe` and `SHA256SUMS` links, read from the GitHub
+non-draft release's `vaultbadger-setup-<v>-{x64,arm64}.exe`, `vaultbadger-windows-<v>-{x64,arm64}.exe`,
+`vaultbadger-proxy-<v>-{x64,arm64}.exe` and `SHA256SUMS` links, read from the GitHub
 releases API or a reviewed JSON file. With no release it shows "No release yet" and links
 the releases page. Only `https://github.com/` asset URLs are used. A placeholder left
 unfilled, a broken local link or malformed HTML fails the build.
+Older releases use the `keepasszero-` prefix. When both prefixes are present, the
+builder prefers `vaultbadger-` and hides the duplicate setup downloads. The Android
+links and Linux tag refer to the tested beta and change with the release notes.
 
 ## Build and preview locally
 
@@ -43,7 +47,7 @@ Activate a Python virtual environment and use a placeholder repository name.
 
 ```
 python -m unittest discover -s site -v
-python site/build.py --offline --repo example/KeePassZero
+python site/build.py --offline --repo example/VaultBadger
 open -g _site/index.html
 ```
 
@@ -58,7 +62,9 @@ The beta site has its own branch history. Never merge application source into it
 The workflow checks the site without deploying. For an approved release,
 save the public releases API response outside the tracked tree, verify the tag
 and asset list, and pass it to the builder with `--releases-json FILE`
-and `--repo example/KeePassZero`. Use `--offline` only for local previews.
+and `--repo owner/name`, using the published repository's actual owner and name.
+The public project path is still `/KeePassZero/`. Check the root-relative links
+on `404.html` against that path. Use `--offline` only for local previews.
 
 In a separate
 `gh-pages` worktree, refresh only the six rendered HTML pages, CSS and three PNGs.

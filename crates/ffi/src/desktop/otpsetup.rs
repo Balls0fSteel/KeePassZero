@@ -7,8 +7,8 @@ use zeroize::Zeroizing;
 pub const EMPTY: &str = "Paste a setup link or a setup key first.";
 pub const UNREADABLE: &str =
     "That is not a setup link (it starts with otpauth://) or a setup key. Nothing was changed.";
-pub const UNSUPPORTED: &str = "This kind of code or one of its settings is not supported. KeePassZero makes time-based codes only. Nothing was changed.";
-pub const EXPORT: &str = "That is an export of several codes from another app. KeePassZero reads setup links for one code. Nothing was changed.";
+pub const UNSUPPORTED: &str = "This kind of code or one of its settings is not supported. VaultBadger makes time-based codes only. Nothing was changed.";
+pub const EXPORT: &str = "That is an export of several codes from another app. VaultBadger reads setup links for one code. Nothing was changed.";
 /// The shortest setup key taken without a link: 80 bits, the least that sites hand out. A
 /// shorter text is more likely a code or a password pasted by mistake.
 const KEY_MIN: usize = 16;

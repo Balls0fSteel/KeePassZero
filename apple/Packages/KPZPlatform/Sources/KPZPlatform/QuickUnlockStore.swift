@@ -118,7 +118,7 @@ public enum QuickUnlockAvailability: Sendable, Equatable {
                 var item = blobQuery(for: id)
                 item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
                 item[kSecAttrSynchronizable as String] = kCFBooleanFalse
-                item[kSecAttrLabel as String] = "KeePassZero quick unlock"
+                item[kSecAttrLabel as String] = "VaultBadger quick unlock"
                 item[kSecAttrGeneric as String] = metadata
                 item[kSecValueData as String] = sealed
                 let status = SecItemAdd(item as CFDictionary, nil)
@@ -210,7 +210,7 @@ public enum QuickUnlockAvailability: Sendable, Equatable {
                     kSecAttrIsPermanent as String: true,
                     kSecAttrApplicationTag as String: keyTag(for: id),
                     kSecAttrAccessControl as String: access,
-                    kSecAttrLabel as String: "KeePassZero quick unlock key",
+                    kSecAttrLabel as String: "VaultBadger quick unlock key",
                 ] as [String: Any],
             ]
             guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &cfError) else {

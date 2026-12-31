@@ -7,7 +7,7 @@ Tried on emulators on 2026-12-29 (Android 9, 14, 15 and 16); see the [record](wo
 
 ## First: does this phone allow it?
 
-- [ ] **Settings → Autofill → Passkeys** opens a page where KeePassZero can be turned on. On
+- [ ] **Settings → Autofill → Passkeys** opens a page where VaultBadger can be turned on. On
   HyperOS look under "Additional services" too. Restart the phone: it is still on.
 - [ ] The same for filling passwords.
 
@@ -42,22 +42,22 @@ Tried on emulators on 2026-12-29 (Android 9, 14, 15 and 16); see the [record](wo
 ## Passkeys and filling
 
 - [ ] On the phone, create a passkey for a test account on `webauthn.io` in Chrome, choose
-  KeePassZero, and sign in with it. Repeat in Firefox.
+  VaultBadger, and sign in with it. Repeat in Firefox.
 - [ ] On a computer without that passkey, choose "Use a phone or tablet" when creating one.
-  Scan the code with **Scan QR code** in KeePassZero. Android asks where to keep the passkey,
+  Scan the code with **Scan QR code** in VaultBadger. Android asks where to keep the passkey,
   the site accepts it, and signing in the same way works.
-- [ ] The same code with the wrong things off: Bluetooth, then KeePassZero as a provider.
+- [ ] The same code with the wrong things off: Bluetooth, then VaultBadger as a provider.
   The scanner names the cause and opens the right page.
 - [ ] Edit an entry: scan a code, change it, save, remove it. Remove a disposable passkey. The
   phone no longer offers it, and the entry's history still has it.
 - [ ] With filling turned on and Chrome's own setting still off, **Settings → Autofill** shows **Filling in
   Chrome** as off, set apart from the other lines. Tap it: Chrome's page opens. Choose **Autofill using another
-  service**, restart Chrome if it asks, and come back: the line says **On**, and KeePassZero is offered at a
-  login form in Chrome. With filling by KeePassZero turned off, the line is gone. Repeat with Chrome Beta if
-  you use it, and once with KeePassZero Offline.
+  service**, restart Chrome if it asks, and come back: the line says **On**, and VaultBadger is offered at a
+  login form in Chrome. With filling by VaultBadger turned off, the line is gone. Repeat with Chrome Beta if
+  you use it, and once with VaultBadger Offline.
 - [ ] Fill a user name, password and one-time code in a browser and in an app, with the
   database locked and unlocked. Save a new login from a browser.
-- [ ] In an app without a linked entry, choose **Search in KeePassZero**, tick the box, pick an entry. Next time it is
+- [ ] In an app without a linked entry, choose **Search in VaultBadger**, tick the box, pick an entry. Next time it is
   offered at once.
 
 ## Locking and screen

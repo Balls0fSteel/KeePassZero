@@ -1,9 +1,14 @@
-# KeePassZero on Android
+# VaultBadger on Android
 
 A preview for Android 9 and later: it opens, edits and saves KDBX files, fills passwords
 and one-time codes, and keeps passkeys (Android 14 and later). [1.0 Beta 6](BETA.md) has it as a download.
 Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the work:
 [android.md](work/android.md). Checks on a phone: [ANDROID-MANUAL-TESTS.md](ANDROID-MANUAL-TESTS.md).
+
+The [Google Play listing and icon](../packaging/STORES.md) use the longer store title.
+Keep the application ID and signing key for each edition. Android remembers the
+full names of the launcher activity, autofill service and credential provider.
+Their original package names preserve shortcuts and system settings on upgrade.
 
 ## Using it
 
@@ -17,7 +22,7 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   go to the top of your Drive.
 - **Without a connection** the last version seen on this phone opens. Changes wait, encrypted, and
   are merged into the file at the next save or unlock with a connection.
-- **KeePassZero Offline** is the same app without any internet access (D38): it has no sign-in to cloud services, and
+- **VaultBadger Offline** is the same app without any internet access (D38): it has no sign-in to cloud services, and
   Android refuses it every connection. It opens files on the phone, and those another app offers in the file window.
 - **Other places:** **This phone or another app** opens the system's file window, which shows
   others when their apps are installed. There "Saved" means the other
@@ -31,7 +36,7 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
   only, unless you chose the same file once in the file window. And when two devices save at
   once it makes a second file ending in " 1": unlock on the phone again to merge, bring in
   the second file with **… → Database → Merge another file…**, and look into both files before you delete one.
-  Signing in to OneDrive in KeePassZero has none of these.
+  Signing in to OneDrive in VaultBadger has none of these.
 - **Saving** happens by itself after each change; the app says "Saved" for a moment.
 - **If a save does not arrive**, a red line at the bottom says so and stays until it does. The change is kept
   encrypted on the phone and tried again. Earlier versions are under **… → Database → Backups**.
@@ -40,11 +45,11 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **Locking:** when the screen goes off, a minute after leaving the app, and after five minutes
   without use. Turn on **quick unlock** under **… → Database** to open with a fingerprint or face for a few days.
   An entry you were editing is kept, encrypted, and offered after the next unlock. The same copy is
-  made when you only switch to another app, in case Android ends KeePassZero there.
+  made when you only switch to another app, in case Android ends VaultBadger there.
 - **Passwords and passkeys in other apps:** **Settings → Autofill** opens the phone's own pages
   to turn both on. On Xiaomi, Redmi and POCO phones look for "Additional services" there. Chrome ignores such
   a service until you also choose **Autofill using another service** in Chrome, under **Settings → Autofill
-  services**. While filling is on, **Settings → Autofill** in KeePassZero says whether Chrome has it, and
+  services**. While filling is on, **Settings → Autofill** in VaultBadger says whether Chrome has it, and
   opens that page when tapped. When you pick an
   entry that is not linked to the app or site, tick the box above the list to have it offered from then on. A new
   passkey can go into the login you already have for the site.
@@ -73,7 +78,7 @@ Why it is built this way: [D34](DECISIONS.md#d34--the-android-app). State of the
 - **A passkey for another device:** choose "Use a phone or tablet" on the computer, then
   **Scan QR code** here. Bluetooth must be on. The phone's own camera often shows the code
   only as text. Google Play services does the exchange with the computer, and Android asks
-  where to keep the passkey: choose KeePassZero.
+  where to keep the passkey: choose VaultBadger.
 
 Android does not say which port a web page has. So for an address without a domain name, such as
 `http://localhost:8123` or `https://192.0.2.7:5001`, every entry for that host is offered, whatever its port.

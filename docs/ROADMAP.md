@@ -86,11 +86,11 @@ opens there (hand check with a real key); without a key the tests use a software
 
 ## M8: Browser support
 
-- `kpz-browser` protocol and `keepasszero-proxy` (D16); pairing, revocation, per-site consent.
+- `kpz-browser` protocol and `vaultbadger-proxy` (D16); pairing, revocation, per-site consent.
 - Installing the native-messaging manifest from inside the sandbox.
 
 **Done when:** the unmodified KeePassXC-Browser extension fills and saves logins in Chrome
-and Firefox against KeePassZero (hand check), and a browser paired with KeePassXC on the
+and Firefox against VaultBadger (hand check), and a browser paired with KeePassXC on the
 same database keeps working.
 
 ## M9: 1.0 hardening and release

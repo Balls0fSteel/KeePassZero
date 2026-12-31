@@ -24,7 +24,7 @@ pub const NONE_FOUND: &str = "No YubiKey found. Plug it in.";
 pub const SLOT_NAMES: [&str; 2] = ["Slot 2 (usual)", "Slot 1"];
 /// Shown where the Hello button would be, and after unlock, when a key is in use.
 pub const NO_HELLO: &str = "Windows Hello is not used with a hardware key.";
-pub const LOSS_WARNING: &str = "If you lose the hardware key (and have no other way in), nobody, including KeePassZero, can open this database.";
+pub const LOSS_WARNING: &str = "If you lose the hardware key (and have no other way in), nobody, including VaultBadger, can open this database.";
 
 /// The slot a drop-down index stands for.
 pub fn slot_of(index: usize) -> u8 {

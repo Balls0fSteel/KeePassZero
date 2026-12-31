@@ -3,7 +3,7 @@ import KPZPlatform
 import SwiftUI
 import XCTest
 @testable import KPZUI
-@testable import KeePassZero
+@testable import VaultBadger
 
 /// New databases, password health, import and export on the phone, with made-up entries.
 @MainActor

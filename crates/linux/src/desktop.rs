@@ -38,7 +38,7 @@ use settings::Settings;
 
 pub fn run() -> glib::ExitCode {
     let app = gtk::Application::builder()
-        .application_id("org.keepasszero.KeePassZero")
+        .application_id("org.vaultbadger.VaultBadger")
         .flags(gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::NON_UNIQUE)
         .build();
     // Held until the process ends.
@@ -241,7 +241,7 @@ impl Desktop {
     ) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("KeePassZero")
+            .title("VaultBadger")
             .default_width(1120)
             .default_height(700)
             .build();
@@ -605,7 +605,7 @@ impl Desktop {
                 self.fill_header(None, &[open.upcast_ref()], &[menu.upcast_ref()]);
             }
             None => {
-                win.set_title(Some("KeePassZero"));
+                win.set_title(Some("VaultBadger"));
                 self.fill_header(None, &[], &[menu.upcast_ref()]);
             }
         }
@@ -633,7 +633,7 @@ impl Desktop {
 
     fn start_page(self: &Rc<Self>, page: &gtk::Box, messages: &gtk::Box, recover: &str) {
         page.append(&look::app_icon(104));
-        let title = look::centred("KeePassZero", "title-1");
+        let title = look::centred("VaultBadger", "title-1");
         title.set_margin_top(10);
         page.append(&title);
         let about = look::centred("A password manager for KeePass databases", "dim-label");

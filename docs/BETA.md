@@ -1,4 +1,7 @@
-# KeePassZero 1.0 Beta 6
+# VaultBadger 1.0 Beta 6
+
+The project is now VaultBadger. This beta shipped as **KeePassZero**, so expect that name in
+the downloads, app and settings. The files below keep their original names.
 
 [Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6)
 
@@ -8,7 +11,7 @@ a cloud provider has finished uploading your changes.
 
 ## Choose a platform
 
-- **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs KeePassZero with browser support and,
+- **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs VaultBadger with browser support and,
   if you allow it, looks for new versions. Without installing, use the portable app; for browser integration put the matching
   proxy next to it and keep both filenames unchanged. All are unsigned. See the [Windows guide](WINDOWS-GUIDE.md).
 - **Android** — Download one of two APK files for Android 9 or later. `keepasszero-android` can sign in to OneDrive,
@@ -29,9 +32,9 @@ a cloud provider has finished uploading your changes.
 1. Unlock a writable KDBX 4 database. Pair KeePassXC-Browser and choose
    **General → Passkeys → Enable passkeys** in the extension. On the Mac you
    can also use [AutoFill](MAC-GUIDE.md#autofill).
-2. Choose **Add passkey** on the website. In KeePassZero, check the website and
+2. Choose **Add passkey** on the website. In VaultBadger, check the website and
    account. Save the passkey alongside an existing password or in a new entry.
-   KeePassZero verifies the save before replying to the browser.
+   VaultBadger verifies the save before replying to the browser.
 3. Wait for the website to confirm. Lock and reopen your database and try
    signing in with the passkey. Keep another way to sign in until this works.
    If the browser closes during a save, check the site's passkey list before

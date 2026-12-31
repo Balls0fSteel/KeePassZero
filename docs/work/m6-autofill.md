@@ -16,7 +16,7 @@ limit is measured and documented.
   COSE public key; assertion signs authenticator data + client-data hash (ES256). The
   private key leaves the core never; the FFI takes request data and returns the
   structures the system needs.
-- **Extension (`KeePassZeroAutoFill`, macOS first):** `ASCredentialProviderViewController`
+- **Extension (`VaultBadgerAutoFill`, macOS first):** `ASCredentialProviderViewController`
   in its own target, sandboxed, sharing an app group container with the app for the
   recent list (bookmarks) and the quick-unlock keychain access group. It opens the
   database read-only for fills; saving a new passkey or login goes through the same
@@ -106,15 +106,15 @@ limit is measured and documented.
 ## Hand checks for the owner
 
 The team-signed Debug build launched and macOS registered its extension. Open
-System Settings > General > AutoFill & Passwords and turn on KeePassZero. Use
+System Settings > General > AutoFill & Passwords and turn on VaultBadger. Use
 synthetic copies first. A tester with Touch ID handles the biometric checks.
 
 A fresh team-signed Debug build of `ff689ea` was in the ignored `build/m6-signed/` folder until 2026-12-22
 (app and extension share the app group and keychain group; the extension registers on
-first start). It is installed in `/Applications` and KeePassZero is listed in AutoFill &
+first start). It is installed in `/Applications` and VaultBadger is listed in AutoFill &
 Passwords. Findings: System Settings lists the provider only when the **app** carries the
 AutoFill credential-provider entitlement too, not just the extension (now in
-`KeePassZero-Signed.entitlements`); stale unsigned copies of the extension were removed
+`VaultBadger-Signed.entitlements`); stale unsigned copies of the extension were removed
 from the plug-in registry first. Signing: a development certificate in the login keychain
 (no unlock step, codesign allowed once); with the app group, each target needs its own
 profile, fetched by `xcodebuild -allowProvisioningUpdates` with the App Store Connect API
@@ -130,12 +130,12 @@ disk gets its own message.
 
 | # | Check | Steps | Result |
 |---|---|---|---|
-| 1 | Extension appears | Signed build installed and run once: KeePassZero is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | Passed 2026-12-18 (installed in /Applications). |
-| 2 | Password fill in Safari | Open the database once in the app (so the extension gets its bookmarks). On a login page whose URL is in an entry, click the password field, choose KeePassZero: it says "Sign in to <site>", unlock with the password, the matching entry is first, Return fills. | Passed 2026-12-18 (Safari, password unlock). |
+| 1 | Extension appears | Signed build installed and run once: VaultBadger is listed in AutoFill & Passwords and can be turned on. First launch asks for nothing about a group container. | Passed 2026-12-18 (installed in /Applications). |
+| 2 | Password fill in Safari | Open the database once in the app (so the extension gets its bookmarks). On a login page whose URL is in an entry, click the password field, choose VaultBadger: it says "Sign in to <site>", unlock with the password, the matching entry is first, Return fills. | Passed 2026-12-18 (Safari, password unlock). |
 | 3 | After a restart | Restart the Mac, do not open the app, repeat 2: the database is still offered and opens (document-scoped bookmark). | |
 | 4 | Another app | Same in a third-party app with a login form. | |
-| 5 | One-time code | A site asking for a code, with an entry that has a code: KeePassZero fills the current code. | |
-| 6 | Passkey made here | On a WebAuthn demo site (e.g. webauthn.io), register: choose KeePassZero, unlock, pick a group, Save Passkey. Site says registered; the entry is in the app (an open tab merges it), a backup appears. Sign in with it. | |
+| 5 | One-time code | A site asking for a code, with an entry that has a code: VaultBadger fills the current code. | |
+| 6 | Passkey made here | On a WebAuthn demo site (e.g. webauthn.io), register: choose VaultBadger, unlock, pick a group, Save Passkey. Site says registered; the entry is in the app (an open tab merges it), a backup appears. Sign in with it. | |
 | 7 | Passkey both ways | Sign in to that site from KeePassXC (browser extension) with the passkey made here, and register one in KeePassXC and sign in with it here. (Roadmap "done when".) | |
 | 8 | Already registered | Register again for the same account: the site's "already registered" handling shows; with two databases, "Other Database" stays. | |
 | 9 | Suggestions before unlock | Settings > General > AutoFill on, unlock a database once: Safari suggests its logins before unlocking; picking one asks to unlock that database and fills. Turn the setting off: suggestions go. | |

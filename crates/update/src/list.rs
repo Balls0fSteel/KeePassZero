@@ -62,7 +62,17 @@ pub enum Refused {
 
 /// The name of the setup program of a version.
 pub fn setup_name(version: &Version, arch: &str) -> String {
-    format!("keepasszero-setup-{version}-{arch}.exe")
+    // The pre-rename releases have only the old filename. Later releases also publish
+    // a byte-identical alias under that name for clients that construct it themselves.
+    let prefix = if matches!(
+        version.to_string().as_str(),
+        "1.0.0-beta.1" | "1.0.0-beta.2" | "1.0.0-beta.3" | "1.0.0-beta.4" | "1.0.0-beta.5" | "1.0.0-beta.6"
+    ) {
+        "keepasszero"
+    } else {
+        "vaultbadger"
+    };
+    format!("{prefix}-setup-{version}-{arch}.exe")
 }
 
 /// The SHA-256 and the size of what `read` gives, at most `limit` bytes.
@@ -316,6 +326,14 @@ mod tests {
         assert_eq!(
             setup_name(&version("1.0.0-beta.5"), "x64"),
             "keepasszero-setup-1.0.0-beta.5-x64.exe"
+        );
+        assert_eq!(
+            setup_name(&version("1.0.0-beta.6"), "arm64"),
+            "keepasszero-setup-1.0.0-beta.6-arm64.exe"
+        );
+        assert_eq!(
+            setup_name(&version("1.0.0-beta.7"), "x64"),
+            "vaultbadger-setup-1.0.0-beta.7-x64.exe"
         );
     }
 }

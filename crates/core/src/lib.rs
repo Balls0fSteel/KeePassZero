@@ -1,4 +1,4 @@
-//! The KeePassZero model: a [`Vault`] built from an opened KDBX document, edited (M2),
+//! The VaultBadger model: a [`Vault`] built from an opened KDBX document, edited (M2),
 //! merged and saved back losslessly.
 //!
 //! No I/O (D6): the caller passes bytes in and, where needed, the current time.

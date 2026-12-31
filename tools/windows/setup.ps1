@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Makes one setup program with NSIS 3 from built executables (packaging\windows\keepasszero.nsi).
+  Makes one setup program with NSIS 3 from built executables (packaging\windows\vaultbadger.nsi).
   package.ps1 and test-setup.ps1 call it.
 
 .DESCRIPTION
@@ -29,6 +29,6 @@ foreach ($f in @($App, $Proxy, $Updater)) { if (-not (Test-Path $f)) { throw "Mi
 $defines = @("/DVERSION=$Version", "/DARCH=$Arch", "/DAPP=$App", "/DPROXY=$Proxy", "/DUPDATER=$Updater", "/DOUTFILE=$OutFile")
 if ($Rehearse) { $defines += '/DREHEARSE' }
 # A warning can be a file or a string that is not in the setup: it counts as an error.
-& $found /V2 /WX /NOCD /INPUTCHARSET UTF8 @defines (Join-Path $root 'packaging\windows\keepasszero.nsi') | Out-Host
+& $found /V2 /WX /NOCD /INPUTCHARSET UTF8 @defines (Join-Path $root 'packaging\windows\vaultbadger.nsi') | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "makensis failed for $Arch" }
 Write-Host "setup ok: $(Split-Path -Leaf $OutFile)"

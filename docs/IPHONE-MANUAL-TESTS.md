@@ -1,10 +1,10 @@
-# KeePassZero on iPhone
+# VaultBadger on iPhone
 
 Local files, editing, locking and the pages were tried in simulators on 2026-12-29; see the [record](work/done/test-round-2026-12.md). The boxes stay open for real devices.
 
 ## Install the internal beta
 
-- [ ] In TestFlight, check that KeePassZero **1.0 (14)** is the iPhone build.
+- [ ] In TestFlight, check that VaultBadger **1.0 (14)** is the iPhone build.
   Install it on iOS 26 or newer. Keep a separate verified copy of every
   database elsewhere. Uninstalling the app can remove all local recovery files.
 - [ ] Use **only disposable databases** until the tests below pass, especially
@@ -24,7 +24,7 @@ remain outside this version.
 - [ ] On the Mac, run `nice -n 19 tools/build-xcframework.sh` from the repository
   root with the iOS device and Apple Silicon simulator Rust targets installed.
   A Mac-only framework lacks the iOS slices.
-- [ ] Open `apple/KeePassZero-iOS.xcodeproj`. Use the **KeePassZero-iOS** scheme.
+- [ ] Open `apple/VaultBadger-iOS.xcodeproj`. Use the **VaultBadger-iOS** scheme.
   Use the team and unique bundle prefix in the ignored `apple/Config/Local.xcconfig`
   (see the example alongside it). Check signing on the app and extension.
   Use the existing app identifier and its `.autofill` extension. Both targets
@@ -114,7 +114,7 @@ on your Mac. Never enter real credentials in the test vault.
 
 ## Licences
 
-- [ ] **Settings → Licences** shows the KeePassZero licence and the third-party notices. Both scroll smoothly to the end,
+- [ ] **Settings → Licences** shows the VaultBadger licence and the third-party notices. Both scroll smoothly to the end,
   also with the largest text size, and web links in them open.
 
 ## Moving, earlier versions and database settings
@@ -167,7 +167,7 @@ on your Mac. Never enter real credentials in the test vault.
 
 - [ ] Sign in to OneDrive in its own app. In Files, use **Browse → … → Edit**
   to enable its location. Pick a disposable online-only database there from
-  KeePassZero. Unlock, close, force-quit and reopen from Recent Databases.
+  VaultBadger. Unlock, close, force-quit and reopen from Recent Databases.
 - [ ] Change a dummy entry on the Mac. Wait for OneDrive to sync. Close and
   reopen the database on the phone and confirm the change appears. Check the
   phone left the file unchanged and no conflict copy was created.
@@ -229,9 +229,9 @@ see the example beside it.
 ## AutoFill on the device
 
 - [ ] While AutoFill is off, the home screen offers **Turn On in Settings**. It opens the
-  system's page; once KeePassZero is on, the offer is gone.
-- [ ] Enable KeePassZero under **Settings → General → AutoFill & Passwords**.
-  With the main app closed, invoke KeePassZero from a sign-in field in Safari
+  system's page; once VaultBadger is on, the offer is gone.
+- [ ] Enable VaultBadger under **Settings → General → AutoFill & Passwords**.
+  With the main app closed, invoke VaultBadger from a sign-in field in Safari
   and in another app. Test password unlock, then Face ID. Confirm the right
   login fills. Cancel an unlock and a selection and confirm nothing fills.
 - [ ] Test the remembered OneDrive file and key file separately. Repeat after
@@ -240,21 +240,21 @@ see the example beside it.
 - [ ] Use `gen_k41_chacha20_argon2id_pw_otp_refs.kdbx` with `fixturepass` or
   a disposable TOTP login. Check a code field and repeat after rollover.
   Compare with the Mac while both clocks agree. Each request must authenticate.
-- [ ] Choose KeePassZero under **Set Up Codes In** on the same settings page. Open a
+- [ ] Choose VaultBadger under **Set Up Codes In** on the same settings page. Open a
   disposable account's setup link in Safari and scan a QR code with Camera. Unlock,
   add the code to an entry and check that the site accepts it.
 - [ ] Edit an entry and tap **Scan QR Code** under **One-Time Code**. The rest of the draft
   is still there after the scan and after a cancelled scan. Save, then remove the code.
 - [ ] Passkey from another device (1.0 (9) or later, Bluetooth on for both). On a computer,
   open a passkey demo site such as webauthn.io, register, and choose to use a phone or
-  tablet. In KeePassZero tap **Scan QR Code**, scan, continue, and choose KeePassZero.
+  tablet. In VaultBadger tap **Scan QR Code**, scan, continue, and choose VaultBadger.
   Unlock, save, and check that the site accepts it and the entry is in the database.
   Turn on **Suggest matching logins**, unlock once, then sign in the same way.
   Repeat the registration with the Camera app.
 - [ ] Register and use a passkey in Safari on the phone itself. Cancel once: the site must
   report a failure and the database must stay as it was.
 - [ ] Saving a login (iOS 26.2 or later): type a made-up user name and password on a test page in Safari and send the form. When iOS offers
-  to save it in KeePassZero, unlock and save. The entry has the site's address and fills the next time. Send the form with another
+  to save it in VaultBadger, unlock and save. The entry has the site's address and fills the next time. Send the form with another
   password: the entry is proposed for an update and keeps the old one in its history. Cancel once: nothing is saved.
 - [ ] Switch away while the provider is unlocked. It must not return an old
   credential on resume. Test a larger synthetic vault. Record any extension

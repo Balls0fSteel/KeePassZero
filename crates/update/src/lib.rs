@@ -3,12 +3,12 @@
 //! The project website has one small text file, the **list**, that names the newest versions and,
 //! for each, the size and SHA-256 of its setup programs. It is signed with a key that is not on
 //! GitHub, so neither the website, nor the release page, nor whoever controls them can make an
-//! installed KeePassZero run something the owner did not sign.
+//! installed VaultBadger run something the owner did not sign.
 //!
 //! - [`version`]: version numbers and their order.
 //! - [`list`]: the list, its signature and what it offers to a version.
 //! - [`keys`]: the public keys this build trusts.
-//! - `windows`: the updater program `keepasszero-updater.exe`, the only part of the Windows
+//! - `windows`: the updater program `vaultbadger-updater.exe`, the only part of the Windows
 //!   app that opens a connection. The app starts it, reads its words and never links it.
 //!
 //! `kpz-release` (feature `release-tool`) is the owner's side: it makes the key and signs the list.

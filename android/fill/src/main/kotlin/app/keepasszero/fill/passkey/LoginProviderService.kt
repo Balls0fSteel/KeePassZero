@@ -1,3 +1,4 @@
+// Android stores this component name on the device. Keep it across upgrades.
 package app.keepasszero.fill.passkey
 
 import android.os.CancellationSignal
@@ -24,12 +25,17 @@ import androidx.credentials.provider.PasswordCredentialEntry
 import androidx.credentials.provider.ProviderClearCredentialStateRequest
 import androidx.credentials.provider.PublicKeyCredentialEntry
 import android.content.Context
-import app.keepasszero.core.Session
-import app.keepasszero.core.SessionState
-import app.keepasszero.ffi.VaultException
-import app.keepasszero.fill.Fill
-import app.keepasszero.fill.PageIntents
-import app.keepasszero.fill.R
+import app.vaultbadger.core.Session
+import app.vaultbadger.core.SessionState
+import app.vaultbadger.ffi.VaultException
+import app.vaultbadger.fill.Fill
+import app.vaultbadger.fill.PageIntents
+import app.vaultbadger.fill.R
+import app.vaultbadger.fill.passkey.Caller
+import app.vaultbadger.fill.passkey.SaveCredentialActivity
+import app.vaultbadger.fill.passkey.SignInActivity
+import app.vaultbadger.fill.passkey.SignInRequest
+import app.vaultbadger.fill.passkey.UnlockForSignInActivity
 import kotlinx.coroutines.launch
 
 /**
@@ -63,7 +69,10 @@ class LoginProviderService : CredentialProviderService() {
 
     private fun locked() = BeginGetCredentialResponse(
         authenticationActions = listOf(
-            AuthenticationAction(getString(R.string.fill_unlock_app), PageIntents.of(this, UnlockForSignInActivity::class.java)),
+            AuthenticationAction(
+                getString(R.string.fill_unlock_app, getString(R.string.fill_app_name)),
+                PageIntents.of(this, UnlockForSignInActivity::class.java),
+            ),
         ),
     )
 
@@ -144,7 +153,9 @@ internal suspend fun signInEntries(
         }
     }
     val search = Action(
-        context.getString(R.string.fill_search_app), PageIntents.of(context, SignInActivity::class.java), null,
+        context.getString(R.string.fill_search_app, context.getString(R.string.fill_app_name)),
+        PageIntents.of(context, SignInActivity::class.java),
+        null,
     )
     return BeginGetCredentialResponse(credentialEntries = entries, actions = listOf(search))
 }

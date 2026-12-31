@@ -31,18 +31,18 @@ of the setup and of the uninstaller (not of an update).
 - [ ] **Setup.** Run the downloaded setup: SmartScreen warns, **More info** > **Run anyway** works. Install for yourself: no
   administrator prompt. Install for all users on another PC or after uninstalling: one prompt, and the app itself runs without administrator rights.
 - [x] **For all users, two people.** Sign in as a user without administrator rights, turn on **Start with Windows** and
-  Browser support, then uninstall with the password of an administrator who uses KeePassZero, too: the first user's start
-  entry and browser entries are gone, and the administrator's settings are still there. With KeePassZero open in the
+  Browser support, then uninstall with the password of an administrator who uses VaultBadger, too: the first user's start
+  entry and browser entries are gone, and the administrator's settings are still there. With VaultBadger open in the
   session of another user, installing an update asks first.
 - [ ] **Look.** The pages at 100 % and 200 % scale; the icon in the Start menu, the taskbar and Settings > Apps.
-- [ ] **Open with.** A `.kdbx` file still opens with the program it opened with before; KeePassZero is in the list.
+- [ ] **Open with.** A `.kdbx` file still opens with the program it opened with before; VaultBadger is in the list.
 - [ ] **First start.** One question about looking for updates. Answer No: it does not come back, and nothing goes online.
 - [ ] **Update.** From an older installed version with an unlocked database and an open entry form: check, download, install. The database is locked, the app comes
   back, says it was updated, and **Recover…** offers the form. Repeat with an all-users installation and answer No to the administrator prompt: the
   old version comes back and says so.
 - [ ] **Browser.** With browser support on and the browser open, update: filling works again after the update.
 - [ ] **Setup while only the icon is there.** Turn on **Keep running beside the clock**, close the window and run the setup, then the
-  uninstaller: each says that KeePassZero is open and names the icon's menu. Quit there, choose **Retry**: it goes on.
+  uninstaller: each says that VaultBadger is open and names the icon's menu. Quit there, choose **Retry**: it goes on.
 - [ ] **Uninstall.** Databases, backups and drafts are still there. **Start with Windows** was on: its entry under `HKCU\...\Run` is gone. With the box ticked, settings and recent files are gone. The browser says that it cannot connect.
 
 ## Hardware keys (needs a real YubiKey; the VM has none)
@@ -391,7 +391,7 @@ the result. Leave real databases out of the test folder.
   conflict files and provider version history. Verify both edits can be
   accounted for. A local save cannot detect a change still offline.
 - [ ] Repeat on Google Drive and Dropbox if available. Use each provider's
-  desktop folder. No provider sign-in is needed inside KeePassZero.
+  desktop folder. No provider sign-in is needed inside VaultBadger.
 
 ## Desktop behavior
 
@@ -545,13 +545,13 @@ Use a disposable database and a made-up export, such as a CSV file with the colu
 
 ## One program and the icon beside the clock
 
-- [ ] **Second start.** With a database open, start KeePassZero from the Start menu: its window comes in front, also when it was
-  minimized or hidden, and Task Manager shows one KeePassZero. Double-click another `.kdbx` in Explorer (**Open with**): a new
+- [ ] **Second start.** With a database open, start VaultBadger from the Start menu: its window comes in front, also when it was
+  minimized or hidden, and Task Manager shows one VaultBadger. Double-click another `.kdbx` in Explorer (**Open with**): a new
   window of the same program, in front. Double-click it again: the same window. A copy of the program in another folder starts on its own.
-- [ ] **As administrator.** With KeePassZero running normally, start it as administrator: a program of its own, no waiting.
+- [ ] **As administrator.** With VaultBadger running normally, start it as administrator: a program of its own, no waiting.
 - [ ] **Hide.** Turn on **Keep running beside the clock**. The icon appears, sharp at 100, 150 and 200 percent and in the light and the dark
   taskbar. Close the window: it hides, one message says once that it still runs, and the browser still fills. After the idle time the icon is grey.
-- [ ] **Icon.** Click, Win+B with the arrow keys and Enter, right click and the menu key. Narrator reads "KeePassZero: locked" or "unlocked".
+- [ ] **Icon.** Click, Win+B with the arrow keys and Enter, right click and the menu key. Narrator reads "VaultBadger: locked" or "unlocked".
   The menu closes with Escape and with a click elsewhere.
 - [ ] **Unsaved work.** Type in a form and close: hidden and locked, and the form is in **Recover…**. Close during a slow save: the window
   goes when the save has ended.
@@ -560,7 +560,7 @@ Use a disposable database and a made-up export, such as a CSV file with the colu
 - [ ] **Explorer** ended and started again in Task Manager: the icon is back.
 - [ ] **Start with Windows.** Turn it on (the other switch follows), sign out and in: only the icon, no window and no question. Open it: the
   focus is in the password box. Turn it off in Task Manager > Startup apps: Settings greys it out and says so.
-- [ ] **Sign out and shut down** while hidden with an unlocked database: Windows does not wait for KeePassZero.
+- [ ] **Sign out and shut down** while hidden with an unlocked database: Windows does not wait for VaultBadger.
 
 ## Settings, recent files and several windows
 
@@ -648,7 +648,7 @@ tests cover the file format, expiry, removal and the DPAPI part; the key creatio
 the real prompt were not exercised on a machine with Hello yet. Use a demo database.
 
 - [ ] **First unlock.** Settings shows **Unlock with Windows Hello** on. Unlock a database
-  with its password: a Hello prompt appears over the window (caption "Unlock KeePassZero")
+  with its password: a Hello prompt appears over the window (caption "Unlock VaultBadger")
   and, once confirmed, the status line says Hello can unlock for 7 days. The folder
   `%LOCALAPPDATA%\KeePassZero\quick` holds one `.bin` file with a hex name.
 - [ ] **Quick unlock.** Lock (Ctrl+L). Choose the database again: **Unlock with Windows
@@ -689,11 +689,11 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
 Needs the unmodified KeePassXC-Browser extension in Chrome, Edge and Firefox, and a demo
 database. Nothing here has been done by hand yet; the tests cover the pipe, the
 prompts, the gate and the saves with a fake client. (Edge with the extension, unpacked, has been tried on
-virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.) Use a portable `KeePassZero.exe` with
-`keepasszero-proxy.exe` in the same folder.
+virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.) Use a portable `VaultBadger.exe` with
+`vaultbadger-proxy.exe` in the same folder.
 
 - [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
-  `keepasszero-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
+  `vaultbadger-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
   second copy of the program that already has it on): the setting stays off and a message names the cause.
 - [ ] **Install.** Menu > Browser integration and passkeys…: the status lists each browser; the note warns the
   extension IDs are unchecked. Install for Chrome, Edge and Firefox. Check
@@ -747,13 +747,13 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
   the window is locked and the dialog is gone. Same with suspend (close the lid or Sleep) and with
   the idle time (set it to 1 minute; do not touch anything): the dialog closes after a minute and the
   window locks at once, not a minute later.
-- [ ] **Proxy owner.** With Browser support on, start `keepasszero-proxy.exe` by hand from a command
-  prompt of the same user: it waits for the browser (relays). Run KeePassZero as a different user
+- [ ] **Proxy owner.** With Browser support on, start `vaultbadger-proxy.exe` by hand from a command
+  prompt of the same user: it waits for the browser (relays). Run VaultBadger as a different user
   with Browser support on and start the proxy as the first user: it must exit at once with
-  "KeePassZero is not listening" (the pipe name is derived from each user's SID, so this needs the
+  "VaultBadger is not listening" (the pipe name is derived from each user's SID, so this needs the
   name forced with `--pipe` for the check).
-- [ ] **Portable layout.** Download `keepasszero-windows-<version>-<arch>.exe` and
-  `keepasszero-proxy-<version>-<arch>.exe` into one folder, verify both hashes against `SHA256SUMS`,
+- [ ] **Portable layout.** Download `vaultbadger-windows-<version>-<arch>.exe` and
+  `vaultbadger-proxy-<version>-<arch>.exe` into one folder, verify both hashes against `SHA256SUMS`,
   and switch Browser support on: it starts without renaming anything. Remove the proxy file: the
   message says it is missing.
 - [ ] **Quick back-and-forth saves.** Save the same database twice within a second a few times and
@@ -768,7 +768,7 @@ the portable exe.
 - [ ] **Browser support is unavailable.** Settings shows the Browser support line greyed out with
   "not available in the Microsoft Store version; the portable download from GitHub has it." File >
   Browser integration shows the same explanation in a message box instead of the dialog. No named
-  pipe exists (`Get-ChildItem \\.\pipe\ | Where Name -like '*keepasszero*'` is empty). A
+  pipe exists (`Get-ChildItem \\.\pipe\ | Where Name -like '*vaultbadger*'` is empty). A
   `"browser_support": true` copied into the package's settings.json is switched back off at the next launch.
 - [ ] **Start with Windows is unavailable**: greyed out with the reason. **Keep running beside the clock** works.
 - [ ] **Store guide.** At the first start of a fresh Store install, "About the Microsoft Store

@@ -76,8 +76,8 @@ serde_json.workspace = true
 base64.workspace = true
 
 [[bin]]
-name = "keepasszero-windows"
-path = "src/bin/keepasszero-windows.rs"
+name = "vaultbadger-windows"
+path = "src/bin/vaultbadger-windows.rs"
 required-features = ["windows-ui"]
 
 [target.'cfg(windows)'.dependencies]

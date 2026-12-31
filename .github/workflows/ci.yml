@@ -54,7 +54,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Lint native client
         run: |
-          cargo clippy --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- -D warnings
+          cargo clippy --locked -p kpz-ffi --features windows-ui --bin vaultbadger-windows -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked -p kpz-update --all-features --all-targets -- -D warnings
       - name: Test editing and recovery without an interactive desktop
@@ -65,9 +65,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked -p kpz-ffi --features windows-ui --test ffi harden_process
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows -- --skip ui::tests
+          cargo test --locked -p kpz-ffi --features windows-ui --bin vaultbadger-windows -- --skip ui::tests
       - name: Build Windows executable
-        run: cargo build --release --locked -p kpz-ffi --features windows-ui --bin keepasszero-windows
+        run: cargo build --release --locked -p kpz-ffi --features windows-ui --bin vaultbadger-windows
 
   apple:
     name: Mac app and Swift packages
@@ -92,11 +92,11 @@ jobs:
       # the stripped archive exactly as in the local release checklist.
       - name: Check universal Release archive and embedded AutoFill extension
         run: |
-          nice -n 19 xcodebuild -quiet -project apple/KeePassZero.xcodeproj \
-            -scheme KeePassZero -configuration Release -destination 'generic/platform=macOS' \
+          nice -n 19 xcodebuild -quiet -project apple/VaultBadger.xcodeproj \
+            -scheme VaultBadger -configuration Release -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -archivePath "$RUNNER_TEMP/KeePassZero.xcarchive" archive
-          app="$RUNNER_TEMP/KeePassZero.xcarchive/Products/Applications/KeePassZero.app"
+            -archivePath "$RUNNER_TEMP/VaultBadger.xcarchive" archive
+          app="$RUNNER_TEMP/VaultBadger.xcarchive/Products/Applications/VaultBadger.app"
           tools/check-mac-bundle.sh --local "$app"
 
   android:

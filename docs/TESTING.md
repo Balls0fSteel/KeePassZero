@@ -13,10 +13,10 @@ data, never accept a wrong key, never crash on a bad file, then everything else.
   through the XCFramework, list, reveal, edit and save, get one-time codes, and walk every
   snapshot type with `Mirror` to check that no sentinel secret appears (the M3 acceptance
   test).
-- Mac app: `nice -n 19 xcodebuild -project apple/KeePassZero.xcodeproj -scheme
-  KeePassZero -configuration Debug -derivedDataPath <scratch dir> build`. It builds ad-hoc
+- Mac app: `nice -n 19 xcodebuild -project apple/VaultBadger.xcodeproj -scheme
+  VaultBadger -configuration Debug -derivedDataPath <scratch dir> build`. It builds ad-hoc
   signed without a team. To check that it starts: `open -g` on the built
-  `KeePassZero.app`, `pgrep -f KeePassZero.app/Contents/MacOS/KeePassZero`, then quit it
+  `VaultBadger.app`, `pgrep -f VaultBadger.app/Contents/MacOS/VaultBadger`, then quit it
   (kill that pid). App logic lives in the packages and is tested there with `swift test`;
   the project's scheme has no test bundles of its own yet.
 - View snapshots: `KPZ_SNAPSHOT_DIR=<dir> nice -n 19 swift test` in

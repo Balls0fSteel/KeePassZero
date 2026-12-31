@@ -1,5 +1,5 @@
 //! Browser support on Windows, app side (M8, D16, D24): a named-pipe server that
-//! `keepasszero-proxy` connects to. `browser_ui.rs` owns the one server of the process and
+//! `vaultbadger-proxy` connects to. `browser_ui.rs` owns the one server of the process and
 //! turns the [`BrowserEvent`]s into prompts and saves.
 //!
 //! - **Pipe:** `\\.\pipe\keepasszero-browser-<hash of the user's SID>` (see
@@ -8,7 +8,7 @@
 //!   instance, so a process that already owns the name makes [`PipeServer::start`] fail
 //!   instead of receiving the browser's traffic.
 //! - **Peer check:** for each client, `GetNamedPipeClientProcessId`, then the process's
-//!   image path must equal the `keepasszero-proxy.exe` next to this executable (both
+//!   image path must equal the `vaultbadger-proxy.exe` next to this executable (both
 //!   canonicalised). Anything else is disconnected before a `BrowserConnection` exists.
 //!   Like the Mac's path check this is a speed bump against another program of the same
 //!   user, not a boundary (the user's other processes can read the proxy's folder and the
@@ -171,7 +171,7 @@ pub type VaultProvider = Arc<dyn Fn() -> Current + Send + Sync>;
 pub struct ServerConfig {
     /// `\\.\pipe\...`; use [`ServerConfig::for_current_user`] outside tests.
     pub pipe_name: String,
-    /// The only program allowed to connect: `keepasszero-proxy.exe`.
+    /// The only program allowed to connect: `vaultbadger-proxy.exe`.
     pub proxy_path: PathBuf,
     pub vault: VaultProvider,
     pub events: Sender<BrowserEvent>,
@@ -191,9 +191,9 @@ impl ServerConfig {
     }
 }
 
-/// The proxy in the folder of the running executable: `keepasszero-proxy.exe` (the installed and
-/// MSIX layout), or, for the portable download `keepasszero-windows-<version>-<arch>.exe`, the
-/// file `keepasszero-proxy-<version>-<arch>.exe` released beside it. The first that exists;
+/// The proxy in the folder of the running executable: `vaultbadger-proxy.exe` (the installed and
+/// MSIX layout), or, for the portable download `vaultbadger-windows-<version>-<arch>.exe`, the
+/// file `vaultbadger-proxy-<version>-<arch>.exe` released beside it. The first that exists;
 /// when none does, the first name (so messages and tests have a path to name).
 pub fn default_proxy_path() -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
@@ -203,14 +203,14 @@ pub fn default_proxy_path() -> io::Result<PathBuf> {
 /// The candidates for the proxy beside `exe`, best first.
 fn proxy_candidates(exe: &Path) -> Vec<PathBuf> {
     let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
-    let mut names = vec!["keepasszero-proxy.exe".to_owned()];
+    let mut names = vec![super::edition::installed_helpers(exe).0.to_owned()];
     if let Some(rest) = exe
         .file_stem()
         .and_then(|s| s.to_str())
-        .and_then(|s| s.strip_prefix("keepasszero-windows-"))
+        .and_then(|s| s.strip_prefix("vaultbadger-windows-"))
         .filter(|rest| !rest.is_empty())
     {
-        names.push(format!("keepasszero-proxy-{rest}.exe"));
+        names.push(format!("vaultbadger-proxy-{rest}.exe"));
     }
     names.into_iter().map(|n| dir.join(n)).collect()
 }
@@ -1351,7 +1351,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let r = PipeServer::start(ServerConfig {
             pipe_name: pipe_name("noproxy"),
-            proxy_path: PathBuf::from(r"C:\kpz-no-such-folder\keepasszero-proxy.exe"),
+            proxy_path: PathBuf::from(r"C:\kpz-no-such-folder\vaultbadger-proxy.exe"),
             vault: Arc::new(|| Current::Locked),
             events: tx,
             prompt_timeout: PROMPT_TIMEOUT,
@@ -1875,18 +1875,18 @@ mod tests {
 
     #[test]
     fn the_proxy_is_found_beside_the_client_by_either_name() {
-        let installed = Path::new(r"C:\Apps\KeePassZero\KeePassZero.exe");
+        let installed = Path::new(r"C:\Apps\VaultBadger\VaultBadger.exe");
         assert_eq!(
             proxy_beside(installed, &|_| false),
-            Path::new(r"C:\Apps\KeePassZero\keepasszero-proxy.exe")
+            Path::new(r"C:\Apps\VaultBadger\vaultbadger-proxy.exe")
         );
-        let portable = Path::new(r"C:\Downloads\keepasszero-windows-0.1.0-x64.exe");
+        let portable = Path::new(r"C:\Downloads\vaultbadger-windows-0.1.0-x64.exe");
         assert_eq!(proxy_candidates(portable).len(), 2);
-        let derived = Path::new(r"C:\Downloads\keepasszero-proxy-0.1.0-x64.exe");
+        let derived = Path::new(r"C:\Downloads\vaultbadger-proxy-0.1.0-x64.exe");
         assert_eq!(proxy_beside(portable, &|p| p == derived), derived);
         assert_eq!(
             proxy_beside(portable, &|_| false),
-            Path::new(r"C:\Downloads\keepasszero-proxy.exe"),
+            Path::new(r"C:\Downloads\vaultbadger-proxy.exe"),
             "none there: the plain name is the one to report"
         );
         // A client with some other name has only the plain name to look for.

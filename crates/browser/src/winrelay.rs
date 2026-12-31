@@ -1,4 +1,4 @@
-//! The stdio-to-pipe relay behind `keepasszero-proxy` on Windows (D1: a local named pipe,
+//! The stdio-to-pipe relay behind `vaultbadger-proxy` on Windows (D1: a local named pipe,
 //! never the network). Same job and limits as the Unix `relay`: whole frames both ways,
 //! each bounded by [`MAX_MESSAGE`](crate::framing::MAX_MESSAGE) before any allocation,
 //! nothing logged.
