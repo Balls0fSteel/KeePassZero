@@ -4,11 +4,11 @@
 
 ## Now
 
-Updated: 2026-12-31_083520_1798702520
+Updated: 2026-12-31_093453_1798706093
 
-**[1.0 Beta 6](docs/work/beta-6.md)** is in preparation. See the [public testing guide](docs/BETA.md).
-[Beta 5](docs/work/done/beta-5.md) is live with source, Windows setup programs and
-portable files and both Android apps. Apple testing stays private and Linux builds remain local.
+**[1.0 Beta 6](docs/work/done/beta-6.md)** is live with source, Windows setup programs,
+portable files and both Android apps. See the [public testing guide](docs/BETA.md)
+for desktop passkeys and screenshots. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 
@@ -17,8 +17,8 @@ The Windows Store still needs a developer account, identity and hand checks.
 and [release checklist](docs/work/mac-release.md). Before each release, recheck hosted CI, signed builds,
 and the [privacy](docs/work/done/release-privacy.md) of all later changes, the tag and the packages.
 
-1. TestFlight 1.0 (13) for Mac and iPhone is in beta testing in the private internal
-   group. It has the iPhone's licence pages and the privacy manifests.
+1. TestFlight 1.0 (14) for Mac and iPhone is in beta testing in the private internal
+   group. Check creating and using a passkey after reopening the database.
    Test the upgrade from Mac 0.1 (3) and iPhone 0.1 (5). Keep France out of initial distribution. See the [internal beta checklist](docs/work/mac-release.md#first-mac-internal-beta).
    Enable AutoFill, check that a site accepts a new passkey, and run the
    [Finder and window checks](docs/MANUAL-TESTS.md#first-session--local-copies-only) with synthetic copies.
@@ -47,7 +47,7 @@ Next: [register the iPhone app](docs/IPHONE-MANUAL-TESTS.md#registering-the-ipho
 `Local.xcconfig`, and run the checks there. Publish the website's changed privacy text before or with that build, and check
 the App Store privacy answers.
 
-**1.0 Beta 5 is out** on GitHub, the website and TestFlight. It went out before these hand checks, which are still open:
+**Beta 6 hand checks still open**
 
 - run the new sections of the hand checks ([Mac](docs/MAC-GUIDE.md#move-from-another-app), [iPhone](docs/IPHONE-MANUAL-TESTS.md),
   [Android](docs/ANDROID-MANUAL-TESTS.md), [Windows](docs/WINDOWS-MANUAL-TESTS.md), [Linux](docs/LINUX-MANUAL-TESTS.md)), and import real exports;
@@ -62,7 +62,7 @@ one Windows program with an icon beside the clock (D49), several entries at once
 **Betas 1 to 4 for Windows never clear a copied password from the clipboard;** Beta 5 does. Left: [these items](docs/BACKLOG.md#from-the-test-round-of-december-2026)
 and what needs real devices: fingerprint and face, YubiKey, real cloud accounts, a real Windows 10 PC, screen readers by ear, sleep.
 
-**Windows setup and updates** (D46) are in Beta 5, `update.txt` is on the website, and **every later release must renew it**: [how it works](docs/WINDOWS.md#setup-program). Open: a look on real hardware
+**Windows setup and updates** (D46) offer Beta 6. [Renew the signed list](docs/WINDOWS.md#setup-program) with every release. Check on real hardware
 ([checks](docs/WINDOWS-MANUAL-TESTS.md#setup-program-and-updates-d46)), [steps for a release](docs/work/windows-release.md#github-release-checklist-owner).
 
 The website and the store texts have no pictures of the apps yet; the stores need some before a submission.
@@ -96,7 +96,7 @@ The website and the store texts have no pictures of the apps yet; the stores nee
 | M8 | Browser support | built (Mac, Windows, Linux); hand checks with Chrome and Firefox open |
 | M9 | 1.0 hardening and release | in progress, see [release checks](docs/work/mac-release.md) |
 
-The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (13).
+The [iPhone beta](docs/work/done/iphone-editing.md) is in internal TestFlight as 1.0 (14).
 Run the [device checks](docs/IPHONE-MANUAL-TESTS.md) for saves, recovery, OneDrive, Face ID and AutoFill.
 iPad and additional features remain in the [backlog](docs/BACKLOG.md#after-10).
 The [Linux AppImage](docs/work/linux.md) and [static terminal](docs/work/static-terminal.md) passed the Nextcloud and

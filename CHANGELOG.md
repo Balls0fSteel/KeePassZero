@@ -2,6 +2,18 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_093453_1798706093 1.0 Beta 6 published
+
+- The [prerelease](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6)
+  ships desktop passkey creation, sign-in and QR images from `687d742`.
+  Both source archives and all eleven public downloads match the reviewed files.
+- The [website](https://balls0fsteel.github.io/KeePassZero/download.html)
+  serves Beta 6 and the signed Windows update list from `632d1df`.
+  Installed Beta 5 copies upgraded from the live site on ARM64 and x64.
+- Mac and iPhone 1.0 (14) are in internal TestFlight testing. Both Android
+  editions upgraded in place on all three emulator profiles. Linux ships as
+  source with local builds for testing. See the [release record](docs/work/done/beta-6.md).
+
 ## 2026-12-31_083520_1798702520 Prepare 1.0 Beta 6
 
 - The desktop apps can create and use passkeys through a paired browser and

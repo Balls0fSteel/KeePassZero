@@ -51,7 +51,8 @@ open -g _site/index.html
 
 ## Website-only publication
 
-`site/` describes the next release; the live pages show Beta 5 with the setup program.
+The [live pages](https://balls0fsteel.github.io/KeePassZero/download.html)
+offer Beta 6. The signed update list covers both Windows architectures.
 
 The beta site has its own branch history. Never merge application source into it.
 The workflow checks the site without deploying. For an approved release,
