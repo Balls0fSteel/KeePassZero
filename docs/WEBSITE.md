@@ -56,7 +56,7 @@ open -g _site/index.html
 ## Website-only publication
 
 The [live pages](https://balls0fsteel.github.io/VaultBadger/download.html)
-offer Beta 6. The signed update list covers both Windows architectures.
+offer Beta 7. The signed update list covers both Windows architectures.
 
 The beta site has its own branch history. Never merge application source into it.
 The workflow checks the site without deploying. For an approved release,

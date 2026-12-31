@@ -1,9 +1,9 @@
-# VaultBadger 1.0 Beta 6
+# VaultBadger 1.0 Beta 7
 
-The project is now VaultBadger. This beta shipped as **KeePassZero**, so expect that name in
-the downloads, app and settings. The files below keep their original names.
+KeePassZero is now **VaultBadger**. Look for the badger icon. Your existing
+KDBX files work without conversion. Check that your recent files and AutoFill settings remain available.
 
-[Download the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.6)
+[Download the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -11,14 +11,14 @@ a cloud provider has finished uploading your changes.
 
 ## Choose a platform
 
-**Windows users through Beta 6** will need to install the next version manually from
+**Windows users through Beta 6** need to install Beta 7 manually from
 [Releases](https://github.com/Balls0fSteel/VaultBadger/releases). The old updater checks the former website address.
 
 - **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs VaultBadger with browser support and,
   if you allow it, looks for new versions. Without installing, use the portable app; for browser integration put the matching
   proxy next to it and keep both filenames unchanged. All are unsigned. See the [Windows guide](WINDOWS-GUIDE.md).
-- **Android** — Download one of two APK files for Android 9 or later. `keepasszero-android` can sign in to OneDrive,
-  Dropbox and Google Drive. `keepasszero-android-offline` has no internet permission and opens files on the
+- **Android** — Download one of two APK files for Android 9 or later. `vaultbadger-android` can sign in to OneDrive,
+  Dropbox and Google Drive. `vaultbadger-android-offline` has no internet permission and opens files on the
   phone. Android asks before it installs an app from a browser. Both are previews with an app ID of their own: the
   final app may have to be installed anew. See the [Android guide](ANDROID.md).
 - **Linux** — Build the [GTK 4 app](LINUX.md) or [terminal tools](LINUX-TERMINAL.md)
@@ -27,7 +27,7 @@ a cloud provider has finished uploading your changes.
   have separate version numbers. Independent Apple distribution continues
   through TestFlight. The GitHub release includes Apple source only.
 
-## New in Beta 6
+## Desktop passkeys
 
 **Create and use a passkey without a phone** on [Mac](MAC-GUIDE.md#create-a-passkey-through-the-browser-extension),
 [Windows](WINDOWS-GUIDE.md#create-a-passkey-on-this-computer) and [Linux GTK](LINUX.md#create-a-passkey-on-this-computer).
@@ -81,7 +81,7 @@ Download SHA256SUMS from the same release. In PowerShell, run the following
 in the download folder, substituting the exact filename you downloaded.
 
 ```powershell
-Get-FileHash .\keepasszero-setup-1.0.0-beta.6-x64.exe -Algorithm SHA256
+Get-FileHash .\vaultbadger-setup-1.0.0-beta.7-x64.exe -Algorithm SHA256
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. Repeat for

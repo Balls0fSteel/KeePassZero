@@ -4,15 +4,15 @@
 
 A free, native password manager for KeePass databases (KDBX) on Mac, iPhone, Android, Windows and Linux.
 
-**Previously called KeePassZero.** Published builds through Beta 6 still have the old name and icon.
+**Previously called KeePassZero.** Beta 7 introduces the VaultBadger name and badger icon.
 Your existing `.kdbx` files work as they are.
 
-## 1.0 Beta 6
+## 1.0 Beta 7
 
-**Windows users through Beta 6** will need to install the next version manually from
+**Windows users through Beta 6** need to install Beta 7 manually from
 [Releases](https://github.com/Balls0fSteel/VaultBadger/releases). The old updater checks the former website address.
 
-[Get the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.6) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
+[Get the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real
@@ -22,8 +22,8 @@ Windows has a setup program with updates and portable downloads, each for x64 an
 cannot use the internet at all. Linux is available to build
 from source. Mac and iPhone builds remain invitation-only through TestFlight.
 
-**New in Beta 6.** On Mac, Windows and Linux GTK you can [create a passkey
-and sign in without a phone](docs/BETA.md#new-in-beta-6). You can also paste
+**Try desktop passkeys.** On Mac, Windows and Linux GTK you can [create a passkey
+and sign in without a phone](docs/BETA.md#desktop-passkeys). You can also paste
 a screenshot or choose a QR image to set up a one-time code.
 
 The [Mac app](docs/MAC-GUIDE.md) includes editing, local recovery and AutoFill.

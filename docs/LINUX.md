@@ -14,7 +14,7 @@ Choose `x86_64` for Intel or AMD and `aarch64` for 64-bit ARM. In the directory
 containing the AppImage and its matching checksum, run the following in Bash.
 
 ```bash
-app="VaultBadger-1.0.0-beta.6-$(uname -m).AppImage"
+app="VaultBadger-1.0.0-beta.7-$(uname -m).AppImage"
 sha256sum -c "$app.sha256" && chmod +x "$app" && "./$app"
 ```
 
