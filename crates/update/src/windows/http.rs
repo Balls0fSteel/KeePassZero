@@ -203,7 +203,7 @@ mod tests {
             (to.host, to.port, to.secure),
             ("balls0fsteel.github.io", 443, true)
         );
-        assert_eq!(to.path, "/KeePassZero/update.txt");
+        assert_eq!(to.path, "/VaultBadger/update.txt");
         assert!(split(&format!("{}/v1.0.0/x.exe", crate::FILES_URL)).is_some());
         for bad in [
             "http://example.com/x",

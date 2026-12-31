@@ -20,9 +20,9 @@ pub mod version;
 pub mod windows;
 
 /// Where the list is.
-pub const LIST_URL: &str = "https://balls0fsteel.github.io/KeePassZero/update.txt";
+pub const LIST_URL: &str = "https://balls0fsteel.github.io/VaultBadger/update.txt";
 /// Where a version's files are, followed by `/v<version>/<file>`.
-pub const FILES_URL: &str = "https://github.com/Balls0fSteel/KeePassZero/releases/download";
+pub const FILES_URL: &str = "https://github.com/Balls0fSteel/VaultBadger/releases/download";
 
 /// The architecture in the names of the release files.
 pub const ARCH: &str = if cfg!(target_arch = "aarch64") {

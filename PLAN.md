@@ -4,10 +4,10 @@
 
 ## Now
 
-Updated: 2026-12-31_145723_1798725443
+Updated: 2026-12-31_151236_1798726356
 
-**[VaultBadger](docs/work/done/vaultbadger.md)** is ready locally. Use **VaultBadger – KeePass & KDBX** in the [stores](packaging/STORES.md).
-[Beta 6](docs/BETA.md) is live as KeePassZero. Keep current update URLs and ship both Windows setup filenames.
+**[VaultBadger](docs/work/done/vaultbadger.md)** is live on GitHub and Pages. Apple lists **VaultBadger – KeePass & KDBX**.
+[Beta 6](docs/BETA.md) binaries still say KeePassZero. Windows users need a manual upgrade to the first renamed build.
 Apple testing is private and Linux builds are local. See [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 

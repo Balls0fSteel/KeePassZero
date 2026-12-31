@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 /// This version. The updater beside it has the same.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Where a version can be had by hand.
-pub const DOWNLOADS: &str = "https://balls0fsteel.github.io/KeePassZero/download.html";
+pub const DOWNLOADS: &str = "https://balls0fsteel.github.io/VaultBadger/download.html";
 /// The time between two checks, and before the next one when there was no connection.
 const DAY: u64 = 24 * 60 * 60;
 const AGAIN: u64 = 60 * 60;

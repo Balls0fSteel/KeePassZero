@@ -834,3 +834,11 @@ providers already know. Preserve signed update formats, URLs and old release
 filenames. Ship identical setup copies under the old prefix for Windows
 updaters that construct the download URL themselves (D46). Earlier releases
 and their historical records keep the names they shipped with.
+
+## D53 · VaultBadger public URLs
+
+The owner chose to rename the GitHub repository immediately, superseding
+D52 on URL retention. The website and signed Windows feed move to the
+VaultBadger project path. No fallback site is created. Windows users through
+Beta 6 need to install the next release manually. Keep the signed list format,
+published files and platform identities intact.

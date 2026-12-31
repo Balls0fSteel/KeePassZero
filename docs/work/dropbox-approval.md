@@ -23,8 +23,8 @@ not documented, so it may ask more.
 | Icons | [64 × 64](../../packaging/dropbox/icon-64.png) and [256 × 256](../../packaging/dropbox/icon-256.png) |
 | App name | VaultBadger |
 | Publisher | Duke Corp 1996 (the author named in `Cargo.toml`) |
-| Website | <https://balls0fsteel.github.io/KeePassZero/> |
-| Privacy policy | <https://balls0fsteel.github.io/KeePassZero/privacy.html> |
+| Website | <https://balls0fsteel.github.io/VaultBadger/> |
+| Privacy policy | <https://balls0fsteel.github.io/VaultBadger/privacy.html> |
 
 Description:
 

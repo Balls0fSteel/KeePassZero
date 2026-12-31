@@ -54,8 +54,8 @@ Unicode true
 !define PROGID "KeePassZero.kdbx"
 ; How the copy with administrator rights says that it is done and the box for the settings was ticked.
 !define DONE_WITH_DATA 100
-!define SITE "https://balls0fsteel.github.io/KeePassZero/"
-!define RELEASES "https://github.com/Balls0fSteel/KeePassZero/releases"
+!define SITE "https://balls0fsteel.github.io/VaultBadger/"
+!define RELEASES "https://github.com/Balls0fSteel/VaultBadger/releases"
 ; Windows wants four numbers: 1.0.0-beta.4 is 1.0.0.0.
 !searchparse "${VERSION}-" "" VERSION_MAJOR "." VERSION_MINOR "." VERSION_PATCH "-"
 !define VERSION_QUAD "${VERSION_MAJOR}.${VERSION_MINOR}.${VERSION_PATCH}.0"

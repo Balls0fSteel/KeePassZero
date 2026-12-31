@@ -55,7 +55,7 @@ open -g _site/index.html
 
 ## Website-only publication
 
-The [live pages](https://balls0fsteel.github.io/KeePassZero/download.html)
+The [live pages](https://balls0fsteel.github.io/VaultBadger/download.html)
 offer Beta 6. The signed update list covers both Windows architectures.
 
 The beta site has its own branch history. Never merge application source into it.
@@ -63,7 +63,7 @@ The workflow checks the site without deploying. For an approved release,
 save the public releases API response outside the tracked tree, verify the tag
 and asset list, and pass it to the builder with `--releases-json FILE`
 and `--repo owner/name`, using the published repository's actual owner and name.
-The public project path is still `/KeePassZero/`. Check the root-relative links
+The public project path is `/VaultBadger/`. Check the root-relative links
 on `404.html` against that path. Use `--offline` only for local previews.
 
 In a separate

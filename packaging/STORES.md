@@ -20,8 +20,8 @@ need a separate publication step.
   [Dropbox](../docs/work/dropbox-approval.md). Keep the existing clients,
   redirect URLs and signing certificates.
 - Use the [README](../README.md) introduction for the GitHub description.
-  Keep the existing repository and [website paths](../docs/WEBSITE.md).
-  Installed Windows clients use them to get updates.
+  Use the VaultBadger [website paths](../docs/WEBSITE.md) for all listings.
+  Windows users through Beta 6 need a manual upgrade after the rename.
 - Keep the former name on the download page while it links to older builds.
   For the first new release, verify both [setup filenames](../docs/WINDOWS.md#setup-program)
   point to identical files on each architecture.

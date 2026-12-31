@@ -784,7 +784,8 @@ cargo run --release -p kpz-update --features release-tool --bin kpz-release -- s
 each setup twice, as `vaultbadger-setup-<version>-<arch>.exe` and
 `keepasszero-setup-<version>-<arch>.exe`. The signing tool checks both filenames,
 hashes and identical contents. Earlier updaters construct the old download URL
-locally, so keep the published repository and update list URLs working.
+locally. Builds through Beta 6 use the former Pages URL and need a manual
+upgrade to the first VaultBadger build.
 A second folder can be given to list a release and a test version together. The
 list must always name **every** version that is still to be offered: signing only a test version takes the release out. `show update.txt` checks
 a list with the keys of this source. `-` as `KEY-FILE` reads the key from standard input.

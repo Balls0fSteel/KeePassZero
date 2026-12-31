@@ -9,7 +9,10 @@ Your existing `.kdbx` files work as they are.
 
 ## 1.0 Beta 6
 
-[Get the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+**Windows users through Beta 6** will need to install the next version manually from
+[Releases](https://github.com/Balls0fSteel/VaultBadger/releases). The old updater checks the former website address.
+
+[Get the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.6) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real

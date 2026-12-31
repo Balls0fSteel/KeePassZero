@@ -3,13 +3,16 @@
 The project is now VaultBadger. This beta shipped as **KeePassZero**, so expect that name in
 the downloads, app and settings. The files below keep their original names.
 
-[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6)
+[Download the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.6)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
 a cloud provider has finished uploading your changes.
 
 ## Choose a platform
+
+**Windows users through Beta 6** will need to install the next version manually from
+[Releases](https://github.com/Balls0fSteel/VaultBadger/releases). The old updater checks the former website address.
 
 - **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs VaultBadger with browser support and,
   if you allow it, looks for new versions. Without installing, use the portable app; for browser integration put the matching
@@ -102,7 +105,7 @@ More checks are available for [Windows](WINDOWS-MANUAL-TESTS.md),
 Browser integration, hardware keys and cloud-provider behavior still need
 testing on real devices.
 
-[Report a problem](https://github.com/Balls0fSteel/KeePassZero/issues)
+[Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
 with the version, platform and steps using invented data. Keep passwords,
 database files, key files, personal details and private screenshots out of
 reports. [Report security issues privately](../SECURITY.md).

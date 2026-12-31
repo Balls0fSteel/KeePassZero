@@ -2,6 +2,15 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_151236_1798726356 Public VaultBadger rename
+
+- Renamed the repository and [website](https://balls0fsteel.github.io/VaultBadger/),
+  updated the current prerelease and moved future Windows update checks to
+  the new address. See [D53](docs/DECISIONS.md#d53--vaultbadger-public-urls).
+- Updated the shared Apple record, internal TestFlight group, testing notes
+  and marketing, privacy and support links. Existing downloads, testers,
+  tags and builds are unchanged.
+
 ## 2026-12-31_145723_1798725443 VaultBadger
 
 - Renamed KeePassZero across all five platforms, packages, guides and site.

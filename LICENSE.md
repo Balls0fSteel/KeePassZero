@@ -1,4 +1,4 @@
-Required Notice: Copyright (c) 2026 Balls0fSteel (https://github.com/Balls0fSteel/KeePassZero)
+Required Notice: Copyright (c) 2026 Balls0fSteel (https://github.com/Balls0fSteel/VaultBadger)
 
 # PolyForm Noncommercial License 1.0.0
 

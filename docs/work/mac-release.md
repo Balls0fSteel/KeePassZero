@@ -90,7 +90,7 @@ signing metadata, account details and test logs outside Git.
 
 ## App Store name
 
-- [ ] Apply the [name and subtitle](../../packaging/STORES.md) to the existing
+- [x] Apply the [name and subtitle](../../packaging/STORES.md) to the existing
   Mac and iPhone record. Check that the device and AutoFill names stay short.
 
 ## Mac App Store only
