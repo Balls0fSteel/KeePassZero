@@ -17,8 +17,8 @@ android {
         applicationId = local.getProperty("kpz.applicationId") ?: "org.example.keepasszero"
         minSdk = 28
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.0.0-beta.5"
+        versionCode = 6
+        versionName = "1.0.0-beta.6"
         // JNA brings more; without our core for them the app must not install there.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

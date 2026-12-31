@@ -4,11 +4,11 @@
 
 ## Now
 
-Updated: 2026-12-31_001657_1798672617
+Updated: 2026-12-31_083520_1798702520
 
-**1.0 Beta 5** — [Public testing guide](docs/BETA.md) and
-[record](docs/work/done/beta-5.md). The source, the Windows setup programs and portable
-files and both Android apps are live. Apple testing stays private and Linux builds remain local.
+**[1.0 Beta 6](docs/work/beta-6.md)** is in preparation. See the [public testing guide](docs/BETA.md).
+[Beta 5](docs/work/done/beta-5.md) is live with source, Windows setup programs and
+portable files and both Android apps. Apple testing stays private and Linux builds remain local.
 Stable release work continues in [road to 1.0](docs/work/road-to-1.0.md).
 The Windows Store still needs a developer account, identity and hand checks.
 

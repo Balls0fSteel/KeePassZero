@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2026-12-31_083520_1798702520 Prepare 1.0 Beta 6
+
+- The desktop apps can create and use passkeys through a paired browser and
+  read QR images locally. Windows has clearer title bar and taskbar icons.
+- Set the Rust workspace and both Android apps to 1.0.0-beta.6, Android version
+  code 6 and the iPhone build to 14. The Mac archive also uses build 14.
+- [Test guide](docs/BETA.md) and [release checklist](docs/work/beta-6.md).
+
 ## 2026-12-31_001657_1798672617 Create and save passkeys on desktop
 
 - Mac, installed and portable Windows and Linux GTK can register passkeys

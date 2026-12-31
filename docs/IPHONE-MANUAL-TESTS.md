@@ -4,7 +4,7 @@ Local files, editing, locking and the pages were tried in simulators on 2026-12-
 
 ## Install the internal beta
 
-- [ ] In TestFlight, check that KeePassZero **1.0 (13)** is the iPhone build.
+- [ ] In TestFlight, check that KeePassZero **1.0 (14)** is the iPhone build.
   Install it on iOS 26 or newer. Keep a separate verified copy of every
   database elsewhere. Uninstalling the app can remove all local recovery files.
 - [ ] Use **only disposable databases** until the tests below pass, especially
@@ -186,7 +186,7 @@ on your Mac. Never enter real credentials in the test vault.
 
 ## Cloud services
 
-Not in 1.0 (13). A build offers only the services whose ID it holds; without any, the home screen has no
+Not in 1.0 (14). A build offers only the services whose ID it holds; without any, the home screen has no
 **Open from Cloud Storage**. These checks need real accounts: the automatic tests use simulated services.
 
 ### Registering the iPhone app

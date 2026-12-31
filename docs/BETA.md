@@ -1,6 +1,6 @@
-# KeePassZero 1.0 Beta 5
+# KeePassZero 1.0 Beta 6
 
-[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.5)
+[Download the beta](https://github.com/Balls0fSteel/KeePassZero/releases/tag/v1.0.0-beta.6)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -21,25 +21,39 @@ a cloud provider has finished uploading your changes.
   have separate version numbers. Independent Apple distribution continues
   through TestFlight. The GitHub release includes Apple source only.
 
-## New in Beta 5
+## New in Beta 6
 
-- **Windows has a setup program,** for you alone or for everyone on the PC. The installed app can look for new versions; it asks
-  before it looks, downloads or installs. The portable app never looks.
-- **Windows:** one program for all databases, which can stay beside the clock and start with Windows (both off at first).
-  Several entries can be moved, tagged, deleted and restored at once.
-- **A new look for Windows and Linux,** with a table, icons to choose and groups that close and take dragged entries.
-- **Linux** now locks when its window is minimized. You can turn this off in the preferences. On GNOME and KDE with Wayland it has no effect.
-- **Terminal app:** a new look, sorting, tags, recent files, settings and the mouse.
-- **Browsers:** one-time codes and generated passwords work with the KeePassXC-Browser extension now. It goes on by itself after an unlock.
-- **Android:** an unfinished edit survives when the system ends the app.
-- **iPhone:** Settings shows the licences.
+**Create and use a passkey without a phone** on [Mac](MAC-GUIDE.md#create-a-passkey-through-the-browser-extension),
+[Windows](WINDOWS-GUIDE.md#create-a-passkey-on-this-computer) and [Linux GTK](LINUX.md#create-a-passkey-on-this-computer).
 
-## Please update from an earlier beta
+1. Unlock a writable KDBX 4 database. Pair KeePassXC-Browser and choose
+   **General → Passkeys → Enable passkeys** in the extension. On the Mac you
+   can also use [AutoFill](MAC-GUIDE.md#autofill).
+2. Choose **Add passkey** on the website. In KeePassZero, check the website and
+   account. Save the passkey alongside an existing password or in a new entry.
+   KeePassZero verifies the save before replying to the browser.
+3. Wait for the website to confirm. Lock and reopen your database and try
+   signing in with the passkey. Keep another way to sign in until this works.
+   If the browser closes during a save, check the site's passkey list before
+   deleting a local key.
 
-**Windows: earlier betas never clear a copied password from the clipboard.** It stays after the time is up, after a lock and
-after closing the app, until something else is copied. Beta 5 clears it.
+**Read QR images on desktop.** Choose **Read QR Code** to open an image or
+paste a screenshot. Review an authenticator setup before saving it. A browser's
+phone QR opens a guide to desktop sign-in. You can still show the code for a
+nearby phone. Use only a request you started yourself. Delete sensitive
+screenshots and clear clipboard history when finished.
 
-Beta 5 also fixes errors that could cost data. Use it on **every** device that opens the same database.
+**Windows** has clearer title bar and taskbar icons at different display scales.
+The Android and iPhone builds include the updated shared code. The new browser
+and screenshot options are for desktop apps.
+
+## Updating from Betas 1 to 4
+
+**Windows Betas 1 to 4 never clear a copied password from the clipboard.**
+It stays after the time is up, after a lock and after closing the app, until
+something else is copied. Beta 5 and later clear it.
+
+Beta 5 also fixed errors that could cost data. Update **every** device that opens the same database.
 
 - Editing an entry dropped a password that was part of its web address (`https://name:password@site`).
 - On Windows, editing a custom field called "password" or the like could empty it, and Ctrl+L did nothing during a save.
@@ -61,7 +75,7 @@ Download SHA256SUMS from the same release. In PowerShell, run the following
 in the download folder, substituting the exact filename you downloaded.
 
 ```powershell
-Get-FileHash .\keepasszero-setup-1.0.0-beta.5-x64.exe -Algorithm SHA256
+Get-FileHash .\keepasszero-setup-1.0.0-beta.6-x64.exe -Algorithm SHA256
 ```
 
 Compare the entire result with the matching line in SHA256SUMS. Repeat for
