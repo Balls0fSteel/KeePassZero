@@ -890,10 +890,13 @@ on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 ## Browser support
 
 Browser support (M8, D16, D24, D55) is off by default. The [VaultBadger preview](EXTENSION.md)
-for Brave and Chrome and the optional KeePassXC-Browser extension use the same local proxy.
-Use `tools/package-extension.py --store` with Python 3.11 or later for the store ZIP.
+for Brave, Chrome and Firefox and the optional KeePassXC-Browser extension use the same local proxy.
+Use `tools/package-extension.py --store` with Python 3.11 or later for the Chrome Web Store ZIP.
+Use `--firefox` for Firefox Add-ons. Firefox 153 or newer supports the document IDs
+used for filling and passkeys. The Firefox native manifest allows only the VaultBadger add-on ID.
 Use `--windows dist` instead for the Windows downloads after packaging both architectures.
-For local development, load the source `extension/` folder unpacked in a separate profile.
+For local development, load the source `extension/` folder unpacked in a separate Chromium
+profile or temporarily load the Firefox ZIP in a separate Firefox profile.
 
 **Switching it on** (Menu > Settings…) starts one named-pipe server for the whole program, not
 one per window; switching it off stops it and disconnects every browser. If it cannot start,

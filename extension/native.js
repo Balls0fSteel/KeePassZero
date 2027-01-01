@@ -1,3 +1,4 @@
+import { api, firefox } from './platform.js';
 // Client of crates/browser/src/session.rs. Never forward a page's action, origin,
 // pairing or message envelope. Only the extension's own code opens this port.
 import './vendor/nacl-fast.js';
@@ -76,9 +77,9 @@ export class Channel {
 
   async open() {
     check(!this.#port && !this.#closed);
-    const port = this.#port = chrome.runtime.connectNative(host);
+    const port = this.#port = api().runtime.connectNative(host);
     port.onDisconnect.addListener(() => {
-      const detail = chrome.runtime.lastError?.message ?? '';
+      const detail = port.error?.message ?? api().runtime.lastError?.message ?? '';
       this.close(/not found|forbidden|not registered/i.test(detail) ? 'host' : 'offline');
     });
     port.onMessage.addListener(reply => {
@@ -142,12 +143,39 @@ export class Channel {
 
 // The pairing token is a bearer credential. Limit access to extension pages
 // and the worker before writing it. Never persist login or passkey responses.
-async function local() {
-  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
-  return chrome.storage.local;
+async function token(method, key, value) {
+  if (!firefox) {
+    const area = api().storage.local;
+    await area.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+    if (method === 'put') return area.set({ [key]: value });
+    if (method === 'delete') return area.remove(key);
+    return (await area.get(key))[key];
+  }
+  // Firefox lacks setAccessLevel. Its extension-origin IndexedDB is
+  // inaccessible to site content scripts. Wait for writes to commit.
+  await wrappingKey();
+  return new Promise((resolve, reject) => {
+    const failed = () => reject(new Problem('storage'));
+    const open = indexedDB.open('vaultbadger', 1);
+    open.onerror = failed;
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction('keys', method === 'get' ? 'readonly' : 'readwrite');
+        const store = tx.objectStore('keys');
+        const request = method === 'put' ? store.put(value, key) : store[method](key);
+        tx.oncomplete = () => resolve(request.result);
+        tx.onabort = failed;
+      } catch {
+        failed();
+      } finally {
+        db.close();
+      }
+    };
+  });
 }
 
-// The wrapping key never goes into chrome.storage or a message. The first
+// The wrapping key never goes into storage.local or a message. The first
 // IndexedDB upgrade serializes creation across panels and worker restarts.
 // Someone controlling the entire profile could still use the key.
 let keyPromise;
@@ -182,7 +210,7 @@ async function remember(hash, record) {
   try {
     const cipher = await crypto.subtle.encrypt(
       { name: 'AES-GCM', iv, additionalData: encoder.encode(hash) }, await wrappingKey(), plain);
-    await (await local()).set({ ['pair.' + hash]: { iv: base64(iv), data: base64(new Uint8Array(cipher)) } });
+    await token('put', 'pair.' + hash, { iv: base64(iv), data: base64(new Uint8Array(cipher)) });
   } finally {
     plain.fill(0);
   }
@@ -190,7 +218,7 @@ async function remember(hash, record) {
 
 export async function pairing(hash) {
   const key = 'pair.' + hash;
-  const sealed = (await (await local()).get(key))[key];
+  const sealed = await token('get', key);
   if (!sealed) return;
   const wrapping = await wrappingKey();
   let bytes;
@@ -207,5 +235,5 @@ export async function pairing(hash) {
 }
 
 export async function forget(hash) {
-  await (await local()).remove('pair.' + hash);
+  await token('delete', 'pair.' + hash);
 }

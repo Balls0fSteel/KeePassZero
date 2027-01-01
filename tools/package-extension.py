@@ -11,21 +11,48 @@ ROOT = Path(__file__).resolve().parents[1]
 EXT = ROOT / "extension"
 FILES = (
     "manifest.json", "panel.html", "panel.css", "panel.js", "worker.js", "native.js",
-    "sites.js", "fields.js", "bridge.js", "webauthn.js", "vendor/nacl-fast.js",
+    "platform.js", "sites.js", "fields.js", "bridge.js", "webauthn.js", "vendor/nacl-fast.js",
     "vendor/TweetNaCl-LICENSE.txt", "icons/16.png", "icons/32.png", "icons/64.png", "icons/128.png",
 )
 
 
-def package(out, windows=None, store=False):
+def firefox_manifest(manifest):
+    del manifest["minimum_chrome_version"]
+    manifest["background"] = {"scripts": ["worker.js"], "type": "module"}
+    manifest["permissions"].remove("storage")
+    manifest["description"] = (
+        "Fill and save logins, fill one-time codes and use passkeys with the "
+        "VaultBadger Windows desktop app. Requires the Windows browser preview."
+    )
+    manifest["browser_specific_settings"] = {
+        "gecko": {
+            "id": "{0c3791a1-0e91-4bc4-a1ec-d54ea33f198b}",
+            # First version with documentIds for scripting and runtime messages.
+            "strict_min_version": "153.0",
+            # Mozilla counts transmission to the local native app.
+            "data_collection_permissions": {
+                "required": ["authenticationInfo", "personallyIdentifyingInfo",
+                             "browsingActivity", "websiteContent"]
+            }
+        }
+    }
+
+
+def package(out, windows=None, store=False, firefox=False):
     manifest = json.loads((EXT / "manifest.json").read_bytes())
     version = manifest["version"]
     out.mkdir(parents=True, exist_ok=True)
-    if store:
-        # Google signs store items. The public key pins the ID for local builds only.
+    if store or firefox:
+        # The Chromium public key pins the ID for local builds only.
         del manifest["key"]
+        if firefox:
+            firefox_manifest(manifest)
         upload = {name: EXT / name for name in FILES}
         upload["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
-        archive(out / f"vaultbadger-{version}-chrome-store.zip", upload)
+        if firefox:
+            upload["LICENSE.txt"] = ROOT / "LICENSE.md"
+        channel = "firefox" if firefox else "chrome-store"
+        archive(out / f"vaultbadger-{version}-{channel}.zip", upload)
         return
     files = {"extension/" + name: EXT / name for name in FILES}
     files["START-HERE.md"] = ROOT / "docs/EXTENSION.md"
@@ -71,6 +98,7 @@ if __name__ == "__main__":
     mode = args.add_mutually_exclusive_group()
     mode.add_argument("--windows", type=Path, help="dist from tools/windows/package.ps1")
     mode.add_argument("--store", action="store_true", help="extension-only Chrome Web Store upload")
+    mode.add_argument("--firefox", action="store_true", help="Firefox Add-ons upload")
     args.add_argument("--out", type=Path, default=ROOT / "dist/extension")
     options = args.parse_args()
-    package(options.out, options.windows, options.store)
+    package(options.out, options.windows, options.store, options.firefox)

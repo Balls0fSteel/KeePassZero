@@ -1,3 +1,4 @@
+import { api } from './platform.js';
 import { Channel, Problem, identity, forget } from './native.js';
 import { enabled, setEnabled, site } from './sites.js';
 import { fields } from './fields.js';
@@ -59,7 +60,7 @@ async function capture() {
   // Obtain the document ID from the browser. Pin all later injections to
   // that ID, even across a same-origin navigation in the original tab.
   try {
-    const [frame] = await chrome.scripting.executeScript({
+    const [frame] = await api().scripting.executeScript({
       target: { tabId }, func: () => location.origin
     });
     origin = site(frame.result);
@@ -71,8 +72,8 @@ async function capture() {
 
 async function form(mode, values = {}) {
   try {
-    if (origin && documentId && (await chrome.tabs.get(tabId)).active) {
-      const [injection] = await chrome.scripting.executeScript({
+    if (origin && documentId && (await api().tabs.get(tabId)).active) {
+      const [injection] = await api().scripting.executeScript({
         target: { tabId, documentIds: [documentId] }, func: fields, args: [origin, mode, values]
       });
       if (injection.result?.error) throw new Problem(injection.result.error);
@@ -230,7 +231,7 @@ $('passkeys').onchange = () => run(async () => {
   }
 });
 addEventListener('pagehide', () => channel?.close());
-chrome.tabs.onRemoved.addListener(id => { if (id === tabId) window.close(); });
+api().tabs.onRemoved.addListener(id => { if (id === tabId) window.close(); });
 run(async () => {
   await capture();
   await connect(false);

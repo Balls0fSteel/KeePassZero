@@ -686,8 +686,8 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
 
 ## Browser support (M8, D24)
 
-Use a demo database. Start with the [VaultBadger extension](EXTENSION.md) in Brave
-and Chrome. For the optional KeePassXC-Browser checks choose **Set up** under
+Use a demo database. Start with the [VaultBadger extension](EXTENSION.md) in Brave,
+Chrome and Firefox. For the optional KeePassXC-Browser checks choose **Set up** under
 **Other extension** and include Edge and Firefox. Automated tests cover the pipe, the
 prompts, the gate and the saves with a fake client. (Edge with the extension, unpacked, has been tried on
 virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.) Use a portable `VaultBadger.exe` with
@@ -695,7 +695,7 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
 
 - [ ] **VaultBadger.** Follow the setup guide. Check fingerprints, pairing,
   lookup, fill, codes on a second page, generation, save, update, locking and
-  revocation. Test both browsers with `node tests/extension/trial.mjs` and
+  revocation. Test all three browsers with `node tests/extension/trial.mjs` and
   `http://localhost:17342/`. Enable passkeys, reload, create one, restart the
   desktop app, reopen the database and sign in. Keep the fixture running.
   Check for a verified signature. Disable the switch and reload. Check the

@@ -1,7 +1,9 @@
-# VaultBadger for Brave and Chrome on Windows
+# VaultBadger for Brave, Chrome and Firefox on Windows
 
-This Windows 1.0 browser preview is unsigned. Use a disposable browser profile and a
-synthetic KDBX 4 database. The published Beta 7 build lacks the VaultBadger extension connection.
+Use the [Windows browser preview 2](https://github.com/Balls0fSteel/VaultBadger/releases/tag/browser-preview-2).
+The portable Windows programs are unsigned. Start with a disposable browser profile
+and a synthetic KDBX 4 database. Firefox needs version 153 or newer and preview 2.
+Preview 1 supports only Brave and Chrome. Beta 7 lacks the VaultBadger connection.
 You can keep KeePassXC-Browser and its existing pairings.
 
 ## Set up
@@ -12,11 +14,13 @@ You can keep KeePassXC-Browser and its existing pairings.
    the matching proxy automatically.
 2. In **Settings**, enable **Browser support**. In **Browser integration and
    passkeys**, check that support is listening. Under **VaultBadger extension**,
-   choose **Register** for **Brave and Chromium** or **Chrome**. Close the dialog.
+   choose **Register** for **Brave and Chromium**, **Chrome** or **Firefox**. Close the dialog.
    Registration only tells Windows where the browser can find the proxy.
-3. Use **Open store** or open the [Chrome Web Store listing](https://chromewebstore.google.com/detail/comkdniddfndmdkfkhenophapopaenpp)
-   in the registered profile. Choose **Add to Brave** or **Add to Chrome** when available.
-   The listing becomes accessible after approval and publication. If you tested the
+3. In the registered profile, install VaultBadger from
+   [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/vaultbadger/) or the
+   [Chrome Web Store](https://chromewebstore.google.com/detail/comkdniddfndmdkfkhenophapopaenpp)
+   once the relevant store approves and publishes it. Firefox asks about data
+   passed to the local Windows app. If you tested the
    original unpacked preview, remove it, revoke its pairing and choose **Repair**
    in the desktop setup if offered. Pair the new extension separately.
 4. Unlock the test database. Open a login page and click **VaultBadger** in

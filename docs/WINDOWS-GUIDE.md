@@ -308,11 +308,11 @@ edition (portable or Store) has its own Hello setup.
 The portable and installed desktop editions support browser extensions.
 **Browser support** is off by default.
 
-### VaultBadger extension for Brave and Chrome
+### VaultBadger extension for Brave, Chrome and Firefox
 
 Follow the [preview setup guide](EXTENSION.md) with the matching desktop build.
-Register the connection under **VaultBadger extension**, use **Open store** to
-add the extension, then choose **Pair database**. For passkeys turn on
+Register the connection under **VaultBadger extension**, install it from Firefox Add-ons
+or the Chrome Web Store in the registered profile, then choose **Pair database**. For passkeys turn on
 **Use passkeys on this site**, allow access and reload. Enable only one passkey
 extension for a given site. The published Beta 7 build supports the option below.
 

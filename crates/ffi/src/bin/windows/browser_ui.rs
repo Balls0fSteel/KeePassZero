@@ -1135,6 +1135,7 @@ impl Support {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Store {
     VaultBadger,
+    VaultBadgerFirefoxSetup,
     Chrome,
     Edge,
     Firefox,
@@ -1152,6 +1153,7 @@ impl Store {
     fn name(self) -> &'static str {
         match self {
             Self::VaultBadger | Self::Chrome => "Chrome Web Store",
+            Self::VaultBadgerFirefoxSetup => "Firefox setup",
             Self::Edge => "Microsoft Edge Add-ons",
             Self::Firefox => "Firefox Add-ons",
         }
@@ -1160,6 +1162,9 @@ impl Store {
     fn url(self) -> &'static str {
         match self {
             Self::VaultBadger => "https://chromewebstore.google.com/detail/comkdniddfndmdkfkhenophapopaenpp",
+            Self::VaultBadgerFirefoxSetup => {
+                "https://balls0fsteel.github.io/VaultBadger/support.html#browser"
+            }
             Self::Chrome => "https://chromewebstore.google.com/detail/oboonakemofpalcgghocfoadofidjkkk",
             Self::Edge => {
                 "https://microsoftedge.microsoft.com/addons/detail/keepassxcbrowser/pdffhmdngciaglkoonimfcmckehcpafo"
@@ -1176,8 +1181,7 @@ fn connection_name(target: Connection) -> &'static str {
     }
 }
 
-const SETUP: &str = "Install VaultBadger from the Chrome Web Store in the browser you registered. \
-    Open store uses your default browser. Close this window, unlock your database and choose Pair database \
+const PAIR: &str = "Close this window, unlock your database and choose Pair database \
     in the extension. For passkeys, turn on Use passkeys on this site and reload the page.";
 
 fn registered(target: Connection, support: Support) -> String {
@@ -1192,7 +1196,10 @@ fn registered(target: Connection, support: Support) -> String {
                 For passkeys, select Enable passkeys in the extension settings."
             )
         }
-        _ => SETUP.into(),
+        Connection::VaultBadgerFirefox => {
+            format!("Install VaultBadger from Firefox Add-ons in Firefox. {PAIR}")
+        }
+        _ => format!("Install VaultBadger from the Chrome Web Store in the browser you registered. {PAIR}"),
     };
     format!("Connection registered for {name}. {status}\n\n{next}")
 }
@@ -1323,7 +1330,23 @@ fn page(
             },
             Some(Press::OpenStore(Store::VaultBadger)),
         );
-        put(&mut page, form::Item::Note(SETUP.into()), None);
+        put(
+            &mut page,
+            form::Item::Row {
+                title: Store::VaultBadgerFirefoxSetup.name().into(),
+                detail: "Install VaultBadger from Firefox Add-ons.".into(),
+                button: Some(("Open guide", "Firefox setup".into())),
+                enabled: true,
+            },
+            Some(Press::OpenStore(Store::VaultBadgerFirefoxSetup)),
+        );
+        put(
+            &mut page,
+            form::Item::Note(format!(
+                "Links open in your default browser. Install VaultBadger in the browser you registered. {PAIR}"
+            )),
+            None,
+        );
         put(&mut page, form::Item::Heading("Other extension"), None);
         put(
             &mut page,
@@ -1830,7 +1853,7 @@ mod tests {
         clippy::panic
     )]
     use super::*;
-    use Connection::{KeePassXC, VaultBadgerBrave, VaultBadgerChrome};
+    use Connection::{KeePassXC, VaultBadgerBrave, VaultBadgerChrome, VaultBadgerFirefox};
     use kpz_ffi::{Credentials, SecretBytes};
     use std::sync::atomic::AtomicU32;
 
@@ -2290,6 +2313,10 @@ mod tests {
                     assert!(text.contains(Store::for_browser(browser).name()));
                     assert!(text.contains("Connect"));
                 }
+                VaultBadgerFirefox => {
+                    assert!(text.contains("Firefox Add-ons") && text.contains("Pair database"));
+                    assert!(!text.contains("KeePassXC") && !text.contains("Chrome Web Store"));
+                }
                 _ => {
                     assert!(text.contains(Store::VaultBadger.name()) && text.contains("Pair database"));
                     assert!(!text.contains("KeePassXC"));
@@ -2372,8 +2399,10 @@ mod tests {
         assert!(change(KeePassXC(Browser::Firefox), Action::Register, &no).is_ok());
         assert!(change(VaultBadgerChrome, Action::Register, &no).is_ok());
         assert!(change(VaultBadgerBrave, Action::Register, &no).is_ok());
+        assert!(change(VaultBadgerFirefox, Action::Register, &no).is_ok());
         unregister_all(&root, &dir.join("moved.exe"), &dir);
         assert!(registry::is_current(VaultBadgerBrave, &proxy, &dir));
+        assert!(registry::is_current(VaultBadgerFirefox, &proxy, &dir));
         assert!(registry::is_current(KeePassXC(Browser::Firefox), &proxy, &dir));
         unregister_all(&root, &proxy, &dir);
         for b in Connection::all() {
@@ -2384,6 +2413,7 @@ mod tests {
         }
         assert!(!dir.join(KeePassXC(Browser::Edge).manifest_file_name()).exists());
         assert!(!VaultBadgerBrave.manifest_path(&dir).exists());
+        assert!(!VaultBadgerFirefox.manifest_path(&dir).exists());
         // Another program's registration (KeePassXC): kept unless the user says replace.
         let theirs = r"C:\Other\other.json";
         registry::set_default(&Browser::Chromium.registry_key(&root), theirs).unwrap();
@@ -2453,7 +2483,7 @@ mod tests {
     }
 
     #[test]
-    fn vaultbadger_page_offers_brave_and_chrome_before_optional_compatibility() {
+    fn vaultbadger_page_offers_brave_chrome_and_firefox_before_optional_compatibility() {
         let found = Setup::VaultBadger
             .connections()
             .map(|target| (target, Ok(Registration::None)))
@@ -2464,8 +2494,11 @@ mod tests {
             matches!(items.first(), Some(form::Item::Note(text)) if text.contains("Browser support is off"))
         );
         assert!(items.iter().any(|i| {
-            matches!(i, form::Item::Note(text) if text.contains(Store::VaultBadger.name())
-                && text.contains("Pair database") && text.contains("reload the page"))
+            matches!(i, form::Item::Note(text) if text.contains("Pair database") && text.contains("reload the page"))
+        }));
+        assert!(items.iter().any(|i| {
+            matches!(i, form::Item::Row { title, detail, button: Some(("Open guide", _)), .. }
+                if title == "Firefox setup" && detail.contains("Firefox Add-ons"))
         }));
         let id = Store::VaultBadger
             .url()
@@ -2473,12 +2506,15 @@ mod tests {
             .unwrap();
         assert_eq!(manifest::VAULTBADGER_ORIGIN, format!("chrome-extension://{id}/"));
         assert_ne!(Store::VaultBadger.url(), Store::Chrome.url());
+        assert_ne!(Store::VaultBadgerFirefoxSetup.url(), Store::Firefox.url());
         assert_eq!(
             presses.into_iter().flatten().collect::<Vec<_>>(),
             [
                 Press::Browser(VaultBadgerBrave, Action::Register),
                 Press::Browser(VaultBadgerChrome, Action::Register),
+                Press::Browser(VaultBadgerFirefox, Action::Register),
                 Press::OpenStore(Store::VaultBadger),
+                Press::OpenStore(Store::VaultBadgerFirefoxSetup),
                 Press::Show(Setup::KeePassXC),
             ]
         );

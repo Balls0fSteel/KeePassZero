@@ -3,7 +3,7 @@
 //! registry value under `HKCU\Software\<vendor>\NativeMessagingHosts\<host name>` whose
 //! default value is the path of a manifest JSON file; the manifest names the proxy.
 //!
-//! - In `%LOCALAPPDATA%\KeePassZero\`, VaultBadger has a dedicated manifest and host name.
+//! - In `%LOCALAPPDATA%\KeePassZero\`, VaultBadger has separate Chromium and Firefox manifests.
 //!   Optional KeePassXC-Browser support keeps its Chrome-family and Firefox manifests.
 //! - Registering the optional host can replace KeePassXC's registration. The UI
 //!   asks before replacing either host and only removes our own registrations.
@@ -17,9 +17,10 @@
 
 use std::path::{Path, PathBuf};
 
-/// Only VaultBadger's Chrome Web Store ID, also used by Brave.
+/// Only VaultBadger's Chrome Web Store ID (also used by Brave) and Firefox add-on ID.
 pub const VAULTBADGER_HOST: &str = "org.vaultbadger.browser";
 pub const VAULTBADGER_ORIGIN: &str = "chrome-extension://comkdniddfndmdkfkhenophapopaenpp/";
+pub const VAULTBADGER_FIREFOX_ID: &str = "{0c3791a1-0e91-4bc4-a1ec-d54ea33f198b}";
 
 /// The host name the KeePassXC-Browser extension connects to.
 pub const HOST_NAME: &str = "org.keepassxc.keepassxc_browser";
@@ -115,16 +116,20 @@ impl Browser {
 }
 
 /// A separate registration per browser and extension, even when both share one proxy.
-/// The VaultBadger extension currently targets Brave and Chrome only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsConnection {
     VaultBadgerBrave,
     VaultBadgerChrome,
+    VaultBadgerFirefox,
     KeePassXC(Browser),
 }
 
 impl WindowsConnection {
-    pub const VAULTBADGER: [Self; 2] = [Self::VaultBadgerBrave, Self::VaultBadgerChrome];
+    pub const VAULTBADGER: [Self; 3] = [
+        Self::VaultBadgerBrave,
+        Self::VaultBadgerChrome,
+        Self::VaultBadgerFirefox,
+    ];
 
     pub fn all() -> impl Iterator<Item = Self> {
         Self::VAULTBADGER
@@ -136,6 +141,7 @@ impl WindowsConnection {
         match self {
             Self::VaultBadgerBrave => Browser::Brave,
             Self::VaultBadgerChrome => Browser::Chrome,
+            Self::VaultBadgerFirefox => Browser::Firefox,
             Self::KeePassXC(browser) => browser,
         }
     }
@@ -150,6 +156,7 @@ impl WindowsConnection {
     pub fn manifest_file_name(self) -> &'static str {
         match self {
             Self::KeePassXC(browser) => browser.manifest_file_name(),
+            Self::VaultBadgerFirefox => "org.vaultbadger.browser.firefox.json",
             _ => "org.vaultbadger.browser.json",
         }
     }
@@ -161,6 +168,12 @@ impl WindowsConnection {
     pub fn manifest_json(self, proxy: &Path) -> String {
         match self {
             Self::KeePassXC(browser) => manifest_json(browser, proxy),
+            Self::VaultBadgerFirefox => host_json(
+                VAULTBADGER_HOST,
+                proxy,
+                "allowed_extensions",
+                &[VAULTBADGER_FIREFOX_ID],
+            ),
             _ => host_json(VAULTBADGER_HOST, proxy, "allowed_origins", &[VAULTBADGER_ORIGIN]),
         }
     }
@@ -241,7 +254,9 @@ mod tests {
         let keys = [
             r"Software\Chromium\NativeMessagingHosts\org.vaultbadger.browser",
             r"Software\Google\Chrome\NativeMessagingHosts\org.vaultbadger.browser",
+            r"Software\Mozilla\NativeMessagingHosts\org.vaultbadger.browser",
         ];
+        assert_eq!(keys.len(), WindowsConnection::VAULTBADGER.len());
         for (target, key) in WindowsConnection::VAULTBADGER.into_iter().zip(keys) {
             assert_eq!(target.registry_key("Software"), key);
             assert_ne!(target.manifest_file_name(), target.browser().manifest_file_name());
@@ -249,9 +264,22 @@ mod tests {
             assert_eq!(v["name"], "org.vaultbadger.browser");
             assert_eq!(v["path"], proxy.to_string_lossy().as_ref());
             assert_eq!(v["type"], "stdio");
-            assert_eq!(v["allowed_origins"], serde_json::json!([VAULTBADGER_ORIGIN]));
-            assert!(v.get("allowed_extensions").is_none());
-            assert!(!CHROME_ORIGINS.contains(&VAULTBADGER_ORIGIN));
+            if target.browser().is_firefox() {
+                assert_ne!(
+                    target.manifest_file_name(),
+                    WindowsConnection::VaultBadgerChrome.manifest_file_name()
+                );
+                assert_eq!(
+                    v["allowed_extensions"],
+                    serde_json::json!([VAULTBADGER_FIREFOX_ID])
+                );
+                assert!(v.get("allowed_origins").is_none());
+                assert!(!FIREFOX_EXTENSIONS.contains(&VAULTBADGER_FIREFOX_ID));
+            } else {
+                assert_eq!(v["allowed_origins"], serde_json::json!([VAULTBADGER_ORIGIN]));
+                assert!(v.get("allowed_extensions").is_none());
+                assert!(!CHROME_ORIGINS.contains(&VAULTBADGER_ORIGIN));
+            }
         }
     }
 
