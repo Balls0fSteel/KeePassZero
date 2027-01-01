@@ -25,17 +25,20 @@ layout: null
 <h2>Try 1.0 Beta 7</h2>
 <p>See <a href="download.html">downloads and source</a> and the
 <a href="{{ site.github.repository_url }}/blob/main/docs/BETA.md">beta test guide</a> for Windows, Android and Linux.</p>
-<h2 id="browser">VaultBadger for Chrome and Brave on Windows</h2>
-<p>The Chrome Web Store extension needs the
-<a href="{{ site.github.repository_url }}/releases/tag/browser-preview-1">Windows browser preview</a>.
+<h2 id="browser">VaultBadger for Chrome, Brave and Firefox on Windows</h2>
+<p>Use the <a href="{{ site.github.repository_url }}/releases/tag/browser-preview-2">Windows browser preview 2</a>.
+Firefox requires version 153 or newer and preview 2. The Windows programs are unsigned.
 The original Beta 7 download cannot connect to it. Use a disposable database during testing.</p>
 <ol>
 <li>Download the x64 or ARM64 ZIP and extract both programs into the same folder.
 Quit any other copy, including the tray icon. Run the Windows app and leave the proxy beside it.</li>
 <li>Enable <strong>Browser support</strong> in Settings. In <strong>Browser integration and passkeys</strong>
-choose <strong>Register</strong> or <strong>Repair</strong> for Brave or Chrome.
-Once the extension is available, choose <strong>Open store</strong> and add VaultBadger in that browser.
+choose <strong>Register</strong> or <strong>Repair</strong> for Brave, Chrome or Firefox.
 Close the setup dialog.</li>
+<li>Once the listing is available, install VaultBadger from
+<a href="https://addons.mozilla.org/firefox/addon/vaultbadger/">Firefox Add-ons</a>.
+Firefox asks for permission to pass login details, site and passkey information to the app on your computer.
+For Brave or Chrome, use <strong>Open store</strong> in the desktop app when the Chrome Web Store listing is available.</li>
 <li>Unlock a test database. Open the extension on an HTTPS page and choose <strong>Pair database</strong>.
 Compare both fingerprints before approving the connection in the app.</li>
 <li>Choose <strong>Fill login</strong> to fill a matching account. For passkeys, turn on
