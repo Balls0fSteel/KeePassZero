@@ -8,6 +8,14 @@ are checked for licence and advisories by `cargo deny` in CI. The first table li
 the project uses directly; the second section lists every crate that ships, with licence and
 copyright, and the last section holds the full licence texts.
 
+## Browser extension
+
+The extension bundles [TweetNaCl.js](https://www.npmjs.com/package/tweetnacl/v/1.0.3)
+1.0.3 (`nacl-fast.js`, public domain under the Unlicense). It provides NaCl box
+for compatibility with the native browser protocol. The full dedication is in
+`extension/vendor/TweetNaCl-LICENSE.txt`. SHA-256 of the unmodified script is
+`6bcd37a3b20dce913f82d4b23e4e2b661058b4b953df8a3f8c45d56ac4f72447`.
+
 ## Direct dependencies
 
 | Crate | Licence | Used for | Why this one |

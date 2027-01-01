@@ -306,10 +306,17 @@ impl PipeServer {
                 .name("kpz-browser-accept".into())
                 .spawn(move || accept_loop(&config, &expected, &wname, &sd, first, &shared, &stop))?
         };
+        // Own the listener before starting the watchdog. If spawning fails,
+        // Drop stops the pipe before the UI turns Browser support back off.
+        let server = PipeServer {
+            shared,
+            stop,
+            accept: Some(accept),
+        };
         let watchdog = {
             let vault = vault.clone();
-            let shared = shared.clone();
-            let stop = stop.clone();
+            let shared = server.shared.clone();
+            let stop = server.stop.clone();
             let mut open = matches!(vault(), Current::Open(_));
             thread::Builder::new()
                 .name("kpz-browser-idle".into())
@@ -320,12 +327,8 @@ impl PipeServer {
                     }
                 })?
         };
-        lock(&shared.threads).push(watchdog);
-        Ok(PipeServer {
-            shared,
-            stop,
-            accept: Some(accept),
-        })
+        lock(&server.shared.threads).push(watchdog);
+        Ok(server)
     }
 
     /// Replace the idle limit (tests).
@@ -352,9 +355,15 @@ impl PipeServer {
     }
 
     /// Whether the accept thread still listens.
-    #[cfg(test)]
     pub fn accepting(&self) -> bool {
         self.accept.as_ref().is_some_and(|h| !h.is_finished())
+    }
+
+    /// A proxy merely opening the pipe is not evidence of extension traffic.
+    pub fn has_answered_client(&self) -> bool {
+        lock(&self.shared.clients)
+            .iter()
+            .any(|(_, _, a)| a.served.load(Ordering::SeqCst))
     }
 
     /// How many clients are connected.

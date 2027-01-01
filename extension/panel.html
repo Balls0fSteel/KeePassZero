@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>VaultBadger</title>
+  <link rel="stylesheet" href="panel.css">
+  <script type="module" src="panel.js"></script>
+</head>
+<body>
+  <header>
+    <img alt="" src="icons/64.png" width="36" height="36">
+    <strong>VaultBadger</strong>
+    <button id="refresh" aria-label="Reconnect" title="Reconnect"><svg viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a7.5 7.5 0 0 1 13-2l2 4M4 13l2 4a7.5 7.5 0 0 0 13-2"/></svg></button>
+  </header>
+  <main>
+    <section id="connection">
+      <h1 id="state">Connecting…</h1>
+      <p id="help">Checking the desktop app.</p>
+      <code id="fingerprint" hidden></code>
+      <button id="pair" class="primary" hidden>Pair database</button>
+      <button id="retry" hidden>Try again</button>
+    </section>
+    <section id="actions" hidden>
+      <h2>Current site</h2>
+      <strong id="site" dir="ltr"></strong>
+      <div id="tools">
+        <label id="accounts" hidden>Account<select id="account"></select></label>
+        <div class="grid">
+          <button id="fill" class="primary"><svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4"/><path d="M11 12h10m-3 0v4m-3-4v3"/></svg>Fill login</button>
+          <button id="find">Find accounts</button>
+        </div>
+        <button id="code" hidden>Fill one-time code</button>
+        <div class="grid">
+          <button id="generate">Generate &amp; fill</button>
+          <button id="save">Save new login</button>
+        </div>
+        <button id="update" hidden>Update selected login</button>
+      </div>
+    </section>
+    <section id="pass" hidden>
+      <label class="switch">Use passkeys on this site<input id="passkeys" type="checkbox" role="switch"></label>
+      <p id="passHelp">Allow access to this host, then reload the page.</p>
+    </section>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <footer id="manage" hidden>
+      <button id="lock">Lock database</button>
+      <button id="forget">Forget pairing</button>
+    </footer>
+  </main>
+</body>
+</html>

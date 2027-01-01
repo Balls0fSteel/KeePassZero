@@ -686,22 +686,38 @@ the real prompt were not exercised on a machine with Hello yet. Use a demo datab
 
 ## Browser support (M8, D24)
 
-Needs the unmodified KeePassXC-Browser extension in Chrome, Edge and Firefox, and a demo
-database. Nothing here has been done by hand yet; the tests cover the pipe, the
+Use a demo database. Start with the [VaultBadger extension](EXTENSION.md) in Brave
+and Chrome. For the optional KeePassXC-Browser checks choose **Set up** under
+**Other extension** and include Edge and Firefox. Automated tests cover the pipe, the
 prompts, the gate and the saves with a fake client. (Edge with the extension, unpacked, has been tried on
 virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.) Use a portable `VaultBadger.exe` with
 `vaultbadger-proxy.exe` in the same folder.
 
-- [ ] **Off by default.** Settings shows Browser support off; Task Manager shows no
-  `vaultbadger-proxy.exe`. Switch it on: no message. Remove the proxy file (or start a
-  second copy of the program that already has it on): the setting stays off and a message names the cause.
-- [ ] **Install.** Menu > Browser integration and passkeys…: the status lists each browser; the note warns the
-  extension IDs are unchecked. Install for Chrome, Edge and Firefox. Check
-  `HKCU\Software\Google\Chrome\NativeMessagingHosts\org.keepassxc.keepassxc_browser` (and the Edge and
-  Mozilla keys) point at manifests in `%LOCALAPPDATA%\KeePassZero`, and the manifest path is the proxy.
+- [ ] **VaultBadger.** Follow the setup guide. Check fingerprints, pairing,
+  lookup, fill, codes on a second page, generation, save, update, locking and
+  revocation. Test both browsers with `node tests/extension/trial.mjs` and
+  `http://localhost:17342/`. Enable passkeys, reload, create one, restart the
+  desktop app, reopen the database and sign in. Keep the fixture running.
+  Check for a verified signature. Disable the switch and reload. Check the
+  browser takes over again. Verify an old panel refuses to fill after navigation.
+- [ ] **Coexistence.** Register and remove each host independently. Check the
+  other host, its pairing and any other browser using the same manifest.
+- [ ] **Register with support off.** Start with a clean Brave profile and Browser support off.
+  Choose **Register** beside **Brave and Chromium**. Check the off warning, separate extension
+  instructions and **Connection registered**. No listener should start. Restart the app and check again.
+- [ ] **Settings.** Turn on Browser support, quit and relaunch. Check that the setting is still on
+  and the app is listening. With the helper missing, enabling support or launching with it enabled
+  should explain the failure, turn support off and leave no listener.
+- [ ] **Register with support on.** Check Chrome, Brave and Chromium, Edge and Firefox.
+  The corresponding HKCU keys under Google\Chrome, Chromium, Microsoft\Edge and Mozilla should
+  point to manifests naming this copy's proxy. A Beta 7 BraveSoftware key alone should leave
+  **Register** available. Confirm that registration retires our legacy key and preserves another app's.
+- [ ] **Extension.** Check each **Open store** link. Install KeePassXC-Browser in the chosen
+  profile and restart the browser. Reopen Browser integration to check that a request has
+  been answered. An empty pairing list should remain empty until pairing succeeds.
 - [ ] **Wrong IDs.** If a browser says "access to the native messaging host is forbidden", the ids
   in `browser_manifest.rs` are wrong; note the real ones.
-- [ ] **KeePassXC installed.** Status says "registered for another program"; Install asks and
+- [ ] **KeePassXC installed.** Status says "Connection registered for another program". Register asks and
   defaults to No; Yes replaces it; Remove afterwards removes ours and leaves KeePassXC's key alone if
   it is registered again.
 - [ ] **Pair.** Unlock a database, click the extension's Connect: a question appears over that
@@ -737,7 +753,7 @@ virtual PCs with ARM64 and x64: pair, fill, code, save, lock, unlock, generate.)
 - [ ] **Another app changed the file.** Save a login in the browser while OneDrive or another program has
   just replaced the file: the status says merged and both changes are there.
 - [ ] **Chrome with spaces in the path.** Run the program from a folder with spaces: Chrome starts the proxy.
-- [ ] **Brave, Vivaldi, Chromium.** Install and connect (the Vivaldi and Chromium keys are guesses).
+- [ ] **Brave, Vivaldi, Chromium.** Register and connect. Repeat the [Brave passkey trial](work/done/windows-browser-setup.md) with the store-installed extension.
 - [ ] **MSIX.** The Store edition has no browser support (D25); see "Store edition" below.
 
 ## Locking behind dialogs, the proxy and the portable layout (review fixes)

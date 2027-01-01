@@ -416,10 +416,10 @@ and the browser run the exchange. Nobody should scan a request they did not star
 The app saves neither image nor request. Decoder and system image buffers are not
 reliably wiped.
 
-## Browser support (D16, D50)
+## Browser support (D16, D50, D51, D55)
 
-- Off by default. Turning it on installs the native-messaging manifest, which in a sandbox
-  needs the user to grant the browser's folder once (design spike in [BACKLOG.md](BACKLOG.md)).
+- Off by default. Windows registers the native host separately from starting the
+  listener. A sandbox may require a browser folder grant (see [BACKLOG.md](BACKLOG.md)).
 - A browser must be paired per database; the pairing key is stored in that database. Every
   message after the key exchange is encrypted and authenticated.
 - The socket lives in the app-group container and accepts only local connections; the app
@@ -512,6 +512,25 @@ reliably wiped.
 
 **Windows (browser support).**
 
+- **VaultBadger extension.** The host allowlist contains only the extension ID.
+  The manifest's public key stabilizes the unpacked ID. It cannot authenticate
+  local source files. Trust the browser, profile and extension directory.
+  The per-database pairing token is a bearer credential sealed with AES-GCM
+  in trusted extension-local storage. The database hash is authenticated and
+  the non-extractable Web Crypto key lives in the extension's IndexedDB.
+  Both belong to the same browser profile. Protect the profile like a paired
+  device. Revoke a lost pairing in the database. The extension stores no logins
+  or passkey responses on disk. A panel holds account labels while open.
+  JavaScript cannot guarantee erasure of temporary strings.
+- **Form actions.** Explicit panel requests target the original top-level
+  document ID and verify the current origin and visible document. The site
+  can read any filled value immediately. The extension never submits the form.
+- **Passkey bridge.** Optional access covers the chosen scheme and host on all
+  ports. Treat all page messages as untrusted. Only create and get requests
+  cross the isolated bridge. The worker checks the browser's extension ID,
+  top frame, active document, tab URL and sender origin including port, checks
+  the grant and supplies its own pairing. The desktop checks the RP and asks
+  for approval. Closing the document port drops the native connection.
 - **Who is asking.** The question "Asked by ..." names the program that started the bundled
   proxy. Any program of the same user can start the proxy, so the name is shown only when the
   parent's executable has an embedded Authenticode signature that `WinVerifyTrust` accepts

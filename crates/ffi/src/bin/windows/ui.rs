@@ -269,7 +269,7 @@ thread_local! {
     static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 /// Open a checked web address in the user's browser.
-fn open_in_browser(owner: HWND, address: &str) -> bool {
+pub(super) fn open_in_browser(owner: HWND, address: &str) -> bool {
     #[cfg(test)]
     {
         OPENED.with_borrow_mut(|o| o.push(address.to_owned()));
@@ -1256,10 +1256,9 @@ impl Window {
                 Ok(())
             } else {
                 browser_ui::follow_setting(&browser_ui::global(), next.browser_support)
+                    .map_err(browser_ui::reset_after_failure)
             };
-            if let Err(text) = browser {
-                // A server that cannot start leaves the setting off.
-                let _ = settings::update(|s| s.browser_support = false);
+            if let Err(text) = &browser {
                 browser_ui::warn_not_started(self.root, text);
             }
             self.refresh_hello();
@@ -1268,9 +1267,10 @@ impl Window {
             if now.search_hidden != next.search_hidden && self.vault.is_some() && self.editing.is_none() {
                 self.refresh();
             }
-            self.status.set(match result {
-                Ok(()) => "Settings saved.",
-                Err(message) => message,
+            self.status.set(match (result, &browser) {
+                (Err(message), _) => message,
+                (_, Err(reason)) => reason,
+                _ => "Settings saved.",
             });
         }
     }

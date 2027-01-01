@@ -15,6 +15,8 @@ reason about. **Turned down:** a "pro" tier, optional analytics, bundled cloud s
 
 ## D2: Rust core, native frontends
 
+Partially superseded by D55 for the browser client.
+
 All format, crypto, model and protocol logic is Rust. Each platform gets a native UI. On
 Apple platforms that is Swift 6 with SwiftUI, and AppKit or UIKit where SwiftUI falls short.
 
@@ -154,6 +156,8 @@ with a YubiKey.
 
 ## D16: Browser support through the KeePassXC-Browser protocol
 
+Partially superseded by D55 for extension choice.
+
 A small proxy binary, started by the browser as a native-messaging host, relays to the app
 over a Unix socket in the app-group container. The app speaks the KeePassXC-Browser
 protocol, so the existing extension works unchanged.
@@ -164,7 +168,7 @@ browser extensions.
 
 ## D17: Dependencies
 
-Partially superseded by D19 and D28.
+Partially superseded by D19, D28 and D55.
 
 Few, well-maintained, permissively licensed (MIT, Apache-2.0, BSD, ISC, Zlib). `Cargo.lock`
 is committed; licences and advisories are checked in CI; each new dependency is justified in
@@ -842,3 +846,21 @@ D52 on URL retention. The website and signed Windows feed move to the
 VaultBadger project path. No fallback site is created. Windows users through
 Beta 6 need to install the next release manually. Keep the signed list format,
 published files and platform identities intact.
+
+## D55 · VaultBadger extension for Brave and Chrome on Windows
+
+The [preview](EXTENSION.md) uses Manifest V3 and a dedicated native host,
+`org.vaultbadger.browser`. The user can set up KeePassXC-Browser separately.
+Sharing the desktop protocol preserves existing vault pairings, consent, origin
+checks, user verification and safe writes. Separate host names let people try
+VaultBadger without replacing a KeePassXC registration.
+
+The browser client implements the wire format in JavaScript. It bundles the
+unmodified public-domain TweetNaCl.js 1.0.3 for NaCl box, which Web Crypto
+does not provide. The desktop Rust code retains all KDBX and passkey key
+operations. No service, remote script, analytics or new network access.
+
+Toolbar clicks authorize one document for login actions. A separate window
+stays open during desktop approval. A user can opt individual hosts into the
+passkey bridge without granting permanent access to every site. Start unpacked
+to test this boundary and the setup flow before any store release.

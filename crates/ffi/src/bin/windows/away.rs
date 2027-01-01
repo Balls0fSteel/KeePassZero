@@ -30,7 +30,7 @@ thread_local! {
 
 struct Later {
     /// Why browser support did not start.
-    browser: Option<&'static str>,
+    browser: Option<String>,
 }
 
 pub(super) fn visible(window: HWND) -> bool {
@@ -285,7 +285,7 @@ impl Drop for Host {
 }
 
 /// This start shows no window: what it would have asked or said waits for the first one.
-pub(super) fn start_hidden(browser: Option<&'static str>) {
+pub(super) fn start_hidden(browser: Option<String>) {
     LATER.set(Some(Later { browser }));
 }
 
@@ -500,7 +500,7 @@ impl Window {
         self.focus_page();
         if let Some(later) = LATER.take() {
             if let Some(text) = later.browser {
-                browser_ui::warn_not_started(self.root, text);
+                browser_ui::warn_not_started(self.root, &text);
             }
             self.show_store_guide_if_due();
         }

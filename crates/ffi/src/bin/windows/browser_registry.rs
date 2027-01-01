@@ -1,7 +1,7 @@
 //! The browser registrations in the registry of the current user; what is in them is in
 //! `kpz_ffi::desktop::browser_manifest`.
 use kpz_browser::winpipe::{string_from_wide, wide};
-use kpz_ffi::desktop::browser_manifest::{Browser, Registration, manifest_json};
+use kpz_ffi::desktop::browser_manifest::{Browser, Registration, WindowsConnection as Connection};
 use std::io;
 use std::path::Path;
 use std::ptr::{null, null_mut};
@@ -61,28 +61,58 @@ fn same(a: &str, b: &Path) -> bool {
     a.eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
-/// What `browser`'s key under `root` says about our manifest in `manifest_dir`.
-pub fn registration(root: &str, browser: Browser, manifest_dir: &Path) -> io::Result<Registration> {
-    Ok(match read_default(&browser.registry_key(root))? {
+/// What `target`'s key under `root` says about our manifest in `manifest_dir`.
+pub fn registration(root: &str, target: Connection, manifest_dir: &Path) -> io::Result<Registration> {
+    Ok(match read_default(&target.registry_key(root))? {
         None => Registration::None,
-        Some(v) if same(&v, &browser.manifest_path(manifest_dir)) => Registration::Ours,
+        Some(v) if same(&v, &target.manifest_path(manifest_dir)) => Registration::Ours,
         Some(v) => Registration::Other(v),
     })
 }
 
 /// Whether our manifest is there and names this helper program.
-pub fn is_current(browser: Browser, proxy_path: &Path, manifest_dir: &Path) -> bool {
-    std::fs::read_to_string(browser.manifest_path(manifest_dir))
-        .is_ok_and(|text| text == manifest_json(browser, proxy_path))
+pub fn is_current(target: Connection, proxy_path: &Path, manifest_dir: &Path) -> bool {
+    std::fs::read_to_string(target.manifest_path(manifest_dir))
+        .is_ok_and(|text| text == target.manifest_json(proxy_path))
 }
 
-/// Write the manifest file and register it for `browser`, replacing any other
+fn delete_key(key: &str) -> io::Result<()> {
+    let wkey = wide(key);
+    // SAFETY: valid key name.
+    match unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wkey.as_ptr()) } {
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
+        code => check(code),
+    }
+}
+
+fn legacy_brave_key(root: &str) -> String {
+    format!(
+        r"{root}\BraveSoftware\Brave-Browser\NativeMessagingHosts\{}",
+        kpz_ffi::desktop::browser_manifest::HOST_NAME
+    )
+}
+
+/// Retire only our own ineffective Beta 7 entry. Never claim the shared
+/// Chromium key at startup or modify another application's registration.
+fn remove_legacy_brave(root: &str, target: Connection, dir: &Path) -> io::Result<bool> {
+    if !matches!(target, Connection::KeePassXC(Browser::Brave | Browser::Chromium)) {
+        return Ok(false);
+    }
+    let key = legacy_brave_key(root);
+    if read_default(&key)?.is_some_and(|value| same(&value, &target.manifest_path(dir))) {
+        delete_key(&key)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Write the manifest file and register it for `target`, replacing any other
 /// registration of the host name (check [`registration`] first and warn).
-pub fn install(root: &str, browser: Browser, proxy_path: &Path, manifest_dir: &Path) -> io::Result<()> {
+pub fn install(root: &str, target: Connection, proxy_path: &Path, manifest_dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(manifest_dir)?;
-    let manifest = browser.manifest_path(manifest_dir);
-    std::fs::write(&manifest, manifest_json(browser, proxy_path))?;
-    let wkey = wide(&browser.registry_key(root));
+    let manifest = target.manifest_path(manifest_dir);
+    std::fs::write(&manifest, target.manifest_json(proxy_path))?;
+    let wkey = wide(&target.registry_key(root));
     let mut h: HKEY = null_mut();
     // SAFETY: valid names and out pointers; closed below.
     check(unsafe {
@@ -112,34 +142,30 @@ pub fn install(root: &str, browser: Browser, proxy_path: &Path, manifest_dir: &P
     };
     // SAFETY: opened above.
     unsafe { RegCloseKey(h) };
-    check(code)
+    check(code)?;
+    // The new connection already works even if the old key cannot be cleaned up.
+    let _ = remove_legacy_brave(root, target, manifest_dir);
+    Ok(())
 }
 
 /// Remove our registration and manifest file. A registration that points elsewhere
 /// (KeePassXC) is left alone. `true` when something of ours was removed.
-pub fn remove(root: &str, browser: Browser, manifest_dir: &Path) -> io::Result<bool> {
-    let removed = match registration(root, browser, manifest_dir)? {
-        Registration::Ours => {
-            let wkey = wide(&browser.registry_key(root));
-            // SAFETY: valid key name.
-            let code = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wkey.as_ptr()) };
-            if code != ERROR_FILE_NOT_FOUND {
-                check(code)?;
-            }
-            true
-        }
-        Registration::None | Registration::Other(_) => false,
-    };
-    // The Chrome family shares one file: it goes with the last of them.
-    let shared = Browser::ALL.into_iter().any(|other| {
-        other.manifest_file_name() == browser.manifest_file_name()
+pub fn remove(root: &str, target: Connection, manifest_dir: &Path) -> io::Result<bool> {
+    let mut removed = remove_legacy_brave(root, target, manifest_dir)?;
+    if registration(root, target, manifest_dir)? == Registration::Ours {
+        delete_key(&target.registry_key(root))?;
+        removed = true;
+    }
+    // Each host shares a file among its Chrome-family registrations.
+    let shared = Connection::all().any(|other| {
+        other.manifest_file_name() == target.manifest_file_name()
             && !matches!(
                 registration(root, other, manifest_dir),
                 Ok(Registration::None | Registration::Other(_))
             )
     });
     if removed && !shared {
-        match std::fs::remove_file(browser.manifest_path(manifest_dir)) {
+        match std::fs::remove_file(target.manifest_path(manifest_dir)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             _ => {}
         }
@@ -186,6 +212,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+    use Connection::KeePassXC;
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> (String, PathBuf) {
@@ -198,20 +225,21 @@ mod tests {
     fn install_registration_and_remove() {
         let (root, dir) = scratch("a");
         let proxy = Path::new(r"C:\x\vaultbadger-proxy.exe");
-        for b in Browser::ALL {
+        let connections: Vec<_> = Connection::all().collect();
+        for &b in &connections {
             assert_eq!(registration(&root, b, &dir).unwrap(), Registration::None);
             install(&root, b, proxy, &dir).unwrap();
             assert_eq!(registration(&root, b, &dir).unwrap(), Registration::Ours);
             let text = std::fs::read_to_string(b.manifest_path(&dir)).unwrap();
-            assert_eq!(text, manifest_json(b, proxy));
+            assert_eq!(text, b.manifest_json(proxy));
         }
         // Installing again is fine.
-        install(&root, Browser::Chrome, proxy, &dir).unwrap();
-        for (at, b) in Browser::ALL.into_iter().enumerate() {
+        install(&root, KeePassXC(Browser::Chrome), proxy, &dir).unwrap();
+        for (at, &b) in connections.iter().enumerate() {
             assert!(remove(&root, b, &dir).unwrap());
             assert_eq!(registration(&root, b, &dir).unwrap(), Registration::None);
             // The others go on working: the file they share stays for them.
-            let rest = Browser::ALL.get(at + 1..).unwrap();
+            let rest = connections.get(at + 1..).unwrap();
             for other in rest {
                 assert_eq!(registration(&root, *other, &dir).unwrap(), Registration::Ours);
                 assert!(other.manifest_path(&dir).exists());
@@ -227,25 +255,59 @@ mod tests {
     }
 
     #[test]
+    fn brave_uses_the_chromium_key_and_retires_only_our_old_key() {
+        let (root, dir) = scratch("brave");
+        let proxy = Path::new(r"C:\test\vaultbadger-proxy.exe");
+        let old = legacy_brave_key(&root);
+        let manifest = Browser::Brave.manifest_path(&dir);
+        set_default(&old, &manifest.to_string_lossy()).unwrap();
+        assert_eq!(
+            registration(&root, KeePassXC(Browser::Brave), &dir).unwrap(),
+            Registration::None
+        );
+        install(&root, Connection::VaultBadgerBrave, proxy, &dir).unwrap();
+        assert!(
+            read_default(&old).unwrap().is_some(),
+            "our extension leaves compatibility keys alone"
+        );
+        install(&root, KeePassXC(Browser::Brave), proxy, &dir).unwrap();
+        assert_eq!(
+            registration(&root, KeePassXC(Browser::Chromium), &dir).unwrap(),
+            Registration::Ours
+        );
+        assert!(read_default(&old).unwrap().is_none());
+        let theirs = r"C:\Other\host.json";
+        set_default(&old, theirs).unwrap();
+        remove(&root, KeePassXC(Browser::Brave), &dir).unwrap();
+        assert_eq!(read_default(&old).unwrap().as_deref(), Some(theirs));
+        assert_eq!(
+            registration(&root, KeePassXC(Browser::Chromium), &dir).unwrap(),
+            Registration::None
+        );
+        delete_tree(&root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn another_registration_is_reported_replaced_by_install_and_kept_by_remove() {
         let (root, dir) = scratch("b");
         let proxy = Path::new(r"C:\x\vaultbadger-proxy.exe");
         let theirs = r"C:\Program Files\Other\other.json";
         set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
         assert_eq!(
-            registration(&root, Browser::Edge, &dir).unwrap(),
+            registration(&root, KeePassXC(Browser::Edge), &dir).unwrap(),
             Registration::Other(theirs.to_owned())
         );
         // Remove leaves another program's registration alone.
-        assert!(!remove(&root, Browser::Edge, &dir).unwrap());
+        assert!(!remove(&root, KeePassXC(Browser::Edge), &dir).unwrap());
         assert_eq!(
-            registration(&root, Browser::Edge, &dir).unwrap(),
+            registration(&root, KeePassXC(Browser::Edge), &dir).unwrap(),
             Registration::Other(theirs.to_owned())
         );
         // Install takes the name over.
-        install(&root, Browser::Edge, proxy, &dir).unwrap();
+        install(&root, KeePassXC(Browser::Edge), proxy, &dir).unwrap();
         assert_eq!(
-            registration(&root, Browser::Edge, &dir).unwrap(),
+            registration(&root, KeePassXC(Browser::Edge), &dir).unwrap(),
             Registration::Ours
         );
         delete_tree(&root);

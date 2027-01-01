@@ -262,7 +262,7 @@ You can also show the QR code for a phone. It disappears on close, lock or after
 An entry with a passkey offers browser setup in its code menu. The installed and
 portable editions can [create a passkey](WINDOWS-GUIDE.md#create-a-passkey-on-this-computer)
 and [sign in with it](WINDOWS-GUIDE.md#sign-in-with-a-saved-passkey)
-through KeePassXC-Browser (D50, D51). The Store edition has no browser support (D25).
+through VaultBadger or KeePassXC-Browser (D50, D51, D55). The Store edition has no browser support (D25).
 Editing the entry leaves the passkey as it is.
 
 ## The look
@@ -889,8 +889,11 @@ on GitHub. Microsoft Store distribution is planned for the stable release (D22).
 
 ## Browser support
 
-Browser support (M8, D16, D24) lets the unmodified KeePassXC-Browser extension fill and save
-logins from the open database. It is off by default.
+Browser support (M8, D16, D24, D55) is off by default. The [VaultBadger preview](EXTENSION.md)
+for Brave and Chrome and the optional KeePassXC-Browser extension use the same local proxy.
+Use `tools/package-extension.py --store` with Python 3.11 or later for the store ZIP.
+Use `--windows dist` instead for the Windows downloads after packaging both architectures.
+For local development, load the source `extension/` folder unpacked in a separate profile.
 
 **Switching it on** (Menu > Settings…) starts one named-pipe server for the whole program, not
 one per window; switching it off stops it and disconnects every browser. If it cannot start,
@@ -898,13 +901,19 @@ a message says why and the setting stays off: `vaultbadger-proxy.exe` is missing
 program, or another program (or another copy of VaultBadger) already owns the pipe. With the
 setting on at launch the server starts then, with the same message on failure.
 
-**Menu > Browser integration and passkeys…** shows what is registered per browser (Google Chrome, Chromium,
-Microsoft Edge, Brave, Vivaldi, Firefox) and installs or removes the registration (a registry
-value under HKCU plus a manifest in `%LOCALAPPDATA%\KeePassZero`; no administrator rights). The
-host name is KeePassXC's, so **Install replaces KeePassXC's registration**: when another program
-is registered, the dialog says so and asks (No is the default); **Remove only removes ours**. The
-host name and the extension's IDs were checked against the running extension and its store
-pages on 2026-12-28.
+**Menu > Browser integration and passkeys…** shows the listener state, whether any currently
+connected proxy has received a reply, each registration and the open database's pairings.
+Reopen the dialog to refresh the snapshot. **Register** writes a registry value under HKCU
+and a manifest in `%LOCALAPPDATA%\KeePassZero`. It leaves the opt-in setting unchanged.
+VaultBadger uses `org.vaultbadger.browser`. The optional **Set up** page manages the host
+shared with KeePassXC. Replacing another program's registration requires
+confirmation with No selected by default. **Remove** only removes our registration.
+[Install the extension separately](WINDOWS-GUIDE.md#browser-support-not-in-the-store-edition).
+
+**Brave and Chromium** share `Software\Chromium\NativeMessagingHosts` on Windows.
+[Brave 1.101.68](work/done/windows-browser-setup.md) did not find the Beta 7 BraveSoftware key.
+Only explicit registration writes the shared key. Registration and removal clean up the old
+Brave key if it points to VaultBadger's manifest. Linux still uses separate browser folders.
 
 **Which database answers.** A browser connection is bound with its first request to the unlocked
 window that was used last (in front, or taking input; a window unlocked later counts as used

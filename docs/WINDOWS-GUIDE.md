@@ -305,21 +305,38 @@ edition (portable or Store) has its own Hello setup.
 
 ## Browser support (not in the Store edition)
 
-The KeePassXC-Browser extension can fill and save logins, create passkeys
-and use them to sign in. **Browser support** is off by default. It is available
-in the portable and installed desktop editions.
+The portable and installed desktop editions support browser extensions.
+**Browser support** is off by default.
+
+### VaultBadger extension for Brave and Chrome
+
+Follow the [preview setup guide](EXTENSION.md) with the matching desktop build.
+Register the connection under **VaultBadger extension**, use **Open store** to
+add the extension, then choose **Pair database**. For passkeys turn on
+**Use passkeys on this site**, allow access and reload. Enable only one passkey
+extension for a given site. The published Beta 7 build supports the option below.
+
+### Optional KeePassXC-Browser setup
 
 1. Portable app only: keep `vaultbadger-proxy-<version>-<arch>.exe` in the same folder. The setup program has already
    installed it.
 2. Turn on Browser support in Menu > **Settings…**.
-3. Choose Menu > **Browser integration and passkeys…** and then **Install** beside your browser (Google Chrome, Chromium,
-   Microsoft Edge, Brave, Vivaldi or Firefox). It replaces KeePassXC's registration for that browser, and asks first if
-   KeePassXC is registered. **Remove** removes only VaultBadger's. Restart the browser.
-   If you move the program to another folder, choose **Repair** there.
-   With a database open, the same window lists its paired browsers, each with a button to revoke it.
-4. In the extension press Connect. VaultBadger asks to pair: check the key fingerprint and
-   choose **Pair**. The default button is **Deny**.
-5. When a site has a login, VaultBadger asks before it hands it over: **Allow once**, **Allow
+3. Choose Menu > **Browser integration and passkeys…**. Under **Other extension** choose
+   **Set up** for KeePassXC-Browser, then **Register** beside your browser.
+   **Brave and Chromium** share a connection on Windows. If you registered only Brave in Beta 7,
+   register this shared connection once. VaultBadger asks before replacing another program's
+   registration, including KeePassXC's. **Remove** removes only VaultBadger's registration.
+   Choose **Repair** if you moved the app.
+4. Install **KeePassXC-Browser** separately. **Open store** opens the listing in your default browser.
+   Make sure you install it in the profile you use. Choose the [Chrome Web Store](https://chromewebstore.google.com/detail/oboonakemofpalcgghocfoadofidjkkk)
+   for Chrome, Chromium, Brave or Vivaldi, [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/keepassxcbrowser/pdffhmdngciaglkoonimfcmckehcpafo)
+   for Edge or [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/keepassxc-browser/) for Firefox.
+   Restart the browser.
+5. Close Browser integration, unlock the database and press **Connect** in the extension.
+   Check the key fingerprint and choose **Pair** in VaultBadger. The default is **Deny**.
+   Reopen Browser integration to check whether VaultBadger has answered a request on any
+   active connection. The list below shows the pairings saved in this database and lets you revoke them.
+6. When a site has a login, VaultBadger asks before it hands it over: **Allow once**, **Allow
    until locked** or **Deny**. Until locked means this browser, this site and the entries that
    match now. Saving a login asks every time. Nothing is allowed by default, and the question is refused if you do nothing for two minutes or the
    window locks.
@@ -328,7 +345,8 @@ Browsers talk to the unlocked window you used last; a locked window never answer
 
 ### Sign in with a saved passkey
 
-1. In KeePassXC-Browser settings, choose **General → Passkeys → Enable passkeys**.
+1. Enable passkeys on this site in VaultBadger and reload, or in KeePassXC-Browser
+   settings choose **General → Passkeys → Enable passkeys**.
 2. On the website, start passkey sign-in. If the browser already shows a phone QR,
    close it and start again. You can leave your phone out of this.
 3. Check the website and browser shown in VaultBadger. Select the account,
@@ -337,14 +355,14 @@ Browsers talk to the unlocked window you used last; a locked window never answer
    the password and key file so VaultBadger knows which file to use.
 
 Each sign-in needs your approval. **Deny** cancels it. When **Enable passkeys fallback**
-is on in the extension, the browser may then offer another method. The same happens
+is on in KeePassXC-Browser, the browser may then offer another method. The same happens
 if there is no matching passkey. A database without a master password
 can answer only requests that allow you to skip user verification.
 
 ### Create a passkey on this computer
 
 Use the installed or portable app and a writable KDBX 4 database.
-Pair KeePassXC-Browser and enable passkeys as above. No phone is needed.
+Pair your extension and enable passkeys as above. No phone is needed.
 
 1. Sign in to the website. In its security settings, choose **Add passkey**.
 2. Check the website, browser and account in VaultBadger. Under **Save to**,

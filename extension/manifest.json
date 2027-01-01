@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "VaultBadger",
+  "description": "Fill logins and codes, save passwords and use passkeys with your local VaultBadger desktop app.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxY4NgmnyDI6X/mi5A0ZQ4YrR62IlZq+juZv+a9fC7AAEgM/qGHtdDJlK9HASb7/o3Fzj2xJWarkOXgMucLlTMKFZ14K1V40TuAclMJjpK19fzfqmqZd3SLHn5qsrCHvHcGh/oVTX42owCQUWsv8Pq7XTtRdEyHSjY1hOWM1AfT/IIZ6be6oD962yZmeVVQgnM6Utppvm0xXb2l94xg/Ml7JmPAC8IaMbCv7smxvepthG4gn6xaA/RBdTp7r7Udq0/fyIJ8ViDNwJH1I7jXfhHVCNP2+4BPW17MmFf+5axBhJaeoppBI6AEz67DZfLL7a+073RkOrAFlHhJNvHmNa9QIDAQAB",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "64": "icons/64.png",
+    "128": "icons/128.png"
+  },
+  "action": {
+    "default_title": "Open VaultBadger for this tab"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+9"
+      }
+    }
+  },
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; object-src 'none'; connect-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  },
+  "incognito": "not_allowed"
+}

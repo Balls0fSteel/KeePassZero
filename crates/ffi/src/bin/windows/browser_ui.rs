@@ -28,7 +28,9 @@ use super::dialog::{Template, wide};
 use super::form;
 use super::modal;
 use kpz_ffi::desktop::browser_gate::{self as rules, Candidate, Gate};
-use kpz_ffi::desktop::browser_manifest::{self as manifest, Browser, Registration};
+use kpz_ffi::desktop::browser_manifest::{
+    self as manifest, Browser, Registration, WindowsConnection as Connection,
+};
 use kpz_ffi::{BrowserConsent, BrowserConsentKind, BrowserPasskeyChoice, Vault};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -52,8 +54,6 @@ pub const MSG_PROXY_MISSING: &str =
     "The browser helper is missing. Reinstall VaultBadger or download the matching portable proxy.";
 pub const MSG_IN_USE: &str = "The browser connection is already in use by another program or another copy of \
      VaultBadger. Close it and turn Browser support on again.";
-pub const MSG_START_FAILED: &str = "Browser support could not start.";
-
 /// How long a save waits for browser requests that are already inside the vault.
 const QUIET: Duration = Duration::from_millis(1500);
 /// How long a lock waits for them (questions abort within ~200 ms once the gate is paused).
@@ -116,12 +116,27 @@ fn gate_of(event: &BrowserEvent) -> Option<&Arc<Gate>> {
     }
 }
 
-fn explain(e: &io::Error) -> &'static str {
+fn explain(e: &io::Error) -> String {
     match e.kind() {
         io::ErrorKind::NotFound => MSG_PROXY_MISSING,
         io::ErrorKind::AddrInUse => MSG_IN_USE,
-        _ => MSG_START_FAILED,
+        io::ErrorKind::PermissionDenied => {
+            "Windows denied access to the browser helper or connection. Check permissions and try again."
+        }
+        io::ErrorKind::OutOfMemory | io::ErrorKind::WouldBlock => {
+            "Windows ran out of resources for the browser connection. Close other apps and try again."
+        }
+        // The original error text may include a private path.
+        _ => {
+            let reason = e
+                .raw_os_error()
+                .map_or_else(|| e.kind().to_string(), |code| format!("Windows error {code}"));
+            return format!(
+                "Could not start the browser listener ({reason}). Restart VaultBadger and try again."
+            );
+        }
     }
+    .to_owned()
 }
 
 impl Hub {
@@ -207,8 +222,20 @@ impl Hub {
         lock(&self.state).server.is_some()
     }
 
+    fn support(&self, enabled: bool) -> Support {
+        if !enabled {
+            return Support::Off;
+        }
+        match lock(&self.state).server.as_ref() {
+            Some(server) if server.accepting() => Support::Listening {
+                answered: server.has_answered_client(),
+            },
+            _ => Support::Stopped,
+        }
+    }
+
     /// Start the one pipe server of this process (no-op when it runs).
-    pub fn start(self: &Arc<Self>) -> Result<(), &'static str> {
+    pub fn start(self: &Arc<Self>) -> Result<(), String> {
         self.start_with(ServerConfig::for_current_user)
     }
 
@@ -217,10 +244,10 @@ impl Hub {
     pub fn start_with(
         self: &Arc<Self>,
         make: impl FnOnce(VaultProvider, Sender<BrowserEvent>) -> io::Result<ServerConfig>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), String> {
         if super::edition::packaged() {
             // The Store edition never opens a pipe (D25).
-            return Err(super::edition::BROWSER_UNAVAILABLE);
+            return Err(super::edition::BROWSER_UNAVAILABLE.into());
         }
         if self.running() {
             return Ok(());
@@ -326,7 +353,7 @@ impl Hub {
 
 /// Make the server follow the Browser support setting. `Err` is a message for the user; the
 /// caller turns the setting off again.
-pub fn follow_setting(hub: &Arc<Hub>, on: bool) -> Result<(), &'static str> {
+pub fn follow_setting(hub: &Arc<Hub>, on: bool) -> Result<(), String> {
     if on {
         hub.start()
     } else {
@@ -1050,17 +1077,17 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    Install,
+    Register,
     Remove,
 }
 
 /// The text a registration shows in the Browser integration dialog.
 pub fn status_text(registration: &io::Result<Registration>) -> &'static str {
     match registration {
-        Ok(Registration::None) => "not installed",
-        Ok(Registration::Ours) => "installed",
-        Ok(Registration::Other(_)) => "registered for another program (probably KeePassXC)",
-        Err(_) => "cannot be read",
+        Ok(Registration::None) => "Connection not registered",
+        Ok(Registration::Ours) => "Connection registered",
+        Ok(Registration::Other(_)) => "Connection registered for another program",
+        Err(_) => "Cannot read the connection registration",
     }
 }
 
@@ -1074,9 +1101,8 @@ pub fn unregister(program: &Path) {
 }
 
 fn unregister_all(root: &str, proxy: &Path, dir: &Path) {
-    // The Chrome family shares one file, which goes with the first of them.
-    let ours: Vec<_> = Browser::ALL
-        .into_iter()
+    // Each host may share its manifest with other browsers.
+    let ours: Vec<_> = Connection::all()
         .filter(|b| registry::is_current(*b, proxy, dir))
         .collect();
     for browser in ours {
@@ -1084,60 +1110,167 @@ fn unregister_all(root: &str, proxy: &Path, dir: &Path) {
     }
 }
 
-/// Install or remove the registration of `browser` under `root` (the real one is
-/// `manifest::REGISTRY_ROOT`; tests use their own key). Installing over another program's
-/// registration needs `replace()` to say yes; removing never touches another program's.
-/// The messages hold no paths.
-pub fn apply(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Support {
+    Off,
+    Stopped,
+    Listening { answered: bool },
+}
+
+impl Support {
+    fn status(self) -> &'static str {
+        match self {
+            Self::Off => "Browser support is off. Turn it on in Settings before connecting.",
+            Self::Stopped => "Browser support is on but not listening. Turn it off and back on in Settings.",
+            Self::Listening { answered: false } => {
+                "Browser support is on and listening. Waiting for an extension request."
+            }
+            Self::Listening { answered: true } => {
+                "Browser support is on and listening. VaultBadger has answered a request on an active connection."
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Store {
+    VaultBadger,
+    Chrome,
+    Edge,
+    Firefox,
+}
+
+impl Store {
+    fn for_browser(browser: Browser) -> Self {
+        match browser {
+            Browser::Edge => Self::Edge,
+            Browser::Firefox => Self::Firefox,
+            Browser::Chrome | Browser::Chromium | Browser::Brave | Browser::Vivaldi => Self::Chrome,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::VaultBadger | Self::Chrome => "Chrome Web Store",
+            Self::Edge => "Microsoft Edge Add-ons",
+            Self::Firefox => "Firefox Add-ons",
+        }
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Self::VaultBadger => "https://chromewebstore.google.com/detail/comkdniddfndmdkfkhenophapopaenpp",
+            Self::Chrome => "https://chromewebstore.google.com/detail/oboonakemofpalcgghocfoadofidjkkk",
+            Self::Edge => {
+                "https://microsoftedge.microsoft.com/addons/detail/keepassxcbrowser/pdffhmdngciaglkoonimfcmckehcpafo"
+            }
+            Self::Firefox => "https://addons.mozilla.org/firefox/addon/keepassxc-browser/",
+        }
+    }
+}
+
+fn connection_name(target: Connection) -> &'static str {
+    match target.browser() {
+        Browser::Brave | Browser::Chromium => "Brave and Chromium",
+        other => other.title(),
+    }
+}
+
+const SETUP: &str = "Install VaultBadger from the Chrome Web Store in the browser you registered. \
+    Open store uses your default browser. Close this window, unlock your database and choose Pair database \
+    in the extension. For passkeys, turn on Use passkeys on this site and reload the page.";
+
+fn registered(target: Connection, support: Support) -> String {
+    let name = connection_name(target);
+    let status = support.status();
+    let next = match target {
+        Connection::KeePassXC(browser) => {
+            let store = Store::for_browser(browser).name();
+            format!(
+                "Install KeePassXC-Browser from {store} in the browser you use. \
+                Restart that browser. Close this window, unlock your database and choose Connect in the extension to pair it. \
+                For passkeys, select Enable passkeys in the extension settings."
+            )
+        }
+        _ => SETUP.into(),
+    };
+    format!("Connection registered for {name}. {status}\n\n{next}")
+}
+
+/// Registering never changes Browser support. Replacing another program needs confirmation.
+fn apply(
     root: &str,
-    browser: Browser,
+    target: Connection,
     action: Action,
     proxy: &Path,
     dir: &Path,
     replace: &dyn Fn() -> bool,
-) -> Result<&'static str, &'static str> {
+    support: Support,
+) -> Result<String, &'static str> {
     let found =
-        registry::registration(root, browser, dir).map_err(|_| "Cannot read the browser's registration.")?;
+        registry::registration(root, target, dir).map_err(|_| "Cannot read the browser's registration.")?;
     match action {
-        Action::Install => {
+        Action::Register => {
             if !proxy.is_file() {
                 return Err(MSG_PROXY_MISSING);
             }
             if matches!(found, Registration::Other(_)) && !replace() {
-                return Ok("Nothing was changed. The other program's registration was kept.");
+                return Ok("Nothing was changed. The other program's registration was kept.".into());
             }
-            registry::install(root, browser, proxy, dir).map_err(|_| "Cannot write the registration.")?;
-            Ok("Installed. Restart the browser, then connect the extension.")
+            registry::install(root, target, proxy, dir).map_err(|_| "Cannot write the registration.")?;
+            Ok(registered(target, support))
         }
         Action::Remove => match found {
             Registration::Other(_) => {
-                Ok("This browser is registered for another program, so nothing was removed.")
+                Ok("This browser is registered for another program, so nothing was removed.".into())
             }
-            Registration::None => Ok("It was not installed."),
+            Registration::None => Ok("Connection not registered.".into()),
             Registration::Ours => {
-                registry::remove(root, browser, dir).map_err(|_| "Cannot remove the registration.")?;
-                Ok("Removed.")
+                registry::remove(root, target, dir).map_err(|_| "Cannot remove the registration.")?;
+                Ok("Connection removed.".into())
             }
         },
     }
 }
 
-const OTHER_WARNING: &str = "Another program is registered for this browser, most likely KeePassXC. Installing \
+const OTHER_WARNING: &str = "Another program is registered for this browser, most likely KeePassXC. Registering VaultBadger \
      replaces its registration, so KeePassXC stops working in this browser until you restore it in \
      KeePassXC's settings.\n\nReplace it?";
+
+const VAULTBADGER_WARNING: &str = "Another program is registered for this VaultBadger connection. \
+    Replacing it will disconnect that program.\n\nReplace it?";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Setup {
+    VaultBadger,
+    KeePassXC,
+}
+
+impl Setup {
+    fn connections(self) -> impl Iterator<Item = Connection> {
+        Connection::all().filter(move |target| match target {
+            Connection::KeePassXC(_) => self == Self::KeePassXC,
+            _ => self == Self::VaultBadger,
+        })
+    }
+}
 
 /// What a button of the Browser integration page does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Press {
-    Browser(Browser, Action),
+    Browser(Connection, Action),
+    Show(Setup),
+    OpenStore(Store),
     Revoke(String),
 }
 
 /// The Browser integration page: its items, and what the button of each does. `proxy`: the
 /// helper program is there. `paired`: the pairings of the open database, `None` without one.
 fn page(
-    found: &[(Browser, io::Result<Registration>)],
-    stale: &[Browser],
+    setup: Setup,
+    found: &[(Connection, io::Result<Registration>)],
+    stale: &[Connection],
+    support: Support,
     proxy: bool,
     paired: Option<&[String]>,
     saving: bool,
@@ -1147,41 +1280,102 @@ fn page(
         page.1.push(press);
     }
     let mut page = (Vec::new(), Vec::new());
+    put(&mut page, form::Item::Note(support.status().into()), None);
     put(
         &mut page,
-        form::Item::Note(
-            "Turn on Browser support in Settings. Install the connection below and pair KeePassXC-Browser \
-             with this database to fill and save logins on this PC. Enable passkeys in the extension. \
-             Choose Create a passkey or Sign in with a passkey on the website and confirm in VaultBadger. \
-             Save a passkey with an existing login or in a new entry. No phone needed."
-                .into(),
-        ),
+        form::Item::Heading(match setup {
+            Setup::VaultBadger => "VaultBadger extension",
+            Setup::KeePassXC => "KeePassXC-Browser connections",
+        }),
         None,
     );
-    put(&mut page, form::Item::Heading("Browsers"), None);
-    for (browser, registration) in found {
-        let mut detail = status_text(registration).to_owned();
-        if let Some(first) = detail.get_mut(0..1) {
-            first.make_ascii_uppercase();
-        }
-        let old = stale.contains(browser);
-        if old {
-            "Installed for another place of this program".clone_into(&mut detail);
-        }
+    for (target, registration) in found {
+        let old = stale.contains(target);
+        let detail = if old {
+            "Connection needs repair".into()
+        } else {
+            status_text(registration).into()
+        };
         let (face, action) = match registration {
-            Ok(Registration::Ours) if old => ("Repair", Action::Install),
+            Ok(Registration::Ours) if old => ("Repair", Action::Register),
             Ok(Registration::Ours) => ("Remove", Action::Remove),
-            _ => ("Install", Action::Install),
+            _ => ("Register", Action::Register),
         };
         put(
             &mut page,
             form::Item::Row {
-                title: browser.title().to_owned(),
+                title: connection_name(*target).to_owned(),
                 detail,
-                button: Some((face, browser.title().to_owned())),
+                button: Some((face, connection_name(*target).to_owned())),
                 enabled: proxy || action == Action::Remove,
             },
-            Some(Press::Browser(*browser, action)),
+            Some(Press::Browser(*target, action)),
+        );
+    }
+    if setup == Setup::VaultBadger {
+        put(
+            &mut page,
+            form::Item::Row {
+                title: Store::VaultBadger.name().into(),
+                detail: "VaultBadger for Brave and Chrome".into(),
+                button: Some(("Open store", "VaultBadger".into())),
+                enabled: true,
+            },
+            Some(Press::OpenStore(Store::VaultBadger)),
+        );
+        put(&mut page, form::Item::Note(SETUP.into()), None);
+        put(&mut page, form::Item::Heading("Other extension"), None);
+        put(
+            &mut page,
+            form::Item::Row {
+                title: "KeePassXC-Browser (optional)".into(),
+                detail: "Manage separate connections and store links.".into(),
+                button: Some(("Set up", "KeePassXC-Browser".into())),
+                enabled: true,
+            },
+            Some(Press::Show(Setup::KeePassXC)),
+        );
+    } else {
+        put(
+            &mut page,
+            form::Item::Heading("Install KeePassXC-Browser separately"),
+            None,
+        );
+        for store in [Store::Chrome, Store::Edge, Store::Firefox] {
+            put(
+                &mut page,
+                form::Item::Row {
+                    title: store.name().into(),
+                    detail: if store == Store::Chrome {
+                        "Chrome, Chromium, Brave and Vivaldi".into()
+                    } else {
+                        String::new()
+                    },
+                    button: Some(("Open store", store.name().into())),
+                    enabled: true,
+                },
+                Some(Press::OpenStore(store)),
+            );
+        }
+        put(
+            &mut page,
+            form::Item::Note(
+                "Store links open in your default browser. Install the extension in the browser you registered, \
+                 then restart that browser. Close this window and unlock your database. Choose Connect in the \
+                 extension to pair it. For passkeys, select Enable passkeys in the extension settings."
+                    .into(),
+            ),
+            None,
+        );
+        put(
+            &mut page,
+            form::Item::Row {
+                title: "VaultBadger extension".into(),
+                detail: String::new(),
+                button: Some(("Back", "to VaultBadger".into())),
+                enabled: true,
+            },
+            Some(Press::Show(Setup::VaultBadger)),
         );
     }
     if let Some(paired) = paired {
@@ -1224,20 +1418,20 @@ fn page(
                 None,
             );
         }
-    }
-    if !proxy {
+    } else {
         put(
             &mut page,
-            form::Item::Note(
-                "The browser helper is missing next to this program. Install is not possible.".into(),
-            ),
+            form::Item::Note("Unlock a database to see its pairings.".into()),
             None,
         );
+    }
+    if !proxy {
+        put(&mut page, form::Item::Note(MSG_PROXY_MISSING.into()), None);
     }
     page
 }
 
-/// The Browser integration dialog: install or remove the registration per browser, and say
+/// The Browser integration dialog: register or remove a browser connection, and say
 /// what is registered now. Repeats until Close. `vault` is the open database, whose pairings
 /// can be revoked here; the window saves it like after any browser change.
 /// `saving`: the database is being saved, and its pairings stay as they are until that is done.
@@ -1252,9 +1446,10 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
     };
     let proxy = super::browser::default_proxy_path().unwrap_or_default();
     let mut focus = None;
+    let mut setup = Setup::VaultBadger;
     loop {
-        let found: Vec<_> = Browser::ALL
-            .into_iter()
+        let found: Vec<_> = setup
+            .connections()
             .map(|b| (b, registry::registration(manifest::REGISTRY_ROOT, b, &dir)))
             .collect();
         let paired = vault.map(|v| v.browser_associations().unwrap_or_default());
@@ -1267,7 +1462,16 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
             })
             .map(|(b, _)| *b)
             .collect();
-        let (items, presses) = page(&found, &stale, proxy.is_file(), paired.as_deref(), saving);
+        let support = global().support(super::settings::current().browser_support);
+        let (items, presses) = page(
+            setup,
+            &found,
+            &stale,
+            support,
+            proxy.is_file(),
+            paired.as_deref(),
+            saving,
+        );
         let Some(item) = form::run_page(owner, "Browser integration", items, focus) else {
             return;
         };
@@ -1285,11 +1489,37 @@ pub fn integrate(owner: HWND, vault: Option<&Arc<Vault>>, saving: bool) {
                     message(owner, revoke(vault, &name));
                 }
             }
-            Some(Press::Browser(browser, action)) => {
-                let result = apply(manifest::REGISTRY_ROOT, browser, action, &proxy, &dir, &|| {
-                    ask_yes_no(owner, OTHER_WARNING)
-                });
-                message(owner, result.unwrap_or_else(|e| e));
+            Some(Press::Show(next)) => {
+                focus = None;
+                setup = next;
+            }
+            Some(Press::OpenStore(store)) => {
+                if !super::ui::open_in_browser(owner, store.url()) {
+                    message(
+                        owner,
+                        &format!(
+                            "Could not open {}. Open this address in your browser:\n\n{}",
+                            store.name(),
+                            store.url()
+                        ),
+                    );
+                }
+            }
+            Some(Press::Browser(target, action)) => {
+                let warning = match target {
+                    Connection::KeePassXC(_) => OTHER_WARNING,
+                    _ => VAULTBADGER_WARNING,
+                };
+                let result = apply(
+                    manifest::REGISTRY_ROOT,
+                    target,
+                    action,
+                    &proxy,
+                    &dir,
+                    &|| ask_yes_no(owner, warning),
+                    global().support(super::settings::current().browser_support),
+                );
+                message(owner, result.as_deref().unwrap_or_else(|e| *e));
             }
             None => return,
         }
@@ -1332,11 +1562,19 @@ fn ask_yes_no(owner: HWND, text: &str) -> bool {
     ) == IDYES
 }
 
+/// Keep the reason for the failed start even if the rollback cannot be saved.
+pub fn reset_after_failure(mut reason: String) -> String {
+    if let Err(error) = super::settings::update(|s| s.browser_support = false) {
+        reason.push_str(&format!(" {error} Check Browser support again after restarting."));
+    }
+    reason
+}
+
 /// A message about Browser support that could not start, owned by `owner` (may be null).
 pub fn warn_not_started(owner: HWND, text: &str) {
     modal::message_box(
         owner,
-        wide(text).as_ptr(),
+        wide(&format!("Browser support is off. {text}")).as_ptr(),
         wide("Browser support").as_ptr(),
         MB_OK | MB_ICONWARNING,
         IDOK,
@@ -1345,7 +1583,7 @@ pub fn warn_not_started(owner: HWND, text: &str) {
 
 /// Start the server at launch when the setting is on. On failure the setting goes back off
 /// and the message is shown, or with `quiet` given back for later.
-pub fn start_at_launch(quiet: bool) -> Option<&'static str> {
+pub fn start_at_launch(quiet: bool) -> Option<String> {
     if super::edition::packaged() {
         // A setting carried over from a portable copy must not stay on in the Store edition.
         if super::settings::current().browser_support {
@@ -1356,11 +1594,11 @@ pub fn start_at_launch(quiet: bool) -> Option<&'static str> {
     if super::settings::current().browser_support
         && let Err(text) = global().start()
     {
-        let _ = super::settings::update(|s| s.browser_support = false);
+        let text = reset_after_failure(text);
         if quiet {
             return Some(text);
         }
-        warn_not_started(null_mut(), text);
+        warn_not_started(null_mut(), &text);
     }
     None
 }
@@ -1592,6 +1830,7 @@ mod tests {
         clippy::panic
     )]
     use super::*;
+    use Connection::{KeePassXC, VaultBadgerBrave, VaultBadgerChrome};
     use kpz_ffi::{Credentials, SecretBytes};
     use std::sync::atomic::AtomicU32;
 
@@ -1939,11 +2178,11 @@ mod tests {
         with_edition(true, || {
             let hub = Hub::new();
             let me = std::env::current_exe().unwrap();
-            assert_eq!(follow_setting(&hub, true), Err(BROWSER_UNAVAILABLE));
+            assert_eq!(follow_setting(&hub, true), Err(BROWSER_UNAVAILABLE.into()));
             let name = test_pipe("store");
             assert_eq!(
                 hub.start_with(test_config(name.clone(), me)),
-                Err(BROWSER_UNAVAILABLE)
+                Err(BROWSER_UNAVAILABLE.into())
             );
             assert!(!hub.running());
             assert!(fake::Client::connect(&name).is_err(), "no pipe exists");
@@ -1985,7 +2224,7 @@ mod tests {
         let hub = Hub::new();
         let me = std::env::current_exe().unwrap();
         // The real configuration: the proxy is not next to the test program.
-        assert_eq!(follow_setting(&hub, true), Err(MSG_PROXY_MISSING));
+        assert_eq!(follow_setting(&hub, true), Err(MSG_PROXY_MISSING.into()));
         assert!(!hub.running());
         let name = test_pipe("setting");
         assert!(hub.start_with(test_config(name.clone(), me.clone())).is_ok());
@@ -1998,7 +2237,7 @@ mod tests {
         let other = Hub::new();
         assert_eq!(
             other.start_with(test_config(name.clone(), me.clone())),
-            Err(MSG_IN_USE)
+            Err(MSG_IN_USE.into())
         );
         assert!(!other.running());
         // A client is connected, then the setting goes off: it is disconnected.
@@ -2016,87 +2255,197 @@ mod tests {
     }
 
     #[test]
-    fn install_and_remove_work_under_a_test_root_and_never_take_another_programs_entry_unasked() {
+    fn failed_launch_explains_the_reset_without_exposing_error_details() {
+        use crate::settings;
+        settings::init(None);
+        settings::update(|s| s.browser_support = true).unwrap();
+        assert_eq!(start_at_launch(true).as_deref(), Some(MSG_PROXY_MISSING));
+        assert!(!settings::current().browser_support);
+        let reason = explain(&io::Error::other("private detail"));
+        assert!(!reason.contains("private detail"));
+        assert!(explain(&io::Error::from_raw_os_error(1234)).contains("1234"));
+    }
+
+    #[test]
+    fn registration_preserves_opt_in_across_restart_and_only_traffic_counts_as_contact() {
+        use crate::settings;
+        let root = format!(r"Software\KpzTest\setup-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("kpz-setup-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let proxy = std::env::current_exe().unwrap();
+        let name = test_pipe("setup");
+        let hub = Hub::new();
+        settings::init(Some(path.clone()));
+        let state = || hub.support(settings::current().browser_support);
+        let register =
+            |target| apply(&root, target, Action::Register, &proxy, &dir, &|| false, state()).unwrap();
+        for target in Connection::all() {
+            let text = register(target);
+            assert!(text.starts_with(&format!("Connection registered for {}.", connection_name(target))));
+            assert!(text.contains("Browser support is off"));
+            assert!(text.contains("passkeys"));
+            match target {
+                KeePassXC(browser) => {
+                    assert!(text.contains("Install KeePassXC-Browser"));
+                    assert!(text.contains(Store::for_browser(browser).name()));
+                    assert!(text.contains("Connect"));
+                }
+                _ => {
+                    assert!(text.contains(Store::VaultBadger.name()) && text.contains("Pair database"));
+                    assert!(!text.contains("KeePassXC"));
+                }
+            }
+            assert!(!settings::current().browser_support && !hub.running());
+        }
+        settings::update(|s| s.browser_support = true).unwrap();
+        assert_eq!(state(), Support::Stopped);
+        hub.start_with(test_config(name.clone(), proxy.clone())).unwrap();
+        assert!(register(KeePassXC(Browser::Brave)).contains("on and listening"));
+        assert!(register(VaultBadgerBrave).contains("on and listening"));
+        assert!(settings::current().browser_support);
+        hub.stop();
+        settings::init(Some(path));
+        assert!(settings::current().browser_support);
+        let restarted = Hub::new();
+        restarted
+            .start_with(test_config(name.clone(), proxy.clone()))
+            .unwrap();
+        let mut client = fake::Client::connect(&name).unwrap();
+        assert_eq!(restarted.support(true), Support::Listening { answered: false });
+        client.key_exchange();
+        let since = Instant::now();
+        while restarted.support(true) != (Support::Listening { answered: true }) {
+            assert!(since.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        restarted.stop();
+        settings::init(None);
+        unregister_all(&root, &proxy, &dir);
+        registry::delete_tree(&root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn register_and_remove_work_under_a_test_root_and_never_take_another_programs_entry_unasked() {
         let root = format!(r"Software\KpzTest\ui-{}", std::process::id());
         let dir = std::env::temp_dir().join(format!("kpz-ui-manifest-{}", std::process::id()));
         let proxy = std::env::current_exe().unwrap();
         let yes = || true;
         let no = || false;
-        for b in Browser::ALL {
+        let change = |b, action, confirm: &dyn Fn() -> bool| {
+            apply(&root, b, action, &proxy, &dir, confirm, Support::Off)
+        };
+        for b in Connection::all() {
             assert_eq!(
-                apply(&root, b, Action::Remove, &proxy, &dir, &no),
-                Ok("It was not installed.")
+                change(b, Action::Remove, &no),
+                Ok("Connection not registered.".into())
             );
             assert!(
-                apply(&root, b, Action::Install, &proxy, &dir, &no)
+                change(b, Action::Register, &no)
                     .unwrap()
-                    .starts_with("Installed")
+                    .starts_with("Connection registered")
             );
             assert_eq!(
                 registry::registration(&root, b, &dir).unwrap(),
                 Registration::Ours
             );
-            assert_eq!(status_text(&registry::registration(&root, b, &dir)), "installed");
-            assert_eq!(apply(&root, b, Action::Remove, &proxy, &dir, &no), Ok("Removed."));
+            assert_eq!(
+                status_text(&registry::registration(&root, b, &dir)),
+                "Connection registered"
+            );
+            assert_eq!(change(b, Action::Remove, &no), Ok("Connection removed.".into()));
             assert_eq!(
                 registry::registration(&root, b, &dir).unwrap(),
                 Registration::None
             );
         }
         // A moved copy: its registration is ours but names the old helper.
-        assert!(apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).is_ok());
-        assert!(registry::is_current(Browser::Edge, &proxy, &dir));
-        assert!(!registry::is_current(Browser::Edge, &dir.join("moved.exe"), &dir));
+        assert!(change(KeePassXC(Browser::Edge), Action::Register, &no).is_ok());
+        assert!(registry::is_current(KeePassXC(Browser::Edge), &proxy, &dir));
+        assert!(!registry::is_current(
+            KeePassXC(Browser::Edge),
+            &dir.join("moved.exe"),
+            &dir
+        ));
         // The uninstaller of a copy elsewhere leaves it, the one of this copy takes all of its own.
-        assert!(apply(&root, Browser::Chrome, Action::Install, &proxy, &dir, &no).is_ok());
-        assert!(apply(&root, Browser::Firefox, Action::Install, &proxy, &dir, &no).is_ok());
+        assert!(change(KeePassXC(Browser::Chrome), Action::Register, &no).is_ok());
+        assert!(change(KeePassXC(Browser::Firefox), Action::Register, &no).is_ok());
+        assert!(change(VaultBadgerChrome, Action::Register, &no).is_ok());
+        assert!(change(VaultBadgerBrave, Action::Register, &no).is_ok());
         unregister_all(&root, &dir.join("moved.exe"), &dir);
-        assert!(registry::is_current(Browser::Firefox, &proxy, &dir));
+        assert!(registry::is_current(VaultBadgerBrave, &proxy, &dir));
+        assert!(registry::is_current(KeePassXC(Browser::Firefox), &proxy, &dir));
         unregister_all(&root, &proxy, &dir);
-        for b in [Browser::Edge, Browser::Chrome, Browser::Firefox] {
+        for b in Connection::all() {
             assert_eq!(
                 registry::registration(&root, b, &dir).unwrap(),
                 Registration::None
             );
         }
-        assert!(!dir.join(Browser::Edge.manifest_file_name()).exists());
+        assert!(!dir.join(KeePassXC(Browser::Edge).manifest_file_name()).exists());
+        assert!(!VaultBadgerBrave.manifest_path(&dir).exists());
         // Another program's registration (KeePassXC): kept unless the user says replace.
         let theirs = r"C:\Other\other.json";
-        registry::set_default(&Browser::Edge.registry_key(&root), theirs).unwrap();
-        assert!(status_text(&registry::registration(&root, Browser::Edge, &dir)).contains("another program"));
-        let kept = apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &no).unwrap();
+        registry::set_default(&Browser::Chromium.registry_key(&root), theirs).unwrap();
+        change(VaultBadgerBrave, Action::Register, &|| panic!("independent host")).unwrap();
+        assert!(registry::is_current(VaultBadgerBrave, &proxy, &dir));
+        assert!(
+            status_text(&registry::registration(&root, KeePassXC(Browser::Brave), &dir))
+                .contains("another program")
+        );
+        let kept = change(KeePassXC(Browser::Brave), Action::Register, &no).unwrap();
         assert!(kept.starts_with("Nothing was changed"));
         assert_eq!(
-            registry::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, KeePassXC(Browser::Brave), &dir).unwrap(),
             Registration::Other(theirs.into())
         );
         assert!(
-            apply(&root, Browser::Edge, Action::Remove, &proxy, &dir, &yes)
+            change(KeePassXC(Browser::Brave), Action::Remove, &yes)
                 .unwrap()
                 .contains("another program")
         );
         assert_eq!(
-            registry::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, KeePassXC(Browser::Brave), &dir).unwrap(),
             Registration::Other(theirs.into()),
             "Remove only removes ours"
         );
         assert!(
-            apply(&root, Browser::Edge, Action::Install, &proxy, &dir, &yes)
+            change(KeePassXC(Browser::Brave), Action::Register, &yes)
                 .unwrap()
-                .starts_with("Installed")
+                .starts_with("Connection registered")
         );
         assert_eq!(
-            registry::registration(&root, Browser::Edge, &dir).unwrap(),
+            registry::registration(&root, KeePassXC(Browser::Brave), &dir).unwrap(),
             Registration::Ours
+        );
+        change(KeePassXC(Browser::Brave), Action::Remove, &no).unwrap();
+        assert!(registry::is_current(VaultBadgerBrave, &proxy, &dir));
+        change(VaultBadgerBrave, Action::Remove, &no).unwrap();
+        // Another program using the VaultBadger host also requires explicit consent.
+        registry::set_default(&VaultBadgerBrave.registry_key(&root), theirs).unwrap();
+        let kept = change(VaultBadgerBrave, Action::Register, &no).unwrap();
+        assert!(kept.starts_with("Nothing was changed"));
+        change(VaultBadgerBrave, Action::Remove, &yes).unwrap();
+        assert_eq!(
+            registry::registration(&root, VaultBadgerBrave, &dir).unwrap(),
+            Registration::Other(theirs.into())
         );
         // No proxy next to the program: no registration that would point nowhere.
         let missing = dir.join("nothing.exe");
         assert_eq!(
-            apply(&root, Browser::Brave, Action::Install, &missing, &dir, &yes),
+            apply(
+                &root,
+                KeePassXC(Browser::Brave),
+                Action::Register,
+                &missing,
+                &dir,
+                &yes,
+                Support::Off
+            ),
             Err(MSG_PROXY_MISSING)
         );
         assert_eq!(
-            registry::registration(&root, Browser::Brave, &dir).unwrap(),
+            registry::registration(&root, KeePassXC(Browser::Brave), &dir).unwrap(),
             Registration::None
         );
         registry::delete_tree(&root);
@@ -2104,11 +2453,47 @@ mod tests {
     }
 
     #[test]
+    fn vaultbadger_page_offers_brave_and_chrome_before_optional_compatibility() {
+        let found = Setup::VaultBadger
+            .connections()
+            .map(|target| (target, Ok(Registration::None)))
+            .collect::<Vec<_>>();
+        let (items, presses) = page(Setup::VaultBadger, &found, &[], Support::Off, true, None, false);
+        assert_eq!(items.len(), presses.len());
+        assert!(
+            matches!(items.first(), Some(form::Item::Note(text)) if text.contains("Browser support is off"))
+        );
+        assert!(items.iter().any(|i| {
+            matches!(i, form::Item::Note(text) if text.contains(Store::VaultBadger.name())
+                && text.contains("Pair database") && text.contains("reload the page"))
+        }));
+        let id = Store::VaultBadger
+            .url()
+            .strip_prefix("https://chromewebstore.google.com/detail/")
+            .unwrap();
+        assert_eq!(manifest::VAULTBADGER_ORIGIN, format!("chrome-extension://{id}/"));
+        assert_ne!(Store::VaultBadger.url(), Store::Chrome.url());
+        assert_eq!(
+            presses.into_iter().flatten().collect::<Vec<_>>(),
+            [
+                Press::Browser(VaultBadgerBrave, Action::Register),
+                Press::Browser(VaultBadgerChrome, Action::Register),
+                Press::OpenStore(Store::VaultBadger),
+                Press::Show(Setup::KeePassXC),
+            ]
+        );
+        assert_eq!(
+            Setup::KeePassXC.connections().collect::<Vec<_>>(),
+            Browser::WINDOWS.map(KeePassXC)
+        );
+    }
+
+    #[test]
     fn the_page_offers_what_each_state_allows_and_warns_only_when_it_applies() {
         let found = [
-            (Browser::Edge, Ok(Registration::Ours)),
-            (Browser::Brave, Ok(Registration::None)),
-            (Browser::Firefox, Ok(Registration::Other("x".into()))),
+            (KeePassXC(Browser::Edge), Ok(Registration::Ours)),
+            (KeePassXC(Browser::Brave), Ok(Registration::None)),
+            (KeePassXC(Browser::Firefox), Ok(Registration::Other("x".into()))),
         ];
         let rows = |items: &[form::Item]| {
             items
@@ -2121,50 +2506,89 @@ mod tests {
         };
         let notes = |items: &[form::Item]| items.iter().filter(|i| matches!(i, form::Item::Note(_))).count();
         let paired = vec!["Laptop".to_owned()];
-        let (items, presses) = page(&found, &[], true, Some(&paired), false);
+        let (items, presses) = page(
+            Setup::KeePassXC,
+            &found,
+            &[],
+            Support::Off,
+            true,
+            Some(&paired),
+            false,
+        );
         assert_eq!(items.len(), presses.len());
         assert_eq!(
             rows(&items),
             [
                 (Some("Remove"), true),
-                (Some("Install"), true),
-                (Some("Install"), true),
+                (Some("Register"), true),
+                (Some("Register"), true),
+                (Some("Open store"), true),
+                (Some("Open store"), true),
+                (Some("Open store"), true),
+                (Some("Back"), true),
                 (Some("Revoke"), true)
             ]
         );
-        assert_eq!(notes(&items), 1, "only the introduction");
+        assert_eq!(notes(&items), 2);
+        assert!(
+            matches!(items.first(), Some(form::Item::Note(text)) if text.contains("Browser support is off"))
+        );
         assert_eq!(
             presses.iter().flatten().cloned().collect::<Vec<_>>(),
             [
-                Press::Browser(Browser::Edge, Action::Remove),
-                Press::Browser(Browser::Brave, Action::Install),
-                Press::Browser(Browser::Firefox, Action::Install),
+                Press::Browser(KeePassXC(Browser::Edge), Action::Remove),
+                Press::Browser(KeePassXC(Browser::Brave), Action::Register),
+                Press::Browser(KeePassXC(Browser::Firefox), Action::Register),
+                Press::OpenStore(Store::Chrome),
+                Press::OpenStore(Store::Edge),
+                Press::OpenStore(Store::Firefox),
+                Press::Show(Setup::VaultBadger),
                 Press::Revoke("Laptop".into()),
             ]
         );
         // Without the helper nothing installs, removing still works, and the page says why.
-        let (items, _) = page(&found, &[], false, Some(&paired), true);
+        let (items, _) = page(
+            Setup::KeePassXC,
+            &found,
+            &[],
+            Support::Off,
+            false,
+            Some(&paired),
+            true,
+        );
         assert_eq!(
             rows(&items),
             [
                 (Some("Remove"), true),
-                (Some("Install"), false),
-                (Some("Install"), false),
+                (Some("Register"), false),
+                (Some("Register"), false),
+                (Some("Open store"), true),
+                (Some("Open store"), true),
+                (Some("Open store"), true),
+                (Some("Back"), true),
                 (Some("Revoke"), false),
                 (None, false)
             ]
         );
-        assert_eq!(notes(&items), 2);
+        assert_eq!(notes(&items), 3);
         // A registration that names an old helper can be written again.
-        let (items, presses) = page(&found, &[Browser::Edge], true, None, false);
+        let (items, presses) = page(
+            Setup::KeePassXC,
+            &found,
+            &[KeePassXC(Browser::Edge)],
+            Support::Off,
+            true,
+            None,
+            false,
+        );
         assert_eq!(rows(&items).first(), Some(&(Some("Repair"), true)));
         assert_eq!(
             presses.into_iter().flatten().next(),
-            Some(Press::Browser(Browser::Edge, Action::Install))
+            Some(Press::Browser(KeePassXC(Browser::Edge), Action::Register))
         );
         // No database, no card of pairings.
-        let (items, _) = page(&found, &[], true, None, false);
-        assert_eq!(rows(&items).len(), 3);
+        let (items, _) = page(Setup::KeePassXC, &found, &[], Support::Off, true, None, false);
+        assert_eq!(rows(&items).len(), 7);
     }
 
     #[test]

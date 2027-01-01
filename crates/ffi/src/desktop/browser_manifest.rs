@@ -3,21 +3,23 @@
 //! registry value under `HKCU\Software\<vendor>\NativeMessagingHosts\<host name>` whose
 //! default value is the path of a manifest JSON file; the manifest names the proxy.
 //!
-//! - The manifests live in `%LOCALAPPDATA%\KeePassZero\`, one for the Chrome family
-//!   (`allowed_origins`) and one for Firefox (`allowed_extensions`).
-//! - The host name is the one the unmodified KeePassXC-Browser extension looks for, so
-//!   installing **replaces KeePassXC's registration** if it is there (same name, same
-//!   key). [`Registration::Other`] means another program (KeePassXC) is registered, and the
-//!   UI should warn before it replaces that. Only our own registration is ever removed.
+//! - In `%LOCALAPPDATA%\KeePassZero\`, VaultBadger has a dedicated manifest and host name.
+//!   Optional KeePassXC-Browser support keeps its Chrome-family and Firefox manifests.
+//! - Registering the optional host can replace KeePassXC's registration. The UI
+//!   asks before replacing either host and only removes our own registrations.
 //! - The registry calls are in the Windows app (`browser_registry.rs`).
 //! - Only HKCU is written (no administrator rights), nothing outside the current user.
 //! - The registry root is a parameter, so tests use their own subkey and never touch the
 //!   real browser keys.
 //!
-//! The host name and the extension's ids were checked on 2026-12-28: the name by running the
+//! KeePassXC-Browser's host name and ids were checked on 2026-12-28: the name by running the
 //! extension, the ids in the stores of Chrome, Edge and Firefox.
 
 use std::path::{Path, PathBuf};
+
+/// Only VaultBadger's Chrome Web Store ID, also used by Brave.
+pub const VAULTBADGER_HOST: &str = "org.vaultbadger.browser";
+pub const VAULTBADGER_ORIGIN: &str = "chrome-extension://comkdniddfndmdkfkhenophapopaenpp/";
 
 /// The host name the KeePassXC-Browser extension connects to.
 pub const HOST_NAME: &str = "org.keepassxc.keepassxc_browser";
@@ -53,6 +55,16 @@ impl Browser {
         Browser::Firefox,
     ];
 
+    /// One row per Windows host key. Brave 1.101 reads Chromium's key, not
+    /// the BraveSoftware key written by Beta 7. Linux uses separate files.
+    pub const WINDOWS: [Browser; 5] = [
+        Browser::Chrome,
+        Browser::Brave,
+        Browser::Edge,
+        Browser::Vivaldi,
+        Browser::Firefox,
+    ];
+
     pub fn title(self) -> &'static str {
         match self {
             Browser::Chrome => "Google Chrome",
@@ -72,9 +84,8 @@ impl Browser {
     fn vendor_key(self) -> &'static str {
         match self {
             Browser::Chrome => r"Google\Chrome",
-            Browser::Chromium => "Chromium",
+            Browser::Chromium | Browser::Brave => "Chromium",
             Browser::Edge => r"Microsoft\Edge",
-            Browser::Brave => r"BraveSoftware\Brave-Browser",
             Browser::Vivaldi => "Vivaldi",
             Browser::Firefox => "Mozilla",
         }
@@ -82,7 +93,11 @@ impl Browser {
 
     /// The key (below HKCU) whose default value is the manifest path.
     pub fn registry_key(self, root: &str) -> String {
-        format!(r"{root}\{}\NativeMessagingHosts\{HOST_NAME}", self.vendor_key())
+        self.key_for_host(root, HOST_NAME)
+    }
+
+    fn key_for_host(self, root: &str, host: &str) -> String {
+        format!(r"{root}\{}\NativeMessagingHosts\{host}", self.vendor_key())
     }
 
     /// File name of the manifest: Chrome-family browsers share one, Firefox has its own.
@@ -96,6 +111,58 @@ impl Browser {
 
     pub fn manifest_path(self, dir: &Path) -> PathBuf {
         dir.join(self.manifest_file_name())
+    }
+}
+
+/// A separate registration per browser and extension, even when both share one proxy.
+/// The VaultBadger extension currently targets Brave and Chrome only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsConnection {
+    VaultBadgerBrave,
+    VaultBadgerChrome,
+    KeePassXC(Browser),
+}
+
+impl WindowsConnection {
+    pub const VAULTBADGER: [Self; 2] = [Self::VaultBadgerBrave, Self::VaultBadgerChrome];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::VAULTBADGER
+            .into_iter()
+            .chain(Browser::WINDOWS.map(Self::KeePassXC))
+    }
+
+    pub fn browser(self) -> Browser {
+        match self {
+            Self::VaultBadgerBrave => Browser::Brave,
+            Self::VaultBadgerChrome => Browser::Chrome,
+            Self::KeePassXC(browser) => browser,
+        }
+    }
+
+    pub fn registry_key(self, root: &str) -> String {
+        match self {
+            Self::KeePassXC(browser) => browser.registry_key(root),
+            _ => self.browser().key_for_host(root, VAULTBADGER_HOST),
+        }
+    }
+
+    pub fn manifest_file_name(self) -> &'static str {
+        match self {
+            Self::KeePassXC(browser) => browser.manifest_file_name(),
+            _ => "org.vaultbadger.browser.json",
+        }
+    }
+
+    pub fn manifest_path(self, dir: &Path) -> PathBuf {
+        dir.join(self.manifest_file_name())
+    }
+
+    pub fn manifest_json(self, proxy: &Path) -> String {
+        match self {
+            Self::KeePassXC(browser) => manifest_json(browser, proxy),
+            _ => host_json(VAULTBADGER_HOST, proxy, "allowed_origins", &[VAULTBADGER_ORIGIN]),
+        }
     }
 }
 
@@ -122,25 +189,25 @@ fn json_string(s: &str) -> String {
     out
 }
 
-/// The manifest JSON for `browser`, pointing at `proxy_path` (an absolute path).
+/// KeePassXC-Browser's manifest, also used by Linux.
 pub fn manifest_json(browser: Browser, proxy_path: &Path) -> String {
-    let list = |items: &[&str]| {
-        items
-            .iter()
-            .map(|i| json_string(i))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let allowed = if browser.is_firefox() {
-        format!("\"allowed_extensions\": [{}]", list(&FIREFOX_EXTENSIONS))
+    if browser.is_firefox() {
+        host_json(HOST_NAME, proxy_path, "allowed_extensions", &FIREFOX_EXTENSIONS)
     } else {
-        format!("\"allowed_origins\": [{}]", list(&CHROME_ORIGINS))
-    };
+        host_json(HOST_NAME, proxy_path, "allowed_origins", &CHROME_ORIGINS)
+    }
+}
+
+fn host_json(name: &str, proxy_path: &Path, permission: &str, ids: &[&str]) -> String {
+    let list = ids
+        .iter()
+        .map(|id| json_string(id))
+        .collect::<Vec<_>>()
+        .join(", ");
     format!(
-        "{{\n  \"name\": {},\n  \"description\": \"VaultBadger browser support\",\n  \"path\": {},\n  \"type\": \"stdio\",\n  {}\n}}\n",
-        json_string(HOST_NAME),
+        "{{\n  \"name\": {},\n  \"description\": \"VaultBadger browser support\",\n  \"path\": {},\n  \"type\": \"stdio\",\n  \"{permission}\": [{list}]\n}}\n",
+        json_string(name),
         json_string(&proxy_path.to_string_lossy()),
-        allowed
     )
 }
 
@@ -167,6 +234,26 @@ mod tests {
 
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn vaultbadger_uses_separate_keys_and_an_exclusive_origin() {
+        let proxy = Path::new(r"C:\Apps\VaultBadger\vaultbadger-proxy.exe");
+        let keys = [
+            r"Software\Chromium\NativeMessagingHosts\org.vaultbadger.browser",
+            r"Software\Google\Chrome\NativeMessagingHosts\org.vaultbadger.browser",
+        ];
+        for (target, key) in WindowsConnection::VAULTBADGER.into_iter().zip(keys) {
+            assert_eq!(target.registry_key("Software"), key);
+            assert_ne!(target.manifest_file_name(), target.browser().manifest_file_name());
+            let v: Value = serde_json::from_str(&target.manifest_json(proxy)).unwrap();
+            assert_eq!(v["name"], "org.vaultbadger.browser");
+            assert_eq!(v["path"], proxy.to_string_lossy().as_ref());
+            assert_eq!(v["type"], "stdio");
+            assert_eq!(v["allowed_origins"], serde_json::json!([VAULTBADGER_ORIGIN]));
+            assert!(v.get("allowed_extensions").is_none());
+            assert!(!CHROME_ORIGINS.contains(&VAULTBADGER_ORIGIN));
+        }
+    }
 
     #[test]
     fn chrome_family_manifest_lists_origins() {
@@ -210,10 +297,14 @@ mod tests {
             Browser::Edge.registry_key(r"Software\T"),
             r"Software\T\Microsoft\Edge\NativeMessagingHosts\org.keepassxc.keepassxc_browser"
         );
-        let mut keys: Vec<_> = Browser::ALL.iter().map(|b| b.registry_key("S")).collect();
+        assert_eq!(
+            Browser::Brave.registry_key("S"),
+            Browser::Chromium.registry_key("S")
+        );
+        let mut keys: Vec<_> = Browser::WINDOWS.iter().map(|b| b.registry_key("S")).collect();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), Browser::ALL.len());
+        assert_eq!(keys.len(), Browser::WINDOWS.len());
         assert_ne!(
             Browser::Chrome.manifest_file_name(),
             Browser::Firefox.manifest_file_name()
