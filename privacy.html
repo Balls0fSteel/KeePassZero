@@ -27,6 +27,24 @@ and no license checks. We have no server. Your databases are files on your own s
 <p>On Linux and Mac the app never opens a network connection. On Windows it opens one only for updates, described below. If you keep a database in a folder that a sync
 service keeps up to date, that service handles the file, not VaultBadger.</p>
 
+<h2 id="browser">VaultBadger browser extension</h2>
+<p>The extension uses your current site's address, including its port, to find matching logins in the
+paired Windows app. It checks visible form fields on the page you opened it for. When you choose to
+fill or save, it handles account names, email addresses, passwords or one-time codes on your device.
+The website can read a filled field immediately, even before you submit the form.</p>
+<p>If you enable passkeys for a host, the browser remembers that permission across ports. The extension
+passes sign-in and registration requests, including the site's address, challenge and account or
+credential identifiers, to VaultBadger. After approval, the site receives a registration response
+or a signed answer. The private key stays in the desktop app.</p>
+<p>The extension communicates locally with the app through an encrypted native messaging session.
+It keeps an encrypted pairing token in your browser profile until you forget the pairing or remove
+the extension. Protect that profile. To end access, revoke the pairing in the database too.
+You can disable passkeys for a site and reload it. The extension keeps no browsing history or
+copies of filled logins. Saved entries stay in your database until you delete them, subject to your
+history, recycle bin and backup settings.</p>
+<p>We receive none of this information. The extension uses it only for these features. We never
+sell it or use it for advertising, analytics or credit decisions.</p>
+
 <h2>Updates on Windows</h2>
 <p>The Windows app from the setup program can look for a new version: when you choose <strong>Check for updates</strong>, or once a day if you said yes to that.
 It fetches a list of versions from this website and, after asking you, the new version from GitHub. It sends nothing about you, your PC or

@@ -25,6 +25,24 @@ layout: null
 <h2>Try 1.0 Beta 7</h2>
 <p>See <a href="download.html">downloads and source</a> and the
 <a href="{{ site.github.repository_url }}/blob/main/docs/BETA.md">beta test guide</a> for Windows, Android and Linux.</p>
+<h2 id="browser">VaultBadger for Chrome and Brave on Windows</h2>
+<p>The Chrome Web Store extension needs the
+<a href="{{ site.github.repository_url }}/releases/tag/browser-preview-1">Windows browser preview</a>.
+The original Beta 7 download cannot connect to it. Use a disposable database during testing.</p>
+<ol>
+<li>Download the x64 or ARM64 ZIP and extract both programs into the same folder.
+Quit any other copy, including the tray icon. Run the Windows app and leave the proxy beside it.</li>
+<li>Enable <strong>Browser support</strong> in Settings. In <strong>Browser integration and passkeys</strong>
+choose <strong>Register</strong> or <strong>Repair</strong> for Brave or Chrome.
+Once the extension is available, choose <strong>Open store</strong> and add VaultBadger in that browser.
+Close the setup dialog.</li>
+<li>Unlock a test database. Open the extension on an HTTPS page and choose <strong>Pair database</strong>.
+Compare both fingerprints before approving the connection in the app.</li>
+<li>Choose <strong>Fill login</strong> to fill a matching account. For passkeys, turn on
+<strong>Use passkeys on this site</strong>, grant access and reload. Only enable one passkey extension per site.</li>
+</ol>
+<p>To disconnect, revoke the pairing in the desktop app, remove the browser connection and uninstall the extension.
+See <a href="privacy.html#browser">how the extension handles your data</a>.</p>
 <h2>Install the Mac or iPhone beta</h2>
 <p>The private beta requires macOS 26 or iOS 26 or later and an invitation. Accept the invitation in TestFlight
 on your device, then choose Install next to VaultBadger (KeePassZero on earlier builds). If the app is missing, check that you accepted
