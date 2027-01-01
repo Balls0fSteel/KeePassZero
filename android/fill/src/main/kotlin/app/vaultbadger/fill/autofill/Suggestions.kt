@@ -132,7 +132,9 @@ internal class Suggestions(
         val password = fields.newPassword ?: fields.password
         if (password != null) {
             return SaveInfo.Builder(SaveInfo.SAVE_DATA_TYPE_PASSWORD, arrayOf(password)).apply {
-                setOptionalIds(listOfNotNull(fields.userName, fields.password.takeIf { it != password }).toTypedArray())
+                // Android rejects an empty array on password-only screens.
+                val optional = listOfNotNull(fields.userName, fields.password.takeIf { it != password })
+                if (optional.isNotEmpty()) setOptionalIds(optional.toTypedArray())
             }.build()
         }
         // The user name comes first and the password on the next page: remember this one.

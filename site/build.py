@@ -8,7 +8,7 @@ The donation links are fixed. This script fills repository and site placeholders
 {{REPO}} owner/name, {{REPO_URL}}, {{SITE_URL}} (with trailing slash), {{RELEASES_URL}},
 {{WINDOWS_EXAMPLE}} (x64 portable filename), {{HEADER}} and {{FOOTER}} (site/partials).
 The block <!-- build:release -->...<!-- /build:release --> of download.html is replaced by the
-newest non-draft release's Windows files, read from the GitHub releases API. Any placeholder
+newest desktop release's Windows files, read from the GitHub releases API. Any placeholder
 left over fails the build.
 """
 from __future__ import annotations
@@ -65,9 +65,10 @@ def fetch_releases(repo: str, token: str | None) -> list:
 
 
 def pick_release(releases: list) -> dict | None:
-    """The newest release that is not a draft (the API lists newest first)."""
+    """Skip platform-specific releases when selecting the Windows downloads."""
     for rel in releases:
-        if not rel.get("draft") and rel.get("tag_name"):
+        tag = rel.get("tag_name")
+        if tag and not rel.get("draft") and not tag.startswith(("browser-preview-", "android-")):
             return rel
     return None
 

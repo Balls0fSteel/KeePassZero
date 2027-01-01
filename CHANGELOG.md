@@ -2,6 +2,14 @@
 
 Newest first. Entries are not rewritten; corrections go in a new entry.
 
+## 2027-01-01_211502_1798834502 VaultBadger 1.0 Beta 8 for Android
+
+- Both Android editions use version 1.0.0-beta.8, code 8. Autofill now omits
+  the optional field list when a form only asks for a password. Android
+  previously rejected the empty list and stopped the service.
+- Added tests for filling a password and saving a new one without a username
+  field. Windows downloads and the signed update feed stay on Beta 7.
+
 ## 2026-12-31_154516_1798728316 VaultBadger 1.0 Beta 7
 
 - Published [Beta 7](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7)

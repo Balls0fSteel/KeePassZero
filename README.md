@@ -7,12 +7,15 @@ A free, native password manager for KeePass databases (KDBX) on Mac, iPhone, And
 **Previously called KeePassZero.** Beta 7 introduces the VaultBadger name and badger icon.
 Your existing `.kdbx` files work as they are.
 
-## 1.0 Beta 7
+## 1.0 beta downloads
+
+[Android Beta 8](https://github.com/Balls0fSteel/VaultBadger/releases/tag/android-v1.0.0-beta.8)
+fixes an Autofill crash on password-only screens. Update your existing edition in place.
 
 **Windows users through Beta 6** need to install Beta 7 manually from
 [Releases](https://github.com/Balls0fSteel/VaultBadger/releases). The old updater checks the former website address.
 
-[Get the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
+[Windows and Linux Beta 7](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7) · [Test guide](docs/BETA.md) · [Report a problem](https://github.com/Balls0fSteel/VaultBadger/issues)
 
 > **Test with disposable databases.** Keep an independent backup and check
 > changes on both devices before trusting a sync provider. Never share real

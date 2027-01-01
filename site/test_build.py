@@ -27,6 +27,11 @@ def built(releases):
 
 
 class Tests(unittest.TestCase):
+    def test_platform_previews_do_not_replace_the_desktop_release(self):
+        for tag in ("browser-preview-1", "android-v1.0.0-beta.8"):
+            preview = {"tag_name": tag, "draft": False, "prerelease": True, "assets": []}
+            self.assertEqual(build.pick_release([preview, *REL]), REL[1])
+
     def test_only_reviewed_files_are_published(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()

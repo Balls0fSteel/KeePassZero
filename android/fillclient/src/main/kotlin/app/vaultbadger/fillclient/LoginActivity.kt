@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -19,7 +20,12 @@ class LoginActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.login)
         // Some apps give a hint that is null. Android passes it on as it is.
-        findViewById<android.view.View>(R.id.user).setAutofillHints(null, "username")
+        findViewById<View>(R.id.user).setAutofillHints(null, "username")
+        intent.getStringExtra("passwordOnly")?.let { hint ->
+            findViewById<View>(R.id.user).visibility = View.GONE
+            findViewById<View>(R.id.code).visibility = View.GONE
+            findViewById<View>(R.id.password).setAutofillHints(hint)
+        }
         val fields = listOf(R.id.user, R.id.password, R.id.code).map { findViewById<EditText>(it) }
         val state = findViewById<TextView>(R.id.state)
         val watcher = object : TextWatcher {

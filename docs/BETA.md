@@ -1,9 +1,9 @@
-# VaultBadger 1.0 Beta 7
+# VaultBadger 1.0 beta testing
 
 KeePassZero is now **VaultBadger**. Look for the badger icon. Your existing
 KDBX files work without conversion. Check that your recent files and AutoFill settings remain available.
 
-[Download the beta](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7)
+[Android Beta 8](https://github.com/Balls0fSteel/VaultBadger/releases/tag/android-v1.0.0-beta.8) · [Windows and Linux Beta 7](https://github.com/Balls0fSteel/VaultBadger/releases/tag/v1.0.0-beta.7)
 
 Test editing, verified saves and recovery with a disposable KDBX file.
 Keep an independent backup. A successful local save does not confirm that
@@ -17,7 +17,8 @@ a cloud provider has finished uploading your changes.
 - **Windows** — Download the setup program for x64 (Intel or AMD) or ARM64. It installs VaultBadger with browser support and,
   if you allow it, looks for new versions. Without installing, use the portable app; for browser integration put the matching
   proxy next to it and keep both filenames unchanged. All are unsigned. See the [Windows guide](WINDOWS-GUIDE.md).
-- **Android** — Download one of two APK files for Android 9 or later. `vaultbadger-android` can sign in to OneDrive,
+- **Android** — Install the matching Beta 8 APK over your existing edition on Android 9 or later.
+  Try filling a password on a screen without a username field and saving a new password on its own. `vaultbadger-android` can sign in to OneDrive,
   Dropbox and Google Drive. `vaultbadger-android-offline` has no internet permission and opens files on the
   phone. Android asks before it installs an app from a browser. Both are previews with an app ID of their own: the
   final app may have to be installed anew. See the [Android guide](ANDROID.md).

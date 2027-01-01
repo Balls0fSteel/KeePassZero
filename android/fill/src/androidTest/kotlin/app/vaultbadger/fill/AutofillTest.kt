@@ -67,6 +67,30 @@ class AutofillTest {
     }
 
     @Test
+    fun fillsAPasswordWithoutAUserNameField() {
+        phone.linkToClient(phone.unlock(), "Linked", "carl")
+        phone.start("LoginActivity") { putExtra("passwordOnly", "password") }
+        suggest("Linked", By.text("Password"))
+        phone.tap("Linked")
+        waitForState(Regex("state:\\|pw-carl\\|"))
+    }
+
+    @Test
+    fun savesANewPasswordWithoutOtherFields() {
+        phone.unlock()
+        phone.start("LoginActivity") { putExtra("passwordOnly", "newPassword") }
+        phone.tap("Password")
+        phone.see("Password").text = "test-only-1"
+        submitForSave()
+        phone.tapButton("Save")
+        phone.see("Signed in")
+        phone.saved { vault ->
+            val entry = vault.entries("Fill test client", SearchOptions()).single()
+            assertEquals("test-only-1", vault.reveal(entry.id, "Password").decodeToString())
+        }
+    }
+
+    @Test
     fun fillsTheOneTimeCodeToo() {
         val otp = "otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=8"
         phone.linkToClient(phone.unlock(), "Linked", "carl", listOf(EntryEdit.SetField("otp", otp, true)))
@@ -171,6 +195,10 @@ class AutofillTest {
         phone.tap("Password")
         phone.see("User").text = user
         phone.see("Password").text = password
+        submitForSave()
+    }
+
+    private fun submitForSave() {
         // Android 9 writes buttons in capitals.
         phone.tap(By.text(Pattern.compile("submit", Pattern.CASE_INSENSITIVE)))
         // Android's own question first.
